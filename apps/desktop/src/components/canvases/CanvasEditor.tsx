@@ -369,8 +369,7 @@ export function CanvasEditor({
                               }}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") e.currentTarget.blur();
-                                if (mode === "Design" && vectorControls.current?.key(e)) return;
-    if (e.key === "Escape") {
+                                if (e.key === "Escape") {
                                   e.currentTarget.value = p.name;
                                   e.currentTarget.blur();
                                 }
