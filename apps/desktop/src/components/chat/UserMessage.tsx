@@ -344,7 +344,8 @@ export default function UserMessage({
                     <SessionAvatar
                       sessionId={sessionId}
                       name={title}
-                      className="mr-0.5 inline-block size-4 align-text-bottom"
+                      size={16}
+                      className="mr-0.5 align-text-bottom"
                     />
                     {title}
                   </button>

@@ -18,7 +18,7 @@ import {
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import type { ProfileAppearances } from "@/lib/profileAppearance";
 import Orb from "@/components/Orb";
-import BotAvatar from "@/components/BotAvatar";
+import CrewAvatar from "@/components/CrewAvatar";
 
 import PrStateIcon, { prStateLabel } from "@/components/PrStateIcon";
 import UpdateRow from "@/components/UpdateRow";
@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/tooltip";
 import { draftTitle, type Draft } from "@/hooks/useDrafts";
 import { burstConfetti } from "@/lib/confetti";
+import { crewAvatarState } from "@/lib/crewAvatars";
 import type { ManualCheck } from "@/hooks/useUpdater";
 import { startSessionDrag, type DropTarget } from "@/lib/dragSession";
 import { basename, isToday, relativeTime } from "@/lib/format";
@@ -2407,6 +2408,10 @@ function SessionRow({
           </span>
         )}
 
+        {/* Outside the title, whose `truncate` would clip the hop and the fur. */}
+        {item.parentSessionId && <CrewAvatar sessionId={item.sessionId} size={20}
+          state={crewAvatarState({ busy: status === "in_progress", asking })} className="mr-1" />}
+
         {/* The hover buttons float over this title's tail, and a mask fades
             the text out under them. A mask rather than a filled backdrop: the
             sidebar is glass, so no fill matches what is behind it. A live row's
@@ -2419,7 +2424,6 @@ function SessionRow({
               : "row-reached:[mask-image:linear-gradient(to_left,transparent_24px,black_40px)]",
           )}
         >
-          {item.parentSessionId && <BotAvatar seed={item.sessionId} working={status === "in_progress" && !asking} className="mr-1 size-5" />}
           {item.title}
         </span>
 

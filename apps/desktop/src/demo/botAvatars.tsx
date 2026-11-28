@@ -4,6 +4,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 
 import BotAvatar from "@/components/BotAvatar";
 import Crew from "@/components/Crew";
+import CrewAvatar from "@/components/CrewAvatar";
 import PinnedSummary from "@/components/PinnedSummary";
 import SessionAvatar from "@/components/SessionAvatar";
 import SubagentPanel from "@/components/SubagentPanel";
@@ -15,6 +16,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { PaneState } from "@/hooks/useSessions";
 import { BOT_AVATARS, botAvatar } from "@/lib/botAvatars";
+import { CREW_AVATAR_TYPES, crewAvatar } from "@/lib/crewAvatars";
 import type { SubagentRun } from "@/lib/transcript";
 import type { SessionIndexItem } from "@/types/events";
 import "../App.css";
@@ -35,6 +37,11 @@ const seeds = BOT_AVATARS.map(({ definition }) => {
   let i = 0;
   while (botAvatar(`${definition.id}-${i}`).definition.id !== definition.id) i++;
   return `${definition.id}-${i}`;
+});
+const crewSeeds = CREW_AVATAR_TYPES.map((type) => {
+  let i = 0;
+  while (crewAvatar(`${type}-${i}`).type !== type) i++;
+  return `${type}-${i}`;
 });
 const pane = (): PaneState => ({ session: null, busy: false, working: null,
   backgroundTaskCount: 0, liveTaskIds: new Set(), compacting: false, apiRetry: null, queuedMessages: [] });
@@ -60,6 +67,7 @@ function Demo() {
   const [streaming, setStreaming] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [crewOpen, setCrewOpen] = useState<ReadonlySet<string>>(new Set());
+  const [crewState, setCrewState] = useState<"default" | "working" | "sleeping">("working");
   const runs: SubagentRun[] = names.map((description, i) => ({
     id: seeds[i], taskId: `task-${i}`, label: description, description, status: null, lastTool: null,
     done: i === 1 || !working, background: i === 2 && working, usage: null, events: [], inline: false,
@@ -86,6 +94,25 @@ function Demo() {
           <BotAvatar seed={seeds[i]} working={working} className="size-14" />
           <span className="text-xs text-muted-foreground">{definition.name}</span>
         </div>)}
+      </section>
+      <section aria-label="Crew session characters" className="mb-5 rounded-xl border border-border bg-card p-4">
+        <div className="mb-3 flex items-center justify-between gap-4">
+          <h2 className="text-xs font-medium text-muted-foreground">Crew sessions (bot-avatars) at 48, 24, 20 and 16px</h2>
+          <div className="flex gap-1">
+            {(["default", "working", "sleeping"] as const).map((state) => <Button key={state} size="xs"
+              variant={crewState === state ? "default" : "outline"} onClick={() => setCrewState(state)}>{state}</Button>)}
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-9">
+          {CREW_AVATAR_TYPES.map((type, i) => <div key={type}
+            className="flex flex-col items-center gap-1.5 rounded-lg bg-surface-raised px-2 py-2">
+            <CrewAvatar sessionId={crewSeeds[i]} state={crewState} size={48} />
+            <span className="flex items-end gap-1.5">
+              {[24, 20, 16].map((size) => <CrewAvatar key={size} sessionId={crewSeeds[i]} state={crewState} size={size} />)}
+            </span>
+            <span className="text-xs text-muted-foreground">{type}</span>
+          </div>)}
+        </div>
       </section>
       <div className="grid gap-4 lg:grid-cols-[1fr_1fr_320px]">
         <Section title="Conversation">
