@@ -58,7 +58,8 @@ use std::path::PathBuf;
 /// v22 adds agent-created OPF decks in Spaces.
 /// v23 adds Canvas library, document and desktop requests.
 /// v24 adds transient Canvas frame previews.
-pub const PROTOCOL_VERSION: u32 = 24;
+/// v25 adds Canvas Vector layers and SVG import and export.
+pub const PROTOCOL_VERSION: u32 = 25;
 
 pub mod canvas;
 
@@ -149,6 +150,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Preview { .. }, .. }) => 24,
             Request::Canvas(_) => 23,
             Request::Pages(PageRequest::CreateDeck { .. }) => 22,
@@ -1489,8 +1491,22 @@ mod tests {
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
+            ..canvas.clone()
+        });
+        assert_eq!(preview.version(), 24);
+        let svg = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::ExportSvg(canvas::ExportSvg { id: "layer".into(), out: None }),
+            ..canvas.clone()
+        });
+        assert_eq!(svg.version(), 25);
+        let vector = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Preview {
+                session: None,
+                action: canvas::PreviewAction::Layer(canvas::LayerAction::Path { id: "layer".into(), d: "M0 0".into() }),
+            },
             ..canvas
         });
+        assert_eq!(vector.version(), 25);
         let newest = old
             .iter()
             .chain(&drafts)
@@ -1503,7 +1519,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview])
+            .chain([&preview, &svg, &vector])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

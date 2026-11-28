@@ -459,3 +459,26 @@ pub enum ChatAction {
     /// Interrupt the active conversation.
     Stop,
 }
+
+impl CanvasCommand {
+    /// Whether the command names Vector layers or SVG, which an app before protocol v25 cannot parse.
+    pub fn needs_vectors(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            match action {
+                LayerAction::Path { .. } => true,
+                LayerAction::Add { kind, path, .. } => kind == "Vector" || path.is_some(),
+                _ => false,
+            }
+        }
+        match self {
+            CanvasCommand::ImportSvg(_) | CanvasCommand::ExportSvg(_) => true,
+            CanvasCommand::Layer(action) => layer(action),
+            CanvasCommand::Preview { action, .. } => match action {
+                PreviewAction::ImportSvg(_) | PreviewAction::ExportSvg(_) => true,
+                PreviewAction::Layer(action) => layer(action),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+}
