@@ -77,6 +77,8 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
                 "tokenModel.js",
                 include_bytes!("../../src/components/canvases/tokenModel.js").as_slice(),
             )?;
+            Module::declare(ctx.clone(), "svgImport.js", include_bytes!("../../src/components/canvases/svgImport.js").as_slice())?;
+            Module::declare(ctx.clone(), "svgExport.js", include_bytes!("../../src/components/canvases/svgExport.js").as_slice())?;
             let (module, ready) = Module::declare(
                 ctx.clone(),
                 "documentCommands.js",
@@ -389,6 +391,8 @@ async fn preview(
                 )?;
                 return Ok(json!({"revision": current}));
             }
+            ImportSvg(a) => Cmd::ImportSvg(a),
+            ExportSvg(a) => Cmd::ExportSvg(a),
             Read => Cmd::Read,
             Layer(action) => Cmd::Layer(action),
             Effect(action) => Cmd::Effect(action),
@@ -530,7 +534,7 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         ensure!(
             matches!(
                 &req.command,
-                Read | Page(_)
+                Read | ImportSvg(_) | ExportSvg(_) | Page(_)
                     | Layer(_)
                     | Effect(_)
                     | Token(_)
@@ -673,6 +677,16 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[test]
+    fn transfers_svg_in_quickjs() {
+        let cmd = serde_json::from_value(json!({"group":"import-svg","args":{"page":"page-1","x":0,"y":0,"markup":"<svg><path d='M0 0h24'/></svg>"}})).unwrap();
+        let imported = evaluate(r#"{"version":1,"elements":[]}"#, &cmd, "").unwrap();
+        let export = serde_json::from_value(json!({"group":"export-svg","args":{"id":imported.data["root"]}})).unwrap();
+        let result = evaluate(&imported.content.unwrap(), &export, "").unwrap();
+        assert!(result.content.is_none());
+        assert!(result.data["markup"].as_str().unwrap().contains("M0 0 L24 0"));
+    }
 
     #[test]
     fn replaces_vector_geometry_in_quickjs() {

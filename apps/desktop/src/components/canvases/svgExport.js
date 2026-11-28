@@ -1,0 +1,162 @@
+import { resolve } from "./model.js";
+
+const escape = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&apos;",
+      })[c],
+  );
+const attrs = (fields) =>
+  Object.entries(fields)
+    .filter(([, v]) => v !== undefined && v !== "")
+    .map(([k, v]) => " " + k + '="' + escape(v) + '"')
+    .join("");
+const element = (tag, fields, body) =>
+  "<" + tag + attrs(fields) + (body === undefined ? "/>" : ">" + body + "</" + tag + ">");
+function degrees(s) {
+  const n = parseFloat(s) || 0;
+  return n * (s?.endsWith("turn") ? 360 : s?.endsWith("grad") ? 0.9 : s?.endsWith("rad") ? 180 / Math.PI : 1);
+}
+export function exportSvg(doc, layerId) {
+  const root = doc.elements.find((l) => l.id === layerId);
+  if (!root) throw Error("Unknown layer.");
+  const defs = [],
+    children = new Map();
+  for (const l of doc.elements) {
+    if (!children.has(l.parent)) children.set(l.parent, []);
+    children.get(l.parent).push(l);
+  }
+  const resolved = (fields) =>
+    Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, resolve(v, doc.tokens)]));
+  function draw(layer) {
+    const style = resolved(layer.style),
+      w = parseFloat(style.width) || 1,
+      h = parseFloat(style.height) || parseFloat(style.fontSize) || 1;
+    const effect = (k) => layer.effects.find((e) => e.enabled && e.kind === k);
+    const fill = effect("Fill"),
+      f = resolved(fill?.fields ?? {}),
+      s = resolved(effect("Stroke")?.fields ?? {});
+    let paint = f.color ?? "none";
+    if (["Linear", "Radial"].includes(f.type)) {
+      const id = "gradient" + defs.length;
+      const stops = [
+        [f.startAt || "0%", f.color],
+        ...(fill.stops ?? []).map((stop) => [stop.at, resolve(stop.color, doc.tokens)]),
+        [f.endAt || "100%", f.end],
+      ];
+      const angle = (degrees(f.angle) * Math.PI) / 180,
+        dx = Math.sin(angle),
+        dy = -Math.cos(angle),
+        len = Math.abs(dx) * w + Math.abs(dy) * h;
+      defs.push(
+        element(
+          f.type === "Linear" ? "linearGradient" : "radialGradient",
+          {
+            id,
+            ...(f.type === "Linear" && {
+              gradientUnits: "userSpaceOnUse",
+              x1: (w - len * dx) / 2,
+              y1: (h - len * dy) / 2,
+              x2: (w + len * dx) / 2,
+              y2: (h + len * dy) / 2,
+            }),
+          },
+          stops.map(([offset, color]) => element("stop", { offset, "stop-color": color })).join(""),
+        ),
+      );
+      paint = "url(#" + id + ")";
+    }
+    const angle = degrees(style.rotate);
+    const common = {
+      transform:
+        (layer === root ? "" : `translate(${layer.x} ${layer.y})`) +
+        (angle ? ` rotate(${angle} ${w / 2} ${h / 2})` : ""),
+      opacity: style.opacity,
+    };
+    const shadow = effect("Shadow");
+    if (shadow) {
+      const id = "shadow" + defs.length,
+        sh = resolved(shadow.fields);
+      defs.push(
+        element(
+          "filter",
+          { id },
+          element("feDropShadow", {
+            dx: parseFloat(sh.x),
+            dy: parseFloat(sh.y),
+            stdDeviation: parseFloat(sh.blur) / 2,
+            "flood-color": sh.color,
+          }),
+        ),
+      );
+      common.filter = "url(#" + id + ")";
+    }
+    const fillAttrs = { fill: paint, "fill-opacity": f.opacity };
+    if (layer.path)
+      return element("path", {
+        ...common,
+        ...fillAttrs,
+        d: layer.path.d,
+        "fill-rule": layer.path.fillRule,
+        stroke: s.color,
+        "stroke-width": s.width,
+        "stroke-linecap": s.cap,
+        "stroke-linejoin": s.join,
+        "stroke-dasharray": s.dash,
+      });
+    const box = {
+      width: w,
+      height: h,
+      rx: parseFloat(style.borderRadius) || 0,
+    };
+    if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...box });
+    if (layer.kind === "Text")
+      return element(
+        "text",
+        {
+          ...common,
+          ...fillAttrs,
+          "font-family": style.fontFamily,
+          "font-size": style.fontSize,
+          "font-weight": style.fontWeight,
+        },
+        layer.text
+          .split("\n")
+          .map((line, i) => element("tspan", { x: 0, dy: i ? "1.2em" : "1em" }, escape(line)))
+          .join(""),
+      );
+    let contents = (children.get(layer.id) ?? []).map(draw).join("");
+    if (style.overflow === "hidden") {
+      const id = "clip" + defs.length;
+      defs.push(element("clipPath", { id }, element("rect", box)));
+      contents = element("g", { "clip-path": "url(#" + id + ")" }, contents);
+    }
+    return element("g", common, (fill ? element("rect", { ...fillAttrs, ...box }) : "") + contents);
+  }
+  const body = draw(root),
+    style = resolved(root.style);
+  const w = parseFloat(style.width) || 1;
+  const lines = root.text.split("\n").length;
+  const h = parseFloat(style.height) || (parseFloat(style.fontSize) || 16) * (1 + 1.2 * (lines - 1));
+  const angle = (degrees(style.rotate) * Math.PI) / 180;
+  const stroke = root.path && root.effects.find((e) => e.enabled && e.kind === "Stroke");
+  const bleed = stroke ? parseFloat(resolve(stroke.fields.width, doc.tokens)) || 0 : 0;
+  const width = Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * h + bleed;
+  const height = Math.abs(Math.sin(angle)) * w + Math.abs(Math.cos(angle)) * h + bleed;
+  return element(
+    "svg",
+    {
+      xmlns: "http://www.w3.org/2000/svg",
+      width,
+      height,
+      viewBox: `${(w - width) / 2} ${(h - height) / 2} ${width} ${height}`,
+    },
+    (defs.length ? element("defs", {}, defs.join("")) : "") + body,
+  );
+}

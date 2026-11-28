@@ -86,7 +86,8 @@ pub const SOCKET_NAME_DEV: &str = "carbon-dev.sock";
 /// hygiene rather than a threat model — but a length-prefixed-by-newline
 /// protocol with no cap is one malformed writer away from an allocation the
 /// size of the sender's patience.
-pub const MAX_LINE: u64 = 1024 * 1024;
+// A 5 MiB SVG can double in JSON quotes and escapes, plus the request envelope.
+pub const MAX_LINE: u64 = 11 * 1024 * 1024;
 
 /// One request, with the protocol version flattened alongside it so the server
 /// can check the version before it decides what the rest of the line means.

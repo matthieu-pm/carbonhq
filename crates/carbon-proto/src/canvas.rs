@@ -12,9 +12,48 @@ pub struct CanvasRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
+pub struct ImportSvg {
+    pub page: String,
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub parent: Option<String>,
+    #[cfg_attr(
+        feature = "clap",
+        arg(long, default_value_t = 0.0, allow_negative_numbers = true)
+    )]
+    pub x: f64,
+    #[cfg_attr(
+        feature = "clap",
+        arg(long, default_value_t = 0.0, allow_negative_numbers = true)
+    )]
+    pub y: f64,
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub markup: Option<String>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(long, conflicts_with = "markup"))]
+    pub file: Option<String>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "markup"]))]
+    pub stdin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
+pub struct ExportSvg {
+    pub id: String,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
+    /// Import SVG artwork as editable vector layers.
+    ImportSvg(ImportSvg),
+    /// Export the selected layer and descendants.
+    ExportSvg(ExportSvg),
     /// List attached projects that can own canvases.
     Projects,
     /// Attach the selected project to Carbon.
@@ -84,6 +123,10 @@ pub enum CanvasCommand {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", content = "args", rename_all = "kebab-case")]
 pub enum PreviewAction {
+    /// Import SVG artwork as editable vector layers.
+    ImportSvg(ImportSvg),
+    /// Export the selected layer and descendants.
+    ExportSvg(ExportSvg),
     /// Read this session's draft, or the saved canvas before its first edit.
     Read,
     /// Preview a layer edit and return its layer ID.

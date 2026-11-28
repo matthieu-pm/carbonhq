@@ -22,3 +22,9 @@ Create a Vector layer from SVG path data with `layer add Vector PAGE --path "M0 
 ## Edit a canvas beside a conversation
 
 When a conversation uses a canvas, its **Design** button appears beside the other session tools. A canvas the agent creates or opens in a conversation shows there, beside the chat, without leaving the conversation. Click the button to edit the most recently used canvas while you chat. To open another linked canvas, choose its name under **Design canvases** in the pinned summary. Edits save to the same project file you see in the Design workspace.
+
+## Import and export SVG
+
+Paste SVG artwork, drop SVG files on the board, or choose **Import SVG…** in the toolbar. Each file becomes a frame with editable vector layers. Paste into a selected frame to centre the artwork inside it. Carbon reports skipped artwork such as text, images and clipping paths.
+
+Select a layer and choose **Copy as SVG** in the inspector or press **⌘⇧C**. Select a frame and choose **Export SVG…** to save its contents. From the CLI, use `carbon canvas import-svg PAGE --file drawing.svg` and `carbon canvas export-svg LAYER --out drawing.svg`.

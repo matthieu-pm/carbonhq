@@ -1,3 +1,5 @@
+import { importSvg } from "./svgImport.js";
+import { exportSvg } from "./svgExport.js";
 import {
   effectTypes,
   presets,
@@ -276,6 +278,14 @@ export function execute(raw, command, input) {
   const { group, args } = JSON.parse(command);
   let data;
   switch (group) {
+    case "export-svg":
+      return JSON.stringify({ data: { markup: exportSvg(doc, args.id) } });
+    case "import-svg": {
+      const { layers, root, dropped } = importSvg(args.markup, args);
+      doc.elements.push(...layers);
+      data = { root, layers: layers.map(l => l.id), dropped };
+      break;
+    }
     case "read":
       return JSON.stringify({ data: doc });
     case "page":
