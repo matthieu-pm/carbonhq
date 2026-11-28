@@ -98,7 +98,7 @@ export function CanvasMarkup({
   const locked = useRef(false);
   const saved = typeof selection === "string";
   const pin = saved ? page.comments?.find(p => p.id === selection) : selection;
-  const drawingTool = tool === "Pen" || tool === "Comment";
+  const drawingTool = tool === "Markup" || tool === "Comment";
   const hasMarkup = drawingTool || pin || page.strokes?.length || page.comments?.length;
   const view = useSyncExternalStore(camera.subscribe, hasMarkup ? camera.get : () => initialView);
   function position(e: { clientX: number; clientY: number }): InkPoint {

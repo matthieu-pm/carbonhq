@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { VectorOverlay, type VectorControls } from "./VectorOverlay";
 import { VectorShape } from "./VectorShape";
 import { commitPreview } from "./geometryPreview";
 import { editLayer } from "./layerEdit";
@@ -38,7 +39,7 @@ import {
 import { CanvasCamera, zoomAt, type View } from "./canvasCamera";
 import { CanvasMarkup } from "./CanvasMarkup";
 
-export type Tool = "Select" | "Hand" | "Pen" | "Comment" | LayerKind;
+export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Markup" | "Comment" | LayerKind;
 type Point = { x: number; y: number };
 type Box = Point & { w: number; h: number; angle: number };
 type Drag = {
@@ -64,6 +65,7 @@ function vector(p: Point, degrees: number): Point {
 }
 export function CanvasBoard({
   scene: savedScene,
+  vectorControls,
   agentScene,
   graphics,
   reference = false,
@@ -76,6 +78,7 @@ export function CanvasBoard({
   camera,
   session,
 }: {
+  vectorControls?: React.RefObject<VectorControls | null>;
   agentScene: GraphicsScene;
   scene: GraphicsScene;
   graphics: boolean;
@@ -89,6 +92,11 @@ export function CanvasBoard({
   camera: CanvasCamera;
   session: CanvasSession;
 }) {
+  const fallbackControls = useRef<VectorControls>(null);
+  const controls = vectorControls ?? fallbackControls;
+  const [editId, edit] = useState<string | null>(null);
+  const vectorEditing = !!selected && selected.id === editId;
+  useEffect(() => { if (editId && !vectorEditing) edit(null); }, [editId, vectorEditing]);
   const change = session.change;
   const board = useRef<HTMLDivElement>(null);
   const gesture = useRef<Drag | null>(null);
@@ -283,8 +291,6 @@ export function CanvasBoard({
     }
     const draw = tool !== "Select";
     const layer = corner ? selected : hit;
-    if (!draw) select(layer?.id ?? null);
-    if (!draw && !corner && (!layer || find(layer.parent)?.style.display === "flex")) return;
     const parent = draw ? (hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null)) : (layer?.parent ?? null);
     // Measure the saved layout so an editor gesture cannot commit an agent's draft dimensions.
     if (scene !== savedScene) flushSync(() => setMeasuring(true));
@@ -308,6 +314,15 @@ export function CanvasBoard({
     if (parent && !parentEl) {
       const b = savedScene.byId.get(parent)?.layout;
       if (b) local = { x: point.x - b.x, y: point.y - b.y };
+    }
+    if (controls.current?.down(e, point, local, parent, parentAngle, hit)) {
+      setMeasuring(false);
+      return;
+    }
+    if (!draw) select(layer?.id ?? null);
+    if (!draw && !corner && (!layer || find(layer.parent)?.style.display === "flex")) {
+      setMeasuring(false);
+      return;
     }
     const el = layer && node(layer.id);
     const bounds = layer && savedScene.byId.get(layer.id)?.layout;
@@ -506,13 +521,19 @@ export function CanvasBoard({
         backgroundColor: `color-mix(in srgb, ${resolve(page.background, doc.tokens)} ${percent(resolve(page.opacity ?? "100%", doc.tokens))}, transparent)`,
       }}
       onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onLostPointerCapture={() => {
+      onDoubleClick={e => {
+        const hit = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest("[data-layer]")).find(Boolean);
+        controls.current?.double(e, find(hit?.getAttribute("data-layer") ?? null));
+      }}
+      onPointerMove={e => { controls.current?.move(e); move(e); }}
+      onPointerUp={e => { controls.current?.up(e); up(e); }}
+      onLostPointerCapture={e => {
+        controls.current?.cancel(e.pointerId);
         gesture.current = null;
         setDrag(null);
       }}
-      onPointerCancel={() => {
+      onPointerCancel={e => {
+        controls.current?.cancel(e.pointerId);
         gesture.current = null;
         setDrag(null);
       }}
@@ -542,7 +563,12 @@ export function CanvasBoard({
         </div>
       </div>
       {reference && <span className="ce-reference-label">DOM reference</span>}
-      {box && selected && <Selection box={box} camera={camera} />}
+      {!reference && (
+        <VectorOverlay key={"vector:" + page.id} controls={controls} camera={camera} tool={tool}
+          setTool={setTool} selected={selected} select={select} session={session} page={page.id}
+          editing={vectorEditing} setEditing={(on, id) => edit(on ? id ?? selected?.id ?? null : null)} />
+      )}
+      {box && selected && !vectorEditing && <Selection box={box} camera={camera} />}
       <CanvasMarkup
         reference={reference}
         capture={capture}

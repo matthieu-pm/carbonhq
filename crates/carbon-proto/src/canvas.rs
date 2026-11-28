@@ -363,7 +363,7 @@ pub enum ViewAction {
     Page { id: String },
     /// Select a layer or clear the selection.
     Select { id: Option<String> },
-    /// Choose Select, Hand, Frame, Rectangle, Text, Pen or Comment.
+    /// Choose Select, Hand, Frame, Rectangle, Text, Pen, Pencil, Markup or Comment.
     Tool { tool: String },
     /// Switch to Design or Theme.
     Mode { mode: String },

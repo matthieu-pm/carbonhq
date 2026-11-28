@@ -11,6 +11,8 @@ import {
   Layers,
   MousePointer2,
   Pencil,
+  PenTool,
+  Highlighter,
   MessageSquare,
   Plus,
   Square,
@@ -45,7 +47,9 @@ const tools = [
   { name: "Frame", icon: Frame, key: "F" },
   { name: "Rectangle", icon: Square, key: "R" },
   { name: "Text", icon: Type, key: "T" },
-  { name: "Pen", icon: Pencil, key: "P" },
+  { name: "Pen", icon: PenTool, key: "P" },
+  { name: "Pencil", icon: Pencil, key: "⇧P" },
+  { name: "Markup", icon: Highlighter, key: "M" },
   { name: "Comment", icon: MessageSquare, key: "C" },
 ] as const;
 
@@ -87,6 +91,7 @@ export function CanvasEditor({
   const [folded, fold] = useState(new Set<string>());
   const [pagesOpen, showPages] = useState(true);
   const [camera] = useState(() => new CanvasCamera());
+  const vectorControls = useRef<import("./VectorOverlay").VectorControls>(null);
   const root = useRef<HTMLElement>(null);
   const page = doc?.pages.find((p) => p.id === pageId) ?? doc?.pages[0];
   const [renderer, setRenderer] = useState<"Graphics" | "DOM" | "Compare">("Graphics");
@@ -204,12 +209,13 @@ export function CanvasEditor({
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (mode === "Design" && vectorControls.current?.key(e)) return;
     if (e.key === "Escape") {
       select(null);
       setTool("Select");
       return;
     }
-    const item = tools.find((t) => t.key === e.key.toUpperCase());
+    const item = tools.find((t) => t.key === (e.shiftKey && e.key.toUpperCase() === "P" ? "⇧P" : e.key.toUpperCase()));
     if (item) {
       setTool(item.name);
       e.preventDefault();
@@ -363,7 +369,8 @@ export function CanvasEditor({
                               }}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") e.currentTarget.blur();
-                                if (e.key === "Escape") {
+                                if (mode === "Design" && vectorControls.current?.key(e)) return;
+    if (e.key === "Escape") {
                                   e.currentTarget.value = p.name;
                                   e.currentTarget.blur();
                                 }
@@ -406,6 +413,7 @@ export function CanvasEditor({
             </div>}
             {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
             <CanvasBoard
+              vectorControls={vectorControls}
               scene={scene}
               agentScene={boardScene}
               graphics={renderer !== "DOM"}
