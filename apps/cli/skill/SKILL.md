@@ -311,7 +311,7 @@ When editing a frame for a user, build it in view with `preview layer` and `prev
 
 Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands for document edits. Use `--help` on a group to discover its actions. Headless edits work on the target machine, including with `--machine`.
 
-`view open` opens the named canvas in the desktop window. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's pin and a snapshot to that conversation. Sending a comment delivers a message immediately.
+A canvas you create or `view open` from a conversation is linked to it and opens in that conversation's Design tab, beside the chat. Only a Design canvas conversation's `view open` opens the Design workspace. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's pin and a snapshot to that conversation. Sending a comment delivers a message immediately.
 
 ## Markdown Pages
 

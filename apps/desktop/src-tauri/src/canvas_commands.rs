@@ -492,17 +492,20 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             target.as_deref()
         };
         if let Some(name) = name {
-            crate::session_canvases::record(
-                &owner,
-                crate::session_canvases::CanvasLink {
-                    project,
-                    folder,
-                    name: name.to_owned(),
-                    archived: false,
-                },
-                sink,
-            )
-            .await;
+            let link = crate::session_canvases::CanvasLink {
+                project,
+                folder,
+                name: name.to_owned(),
+                archived: false,
+            };
+            crate::session_canvases::record(&owner, link.clone(), sink).await;
+            // A new board opens beside the conversation that made it, never in Design.
+            if create {
+                let _ = sink.emit(
+                    "session_canvas_created",
+                    &json!({"sessionId": owner, "canvas": link}),
+                );
+            }
         }
     }
     Ok(value)

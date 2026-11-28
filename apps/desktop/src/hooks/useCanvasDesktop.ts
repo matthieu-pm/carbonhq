@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { canvasKey, type CanvasFile, type useCanvasLibrary } from "./useCanvasLibrary";
 import { canvasWindowPart, useCanvasWindow, visibility, waitForCanvasEditor, type WindowRequest } from "@/lib/canvasWindow";
-import type { CanvasChatDock } from "@/lib/canvasChat";
+import { isCanvasChat, type CanvasChatDock } from "@/lib/canvasChat";
 import { invoke } from "@/lib/transport";
 import type { SessionIndexItem } from "@/types/events";
 
@@ -15,6 +15,8 @@ type Desktop = {
   setSidebar: (show: boolean) => void;
   setControls: (show: boolean) => void;
   design: (project: string) => void;
+  /** Shows a canvas in a conversation's Design tab; false when that conversation is not here. */
+  openBeside: (sessionId: string, file: CanvasFile) => boolean;
   navigate: (forward: boolean) => void;
   send: (text: string) => Promise<void>;
 };
@@ -72,14 +74,20 @@ export function useCanvasDesktop(ui: Desktop) {
             throw Error("Canvas unavailable. Check --canvas and --folder.");
           if (action.op === "library" && folder && !inventory.folders.includes(folder))
             throw Error("Unknown folder.");
+          const file = canvas ? { project, folder, name: canvas } : null;
+          const owner = req.session_id;
+          if (action.op === "open" && file && owner && !isCanvasChat(owner) &&
+              flushSync(() => ui.openBeside(owner, file))) {
+            markUsed(file);
+            return;
+          }
           flushSync(() => {
             ui.design(project);
             library.setLocation({ project, folder, archived: action.op === "library" && action.archived });
             if (action.op === "open" && canvas) library.open({ project, folder, name: canvas });
             else library.select(null);
           });
-          if (action.op === "open" && canvas) {
-            const file = { project, folder, name: canvas };
+          if (action.op === "open" && file) {
             await waitForCanvasEditor(canvasKey(file));
             markUsed(file);
           }
