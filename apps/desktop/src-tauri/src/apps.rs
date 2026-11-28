@@ -328,16 +328,16 @@ fn installed_island(installed: &Path, running: impl Iterator<Item = (Option<Path
         .map(|(index, _)| index)
 }
 
-/// A moved or deleted bundle can't update itself. Quit its process before opening
-/// the installed helper so the old one releases its global shortcuts.
+const ISLAND_BUNDLE_ID: &str = "com.yogesh.carbon.island";
+
+/// Return the processes asked to quit so the launcher can wait for their shortcuts to be released.
 #[cfg(target_os = "macos")]
-async fn retire_other_islands(app: &Path, bundle_id: &str) -> Result<bool, String> {
+fn quit_other_islands(app: &Path) -> Result<Vec<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>, String> {
     use objc2_app_kit::NSRunningApplication;
     use objc2_foundation::NSString;
-    use tokio::time::{sleep, timeout, Duration};
 
     let installed = app.canonicalize().map_err(|err| format!("could not locate Carbon Island: {err}"))?;
-    let mut islands = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle_id))
+    let mut islands = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(ISLAND_BUNDLE_ID))
         .to_vec();
     let instances = islands.iter().map(|island| {
         let path = island.bundleURL().and_then(|url| url.to_file_path());
@@ -347,22 +347,24 @@ async fn retire_other_islands(app: &Path, bundle_id: &str) -> Result<bool, Strin
     if let Some(index) = installed_island(&installed, instances) {
         islands.swap_remove(index);
     }
-    if islands.is_empty() {
-        return Ok(false);
-    }
     for island in &islands {
         if !island.terminate() && !island.isTerminated() {
             return Err("could not quit the previous Carbon Island".into());
         }
     }
-    timeout(Duration::from_secs(5), async {
-        while islands.iter().any(|island| !island.isTerminated()) {
-            sleep(Duration::from_millis(50)).await;
+    Ok(islands)
+}
+
+/// Dictation can delay a graceful quit. Only the latest configuration should finish the handoff.
+#[cfg(target_os = "macos")]
+async fn wait_for_island_handoff(still_running: impl Fn() -> bool, superseded: impl Fn() -> bool) -> bool {
+    while !superseded() {
+        if !still_running() {
+            return true;
         }
-    })
-    .await
-    .map_err(|_| "the previous Carbon Island is still quitting")?;
-    Ok(true)
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
 }
 
 /// Writes the modifier that opens Carbon Island (`control`, `option`, `command`)
@@ -377,17 +379,24 @@ async fn retire_other_islands(app: &Path, bundle_id: &str) -> Result<bool, Strin
 /// into `apps/island/out` only writes the pick.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn configure_island(key: String) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::process::Command;
     if !matches!(key.as_str(), "control" | "option" | "command" | "off") {
         return Err(format!("unknown island key {key}"));
     }
-    // A switch to Off during a handoff must run after the pending open.
+    // A new pick supersedes a handoff still waiting for dictation to finish.
+    static REVISION: AtomicU64 = AtomicU64::new(0);
     static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let revision = REVISION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let superseded = || REVISION.load(Ordering::Relaxed) != revision;
     let _guard = CONFIGURE.lock().await;
+    if superseded() {
+        return Ok(());
+    }
     async fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
         cmd.output().await.map_err(|err| format!("could not configure the island: {err}"))
     }
-    run(Command::new("defaults").args(["write", "com.yogesh.carbon.island", "island.key", "-string", &key])).await?;
+    run(Command::new("defaults").args(["write", ISLAND_BUNDLE_ID, "island.key", "-string", &key])).await?;
     if key == "off" {
         // Exit 1 is "nothing running", which is what was asked for.
         run(Command::new("pkill").args(["-x", "Carbon Island"])).await?;
@@ -405,7 +414,11 @@ pub async fn configure_island(key: String) -> Result<(), String> {
         return Ok(());
     };
     #[cfg(target_os = "macos")]
-    let retired = retire_other_islands(&app, "com.yogesh.carbon.island").await?;
+    let retiring = quit_other_islands(&app)?;
+    #[cfg(target_os = "macos")]
+    if !wait_for_island_handoff(|| retiring.iter().any(|island| !island.isTerminated()), superseded).await {
+        return Ok(());
+    }
     let mut open = Command::new("open");
     open.arg("-g");
     // The island finds its server through the home, so a moved one must ride along.
@@ -414,11 +427,6 @@ pub async fn configure_island(key: String) -> Result<(), String> {
     }
     let out = run(open.arg(&app)).await?;
     if out.status.success() {
-        #[cfg(target_os = "macos")]
-        if retired {
-            // An already-running keeper may have lost its capture shortcut to the old copy.
-            run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.prefs"])).await?;
-        }
         run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.update"])).await?;
         return Ok(());
     }
@@ -500,7 +508,7 @@ fn island_pref_valid(name: &str, value: &str) -> bool {
 pub async fn island_prefs() -> std::collections::HashMap<String, String> {
     let reads = ISLAND_PREFS.map(|name| async move {
         let out = tokio::process::Command::new("defaults")
-            .args(["read", "com.yogesh.carbon.island", name])
+            .args(["read", ISLAND_BUNDLE_ID, name])
             .output()
             .await
             .ok()
@@ -519,7 +527,7 @@ pub async fn set_island_pref(name: String, value: String) -> Result<(), String> 
         return Err(format!("not an island setting: {name} = {value}"));
     }
     let out = Command::new("defaults")
-        .args(["write", "com.yogesh.carbon.island", &name, "-string", &value])
+        .args(["write", ISLAND_BUNDLE_ID, &name, "-string", &value])
         .output()
         .await
         .map_err(|err| format!("could not save the island setting: {err}"))?;
@@ -550,6 +558,20 @@ mod island_pref_tests {
         assert_eq!(super::installed_island(&installed, stale.clone().into_iter()), None);
         let running = [(Some(installed.clone()), 2.0), (Some(installed.clone()), 1.0)];
         assert_eq!(super::installed_island(&installed, stale.into_iter().chain(running)), Some(3));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_quit_can_finish_or_be_superseded() {
+        use tokio::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let still_running = || started.elapsed() < Duration::from_secs(10);
+        assert!(super::wait_for_island_handoff(still_running, || false).await);
+
+        let started = Instant::now();
+        let switch_off = || started.elapsed() >= Duration::from_secs(1);
+        assert!(!super::wait_for_island_handoff(|| true, switch_off).await);
     }
 
     #[test]
