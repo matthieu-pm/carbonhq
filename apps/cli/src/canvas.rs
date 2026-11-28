@@ -1,5 +1,5 @@
 use carbon_proto::{
-    canvas::{CanvasCommand, CanvasRequest},
+    canvas::{CanvasCommand, CanvasRequest, PreviewAction},
     Request, Response,
 };
 
@@ -35,6 +35,43 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             *session = super::parent_session_id();
         }
     }
+    let mut output = None;
+    match &mut args.command {
+        CanvasCommand::ImportSvg(a)
+        | CanvasCommand::Preview {
+            action: PreviewAction::ImportSvg(a),
+            ..
+        } => {
+            use std::io::Read;
+            let reader: Option<Box<dyn Read>> = if let Some(path) = a.file.take() {
+                Some(Box::new(
+                    std::fs::File::open(path).map_err(|e| e.to_string())?,
+                ))
+            } else if a.stdin.take().is_some() {
+                Some(Box::new(std::io::stdin()))
+            } else {
+                None
+            };
+            if let Some(reader) = reader {
+                let mut text = String::new();
+                reader
+                    .take((5 << 20) + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|e| e.to_string())?;
+                a.markup = Some(text);
+            }
+            let markup = a.markup.as_ref().ok_or("Provide --file, --markup or -")?;
+            if markup.len() > 5 << 20 {
+                return Err("SVG exceeds 5 MB".into());
+            }
+        }
+        CanvasCommand::ExportSvg(a)
+        | CanvasCommand::Preview {
+            action: PreviewAction::ExportSvg(a),
+            ..
+        } => output = a.out.take(),
+        _ => {}
+    }
     let request = CanvasRequest {
         session_id: super::parent_session_id(),
         project,
@@ -45,6 +82,13 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
+            if let Some(path) = output {
+                let markup = data
+                    .pointer("/data/markup")
+                    .and_then(|v| v.as_str())
+                    .ok_or("Missing SVG markup")?;
+                std::fs::write(path, markup).map_err(|e| e.to_string())?;
+            }
             println!(
                 "{}",
                 serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?

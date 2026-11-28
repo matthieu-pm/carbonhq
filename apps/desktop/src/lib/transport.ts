@@ -175,6 +175,7 @@ export const APP_COMMANDS = new Set([
   "read_file",
   "save_markdown_files",
   "save_powerpoint_file",
+  "save_svg_file",
   "browser_open",
   "browser_tabs",
   "browser_history",

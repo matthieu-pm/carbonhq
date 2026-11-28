@@ -1,3 +1,5 @@
+import { normalizePath } from "./vectorPath.js";
+
 export const tokenDefaults = {
   Color: "#1612f3",
   Opacity: "100%",
@@ -13,6 +15,7 @@ export const tokenDefaults = {
 };
 export const effectTypes = [
   "Fill",
+  "Stroke",
   "Outline",
   "Border",
   "Shadow",
@@ -100,6 +103,9 @@ export function newEffect(kind) {
         fit: "cover",
       };
       break;
+    case "Stroke":
+      fields = { color: "#000000", width: "1px", cap: "butt", join: "miter", dash: "" };
+      break;
     case "Filter":
     case "Backdrop filter":
       fields = {
@@ -137,7 +143,10 @@ export function newLayer(kind, page, parent, x, y) {
   const fill = newEffect("Fill");
   fill.fields.color =
     kind === "Text" ? (parent ? "#202020" : "#fafafa") : kind === "Frame" ? "#ffffff" : "#b9b9be";
+  const vector = kind === "Vector";
+  if (vector) fill.fields.color = "#d9d9d9";
   return {
+    ...(vector && { path: { d: "", width: 1, height: 1, fillRule: "nonzero" } }),
     id: uid(),
     page,
     parent,
@@ -146,10 +155,10 @@ export function newLayer(kind, page, parent, x, y) {
     text: kind === "Text" ? "Text" : "",
     x,
     y,
-    effects: [fill],
+    effects: vector ? [fill, newEffect("Stroke")] : [fill],
     style: {
-      width: kind === "Frame" ? "375px" : "120px",
-      height: kind === "Frame" ? "300px" : kind === "Text" ? "fit-content" : "80px",
+      width: vector ? "1px" : kind === "Frame" ? "375px" : "120px",
+      height: vector ? "1px" : kind === "Frame" ? "300px" : kind === "Text" ? "fit-content" : "80px",
       rotate: "0deg",
       opacity: "100%",
       borderRadius: "0px",
@@ -169,6 +178,40 @@ export function newLayer(kind, page, parent, x, y) {
       textAlign: "left",
     },
   };
+}
+export function pixels(value) {
+  return typeof value === "string" && /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?px$/i.test(value)
+    ? Number(value.slice(0, -2))
+    : NaN;
+}
+export function validDash(value) {
+  return (
+    value === "" ||
+    (typeof value === "string" &&
+      value.split(/ +/).every((v) => /^(?:\d+\.?\d*|\.\d+)$/.test(v) && Number.isFinite(Number(v))))
+  );
+}
+function validStroke(f) {
+  return (
+    Object.keys(f).every((k) => ["width", "cap", "join", "color", "dash"].includes(k)) &&
+    Number.isFinite(pixels(f.width)) &&
+    ["butt", "round", "square"].includes(f.cap) &&
+    ["miter", "round", "bevel"].includes(f.join) &&
+    validDash(f.dash) &&
+    !!f.color
+  );
+}
+function validPath(l) {
+  if (l.kind !== "Vector") return !Object.hasOwn(l, "path");
+  const p = l.path;
+  return (
+    p &&
+    [p.width, p.height].every((n) => Number.isFinite(n) && n > 0) &&
+    pixels(l.style.width) === p.width &&
+    pixels(l.style.height) === p.height &&
+    ["nonzero", "evenodd"].includes(p.fillRule) &&
+    normalizePath(p.d) === p.d
+  );
 }
 export function readDocument(raw) {
   const doc = JSON.parse(raw);
@@ -194,6 +237,7 @@ export function readDocument(raw) {
     effectTypes.includes(e.kind) &&
     typeof e.enabled === "boolean" &&
     strings(e.fields) &&
+    (e.kind !== "Stroke" || validStroke(e.fields)) &&
     Object.entries(e.fields).every(([key, value]) =>
       key === "image" ? !value || embeddedImage.test(value) : localCssValue(value),
     ) &&
@@ -262,8 +306,9 @@ export function readDocument(raw) {
         typeof l.text === "string" &&
         Number.isFinite(l.x) &&
         Number.isFinite(l.y) &&
-        ["Frame", "Rectangle", "Text"].includes(l.kind) &&
+        ["Frame", "Rectangle", "Text", "Vector"].includes(l.kind) &&
         strings(l.style) &&
+        validPath(l) &&
         Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) &&
         Array.isArray(l.effects) &&
         l.effects.every(validEffect) &&

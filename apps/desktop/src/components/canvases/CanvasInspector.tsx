@@ -14,7 +14,7 @@ import { LayerEffects } from "./LayerEffects";
 import type { Change } from "./CanvasTheme";
 
 import type { PageLayers } from "./graphicsScene";
-import { presets } from "./model.js";
+import { pixels, presets } from "./model.js";
 
 export const CanvasInspector = memo(function CanvasInspector({
   tree,
@@ -70,13 +70,15 @@ export const CanvasInspector = memo(function CanvasInspector({
       label={label}
       value={layer.style[key] ?? defaultValue}
       tokens={doc.tokens}
-      kinds={kinds}
+      kinds={layer.path && ["width", "height"].includes(key) ? [] : kinds}
       unit={unit}
       valid={(v) =>
-        CSS.supports(
-          key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()),
-          v,
-        )
+        layer.path && ["width", "height"].includes(key)
+          ? Number.isFinite(pixels(v)) && pixels(v) > 0
+          : CSS.supports(
+              key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()),
+              v,
+            )
       }
       onChange={(v) => style(key, v)}
     />
@@ -206,24 +208,40 @@ export const CanvasInspector = memo(function CanvasInspector({
           {choice("textTransform", "Case", ["none", "uppercase", "lowercase", "capitalize"])}
         </section>
       )}
-      <section className="ce-section">
-        <h3>Radius</h3>
-        {field("borderRadius", "Radius", ["Radius"], "px")}
-        <details open={corners} onToggle={(e) => setCorners(e.currentTarget.open)}>
-          <summary>Individual corners</summary>
-          <div className="ce-grid">
-            {["TopLeft", "TopRight", "BottomLeft", "BottomRight"].map((k) =>
-              field(
-                "border" + k + "Radius",
-                k.replace(/(Left|Right)/, " $1"),
-                ["Radius"],
-                "px",
-                resolve(layer.style.borderRadius, doc.tokens),
-              ),
-            )}
-          </div>
-        </details>
-      </section>
+      {layer.path ? (
+        <section className="ce-section">
+          <Choice
+            label="Fill rule"
+            value={layer.path.fillRule}
+            options={["nonzero", "evenodd"]}
+            onChange={(v) =>
+              update((l) => ({
+                ...l,
+                path: { ...l.path!, fillRule: v === "evenodd" ? "evenodd" : "nonzero" },
+              }))
+            }
+          />
+        </section>
+      ) : (
+        <section className="ce-section">
+          <h3>Radius</h3>
+          {field("borderRadius", "Radius", ["Radius"], "px")}
+          <details open={corners} onToggle={(e) => setCorners(e.currentTarget.open)}>
+            <summary>Individual corners</summary>
+            <div className="ce-grid">
+              {["TopLeft", "TopRight", "BottomLeft", "BottomRight"].map((k) =>
+                field(
+                  "border" + k + "Radius",
+                  k.replace(/(Left|Right)/, " $1"),
+                  ["Radius"],
+                  "px",
+                  resolve(layer.style.borderRadius, doc.tokens),
+                ),
+              )}
+            </div>
+          </details>
+        </section>
+      )}
       <section className="ce-section">
         <h3>Blending</h3>
         {field("opacity", "Opacity", ["Opacity"], "%")}

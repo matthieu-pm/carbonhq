@@ -73,6 +73,21 @@ pub async fn save_powerpoint_file(
     .map_err(|e| e.to_string())?
 }
 
+/// Let the reader choose where the canvas export is written.
+#[tauri::command]
+pub async fn save_svg_file(app: tauri::AppHandle, title: String, markup: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        if let Some(picked) = app.dialog().file()
+            .set_file_name(format!("{}.svg", file_name(&title)))
+            .add_filter("SVG", &["svg"])
+            .blocking_save_file()
+        {
+            std::fs::write(picked.into_path().map_err(|e| e.to_string())?, markup).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// A title as a file name: path separators and control characters out, and
 /// never empty or hidden.
 fn file_name(title: &str) -> String {

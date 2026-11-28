@@ -70,6 +70,7 @@ export function Field({
   tokens = [],
   kinds = [],
   unit = "",
+  allowEmpty = false,
   valid,
 }: {
   label: string;
@@ -78,6 +79,7 @@ export function Field({
   tokens?: Token[];
   kinds?: TokenKind[];
   unit?: string;
+  allowEmpty?: boolean;
   valid?: (value: string) => boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function Field({
           if (kinds.includes("Opacity")) v = normalizeToken("Opacity", v);
           else if (unit && /^-?(?:\d+\.?\d*|\.\d+)$/.test(v)) v += unit;
           if (color && /^[0-9a-f]{3,4}$|^[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v)) v = "#" + v;
-          if (v && (!valid || (localCssValue(v) && valid(v)))) onChange(v);
+          if ((v || allowEmpty) && (!valid || (localCssValue(v) && valid(v)))) onChange(v);
           setDraft(null);
         }}
         onKeyDown={(e) => {
