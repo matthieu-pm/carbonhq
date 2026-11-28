@@ -53,6 +53,13 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
             )?;
             ctx.globals().set("crypto", crypto)?;
             ctx.globals().set(
+                "validCanvasColor",
+                Function::new(ctx.clone(), |value: String| {
+                    use lightningcss::{traits::Parse, values::color::CssColor};
+                    CssColor::parse_string(&value).is_ok()
+                })?,
+            )?;
+            ctx.globals().set(
                 "parseCanvasYaml",
                 Function::new(ctx.clone(), |source: String| {
                     serde_yaml_ng::from_str::<Value>(&source)
@@ -61,6 +68,11 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
                             rquickjs::Error::new_from_js_message("YAML", "tokens", e.to_string())
                         })
                 })?,
+            )?;
+            Module::declare(
+                ctx.clone(),
+                "vectorPath.js",
+                include_bytes!("../../src/components/canvases/vectorPath.js").as_slice(),
             )?;
             Module::declare(
                 ctx.clone(),
@@ -668,6 +680,49 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[test]
+    fn replaces_vector_geometry_in_quickjs() {
+        let run = |doc: &str, args: Value| {
+            let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
+            evaluate(doc, &cmd, "").unwrap()
+        };
+        let add = run(
+            r#"{"version":1,"elements":[]}"#,
+            json!({"op":"add","kind":"Vector","page":"page-1","path":"m4 5h8","x":10}),
+        );
+        let replace = run(
+            &add.content.unwrap(),
+            json!({"op":"path","id":add.data["id"],"d":"m2 3v9"}),
+        );
+        let doc: Value = serde_json::from_str(&replace.content.unwrap()).unwrap();
+        let l = &doc["elements"][0];
+        let command = |group: &str, args: Value| {
+            serde_json::from_value(json!({"group": group, "args": args})).unwrap()
+        };
+        let raw = doc.to_string();
+        let resize = command(
+            "layer",
+            json!({"op":"resize","id":l["id"],"width":"4px","height":"18px"}),
+        );
+        let resized: Value =
+            serde_json::from_str(&evaluate(&raw, &resize, "").unwrap().content.unwrap()).unwrap();
+        assert_eq!(resized["elements"][0]["path"]["d"], "M0 0 L0 18");
+        let set_color = |value: &str| {
+            command(
+                "effect",
+                json!({"op":"set","layer":l["id"],"id":l["effects"][1]["id"],"field":"color","value":value}),
+            )
+        };
+        assert!(evaluate(&raw, &set_color("oklch(55% 0.2 270)"), "").is_ok());
+        assert!(evaluate(&raw, &set_color("unknown-paint"), "").is_err());
+        assert_eq!(l["x"], 16);
+        assert_eq!(l["y"], 8);
+        assert_eq!(
+            l["path"],
+            json!({"d":"M0 0 L0 9","width":1,"height":9,"fillRule":"nonzero"})
+        );
+    }
 
     #[tokio::test]
     async fn ending_a_turn_discards_only_its_owners_previews() {

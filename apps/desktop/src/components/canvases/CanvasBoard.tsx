@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { VectorShape } from "./VectorShape";
 import { commitPreview } from "./geometryPreview";
 import { editLayer } from "./layerEdit";
 import {
@@ -13,6 +14,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  degrees,
   layerAppearance,
   newLayer,
   percent,
@@ -59,13 +61,6 @@ function vector(p: Point, degrees: number): Point {
     c = Math.cos(rad),
     s = Math.sin(rad);
   return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
-}
-function degrees(value = "0deg") {
-  const n = parseFloat(value) || 0;
-  if (value.endsWith("turn")) return n * 360;
-  if (value.endsWith("grad")) return n * 0.9;
-  if (value.endsWith("rad")) return (n * 180) / Math.PI;
-  return n;
 }
 export function CanvasBoard({
   scene: savedScene,
@@ -271,7 +266,9 @@ export function CanvasBoard({
     for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
       if (el === root) break;
       if (!root.contains(el)) continue;
-      const id = el.getAttribute("data-layer") ?? el.getAttribute("data-frame-label");
+      const id =
+        (el instanceof SVGElement ? el.closest("[data-layer]") : el)?.getAttribute("data-layer") ??
+        el.getAttribute("data-frame-label");
       if (id) {
         hit = find(id);
         break;
@@ -415,7 +412,7 @@ export function CanvasBoard({
       };
       return (
         <div key={l.id} data-layer={l.id} aria-label={l.name} style={style}>
-          {body}
+          {l.path ? <VectorShape layer={l} tokens={doc.tokens} zoom={viewport.zoom} /> : body}
         </div>
       );
     }

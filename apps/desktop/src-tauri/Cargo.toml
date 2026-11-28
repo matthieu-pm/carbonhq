@@ -30,6 +30,7 @@ rmcp = { version = "3.10", default-features = false, features = ["client", "auth
 async-trait = "0.1"
 zeroize = "1"
 semver = "1"
+lightningcss = { version = "1.0.0-alpha.71", default-features = false }
 shell-words = "1"
 
 anyhow = "1.0.103"

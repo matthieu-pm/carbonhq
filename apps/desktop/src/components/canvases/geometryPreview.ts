@@ -9,6 +9,11 @@ export function commitPreview(doc: Document, original: Layer, base: GraphicsScen
   const painted = preview.byId.get(original.id)?.layer;
   if (!painted) return;
   const next = editLayer(doc, original, () => painted);
+  if (
+    original.path &&
+    (original.style.width !== painted.style.width || original.style.height !== painted.style.height)
+  )
+    return next;
   commits.set(base, { elements: next.elements, preview });
   return next;
 }

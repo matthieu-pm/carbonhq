@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
 import { CanvasEditor } from "@/components/canvases/CanvasEditor";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
-import { newLayer } from "@/components/canvases/document";
+import { newEffect, newLayer } from "@/components/canvases/document";
 import { Button } from "@/components/ui/button";
 import DictateControl from "@/components/composer/DictateControl";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -15,10 +15,26 @@ import "../App.css";
 const file = { project: "/Users/demo/carbon", folder: "", name: "Home" };
 const frame = { ...newLayer("Frame", "page-1", null, 80, 60), name: "Home" };
 const card = { ...newLayer("Rectangle", "page-1", frame.id, 24, 24), name: "Card" };
+function vector(name: string, x: number, y: number, d: string, width: number, height: number) {
+  const layer = newLayer("Vector", "page-1", frame.id, x, y);
+  layer.name = name;
+  layer.path = { d, width, height, fillRule: "nonzero" };
+  Object.assign(layer.style, { width: width + "px", height: height + "px" });
+  return layer;
+}
+const wave = vector("Wave", 28, 155, "M0 30 C20 0 70 0 90 30 L90 75 L0 75 Z", 90, 75);
+Object.assign(wave.effects[0].fields, { type: "Linear", color: "#6840d6", end: "#fc85ab" });
+wave.effects.push(newEffect("Shadow"));
+const line = vector("Dashed line", 170, 65, "M0 40 C25 40 45 0 90 0", 90, 40);
+line.effects[0].enabled = false;
+Object.assign(line.effects[1].fields, { cap: "round", dash: "6 4" });
+const ring = vector("Cutout", 185, 155, "M0 0 L65 0 L65 65 L0 65 Z M15 15 L50 15 L50 50 L15 50 Z", 65, 65);
+ring.path!.fillRule = "evenodd";
+ring.style.rotate = "15deg";
 let saved = JSON.stringify({
   version: 1,
   pages: [{ id: "page-1", name: "Page 1", background: "#282828" }],
-  elements: [frame, card],
+  elements: [frame, card, wave, line, ring],
   tokens: [],
 });
 

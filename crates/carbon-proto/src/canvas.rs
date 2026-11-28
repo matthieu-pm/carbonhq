@@ -132,10 +132,13 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         page: Option<String>,
     },
-    /// Create a Frame, Rectangle or Text layer.
+    /// Create a Frame, Rectangle, Text or Vector layer.
     Add {
         kind: String,
         page: String,
+        /// SVG path data, required for Vector layers.
+        #[cfg_attr(feature = "clap", arg(long))]
+        path: Option<String>,
         #[cfg_attr(feature = "clap", arg(long))]
         parent: Option<String>,
         #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
@@ -145,6 +148,8 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         name: Option<String>,
     },
+    /// Replace the geometry of a Vector layer.
+    Path { id: String, d: String },
     /// Rename a layer.
     Rename { id: String, name: String },
     /// Set text content.

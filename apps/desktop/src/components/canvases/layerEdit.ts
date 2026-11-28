@@ -1,3 +1,5 @@
+import { resizePath } from "./vectorPath.js";
+import { pixels } from "./model.js";
 import type { Document, Layer } from "./document";
 
 // Weak keys let undo use the same edit in reverse without retaining discarded history.
@@ -12,7 +14,13 @@ export function editLayer(doc: Document, target: Layer, update: (layer: Layer) =
   let index = before.indexOf(target);
   if (index < 0) index = before.findIndex((layer) => layer.id === target.id);
   if (index < 0) return doc;
-  const layer = update(before[index]);
+  let layer = update(before[index]);
+  if (layer.path) {
+    const width = pixels(layer.style.width),
+      height = pixels(layer.style.height);
+    if (width !== layer.path.width || height !== layer.path.height)
+      layer = { ...layer, path: resizePath(layer.path, width, height) };
+  }
   if (layer === before[index]) return doc;
   const elements = before.slice();
   elements[index] = layer;
