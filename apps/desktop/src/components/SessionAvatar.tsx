@@ -1,10 +1,11 @@
-import BotAvatar from "@/components/BotAvatar";
+import CrewAvatar from "@/components/CrewAvatar";
 
 /// Session references share the crew's character even after the session is retitled.
-export default function SessionAvatar({ sessionId, className }: {
+export default function SessionAvatar({ sessionId, size, className }: {
   sessionId: string;
   name: string;
+  size?: number;
   className?: string;
 }) {
-  return <BotAvatar seed={sessionId} className={className} />;
+  return <CrewAvatar sessionId={sessionId} size={size} className={className} />;
 }

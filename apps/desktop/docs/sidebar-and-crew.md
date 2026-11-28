@@ -42,6 +42,8 @@
 
 **Running members and pending questions stay visible; finished members collapse into an avatar stack and a done count.** Clicking the stack expands their rows. Clicking a finished member opens its conversation, like a running member.
 
+**A crew session's face is a `bot-avatars` character, and a subagent's is not** ([CrewAvatar.tsx](../src/components/CrewAvatar.tsx), [crewAvatars.ts](../src/lib/crewAvatars.ts)). The shape is hashed from the session id over our own copy of the type list, append only, so a library release never re-faces a session. It is the same character in the Crew rows, the sidebar's child rows and the "sent a message" pills. A running turn hops (`working`), a question looks around (`default`), anything else sleeps. The theme is passed in, since the library's `auto` reads `data-theme` as a mode and Carbon puts the palette there. Subagents keep open-bot-avatar's flat bots. [bot-avatars.html](../demo/bot-avatars.html) shows every shape in every state.
+
 **Rows within each group are newest first by `created`, not `modified`.** The sidebar's ordering moves a row every time its turn ends, which here would slide an open transcript out from under somebody reading it.
 
 **The summary scrolls the rows and their question cards.** Pending cards keep their natural height and scroll into view when a new request arrives.

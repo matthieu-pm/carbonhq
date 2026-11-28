@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleDashed, Eye } from "lucide-react";
 
-import BotAvatar from "@/components/BotAvatar";
 import Chat from "@/components/Chat";
+import CrewAvatar from "@/components/CrewAvatar";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -18,6 +18,7 @@ import type { PaneChat } from "@/components/SplitView";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PaneState } from "@/hooks/useSessions";
 import type { CrewRow } from "@/lib/crew";
+import { crewAvatarState } from "@/lib/crewAvatars";
 import { truncate } from "@/lib/format";
 import { toolArgument } from "@/lib/tools";
 import { buildTranscript } from "@/lib/transcript";
@@ -86,7 +87,7 @@ export default function Crew({
             setDoneExpanded(!expanded);
           }}>
           <span className="flex shrink-0 -space-x-1">
-            {done.slice(0, 3).map((row) => <BotAvatar key={row.item.sessionId} seed={row.item.sessionId} />)}
+            {done.slice(0, 3).map((row) => <CrewAvatar key={row.item.sessionId} sessionId={row.item.sessionId} state="sleeping" />)}
           </span>
           <span className="flex-1">{done.length} done</span>
         </button>
@@ -310,5 +311,5 @@ const TIP_DELAY = 700;
 
 /// The same session id draws the same character in the crew and message references.
 function RowAvatar({ row }: { row: CrewRow }) {
-  return <BotAvatar seed={row.item.sessionId} working={row.busy} className="ml-0.5" />;
+  return <CrewAvatar sessionId={row.item.sessionId} state={crewAvatarState(row)} className="ml-0.5" />;
 }
