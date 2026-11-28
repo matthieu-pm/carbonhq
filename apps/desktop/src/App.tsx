@@ -1,7 +1,7 @@
 import { useCanvasDesktop } from "@/hooks/useCanvasDesktop";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { invoke, listen, LOCAL, noteSession, serverOfPath } from "@/lib/transport";
+import { invoke, listen, LOCAL, noteSession, qualify, serverOfPath } from "@/lib/transport";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ExternalLink, FileDiff, MessageSquare, Minimize2, Plus } from "lucide-react";
 import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToolTab";
@@ -135,6 +135,7 @@ import {
   CanvasComposerSlot,
   canvasDraftKey,
   focusCanvasComposer,
+  isCanvasChat,
   replaceDeletedCanvasChat,
   tabTitle,
   useCanvasChat,
@@ -1521,22 +1522,42 @@ function App() {
     sessionAttachments.length > 0;
 
   const canvasLinks = selectedSession?.canvases ?? sessionIndexItems.find(item => item.sessionId === selectedSessionId)?.canvases;
-  const canvases = canvasLinks?.filter(file => !file.archived);
-  const hasDesignTab = !!canvases?.length;
-  const [canvasPicks, setCanvasPicks] = useState<Record<string, string>>({});
-  const selectedCanvas = canvases?.find(file => canvasKey(file) === canvasPicks[selectedSessionId ?? ""]) ?? canvases?.[0];
+  const [canvasPicks, setCanvasPicks] = useState<Record<string, CanvasFile>>({});
+  const canvasPick = selectedSessionId ? canvasPicks[selectedSessionId] : undefined;
+  const isPick = (file: CanvasFile) => !!canvasPick && canvasKey(file) === canvasKey(canvasPick);
+  // A canvas opened for this conversation draws before its link reaches the index.
+  const pendingCanvas: CanvasFile[] = canvasPick && !canvasLinks?.some(isPick) ? [canvasPick] : [];
+  const canvases: CanvasFile[] = [...pendingCanvas, ...(canvasLinks?.filter(file => !file.archived) ?? [])];
+  const hasDesignTab = canvases.length > 0;
+  const selectedCanvas = canvases.find(isPick) ?? canvases[0];
   const markCanvasUsed = (file: CanvasFile) => {
-    if (selectedSessionId && canvases?.[0] && canvasKey(file) !== canvasKey(canvases[0])) {
+    if (selectedSessionId && (!canvasLinks?.[0] || canvasKey(file) !== canvasKey(canvasLinks[0]))) {
       linkCanvas(selectedSessionId, canvasPath(file));
     }
   };
-  const openSessionCanvas = (file: CanvasFile) => {
-    if (!selectedSessionId) return;
-    markCanvasUsed(file);
-    setCanvasPicks(picks => ({ ...picks, [selectedSessionId]: canvasKey(file) }));
-    if (viewTab === "design") setViewTab("chat");
-    changeDock(d => dockTab(d, "design"));
+  /// Docks the Design tab beside a conversation, which need not be the one on screen.
+  const openSessionCanvas = (file: CanvasFile, id = selectedSessionId) => {
+    if (!id) return;
+    if (id === selectedSessionId) markCanvasUsed(file);
+    setCanvasPicks(picks => ({ ...picks, [id]: file }));
+    setViewTabs(prev => prev[id] === "design" ? { ...prev, [id]: "chat" } : prev);
+    changeDock(d => dockTab(d, "design"), id);
   };
+  const openCanvasBeside = (id: string, file: CanvasFile) => {
+    if (![...sessions, ...sessionIndexItems].some(item => item.sessionId === id)) return false;
+    openSessionCanvas(file, id);
+    return true;
+  };
+  const openCanvasBesideRef = useRef(openCanvasBeside);
+  openCanvasBesideRef.current = openCanvasBeside;
+  useEffect(() => {
+    const off = listen<{ sessionId: string; canvas: CanvasFile }>("session_canvas_created", ({ payload, server }) => {
+      if (isCanvasChat(payload.sessionId)) return;
+      const { project, folder, name } = payload.canvas;
+      openCanvasBesideRef.current(payload.sessionId, { project: qualify(project, server), folder, name });
+    });
+    return () => void off.then(stop => stop());
+  }, []);
 
   const tabs = tabOrder({
     design: hasDesignTab,
@@ -3078,6 +3099,7 @@ function App() {
       setPeek(false);
       setSpacesPeek(false);
     },
+    openBeside: openCanvasBeside,
     navigate: forward => {
       if (!(forward ? canForward : canBack)) throw Error("No history in that direction.");
       goHistory(forward ? 1 : -1);
