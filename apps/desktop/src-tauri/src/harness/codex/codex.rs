@@ -604,7 +604,11 @@ async fn read_stdout(
             Incoming::Request { id, method, params } => {
                 block_replay(handles, &mapper, &status, "The turn requested a tool or unverified action.").await?;
                 if method == "item/tool/requestUserInput" {
-                    questions::raise(handles, &mapper, id, params)?;
+                    if let Err(error) = questions::raise(handles, &mapper, id.clone(), params) {
+                        let detail = error.to_string();
+                        record_failure(Codex, &handles.session_id, "unsupported_request", &detail, &line).await;
+                        let _ = handles.client.respond_err(id, -32602, &detail);
+                    }
                     continue;
                 }
                 let kind = ApprovalKind::for_method(&method);

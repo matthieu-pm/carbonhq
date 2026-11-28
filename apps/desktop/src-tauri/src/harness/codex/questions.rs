@@ -1,7 +1,13 @@
-use super::{mapper::Mapper, rpc::RequestId, ReaderHandles};
+use super::{
+    mapper::Mapper,
+    rpc::{RequestId, RpcClient},
+    ReaderHandles,
+};
 use crate::events::{AgentEventPayload, PermissionBehavior, Question, QuestionOption};
-use crate::harness::claude_code::permissions::{rpc_request_id, PendingRequest, Reply};
-use anyhow::{ensure, Result};
+use crate::harness::claude_code::permissions::{
+    rpc_request_id, PendingPermissions, PendingRequest, Reply,
+};
+use anyhow::{bail, ensure, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -82,10 +88,7 @@ fn card(
 }
 
 /// Skipped questions stay absent, and even an answer containing a comma is one choice.
-pub(crate) fn answer(
-    question_ids: &HashMap<String, String>,
-    answers: &HashMap<String, String>,
-) -> Value {
+fn answer(question_ids: &HashMap<String, String>, answers: &HashMap<String, String>) -> Value {
     let by_id: HashMap<_, _> = answers
         .iter()
         .filter_map(|(question, value)| {
@@ -103,17 +106,33 @@ pub(super) fn raise(
     params: Value,
 ) -> Result<()> {
     let request_id = rpc_request_id();
-    match card(params, id.clone(), &request_id) {
-        Ok((pending, payload)) => {
-            handles
-                .pending
-                .lock()
-                .expect("pending permissions mutex poisoned")
-                .insert(request_id, pending);
-            handles.app.emit("agent_event", mapper.synthesize(payload))
-        }
-        Err(err) => handles.client.respond_err(id, -32602, &err.to_string()),
-    }
+    let (pending, payload) = card(params, id, &request_id)?;
+    handles
+        .pending
+        .lock()
+        .expect("pending permissions mutex poisoned")
+        .insert(request_id, pending);
+    handles.app.emit("agent_event", mapper.synthesize(payload))
+}
+
+/// Keep a failed reply available for reader cleanup when the Codex writer closes.
+pub(crate) fn respond(
+    pending: &PendingPermissions,
+    client: &RpcClient,
+    request_id: &str,
+    answers: &HashMap<String, String>,
+) -> Result<PendingRequest> {
+    let mut guard = pending.lock().expect("pending permissions mutex poisoned");
+    let Some(Reply::CodexQuestions {
+        rpc_id,
+        question_ids,
+        ..
+    }) = guard.get(request_id).map(|request| &request.reply)
+    else {
+        bail!("no pending Codex question {request_id}");
+    };
+    client.respond(rpc_id.clone(), answer(question_ids, answers))?;
+    Ok(guard.remove(request_id).expect("just read under this lock"))
 }
 
 /// Codex can withdraw a pending question before the reader submits the card.
@@ -214,6 +233,60 @@ mod tests {
             .unwrap()
             .contains_key(cards[1].as_str().unwrap()));
         assert!(replies.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_closed_writer_leaves_the_captured_question_for_cleanup() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let client = RpcClient::over(tx);
+        let (events_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let handles = ReaderHandles {
+            session_id: "session".into(),
+            session_cwd: "/tmp".into(),
+            client,
+            pending: Default::default(),
+            app: crate::sink::Sink::new(move |_, event| events_tx.send(event).unwrap()),
+        };
+        let mapper = Mapper::new(handles.session_id.clone(), Default::default());
+        let capture = include_str!("fixtures/request_user_input.json");
+        for writer_closed in [false, true] {
+            let super::super::rpc::Incoming::Request { id, method, params } =
+                handles.client.accept(capture).await
+            else {
+                panic!("expected a request")
+            };
+            assert_eq!(method, "item/tool/requestUserInput");
+            raise(&handles, &mapper, id, params).unwrap();
+            let ask = events.try_recv().unwrap();
+            let card = &ask["payload"];
+            let request_id = card["requestId"].as_str().unwrap();
+            let question = &card["questions"][0];
+            assert_eq!(question["options"][1]["label"], "Spaces");
+            let answers = HashMap::from([(
+                question["question"].as_str().unwrap().into(),
+                "Spaces".into(),
+            )]);
+            if writer_closed {
+                rx.close();
+                assert!(respond(&handles.pending, &handles.client, request_id, &answers).is_err());
+                retire(&handles, &mapper, |_, _| true);
+                let dismissed = events.try_recv().unwrap();
+                assert_eq!(dismissed["payload"]["requestId"], request_id);
+                assert_eq!(dismissed["payload"]["automatic"], true);
+            } else {
+                respond(&handles.pending, &handles.client, request_id, &answers).unwrap();
+                let crate::harness::rpc::Outbound::Line(reply) = rx.try_recv().unwrap() else {
+                    panic!("expected a reply")
+                };
+                assert_eq!(
+                    serde_json::from_str::<Value>(&reply).unwrap(),
+                    json!({
+                        "jsonrpc":"2.0", "id":0, "result":{"answers":{"indentation":{"answers":["Spaces"]}}}
+                    })
+                );
+            }
+            assert!(handles.pending.lock().unwrap().is_empty());
+        }
     }
 
     #[test]

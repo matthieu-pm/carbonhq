@@ -3446,45 +3446,30 @@ impl Session {
             bail!("that pi session is no longer running");
         }
 
-        let pending = {
-            let mut guard = self
-                .pending_permissions
-                .lock()
-                .expect("pending permissions mutex poisoned");
-
-            if matches!(self.stdin, Transport::Rpc(_)) {
-                anyhow::ensure!(
-                    guard.get(request_id).is_some_and(|p| matches!(p.reply, Reply::CodexQuestions { .. })),
-                    "no pending Codex question {request_id}"
-                );
-            }
-            guard
+        let pending = if let Transport::Rpc(thread) = &self.stdin {
+            crate::harness::codex::questions::respond(
+                &self.pending_permissions, &thread.client, request_id, &answers,
+            )?
+        } else {
+            let pending = self.pending_permissions.lock()
+                .expect("pending permissions mutex poisoned")
                 .remove(request_id)
-                .with_context(|| format!("no pending permission request {request_id}"))?
+                .with_context(|| format!("no pending permission request {request_id}"))?;
+            match (&self.stdin, &pending.reply) {
+                (Transport::Grok(session), Reply::Rpc(rpc_id)) => {
+                    let result = crate::harness::grok::permissions::question_answer(&answers);
+                    session.client.respond(rpc_id.clone(), result)?;
+                }
+                _ => {
+                    write_line(
+                        self.stdin.lines()?,
+                        &answer_response(request_id, &pending, &answers),
+                    )
+                    .await?;
+                }
+            }
+            pending
         };
-
-        // grok asks as a JSON-RPC peer, so the answer names the id it asked
-        // with — and its result is an **internally tagged enum** rather than
-        // Claude Code's "allow with the answers folded into the tool's own
-        // input". Every shape without that `outcome` tag is refused outright,
-        // which fails the tool; see `grok::permissions::question_answer`.
-        match (&self.stdin, &pending.reply) {
-            (Transport::Rpc(thread), Reply::CodexQuestions { rpc_id, question_ids, .. }) => {
-                let result = crate::harness::codex::questions::answer(question_ids, &answers);
-                thread.client.respond(rpc_id.clone(), result)?;
-            }
-            (Transport::Grok(session), Reply::Rpc(rpc_id)) => {
-                let result = crate::harness::grok::permissions::question_answer(&answers);
-                session.client.respond(rpc_id.clone(), result)?;
-            }
-            _ => {
-                write_line(
-                    self.stdin.lines()?,
-                    &answer_response(request_id, &pending, &answers),
-                )
-                .await?;
-            }
-        }
 
         let decision = dialog_decided(
             &self.id,
