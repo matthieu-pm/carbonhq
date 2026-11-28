@@ -3452,6 +3452,12 @@ impl Session {
                 .lock()
                 .expect("pending permissions mutex poisoned");
 
+            if matches!(self.stdin, Transport::Rpc(_)) {
+                anyhow::ensure!(
+                    guard.get(request_id).is_some_and(|p| matches!(p.reply, Reply::CodexQuestions { .. })),
+                    "no pending Codex question {request_id}"
+                );
+            }
             guard
                 .remove(request_id)
                 .with_context(|| format!("no pending permission request {request_id}"))?
@@ -3463,6 +3469,10 @@ impl Session {
         // input". Every shape without that `outcome` tag is refused outright,
         // which fails the tool; see `grok::permissions::question_answer`.
         match (&self.stdin, &pending.reply) {
+            (Transport::Rpc(thread), Reply::CodexQuestions { rpc_id, question_ids, .. }) => {
+                let result = crate::harness::codex::questions::answer(question_ids, &answers);
+                thread.client.respond(rpc_id.clone(), result)?;
+            }
             (Transport::Grok(session), Reply::Rpc(rpc_id)) => {
                 let result = crate::harness::grok::permissions::question_answer(&answers);
                 session.client.respond(rpc_id.clone(), result)?;

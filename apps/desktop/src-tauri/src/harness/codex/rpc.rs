@@ -72,7 +72,7 @@ impl From<i64> for RequestId {
 }
 
 impl RequestId {
-    fn of(value: &Value) -> Option<Self> {
+    pub(super) fn of(value: &Value) -> Option<Self> {
         match value {
             Value::Number(n) => n.as_i64().map(RequestId::Num),
             Value::String(s) => Some(RequestId::Str(s.clone())),
