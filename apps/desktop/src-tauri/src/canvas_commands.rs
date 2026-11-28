@@ -53,13 +53,6 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
             )?;
             ctx.globals().set("crypto", crypto)?;
             ctx.globals().set(
-                "validCanvasColor",
-                Function::new(ctx.clone(), |value: String| {
-                    use lightningcss::{traits::Parse, values::color::CssColor};
-                    CssColor::parse_string(&value).is_ok()
-                })?,
-            )?;
-            ctx.globals().set(
                 "parseCanvasYaml",
                 Function::new(ctx.clone(), |source: String| {
                     serde_yaml_ng::from_str::<Value>(&source)
@@ -715,7 +708,7 @@ mod preview_tests {
             )
         };
         assert!(evaluate(&raw, &set_color("oklch(55% 0.2 270)"), "").is_ok());
-        assert!(evaluate(&raw, &set_color("unknown-paint"), "").is_err());
+        assert!(evaluate(&raw, &set_color("url(external.svg)"), "").is_err());
         assert_eq!(l["x"], 16);
         assert_eq!(l["y"], 8);
         assert_eq!(

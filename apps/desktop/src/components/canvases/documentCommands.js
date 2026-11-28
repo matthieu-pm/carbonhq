@@ -165,14 +165,9 @@ function effectAction(doc, a, input) {
   switch (a.op) {
     case "set":
       if (["constructor", "__proto__", "prototype"].includes(a.field)) throw Error("Unknown effect field.");
-      if (e.kind === "Stroke" && a.field === "color") {
-        const token = a.value.startsWith("@") && doc.tokens.find((t) => "@" + t.id === a.value);
-        if (
-          !(token
-            ? token.kind === "Color"
-            : (globalThis.CSS?.supports("color", a.value) ?? globalThis.validCanvasColor(a.value)))
-        )
-          throw Error("Choose a CSS color or a Color token.");
+      if (e.kind === "Stroke" && a.field === "color" && a.value.startsWith("@")) {
+        const token = doc.tokens.find((t) => "@" + t.id === a.value);
+        if (token?.kind !== "Color") throw Error("Choose a Color token.");
       }
       e.fields[a.field] = a.value;
       break;
