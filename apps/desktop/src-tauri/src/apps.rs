@@ -316,6 +316,55 @@ pub async fn open_in_app(app_path: String, path: String) -> Result<(), String> {
     Err(crate::git::stderr_or(&out, || format!("could not open {path}")))
 }
 
+/// During an in-place update two processes can share the installed path. Keep the newer one.
+#[cfg(target_os = "macos")]
+fn installed_island(installed: &Path, running: impl Iterator<Item = (Option<PathBuf>, f64)>) -> Option<usize> {
+    running
+        .enumerate()
+        .filter_map(|(index, (path, launched))| {
+            (path?.canonicalize().ok()? == installed).then_some((index, launched))
+        })
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
+}
+
+/// A moved or deleted bundle can't update itself. Quit its process before opening
+/// the installed helper so the old one releases its global shortcuts.
+#[cfg(target_os = "macos")]
+async fn retire_other_islands(app: &Path, bundle_id: &str) -> Result<bool, String> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    use tokio::time::{sleep, timeout, Duration};
+
+    let installed = app.canonicalize().map_err(|err| format!("could not locate Carbon Island: {err}"))?;
+    let mut islands = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle_id))
+        .to_vec();
+    let instances = islands.iter().map(|island| {
+        let path = island.bundleURL().and_then(|url| url.to_file_path());
+        let launched = island.launchDate().map_or(0.0, |date| date.timeIntervalSince1970());
+        (path, launched)
+    });
+    if let Some(index) = installed_island(&installed, instances) {
+        islands.swap_remove(index);
+    }
+    if islands.is_empty() {
+        return Ok(false);
+    }
+    for island in &islands {
+        if !island.terminate() && !island.isTerminated() {
+            return Err("could not quit the previous Carbon Island".into());
+        }
+    }
+    timeout(Duration::from_secs(5), async {
+        while islands.iter().any(|island| !island.isTerminated()) {
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the previous Carbon Island is still quitting")?;
+    Ok(true)
+}
+
 /// Writes the modifier that opens Carbon Island (`control`, `option`, `command`)
 /// into the island's own preferences, which it reads at every tap, and starts it
 /// to match — or quits it, for `off`.
@@ -332,6 +381,9 @@ pub async fn configure_island(key: String) -> Result<(), String> {
     if !matches!(key.as_str(), "control" | "option" | "command" | "off") {
         return Err(format!("unknown island key {key}"));
     }
+    // A switch to Off during a handoff must run after the pending open.
+    static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = CONFIGURE.lock().await;
     async fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
         cmd.output().await.map_err(|err| format!("could not configure the island: {err}"))
     }
@@ -352,6 +404,8 @@ pub async fn configure_island(key: String) -> Result<(), String> {
     else {
         return Ok(());
     };
+    #[cfg(target_os = "macos")]
+    let retired = retire_other_islands(&app, "com.yogesh.carbon.island").await?;
     let mut open = Command::new("open");
     open.arg("-g");
     // The island finds its server through the home, so a moved one must ride along.
@@ -360,6 +414,11 @@ pub async fn configure_island(key: String) -> Result<(), String> {
     }
     let out = run(open.arg(&app)).await?;
     if out.status.success() {
+        #[cfg(target_os = "macos")]
+        if retired {
+            // An already-running keeper may have lost its capture shortcut to the old copy.
+            run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.prefs"])).await?;
+        }
         run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.update"])).await?;
         return Ok(());
     }
@@ -480,6 +539,18 @@ pub async fn set_island_pref(name: String, value: String) -> Result<(), String> 
 #[cfg(test)]
 mod island_pref_tests {
     use super::island_pref_valid;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_keeps_the_latest_instance_of_the_installed_bundle() {
+        let installed = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let other_install = installed.parent().unwrap().to_owned();
+        let gone = other_install.join(uuid::Uuid::new_v4().to_string());
+        let stale = [(Some(gone), 4.0), (Some(other_install), 5.0), (None, 6.0)];
+        assert_eq!(super::installed_island(&installed, stale.clone().into_iter()), None);
+        let running = [(Some(installed.clone()), 2.0), (Some(installed.clone()), 1.0)];
+        assert_eq!(super::installed_island(&installed, stale.into_iter().chain(running)), Some(3));
+    }
 
     #[test]
     fn takes_only_what_the_island_can_read() {
