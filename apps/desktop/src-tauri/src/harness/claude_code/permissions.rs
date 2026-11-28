@@ -55,6 +55,12 @@ pub enum Reply {
     Control,
     /// Codex asked as a JSON-RPC peer, so the answer names the id it asked with.
     Rpc(crate::harness::codex::rpc::RequestId),
+    /// Carbon's card keys answers by displayed text; Codex expects its question ids.
+    CodexQuestions {
+        turn_id: String,
+        rpc_id: crate::harness::codex::rpc::RequestId,
+        question_ids: HashMap<String, String>,
+    },
     /// MCP consent answers with an elicitation result, without a decision wrapper.
     McpElicitation(crate::harness::codex::rpc::RequestId),
     /// A pi *extension* dialog (`select`, `confirm`, `input`), answered in its
