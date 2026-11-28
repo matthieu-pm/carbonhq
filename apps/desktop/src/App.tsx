@@ -1522,30 +1522,40 @@ function App() {
     sessionAttachments.length > 0;
 
   const canvasLinks = selectedSession?.canvases ?? sessionIndexItems.find(item => item.sessionId === selectedSessionId)?.canvases;
-  const [canvasPicks, setCanvasPicks] = useState<Record<string, CanvasFile>>({});
-  const canvasPick = selectedSessionId ? canvasPicks[selectedSessionId] : undefined;
-  const isPick = (file: CanvasFile) => !!canvasPick && canvasKey(file) === canvasKey(canvasPick);
-  // A canvas opened for this conversation draws before its link reaches the index.
-  const pendingCanvas: CanvasFile[] = canvasPick && !canvasLinks?.some(isPick) ? [canvasPick] : [];
-  const canvases: CanvasFile[] = [...pendingCanvas, ...(canvasLinks?.filter(file => !file.archived) ?? [])];
+  const [canvasPicks, setCanvasPicks] = useState<Record<string, string>>({});
+  // An agent's canvas draws before its link reaches the index, and only until then:
+  // kept longer, a library move would leave it pointing at the old folder.
+  const [unlinkedCanvases, setUnlinkedCanvases] = useState<Record<string, CanvasFile>>({});
+  const unlinked = selectedSessionId ? unlinkedCanvases[selectedSessionId] : undefined;
+  const unlinkedLanded = !!unlinked && !!canvasLinks?.some(file => canvasKey(file) === canvasKey(unlinked));
+  useEffect(() => {
+    if (!unlinkedLanded || !selectedSessionId) return;
+    setUnlinkedCanvases(({ [selectedSessionId]: _, ...rest }) => rest);
+  }, [unlinkedLanded, selectedSessionId]);
+  const canvases: CanvasFile[] = [
+    ...(unlinked && !unlinkedLanded ? [unlinked] : []),
+    ...(canvasLinks?.filter(file => !file.archived) ?? []),
+  ];
   const hasDesignTab = canvases.length > 0;
-  const selectedCanvas = canvases.find(isPick) ?? canvases[0];
+  const selectedCanvas = canvases.find(file => canvasKey(file) === canvasPicks[selectedSessionId ?? ""]) ?? canvases[0];
   const markCanvasUsed = (file: CanvasFile) => {
     if (selectedSessionId && (!canvasLinks?.[0] || canvasKey(file) !== canvasKey(canvasLinks[0]))) {
       linkCanvas(selectedSessionId, canvasPath(file));
     }
   };
   /// Docks the Design tab beside a conversation, which need not be the one on screen.
-  const openSessionCanvas = (file: CanvasFile, id = selectedSessionId) => {
+  const openSessionCanvas = (file: CanvasFile, id = selectedSessionId, linked = false) => {
     if (!id) return;
-    if (id === selectedSessionId) markCanvasUsed(file);
-    setCanvasPicks(picks => ({ ...picks, [id]: file }));
+    if (!linked && id === selectedSessionId) markCanvasUsed(file);
+    setCanvasPicks(picks => ({ ...picks, [id]: canvasKey(file) }));
     setViewTabs(prev => prev[id] === "design" ? { ...prev, [id]: "chat" } : prev);
     changeDock(d => dockTab(d, "design"), id);
   };
   const openCanvasBeside = (id: string, file: CanvasFile) => {
     if (![...sessions, ...sessionIndexItems].some(item => item.sessionId === id)) return false;
-    openSessionCanvas(file, id);
+    setUnlinkedCanvases(all => ({ ...all, [id]: file }));
+    // The server records the agent's link itself.
+    openSessionCanvas(file, id, true);
     return true;
   };
   const openCanvasBesideRef = useRef(openCanvasBeside);
