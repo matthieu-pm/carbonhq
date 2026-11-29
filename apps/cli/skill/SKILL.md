@@ -315,7 +315,7 @@ Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands f
 
 Create a Vector with `layer add Vector PAGE --path "M10 10 L90 50"`. Replace its geometry with `layer path ID "…"` or use `layer resize ID 120px 80px` to scale its points while preserving stroke width.
 
-A canvas you create or `view open` from a conversation is linked to it and opens in that conversation's Design tab, beside the chat. Only a Design canvas conversation's `view open` opens the Design workspace. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. Use `view tool Pen` for vector paths, `view tool Pencil` for fitted freehand vectors and `view tool Markup` for annotations. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's pin and a snapshot to that conversation. Sending a comment delivers a message immediately.
+A canvas you create or `view open` from a conversation is linked to it and opens in that conversation's Design tab, beside the chat. Only a Design canvas conversation's `view open` opens the Design workspace. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. Use `view tool Pen` for vector paths and `view tool Pencil` for fitted freehand vectors. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's pin and a snapshot to that conversation. Sending a comment delivers a message immediately.
 
 ## Markdown Pages
 

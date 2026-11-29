@@ -1,24 +1,23 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { invoke, LOCAL } from "@/lib/transport";
+import { fileSrc, invoke, LOCAL } from "@/lib/transport";
 import type { FileBody } from "@/types/events";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Layer, Document } from "./document";
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
+import { importMedia, mediaExtensions, mediaType } from "./mediaImport";
 
 const isNative = () => "__TAURI_INTERNALS__" in window && !document.documentElement.hasAttribute("data-demo");
-async function readSvg(path: string) {
+async function readMedia(path: string) {
+  const name = path.split(/[\\/]/).at(-1)!;
   const body = await invoke<FileBody>("read_file", { path }, LOCAL);
-  if (body.kind === "text") return body.text;
-  if (body.kind === "image" && body.dataUrl.startsWith("data:image/svg+xml;base64,")) {
-    return new TextDecoder().decode(
-      Uint8Array.from(atob(body.dataUrl.split(",")[1]), (c) => c.charCodeAt(0)),
-    );
-  }
-  throw Error("Choose an SVG file.");
+  if (body.kind === "text") return new File([body.text], name);
+  const response = await fetch(body.kind === "video" ? fileSrc(body.path) : body.dataUrl);
+  if (!response.ok) throw Error("Could not read " + name + ".");
+  return new File([await response.blob()], name);
 }
 export function useSvgTransfer(
   root: RefObject<HTMLElement | null>,
@@ -32,16 +31,26 @@ export function useSvgTransfer(
   const [notice, setNotice] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const fail = (e: unknown) => setNotice(String(e));
-  function insert(sources: string[], point?: { x: number; y: number }) {
+  async function insert(sources: (string | File)[], point?: { x: number; y: number }) {
     const board = root.current?.querySelector(".ce-board")?.getBoundingClientRect();
     if (!page || !board || !sources.length) return;
     const view = camera.latest(),
       parent = !point && selected?.kind === "Frame" ? selected : undefined;
     const parentElement =
       parent && root.current?.querySelector<HTMLElement>(`[data-layer="${CSS.escape(parent.id)}"]`);
-    const batch = sources.map((source, i) => {
-      const data = importSvg(source, { page, parent: parent?.id });
+    const batch = await Promise.all(sources.map(source => typeof source === "string"
+      ? importSvg(source, { page, parent: parent?.id })
+      : importMedia(source, page, parent?.id ?? null)));
+    batch.forEach((data, i) => {
       const frame = data.layers[0];
+      if (frame.kind === "Video" || frame.effects.some(e => e.fields.type === "Image")) {
+        const width = parseFloat(frame.style.width), height = parseFloat(frame.style.height);
+        const availableW = parent ? parentElement?.clientWidth || parseFloat(parent.style.width) : board.width / view.zoom;
+        const availableH = parent ? parentElement?.clientHeight || parseFloat(parent.style.height) : board.height / view.zoom;
+        const scale = Math.min(1, availableW / width, availableH / height) || 1;
+        frame.style.width = Math.max(1, Math.round(width * scale)) + "px";
+        frame.style.height = Math.max(1, Math.round(height * scale)) + "px";
+      }
       for (const [axis, size, start] of [
         ["x", "width", "left"],
         ["y", "height", "top"],
@@ -55,8 +64,11 @@ export function useSvgTransfer(
             parseFloat(frame.style[size]) / 2;
         frame[axis] += i * 16;
       }
-      return data;
     });
+    const current = session.get().doc;
+    if (!current?.pages.some(p => p.id === page) || (parent && !current.elements.some(l => l.id === parent.id))) {
+      throw Error("The import destination has been removed.");
+    }
     session.change((d) => ({
       ...d,
       elements: [...d.elements, ...batch.flatMap((b) => b.layers)],
@@ -76,11 +88,6 @@ export function useSvgTransfer(
         : "",
     );
   }
-  async function files(list: File[], point?: { x: number; y: number }) {
-    const svg = list.filter((f) => /\.svg$/i.test(f.name) || f.type === "image/svg+xml");
-    if (svg.some((f) => f.size > 5 << 20)) throw Error("SVG exceeds 5 MB.");
-    insert(await Promise.all(svg.map((f) => f.text())), point);
-  }
   async function pick() {
     if (!isNative()) {
       input.current?.click();
@@ -88,9 +95,9 @@ export function useSvgTransfer(
     }
     const paths = await open({
       multiple: true,
-      filters: [{ name: "SVG", extensions: ["svg"] }],
+      filters: [{ name: "Images, videos and SVGs", extensions: mediaExtensions }],
     });
-    if (paths) insert(await Promise.all(paths.map(readSvg)));
+    if (paths) await insert(await Promise.all(paths.map(readMedia)));
   }
   async function output(save: boolean) {
     if (!doc || !selected) return;
@@ -121,7 +128,7 @@ export function useSvgTransfer(
       const board = document.elementFromPoint(x, y)?.closest(".ce-board");
       if (!board || !root.current?.contains(board)) return;
       try {
-        latest.current(await Promise.all(payload.paths.filter((p) => /\.svg$/i.test(p)).map(readSvg)), {
+        await latest.current(await Promise.all(payload.paths.filter(p => mediaType(p)).map(readMedia)), {
           x,
           y,
         });
@@ -136,7 +143,7 @@ export function useSvgTransfer(
   return {
     notice,
     input,
-    files: (list: File[]) => void files(list).catch(fail),
+    files: (list: File[]) => void insert(list).catch(fail),
     pick: () => void pick().catch(fail),
     copy: () => void output(false).catch(fail),
     save: () => void output(true).catch(fail),
@@ -149,10 +156,10 @@ export function useSvgTransfer(
         )
           return;
         const data = e.clipboardData,
-          svg = Array.from(data.files).filter((f) => f.type === "image/svg+xml" || /\.svg$/i.test(f.name));
-        if (svg.length) {
+          media = Array.from(data.files).filter(f => mediaType(f.name, f.type));
+        if (media.length) {
           e.preventDefault();
-          void files(svg).catch(fail);
+          void insert(media).catch(fail);
           return;
         }
         const source =
@@ -162,11 +169,7 @@ export function useSvgTransfer(
             .find((s) => /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg(?:\s|\/?>)/i.test(s));
         if (source) {
           e.preventDefault();
-          try {
-            insert([source]);
-          } catch (err) {
-            fail(err);
-          }
+          void insert([source]).catch(fail);
         }
       },
       onDragOver: (e: React.DragEvent) => {
@@ -176,7 +179,7 @@ export function useSvgTransfer(
       onDrop: (e: React.DragEvent) => {
         if (!(e.target as HTMLElement).closest(".ce-board") || !e.dataTransfer.files.length) return;
         e.preventDefault();
-        void files(Array.from(e.dataTransfer.files), {
+        void insert(Array.from(e.dataTransfer.files), {
           x: e.clientX,
           y: e.clientY,
         }).catch(fail);

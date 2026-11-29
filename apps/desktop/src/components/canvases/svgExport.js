@@ -115,6 +115,9 @@ export function exportSvg(doc, layerId) {
       height: h,
       rx: parseFloat(style.borderRadius) || 0,
     };
+    const image = layer.poster ?? (f.type === "Image" && f.image);
+    if (image) return element("image", { ...common, width: w, height: h, href: image,
+      preserveAspectRatio: f.fit === "cover" ? "xMidYMid slice" : f.fit === "100% 100%" ? "none" : "xMidYMid meet" });
     if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...box });
     if (layer.kind === "Text")
       return element(

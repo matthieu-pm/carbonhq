@@ -1,14 +1,20 @@
+import { mediaAccept } from "./mediaImport";
 import { useSvgTransfer } from "./useSvgTransfer";
 import { editLayer } from "./layerEdit";
 import { EmbeddedCanvas, useCanvasWindowPart, useEditorStatus, visibility } from "@/lib/canvasWindow";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   FileDown,
-  FileUp,
+  Image as ImageIcon,
+  MoveUpRight,
+  Slash,
+  Circle,
+  Triangle,
+  Star,
   File,
   Frame,
   Hand,
@@ -16,7 +22,6 @@ import {
   MousePointer2,
   Pencil,
   PenTool,
-  Highlighter,
   SquareDashedMousePointer,
   Plus,
   Square,
@@ -29,6 +34,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { canvasKey, type CanvasFile } from "@/hooks/useCanvasLibrary";
@@ -46,17 +53,84 @@ import { pageLayers, graphicsScene } from "./graphicsScene";
 import { LayerTree } from "./LayerTree";
 import "./editor.css";
 
-const tools = [
-  { name: "Select", icon: MousePointer2, key: "V" },
-  { name: "Hand", icon: Hand, key: "H" },
-  { name: "Frame", icon: Frame, key: "F" },
-  { name: "Rectangle", icon: Square, key: "R" },
-  { name: "Text", icon: Type, key: "T" },
-  { name: "Pen", icon: PenTool, key: "P" },
-  { name: "Pencil", icon: Pencil, key: "⇧P" },
-  { name: "Markup", icon: Highlighter, key: "M" },
-  { name: "Ask", icon: SquareDashedMousePointer, key: "C" },
+const toolGroups = [
+  { label: "Navigation", tools: [
+    { name: "Select", icon: MousePointer2, key: "V" },
+    { name: "Hand", icon: Hand, key: "H" },
+  ] },
+  { label: "Frame", tools: [{ name: "Frame", icon: Frame, key: "F" }] },
+  { label: "Shapes", tools: [
+    { name: "Rectangle", icon: Square, key: "R" },
+    { name: "Line", icon: Slash, key: "L" },
+    { name: "Arrow", icon: MoveUpRight, key: "⇧L" },
+    { name: "Ellipse", icon: Circle, key: "O" },
+    { name: "Polygon", icon: Triangle, key: "" },
+    { name: "Star", icon: Star, key: "" },
+  ] },
+  { label: "Drawing", tools: [
+    { name: "Pen", icon: PenTool, key: "P" },
+    { name: "Pencil", icon: Pencil, key: "⇧P" },
+  ] },
+  { label: "Text", tools: [{ name: "Text", icon: Type, key: "T" }] },
+  { label: "Feedback", tools: [{ name: "Ask", icon: SquareDashedMousePointer, key: "C" }] },
 ] as const;
+
+type ToolGroup = typeof toolGroups[number];
+type ToolChoice = ToolGroup["tools"][number];
+const tools = toolGroups.flatMap<ToolChoice>(group => group.tools);
+
+type ToolSelection = { tool: Tool; picks: Partial<Record<ToolGroup["label"], Tool>> };
+
+function selectTool(state: ToolSelection, tool: Tool): ToolSelection {
+  if (state.tool === tool) return state;
+  const group = toolGroups.find(g => g.tools.length > 1 && g.tools.some(t => t.name === tool));
+  return { tool, picks: group ? { ...state.picks, [group.label]: tool } : state.picks };
+}
+
+function ToolSlot({ group, selection, onPick, onImport }: {
+  group: ToolGroup;
+  selection: ToolSelection;
+  onPick: (tool: Tool) => void;
+  onImport: () => void;
+}) {
+  const choice = group.tools.find(t => t.name === selection.picks[group.label]) ?? group.tools[0];
+  const Icon = choice.icon;
+  const active = selection.tool === choice.name;
+  const button = (
+    <ToolButton label={choice.name} shortcut={choice.key} active={active}
+      onClick={() => onPick(choice.name === "Ask" && active ? "Select" : choice.name)}>
+      <Icon />
+    </ToolButton>
+  );
+  if (group.tools.length === 1) return button;
+  return (
+    <div className="ce-tool-group" role="group" aria-label={group.label}>
+      {button}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="ce-icon ce-tool-chevron" aria-label={group.label + " tools"}>
+            <ChevronDown />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" sideOffset={8} collisionPadding={8} className={group.label === "Shapes" ? "min-w-52" : undefined} aria-label={group.label + " tools"}>
+          <DropdownMenuRadioGroup value={choice.name}>
+            {group.tools.map(({ name, key, icon: ToolIcon }) => (
+              <DropdownMenuRadioItem key={name} value={name} onSelect={() => onPick(name)}
+                className="pl-7 pr-2 [&_[data-slot=dropdown-menu-radio-item-indicator]]:left-1.5 [&_[data-slot=dropdown-menu-radio-item-indicator]]:right-auto">
+                <ToolIcon />{name}<span className="ml-auto text-xs text-muted-foreground">{key}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          {group.label === "Shapes" && (
+            <DropdownMenuItem className="pl-7 pr-2" onSelect={onImport}>
+              <ImageIcon />Image/video/SVG…<span className="ml-auto text-xs text-muted-foreground">⇧⌘K</span>
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
 
 const tabs = [
   { value: "Design", label: "Design" },
@@ -94,7 +168,8 @@ export function CanvasEditor({
   const askTarget = useContext(CanvasCommentTarget);
   useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
   const [mode, setMode] = useState<"Design" | "Theme">("Design");
-  const [tool, setTool] = useState<Tool>("Select");
+  const [selection, setTool] = useReducer(selectTool, { tool: "Select", picks: {} });
+  const { tool } = selection;
   const [askReference, setAskReference] = useState(false);
   const [pageId, setPageId] = useState("");
   const [selectedId, select] = useState<string | null>(null);
@@ -127,7 +202,7 @@ export function CanvasEditor({
       if (next.size !== folded.size) fold(next);
     }
   }, [folded, tree]);
-  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, pick);
+  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, id => { pick(id); setTool("Select"); });
   function activate(id: string) {
     setPageId(id);
     select(null);
@@ -213,7 +288,7 @@ export function CanvasEditor({
   });
   function keys(e: React.KeyboardEvent) {
     const target = e.target as HTMLElement;
-    if (!root.current?.contains(target) || target.closest("input,textarea,select,[contenteditable=true],.ce-composer"))
+    if (!root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
       return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
@@ -225,6 +300,11 @@ export function CanvasEditor({
       svg.copy();
       return;
     }
+    if (mode === "Design" && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      svg.pick();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (mode === "Design" && vectorControls.current?.key(e)) return;
     if (e.key === "Escape") {
@@ -232,7 +312,7 @@ export function CanvasEditor({
       setTool("Select");
       return;
     }
-    const item = tools.find((t) => t.key === (e.shiftKey && e.key.toUpperCase() === "P" ? "⇧P" : e.key.toUpperCase()));
+    const item = tools.find((t) => t.key === ((e.shiftKey ? "⇧" : "") + e.key.toUpperCase()));
     if (item) {
       setTool(item.name);
       e.preventDefault();
@@ -457,20 +537,11 @@ export function CanvasEditor({
               </div>}
               {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
               <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
-                <input hidden type="file" accept=".svg,image/svg+xml" multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-                <ToolButton label="Import SVG…" onClick={svg.pick}><FileUp /></ToolButton>
+                <input hidden type="file" accept={mediaAccept} multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
                 {(!controlsOpen || embedded) && svgActions}
-                <span aria-hidden className="ce-tool-divider" />
-                {tools.map(({ name, key, icon: Icon }) => (
-                  <ToolButton
-                    key={name}
-                    label={name}
-                    shortcut={key}
-                    active={tool === name}
-                    onClick={() => setTool(name === "Ask" && tool === "Ask" ? "Select" : name)}
-                  >
-                    <Icon />
-                  </ToolButton>
+                {selected && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
+                {toolGroups.map(group => (
+                  <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={svg.pick} />
                 ))}
               </CanvasToolPalette>
               {composer}

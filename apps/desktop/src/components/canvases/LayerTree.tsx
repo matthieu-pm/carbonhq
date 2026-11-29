@@ -1,8 +1,8 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { ChevronDown, ChevronRight, Frame, PenTool, Square, Type } from "lucide-react";
+import { ChevronDown, ChevronRight, Frame, PenTool, Square, Type, Video } from "lucide-react";
 import type { PageLayers } from "./graphicsScene";
 
-const glyph = { Frame, Vector: PenTool, Rectangle: Square, Text: Type };
+const glyph = { Frame, Vector: PenTool, Rectangle: Square, Text: Type, Video };
 const height = 28;
 
 export const LayerTree = memo(function LayerTree({
