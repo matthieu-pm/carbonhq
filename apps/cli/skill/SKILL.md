@@ -305,6 +305,16 @@ unless the user asks.
 
 ## Project canvases
 
+Keep mixed typography on one Text layer. Pass a plain string and optional sorted, non-overlapping runs. Offsets count UTF-16 code units, start inclusive and end exclusive. Gaps inherit the layer style. Setting text without runs clears inline styles.
+
+```sh
+carbon canvas --canvas Demo layer text ID 'Hello world' --runs '[{"start":6,"end":11,"style":{"fontWeight":"700"}}]'
+carbon canvas --canvas Demo layer text-range ID 0 5 '{"color":"#df4040","fontSize":"24px"}'
+carbon canvas --canvas Demo layer info ID
+```
+
+Range edits merge properties with existing styles. Runs accept color, fontFamily, fontWeight, fontStyle, fontSize, letterSpacing, lineHeight, textTransform, textDecoration and WebkitTextStroke as CSS strings. Use backgroundImage with a horizontal two-color gradient such as `linear-gradient(90deg, #123456, #abcdef)`. Both layer info and canvas read include the ranges.
+
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.

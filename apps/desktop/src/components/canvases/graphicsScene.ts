@@ -359,6 +359,7 @@ function geometryOnly(before: Layer, after: Layer) {
     before.kind !== after.kind ||
     before.name !== after.name ||
     before.text !== after.text ||
+    before.runs !== after.runs ||
     before.effects !== after.effects
   )
     return false;

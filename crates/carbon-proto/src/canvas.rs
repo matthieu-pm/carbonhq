@@ -378,7 +378,21 @@ pub enum LayerAction {
     /// Rename a layer.
     Rename { id: String, name: String },
     /// Set text content.
-    Text { id: String, text: String },
+    Text {
+        id: String,
+        text: String,
+        #[arg(long)]
+        runs: Option<String>,
+    },
+    /// Read the layer, including its text runs.
+    Info { id: String },
+    /// Apply a JSON style object to a half-open UTF-16 range.
+    TextRange {
+        id: String,
+        start: usize,
+        end: usize,
+        style: String,
+    },
     /// Position a layer in its parent.
     Move {
         id: String,

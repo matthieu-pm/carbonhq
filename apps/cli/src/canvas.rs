@@ -92,6 +92,19 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     }
     let mut output = None;
     match &mut args.command {
+        CanvasCommand::Layer(LayerAction::Text {
+            runs: Some(json), ..
+        })
+        | CanvasCommand::Preview {
+            action:
+                PreviewAction::Layer(LayerAction::Text {
+                    runs: Some(json), ..
+                }),
+            ..
+        } => {
+            serde_json::from_str::<Vec<serde_json::Value>>(json)
+                .map_err(|e| format!("Invalid --runs JSON: {e}"))?;
+        }
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),

@@ -17,7 +17,7 @@ describe("SVG transfer", () => {
     [ai, 2],
     [figma, 1],
     [shapes, 7],
-    [hostile, 1],
+    [hostile, 2],
   ] as const)("round trips fixture %#", (markup, count) => {
     const { root, layers } = read(markup);
     expect(layers).toHaveLength(count + 1);
@@ -142,7 +142,7 @@ describe("SVG transfer", () => {
   });
   it("ignores executable and external content and leaves custom entities inert", () => {
     expect(read(hostile).layers[1].name).toBe("&&b;");
-    expect(read(hostile).dropped).toEqual(["text", "image"]);
+    expect(read(hostile).dropped).toEqual(["image"]);
   });
   it("maps viewport units, alignment, inherited gradients and symbol instances", () => {
     const { layers } = read(

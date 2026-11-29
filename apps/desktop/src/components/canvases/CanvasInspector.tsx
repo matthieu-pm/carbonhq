@@ -1,6 +1,7 @@
 import { changeShapeCount } from "./shapeTools";
 import { editLayer } from "./layerEdit";
-import { memo, type ReactNode } from "react";
+import { editText, styleRange } from "./textRuns.js";
+import { memo, useState, type ReactNode } from "react";
 import type { Document, Layer, Page, TokenKind } from "./document";
 import { Choice, Field } from "./EditorControls";
 import type { Change } from "./CanvasTheme";
@@ -25,6 +26,7 @@ export const CanvasInspector = memo(function CanvasInspector({
   change: Change;
   actions: ReactNode;
 }) {
+  const [selection, setSelection] = useState<{id: string; text: string; start: number; end: number}>();
   const update = (fn: (l: Layer) => Layer) =>
     layer && change(d => editLayer(d, layer, fn));
   if (!layer)
@@ -57,14 +59,18 @@ export const CanvasInspector = memo(function CanvasInspector({
         />
       </section>
     );
+  const range = selection?.id === layer.id && selection.text === layer.text && selection.start < selection.end ? selection : undefined;
+  const selectedStyle = range ? layer.runs?.find(r => r.start <= range.start && r.end > range.start)?.style : undefined;
   const style = (key: string, value: string) =>
-    update((l) => ({ ...l, style: { ...l.style, [key]: value } }));
+    update((l) => range && ["color", "fontSize", "fontWeight"].includes(key)
+      ? {...l, runs: styleRange(l, range.start, range.end, {[key]: value})}
+      : ({ ...l, style: { ...l.style, [key]: value } }));
   const field = (key: string, label: string, kinds: TokenKind[] = [], unit = "") => (
     <Field
       key={key}
       label={label}
-      value={layer.style[key] ?? ""}
-      tokens={doc.tokens}
+      value={selectedStyle?.[key] ?? layer.style[key] ?? ""}
+      tokens={range && ["fontSize", "fontWeight"].includes(key) ? [] : doc.tokens}
       kinds={kinds}
       unit={unit}
       valid={(v) => CSS.supports(key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), v)}
@@ -98,8 +104,17 @@ export const CanvasInspector = memo(function CanvasInspector({
           <textarea
             aria-label="Text content"
             value={layer.text}
-            onChange={(e) => update((l) => ({ ...l, text: e.target.value }))}
+            onSelect={e => {
+              const {selectionStart: start, selectionEnd: end} = e.currentTarget;
+              setSelection({id: layer.id, text: layer.text, start, end});
+            }}
+            onChange={e => {
+              const value = e.currentTarget.value;
+              update(l => editText(l, value));
+            }}
           />
+          {range && <Field label="Selection color" kinds={["Color"]} value={selectedStyle?.color ?? ""}
+            valid={v => CSS.supports("color", v)} onChange={v => style("color", v)} />}
           {field("fontFamily", "Family", ["Font family"])}
           <div className="ce-grid">
             {field("fontSize", "Size", ["Font size"], "px")}

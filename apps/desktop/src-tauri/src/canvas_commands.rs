@@ -835,6 +835,23 @@ mod preview_tests {
     }
 
     #[test]
+    fn edits_text_ranges_in_quickjs() {
+        let run = |doc: &str, args: Value| {
+            let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
+            evaluate(doc, &cmd, "")
+        };
+        let layer = run(r#"{"version":1,"elements":[]}"#, json!({"op":"add","kind":"Text","page":"page-1"})).unwrap();
+        let id = &layer.data["id"];
+        let runs = json!([{"start":0,"end":2,"style":{"fontWeight":"700"}}]);
+        let edit = run(&layer.content.unwrap(), json!({"op":"text","id":id,"text":"Hi!","runs":runs.to_string()})).unwrap();
+        let changed = run(&edit.content.unwrap(), json!({"op":"text-range","id":id,"start":1,"end":3,"style":r##"{"color":"#abcdef"}"##})).unwrap();
+        let info = run(&changed.content.unwrap(), json!({"op":"info","id":id})).unwrap();
+        assert!(info.content.is_none());
+        assert_eq!(info.data["text"], "Hi!");
+        assert_eq!(info.data["runs"][1]["style"], json!({"color":"#abcdef","fontWeight":"700"}));
+    }
+
+    #[test]
     fn compiles_react_layers_in_quickjs() {
         let run = |doc: &str, args: Value| {
             let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();

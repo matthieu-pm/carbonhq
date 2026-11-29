@@ -1,3 +1,4 @@
+import { segments, spanStyle } from "./textRuns.js";
 import { boardLayerStyle, usesFlow, type Document, type Layer } from "./document";
 import type { ExportBox } from "./svgExport.js";
 
@@ -34,7 +35,17 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
       top: inFlow ? "" : layer.y + "px",
       rotate: "none",
     });
-    if (layer.kind === "Text") node.textContent = layer.text;
+    if (layer.kind === "Text") {
+      for (const part of segments(layer)) {
+        if (!part.style) node.append(part.text);
+        else {
+          const span = document.createElement("span");
+          Object.assign(span.style, spanStyle(part.style));
+          span.textContent = part.text;
+          node.append(span);
+        }
+      }
+    }
     parent.append(node);
     nodes.set(layer.id, node);
     for (const child of children.get(layer.id) ?? []) append(child, node, usesFlow(layer));
