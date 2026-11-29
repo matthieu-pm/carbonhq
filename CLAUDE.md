@@ -260,6 +260,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent bot and every crew character (CBN-167) at four sizes with a state switch, above the real conversation rows, subagent panel, pinned summary and Crew. The crew characters fade in over a few seconds on load while their fur is prepared, so take a screenshot after that.
 
+[activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried for CBN-173 — the shipped AICSS lattice orb (F) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
+
 **Every demo's `<html>` carries `data-demo`**, or it cannot scroll: the app pins `html`, `body` and `#root` to the window with overflow hidden, since it owns every scroll container, and [App.css](apps/desktop/src/App.css) gives page scroll back only to that attribute.
 
 **A new demo mounts `<DemoThemeBar />`** ([ThemeBar.tsx](apps/desktop/src/demo/ThemeBar.tsx)): Settings' own theme swatches ([ThemeSwatches](apps/desktop/src/components/ThemeSwatches.tsx), arrow keys included) and Light/Dark on the app's theme store, since a surface is judged across every palette and both modes. No hand-rolled mode toggle, and no theme attributes hardcoded on the page's `<html>`. The recording demo has it; the three older demos predate it and are left as they were, on purpose.
