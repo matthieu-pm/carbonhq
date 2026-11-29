@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
+import { ImagePlus, Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
+import { invoke } from "@/lib/transport";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import ChatInput from "@/components/ChatInput";
 import { DEFAULT_FLOATING_SIZE, FloatingComposerCard } from "@/components/chat/FloatingComposer";
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
@@ -89,6 +91,11 @@ export function CanvasComposer({
       setSize(previous => ({ ...previous, width }));
     }
   });
+  const [generating, setGenerating] = useState(false);
+  const [imageRequest, setImageRequest] = useState<string | null>(null);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [imageError, setImageError] = useState("");
+  const [submittingImage, setSubmittingImage] = useState(false);
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState<Record<string, boolean>>({});
@@ -214,11 +221,44 @@ export function CanvasComposer({
     }
   }
 
-  return <FloatingComposerCard
+  async function generateImage() {
+    setSubmittingImage(true);
+    setImageError("");
+    try {
+      const text = await invoke<string>("canvas_generation_prompt", {
+        sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
+        prompt: imagePrompt, layer: null, fill: null,
+      });
+      await send(text, [], []);
+      setImageRequest(active.id);
+      dock.setOpen(true);
+      setMinimized(false);
+      setGenerating(false);
+      setImagePrompt("");
+    } catch (e) {
+      setImageError(String(e));
+    } finally {
+      setSubmittingImage(false);
+    }
+  }
+
+  return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
+    <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
+      <DialogHeader><DialogTitle>Generate an image</DialogTitle>
+        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. Submitting sends a request. Follow the conversation for a saved image or an error.</DialogDescription>
+      </DialogHeader>
+      <label className="grid gap-2 text-sm">Describe your image
+        <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
+      </label>
+      {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
+      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate using my plan"}</Button></div>
+    </DialogContent>
+  </Dialog><FloatingComposerCard
     canvas heading={heading} busy={busy} transcript={transcript} session={active.id}
     hidden={!!dock.minimized} setHidden={setMinimized} expanded={dock.open} setExpanded={dock.setOpen}
     stored={size} setStored={setSize}
     composer={<div className="relative">
+      {imageRequest === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Image request sent. Follow this conversation for the saved image or an error.</p>}
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-b-2xl bg-background/80">Drop to attach</div>}
       <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
         cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}
@@ -229,8 +269,8 @@ export function CanvasComposer({
         onSend={(text, _pins, annotations) => void sendMessage(text, annotations)} onStop={() => void onStop().catch(e => setError(String(e)))}
         dictating={dictating} dictation={dictation} onCancelRecording={onCancelRecording}
         error={errors[key] || appError} onDismissError={() => errors[key] ? setError("") : onDismissAppError()}
-        toolbar={<HeaderIconButton label="Attach files" shortcut="attach" onClick={attachFiles}><Plus className="size-4" /></HeaderIconButton>}
+        toolbar={<><HeaderIconButton label="Generate an image" onClick={() => setGenerating(true)}><ImagePlus className="size-4" /></HeaderIconButton><HeaderIconButton label="Attach files" shortcut="attach" onClick={attachFiles}><Plus className="size-4" /></HeaderIconButton></>}
       />
     </div>}
-  />;
+  /></>;
 }

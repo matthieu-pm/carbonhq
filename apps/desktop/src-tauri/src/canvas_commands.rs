@@ -660,6 +660,20 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             sink.emit("projects_changed", ())?;
             return Ok(serde_json::to_value(result)?);
         }
+        Generate {
+            prompt,
+            accept_plan_usage,
+            ..
+        } => {
+            ensure!(*accept_plan_usage, "Generation uses the selected agent's existing plan allowance. Retry with --accept-plan-usage after disclosing this to the user. Generate only when the user explicitly asks.");
+            ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
+            #[cfg(any(feature = "desktop", feature = "serve"))]
+            return crate::serve::host_call("canvas_view", serde_json::to_value(&req)?).await
+                .context("Open the canvas in Carbon and select an installed agent with verified image generation")?
+                .map_err(|e| anyhow!("{e}"));
+            #[cfg(not(any(feature = "desktop", feature = "serve")))]
+            anyhow::bail!("Open the canvas in Carbon for generation");
+        }
         View(_) | Chat(_) | Comment(CommentAction::Send { .. }) => {
             #[cfg(any(feature = "desktop", feature = "serve"))]
             {
@@ -949,5 +963,227 @@ mod preview_tests {
         assert!(DRAFTS.lock().await.contains_key(&key("Receipt")));
         assert_eq!(events.lock().unwrap()[0]["canvas"], "Checkout");
         retire_previews("owner-b").await;
+    }
+}
+
+/// Verify the selected session's actual tools before spending its existing plan allowance.
+pub(crate) async fn generation_prompt(
+    session_id: String,
+    project: String,
+    folder: String,
+    canvas: String,
+    prompt: String,
+    layer: Option<String>,
+    fill: Option<String>,
+) -> Result<String> {
+    ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
+    ensure!(
+        layer.is_some() == fill.is_some(),
+        "Choose both layer and fill, or neither"
+    );
+    let sessions = crate::store::read_index().await?;
+    let selected = sessions
+        .iter()
+        .find(|s| s.session_id == session_id)
+        .context("Start a canvas conversation with your installed image-capable agent first")?;
+    ensure!(
+        crate::binpath::agent_available(selected.harness).await,
+        "The selected agent is not installed"
+    );
+    ensure!(
+        selected.project_path == project,
+        "Select a conversation in this attached project"
+    );
+    let verified = generation_verified(&crate::store::list_session_events(&session_id).await?)
+        && (selected.harness != crate::harness::Harness::Codex
+            || codex_subscription_generation(&selected.cwd).await);
+
+    ensure!(verified, "Image generation is not verified. This conversation must advertise an image-generation tool or contain a successful image result. An installed feature flag or subscription login alone does not verify account access. Carbon installs nothing and requests no new keys.");
+    let root = library::document_root(project.clone()).await?;
+    let raw = library::read(project.clone(), folder.clone(), canvas.clone(), false).await?;
+    validate_generation_target(&raw, layer.as_deref(), fill.as_deref())?;
+    let media = root.join(".carbon/canvas-media");
+    let target = media.join(format!("{}.png", uuid::Uuid::new_v4()));
+    let location = json!({"project":project,"folder":folder,"canvas":canvas});
+    let placement = match (layer, fill) {
+        (Some(layer), Some(fill)) => format!("Use carbon canvas effect image with layer {} and fill {}.", json!(layer), json!(fill)),
+        _ => "Read the canvas to find the active page, then use carbon canvas layer media to add a new image layer.".into(),
+    };
+    Ok(format!("The user explicitly requests image generation and acknowledged that it uses this agent's existing subscription/plan allowance. Use your verified image-generation tool and the currently selected model. Install nothing, request no keys, and do not use an API-key fallback. Generate this image: {}\nSave the actual generated image as canvas media at {} (create the directory as needed; use the real format extension). Canvas location: {}. {} Use the project-relative saved path for placement. Do not substitute SVG, placeholders or reference photos. Report failure if generation is unavailable. Do not generate additional images without another explicit request.", json!(prompt), json!(target), location, placement))
+}
+
+fn validate_generation_target(raw: &str, layer: Option<&str>, fill: Option<&str>) -> Result<()> {
+    if let (Some(layer), Some(fill)) = (layer, fill) {
+        let doc: Value = serde_json::from_str(raw)?;
+        let target = doc["elements"]
+            .as_array()
+            .and_then(|layers| layers.iter().find(|v| v["id"] == layer))
+            .context("Unknown target layer")?;
+        ensure!(
+            target["effects"].as_array().is_some_and(|effects| effects
+                .iter()
+                .any(|v| v["id"] == fill && v["kind"] == "Fill")),
+            "Choose an existing fill on the target layer"
+        );
+    }
+    Ok(())
+}
+
+/// Read the installed CLI's feature gate and auth mode without making a model call.
+async fn codex_subscription_generation(project: &str) -> bool {
+    async fn probe(project: &str, args: &[&str]) -> Option<String> {
+        let bin = crate::binpath::codex().await;
+        let mut command = tokio::process::Command::new(&bin);
+        command
+            .args(args)
+            .current_dir(project)
+            .env("PATH", crate::harness::agent_path(&bin))
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+            .await
+            .ok()?
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
+    let Some(features) = probe(project, &["features", "list"]).await else {
+        return false;
+    };
+    let enabled = features.lines().any(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        fields.first() == Some(&"image_generation") && fields.last() == Some(&"true")
+    });
+    enabled
+        && probe(project, &["login", "status"])
+            .await
+            .is_some_and(|auth| auth.trim() == "Logged in using ChatGPT")
+}
+
+/// Tool availability belongs to the session; native image tools do not use the text model ID.
+fn generation_verified(events: &[crate::events::AgentEvent]) -> bool {
+    use crate::events::AgentEventPayload::*;
+    let mut advertised = false;
+    let mut succeeded = false;
+    let mut calls = std::collections::HashSet::new();
+    for event in events {
+        match &event.payload {
+            TurnStarted(info) => {
+                advertised = info
+                    .tools
+                    .iter()
+                    .any(|t| crate::pages::images::generation_tool(t));
+                calls.clear();
+            }
+            ToolCallStarted { call_id, name, .. }
+                if crate::pages::images::generation_tool(name) =>
+            {
+                calls.insert(call_id);
+            }
+            ToolCallCompleted { call_id, result }
+                if calls.contains(call_id) && !result.is_error && !result.images.is_empty() =>
+            {
+                succeeded = true
+            }
+            _ => {}
+        }
+    }
+    advertised || succeeded
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::*;
+    use crate::events::{AgentEvent, AgentEventPayload, SessionInfo};
+
+    fn event(payload: AgentEventPayload) -> AgentEvent {
+        AgentEvent {
+            id: "e".into(),
+            session_id: "s".into(),
+            harness: crate::harness::Harness::Codex,
+            seq: 1,
+            ts: "".into(),
+            turn_id: None,
+            subagent: None,
+            payload,
+        }
+    }
+
+    #[test]
+    fn generation_requires_actual_tool_evidence_for_the_conversation() {
+        let init = |model: &str, tools: Vec<String>| {
+            event(AgentEventPayload::TurnStarted(SessionInfo {
+                model: Some(model.into()),
+                tools,
+                ..Default::default()
+            }))
+        };
+        assert!(!generation_verified(&[]));
+        assert!(!generation_verified(&[init(
+            "codex",
+            vec!["view_image".into()]
+        )]));
+        assert!(generation_verified(&[init(
+            "other",
+            vec!["image_generation".into()]
+        )]));
+        assert!(generation_verified(&[init(
+            "codex",
+            vec!["mcp__image_gen__imagegen".into()]
+        )]));
+        assert!(!generation_verified(&[
+            init("codex", vec!["imagegen".into()]),
+            init("codex", vec![])
+        ]));
+    }
+
+    #[test]
+    fn codex_needs_real_image_evidence_even_without_a_turn_model() {
+        let payload = |value| event(serde_json::from_value(value).unwrap());
+        let init = event(AgentEventPayload::TurnStarted(SessionInfo::default()));
+        let call = payload(
+            json!({"type":"tool_call_started","callId":"image","name":"image_generation","toolType":"other","input":{}}),
+        );
+        let result = |error, images| {
+            payload(
+                json!({"type":"tool_call_completed","callId":"image","result":{"text":"","isError":error,"images":images}}),
+            )
+        };
+        let image = json!([{"mimeType":"image/png","path":"/fixture/image.png"}]);
+        assert!(!generation_verified(&[init.clone(), call.clone()]));
+        assert!(!generation_verified(&[
+            init.clone(),
+            call.clone(),
+            result(false, json!([]))
+        ]));
+        assert!(!generation_verified(&[
+            init.clone(),
+            call.clone(),
+            result(true, image.clone())
+        ]));
+        assert!(generation_verified(&[init, call, result(false, image)]));
+    }
+
+    #[tokio::test]
+    async fn empty_generation_never_reaches_an_agent() {
+        assert!(generation_prompt(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            " ".into(),
+            None,
+            None
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("prompt"));
     }
 }
