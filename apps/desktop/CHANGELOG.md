@@ -22,6 +22,26 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.7 · 2026-11-29 · beta
+
+### New
+
+- **Draw and exchange vectors in Canvas.** Use the Pen and Pencil tools, edit vector paths, and import or export SVGs.
+- **More controls for frames and layers.** Edit layout grids, fills, strokes, and effects in the redesigned inspector. The toolbar groups tools and includes media import.
+- **Canvas controls for agents.** The updated CLI lets agents add shapes and vectors, draw on a board, and edit inspector properties. Open Design with Command–Shift–B.
+- **Codex questions in chat.** Answer clarifying questions in the conversation and continue the same turn.
+
+### Improved
+
+- **Canvas chat and annotations.** Canvases created in a session open beside the conversation. The canvas composer uses the same controls as chat, and Ask captures annotations for the agent.
+- **Tasks and generated images.** Agent task lists stay current in the conversation, and generated images appear in chat.
+- **Crew and sidebar.** Crew members have distinct avatars, and collapsed sidebars open on hover from any page.
+
+### Fixed
+
+- **Carbon Island.** Old panels close after an update, and notification chimes follow the Sounds setting.
+- **Subscription usage.** Usage cards hide agents you have disabled.
+
 ## 0.31.6 · 2026-11-28 · beta
 
 ### New

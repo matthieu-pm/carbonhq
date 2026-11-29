@@ -17,7 +17,7 @@ struct IslandTranscript: View {
 
     var body: some View {
         let busy = store.items[key]?.busy ?? false
-        let turns = buildTurns(store.transcripts[key]?.events ?? [], busy: busy)
+        let turns = buildTurns(store.transcripts[key]?.events ?? [], busy: busy).turns
         let live = busy && turns.last?.running == true
         let shown = Array(turns.suffix(count))
         let earlier = count < turns.count || store.transcripts[key]?.olderBefore != nil
@@ -149,7 +149,7 @@ struct IslandTranscript: View {
 
     /// The last message, under a line that opens the whole turn in Carbon.
     private func settled(_ turn: Turn) -> some View {
-        let work = turn.work.filter { !$0.isPrompt }
+        let work = turn.work.filter { !$0.alwaysVisible }
         // An interrupted turn has no `finalText`, so its newest message ends it.
         let answer = turn.finalText ?? work.reversed().lazy.compactMap { if case .text(_, let t) = $0 { t } else { nil } }.first
         return VStack(alignment: .leading, spacing: 8) {
