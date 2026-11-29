@@ -4,7 +4,7 @@ export * from "./model.js";
 
 export type TokenKind = keyof typeof tokenDefaults;
 export type Token = { id: string; kind: TokenKind; name: string; value: string };
-export type LayerKind = "Frame" | "Rectangle" | "Text";
+export type LayerKind = "Frame" | "Rectangle" | "Text" | "Vector";
 export type EffectKind = (typeof effectTypes)[number];
 export type GradientStop = { id: string; color: string; at: string };
 export type Effect = {
@@ -24,6 +24,7 @@ export type Layer = {
   x: number;
   y: number;
   style: Record<string, string>;
+  path?: import("./vectorPath").VectorPath;
   effects: Effect[];
 };
 export type InkPoint = [number, number];
@@ -39,6 +40,14 @@ export type Page = {
 };
 export type Document = { version: 1; pages: Page[]; elements: Layer[]; tokens: Token[] };
 
+export function degrees(value = "0deg") {
+  const n = parseFloat(value) || 0;
+  if (value.endsWith("turn")) return n * 360;
+  if (value.endsWith("grad")) return n * 0.9;
+  if (value.endsWith("rad")) return (n * 180) / Math.PI;
+  return n;
+}
+
 export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
   const css = Object.fromEntries(
     Object.entries(layer.style).map(([k, v]) => [
@@ -52,6 +61,7 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
     backdrop: string[] = [];
   for (const effect of layer.effects.filter((e) => e.enabled)) {
     const f = Object.fromEntries(Object.entries(effect.fields).map(([k, v]) => [k, resolve(v, tokens)]));
+    if (layer.kind === "Vector" && !["Filter", "Backdrop filter"].includes(effect.kind)) continue;
     switch (effect.kind) {
       case "Fill":
         {
@@ -104,6 +114,11 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
         css.WebkitTextStroke = `${f.width} ${f.color}`;
         break;
     }
+  }
+  if (layer.kind === "Vector") {
+    css.pointerEvents = "none";
+    for (const key of Object.keys(css))
+      if (key.endsWith("Radius") || key === "--ce-layer-radius") Reflect.deleteProperty(css, key);
   }
   css.background = fills.join(", ");
   if (layer.kind === "Text") {

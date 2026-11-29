@@ -949,7 +949,7 @@ function Demo() {
             onTabChange={setTab}
             fullscreen
             rail={<Rail place="settings" spaces={false} onHome={() => {}} onDesign={() => {}} onSpaces={() => {}} onIssues={() => {}}
-              onHomeHover={() => {}} peeks={false} footer={<SettingsButton current onOpen={() => {}} />} />}
+              footer={<SettingsButton current onOpen={() => {}} />} />}
             navigation={<NavButtons canBack={false} canForward={false} onBack={() => {}} onForward={() => {}} />}
             projects={[]}
             spaces={[]}

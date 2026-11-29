@@ -12,9 +12,48 @@ pub struct CanvasRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
+pub struct ImportSvg {
+    pub page: String,
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub parent: Option<String>,
+    #[cfg_attr(
+        feature = "clap",
+        arg(long, default_value_t = 0.0, allow_negative_numbers = true)
+    )]
+    pub x: f64,
+    #[cfg_attr(
+        feature = "clap",
+        arg(long, default_value_t = 0.0, allow_negative_numbers = true)
+    )]
+    pub y: f64,
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub markup: Option<String>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(long, conflicts_with = "markup"))]
+    pub file: Option<String>,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "markup"]))]
+    pub stdin: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::Args))]
+pub struct ExportSvg {
+    pub id: String,
+    #[serde(skip)]
+    #[cfg_attr(feature = "clap", arg(long))]
+    pub out: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
+    /// Import SVG artwork as editable vector layers.
+    ImportSvg(ImportSvg),
+    /// Export the selected layer and descendants.
+    ExportSvg(ExportSvg),
     /// List attached projects that can own canvases.
     Projects,
     /// Attach the selected project to Carbon.
@@ -84,6 +123,10 @@ pub enum CanvasCommand {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", content = "args", rename_all = "kebab-case")]
 pub enum PreviewAction {
+    /// Import SVG artwork as editable vector layers.
+    ImportSvg(ImportSvg),
+    /// Export the selected layer and descendants.
+    ExportSvg(ExportSvg),
     /// Read this session's draft, or the saved canvas before its first edit.
     Read,
     /// Preview a layer edit and return its layer ID.
@@ -132,10 +175,13 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         page: Option<String>,
     },
-    /// Create a Frame, Rectangle or Text layer.
+    /// Create a Frame, Rectangle, Text or Vector layer.
     Add {
         kind: String,
         page: String,
+        /// SVG path data, required for Vector layers.
+        #[cfg_attr(feature = "clap", arg(long))]
+        path: Option<String>,
         #[cfg_attr(feature = "clap", arg(long))]
         parent: Option<String>,
         #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
@@ -145,6 +191,8 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         name: Option<String>,
     },
+    /// Replace the geometry of a Vector layer.
+    Path { id: String, d: String },
     /// Rename a layer.
     Rename { id: String, name: String },
     /// Set text content.
@@ -358,7 +406,7 @@ pub enum ViewAction {
     Page { id: String },
     /// Select a layer or clear the selection.
     Select { id: Option<String> },
-    /// Choose Select, Hand, Frame, Rectangle, Text, Pen or Comment.
+    /// Choose Select, Hand, Frame, Rectangle, Text, Pen, Pencil, Markup or Comment.
     Tool { tool: String },
     /// Switch to Design or Theme.
     Mode { mode: String },
@@ -410,4 +458,27 @@ pub enum ChatAction {
     Send { text: String },
     /// Interrupt the active conversation.
     Stop,
+}
+
+impl CanvasCommand {
+    /// Whether the command names Vector layers or SVG, which an app before protocol v25 cannot parse.
+    pub fn needs_vectors(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            match action {
+                LayerAction::Path { .. } => true,
+                LayerAction::Add { kind, path, .. } => kind == "Vector" || path.is_some(),
+                _ => false,
+            }
+        }
+        match self {
+            CanvasCommand::ImportSvg(_) | CanvasCommand::ExportSvg(_) => true,
+            CanvasCommand::Layer(action) => layer(action),
+            CanvasCommand::Preview { action, .. } => match action {
+                PreviewAction::ImportSvg(_) | PreviewAction::ExportSvg(_) => true,
+                PreviewAction::Layer(action) => layer(action),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }

@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import AppShell from "@/components/layout/AppShell";
-import Rail from "@/components/layout/Rail";
+import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
+import Rail, { useSidebarPeek } from "@/components/layout/Rail";
 import WindowToolbar from "@/components/layout/WindowToolbar";
 import { SidebarToggle } from "@/components/Sidebar";
 import { useResizable } from "@/components/ResizeHandle";
@@ -37,12 +37,19 @@ function DemoSidebar({ mode }: { mode: Mode }) {
 }
 
 function Demo() {
-  const [mode, setMode] = useState<Mode>("docked");
+  const [docked, setDocked] = useState(true);
+  const { peek, hoverPeek, closePeek } = useSidebarPeek();
+  const mode: Mode = docked ? "docked" : peek === "home" ? "peek" : "hidden";
+  const setMode = (next: Mode) => {
+    setDocked(next === "docked");
+    if (next === "peek") hoverPeek("home", true);
+    else closePeek();
+  };
   const [result, setResult] = useState("Ready");
   const [running, setRunning] = useState(false);
   const initial = useRef<boolean | null>(null);
   const host = useRef<HTMLDivElement>(null);
-  const toggle = () => setMode((previous) => previous === "docked" ? "hidden" : "docked");
+  const toggle = () => setMode(docked ? "hidden" : "docked");
   const dock = () => host.current!.querySelector<HTMLElement>(".sidebar-docked")!;
   const width = () => dock().getBoundingClientRect().width;
   const change = (next: Mode) => flushSync(() => setMode(next));
@@ -70,12 +77,12 @@ function Demo() {
       await sample(width);
       const full = width();
       const body = dock().firstElementChild;
+      const field = dock().querySelector<HTMLInputElement>("input")!;
       change("hidden");
       const closing = await sample(width);
       expect(width() === 0, "Collapse reclaims the entire column");
       expect(dock().firstElementChild === body, "Closing preserves the sidebar body");
       expect(reduced || closing.some((value) => value > 0 && value < full), "Closing has intermediate frames");
-      const field = dock().querySelector<HTMLInputElement>("input")!;
       field.focus();
       expect(dock().inert && document.activeElement !== field, "Closed controls cannot take focus");
       change("docked");
@@ -94,14 +101,15 @@ function Demo() {
       await nextFrame(); await nextFrame();
       expect(Math.abs(width() - beforeResize - 16) < 1, "Resizing does not ease behind the handle");
       change("peek");
-      const floating = host.current!.querySelector<HTMLElement>(".sidebar-floating")!;
-      const opacity = () => Number(getComputedStyle(floating).opacity);
-      const floatingIn = await sample(opacity);
-      expect(floatingIn.some((value) => value > 0 && value < 1), "Floating entrance animates");
+      const floating = document.querySelector<HTMLElement>(".sidebar-floating")!;
+      expect(getComputedStyle(floating).visibility === "visible", "Floating preview is visible");
+      const previewField = floating.querySelector("input")!;
+      previewField.value = "review";
       change("hidden");
-      const floatingOut = await sample(opacity);
-      expect(floatingOut.some((value) => value > 0 && value < 1), "Floating exit animates");
-      expect(floating.inert && getComputedStyle(floating).visibility === "hidden", "Floating exit ends hidden and inert");
+      previewField.focus();
+      expect(floating.inert && document.activeElement !== previewField, "Hidden preview is inert");
+      change("peek");
+      expect(floating.querySelector("input")?.value === "review", "Reopening retains the preview contents");
       change("docked");
       setResult(`Passed ${passed.length} checks${reduced ? " (reduced motion)" : ""}`);
     } catch (error) {
@@ -120,13 +128,16 @@ function Demo() {
         <output className="text-ui" aria-live="polite">{result}</output>
       </div>
       <div ref={host} className="h-[600px] min-h-0 border-y border-border">
-        <AppShell sidebarMode={mode} sidebar={<DemoSidebar mode={mode} />} footer={null}
+        <AppShell sidebarMode={mode === "docked" ? "docked" : "hidden"} sidebar={<DemoSidebar mode={mode} />} footer={null}
           rail={<Rail place="home" spaces={false} onHome={() => {}} onDesign={() => {}} onSpaces={() => {}} onIssues={() => {}}
-            onHomeHover={(over) => mode !== "docked" && setMode(over ? "peek" : "hidden")} peeks={mode !== "docked"} footer={null} />}
+            onHover={docked ? undefined : hoverPeek} footer={null} />}
           header={<WindowToolbar fullscreen><SidebarToggle onToggle={toggle} /><span className="text-ui">Sidebar motion</span></WindowToolbar>}
         >
           <div className="flex min-h-0 flex-1 items-center justify-center text-ui text-muted-foreground">The content follows the sidebar’s width.</div>
         </AppShell>
+        {mode !== "docked" && <FloatingSidebar open={mode === "peek"} onHover={over => hoverPeek("home", over)}>
+          <DemoSidebar mode={mode} />
+        </FloatingSidebar>}
       </div>
     </TooltipProvider>
   );

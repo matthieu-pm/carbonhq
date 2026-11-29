@@ -14,7 +14,7 @@ import {
 
 import { useSidebarResize } from "@/components/ResizeHandle";
 import ShortcutKeys from "@/components/ShortcutKeys";
-import { DockedSidebarFrame } from "@/components/layout/AppShell";
+import { SidebarFrame } from "@/components/layout/AppShell";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { ChevronDownOutline12, DoodleOutline18 } from "@/components/icons/nucleo";
 import { ItemTab } from "@/components/layout/ViewTabs";
@@ -155,6 +155,8 @@ export function CanvasLibrary({
   visible,
   onAttach,
   onSidebarWidth,
+  onPeekHover,
+  onPeekNavigate,
 }: {
   library: Library;
   projects: Project[];
@@ -163,6 +165,8 @@ export function CanvasLibrary({
   visible: boolean;
   onAttach: (onPicked?: (path: string) => void) => void;
   onSidebarWidth: (width: number) => void;
+  onPeekHover?: (over: boolean) => void;
+  onPeekNavigate?: () => void;
 }) {
   const { scope } = library;
   const { archived } = scope;
@@ -254,10 +258,17 @@ export function CanvasLibrary({
       setLayout(action.layout);
     } else throw Error("Choose grid or list.");
   });
-  const searchBox = (
-    <SidebarSearch label="Search canvases" inputRef={search} open={searchOpen} value={query}
+  const activatePeekSearch = () => {
+    onPeekNavigate?.();
+    requestAnimationFrame(() => search.current?.focus());
+  };
+  const searchBox = (floating = false) => (
+    <SidebarSearch label="Search canvases" focusOnMount={!floating} onFocus={floating ? activatePeekSearch : undefined} inputRef={floating ? undefined : search} open={searchOpen} value={query}
       onOpenChange={(open) => {
-        if (open) library.select(null);
+        if (open) {
+          if (floating) activatePeekSearch();
+          library.select(null);
+        }
         setSearchOpen(open);
       }}
       onChange={(value) => {
@@ -268,29 +279,29 @@ export function CanvasLibrary({
   );
   const projectOptions = projects.map((project) => ({ value: project.path, label: projectLabel(project) }));
   const projectFilter = (
-    <CanvasPicker filter label="Filter by project" value={scope.project} onAttach={() => onAttach()}
+    <CanvasPicker filter label="Filter by project" value={scope.project} onAttach={() => { onPeekNavigate?.(); onAttach(); }}
       options={[{ value: "", label: "All projects" }, ...projectOptions]}
-      onChange={(project) => browse({ project, folder: "" }, archived)} />
+      onChange={(project) => { onPeekNavigate?.(); browse({ project, folder: "" }, archived); }} />
   );
   const collection =
     layout === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,13.5rem),1fr))] gap-3" : "grid gap-1";
   const title = archived ? "Archive" : basename(scope.folder) || "Dashboard";
   return (
     <main aria-label="Design workspace" className="flex min-h-0 min-w-0 flex-1">
-      {!collapsed && !library.active && (
-        <DockedSidebarFrame>
+      {!library.active && (!collapsed || onPeekHover) && (
+        <SidebarFrame onPeekHover={onPeekHover}>
           <aside
             aria-label="Canvas library navigation"
             style={style}
             className="relative flex min-h-0 shrink-0 flex-col"
           >
-            {handle}
+            {!collapsed && handle}
             <div className="flex flex-col gap-px px-2 pt-3">
-              <Button variant="ghost" size="sm" className={sidebarRow} disabled={library.busy} onClick={() => create("create")}>
+              <Button variant="ghost" size="sm" className={sidebarRow} disabled={library.busy} onClick={() => { onPeekNavigate?.(); create("create"); }}>
                 <Plus />New canvas
                 <ShortcutKeys ids={["session.new"]} className="ml-auto" />
               </Button>
-              {searchBox}
+              {searchBox(!!onPeekHover)}
             </div>
             <div className="mt-4 px-2 pb-1">{projectFilter}</div>
             <nav className="flex min-h-0 flex-col gap-px overflow-y-auto px-2">
@@ -300,7 +311,7 @@ export function CanvasLibrary({
               ].map(({ label, icon: Icon, archive }) => (
                 <Button key={label} variant="ghost" size="sm"
                   aria-current={archived === archive && !library.active ? "page" : undefined}
-                  onClick={() => browse({ project: scope.project, folder: "" }, archive)}
+                  onClick={() => { onPeekNavigate?.(); browse({ project: scope.project, folder: "" }, archive); }}
                   className={cn(sidebarRow, "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-foreground")}
                 >
                   <Icon />{label}
@@ -308,12 +319,12 @@ export function CanvasLibrary({
               ))}
             </nav>
           </aside>
-        </DockedSidebarFrame>
+        </SidebarFrame>
       )}
       {library.active ? (
         <Suspense fallback={<p role="status" className="m-4 text-ui">Opening canvas…</p>}>
           <CanvasEditor key={canvasKey(library.active)} file={library.active} projects={projects}
-            collapsed={collapsed} controlsOpen={controlsOpen} sidebarStyle={style} resizeHandle={handle}
+            collapsed={collapsed} controlsOpen={controlsOpen} onPeekHover={onPeekHover} onPeekNavigate={onPeekNavigate} sidebarStyle={style} resizeHandle={handle}
             libraryError={creation || moving ? "" : error} />
         </Suspense>
       ) : (
@@ -321,7 +332,7 @@ export function CanvasLibrary({
           <div className="shrink-0 px-(--library-header-inset)">
             {collapsed && (
               <div className="mb-4 flex flex-wrap items-center gap-2">
-                <div className="w-48 max-w-full">{searchBox}</div>
+                <div className="w-48 max-w-full">{searchBox()}</div>
                 {projectFilter}
                 <Button
                   variant="ghost"

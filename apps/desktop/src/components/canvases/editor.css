@@ -320,7 +320,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   isolation: isolate;
   touch-action: none;
   user-select: none;
@@ -684,3 +684,8 @@
   border-radius: var(--radius-md);
   pointer-events: none;
 }
+
+.ce-board[data-tool="Pen"] { cursor: crosshair; }
+.ce-board[data-tool="Pencil"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='m3 21 2-6L17 3l4 4L9 19z' fill='white' stroke='black'/%3E%3C/svg%3E") 3 21, crosshair; }
+.ce-vector-anchor:hover { fill: #bad6ff; }
+.ce-vector-segment:hover { stroke: #498bff44; cursor: copy; }

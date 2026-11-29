@@ -36,6 +36,7 @@ const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
 const FilesView = lazy(() => import("@/components/files/FilesView"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
 const SettingsPage = lazy(() => import("@/components/SettingsPage"));
+const SettingsNavigation = lazy(() => import("@/components/SettingsPage").then(m => ({ default: m.SettingsNavigation })));
 
 /// How far the titlebar's tabs start past the separator over the sidebar's
 /// edge. Flush, the lit tab's pill was drawn over the line and hid it.
@@ -119,8 +120,8 @@ import {
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
-import AppShell from "@/components/layout/AppShell";
-import Rail, { RAIL_W } from "@/components/layout/Rail";
+import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
+import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
 import { applyIssueView, type SavedIssueView } from "@/lib/issueViews";
@@ -626,26 +627,8 @@ function App() {
   const issuesOpen = designOpen ? designPlace === "issues" : codingIssuesOpen;
   const spacesOpen = designOpen ? designPlace === "spaces" : codingSpacesOpen;
   const canvasHome = designOpen && designPlace === "home";
-  // The task sidebar floating over the content while the rail's Home is
-  // hovered, wherever it is not docked. Closed a beat after the pointer leaves
-  // both the button and the card, so crossing the gap between them holds it.
-  const [peek, setPeek] = useState(false);
-  const peekTimer = useRef<number | undefined>(undefined);
-  // Spaces' own sidebar peeks from its own rail button, on Home's timing.
-  const [spacesPeek, setSpacesPeek] = useState(false);
-  const spacesPeekTimer = useRef<number | undefined>(undefined);
-  const hoverSpacesPeek = (over: boolean) => {
-    window.clearTimeout(spacesPeekTimer.current);
-    // One card at a time: moving from Home's button to this one would
-    // otherwise hold Home's open through its close delay.
-    if (over) { window.clearTimeout(peekTimer.current); setPeek(false); setSpacesPeek(true); }
-    else spacesPeekTimer.current = window.setTimeout(() => setSpacesPeek(false), 200);
-  };
-  const hoverPeek = (over: boolean) => {
-    window.clearTimeout(peekTimer.current);
-    if (over) { window.clearTimeout(spacesPeekTimer.current); setSpacesPeek(false); setPeek(true); }
-    else peekTimer.current = window.setTimeout(() => setPeek(false), 200);
-  };
+  const { peek, hoverPeek, closePeek } = useSidebarPeek();
+  const preview = collapsed ? peek : null;
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [pageRequest, setPageRequest] = useState<{ target: PageTarget; serial: number } | null>(null);
 
@@ -760,8 +743,7 @@ function App() {
     canvasLibrary.setLocation(canvasRoot);
     canvasLibrary.select(null);
     setSettingsOpen(false);
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
   };
   // The shell hides only once the lazy page has committed (`SettingsReady`
   // shares its Suspense boundary), or a first open drew a frame of bare window.
@@ -2102,7 +2084,7 @@ function App() {
   // whole window, so they close too.
   const goToSession = (go: () => void) => {
     setDesignOpen(false);
-    setPeek(false);
+    closePeek();
     setSpacesOpen(false);
     setIssuesOpen(false);
     closeSettings();
@@ -2115,8 +2097,7 @@ function App() {
     setDesignOpen(false);
     setSpacesOpen(false);
     setIssuesOpen(false);
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
     closeSettings();
   };
 
@@ -2124,8 +2105,7 @@ function App() {
     if (canvasHome && !settingsOpen) return openCanvasHome();
     setDesignOpen(true);
     setDesignPlace("home");
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
     closeSettings();
   };
 
@@ -2224,8 +2204,7 @@ function App() {
     const target = next.place;
     arrivingRef.current = placeKey(target);
     setNavHistory(next.history);
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
     if (target.page === "settings") {
       setSettingsTab(target.tab);
       setSettingsOpen(true);
@@ -2633,12 +2612,12 @@ function App() {
   };
 
   const toggleSidebar = () => {
+    closePeek();
     setCollapsed((prev) => !prev);
   };
   useHotkey("sidebar.toggle", toggleSidebar);
-  // Spaces suspends the shell's chords, and its sidebar answers to the same
-  // switch, so the chord is bound again where only that page can hear it.
-  useHotkey("sidebar.toggle", toggleSidebar, { enabled: (spacesOpen || canvasHome) && !settingsOpen, page: true });
+  // Full-window pages suspend the shell shortcuts and share the same sidebar switch.
+  useHotkey("sidebar.toggle", toggleSidebar, { enabled: spacesOpen || canvasHome || settingsOpen, page: true });
   // Takes the sidebar with it: the field lives there, and a chord that opened a
   // search nobody can see would be worse than no chord. `autoFocus` covers the
   // field this press mounts; the select covers the one already on screen, which
@@ -2910,7 +2889,7 @@ function App() {
   // chord that closed it would have to pick somewhere to land, which is the
   // guess `goToSession` exists so nothing has to make.
   const openSpaces = () => {
-    setPeek(false);
+    closePeek();
     setPagePickerOpen(false);
     closeSettings();
     if (designOpen) setDesignPlace("spaces");
@@ -2926,6 +2905,7 @@ function App() {
   }, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
+    closePeek();
     closeSettings();
     if (designOpen) setDesignPlace("issues");
     else { setSpacesOpen(false); setIssuesOpen(true); }
@@ -2933,7 +2913,7 @@ function App() {
   useHotkey("issues.open", openIssues);
   // Docked beside the content unless ⌘B put it away or Spaces, which brings
   // a sidebar of its own, holds the sheet.
-  const sidebarMode = !collapsed && !spacesOpen ? "docked" : peek ? "peek" : "hidden";
+  const sidebarMode = !collapsed && !spacesOpen ? "docked" : "hidden";
   const fullscreen = useFullscreen();
   useGlass(fullscreen);
 
@@ -3106,8 +3086,7 @@ function App() {
       closeSettings();
       setDesignOpen(true);
       setDesignPlace("home");
-      setPeek(false);
-      setSpacesPeek(false);
+      closePeek();
     },
     openBeside: openCanvasBeside,
     navigate: forward => {
@@ -3195,15 +3174,13 @@ function App() {
       onForward={() => goHistory(1)}
     />
   );
-  // Only while the sidebars are collapsed: open, each page shows its own, and a
-  // card for the other page's would cover it.
   const headerSidebarWidth = canvasHome ? (collapsed ? 0 : canvasSidebarWidth) : spacesOpen ? spacesDrawn : sidebarDrawn;
   const breadcrumb = !designOpen && !spacesOpen && !issuesOpen && shownSession && hiddenParent;
   // A narrow sidebar can end inside the toolbar controls. Let the divider follow them there.
   const separatorX = !breadcrumb && headerSidebarWidth >= SIDEBAR_MIN ? RAIL_W + headerSidebarWidth : 0;
   const separatorRight = separatorX ? separatorX + 1 : 0;
   const tabsStart = separatorRight ? separatorRight + TABS_PAST_SEPARATOR : 0;
-  const spacesPeeks = pagesEnabled && !settingsOpen && collapsed;
+  const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
       place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
@@ -3213,15 +3190,12 @@ function App() {
       homeShortcut={designOpen ? null : "session.new"}
       onSpaces={openSpaces}
       onIssues={openIssues}
-      onHomeHover={(over) => !designOpen && !settingsOpen && collapsed && hoverPeek(over)}
-      peeks={!designOpen && !settingsOpen && collapsed}
-      onSpacesHover={(over) => spacesPeeks && hoverSpacesPeek(over)}
-      spacesPeeks={spacesPeeks}
+      onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>
           <UpdateRailButton status={updateStatus} blocked={anyRunning} failure={updateFailure(updateManual)} onInstall={() => void installUpdate()} />
           <SubscriptionUsageButton onAccounts={() => { setSettingsTab("accounts"); setSettingsOpen(true); }} />
-          <SettingsButton current={settingsOpen} onOpen={() => setSettingsOpen(true)} />
+          <SettingsButton current={settingsOpen} onOpen={openSettings} onHover={collapsed ? over => hoverPeek("settings", over) : undefined} />
         </>
       }
     />
@@ -3384,6 +3358,86 @@ function App() {
       }
     />
   );
+  const issuesSidebar = (
+    <IssuesSidebar floating={sidebarMode !== "docked"}
+      query={issueListContext?.kind === "list" ? issueListContext.query : null}
+      label={issueListContext?.kind === "list" ? issueListContext.name || issueListContext.label : "Issues"}
+      onNewIssue={newIssue} onSearch={() => { openIssues(); searchIssues(); }}
+      onApply={view => { openIssues(); applySavedIssueView(view); }} />
+  );
+  const homeSidebar = (
+    <Sidebar
+      items={searchedSessions}
+      search={search}
+      onSearchChange={setSearch}
+      searchOpen={searchOpen}
+      onSearchOpenChange={setSearchOpen}
+      projects={spaceProjects}
+      space={space}
+      profiles={spaces}
+      profileAppearances={profileAppearances}
+      onProfileChange={changeSpace}
+      projectFilter={projectFilter}
+      onProjectFilterChange={changeProjectFilter}
+      onStepProjectFilter={stepProjectFilter}
+      statusBySession={statusBySession}
+      askingSessions={sidebarAsking}
+      prFor={prMarks.prFor}
+      // Cleared while the page is up. The column is showing issues, so a
+      // lit row would name a session that is nowhere on screen — and the
+      // selection itself is kept, which is what makes coming back free.
+      selectedSessionId={issuesOpen || spacesOpen || designOpen || settingsOpen ? null : selectedSessionId}
+      collapsed={false}
+      floating={sidebarMode !== "docked"}
+      // The sidebar is the reader leaving the crew, and it has to say so
+      // outright rather than lean on the selection moving. A row already
+      // selected — the crew member they are reading — moves nothing, so
+      // the anchor stood and the main column went on drawing the parent:
+      // the click read as broken, and the only way into that session's
+      // full view was ⌘-clicking it over in the crew, or clicking away to
+      // another row and back.
+      onSelect={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
+      onPrefetch={(sessionId) => void ensureLoaded(sessionId)}
+      groups={spaceGroups}
+      onDropSession={dropSession}
+      splitLearned={splitLearned}
+      onNewSession={() => goToSession(handleNewSession)}
+      onNewSessionInProject={(path) =>
+        goToSession(() => {
+          handleSelectProject(path);
+          handleNewSession();
+        })
+      }
+      drafts={sidebarDrafts}
+      openDraftId={issuesOpen ? null : openDraftId}
+      onOpenDraft={openDraft}
+      onDeleteDraft={(id) => {
+        writeDraft(draftKey(id), "");
+        clearAttachments(draftKey(id));
+        removeDraft(id);
+      }}
+      onDetach={detachSession}
+      onSetFlags={handleSetSessionFlags}
+      onFork={forkSession}
+      onDelete={deleteSession}
+      onMarkUnread={markSessionUnread}
+      archivedShown={archivedShown}
+      archivedRequested={archivedRequested}
+      onToggleArchived={() => {
+        if (draftsShown) setOpenDraftId(null);
+        setDraftsShown(false);
+        setShowArchived((v) => draftsShown || !v);
+      }}
+      draftsShown={draftsShown}
+      onToggleDrafts={() => {
+        if (draftsShown) setOpenDraftId(null);
+        else setShowArchived(false);
+        setDraftsShown(!draftsShown);
+      }}
+      updateStatus={updateStatus}
+      updateManual={updateManual}
+    />
+  );
   const floatShown = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab !== "chat";
   return (
     <TooltipProvider>
@@ -3395,9 +3449,8 @@ function App() {
     <AppShell
       rail={rail}
       sidebarMode={sidebarMode}
-      onPeekHover={hoverPeek}
       page={<>
-        <MountOnce when={canvasHome}>
+        <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasDock && canvasTab ? {
               title: tabTitle(canvasTab, canvasDock, canvasItems), send: sendFromCanvas,
@@ -3405,6 +3458,13 @@ function App() {
               <CanvasComposerSlot.Provider value={canvasComposer}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}
                   controlsOpen={!canvasDock?.open && canvasControlsOpen} visible={canvasHome && !settingsOpen}
+                  onPeekHover={preview === "design" ? over => hoverPeek("design", over) : undefined}
+                  onPeekNavigate={preview === "design" ? () => {
+                    setDesignOpen(true);
+                    setDesignPlace("home");
+                    closeSettings();
+                    if (!canvasLibrary.active) closePeek();
+                  } : undefined}
                   onSidebarWidth={setCanvasSidebarWidth} onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
               </CanvasComposerSlot.Provider>
             </CanvasCommentTarget.Provider>
@@ -3419,11 +3479,11 @@ function App() {
           </div>
         </MountOnce>
         {pagesEnabled && (
-        <MountOnce when={spacesOpen || spacesPeek}>
+        <MountOnce when={spacesOpen || preview === "spaces"}>
           <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} createSerial={pageCreateSerial}
             sidebarCollapsed={collapsed} onExpandSidebar={() => setCollapsed(false)}
-            peek={spacesPeek && spacesPeeks} onPeekHover={hoverSpacesPeek}
-            onNavigate={() => { window.clearTimeout(spacesPeekTimer.current); setSpacesPeek(false); openSpaces(); }}
+            peek={preview === "spaces"} onPeekHover={over => hoverPeek("spaces", over)}
+            onNavigate={openSpaces}
             onDockedWidth={setSpacesDrawn} closeTabRef={spaceTabCloser}
             visibleProjects={space ? spaceProjects.map((p) => p.path) : null}
             onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} />
@@ -3450,83 +3510,7 @@ function App() {
       summaryOpen={summaryShown}
       summaryKey={summaryId ?? undefined}
       overlay={singleDrop && <DropZone region={singleDrop.region} label={singleDrop.label} />}
-      sidebar={
-        issuesOpen ? <IssuesSidebar floating={sidebarMode !== "docked"}
-          query={issueListContext?.kind === "list" ? issueListContext.query : null}
-          label={issueListContext?.kind === "list" ? issueListContext.name || issueListContext.label : "Issues"}
-          onNewIssue={newIssue} onSearch={searchIssues} onApply={applySavedIssueView} /> :
-        <Sidebar
-          items={searchedSessions}
-          search={search}
-          onSearchChange={setSearch}
-          searchOpen={searchOpen}
-          onSearchOpenChange={setSearchOpen}
-          projects={spaceProjects}
-          space={space}
-          profiles={spaces}
-          profileAppearances={profileAppearances}
-          onProfileChange={changeSpace}
-          projectFilter={projectFilter}
-          onProjectFilterChange={changeProjectFilter}
-          onStepProjectFilter={stepProjectFilter}
-          statusBySession={statusBySession}
-          askingSessions={sidebarAsking}
-          prFor={prMarks.prFor}
-          // Cleared while the page is up. The column is showing issues, so a
-          // lit row would name a session that is nowhere on screen — and the
-          // selection itself is kept, which is what makes coming back free.
-          selectedSessionId={issuesOpen || spacesOpen ? null : selectedSessionId}
-          collapsed={false}
-          floating={sidebarMode !== "docked"}
-          // The sidebar is the reader leaving the crew, and it has to say so
-          // outright rather than lean on the selection moving. A row already
-          // selected — the crew member they are reading — moves nothing, so
-          // the anchor stood and the main column went on drawing the parent:
-          // the click read as broken, and the only way into that session's
-          // full view was ⌘-clicking it over in the crew, or clicking away to
-          // another row and back.
-          onSelect={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
-          onPrefetch={(sessionId) => void ensureLoaded(sessionId)}
-          groups={spaceGroups}
-          onDropSession={dropSession}
-          splitLearned={splitLearned}
-          onNewSession={() => goToSession(handleNewSession)}
-          onNewSessionInProject={(path) =>
-            goToSession(() => {
-              handleSelectProject(path);
-              handleNewSession();
-            })
-          }
-          drafts={sidebarDrafts}
-          openDraftId={issuesOpen ? null : openDraftId}
-          onOpenDraft={openDraft}
-          onDeleteDraft={(id) => {
-            writeDraft(draftKey(id), "");
-            clearAttachments(draftKey(id));
-            removeDraft(id);
-          }}
-          onDetach={detachSession}
-          onSetFlags={handleSetSessionFlags}
-          onFork={forkSession}
-          onDelete={deleteSession}
-          onMarkUnread={markSessionUnread}
-          archivedShown={archivedShown}
-          archivedRequested={archivedRequested}
-          onToggleArchived={() => {
-            if (draftsShown) setOpenDraftId(null);
-            setDraftsShown(false);
-            setShowArchived((v) => draftsShown || !v);
-          }}
-          draftsShown={draftsShown}
-          onToggleDrafts={() => {
-            if (draftsShown) setOpenDraftId(null);
-            else setShowArchived(false);
-            setDraftsShown(!draftsShown);
-          }}
-          updateStatus={updateStatus}
-          updateManual={updateManual}
-        />
-      }
+      sidebar={issuesOpen ? issuesSidebar : homeSidebar}
       header={
         <div className="flex">
         <WindowToolbar fullscreen={fullscreen} className={cn("min-w-0 flex-1", dock.active && "@container/main-rail")}>
@@ -3954,6 +3938,15 @@ function App() {
       )}
     </AppShell>
     </div>
+    {collapsed && <MountOnce when={preview === "home"}>
+      <FloatingSidebar open={preview === "home"} onHover={over => hoverPeek("home", over)}>{homeSidebar}</FloatingSidebar>
+    </MountOnce>}
+    {preview === "issues" && <FloatingSidebar onHover={over => hoverPeek("issues", over)}>{issuesSidebar}</FloatingSidebar>}
+    {preview === "settings" && <FloatingSidebar onHover={over => hoverPeek("settings", over)}>
+      <Suspense fallback={null}>
+        <SettingsNavigation tab={settingsTab} onTabChange={tab => { setSettingsTab(tab); openSettings(); }} />
+      </Suspense>
+    </FloatingSidebar>}
     {/* Outside `AppShell` on purpose: it is fixed to the window rather than
         placed in the layout, and the shell has no slot that isn't a pane. */}
     <NoticeStack
@@ -3998,11 +3991,12 @@ function App() {
     <MountOnce when={settingsOpen || settingsWarm}>
     <SettingsPage
       open={settingsOpen}
+      collapsed={collapsed}
       onClose={closeSettings}
       tab={settingsTab}
       onTabChange={setSettingsTab}
       rail={rail}
-      navigation={navigation}
+      navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}
       // Every project, not the active space's: this is where a project is filed
       // into one, and a list narrowed by the space would hide exactly the rows

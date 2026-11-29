@@ -143,8 +143,12 @@ export function CanvasComposer({
         const kind = event.payload.type;
         setDragging(kind === "enter" || kind === "over");
         if (kind === "drop") {
+          const { position, paths } = event.payload;
+          const board = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio)?.closest(".ce-board");
+          const attachments = board ? paths.filter(path => !/\.svg$/i.test(path)) : paths;
+          if (!attachments.length) return;
           setCollapsed(false);
-          void addAttachmentPaths(key, event.payload.paths).catch((e) => setError(String(e)));
+          void addAttachmentPaths(key, attachments).catch((e) => setError(String(e)));
         }
       })
       .then((off) => {

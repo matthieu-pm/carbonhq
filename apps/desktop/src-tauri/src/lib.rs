@@ -1050,6 +1050,7 @@ pub fn run() {
             files::read_file,
             markdown_export::save_markdown_files,
             markdown_export::save_powerpoint_file,
+            markdown_export::save_svg_file,
             browser_open,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_tabs,

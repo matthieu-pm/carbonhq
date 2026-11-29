@@ -1,3 +1,4 @@
+import { useSvgTransfer } from "./useSvgTransfer";
 import { editLayer } from "./layerEdit";
 import { EmbeddedCanvas, useCanvasWindowPart, useEditorStatus, visibility } from "@/lib/canvasWindow";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -5,18 +6,23 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
+  FileDown,
+  FileUp,
   File,
   Frame,
   Hand,
   Layers,
   MousePointer2,
   Pencil,
+  PenTool,
+  Highlighter,
   MessageSquare,
   Plus,
   Square,
   Type,
 } from "lucide-react";
-import { DockedSidebarFrame } from "@/components/layout/AppShell";
+import { SidebarFrame } from "@/components/layout/AppShell";
 import Segmented from "@/components/Segmented";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,7 +51,9 @@ const tools = [
   { name: "Frame", icon: Frame, key: "F" },
   { name: "Rectangle", icon: Square, key: "R" },
   { name: "Text", icon: Type, key: "T" },
-  { name: "Pen", icon: Pencil, key: "P" },
+  { name: "Pen", icon: PenTool, key: "P" },
+  { name: "Pencil", icon: Pencil, key: "⇧P" },
+  { name: "Markup", icon: Highlighter, key: "M" },
   { name: "Comment", icon: MessageSquare, key: "C" },
 ] as const;
 
@@ -62,6 +70,8 @@ export function CanvasEditor({
   collapsed,
   controlsOpen = true,
   sidebarStyle,
+  onPeekHover,
+  onPeekNavigate,
   resizeHandle,
   libraryError,
   onUse,
@@ -71,6 +81,8 @@ export function CanvasEditor({
   collapsed: boolean;
   controlsOpen?: boolean;
   sidebarStyle?: CSSProperties;
+  onPeekHover?: (over: boolean) => void;
+  onPeekNavigate?: () => void;
   resizeHandle?: ReactNode;
   libraryError?: string;
   onUse?: () => void;
@@ -87,6 +99,7 @@ export function CanvasEditor({
   const [folded, fold] = useState(new Set<string>());
   const [pagesOpen, showPages] = useState(true);
   const [camera] = useState(() => new CanvasCamera());
+  const vectorControls = useRef<import("./VectorOverlay").VectorControls>(null);
   const root = useRef<HTMLElement>(null);
   const page = doc?.pages.find((p) => p.id === pageId) ?? doc?.pages[0];
   const [renderer, setRenderer] = useState<"Graphics" | "DOM" | "Compare">("Graphics");
@@ -111,6 +124,7 @@ export function CanvasEditor({
       if (next.size !== folded.size) fold(next);
     }
   }, [folded, tree]);
+  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, pick);
   function activate(id: string) {
     setPageId(id);
     select(null);
@@ -203,13 +217,19 @@ export function CanvasEditor({
       session.travel(e.shiftKey);
       return;
     }
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c" && selected) {
+      e.preventDefault();
+      svg.copy();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (mode === "Design" && vectorControls.current?.key(e)) return;
     if (e.key === "Escape") {
       select(null);
       setTool("Select");
       return;
     }
-    const item = tools.find((t) => t.key === e.key.toUpperCase());
+    const item = tools.find((t) => t.key === (e.shiftKey && e.key.toUpperCase() === "P" ? "⇧P" : e.key.toUpperCase()));
     if (item) {
       setTool(item.name);
       e.preventDefault();
@@ -246,8 +266,13 @@ export function CanvasEditor({
       );
     }
   }
-  const notices = (preview || libraryError || error) && (
+  const svgActions = <>
+    {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
+    {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
+  </>;
+  const notices = (svg.notice || preview || libraryError || error) && (
     <>
+      {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
         <p className="ce-notice" role="alert">
@@ -286,16 +311,20 @@ export function CanvasEditor({
       data-canvas-key={canvasKey(file)}
       onPointerDownCapture={onUse}
       onKeyDownCapture={onUse}
+      {...svg.events}
       onKeyDown={keys}
       onInputCapture={(e) => {
         const input = e.target as Element;
         if (input.matches("textarea,input[type=color]")) session.groupInput(input);
       }}
     >
-      {!collapsed && (
-        <DockedSidebarFrame>
-          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation">
-            {resizeHandle}
+      {(!collapsed || onPeekHover) && (
+        <SidebarFrame onPeekHover={onPeekHover}>
+          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation"
+            onClickCapture={onPeekNavigate && (event => {
+              if (event.target instanceof Element && event.target.closest("button, input, select, textarea, label")) onPeekNavigate();
+            })}>
+            {!collapsed && resizeHandle}
             <header className="ce-title">
               <Layers size={15} />
               <strong>{file.name}</strong>
@@ -392,7 +421,7 @@ export function CanvasEditor({
                 </>
               ))}
           </aside>
-        </DockedSidebarFrame>
+        </SidebarFrame>
       )}
       {doc && page ? (
         <>
@@ -406,6 +435,7 @@ export function CanvasEditor({
             </div>}
             {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
             <CanvasBoard
+              vectorControls={vectorControls}
               scene={scene}
               agentScene={boardScene}
               graphics={renderer !== "DOM"}
@@ -424,6 +454,9 @@ export function CanvasEditor({
             <div className="ce-bottom">
               {composer}
               <div className="ce-toolbar" role="toolbar" aria-label="Canvas tools">
+                <input hidden type="file" accept=".svg,image/svg+xml" multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+                <ToolButton label="Import SVG…" onClick={svg.pick}><FileUp /></ToolButton>
+                {(!controlsOpen || embedded) && svgActions}
                 {tools.map(({ name, key, icon: Icon }) => (
                   <ToolButton
                     key={name}
@@ -440,6 +473,7 @@ export function CanvasEditor({
           </div>
           {!embedded && <aside className="ce-inspector" hidden={!controlsOpen} aria-label="Canvas inspector">
             <header className="ce-inspector-head">
+              {svgActions}
               <span aria-live="polite">{saving ? "Saving…" : ""}</span>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><button className="ce-zoom" aria-label="Canvas renderer">
