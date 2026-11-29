@@ -216,7 +216,7 @@ import { basename } from "@/lib/format";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
-import { currentTodos, startsNewList, type Todo } from "@/lib/todos";
+import { startsNewList, type Todo } from "@/lib/todos";
 import { sessionBranch } from "@/lib/pr";
 import { crewAnchor, crewRows, crewSeen, inSidebar, withHiddenAsks } from "@/lib/crew";
 import { panelMove } from "@/lib/sidebarAuto";
@@ -907,7 +907,7 @@ function App() {
 
   // The chat derives this too, but the panel and the header count need it here
   // and the memo makes the second pass free.
-  const { subagents, resultByCallId } = useMemo(
+  const { subagents, resultByCallId, todos: sessionTodos } = useMemo(
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
     () => buildTranscript(selectedSession?.events ?? [], busy, liveTaskIds),
@@ -1411,13 +1411,6 @@ function App() {
   const sessionPlan = usePlan(selectedSessionId);
   const hasPlanTab = sessionPlan !== null;
 
-  // Read off the session's own log rather than tracked as it arrives, the
-  // context ring's bargain: a reopened session shows the list it showed live.
-  // Memoized because it walks every event and this renders on each delta.
-  const sessionTodos = useMemo(
-    () => currentTodos(selectedSession?.events ?? []),
-    [selectedSession?.events],
-  );
   const sessionAttachments = useMemo(
     () => sessionMedia(selectedSession?.events ?? []),
     [selectedSession?.events],

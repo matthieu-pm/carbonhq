@@ -145,7 +145,7 @@ subagent: Subagent | null, payload: AgentEventPayload, };
 /**
  * What happened.
  */
-export type AgentEventPayload = { "type": "turn_started" } & SessionInfo | { "type": "turn_completed", status: TurnStatus, stopReason: string | null, finalText: string | null, usage: Usage | null, durationMs: number | null, 
+export type AgentEventPayload = { "type": "task_list_updated", todos: Array<ChecklistItem>, } | { "type": "turn_started" } & SessionInfo | { "type": "turn_completed", status: TurnStatus, stopReason: string | null, finalText: string | null, usage: Usage | null, durationMs: number | null, 
 /**
  * The working tree as this turn finished, as a git tree id — the
  * "after" side the changes panel diffs against once the turn is over.
@@ -610,6 +610,10 @@ export type ChangeSet = { base: string,
 head: string, files: Array<ChangedFile>, added: number, removed: number, };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
+
+export type ChecklistItem = { content: string, status: ChecklistStatus, };
+
+export type ChecklistStatus = "in_progress" | "completed" | "pending";
 
 /**
  * How one path differs between two snapshots. `added`/`removed` are git's own

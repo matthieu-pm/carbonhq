@@ -1,3 +1,4 @@
+import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
 import { activeMessageEvents } from "@/lib/messageEdit";
 import type { AgentEvent, FileEdit, ImageRef, ToolResult, Usage } from "@/types/events";
@@ -98,10 +99,10 @@ export function isImageGeneration(name: string): boolean {
 }
 
 function staysVisible({ payload }: AgentEvent): boolean {
-  return payload.type === "user_message" || (payload.type === "tool_call_started" && isImageGeneration(payload.name));
+  return payload.type === "user_message" || payload.type === "task_list_updated" || (payload.type === "tool_call_started" && isImageGeneration(payload.name));
 }
 
-/// A queued prompt or generated image stays between the stretches of activity around it.
+/// A queued prompt, checklist or generated image stays between the stretches of activity around it.
 export type TurnSegment = {
   items: WorkItem[];
   /// A call in this stretch is still awaiting its result, so it draws unfolded
@@ -115,7 +116,7 @@ export type TurnSegment = {
   rows: number;
 };
 
-/// Cuts a turn's work at each queued prompt, for the collapsed view.
+/// Cuts a turn's work at each queued prompt or checklist, for the collapsed view.
 ///
 /// Hiding the work flattens its order: with every row between them gone, the
 /// prompts all bunch together above the final answer, which misplaces the one
@@ -177,6 +178,16 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
   last.rows -= discount;
 
   return segments;
+}
+
+export function finalTextSegment(segments: TurnSegment[], text: string | null): number {
+  if (text) {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (segments[i].items.some((item) =>
+        !isToolGroup(item) && item.payload.type === "assistant_text" && item.payload.text === text)) return i;
+    }
+  }
+  return -1;
 }
 
 /// Every `carbon browser record` video named in a text, absolute paths only —
@@ -318,6 +329,7 @@ const RENDERS = new Set([
   // Only ever reached by a *queued* prompt. An ordinary one is a turn's header
   // rather than its work, so it never enters `work` for this to be asked about.
   "user_message",
+  "task_list_updated",
   "assistant_text",
   "reasoning",
   "tool_call_started",
@@ -755,6 +767,8 @@ function build(
   events: AgentEvent[];
   /// The same main-thread events, cut into user-prompt-to-turn-completed spans.
   turns: Turn[];
+  todos: Todo[] | null;
+  needsEarlierTasks: boolean;
   subagents: SubagentRun[];
   subagentById: Map<string, SubagentRun>;
   resultByCallId: Map<string, ToolResult>;
@@ -944,12 +958,15 @@ function build(
   }
 
   const mainThread = events.filter((event) => !event.subagent);
+  const { rows: conversation, current: todos, needsEarlierTasks } = checklistHistory(mainThread);
 
   return {
     events: mainThread,
     // `subagentById` is keyed by the spawning call's id, so its key set is
     // exactly the calls that render as a `SubagentRow` and must not group.
-    turns: groupTurns(mainThread, new Set(subagentById.keys())),
+    turns: groupTurns(conversation, new Set(subagentById.keys())),
+    todos,
+    needsEarlierTasks,
     // Newest first. The map is keyed in spawn order, which put the run the
     // reader is waiting on at the bottom of a list that only ever grows — and
     // the panel keeps its scroll position, so a long session opened the tab on
@@ -1009,7 +1026,12 @@ export function drawsSameTurn(a: TurnView, b: TurnView): boolean {
       if (!isToolGroup(x) || !isToolGroup(y) || !sameItems(x.calls, y.calls)) return false;
       for (const call of x.calls) if (call.payload.type === "tool_call_started") calls.push(call.payload.callId);
     } else {
-      if (x !== y) return false;
+      if (x !== y) {
+        if (x.id !== y.id || x.payload.type !== "task_list_updated" || y.payload.type !== "task_list_updated") return false;
+        const next = y.payload.todos;
+        if (x.payload.todos.length !== next.length ||
+          x.payload.todos.some((item, j) => item.content !== next[j].content || item.status !== next[j].status)) return false;
+      }
       if (x.payload.type === "tool_call_started") calls.push(x.payload.callId);
     }
   }

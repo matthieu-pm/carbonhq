@@ -56,6 +56,7 @@ struct ToolCall: Identifiable {
 /// One drawn line of a turn's work.
 enum Item: Identifiable {
     case text(id: String, text: String)
+    case checklist(id: String, tasks: [ChecklistItem])
     case tool(ToolCall)
     /// Consecutive calls to one tool, behind one row.
     case group(id: String, name: String, calls: [ToolCall], targets: Int, target: String?)
@@ -66,7 +67,7 @@ enum Item: Identifiable {
 
     var id: String {
         switch self {
-        case .text(let id, _), .group(let id, _, _, _, _), .prompt(let id, _, _, _), .failure(let id, _): id
+        case .checklist(let id, _), .text(let id, _), .group(let id, _, _, _, _), .prompt(let id, _, _, _), .failure(let id, _): id
         case .tool(let call): call.id
         }
     }
@@ -77,7 +78,14 @@ enum Item: Identifiable {
         return id
     }
 
-    var isPrompt: Bool { if case .prompt = self { true } else { false } }
+    var isChecklist: Bool { if case .checklist = self { true } else { false } }
+
+    var alwaysVisible: Bool {
+        switch self {
+        case .prompt, .checklist: true
+        default: false
+        }
+    }
 }
 
 /// A user prompt to the `turn_completed` that closes it.
@@ -96,7 +104,7 @@ struct Turn: Identifiable {
 
     var running: Bool { !completed }
     /// Rows a collapse would hide: queued prompts stay on screen.
-    var rows: Int { work.filter { !$0.isPrompt }.count }
+    var rows: Int { work.filter { !$0.alwaysVisible }.count }
 }
 
 /// A stretch of a turn between queued prompts, each folding on its own so a
@@ -111,7 +119,7 @@ extension Turn {
         var out: [Segment] = []
         var items: [Item] = []
         for item in work {
-            if item.isPrompt {
+            if item.alwaysVisible {
                 out.append(Segment(items: items, prompt: item))
                 items = []
             } else {
@@ -154,10 +162,99 @@ func summaryLabel(_ items: [Item]) -> String {
 
 func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
+/// Keep each checklist anchored to its first write, including updates from later turns.
+private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results: [String: ToolResult])
+    -> (cards: [String: [ChecklistItem]], consumed: Set<String>, needsEarlierTasks: Bool) {
+    var cards: [String: [ChecklistItem]] = [:], consumed = Set<String>()
+    var list: [ChecklistItem] = [], anchor: String?
+    var turn = 0, lastWriteTurn = 0
+    var needsEarlierTasks = false, hasSnapshot = false
+    for event in events {
+        var next: [ChecklistItem]
+        var replacement = false, newPlan = false
+        var deleted = false
+        switch event.payload {
+        case .userMessage(_, _, _, false, _, _):
+            turn += 1
+            continue
+        case .checklist(let items):
+            next = items
+            replacement = true
+        case .toolStarted(let call, let name, _, let original, _):
+            let input = inputs[call] ?? original
+            if results[call]?.isError == true { continue }
+            switch name {
+            case "TaskCreate":
+                guard let subject = input["subject"]?.string, !subject.isEmpty else { continue }
+                let result = results[call]
+                let id = result?.structured?["task"]?["id"]?.string
+                    ?? result?.text.firstMatch(of: #/Task #(\S+) created/#).map { String($0.1) }
+                if result != nil && id == nil { continue }
+                if !hasSnapshot { needsEarlierTasks = true }
+                newPlan = list.allSatisfy { $0.status == "completed" }
+                next = newPlan ? [] : list
+                next.append(ChecklistItem(content: subject, status: "pending", id: id))
+            case "TaskUpdate":
+                guard let id = input["taskId"]?.string, !id.isEmpty else { continue }
+                if !hasSnapshot { needsEarlierTasks = true }
+                guard let i = list.firstIndex(where: { $0.id == id }) else { continue }
+                next = list
+                if input["status"]?.string == "deleted" { next.remove(at: i); deleted = true }
+                else {
+                    if let status = input["status"]?.string { next[i].status = status }
+                    if let subject = input["subject"]?.string, !subject.isEmpty { next[i].content = subject }
+                }
+            case _ where ["TodoWrite", "todo_write", "update_plan"].contains(name)
+                || name.wholeMatch(of: #/mcp__carbon_progress_*__update_checklist/#) != nil:
+                guard case .array(let rows) = input["todos"] ?? input["plan"] else { continue }
+                let merge = input["merge"] == .bool(true)
+                if merge && !hasSnapshot { needsEarlierTasks = true }
+                next = merge ? list : []
+                for row in rows {
+                    let id = row["id"]?.string, content = row["content"]?.string ?? row["step"]?.string
+                    let raw = row["status"]?.string ?? "pending"
+                    let status = raw == "inProgress" ? "in_progress" : raw
+                    if merge, let id, let i = next.firstIndex(where: { $0.id == id }) {
+                        if row["status"]?.string != nil { next[i].status = status }
+                        if let content, !content.isEmpty { next[i].content = content }
+                    } else if let content, !content.isEmpty {
+                        next.append(ChecklistItem(content: content, status: status, id: id))
+                    }
+                }
+                if !rows.isEmpty && next.isEmpty { continue }
+                replacement = !merge
+            default: continue
+            }
+        default: continue
+        }
+        if replacement {
+            hasSnapshot = true
+            let finished = list.allSatisfy { $0.status == "completed" }
+            let laterTurn = lastWriteTurn != turn
+            let disjoint = Set(list.map(\.content)).isDisjoint(with: next.map(\.content))
+            newPlan = ((finished || laterTurn) && disjoint)
+                || (finished && laterTurn && next.contains { $0.status != "completed" })
+        }
+        consumed.insert(event.id)
+        if next.isEmpty {
+            if let anchor, deleted || list.contains(where: { $0.status != "completed" }) { cards.removeValue(forKey: anchor) }
+            anchor = nil
+        } else {
+            if anchor == nil || newPlan {
+                anchor = event.id
+            }
+            if let anchor { cards[anchor] = next }
+        }
+        list = next
+        lastWriteTurn = turn
+    }
+    return (cards, consumed, needsEarlierTasks)
+}
+
 /// The desktop's `buildTranscript`, cut down to what the phone draws:
 /// subagents' own events are skipped, a call joins its result on `callId` and
 /// is pending only while the session is busy, and runs of one tool group.
-func buildTurns(_ events: [AgentEvent], busy: Bool) -> [Turn] {
+func buildTurns(_ events: [AgentEvent], busy: Bool) -> (turns: [Turn], needsEarlierTasks: Bool) {
     var removed = Set<String>()
     for event in events {
         if case .turnReplayed(let prompt, let replacement) = event.payload,
@@ -223,7 +320,15 @@ func buildTurns(_ events: [AgentEvent], busy: Bool) -> [Turn] {
         turns.append(turn)
     }
 
+    let history = checklists(main, inputs: inputs, results: results)
     for e in main {
+        if let tasks = history.cards[e.id] {
+            if current == nil { current = Turn(id: "head-\(e.id)") }
+            flushCalls()
+            current?.work.append(.checklist(id: e.id, tasks: tasks))
+            continue
+        }
+        if history.consumed.contains(e.id) { continue }
         switch e.payload {
         case .userMessage(let text, let fromTitle, let fromId, let queued, let images, _):
             let shown = stripSender(text, title: fromTitle, id: fromId)
@@ -265,7 +370,7 @@ func buildTurns(_ events: [AgentEvent], busy: Bool) -> [Turn] {
         }
     }
     close()
-    return turns
+    return (turns, history.needsEarlierTasks)
 }
 
 /// A relayed prompt opens with a line for the receiving agent; the bubble

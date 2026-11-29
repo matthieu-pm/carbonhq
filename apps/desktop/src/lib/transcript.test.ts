@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTranscript, drawsSameTurn, isToolGroup, segmentMedia, segmentWork, sessionMedia, type Turn } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, isToolGroup, segmentMedia, segmentWork, sessionMedia, type Turn } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -944,5 +944,62 @@ describe("incremental tool arguments", () => {
     expect(opened.payload.type === "tool_call_started" && opened.payload.input).toEqual({ path: "/a.txt" });
     expect(transcript.turns[0].toolCalls).toBe(1);
     expect(transcript.events.some((e) => e.payload.type === "tool_call_updated")).toBe(false);
+  });
+});
+
+describe("conversation checklists", () => {
+  const report = (seq: number, status: "in_progress" | "completed", content = "Run checks") =>
+    event(seq, { type: "task_list_updated", todos: [{ content, status }] });
+
+  it("updates the original row across turns and preserves it through collapse and replay", () => {
+    const events = [prompt(0, "start", false), text(1, "Checking"), report(2, "in_progress"),
+      callStarted(3, "run"), completed(4), prompt(5, "continue", false), report(6, "completed")];
+    const firstCard = (log: AgentEvent[]) => segmentWork(buildTranscript(log).turns[0])
+      .find((s) => s.trailing?.payload.type === "task_list_updated")?.trailing;
+    expect(firstCard(events.slice(0, 3))?.id).toBe("e-2");
+    expect(firstCard(JSON.parse(JSON.stringify(events)))).toMatchObject({
+      id: "e-2", payload: { todos: [{ content: "Run checks", status: "completed" }] },
+    });
+    expect(buildTranscript(events).turns[1].rows).toBe(0);
+    const newPlan = buildTranscript([...events, report(7, "in_progress", "Ship")]);
+    expect(segmentWork(newPlan.turns[1])[0].trailing?.id).toBe("e-7");
+  });
+
+  it("keeps the finished card when the next turn starts a plan with the same step", () => {
+    const { turns } = buildTranscript([report(0, "completed"), completed(1), prompt(2, "Run again", false),
+      report(3, "in_progress"), report(4, "completed")]);
+    const cards = turns.map((turn) => segmentWork(turn)[0].trailing);
+    expect(cards.map((card) => card?.id)).toEqual(["e-0", "e-3"]);
+    expect(cards[0]?.payload).toMatchObject({ todos: [{ status: "completed" }] });
+  });
+
+  it("locates the final answer when a checklist and more work follow it", () => {
+    const { turns } = buildTranscript([callStarted(0, "a"), text(1, "What I found"),
+      report(2, "in_progress"), callStarted(3, "b"), completed(4)]);
+    const segments = segmentWork(turns[0]);
+    expect(turns[0].rows).toBeGreaterThanOrEqual(3);
+    expect(turns[0].finalText).toBe("What I found");
+    expect(segments).toHaveLength(2);
+    expect(finalTextSegment(segments, turns[0].finalText)).toBe(0);
+    expect(finalTextSegment(segments, "A separate answer")).toBe(-1);
+  });
+
+  it("folds a fallback tool call and the confirmed report into one card", () => {
+    const start = event(0, {
+      type: "tool_call_started", callId: "c", name: "mcp__carbon_progress__update_checklist",
+      input: { todos: [{ content: "Run checks", status: "in_progress" }] },
+      rawInput: null, title: null, toolType: "mcp",
+    });
+    const { turns, todos } = buildTranscript([start, report(1, "completed"),
+      event(2, { type: "task_list_updated", todos: [] })]);
+    expect(todos).toBeNull();
+    expect(turns[0].work).toMatchObject([{ id: "e-0", payload: { todos: [{ status: "completed" }] } }]);
+  });
+
+  it("removes a cleared checklist and ignores a child's unrelated report", () => {
+    const child = { ...report(1, "in_progress"), subagent: { id: "child", label: null } };
+    const { turns, todos } = buildTranscript([report(0, "in_progress"), child, event(2, { type: "task_list_updated", todos: [] })]);
+    expect(todos).toBeNull();
+    expect(turns.flatMap(t => t.work)).toHaveLength(0);
   });
 });

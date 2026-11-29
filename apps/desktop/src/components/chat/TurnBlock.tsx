@@ -7,7 +7,7 @@ import MediaRow from "@/components/chat/MediaRow";
 import SubagentRow from "@/components/chat/SubagentRow";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -96,9 +96,7 @@ export default memo(function TurnBlock({
   // already sit in the shape they will finish in and only the stretch being
   // worked on is live.
   const segments = segmentWork(turn, running ? resultByCallId : undefined);
-  // The last message lives in the last segment, so opening that segment is what
-  // puts it on screen twice if `finalText` keeps rendering.
-  const lastOpen = collapsible && !!openSegments[segments.length - 1];
+  const answerExpanded = collapsible && openSegments[finalTextSegment(segments, turn.finalText)];
 
   /// One work item, shared by the expanded walk and a segment's queued prompt
   /// so the two views cannot drift on how a row draws.
@@ -142,7 +140,7 @@ export default memo(function TurnBlock({
       {segments.map((seg, i) => {
         const open = !!openSegments[i];
         const toggle = () => setOpenSegments((prev) => ({ ...prev, [i]: !prev[i] }));
-        const liveTail = running && i === segments.length - 1;
+        const liveTail = running && (i === segments.length - 1 || seg.trailing?.payload.type === "task_list_updated");
         const fold = !liveTail && (collapsible || running) && !seg.running;
         const media = fold && !open ? segmentMedia(seg.items, turn.finalText, resultByCallId) : [];
         return (
@@ -161,10 +159,7 @@ export default memo(function TurnBlock({
         );
       })}
 
-      {/* Collapsed, this stands in for the turn's last message; with the last
-          segment open, that message already rendered above, so it would be a
-          duplicate. */}
-      {!lastOpen && collapsible && turn.finalText && <AssistantMessage text={turn.finalText} />}
+      {!answerExpanded && collapsible && turn.finalText && <AssistantMessage text={turn.finalText} />}
 
       {footer}
 

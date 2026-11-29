@@ -2574,8 +2574,8 @@ impl Session {
         app: &Sink,
     ) -> Result<Session> {
         let mut mcp = crate::mcp::proxy::SessionProxy::new(session_cwd, harness).await?;
-        let pi_extension = if harness == Harness::Pi && permission_mode != ApprovalPolicy::Plan {
-            Some(mcp.pi_extension().await?)
+        let pi_extension = if harness == Harness::Pi {
+            Some(mcp.pi_extension(permission_mode == ApprovalPolicy::Plan).await?)
         } else { None };
         let mut session = match harness {
             Harness::ClaudeCode => {

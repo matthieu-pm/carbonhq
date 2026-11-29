@@ -108,6 +108,12 @@ impl Mapper {
 
     fn update(&mut self, update: SessionUpdate) -> Vec<AgentEvent> {
         match update {
+            SessionUpdate::Plan { entries } => {
+                let mut out = self.ensure_turn();
+                out.extend(self.close_open());
+                out.push(self.event(AgentEventPayload::TaskListUpdated { todos: entries }));
+                out
+            }
             SessionUpdate::AgentMessageChunk {
                 message_id,
                 content,
@@ -289,7 +295,6 @@ impl Mapper {
             | SessionUpdate::AvailableCommandsUpdate
             | SessionUpdate::UserMessageChunk
             | SessionUpdate::CurrentModeUpdate
-            | SessionUpdate::Plan
             | SessionUpdate::Unknown => Vec::new(),
         }
     }

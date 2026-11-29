@@ -63,6 +63,23 @@ pub struct Subagent {
     pub label: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+pub struct ChecklistItem {
+    pub content: String,
+    pub status: ChecklistStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum ChecklistStatus {
+    InProgress,
+    Completed,
+    #[serde(other)]
+    Pending,
+}
+
 /// What happened.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "events.ts")]
@@ -72,6 +89,7 @@ pub struct Subagent {
     rename_all_fields = "camelCase"
 )]
 pub enum AgentEventPayload {
+    TaskListUpdated { todos: Vec<ChecklistItem> },
     // ---------- session / turn lifecycle ----------
     /// Claude Code emits one `init` per turn, not per session — the tool list
     /// grows between them as deferred tools load — so this carries whatever the

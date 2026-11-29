@@ -94,7 +94,7 @@ pub enum SessionUpdate {
     AvailableCommandsUpdate,
     UserMessageChunk,
     CurrentModeUpdate,
-    Plan,
+    Plan { entries: Vec<crate::events::ChecklistItem> },
     #[serde(other)]
     Unknown,
 }
