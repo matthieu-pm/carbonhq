@@ -92,19 +92,6 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     }
     let mut output = None;
     match &mut args.command {
-        CanvasCommand::Layer(LayerAction::Text {
-            runs: Some(json), ..
-        })
-        | CanvasCommand::Preview {
-            action:
-                PreviewAction::Layer(LayerAction::Text {
-                    runs: Some(json), ..
-                }),
-            ..
-        } => {
-            serde_json::from_str::<Vec<serde_json::Value>>(json)
-                .map_err(|e| format!("Invalid --runs JSON: {e}"))?;
-        }
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -153,6 +140,19 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             }
         }
         _ => {}
+    }
+    if let CanvasCommand::Layer(action)
+    | CanvasCommand::Preview { action: PreviewAction::Layer(action), .. } = &mut args.command
+    {
+        if let LayerAction::Text { id, text, runs: Some(runs) } = action {
+            serde_json::from_str::<Vec<serde_json::Value>>(runs)
+                .map_err(|e| format!("Invalid --runs JSON: {e}"))?;
+            *action = LayerAction::StyledText {
+                id: std::mem::take(id),
+                text: std::mem::take(text),
+                runs: std::mem::take(runs),
+            };
+        }
     }
     let request = CanvasRequest {
         session_id: super::parent_session_id(),

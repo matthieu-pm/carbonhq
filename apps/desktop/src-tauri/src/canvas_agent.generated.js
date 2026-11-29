@@ -27482,6 +27482,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			case "rename":
 				l.name = a.name;
 				break;
+			case "styled-text":
 			case "text":
 				if (l.kind !== "Text") throw Error("Choose a text layer.");
 				if (a.runs != null) {

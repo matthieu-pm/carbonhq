@@ -384,6 +384,9 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         runs: Option<String>,
     },
+    /// A separate wire action prevents partial v28 builds from silently dropping runs.
+    #[cfg_attr(feature = "clap", command(skip))]
+    StyledText { id: String, text: String, runs: String },
     /// Read the layer, including its text runs.
     Info { id: String },
     /// Apply a JSON style object to a half-open UTF-16 range.
@@ -723,16 +726,23 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
-    /// Older servers accept Text while discarding unknown runs.
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
     pub fn needs_design_verbs(&self) -> bool {
-        match self {
-            Self::Layer(action)
-            | Self::Preview { action: PreviewAction::Layer(action), .. } => matches!(
+        fn layer(action: &LayerAction) -> bool {
+            matches!(
                 action,
                 LayerAction::Text { runs: Some(_), .. }
+                    | LayerAction::StyledText { .. }
                     | LayerAction::TextRange { .. }
                     | LayerAction::Info { .. }
-            ),
+            )
+        }
+        match self {
+            CanvasCommand::Layer(action) => layer(action),
+            CanvasCommand::Preview { action, .. } => match action {
+                PreviewAction::Layer(action) => layer(action),
+                _ => false,
+            },
             _ => false,
         }
     }

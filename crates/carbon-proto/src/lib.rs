@@ -61,8 +61,8 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-/// v29 adds Canvas design-agent verbs, including styled text edits.
-pub const PROTOCOL_VERSION: u32 = 29;
+/// v28 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import and the design guide.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
 
@@ -153,7 +153,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
-            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 29,
+            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -1554,9 +1554,10 @@ mod tests {
         let text = |runs| LayerAction::Text { id: id.clone(), text: "Hello".into(), runs };
         for (action, floor, preview_floor) in [
             (text(None), 23, 24),
-            (text(Some("[]".into())), 29, 29),
-            (LayerAction::TextRange { id: id.clone(), start: 0, end: 5, style: "{}".into() }, 29, 29),
-            (LayerAction::Info { id: id.clone() }, 29, 29),
+            (LayerAction::StyledText { id: id.clone(), text: "Hello".into(), runs: "[]".into() }, 28, 28),
+            (text(Some("[]".into())), 28, 28),
+            (LayerAction::TextRange { id: id.clone(), start: 0, end: 5, style: "{}".into() }, 28, 28),
+            (LayerAction::Info { id: id.clone() }, 28, 28),
         ] {
             for (command, version) in [
                 (CanvasCommand::Layer(action.clone()), floor),
