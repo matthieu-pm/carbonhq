@@ -149,7 +149,7 @@ export function CanvasMarkup({
           key={p.id}
           type="button"
           className="ce-comment-pin" data-resolved={p.status === "resolved"}
-          aria-label={`${p.status === "resolved" ? "Resolved" : "Open"} comment ${i + 1}, ${p.replies?.length ?? 0} replies. ${p.text}`}
+          aria-label={`${p.status === "resolved" ? "Resolved" : "Open"} comment ${i + 1}, ${p.replies?.length ?? 0} ${p.replies?.length === 1 ? "reply" : "replies"}. ${p.text}`}
           style={{ left: left(p.x), top: top(p.y) }}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {

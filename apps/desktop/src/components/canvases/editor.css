@@ -735,7 +735,7 @@
   color: var(--foreground);
   cursor: default;
 }
-.ce-resolved-toggle { position: absolute; pointer-events: auto; right: 12px; top: 12px; background: var(--popover); border-radius: var(--radius-md); padding: 4px 8px; }
+.ce-resolved-toggle { position: absolute; pointer-events: auto; right: 12px; bottom: 12px; background: var(--popover); border-radius: var(--radius-md); padding: 4px 8px; }
 .ce-comment-pin[data-resolved="true"] { background: var(--muted-foreground); }
 .ce-comment-pin sup { font-size: 9px; }
 .ce-comment-box form { display: flex; gap: 6px; }
