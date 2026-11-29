@@ -41,5 +41,9 @@ export function frameDocument(compiled: Extract<Compiled, { ok: true }>, css: st
 }
 
 export function isFrameMessage(data: unknown): data is FrameMessage {
-  return !!data && typeof data === "object" && (data as { carbonReact?: unknown }).carbonReact === true;
+  if (!data || typeof data !== "object" || !("carbonReact" in data) || data.carbonReact !== true || !("type" in data)) return false;
+  if (data.type === "size") return "width" in data && typeof data.width === "number" && Number.isFinite(data.width) && data.width >= 0 &&
+    "height" in data && typeof data.height === "number" && Number.isFinite(data.height) && data.height >= 0;
+  if (data.type === "error") return "message" in data && typeof data.message === "string" && (!("fatal" in data) || typeof data.fatal === "boolean");
+  return data.type === "escape" || data.type === "ready";
 }

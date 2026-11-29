@@ -390,6 +390,7 @@
 .ce-video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ce-video:not([controls]) { pointer-events: none; }
 .ce-react-frame { display: block; border: 0; background: transparent; color-scheme: normal; }
+.ce-react-frame[hidden] { display: none; }
 .ce-react-frame[data-live="false"] { pointer-events: none; }
 .ce-react-error {
   position: absolute;

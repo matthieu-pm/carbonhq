@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import type { Layer } from "./document";
 import { sizingOf } from "./layoutModel";
 import { compileReact, type CompileError } from "./reactCompile";
 import { frameDocument, isFrameMessage } from "./reactFrameDocument";
-import { setFrameStatus } from "./reactStatus";
+import { FrameStatuses, type FrameStatus } from "./reactStatus";
+
+const receivers = new Map<MessageEventSource, (message: MessageEvent) => void>();
+function dispatch(event: MessageEvent) {
+  if (event.source) receivers.get(event.source)?.(event);
+}
 
 export function describeCompileError(error: CompileError) {
   return error.line ? `Line ${error.line}${error.column ? ":" + error.column : ""}: ${error.message}` : error.message;
@@ -14,6 +19,7 @@ export function describeCompileError(error: CompileError) {
  * reach neither Carbon's IPC nor its storage. Input reaches it only while `live`.
  */
 export function ReactFrame({ layer, live, exit }: { layer: Layer; live: boolean; exit: () => void }) {
+  const statuses = useContext(FrameStatuses);
   const hugWidth = sizingOf(layer, "width", undefined) === "hug";
   const hugHeight = sizingOf(layer, "height", undefined) === "hug";
   const compiled = useMemo(() => compileReact(layer.code ?? ""), [layer.code]);
@@ -27,53 +33,71 @@ export function ReactFrame({ layer, live, exit }: { layer: Layer; live: boolean;
   const exitRef = useRef(exit);
   exitRef.current = exit;
 
-  useEffect(() => {
+  const report = useRef<{ document: string | null; status: FrameStatus } | null>(null);
+  useLayoutEffect(() => {
     const error = compiled.ok ? null : describeCompileError(compiled.error);
-    setFailure(error);
-    setFrameStatus(layer.id, error ? { state: "failed", error } : { state: "loading" });
-  }, [layer.id, compiled, srcdoc]);
-  useEffect(() => () => setFrameStatus(layer.id, null), [layer.id]);
-
-  useEffect(() => {
+    if (!report.current || report.current.document !== srcdoc || error !== null) {
+      setSize(null);
+      setFailure(error);
+      report.current = { document: srcdoc, status: error ? { state: "failed", error } : { state: "loading" } };
+    }
+    const current = report.current;
+    function publish(status: FrameStatus) {
+      current.status = status;
+      statuses?.set(layer.id, status);
+    }
+    publish(current.status);
+    const source = frame.current?.contentWindow;
     const receive = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow || !isFrameMessage(e.data)) return;
       const message = e.data;
       switch (message.type) {
         case "ready":
-          setFrameStatus(layer.id, { state: "running" });
+          if (current.status.state === "loading") publish({ state: "running" });
           break;
         case "size":
-          if (Number.isFinite(message.width) && Number.isFinite(message.height))
-            setSize((prev) =>
-              prev?.width === message.width && prev.height === message.height
-                ? prev
-                : { width: message.width, height: message.height },
-            );
+          setSize((prev) =>
+            prev?.width === message.width && prev.height === message.height
+              ? prev
+              : { width: message.width, height: message.height },
+          );
           break;
         case "error": {
-          const text = String(message.message).slice(0, 2000);
+          if (current.status.state === "failed") return;
+          const text = message.message.slice(0, 2000) || "Unknown error";
           if (message.fatal) setFailure(text);
-          setFrameStatus(layer.id, message.fatal ? { state: "failed", error: text } : { state: "running", error: text });
+          publish(message.fatal ? { state: "failed", error: text } : { state: "running", error: text });
           break;
         }
         case "escape":
-          exitRef.current();
+          if (frame.current.dataset.live === "true") exitRef.current();
           break;
       }
     };
-    addEventListener("message", receive);
-    return () => removeEventListener("message", receive);
-  }, [layer.id]);
+    if (source) {
+      receivers.set(source, receive);
+      addEventListener("message", dispatch);
+    }
+    return () => {
+      statuses?.set(layer.id, null);
+      if (source) receivers.delete(source);
+      if (!receivers.size) removeEventListener("message", dispatch);
+    };
+  }, [statuses, layer.id, compiled, srcdoc]);
 
   useEffect(() => {
-    if (live) frame.current?.focus();
-  }, [live]);
+    if (!live) return;
+    if (!frame.current || failure) exitRef.current();
+    else frame.current.focus();
+  }, [live, srcdoc, failure]);
 
   const hugged = hugWidth || hugHeight;
   return (
     <>
       {srcdoc && (
         <iframe
+          key={srcdoc}
+          inert={!live || !!failure}
           ref={frame}
           className="ce-react-frame"
           title={layer.name}

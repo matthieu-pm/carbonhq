@@ -18,7 +18,7 @@ const modules: Record<string, object> = {
   "react-dom": ReactDOM,
   "react-dom/client": ReactDOMClient,
   "react/jsx-runtime": JSXRuntime,
-  "react/jsx-dev-runtime": JSXRuntime,
+  "react/jsx-dev-runtime": { Fragment: JSXRuntime.Fragment, jsxDEV: JSXRuntime.jsx },
 };
 (globalThis as { __carbonReact?: object }).__carbonReact = modules;
 
@@ -70,9 +70,20 @@ addEventListener("keydown", (e) => {
 
 const root = document.getElementById("root")!;
 if (config.hug.width || config.hug.height) {
+  let previousViewport = { width: innerWidth, height: innerHeight };
+  let requested = { width: innerWidth, height: innerHeight };
   new ResizeObserver(() => {
     const box = root.getBoundingClientRect();
-    post({ type: "size", width: Math.ceil(box.width), height: Math.ceil(box.height) });
+    // A component sized in viewport units can grow every time its own Hug request lands.
+    const viewport = { width: innerWidth, height: innerHeight };
+    const next = { width: Math.ceil(box.width), height: Math.ceil(box.height) };
+    for (const axis of ["width", "height"] as const) {
+      if (config.hug[axis] && viewport[axis] !== previousViewport[axis] && viewport[axis] === requested[axis])
+        next[axis] = requested[axis];
+    }
+    previousViewport = viewport;
+    requested = next;
+    post({ type: "size", ...next });
   }).observe(root);
 }
 
@@ -80,7 +91,7 @@ const packages = Object.keys(config.packages);
 import(/* @vite-ignore */ script(config.js))
   .catch((error) => {
     // WebKit names no specifier when a module fails to fetch, so say which ones were asked for.
-    const fetchFailed = error instanceof TypeError && packages.length;
+    const fetchFailed = error instanceof TypeError && packages.length && /fetch|load.*module|module.*load/i.test(error.message);
     throw fetchFailed ? Error(`Couldn't load ${packages.join(", ")}. Check the package names and your connection.`) : error;
   })
   .then((module) => {

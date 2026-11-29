@@ -40,6 +40,7 @@ import { CanvasCamera, zoomAt, type View } from "./canvasCamera";
 import type { AskHit } from "@/lib/askOverlay.js";
 import { CanvasAsk } from "./CanvasAsk";
 import { CanvasMarkup } from "./CanvasMarkup";
+import { FrameStatuses } from "./reactStatus";
 import { ReactFrame } from "./ReactFrame";
 
 import { isShapeTool, newShape, shapeGeometry, type ShapeTool } from "./shapeTools";
@@ -115,6 +116,7 @@ export function CanvasBoard({
   useEffect(() => { if (editId && !vectorEditing) edit(null); }, [editId, vectorEditing]);
   const change = session.change;
   const board = useRef<HTMLDivElement>(null);
+  const statusStore = useContext(FrameStatuses);
   const liveReact = useMemo(() => ({
     id: live,
     exit: () => {
@@ -452,6 +454,18 @@ export function CanvasBoard({
     setDrag(null);
   }
   const activeLayer = drag?.mode === "move" || drag?.mode === "resize" ? drag.layer : undefined;
+  const frameAncestors = useMemo(() => {
+    const ids = new Set<string>();
+    for (const layer of doc.elements) {
+      if (layer.kind !== "React") continue;
+      let parent = layer.parent;
+      while (parent && !ids.has(parent)) {
+        ids.add(parent);
+        parent = scene.tree.byId.get(parent)?.parent ?? null;
+      }
+    }
+    return ids;
+  }, [doc.elements, scene.tree]);
   function render(l: Layer, inFlow: boolean, contents?: React.ReactNode): React.ReactNode {
     const body =
       l.kind === "Text"
@@ -468,7 +482,7 @@ export function CanvasBoard({
       );
     }
     // A React layer always renders through the consumer, so starting a drag never remounts its frame and resets the component.
-    return l === activeLayer || l.kind === "React" ? (
+    return l === activeLayer || l.kind === "React" || frameAncestors.has(l.id) ? (
       <DragGeometry.Consumer key={l.id}>{element}</DragGeometry.Consumer>
     ) : (
       element(null)
@@ -540,7 +554,7 @@ export function CanvasBoard({
           : visible.map((i) => render(i.layer, false)),
     [showFlat, scene, visible, graphics, viewport, doc, activeLayer],
   );
-  const capture = (region: Bounds) => scene.visible(region).map((i) => render(i.layer, false));
+  const capture = (region: Bounds) => <FrameStatuses.Provider value={null}>{scene.visible(region).map((i) => render(i.layer, false))}</FrameStatuses.Provider>;
   const labels = useMemo(
     () => (preview ?? scene).visibleLabels(viewport.area, viewport.zoom),
     [scene, preview, viewport],
@@ -591,9 +605,11 @@ export function CanvasBoard({
           </div>
         )}
         <SelectedVideo.Provider value={tool === "Select" && selected?.kind === "Video" ? selected.id : null}>
+          <FrameStatuses.Provider value={reference ? null : statusStore}>
           <LiveReact.Provider value={liveReact}>
             <DragGeometry.Provider value={drag}>{world}</DragGeometry.Provider>
           </LiveReact.Provider>
+          </FrameStatuses.Provider>
         </SelectedVideo.Provider>
         <div ref={labelContainer}>
           {labels.map((l) => {
