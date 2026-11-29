@@ -3666,7 +3666,12 @@ async fn deliver_prompt(
         (false, false) => format!("{sent}\n\n{note}"),
     };
     let sent = match canvas_target {
-        Some(target) => format!("{sent}\n\nCarbon canvas target: {target}. Use carbon canvas with these --project, --folder and --canvas values. For frame edits, use preview layer and preview effect so the user sees each step. Finish with preview save, or preview cancel to discard."),
+        Some(target) => format!(
+            "{sent}\n\nCarbon canvas target: {target}. Use `carbon canvas` with these --project, --folder and --canvas values. \
+            When creating a design, start with `carbon canvas read`, then build it with editable frames, text, shapes and React code where useful. \
+            Use imported or generated images only as references or individual assets. Never deliver a screenshot, generated mockup or other flattened image as the design. \
+            For frame edits, use `preview layer` and `preview effect` so the user sees each step. Finish with `preview save`, or `preview cancel` to discard."
+        ),
         None => sent,
     };
     let sent = crate::issues::drafting::with_context(session_id, &sent).await.map_err(anyhow::Error::msg)?;
