@@ -27,6 +27,18 @@ Return to the library to search by name, filter by project, move canvases into f
 
 Create a Vector layer from SVG path data with `layer add Vector PAGE --path "M0 0 L80 40"` in the canvas CLI. Select it on the board to edit its fill rule, fill, stroke, and effects. Resizing scales the shape and preserves its stroke width.
 
+## Run React components
+
+A React layer runs a live component on the board. Ask the agent in a canvas conversation to add one. It writes the component through the canvas CLI.
+
+Click a React layer to select, move or resize it like any other layer. To use the component, double-click it or select it and press **Enter**. Press **Escape** or click outside it to go back to editing.
+
+The component can import any npm package by name. Packages load from esm.sh, so they need a network connection. React itself is built in and works offline. Tailwind classes work without setup, and so do CSS imports from npm such as `import "react-day-picker/style.css"`.
+
+Set **W** or **H** to **Hug contents** to size the layer to the component. The **Component** section of the inspector shows whether it is running, its errors and its source.
+
+Each component runs in an isolated frame. It cannot reach Carbon, your files, or other canvases. SVG export keeps a React layer's box and fill, but not the component.
+
 ## Edit a canvas beside a conversation
 
 When a conversation uses a canvas, its **Design** button appears beside the other session tools. A canvas the agent creates or opens in a conversation shows there, beside the chat, without leaving the conversation. Click the button to edit the most recently used canvas while you chat. To open another linked canvas, choose its name under **Design canvases** in the pinned summary. Edits save to the same project file you see in the Design workspace.

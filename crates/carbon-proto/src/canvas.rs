@@ -324,7 +324,7 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         page: Option<String>,
     },
-    /// Create a Frame, Rectangle, Text or Vector layer.
+    /// Create a Frame, Rectangle, Text, Vector or React layer. React starts from a starter component.
     Add {
         kind: String,
         page: String,
@@ -342,6 +342,39 @@ pub enum LayerAction {
     },
     /// Replace the geometry of a Vector layer.
     Path { id: String, d: String },
+    /// Replace a React layer's TSX source. Its default export is the component.
+    Code {
+        id: String,
+        /// Source as a string. Prefer --file for anything longer than a line.
+        #[cfg_attr(feature = "clap", arg(long))]
+        code: Option<String>,
+        /// Read the source from a file on this machine.
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "code"))]
+        file: Option<String>,
+        /// Pass - to read the source from stdin.
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "code"]))]
+        stdin: Option<String>,
+    },
+    /// Set or clear CSS loaded beside a React layer's component.
+    Css {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        css: Option<String>,
+        /// Read the CSS from a file on this machine.
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "css"))]
+        file: Option<String>,
+        /// Pass - to read the CSS from stdin.
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "css"]))]
+        stdin: Option<String>,
+        /// Remove the layer's CSS.
+        #[serde(default)]
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with_all = ["css", "file", "stdin"]))]
+        clear: bool,
+    },
     /// Rename a layer.
     Rename { id: String, name: String },
     /// Set text content.
@@ -703,6 +736,25 @@ impl CanvasCommand {
                     ),
                 ..
             } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the command creates or edits a React layer, which an app before protocol v27 cannot parse.
+    pub fn needs_react(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            match action {
+                LayerAction::Code { .. } | LayerAction::Css { .. } => true,
+                LayerAction::Add { kind, .. } => kind == "React",
+                _ => false,
+            }
+        }
+        match self {
+            CanvasCommand::Layer(action)
+            | CanvasCommand::Preview {
+                action: PreviewAction::Layer(action),
+                ..
+            } => layer(action),
             _ => false,
         }
     }

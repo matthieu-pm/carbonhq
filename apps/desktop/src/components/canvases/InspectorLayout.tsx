@@ -402,7 +402,7 @@ export function InspectorLayout({
     const short = axis === "width" ? "W" : "H";
     const word = axis === "width" ? "width" : "height";
     const kinds: TokenKind[] = layer.path ? [] : axis === "width" ? ["Container", "Breakpoint", "Spacing"] : ["Container", "Spacing"];
-    const canHug = mode === "hug" || layer.kind === "Text" || (frame && inFlow(flow));
+    const canHug = mode === "hug" || layer.kind === "Text" || layer.kind === "React" || (frame && inFlow(flow));
     const canFill = placedBy === "grid" && !layer.path;
     const measured = axis === "width" ? own?.w : own?.h;
     const options: MenuOption[] = [

@@ -131,6 +131,19 @@ function effectEdit(doc, a) {
   return result(doc, { id: effect.id });
 }
 
+/**
+ * The headless board can't run components, so a React layer that hugs its content
+ * measures as nothing. Refuse when one could change the answer, rather than report zero.
+ */
+function refuseHuggingReact(doc, layer, parent) {
+  const hugs = l => l.kind === "React" && ["width", "height"].some(axis => sizingOf(l, axis) === "hug");
+  const ids = new Set([layer.id]);
+  for (const id of ids) for (const l of doc.elements) if (l.parent === id) ids.add(l.id);
+  const flowSiblings = parent && usesFlow(parent) ? doc.elements.filter(l => l.parent === parent.id) : [];
+  const found = [...doc.elements.filter(l => ids.has(l.id)), ...flowSiblings].find(hugs);
+  requireValue(!found, `"${found?.name}" is a React layer that hugs its content, which only the open board can measure. Give it a fixed size with layer resize first.`);
+}
+
 function apply(raw, command, input, board, parsed) {
   const { group, args: a } = JSON.parse(command);
   if (group === "effect" && ["opacity","reorder"].includes(a.op)) return effectEdit(readDocument(raw), a);
@@ -143,7 +156,10 @@ function apply(raw, command, input, board, parsed) {
   const layer = selected(doc, a.id), parent = doc.elements.find(l => l.id === layer.parent);
   const update = fn => { doc = editLayer(doc, layer, fn); };
   const style = patch => update(l => ({ ...l, style: { ...l.style, ...patch } }));
-  const measure = () => measureExport(doc, layer, board, "padding");
+  const measure = () => {
+    refuseHuggingReact(doc, layer, parent);
+    return measureExport(doc, layer, board, "padding");
+  };
   if (group === "export-svg") return JSON.stringify({ data: { markup: exportSvg(doc, layer.id, measureExport(doc, layer, board)) } });
   switch (a.op) {
     case "measure": {
@@ -216,7 +232,7 @@ function apply(raw, command, input, board, parsed) {
     case "sizing": {
       const parentFlow = parent && flowOf(parent.style);
       requireValue(["width","height"].includes(a.axis), "Choose width or height.");
-      const canHug = sizingOf(layer,a.axis,parentFlow) === "hug" || layer.kind === "Text" || (layer.kind === "Frame" && usesFlow(layer));
+      const canHug = sizingOf(layer,a.axis,parentFlow) === "hug" || ["Text","React"].includes(layer.kind) || (layer.kind === "Frame" && usesFlow(layer));
       requireValue(a.mode === "fixed" || (a.mode === "hug" && canHug) || (a.mode === "fill" && parentFlow === "grid" && !layer.path), "Sizing mode unavailable for this layer.");
       const px = a.mode === "fixed" ? measure().get(layer.id)[a.axis] : undefined;
       update(l => withSizing(l, a.axis, a.mode, px));

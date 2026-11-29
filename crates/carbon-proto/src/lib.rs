@@ -60,7 +60,8 @@ use std::path::PathBuf;
 /// v24 adds transient Canvas frame previews.
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
-pub const PROTOCOL_VERSION: u32 = 26;
+/// v27 adds Canvas React layers.
+pub const PROTOCOL_VERSION: u32 = 27;
 
 pub mod canvas;
 
@@ -151,6 +152,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Preview { .. }, .. }) => 24,
@@ -1503,6 +1505,14 @@ mod tests {
         assert_eq!(svg.version(), 25);
         let measure = Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Layer(canvas::LayerAction::Measure { id: "layer".into() }), ..canvas.clone() });
         assert_eq!(measure.version(), 26);
+        let react = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Preview {
+                session: None,
+                action: canvas::PreviewAction::Layer(canvas::LayerAction::Code { id: "layer".into(), code: Some("x".into()), file: None, stdin: None }),
+            },
+            ..canvas.clone()
+        });
+        assert_eq!(react.version(), 27);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1523,7 +1533,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure])
+            .chain([&preview, &svg, &vector, &measure, &react])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

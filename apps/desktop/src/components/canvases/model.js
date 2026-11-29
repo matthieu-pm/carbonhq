@@ -141,14 +141,26 @@ export function newEffect(kind) {
     fields,
   };
 }
+export const reactStarter = `export default function Component() {
+  return (
+    <div className="flex h-full items-center justify-center bg-white text-neutral-900">
+      Hello from React
+    </div>
+  );
+}
+`;
+// One TSX module per layer. The cap keeps a pasted bundle from passing as source.
+export const maxReactSource = 512 * 1024;
 export function newLayer(kind, page, parent, x, y) {
   const fill = newEffect("Fill");
   fill.fields.color =
     kind === "Text" ? (parent ? "#202020" : "#fafafa") : kind === "Frame" ? "#ffffff" : "#b9b9be";
   const vector = kind === "Vector";
+  const react = kind === "React";
   if (vector) fill.fields.color = "#d9d9d9";
   return {
     ...(vector && { path: { d: "", width: 1, height: 1, fillRule: "nonzero" } }),
+    ...(react && { code: reactStarter }),
     id: uid(),
     page,
     parent,
@@ -157,15 +169,15 @@ export function newLayer(kind, page, parent, x, y) {
     text: kind === "Text" ? "Text" : "",
     x,
     y,
-    effects: vector ? [fill, newEffect("Stroke")] : [fill],
+    effects: vector ? [fill, newEffect("Stroke")] : react ? [] : [fill],
     style: {
-      width: vector ? "1px" : kind === "Frame" ? "375px" : "120px",
-      height: vector ? "1px" : kind === "Frame" ? "300px" : kind === "Text" ? "fit-content" : "80px",
+      width: vector ? "1px" : kind === "Frame" ? "375px" : react ? "320px" : "120px",
+      height: vector ? "1px" : kind === "Frame" ? "300px" : kind === "Text" ? "fit-content" : react ? "200px" : "80px",
       rotate: "0deg",
       opacity: "100%",
       borderRadius: "0px",
       mixBlendMode: "normal",
-      overflow: kind === "Frame" ? "hidden" : "visible",
+      overflow: kind === "Frame" || react ? "hidden" : "visible",
       display: "block",
       flexDirection: "column",
       alignItems: "flex-start",
@@ -313,7 +325,11 @@ export function readDocument(raw) {
         typeof l.text === "string" &&
         Number.isFinite(l.x) &&
         Number.isFinite(l.y) &&
-        ["Frame", "Rectangle", "Text", "Vector", "Video"].includes(l.kind) &&
+        ["Frame", "Rectangle", "Text", "Vector", "Video", "React"].includes(l.kind) &&
+        (l.kind === "React"
+          ? typeof l.code === "string" && l.code.length <= maxReactSource
+          : l.code === undefined) &&
+        (l.css === undefined || (l.kind === "React" && typeof l.css === "string" && l.css.length <= maxReactSource)) &&
         (l.kind === "Video"
           ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video)
           : l.video === undefined) &&

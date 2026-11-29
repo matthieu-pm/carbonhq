@@ -200,6 +200,9 @@ export function CanvasEditor({
     [preview, page?.id, scene],
   );
   const selected = selectedId ? tree.byId.get(selectedId) : undefined;
+  const [liveReactId, setLiveReact] = useState<string | null>(null);
+  // Selection and tool own the board, so changing either hands input back to the editor.
+  const liveReact = liveReactId && liveReactId === selected?.id && tool === "Select" && mode === "Design" ? liveReactId : null;
   const pick = useCallback((id: string | null) => {
     select(id);
     let parent = id ? tree.byId.get(id)?.parent : null;
@@ -325,6 +328,11 @@ export function CanvasEditor({
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (mode === "Design" && vectorControls.current?.key(e)) return;
+    if (mode === "Design" && e.key === "Enter" && tool === "Select" && selected?.kind === "React") {
+      e.preventDefault();
+      setLiveReact(selected.id);
+      return;
+    }
     if (e.key === "Escape") {
       select(null);
       setTool("Select");
@@ -541,6 +549,8 @@ export function CanvasEditor({
               select={pick}
               camera={camera}
               session={session}
+              live={liveReact}
+              setLive={setLiveReact}
             />
             {renderer === "Compare" && <CanvasBoard reference askActive={askReference} selectAskBoard={setAskReference} graphics={false} scene={scene} agentScene={boardScene}
               doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick}

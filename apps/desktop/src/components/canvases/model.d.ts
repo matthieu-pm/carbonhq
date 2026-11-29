@@ -38,3 +38,5 @@ export function resolve(value: string, tokens: Token[]): string;
 export function percent(value: string): string;
 export function removeToken(doc: Document, token: Token): Document;
 export const presets: Record<string, Record<string, [number, number]>>;
+export const reactStarter: string;
+export const maxReactSource: number;

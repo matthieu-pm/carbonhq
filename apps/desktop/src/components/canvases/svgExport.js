@@ -129,6 +129,8 @@ export function exportSvg(doc, layerId, measured) {
       if (!layer.poster) throw Error("This video has no still preview to export.");
       return element("image", { ...common, width: w, height: h, href: layer.poster });
     }
+    // A component only exists while its frame runs, so export keeps its box and paint.
+    if (layer.kind === "React") return element("rect", { ...common, ...fillAttrs, ...rect });
     if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...rect });
     if (layer.kind === "Text")
       return element(

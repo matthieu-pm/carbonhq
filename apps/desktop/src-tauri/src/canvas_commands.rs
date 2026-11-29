@@ -113,10 +113,26 @@ async fn execute(raw: String, req: &CanvasRequest, input: String) -> Result<(Str
     .await?
 }
 
+/// Sucrase recurses once per JSX and expression nesting level, and each JS call costs QuickJS
+/// kilobytes of native stack, so a modest React layer overflowed a pool thread's default.
+const EVAL_STACK: usize = 64 << 20;
+
 /// Run the same document validator, layer defaults and token resolver as the editor.
 fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
+    let (raw, command, input) = (raw.to_owned(), command.clone(), input.to_owned());
+    std::thread::Builder::new()
+        .name("canvas-quickjs".into())
+        .stack_size(EVAL_STACK)
+        .spawn(move || evaluate_here(&raw, &command, &input))?
+        .join()
+        .map_err(|_| anyhow!("Canvas command crashed"))?
+}
+
+fn evaluate_here(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
     let runtime = rquickjs::Runtime::new()?;
     runtime.set_memory_limit(256 << 20);
+    // Headroom below the thread's real stack, so QuickJS reports the overflow before the OS does.
+    runtime.set_max_stack_size(EVAL_STACK - (8 << 20));
     let deadline = Instant::now() + Duration::from_secs(10);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
     let context = rquickjs::Context::full(&runtime)?;
@@ -815,6 +831,47 @@ mod preview_tests {
             .as_str()
             .unwrap()
             .contains("M0 0 L24 0"));
+    }
+
+    #[test]
+    fn compiles_react_layers_in_quickjs() {
+        let run = |doc: &str, args: Value| {
+            let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
+            evaluate(doc, &cmd, "")
+        };
+        let started = Instant::now();
+        let add = run(
+            r#"{"version":1,"elements":[]}"#,
+            json!({"op":"add","kind":"React","page":"page-1","name":"Card"}),
+        )
+        .unwrap();
+        let elapsed = started.elapsed();
+        let id = add.data["id"].clone();
+        let doc = add.content.unwrap();
+        let code = "import { motion } from \"motion/react\";\nexport default () => <motion.div animate={{ x: 4 }} />;\n";
+        let edit = run(&doc, json!({"op":"code","id":id,"code":code})).unwrap();
+        assert_eq!(edit.data["packages"], json!(["motion/react"]));
+        let saved: Value = serde_json::from_str(&edit.content.unwrap()).unwrap();
+        assert_eq!(saved["elements"][0]["code"], code);
+        let broken = run(&doc, json!({"op":"code","id":id,"code":"export default () => <div>;"}));
+        let error = broken.err().unwrap().to_string();
+        assert!(error.contains("Line 1:"), "{error}");
+        // Sucrase recurses per nesting level; a real component nests far deeper than one div.
+        let deep = format!(
+            "export default () => {{ const f = {}1{}; return {}x{}; }};\n",
+            "() => ({ a: [".repeat(60),
+            "] })".repeat(60),
+            "<div>".repeat(200),
+            "</div>".repeat(200),
+        );
+        run(&doc, json!({"op":"code","id":id,"code":deep})).unwrap();
+        let styled = run(&doc, json!({"op":"css","id":id,"css":".a{color:red}"})).unwrap();
+        let styled = styled.content.unwrap();
+        assert!(styled.contains(".a{color:red}"));
+        let cleared = run(&styled, json!({"op":"css","id":id,"clear":true})).unwrap();
+        assert!(!cleared.content.unwrap().contains("\"css\""));
+        // The whole agent bundle is parsed per command, sucrase included.
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
     }
 
     #[test]

@@ -13,6 +13,7 @@ import {
 } from "./model.js";
 import { normalizePath, rebasePath, resizePath } from "./vectorPath.js";
 import { normalizeToken, parseTokens } from "./tokenModel.js";
+import { compileReact } from "./reactCompile";
 
 function item(items, id) {
   const found = items.find((entry) => entry.id === id);
@@ -108,6 +109,22 @@ function layerAction(doc, a) {
     }
     case "path":
       setPath(l, a.d);
+      break;
+    case "code": {
+      if (l.kind !== "React") throw Error("Choose a React layer.");
+      // Refuse what cannot compile, so the agent reads the error here rather than on the board.
+      const compiled = compileReact(a.code);
+      if (!compiled.ok) {
+        const { line, column, message } = compiled.error;
+        throw Error(line ? `Line ${line}:${column}: ${message}` : message);
+      }
+      l.code = a.code;
+      return { id: l.id, packages: compiled.packages, stylesheets: compiled.stylesheets };
+    }
+    case "css":
+      if (l.kind !== "React") throw Error("Choose a React layer.");
+      if (a.clear) delete l.css;
+      else l.css = a.css;
       break;
     case "resize":
       Object.assign(l.style, { width: a.width, height: a.height });
