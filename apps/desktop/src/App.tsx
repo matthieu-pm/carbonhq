@@ -2096,6 +2096,7 @@ function App() {
     closePeek();
     closeSettings();
   };
+  useHotkey("design.open", openDesign);
 
   const referencePage = (page: LocatedPage<Page>) => {
     setDesignOpen(false);
@@ -2616,7 +2617,7 @@ function App() {
     setSearchOpen(true);
     document.querySelector<HTMLInputElement>(`#${SEARCH_INPUT_ID}`)?.select();
   });
-  useHotkey("session.new", () => issuesOpen ? newIssue() : goToSession(handleNewSession), { enabled: !canvasHome });
+  useHotkey("session.new", () => issuesOpen ? newIssue() : openRailHome());
   // Steps the composer's project picker, and only while that picker is on
   // screen: it is drawn for a new task alone, and `enabled` unregisters rather
   // than no-opping, so a session's composer doesn't have ⌘⌥P eaten from it.
@@ -3170,7 +3171,6 @@ function App() {
       spaces={pagesEnabled}
       onHome={openRailHome}
       onDesign={openDesign}
-      homeShortcut={designOpen ? null : "session.new"}
       onSpaces={openSpaces}
       onIssues={openIssues}
       onHover={collapsed ? hoverPeek : undefined}

@@ -43,7 +43,6 @@ export default function Rail({
   spaces,
   onHome,
   onDesign,
-  homeShortcut = "session.new",
   onSpaces,
   onIssues,
   onHover,
@@ -55,7 +54,6 @@ export default function Rail({
   spaces: boolean;
   onHome: () => void;
   onDesign: () => void;
-  homeShortcut?: ShortcutId | null;
   onSpaces: () => void;
   onIssues: () => void;
   onHover?: (place: RailPlace, over: boolean) => void;
@@ -71,14 +69,14 @@ export default function Rail({
     >
       <RailButton
         label="Home"
-        shortcut={homeShortcut}
+        shortcut="session.new"
         current={place === "home"}
         onClick={onHome}
         onHover={hover("home")}
       >
         <House3Glyph18 />
       </RailButton>
-      <RailButton label="Design" shortcut={null} current={place === "design"} onClick={onDesign} onHover={hover("design")}>
+      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
         <DoodleOutline18 />
       </RailButton>
       {spaces && (
@@ -104,7 +102,7 @@ function RailButton({
   children,
 }: {
   label: string;
-  shortcut: ShortcutId | null;
+  shortcut: ShortcutId;
   current: boolean;
   onClick: () => void;
   onHover?: (over: boolean) => void;
@@ -133,7 +131,7 @@ function RailButton({
       </TooltipTrigger>
       <TooltipContent side="right">
         {label}
-        {shortcut && <ShortcutKeys ids={[shortcut]} />}
+        <ShortcutKeys ids={[shortcut]} />
       </TooltipContent>
     </Tooltip>
   );
