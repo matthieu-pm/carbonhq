@@ -27,6 +27,9 @@ export type ViewAction =
   | { op: "page"; id: string }
   | { op: "tree"; id: string; visibility: string }
   | { op: "select"; id: string | null }
+  | { op: "toolbar"; x: number; y: number }
+  | { op: "annotate"; note: string; x: number | null; y: number | null; width: number | null; height: number | null }
+  | { op: "renderer"; renderer: "Graphics" | "DOM" | "Compare" }
   | { op: "tool"; tool: string }
   | { op: "mode"; mode: string }
   | { op: "pan"; x: number; y: number }
@@ -51,7 +54,7 @@ export type WindowRequest = {
 
 export const EmbeddedCanvas = createContext(false);
 
-type WindowPart = "library" | "editor" | "markup" | "theme" | "chat";
+type WindowPart = "palette" | "ask" | "library" | "editor" | "markup" | "theme" | "chat";
 type Handler = (request: WindowRequest) => unknown;
 const handlers = new Map<WindowPart, Handler>();
 

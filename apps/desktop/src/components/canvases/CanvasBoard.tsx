@@ -601,7 +601,7 @@ export function CanvasBoard({
         page={page}
         camera={camera}
       />
-      <CanvasAsk board={board} active={tool === "Ask" && askActive} setTool={setTool} file={session.file}
+      <CanvasAsk board={board} primary={askActive} active={tool === "Ask" && askActive} setTool={setTool} file={session.file}
         page={page} camera={camera} capture={capture} hit={askHit} />
       {drag?.mode === "draw" && isShapeTool(tool) && (
         <ShapePreview tool={tool} drag={drag} board={board.current!} />

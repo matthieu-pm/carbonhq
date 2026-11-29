@@ -3,3 +3,5 @@
 
 # ts-rs emits trailing spaces in generated type declarations.
 apps/desktop/src/types/events.ts whitespace=-blank-at-eol
+
+apps/desktop/src-tauri/src/canvas_agent.generated.js linguist-generated=true

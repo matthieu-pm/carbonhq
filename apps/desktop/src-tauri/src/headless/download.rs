@@ -113,6 +113,24 @@ pub async fn binary() -> Result<PathBuf, String> {
     Err(not_ready_reason())
 }
 
+/// Wait through first-use setup so a measured Canvas edit is applied once the renderer is ready.
+pub(crate) async fn prepare_canvas_renderer() -> Result<(), String> {
+    let Err(reason) = binary().await else { return Ok(()) };
+    let wait = async {
+        loop {
+            match &*STATUS.lock().unwrap() {
+                Status::Ready => return Ok(()),
+                Status::Failed(error) => return Err(error.clone()),
+                Status::Absent => return Err(reason.clone()),
+                Status::Downloading { .. } | Status::Extracting => {}
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(120), wait).await
+        .map_err(|_| format!("Canvas renderer setup: {}", not_ready_reason()))?
+}
+
 /// Why a tab cannot open yet, in the Mac's words where they apply.
 fn not_ready_reason() -> String {
     match &*STATUS.lock().unwrap() {

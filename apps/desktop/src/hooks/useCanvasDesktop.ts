@@ -133,13 +133,15 @@ export function useCanvasDesktop(ui: Desktop) {
       }
     }
     if (command.group === "comment" || (command.group === "view" &&
-        ["select", "page", "tree", "fit", "token"].includes(command.args.op))) {
+        ["select", "page", "tree", "fit", "token", "annotate"].includes(command.args.op))) {
       const key = canvasKey(active);
       await openCanvasDocument(active).synchronize();
       await waitForCanvasEditor(key);
     }
     if (command.group === "view" && (command.args.op === "token" || command.args.op === "token-search"))
       return canvasWindowPart("theme", req);
+    if (command.group === "view" && command.args.op === "toolbar") return canvasWindowPart("palette", req);
+    if (command.group === "view" && command.args.op === "annotate") return canvasWindowPart("ask", req);
     if (command.group === "view") return canvasWindowPart("editor", req);
     if (command.group === "comment") return canvasWindowPart("markup", req);
     if (!dock) throw Error("Canvas conversation is unavailable.");

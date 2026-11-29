@@ -38,14 +38,15 @@ import { measureExport } from "./measureExport";
 import { editLayer } from "./layerEdit";
 import {
   alignedOffset,
+  flipVector,
   autoGap,
   columnsValue,
   flowOf,
   gaps,
   gridColumns,
   inFlow,
-  joinGaps,
-  joinSides,
+  gapPatch,
+  paddingPatch,
   MAX_COLUMNS,
   MIN_COLUMNS,
   padPatch,
@@ -61,7 +62,6 @@ import {
   type Place,
   type Sizing,
 } from "./layoutModel";
-import { transformPath } from "./vectorPath.js";
 import type { Change } from "./CanvasTheme";
 import type { PageLayers } from "./graphicsScene";
 import "./inspector-layout.css";
@@ -383,31 +383,17 @@ export function InspectorLayout({
   function align(axis: "x" | "y", place: Place) {
     const board = drawingBoard(anchor.current);
     if (!parent || !board) return;
-    const parentBox = boxes[parent.id];
-    const saved = !parentBox || !own ? measureExport(doc, layer, board) : undefined;
-    const inner = parentBox ?? saved?.get(parent.id);
-    const child = saved?.get(layer.id);
-    const w = child?.width ?? size(layer, "width", own);
-    const h = child?.height ?? size(layer, "height", own);
-    if (!inner || w === undefined || h === undefined) return;
+    const measured = measureExport(doc, layer, board);
+    const inner = measured.get(parent.id), child = measured.get(layer.id);
+    if (!inner || !child) return;
+    const { width: w, height: h } = child;
     const angle = degrees(s.rotate);
     const value = axis === "x" ? alignedOffset(place, inner.innerWidth, w, h, angle) : alignedOffset(place, inner.innerHeight, h, w, angle);
     update((l) => ({ ...l, [axis]: value }));
   }
 
   function flip(horizontal: boolean) {
-    update((l) => {
-      if (!l.path) return l;
-      const angle = -degrees(l.style.rotate);
-      // Regular stars and polygons are horizontally symmetric. Keep their generated path editable.
-      if (l.shape) return { ...l, style: { ...l.style, rotate: rotated("0deg", angle + (horizontal ? 0 : 180)) } };
-      const { d, width, height } = l.path;
-      return {
-        ...l,
-        style: { ...l.style, rotate: rotated("0deg", angle) },
-        path: { ...l.path, d: transformPath(d, horizontal ? [-1, 0, 0, 1, width, 0] : [1, 0, 0, -1, 0, height]) },
-      };
-    });
+    update((l) => flipVector(l, horizontal));
   }
   const flipBlocked = layer.path ? undefined : "Flip works on vector layers";
 
@@ -447,17 +433,6 @@ export function InspectorLayout({
 
   const wrapped = flex && !!s.flexWrap && s.flexWrap !== "nowrap";
   const [gapRow, gapColumn] = gaps(s.gap, tokens);
-  function setGap(index: 0 | 1, v: string) {
-    if (v.toLowerCase() === "auto") return patch({ justifyContent: "space-between" });
-    const next = gaps(s.gap, tokens);
-    next[index] = v;
-    // With one field on screen the cross gap does nothing, so write one value and keep token binding.
-    const single = flex && !wrapped;
-    patch({
-      gap: single ? v : joinGaps(next, tokens),
-      ...(autoGap(s) && index === (flow === "horizontal" ? 1 : 0) ? { justifyContent: "flex-start" } : {}),
-    });
-  }
   function gapField(index: 0 | 1, label: string, icon: LucideIcon, main: boolean) {
     const auto = main && autoGap(s);
     return (
@@ -470,7 +445,7 @@ export function InspectorLayout({
             kinds={["Spacing"]}
             unit="px"
             valid={(v) => (main && flex && v.toLowerCase() === "auto") || CSS.supports("column-gap", v)}
-            onChange={(v) => setGap(index, v)}
+            onChange={(v) => patch(gapPatch(s, tokens, index, v))}
           />
         </GlyphField>
         {main && flex && (
@@ -497,11 +472,6 @@ export function InspectorLayout({
         : [gapField(0, "Gap", MoveVertical, true), wrapped && gapField(1, "Column gap", MoveHorizontal, false)];
 
   const [pt, pr, pb, pl] = sides(s.padding, tokens);
-  const setPadding = (which: number[], v: string) => {
-    const next = sides(s.padding, tokens);
-    for (const i of which) next[i] = v;
-    patch({ padding: joinSides(next, tokens) });
-  };
   const padField = (label: string, icon: LucideIcon, which: number[]) => {
     const values = which.map((i) => [pt, pr, pb, pl][i]);
     return (
@@ -513,7 +483,7 @@ export function InspectorLayout({
           kinds={["Spacing"]}
           unit="px"
           valid={(v) => CSS.supports("padding-left", v)}
-          onChange={(v) => setPadding(which, v)}
+          onChange={(v) => patch(paddingPatch(s, tokens, which, v))}
         />
       </GlyphField>
     );

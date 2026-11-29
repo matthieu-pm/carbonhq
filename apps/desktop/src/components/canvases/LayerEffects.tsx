@@ -1,3 +1,4 @@
+import { effectKinds, reorder, strokeKinds } from "./effectOrder";
 import { validDash, pixels } from "./model.js";
 import { Aperture, Eye, EyeOff, Layers, Minus, MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
@@ -30,17 +31,6 @@ type Modify = (fn: (e: Effect) => Effect) => void;
 const strokeStyles = ["solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"];
 const fillTypes = ["Solid", "Linear", "Radial", "Conic", "Image"];
 const percentValue = /^\d+(\.\d+)?%$/;
-
-/** Moves one item of a group to a new place, writing the group back into the slots it already held. */
-function reorder(effects: Effect[], kinds: readonly string[], from: number, to: number) {
-  const slots = effects.flatMap((e, i) => (kinds.includes(e.kind) ? [i] : []));
-  const group = slots.map((i) => effects[i]);
-  const [moved] = group.splice(from, 1);
-  group.splice(to, 0, moved);
-  const out = effects.slice();
-  slots.forEach((slot, k) => (out[slot] = group[k]));
-  return out;
-}
 
 function Heading({ title, empty, children }: { title: string; empty: boolean; children?: ReactNode }) {
   return (
@@ -624,7 +614,7 @@ function WeightIcon() {
 /** Border, Outline and Text stroke on a box, Stroke on a vector — each its own row, never converted. */
 export function StrokeSection({ layer, update, tokens }: SectionProps) {
   const vector = !!layer.path;
-  const kinds = vector ? ["Stroke"] : ["Border", "Outline", ...(layer.kind === "Text" ? ["Text stroke"] : [])];
+  const kinds = strokeKinds(layer);
   const { list, drag, tools, add } = useGroup(layer, update, kinds);
   const has = (kind: string) => list.some((e) => e.kind === kind);
   const items: { kind: EffectKind; name: string; disabled?: boolean }[] = vector
@@ -722,9 +712,7 @@ function EffectItem({
 /** Shadows and filters in one list; every setting but the type sits in the row's popover. */
 export function EffectsSection({ layer, update, tokens }: SectionProps) {
   const vector = !!layer.path;
-  const kinds = vector
-    ? ["Shadow", "Filter", "Backdrop filter"]
-    : ["Shadow", "Inner shadow", "Filter", "Backdrop filter"];
+  const kinds = effectKinds(layer);
   const { list, drag, tools, add } = useGroup(layer, update, kinds);
   const items: { kind: EffectKind; name: string }[] = [
     { kind: "Shadow", name: "Drop shadow" },

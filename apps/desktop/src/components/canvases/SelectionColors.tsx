@@ -1,20 +1,13 @@
 import { useMemo, useState } from "react";
 import { Field } from "./EditorControls";
-import { PaintRow, alphaOf, colorKey, withAlpha } from "./PaintRow";
+import { PaintRow, alphaOf, withAlpha } from "./PaintRow";
 import type { Change } from "./CanvasTheme";
 import type { PageLayers } from "./graphicsScene";
-import type { Document, Effect, Layer } from "./document";
+import type { Document, Layer } from "./document";
+
+import { selectionPaint, replacePaint } from "./selectionPaint";
 
 const SHOWN = 5;
-
-function paintKeys(effect: Effect) {
-  if (!effect.enabled || !effect.fields.color) return [];
-  if (effect.kind !== "Fill" || effect.fields.type === "Solid") return ["color"];
-  if (effect.fields.type === "Image") return [];
-  return ["color", "end"];
-}
-
-type Entry = { key: string; value: string; raws: Set<string>; uses: number };
 
 /**
  * Every visible color under the selection, one row per color however it is spelled.
@@ -33,56 +26,13 @@ export function SelectionColors({
 }) {
   const [all, setAll] = useState(false);
   const { ids, entries } = useMemo(() => {
-    const ids = new Set<string>();
-    const byKey = new Map<string, Entry>();
-    const note = (raw: string) => {
-      const key = raw.startsWith("@") ? raw : colorKey(raw);
-      const entry = byKey.get(key) ?? { key, value: raw, raws: new Set(), uses: 0 };
-      entry.raws.add(raw);
-      entry.uses++;
-      byKey.set(key, entry);
-    };
-    const pending = [layer];
-    while (pending.length) {
-      const item = pending.pop()!;
-      ids.add(item.id);
-      for (const child of tree.children.get(item.id) ?? []) pending.push(child);
-      for (const e of item.effects) {
-        const keys = paintKeys(e);
-        for (const key of keys) if (e.fields[key]) note(e.fields[key]);
-        if (keys.includes("end")) e.stops?.forEach((s) => note(s.color));
-      }
-    }
-    // A stable sort keeps first-seen order among ties, so rows hold still while one is edited.
-    return { ids, entries: Array.from(byKey.values()).sort((a, b) => b.uses - a.uses) };
+    return selectionPaint(tree.children, layer);
   }, [tree, layer]);
   const parent = !!tree.children.get(layer.id)?.length;
   if (!entries.length || (!parent && entries.length < 2)) return null;
 
   const replace = (raws: Set<string>, next: string) =>
-    change((d) => ({
-      ...d,
-      elements: d.elements.map((l) =>
-        !ids.has(l.id)
-          ? l
-          : {
-              ...l,
-              effects: l.effects.map((e) => {
-                const keys = paintKeys(e);
-                if (!keys.length) return e;
-                const fields = { ...e.fields };
-                for (const key of keys) if (raws.has(fields[key])) fields[key] = next;
-                return {
-                  ...e,
-                  fields,
-                  stops: keys.includes("end")
-                    ? e.stops?.map((s) => (raws.has(s.color) ? { ...s, color: next } : s))
-                    : e.stops,
-                };
-              }),
-            },
-      ),
-    }));
+    change((d) => replacePaint(d, ids, raws, next));
 
   const shown = all ? entries : entries.slice(0, SHOWN);
   return (
