@@ -3,6 +3,8 @@ import { ChevronRight } from "lucide-react";
 
 import BotAvatar from "@/components/BotAvatar";
 
+import GeneratedImage from "@/components/chat/GeneratedImage";
+import { isImageGeneration } from "@/lib/transcript";
 import ImageRow from "@/components/chat/ImageRow";
 import TodoList from "@/components/chat/TodoList";
 import { basename, truncate } from "@/lib/format";
@@ -343,6 +345,8 @@ export default function ToolCall({
     range !== null ||
     Boolean(edits?.length);
 
+  const generation = isImageGeneration(name) && (pending || (!failed && images.some((image) => image.path || image.url)));
+
   return (
     <div className="group/tool flex flex-col gap-1.5">
       {/* The collapsed row is text on the page — no card, no padding. Chrome
@@ -353,6 +357,7 @@ export default function ToolCall({
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
           "flex w-full gap-2 text-left text-chat",
+          generation && !expandable && "hidden",
           // An opened brief makes the row several lines tall, and centring then
           // floats the orb against the middle of a paragraph. Everything else
           // here is one line, where centring is what keeps the orb and the text
@@ -498,7 +503,7 @@ export default function ToolCall({
         )}
       </button>
 
-      <ImageRow images={images} />
+      {generation ? <GeneratedImage result={result} /> : <ImageRow images={images} />}
 
       {todos && <TodoList todos={todos} />}
 

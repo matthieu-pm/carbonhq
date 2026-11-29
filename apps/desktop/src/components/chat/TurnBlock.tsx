@@ -95,7 +95,7 @@ export default memo(function TurnBlock({
   // A running turn is cut the same way, so the stretches before a queued prompt
   // already sit in the shape they will finish in and only the stretch being
   // worked on is live.
-  const segments = collapsible || running ? segmentWork(turn, running ? resultByCallId : undefined) : [];
+  const segments = segmentWork(turn, running ? resultByCallId : undefined);
   // The last message lives in the last segment, so opening that segment is what
   // puts it on screen twice if `finalText` keeps rendering.
   const lastOpen = collapsible && !!openSegments[segments.length - 1];
@@ -139,34 +139,27 @@ export default memo(function TurnBlock({
     <div className="flex flex-col gap-3">
       {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
 
-      {/* The work is cut at each queued prompt and each stretch collapses
-          behind its own summary line — hiding the rows between the prompts
-          would bunch them all together at the end, and *when* the reader said
-          something is part of what they said. */}
-      {segments.length === 0
-        ? turn.work.map(renderItem)
-        : segments.map((seg, i) => {
-            const open = !!openSegments[i];
-            const toggle = () => setOpenSegments((prev) => ({ ...prev, [i]: !prev[i] }));
-            // Same index as the finished turn's last segment, so a fold the
-            // reader opened mid-turn is still open when the turn lands.
-            if (running && i === segments.length - 1) {
-              return (
-                <LiveWork key={i} items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
-              );
-            }
-            // Open, every row draws its own pictures; closed, they would be
-            // behind the click, so they are lifted out under the summary.
-            const media = open || seg.running ? null : segmentMedia(seg.items, turn.finalText, resultByCallId);
-            return (
-              <Fragment key={i}>
-                {seg.rows > 0 && !seg.running && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
-                {media && media.length > 0 && <MediaRow media={media} />}
-                {(open || seg.running) && seg.items.map(renderItem)}
-                {seg.prompt && renderItem(seg.prompt)}
-              </Fragment>
-            );
-          })}
+      {segments.map((seg, i) => {
+        const open = !!openSegments[i];
+        const toggle = () => setOpenSegments((prev) => ({ ...prev, [i]: !prev[i] }));
+        const liveTail = running && i === segments.length - 1;
+        const fold = !liveTail && (collapsible || running) && !seg.running;
+        const media = fold && !open ? segmentMedia(seg.items, turn.finalText, resultByCallId) : [];
+        return (
+          <Fragment key={i}>
+            {liveTail ? (
+              <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
+            ) : (
+              <>
+                {fold && seg.rows > 0 && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
+                {media.length > 0 && <MediaRow media={media} />}
+                {(!fold || open) && seg.items.map(renderItem)}
+              </>
+            )}
+            {seg.trailing && renderItem(seg.trailing)}
+          </Fragment>
+        );
+      })}
 
       {/* Collapsed, this stands in for the turn's last message; with the last
           segment open, that message already rendered above, so it would be a

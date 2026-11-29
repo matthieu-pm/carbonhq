@@ -315,6 +315,16 @@ impl Mapper {
                 vec![self.search_started(id, query.unwrap_or_default())]
             }
 
+            ThreadItem::ImageGeneration { id, .. } => {
+                vec![self.event(AgentEventPayload::ToolCallStarted {
+                    call_id: id,
+                    name: "image_generation".into(),
+                    tool_type: ToolType::Other,
+                    input: json!({}),
+                    raw_input: None,
+                    title: Some("Generate image".into()),
+                })]
+            }
             ThreadItem::ImageView { id, path } => {
                 let shown = display_path(&path);
                 vec![self.event(AgentEventPayload::ToolCallStarted {
@@ -501,6 +511,38 @@ impl Mapper {
                 results,
             } if is_web_search(&kind) => {
                 self.search_completed(id, query.unwrap_or_default(), results)
+            }
+
+            ThreadItem::ImageGeneration { id, status, saved_path } => {
+                let success = status == ItemStatus::Completed;
+                let text = match (success, &saved_path) {
+                    (false, _) => "Image generation did not finish.",
+                    (true, None) => "The generated image is unavailable.",
+                    _ => "",
+                };
+                let images = saved_path
+                    .filter(|_| success)
+                    .map(|path| ImageRef {
+                        mime_type: crate::attachments::image_mime(std::path::Path::new(&path)).map(str::to_owned),
+                        path: Some(path),
+                        url: None,
+                    })
+                    .into_iter()
+                    .collect();
+                vec![
+                    self.event(AgentEventPayload::ToolCallCompleted {
+                        call_id: id,
+                        result: ToolResult {
+                            text: text.into(),
+                            is_error: !success,
+                            structured: None,
+                            exit_code: None,
+                            duration_ms: None,
+                            images,
+                        },
+                    }),
+                    self.event(AgentEventPayload::ModelRequestStarted),
+                ]
             }
 
             // The image is the whole answer, so the row has to carry it rather
@@ -1142,6 +1184,24 @@ mod tests {
 
     fn map_one(m: &mut Mapper, method: &str, params: serde_json::Value) -> Vec<AgentEvent> {
         m.map(parse_notification(method, params).expect("should parse"))
+    }
+
+    #[test]
+    fn native_generation_maps_both_protocols_to_one_image_row() {
+        for kind in ["imageGeneration", "extension"] {
+            let mut m = mapper();
+            let mut params = json!({"threadId":"t","item":{"type":kind,
+                "kind":"image_gen.generation","id":"image-1","status":"inProgress"}});
+            let started = map_one(&mut m, "item/started", params.clone());
+            assert!(matches!(&started[0].payload, AgentEventPayload::ToolCallStarted { call_id, name, .. }
+                if call_id == "image-1" && name == "image_generation"));
+            params["item"]["savedPath"] = json!("/attachments/generated/image-1.png");
+            params["item"]["status"] = json!("completed");
+            let completed = map_one(&mut m, "item/completed", params);
+            assert!(matches!(&completed[0].payload, AgentEventPayload::ToolCallCompleted { call_id, result }
+                if call_id == "image-1" && !result.is_error
+                    && result.images[0].path.as_deref() == Some("/attachments/generated/image-1.png")));
+        }
     }
 
     #[test]

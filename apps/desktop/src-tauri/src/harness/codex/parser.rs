@@ -197,6 +197,13 @@ pub enum ThreadItem {
     /// `file://` URL in a connector-driven session, so both spellings reach us.
     ImageView { id: String, path: String },
     #[serde(rename_all = "camelCase")]
+    ImageGeneration {
+        id: String,
+        #[serde(default)]
+        status: ItemStatus,
+        saved_path: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
     McpToolCall {
         id: String,
         #[serde(default)]
@@ -429,7 +436,12 @@ pub struct ApprovalRequest {
 /// Errors only where a method we *do* act on carried params we could not read;
 /// an unrecognised method is [`CodexEvent::Unknown`], not an error, so the
 /// connection survives a server newer than this build.
-pub fn parse_notification(method: &str, params: Value) -> Result<CodexEvent, serde_json::Error> {
+pub fn parse_notification(method: &str, mut params: Value) -> Result<CodexEvent, serde_json::Error> {
+    if matches!(method, "item/started" | "item/completed")
+        && crate::pages::images::is_native_generation(&params["item"])
+    {
+        params["item"]["type"] = Value::from("imageGeneration");
+    }
     Ok(match method {
         "turn/started" => CodexEvent::TurnStarted(serde_json::from_value(params)?),
         "turn/completed" => CodexEvent::TurnCompleted(serde_json::from_value(params)?),
@@ -600,12 +612,9 @@ mod tests {
     /// the turn around it still has to draw.
     #[test]
     fn unmodelled_item_kind_degrades() {
-        // `imageGeneration` is in the server's own variant list and Carbon draws
-        // nothing for it. Pick a kind from that list rather than an invented
-        // one, so this keeps testing the case that actually happens.
         let params = json!({
             "threadId": "t", "turnId": "u",
-            "item": {"type": "imageGeneration", "id": "ig_1", "prompt": "a cat"}
+            "item": {"type": "enteredReviewMode", "id": "review_1"}
         });
 
         let CodexEvent::ItemStarted(started) =

@@ -595,7 +595,7 @@ async fn read_stdout(
 
         let incoming = handles.client.accept(&line).await;
 
-        let (method, params) = match incoming {
+        let (method, mut params) = match incoming {
             Incoming::Notification { method, params } => (method, params),
 
             // Every server request blocks the turn until it is answered, so
@@ -680,16 +680,21 @@ async fn read_stdout(
         if method == "hook/started" {
             block_replay(handles, &mapper, &status, "A hook ran during this turn.").await?;
         }
+        let mut archived_image = false;
         if matches!(method.as_str(), "item/started" | "item/completed")
             && crate::pages::images::is_native_generation(&params["item"])
         {
             block_replay(handles, &mapper, &status, "The agent used image generation.").await?;
-        }
-        if method == "item/completed" {
-            match crate::pages::images::capture_codex_output(&handles.session_id, &params["item"]).await {
-                Ok(true) => { let _ = handles.app.emit("space_images_changed", ()); }
-                Err(error) => eprintln!("Could not archive generated image: {error}"),
-                Ok(false) => {}
+            if method == "item/completed" {
+                let archived = match crate::pages::images::capture_codex_output(&handles.session_id, &params["item"]).await {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("Could not archive generated image: {error}");
+                        None
+                    }
+                };
+                archived_image = archived.is_some();
+                params["item"]["savedPath"] = json!(archived);
             }
         }
         let event = match parser::parse_notification(&method, params) {
@@ -748,6 +753,9 @@ async fn read_stdout(
 
         for agent_event in mapper.map(event) {
             crate::session::ingest(&ingest, agent_event, &handles.app).await;
+        }
+        if archived_image {
+            let _ = handles.app.emit("space_images_changed", ());
         }
     }
 

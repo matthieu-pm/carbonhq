@@ -559,8 +559,11 @@ pub async fn lock_across_processes(name: &str) -> Option<std::fs::File> {
 /// else's at whatever mode they chose. Synchronous so pi's store can call it
 /// under a std lock; the files are a few hundred bytes.
 pub fn write_private_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
+    write_private_atomic_from(path, contents)
+}
 
+/// Streams a file into the same private temp-and-rename operation used for in-memory data.
+pub(crate) fn write_private_atomic_from(path: &Path, mut source: impl std::io::Read) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".carbon-{}", uuid::Uuid::now_v7()));
     let tmp = path.with_file_name(name);
@@ -573,7 +576,7 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()>
     let written = options
         .open(&tmp)
         .and_then(|mut file| {
-            file.write_all(contents)?;
+            std::io::copy(&mut source, &mut file)?;
             file.sync_all()
         })
         .and_then(|()| std::fs::rename(&tmp, path));
