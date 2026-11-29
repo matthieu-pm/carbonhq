@@ -155,6 +155,22 @@ pub enum PageAction {
     List,
     /// Create a page.
     Add { name: String },
+    /// Move a page to a position in the displayed list.
+    #[cfg_attr(feature = "clap", command(group(clap::ArgGroup::new("position").required(true).args(["before", "after", "index"]))))]
+    Move {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        before: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        after: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        index: Option<usize>,
+    },
+    /// Set the decorative icon or clear it with none.
+    Icon { id: String, icon: String },
+    /// Manage separators in the page list.
+    #[cfg_attr(feature = "clap", command(subcommand))]
+    Divider(DividerAction),
     /// Rename a page.
     Rename { id: String, name: String },
     /// Set the page background and optional opacity, including token references.
@@ -165,6 +181,17 @@ pub enum PageAction {
         opacity: Option<String>,
     },
     /// Remove a page and its layers, retaining at least one page.
+    Remove { id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "clap", derive(clap::Subcommand))]
+#[serde(tag = "action", rename_all = "kebab-case")]
+pub enum DividerAction {
+    Add {
+        #[cfg_attr(feature = "clap", arg(long))]
+        after: Option<String>,
+    },
     Remove { id: String },
 }
 

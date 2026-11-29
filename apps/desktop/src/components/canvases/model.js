@@ -292,6 +292,7 @@ export function readDocument(raw) {
       (p) =>
         p &&
         validId(p.id) &&
+        (p.icon === undefined || pageIcons.includes(p.icon)) &&
         typeof p.name === "string" &&
         typeof p.background === "string" &&
         localCssValue(p.background) &&
@@ -360,6 +361,10 @@ export function readDocument(raw) {
     throw Error("This canvas contains unsupported data.");
   const layers = new Map(doc.elements.map((l) => [l.id, l]));
   const pages = new Set(doc.pages.map((p) => p.id));
+  if (doc.dividers !== undefined && !(Array.isArray(doc.dividers) && unique(doc.dividers) &&
+    doc.dividers.every((d, i) => d && validId(d.id) && !pages.has(d.id) &&
+      Number.isSafeInteger(d.index) && d.index >= 0 && (!i || d.index > doc.dividers[i - 1].index))))
+    throw Error("Invalid canvas page dividers.");
   if (layers.size !== doc.elements.length || pages.size !== doc.pages.length)
     throw Error("Duplicate canvas identifiers.");
   for (const layer of layers.values()) {
@@ -376,6 +381,44 @@ export function readDocument(raw) {
   }
   return doc;
 }
+export const pageIcons = ["flag", "globe", "pen"];
+
+export function pageEntries(doc) {
+  const entries = [...doc.pages];
+  for (const { id, index } of doc.dividers ?? []) entries.splice(index, 0, { id, kind: "divider" });
+  return entries;
+}
+
+export function arrangePages(doc, entries) {
+  const pages = [], dividers = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry.kind === "divider") dividers.push({ id: entry.id, index });
+    else pages.push(entry);
+  }
+  return { ...doc, pages, dividers };
+}
+
+export function movePage(doc, id, position) {
+  const entries = pageEntries(doc);
+  const page = entries.find(entry => entry.id === id && entry.kind !== "divider");
+  if (!page) throw Error("Unknown page: " + id);
+  const rest = entries.filter(entry => entry !== page);
+  const { before, after, index } = position;
+  if ([before, after, index].filter(value => value != null).length !== 1)
+    throw Error("Choose one destination.");
+  let at = index;
+  if (at == null) {
+    const anchor = before ?? after;
+    if (anchor === id) return doc;
+    at = rest.findIndex(entry => entry.id === anchor);
+    if (at < 0) throw Error("Unknown destination: " + anchor);
+    if (after != null) at++;
+  }
+  if (!Number.isInteger(at) || at < 0 || at > rest.length) throw Error("Invalid page index.");
+  rest.splice(at, 0, page);
+  return arrangePages(doc, rest);
+}
+
 export function resolve(value, tokens) {
   return value?.startsWith("@") ? (tokens.find((t) => "@" + t.id === value)?.value ?? "") : value;
 }

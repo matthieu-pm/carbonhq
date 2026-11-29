@@ -1,6 +1,7 @@
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
 import {
+  pageEntries, pageIcons, movePage, arrangePages,
   effectTypes,
   presets,
   pixels,
@@ -35,7 +36,25 @@ function subtree(doc, root) {
 }
 
 function pageAction(doc, a) {
-  if (a.op === "list") return doc.pages;
+  if (a.op === "list") return pageEntries(doc);
+  if (a.op === "move") {
+    Object.assign(doc, movePage(doc, a.id, a));
+    return { id: a.id };
+  }
+  if (a.op === "divider") {
+    const entries = pageEntries(doc);
+    if (a.action === "add") {
+      const at = a.after == null ? entries.length : entries.indexOf(item(entries, a.after)) + 1;
+      const divider = { id: uid(), kind: "divider" };
+      entries.splice(at, 0, divider);
+      Object.assign(doc, arrangePages(doc, entries));
+      return divider;
+    }
+    if (a.action !== "remove" || item(entries, a.id).kind !== "divider") throw Error("Choose a divider.");
+    remove(entries, a.id);
+    Object.assign(doc, arrangePages(doc, entries));
+    return { id: a.id };
+  }
   if (a.op === "add") {
     const page = { id: uid(), name: a.name, background: "#282828" };
     doc.pages.push(page);
@@ -43,6 +62,11 @@ function pageAction(doc, a) {
   }
   const page = item(doc.pages, a.id);
   switch (a.op) {
+    case "icon":
+      if (a.icon === "none") delete page.icon;
+      else if (pageIcons.includes(a.icon)) page.icon = a.icon;
+      else throw Error("Choose " + pageIcons.join(", ") + " or none.");
+      break;
     case "rename":
       page.name = a.name;
       break;
@@ -52,7 +76,7 @@ function pageAction(doc, a) {
       break;
     case "remove":
       if (doc.pages.length === 1) throw Error("Keep at least one canvas page.");
-      remove(doc.pages, a.id);
+      Object.assign(doc, arrangePages(doc, pageEntries(doc).filter(entry => entry.id !== a.id)));
       doc.elements = doc.elements.filter((layer) => layer.page !== a.id);
       break;
     default:

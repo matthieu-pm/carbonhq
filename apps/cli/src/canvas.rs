@@ -175,6 +175,17 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::read_source;
+    use clap::Parser;
+
+    #[test]
+    fn page_move_requires_one_destination() {
+        let parse = |flags: &[&str]| {
+            crate::Cli::try_parse_from(["carbon", "canvas", "page", "move", "p"].into_iter().chain(flags.iter().copied()))
+        };
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--before", "a", "--index", "0"]).is_err());
+        assert!(parse(&["--after", "d"]).is_ok());
+    }
 
     #[test]
     fn oversized_utf8_file_reports_the_source_limit() {
