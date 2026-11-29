@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
+import { ImagePlus, Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
+import { invoke } from "@/lib/transport";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import ChatInput from "@/components/ChatInput";
 import { DEFAULT_FLOATING_SIZE, FloatingComposerCard } from "@/components/chat/FloatingComposer";
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
@@ -89,6 +91,10 @@ export function CanvasComposer({
       setSize(previous => ({ ...previous, width }));
     }
   });
+  const [generating, setGenerating] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [imageError, setImageError] = useState("");
+  const [submittingImage, setSubmittingImage] = useState(false);
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState<Record<string, boolean>>({});
@@ -214,7 +220,36 @@ export function CanvasComposer({
     }
   }
 
-  return <FloatingComposerCard
+  async function generateImage() {
+    setSubmittingImage(true);
+    setImageError("");
+    try {
+      const text = await invoke<string>("canvas_generation_prompt", {
+        sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
+        prompt: imagePrompt, layer: null, fill: null,
+      }, "local");
+      await send(text, [], []);
+      setGenerating(false);
+      setImagePrompt("");
+    } catch (e) {
+      setImageError(String(e));
+    } finally {
+      setSubmittingImage(false);
+    }
+  }
+
+  return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
+    <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
+      <DialogHeader><DialogTitle>Generate an image</DialogTitle>
+        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. The image will be saved in your project and added as a new layer.</DialogDescription>
+      </DialogHeader>
+      <label className="grid gap-2 text-sm">Describe your image
+        <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
+      </label>
+      {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
+      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate using my plan"}</Button></div>
+    </DialogContent>
+  </Dialog><FloatingComposerCard
     canvas heading={heading} busy={busy} transcript={transcript} session={active.id}
     hidden={!!dock.minimized} setHidden={setMinimized} expanded={dock.open} setExpanded={dock.setOpen}
     stored={size} setStored={setSize}
@@ -229,8 +264,8 @@ export function CanvasComposer({
         onSend={(text, _pins, annotations) => void sendMessage(text, annotations)} onStop={() => void onStop().catch(e => setError(String(e)))}
         dictating={dictating} dictation={dictation} onCancelRecording={onCancelRecording}
         error={errors[key] || appError} onDismissError={() => errors[key] ? setError("") : onDismissAppError()}
-        toolbar={<HeaderIconButton label="Attach files" shortcut="attach" onClick={attachFiles}><Plus className="size-4" /></HeaderIconButton>}
+        toolbar={<><HeaderIconButton label="Generate an image" onClick={() => setGenerating(true)}><ImagePlus className="size-4" /></HeaderIconButton><HeaderIconButton label="Attach files" shortcut="attach" onClick={attachFiles}><Plus className="size-4" /></HeaderIconButton></>}
       />
     </div>}
-  />;
+  /></>;
 }

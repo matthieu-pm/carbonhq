@@ -56,6 +56,18 @@ pub struct ExportSvg {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
+    /// Generate using the selected canvas agent and its existing plan.
+    Generate {
+        prompt: String,
+        /// Acknowledge that generation uses the selected agent's plan allowance.
+        #[serde(default)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        accept_plan_usage: bool,
+        #[cfg_attr(feature = "clap", arg(long, requires = "fill"))]
+        layer: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "layer"))]
+        fill: Option<String>,
+    },
     /// Import SVG artwork as editable vector layers.
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.

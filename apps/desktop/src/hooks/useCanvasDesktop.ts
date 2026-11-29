@@ -145,6 +145,15 @@ export function useCanvasDesktop(ui: Desktop) {
     if (command.group === "view") return canvasWindowPart("editor", req);
     if (command.group === "comment") return canvasWindowPart("markup", req);
     if (!dock) throw Error("Canvas conversation is unavailable.");
+    if (command.group === "generate") {
+      if (!command.args.accept_plan_usage) throw Error("Generation uses your selected agent's plan allowance. Acknowledge usage first.");
+      const text = await invoke<string>("canvas_generation_prompt", {
+        sessionId: dock.active, project, folder, canvas: active.name,
+        prompt: command.args.prompt, layer: command.args.layer, fill: command.args.fill,
+      }, "local");
+      await ui.send(text);
+      return { submitted: true, sessionId: dock.active };
+    }
     const chat = command.args;
     switch (chat.op) {
       case "list":

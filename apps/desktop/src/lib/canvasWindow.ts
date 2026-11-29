@@ -41,6 +41,7 @@ export type WindowRequest = {
   folder: string;
   canvas: string | null;
   command:
+    | { group: "generate"; args: { prompt: string; accept_plan_usage: boolean; layer: string | null; fill: string | null } }
     | { group: "view"; args: ViewAction }
     | { group: "comment"; args: { op: "send"; id: string } }
     | {

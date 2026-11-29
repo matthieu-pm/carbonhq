@@ -818,3 +818,30 @@ the cure is safe.
   is behind, tell the user — you cannot update it from here. Updating the app
   first is the smoother order for exactly that reason: it leaves the CLI behind,
   which is the half that can fix itself.
+
+## Generate canvas images
+
+Generate only when the user explicitly asks. Use the installed agent and model
+selected in the open canvas conversation, with its existing subscription (for
+example Codex). Carbon installs nothing, requests no new keys and never falls
+back to a separately billed API. Before submitting, tell the user generation uses
+that agent's plan allowance. The editor's **Generate an image** action shows the
+same disclosure before **Generate using my plan**.
+
+```bash
+carbon canvas --project /attached/project --canvas Artwork generate "A quiet forest at dawn" --accept-plan-usage
+carbon canvas --project /attached/project --canvas Artwork generate "Soft paper texture" --layer LAYER_ID --fill FILL_ID --accept-plan-usage
+```
+
+The desktop canvas must be open with an existing conversation. Capability must
+be verified by an advertised image-generation tool or a successful generation
+with the selected agent and model. For native Codex, Carbon also checks the
+installed CLI reports `image_generation` enabled and a ChatGPT subscription
+login. A subscription or image input support alone is insufficient. An unverified agent returns an error without generating.
+The command returns after submission; follow the canvas conversation for the
+result or failure. The agent saves the real generated file under the attached
+project's `.carbon/canvas-media/`, then places it using `layer media` or
+`effect image`. Preserve the generated format. Do not substitute a placeholder,
+SVG or reference image, and do not generate extra variants without another
+explicit request. The editor adds a new layer; the CLI can target an existing
+image fill with both `--layer` and `--fill`.
