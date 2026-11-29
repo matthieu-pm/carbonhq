@@ -819,11 +819,10 @@ impl Live {
         }
     }
 
-    /// Drops a session's asks once nothing could answer them: no turn running,
-    /// no background task whose subagent might be the one asking.
+    /// A follow-up can answer an async question after all work has finished.
     fn strand(&mut self, session: &str) {
         if !self.running.contains(session) && !self.tasks.contains_key(session) {
-            self.asks.retain(|a| a["sessionId"] != session);
+            self.asks.retain(|a| a["sessionId"] != session || a["payload"]["replyAsMessage"] == true);
         }
     }
 
@@ -1930,6 +1929,20 @@ mod tests {
         assert!(open(&live).is_empty());
         assert!(live.tasks.is_empty());
         assert!(live.snapshot().contains("\"live_state\""));
+    }
+
+    #[test]
+    fn reconnect_keeps_an_async_question_until_its_decision() {
+        let mut live = Live::default();
+        live.note("agent_event", &json!({ "sessionId":"s", "payload":{
+            "type":"questions_asked","requestId":"q","replyAsMessage":true
+        }}));
+        live.note("session_status", &json!({"sessionId":"s","status":"completed"}));
+        assert_eq!(open(&live), ["q"]);
+        live.note("agent_event", &json!({ "sessionId":"s", "payload":{
+            "type":"permission_decided","requestId":"q"
+        }}));
+        assert!(open(&live).is_empty());
     }
 
     #[test]

@@ -382,11 +382,7 @@ pub enum AgentEventPayload {
         agent_id: Option<String>,
         options: Vec<PermissionOption>,
     },
-    /// The agent asking the user something in its own words. Blocks the harness
-    /// exactly like a [`PermissionRequested`](Self::PermissionRequested), shares
-    /// its `request_id` space, and is retired by the same
-    /// [`PermissionDecided`](Self::PermissionDecided) — it arrives on the same
-    /// wire channel, and only what the user is shown differs.
+    /// A question card, retired by the same decision event as a permission request.
     ///
     /// What differs is that there is no allow/deny in it. The call may always
     /// run; the answer *is* the reply. So this payload carries no `options`, and
@@ -394,6 +390,10 @@ pub enum AgentEventPayload {
     /// approving it with nothing filled in tells the agent it was ignored.
     QuestionsAsked {
         request_id: String,
+        /// A follow-up message can answer this card even after the asking turn ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        reply_as_message: Option<bool>,
         /// The `AskUserQuestion` call being held. Its own row is already in the
         /// transcript and will show the answers once it completes.
         tool_use_id: String,

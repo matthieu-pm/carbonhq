@@ -18,7 +18,7 @@ import type { SessionIndexItem, SessionStatus } from "@/types/events";
 /// the same trap `start-dragging` has.
 export function useDockBadge(
   statusBySession: Record<string, SessionStatus>,
-  asksBySession: Record<string, string[]>,
+  asksBySession: Record<string, readonly unknown[]>,
   items: SessionIndexItem[],
 ): void {
   const count = useMemo(

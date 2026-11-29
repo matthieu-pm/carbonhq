@@ -47,6 +47,15 @@ import { forget, stopWaiting, upload, waitFor } from "@/lib/uploads";
 import type { Draft } from "./useDrafts";
 import { AgentEvent, Annotation, ApprovalPolicy, Attachment, BackgroundTask, BranchList, Effort, Harness, ImageRef, IssueRef, IssuesChangedEvent, Model, ModelId, Project, QueueChangedEvent, QueuedMessage, SendOutcome, SessionIndexItem, SessionPage, SessionSnapshot, SessionStatus, SessionStatusEvent, SessionTitleEvent } from "../types/events";
 
+type AskRef = { requestId: string; replyAsMessage?: boolean };
+type SessionAsks = Record<string, AskRef[]>;
+
+function retireTurnAsks(asks: SessionAsks, sessionId: string): SessionAsks {
+  const current = asks[sessionId];
+  if (!current?.some((ask) => !ask.replyAsMessage)) return asks;
+  return { ...asks, [sessionId]: current.filter((ask) => ask.replyAsMessage) };
+}
+
 const DEFAULT_EFFORT: Effort = "high";
 
 /// fx's model list per provider, kept in local storage so a switch to a
@@ -392,7 +401,7 @@ export function useSessions() {
     // open. Frontend-only and unpersisted for the same reason the requests
     // themselves are: no child survives a restart, so a request that outlived
     // one could never be answered.
-    const [asksBySession, setAsksBySession] = useState<Record<string, string[]>>({});
+    const [asksBySession, setAsksBySession] = useState<SessionAsks>({});
     const [error, setError] = useState<string | null>(null);
     // Bumped by every navigation, so an action started before it and rejecting
     // after it can be told from one the reader is still standing next to.
@@ -1335,8 +1344,10 @@ const handleAnswerQuestions = async (
   const fail = failUnlessLeft();
   try {
     await invoke("answer_questions", { sessionId, requestId, answers });
+    return true;
   } catch (e) {
     fail(e);
+    return false;
   }
 };
 
@@ -2303,11 +2314,7 @@ useEffect(() => {
                 tasks.length === 0 &&
                 statusBySessionRef.current[agentEvent.sessionId] !== "in_progress"
               ) {
-                setAsksBySession((prev) =>
-                  prev[agentEvent.sessionId]?.length
-                    ? { ...prev, [agentEvent.sessionId]: [] }
-                    : prev,
-                );
+                setAsksBySession((prev) => retireTurnAsks(prev, agentEvent.sessionId));
               }
             }
 
@@ -2320,6 +2327,7 @@ useEffect(() => {
               agentEvent.payload.type === "questions_asked"
             ) {
               const { requestId } = agentEvent.payload;
+              const replyAsMessage = agentEvent.payload.type === "questions_asked" && agentEvent.payload.replyAsMessage;
               const asking =
                 agentEvent.payload.type === "questions_asked"
                   ? "Needs an answer"
@@ -2327,8 +2335,8 @@ useEffect(() => {
 
               setAsksBySession((prev) => {
                 const cur = prev[agentEvent.sessionId] ?? [];
-                if (cur.includes(requestId)) return prev;
-                return { ...prev, [agentEvent.sessionId]: [...cur, requestId] };
+                if (cur.some((ask) => ask.requestId === requestId)) return prev;
+                return { ...prev, [agentEvent.sessionId]: [...cur, { requestId, replyAsMessage }] };
               });
               announce(agentEvent.sessionId, "asking", asking);
             }
@@ -2342,7 +2350,7 @@ useEffect(() => {
                 if (!cur?.length) return prev;
                 return {
                   ...prev,
-                  [agentEvent.sessionId]: cur.filter((id) => id !== requestId),
+                  [agentEvent.sessionId]: cur.filter((ask) => ask.requestId !== requestId),
                 };
               });
               dismissNotice(agentEvent.sessionId, "asking");
@@ -2579,10 +2587,10 @@ useEffect(() => {
       });
     });
 
-    const open: Record<string, string[]> = {};
+    const open: SessionAsks = {};
     for (const ask of asks) {
       if (ask.payload.type === "permission_requested" || ask.payload.type === "questions_asked") {
-        (open[ask.sessionId] ??= []).push(ask.payload.requestId);
+        (open[ask.sessionId] ??= []).push(ask.payload);
       }
     }
     for (const id of Object.keys(asksBySessionRef.current)) {
@@ -3129,7 +3137,7 @@ useEffect(() => {
       // Unless the child still holds a background task: the turn ends on its
       // `result` now, and a background subagent can be the one asking.
       if (!tasksBySessionRef.current[sessionId]?.length) {
-        setAsksBySession((prev) => (prev[sessionId]?.length ? { ...prev, [sessionId]: [] } : prev));
+        setAsksBySession((prev) => retireTurnAsks(prev, sessionId));
       }
     }
 

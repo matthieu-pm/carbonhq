@@ -555,10 +555,14 @@ final class Store {
         if !e.payload.isTransient, transcripts[key] != nil { transcripts[key]?.append(e) }
     }
 
-    /// Drops a session's cards once nothing could answer them: no turn
-    /// running and no background task left — the server's own rule.
+    /// An async question can still take a follow-up when the session is idle.
     private func strand(_ key: SessionKey) {
-        if items[key]?.busy != true && (tasks[key] ?? 0) == 0 { asks[key] = nil }
+        guard items[key]?.busy != true, (tasks[key] ?? 0) == 0 else { return }
+        asks[key]?.removeAll { event in
+            if case .questionsAsked(let request) = event.payload { return request.replyAsMessage != true }
+            return true
+        }
+        if asks[key]?.isEmpty == true { asks[key] = nil }
     }
 }
 

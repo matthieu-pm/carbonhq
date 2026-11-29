@@ -142,6 +142,7 @@ pub enum ThreadItem {
         id: String,
         #[serde(default)]
         text: String,
+        questions: Option<Vec<AsyncQuestion>>,
     },
     Reasoning {
         id: String,
@@ -273,6 +274,12 @@ pub enum ThreadItem {
     ContextCompaction { id: String },
     #[serde(other)]
     Other,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AsyncQuestion {
+    pub title: String,
+    pub options: Option<Vec<String>>,
 }
 
 /// One hit from either search route. Every field optional — this is somebody

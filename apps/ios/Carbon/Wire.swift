@@ -339,6 +339,7 @@ struct Question: Decodable, Hashable {
 }
 
 struct QuestionsRequest: Decodable, Hashable {
+    let replyAsMessage: Bool?
     let requestId: String
     let questions: [Question]
 }

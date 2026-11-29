@@ -2959,7 +2959,7 @@ impl Session {
             // turn's range in two and credit it with only the work that
             // followed this prompt.
             None,
-            false,
+            matches!(self.stdin, Transport::Rpc(_)),
             crate::harness::pi::Delivery::Steer,
             true,
             from,
@@ -3446,7 +3446,22 @@ impl Session {
             bail!("that pi session is no longer running");
         }
 
-        let pending = if let Transport::Rpc(thread) = &self.stdin {
+        let pending = if let Some(prompt) = crate::harness::codex::questions::follow_up(
+            &self.pending_permissions, request_id, &answers,
+        ) {
+            if self.status.lock().await.turn_in_flight() {
+                self.steer(&prompt, &[], &[], &[], None, &[], None, app).await?;
+            } else {
+                let item = get_session_index_item(&self.id).await?.context("session no longer exists")?;
+                let baseline = git::snapshot_tree(&item.cwd).await;
+                self.send_msg(&prompt, &[], &[], &[], None, &[], baseline, None, None, app).await?;
+            }
+            let Some(request) = self.pending_permissions.lock().expect("pending permissions mutex poisoned").remove(request_id) else {
+                // The child exited while acknowledging the answer and retired its card.
+                return Ok(());
+            };
+            request
+        } else if let Transport::Rpc(thread) = &self.stdin {
             crate::harness::codex::questions::respond(
                 &self.pending_permissions, &thread.client, request_id, &answers,
             )?

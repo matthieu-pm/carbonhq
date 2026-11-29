@@ -56,7 +56,7 @@ type ChatProps = {
     sessionId: string,
     requestId: string,
     answers: Record<string, string>,
-  ) => void;
+  ) => void | Promise<boolean>;
   /// Whether this session has a turn in flight, so the transcript can show the
   /// agent is still working.
   busy?: boolean;

@@ -351,6 +351,10 @@ decisionReasonType: string | null,
  */
 agentId: string | null, options: Array<PermissionOption>, } | { "type": "questions_asked", requestId: string, 
 /**
+ * A follow-up message can answer this card even after the asking turn ends.
+ */
+replyAsMessage?: boolean, 
+/**
  * The `AskUserQuestion` call being held. Its own row is already in the
  * transcript and will show the answers once it completes.
  */
