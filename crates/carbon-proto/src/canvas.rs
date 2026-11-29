@@ -716,6 +716,12 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        matches!(self, Self::Fonts { .. })
+    }
+
+
     /// Older servers do not know these inspector operations.
     pub fn needs_inspector(&self) -> bool {
         match self {

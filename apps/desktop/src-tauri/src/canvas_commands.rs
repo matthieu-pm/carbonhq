@@ -579,7 +579,8 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let project = req.project.clone();
     let folder = req.folder.clone();
     let target = match &req.command {
-        Cmd::Projects
+        Cmd::Fonts { used: false, .. }
+        | Cmd::Projects
         | Cmd::Attach
         | Cmd::List { .. }
         | Cmd::Search { .. }
@@ -800,13 +801,13 @@ mod preview_tests {
 
     #[test]
     fn used_fonts_resolve_tokens_and_skip_non_text_defaults() {
-        let layer = |id, kind, family| json!({
-            "id":id, "page":"page-1", "parent":null, "name":id, "kind":kind,
+        let layer = |id, kind, family, parent: Option<&str>| json!({
+            "id":id, "page":"page-1", "parent":parent, "name":id, "kind":kind,
             "text":"", "x":0, "y":0, "effects":[], "style":{"fontFamily":family}
         });
         let raw = json!({"version":1,
             "tokens":[{"id":"body","name":"Body","kind":"Font family","value":"'Family, One', serif"}],
-            "elements":[layer("title","Text","@body"),layer("body","Text","serif"),layer("box","Rectangle","system-ui")]
+            "elements":[layer("title","Text","inherit",Some("frame")),layer("body","Text","serif",None),layer("box","Rectangle","system-ui",None),layer("frame","Frame","@body",None)]
         });
         let command = Cmd::Fonts { families: vec![], used: true };
         let result = evaluate(&raw.to_string(), &command, "").unwrap();

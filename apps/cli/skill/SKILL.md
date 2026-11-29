@@ -309,7 +309,8 @@ Before styling text, run `carbon canvas --canvas NAME fonts --used` and prefer t
 Check each candidate with `carbon canvas fonts "Helvetica Neue" "Geist Variable" system-ui`.
 The owning server reports availability, installation status and face weight ranges/styles.
 Generic families resolve per script and machine. The renderer embeds Geist Variable and
-Geist Mono Variable. It does not fetch Google Fonts.
+Geist Mono Variable. It does not fetch Google Fonts. If server font enumeration fails,
+`inventoryError` explains the failure and `null` means the local status is unknown.
 
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 

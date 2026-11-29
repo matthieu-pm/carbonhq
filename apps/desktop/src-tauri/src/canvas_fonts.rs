@@ -1,4 +1,6 @@
-use anyhow::{ensure, Context, Result};
+#[cfg(not(target_os = "macos"))]
+use anyhow::Context;
+use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use tokio::process::Command;
 
@@ -35,6 +37,15 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
         "Fontconfig failed to enumerate installed fonts"
     );
     let mut faces = Vec::new();
+    let home = std::env::home_dir();
+    let user_dirs = [
+        home.as_ref().map(|h| h.join(".fonts")),
+        std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| home.map(|h| h.join(".local/share")))
+            .map(|p| p.join("fonts")),
+    ];
     for line in std::str::from_utf8(&output.stdout)?.lines() {
         let fields: Vec<_> = line.splitn(4, '\t').collect();
         let [names, weight, slant, path] = fields[..] else {
@@ -73,17 +84,17 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
             faces.push(
                 json!({"family":family, "minWeight":weights.first(), "maxWeight":weights.last(),
                 "style":match slant {"100"=>"italic","110"=>"oblique",_=>"normal"},
-                "source":if path.starts_with("/usr/share/") {"system"} else {"user-installed"}}),
+                "source":if user_dirs.iter().flatten().any(|dir| std::path::Path::new(path).starts_with(dir)) {"user-installed"} else {"system"}}),
             );
         }
     }
     Ok(faces)
 }
 
-fn report(family: &str, inventory: &[Value]) -> Value {
+fn report(family: &str, inventory: Option<&[Value]>) -> Value {
     let name = family.to_lowercase();
     let mut faces = Vec::new();
-    for face in inventory.iter().filter(|f| {
+    for face in inventory.unwrap_or_default().iter().filter(|f| {
         f["family"]
             .as_str()
             .is_some_and(|n| n.to_lowercase() == name)
@@ -92,7 +103,7 @@ fn report(family: &str, inventory: &[Value]) -> Value {
             faces.push(face.clone());
         }
     }
-    let installed = !faces.is_empty();
+    let installed = inventory.map(|_| !faces.is_empty());
     let generic = matches!(
         name.as_str(),
         "system-ui"
@@ -116,7 +127,12 @@ fn report(family: &str, inventory: &[Value]) -> Value {
     } else {
         faces.first().and_then(|f| f["source"].as_str())
     };
-    json!({"family":family,"available":generic || bundled || installed,"installed":installed,"source":source,"faces":faces})
+    let available = if generic || bundled {
+        Some(true)
+    } else {
+        installed
+    };
+    json!({"family":family,"available":available,"installed":installed,"source":source,"faces":faces})
 }
 
 /// Read the font registry where the headless renderer runs.
@@ -128,13 +144,27 @@ pub(super) async fn lookup(families: &[String]) -> Result<Value> {
                 .all(|f| !f.trim().is_empty() && f.len() <= 512),
         "Provide up to 128 non-empty font family names of at most 512 bytes each"
     );
-    let inventory = installed(families).await.context("Reading server fonts")?;
-    Ok(json!({"families":families.iter().map(|f| report(f, &inventory)).collect::<Vec<_>>()}))
+    let inventory = installed(families).await;
+    let faces = inventory.as_deref().ok();
+    let mut data =
+        json!({"families":families.iter().map(|f| report(f, faces)).collect::<Vec<_>>()});
+    if let Err(error) = inventory {
+        data["inventoryError"] = Value::String(error.to_string());
+    }
+    Ok(data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_failure_preserves_known_renderer_fonts() {
+        assert_eq!(report("serif", None)["available"], true);
+        assert_eq!(report("Geist Variable", None)["available"], true);
+        let local = report("Helvetica", None);
+        assert!(local["installed"].is_null() && local["available"].is_null());
+    }
 
     #[test]
     fn separates_local_installation_from_renderer_availability() {
@@ -144,7 +174,7 @@ mod tests {
             ("Geist Variable", true),
             ("Missing", false),
         ] {
-            let info = report(name, &[]);
+            let info = report(name, Some(&[]));
             assert_eq!(info["available"], available);
             assert_eq!(info["installed"], false);
         }
