@@ -835,11 +835,15 @@ carbon canvas --project /attached/project --canvas Artwork generate "Soft paper 
 
 The desktop canvas must be open with an existing conversation. Capability must
 be verified by an advertised image-generation tool or a successful generation
-with the selected agent and model. For native Codex, Carbon also checks the
+in the selected agent conversation. For native Codex, Carbon also checks the
 installed CLI reports `image_generation` enabled and a ChatGPT subscription
-login. A subscription or image input support alone is insufficient. An unverified agent returns an error without generating.
-The command returns after submission; follow the canvas conversation for the
-result or failure. The agent saves the real generated file under the attached
+login in addition to tool evidence in the selected conversation. Flags, login,
+or image input support alone do not verify account access. An unverified agent
+returns an error without generating.
+The command returns `status: "submitted"` and `saved: false` after submission.
+This receipt does not mean an image was saved. Follow the canvas conversation
+for the saved media and placement, or an error. The agent saves the generated
+file under the attached
 project's `.carbon/canvas-media/`, then places it using `layer media` or
 `effect image`. Preserve the generated format. Do not substitute a placeholder,
 SVG or reference image, and do not generate extra variants without another

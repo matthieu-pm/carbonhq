@@ -148,11 +148,11 @@ export function useCanvasDesktop(ui: Desktop) {
     if (command.group === "generate") {
       if (!command.args.accept_plan_usage) throw Error("Generation uses your selected agent's plan allowance. Acknowledge usage first.");
       const text = await invoke<string>("canvas_generation_prompt", {
-        sessionId: dock.active, project, folder, canvas: active.name,
+        sessionId: dock.active, project: active.project, folder: active.folder, canvas: active.name,
         prompt: command.args.prompt, layer: command.args.layer, fill: command.args.fill,
-      }, "local");
+      });
       await ui.send(text);
-      return { submitted: true, sessionId: dock.active };
+      return { status: "submitted", submitted: true, saved: false, sessionId: dock.active, message: "Image request sent. Follow the canvas conversation for the saved image or an error." };
     }
     const chat = command.args;
     switch (chat.op) {

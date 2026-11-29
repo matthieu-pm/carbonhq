@@ -994,15 +994,14 @@ pub(crate) async fn generation_prompt(
         selected.project_path == project,
         "Select a conversation in this attached project"
     );
-    let verified = if selected.harness == crate::harness::Harness::Codex {
-        codex_subscription_generation(&project).await
-    } else {
-        generation_verified(&crate::store::list_session_events(&session_id).await?, selected.model.as_str())
-    };
+    let verified = generation_verified(&crate::store::list_session_events(&session_id).await?)
+        && (selected.harness != crate::harness::Harness::Codex
+            || codex_subscription_generation(&selected.cwd).await);
 
-    ensure!(verified, "Image generation is not verified for this agent and model. Use an agent that advertises an image-generation tool or has successfully generated an image. Carbon installs nothing and requests no new keys.");
+    ensure!(verified, "Image generation is not verified. This conversation must advertise an image-generation tool or contain a successful image result. An installed feature flag or subscription login alone does not verify account access. Carbon installs nothing and requests no new keys.");
     let root = library::document_root(project.clone()).await?;
-    library::read(project.clone(), folder.clone(), canvas.clone(), false).await?;
+    let raw = library::read(project.clone(), folder.clone(), canvas.clone(), false).await?;
+    validate_generation_target(&raw, layer.as_deref(), fill.as_deref())?;
     let media = root.join(".carbon/canvas-media");
     let target = media.join(format!("{}.png", uuid::Uuid::new_v4()));
     let location = json!({"project":project,"folder":folder,"canvas":canvas});
@@ -1011,6 +1010,23 @@ pub(crate) async fn generation_prompt(
         _ => "Read the canvas to find the active page, then use carbon canvas layer media to add a new image layer.".into(),
     };
     Ok(format!("The user explicitly requests image generation and acknowledged that it uses this agent's existing subscription/plan allowance. Use your verified image-generation tool and the currently selected model. Install nothing, request no keys, and do not use an API-key fallback. Generate this image: {}\nSave the actual generated image as canvas media at {} (create the directory as needed; use the real format extension). Canvas location: {}. {} Use the project-relative saved path for placement. Do not substitute SVG, placeholders or reference photos. Report failure if generation is unavailable. Do not generate additional images without another explicit request.", json!(prompt), json!(target), location, placement))
+}
+
+fn validate_generation_target(raw: &str, layer: Option<&str>, fill: Option<&str>) -> Result<()> {
+    if let (Some(layer), Some(fill)) = (layer, fill) {
+        let doc: Value = serde_json::from_str(raw)?;
+        let target = doc["elements"]
+            .as_array()
+            .and_then(|layers| layers.iter().find(|v| v["id"] == layer))
+            .context("Unknown target layer")?;
+        ensure!(
+            target["effects"].as_array().is_some_and(|effects| effects
+                .iter()
+                .any(|v| v["id"] == fill && v["kind"] == "Fill")),
+            "Choose an existing fill on the target layer"
+        );
+    }
+    Ok(())
 }
 
 /// Read the installed CLI's feature gate and auth mode without making a model call.
@@ -1050,31 +1066,28 @@ async fn codex_subscription_generation(project: &str) -> bool {
             .is_some_and(|auth| auth.trim() == "Logged in using ChatGPT")
 }
 
-/// Image input support and an installed subscription alone do not prove generation support.
-fn generation_verified(events: &[crate::events::AgentEvent], model: &str) -> bool {
+/// Tool availability belongs to the session; native image tools do not use the text model ID.
+fn generation_verified(events: &[crate::events::AgentEvent]) -> bool {
     use crate::events::AgentEventPayload::*;
-    let mut current_model = false;
     let mut advertised = false;
     let mut succeeded = false;
     let mut calls = std::collections::HashSet::new();
     for event in events {
         match &event.payload {
             TurnStarted(info) => {
-                current_model = info.model.as_deref() == Some(model);
-                advertised = current_model
-                    && info
-                        .tools
-                        .iter()
-                        .any(|t| crate::pages::images::generation_tool(t));
+                advertised = info
+                    .tools
+                    .iter()
+                    .any(|t| crate::pages::images::generation_tool(t));
                 calls.clear();
             }
             ToolCallStarted { call_id, name, .. }
-                if current_model && crate::pages::images::generation_tool(name) =>
+                if crate::pages::images::generation_tool(name) =>
             {
                 calls.insert(call_id);
             }
             ToolCallCompleted { call_id, result }
-                if calls.contains(call_id) && !result.is_error =>
+                if calls.contains(call_id) && !result.is_error && !result.images.is_empty() =>
             {
                 succeeded = true
             }
@@ -1103,7 +1116,7 @@ mod generation_tests {
     }
 
     #[test]
-    fn generation_requires_actual_tool_evidence_for_the_selected_model() {
+    fn generation_requires_actual_tool_evidence_for_the_conversation() {
         let init = |model: &str, tools: Vec<String>| {
             event(AgentEventPayload::TurnStarted(SessionInfo {
                 model: Some(model.into()),
@@ -1111,26 +1124,50 @@ mod generation_tests {
                 ..Default::default()
             }))
         };
-        assert!(!generation_verified(&[], "codex"));
-        assert!(!generation_verified(
-            &[init("codex", vec!["view_image".into()])],
-            "codex"
-        ));
-        assert!(!generation_verified(
-            &[init("other", vec!["image_generation".into()])],
-            "codex"
-        ));
-        assert!(generation_verified(
-            &[init("codex", vec!["mcp__image_gen__imagegen".into()])],
-            "codex"
-        ));
-        assert!(!generation_verified(
-            &[
-                init("codex", vec!["imagegen".into()]),
-                init("codex", vec![])
-            ],
-            "codex"
-        ));
+        assert!(!generation_verified(&[]));
+        assert!(!generation_verified(&[init(
+            "codex",
+            vec!["view_image".into()]
+        )]));
+        assert!(generation_verified(&[init(
+            "other",
+            vec!["image_generation".into()]
+        )]));
+        assert!(generation_verified(&[init(
+            "codex",
+            vec!["mcp__image_gen__imagegen".into()]
+        )]));
+        assert!(!generation_verified(&[
+            init("codex", vec!["imagegen".into()]),
+            init("codex", vec![])
+        ]));
+    }
+
+    #[test]
+    fn codex_needs_real_image_evidence_even_without_a_turn_model() {
+        let payload = |value| event(serde_json::from_value(value).unwrap());
+        let init = event(AgentEventPayload::TurnStarted(SessionInfo::default()));
+        let call = payload(
+            json!({"type":"tool_call_started","callId":"image","name":"image_generation","toolType":"other","input":{}}),
+        );
+        let result = |error, images| {
+            payload(
+                json!({"type":"tool_call_completed","callId":"image","result":{"text":"","isError":error,"images":images}}),
+            )
+        };
+        let image = json!([{"mimeType":"image/png","path":"/fixture/image.png"}]);
+        assert!(!generation_verified(&[init.clone(), call.clone()]));
+        assert!(!generation_verified(&[
+            init.clone(),
+            call.clone(),
+            result(false, json!([]))
+        ]));
+        assert!(!generation_verified(&[
+            init.clone(),
+            call.clone(),
+            result(true, image.clone())
+        ]));
+        assert!(generation_verified(&[init, call, result(false, image)]));
     }
 
     #[tokio::test]

@@ -92,6 +92,7 @@ export function CanvasComposer({
     }
   });
   const [generating, setGenerating] = useState(false);
+  const [imageRequest, setImageRequest] = useState<string | null>(null);
   const [imagePrompt, setImagePrompt] = useState("");
   const [imageError, setImageError] = useState("");
   const [submittingImage, setSubmittingImage] = useState(false);
@@ -227,8 +228,11 @@ export function CanvasComposer({
       const text = await invoke<string>("canvas_generation_prompt", {
         sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
         prompt: imagePrompt, layer: null, fill: null,
-      }, "local");
+      });
       await send(text, [], []);
+      setImageRequest(active.id);
+      dock.setOpen(true);
+      setMinimized(false);
       setGenerating(false);
       setImagePrompt("");
     } catch (e) {
@@ -241,7 +245,7 @@ export function CanvasComposer({
   return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
     <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
       <DialogHeader><DialogTitle>Generate an image</DialogTitle>
-        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. The image will be saved in your project and added as a new layer.</DialogDescription>
+        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. Submitting sends a request. Follow the conversation for a saved image or an error.</DialogDescription>
       </DialogHeader>
       <label className="grid gap-2 text-sm">Describe your image
         <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
@@ -254,6 +258,7 @@ export function CanvasComposer({
     hidden={!!dock.minimized} setHidden={setMinimized} expanded={dock.open} setExpanded={dock.setOpen}
     stored={size} setStored={setSize}
     composer={<div className="relative">
+      {imageRequest === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Image request sent. Follow this conversation for the saved image or an error.</p>}
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-b-2xl bg-background/80">Drop to attach</div>}
       <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
         cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}
