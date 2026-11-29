@@ -320,6 +320,7 @@
   align-items: center;
   border-radius: var(--radius-md);
 }
+.ce-toolbar > .ce-icon[aria-pressed="true"],
 .ce-tool-group:has([aria-pressed="true"]) {
   background: var(--accent);
   color: var(--accent-foreground);
@@ -345,9 +346,9 @@
   background: var(--sidebar-accent);
   color: var(--foreground);
 }
-.ce-toolbar .ce-icon[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
+.ce-tool-group > .ce-icon[aria-pressed="true"] {
+  background: transparent;
+  color: inherit;
 }
 .ce-board {
   position: relative;
