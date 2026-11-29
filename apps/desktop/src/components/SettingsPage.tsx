@@ -74,7 +74,7 @@ import SpacesSettings from "@/components/settings/SpacesSettings";
 import TranscriptionSettings from "@/components/settings/TranscriptionSettings";
 import { useTranscriptionSettings } from "@/hooks/useTranscription";
 import { IS_MAC } from "@/lib/platform";
-import { applyIsland, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
+import { applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
 import { captureCaps, captureFrom, decodeCapture, DEFAULT_CAPTURE, encodeCapture } from "@/lib/islandCapture";
 import { useWindowFocused } from "@/lib/focus";
 import { invoke } from "@/lib/transport";
@@ -727,8 +727,6 @@ function UpdatesRow({
   );
 }
 
-/// The one switch over every sound Carbon plays in its window. Banners and the
-/// island are left alone: macOS and the island each have their own.
 function SoundsRow() {
   const id = useId();
   const [on, setOn] = useLocalStorage(SOUNDS_KEY, true);
@@ -736,9 +734,20 @@ function SoundsRow() {
     <SettingRow
       id={id}
       label="Sounds"
-      description="Notifications, dictation tones and the sidebar swipe in this window."
+      description={
+        IS_MAC
+          ? "Notifications, dictation tones and the sidebar swipe in this window, plus Carbon Island notification chimes."
+          : "Notifications, dictation tones and the sidebar swipe in this window."
+      }
     >
-      <Switch id={id} checked={on} onCheckedChange={setOn} />
+      <Switch
+        id={id}
+        checked={on}
+        onCheckedChange={(next) => {
+          setOn(next);
+          void applyIslandNotificationSound(next);
+        }}
+      />
     </SettingRow>
   );
 }

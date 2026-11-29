@@ -1,4 +1,5 @@
 import { readLocalStorage } from "@/hooks/useLocalStorage";
+import { soundsOn } from "@/lib/soundPref";
 import { IS_MAC } from "@/lib/platform";
 import { invoke } from "@/lib/transport";
 
@@ -15,6 +16,17 @@ export const ISLAND_KEY = "ade.islandKey";
 export const ISLAND_ENABLED = "ade.islandEnabled";
 
 const enabled = () => readLocalStorage<boolean>(ISLAND_ENABLED, true);
+
+let soundWrite = Promise.resolve();
+
+/// Write in toggle order so a slower defaults write cannot restore an older choice.
+export function applyIslandNotificationSound(on = soundsOn()): Promise<void> {
+  if (!IS_MAC) return Promise.resolve();
+  soundWrite = soundWrite
+    .then(() => invoke<void>("set_island_pref", { name: "island.notificationSound", value: on ? "on" : "off" }))
+    .catch((err) => console.warn("[island]", err));
+  return soundWrite;
+}
 
 /// Hands the key to the island and starts or stops it to match the switch. Every
 /// launch does this, which is what starts the island at all; failures are logged,

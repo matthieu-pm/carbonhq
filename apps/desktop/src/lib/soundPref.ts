@@ -1,7 +1,6 @@
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 
-/// Settings → Personalization's Sounds switch. Covers only what plays in the
-/// window: desktop banners and Carbon Island make their own sounds.
+/// Settings → Personalization's Sounds switch for the window and Island notification chimes.
 ///
 /// Its own module so `tick.ts` can read it without importing `sound.ts`, whose
 /// load builds `Audio` elements a test environment does not have.
