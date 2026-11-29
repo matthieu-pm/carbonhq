@@ -13,11 +13,12 @@ const cdn = "https://esm.sh/";
 
 /** Where a bare specifier loads from. React stays external so a package shares the frame's one copy. */
 export function packageUrl(specifier: string) {
-  return cdn + specifier + (specifier.includes("?") ? "&" : "?") + "external=react,react-dom";
+  const [request, fragment = ""] = specifier.split(/(#.*)/, 2);
+  return cdn + request + (request.includes("?") ? "&" : "?") + "external=react,react-dom" + fragment;
 }
 
 function position(source: string, offset: number) {
-  const before = source.slice(0, offset).split("\n");
+  const before = source.slice(0, offset).split(/\r\n|[\n\r\u2028\u2029]/);
   return { line: before.length, column: before[before.length - 1].length + 1 };
 }
 
@@ -49,22 +50,32 @@ export function compileReact(source: string): Compiled {
   if (!exports.some((e) => e.type !== "reexport-all" && e.name === "default" && !e.typeOnly))
     return { ok: false, error: { message: "Export the component as the module's default export." } };
   const packages = new Set<string>(), stylesheets: string[] = [];
-  const cuts: [number, number][] = [];
+  const parts: string[] = [];
+  let cursor = 0;
   for (const entry of imports) {
     if (entry.type === "import-meta" || (entry.type === "dynamic" ? entry.glob : entry.typeOnly)) continue;
     const name = entry.specifier;
-    if (!name) continue;
+    if (name === undefined) continue;
+    const fail = (message: string): Compiled => ({
+      ok: false,
+      error: { message, line: position(js, entry.importStart).line },
+    });
+    if (!name) return fail("Import a package name or a URL.");
     if (/^\.{0,2}\//.test(name))
-      return { ok: false, error: { message: `"${name}" is a relative import. A React layer is one file; import packages by name.` } };
-    if (/\.css(?:\?|$)/.test(name)) {
-      if (entry.type !== "static") continue;
-      stylesheets.push(/^https?:/.test(name) ? name : cdn + name);
-      cuts.push([entry.importStart, entry.importEnd]);
+      return fail(`"${name}" is a relative import. A React layer is one file; import packages by name.`);
+    const absolute = /^[a-z][a-z0-9+.-]*:/i.test(name);
+    if ((!absolute || /^https?:/i.test(name)) && name.split(/[?#]/, 1)[0].endsWith(".css")) {
+      const prefix = js.slice(entry.importStart, entry.start - 1).replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*/g, "");
+      if (entry.type !== "static" || prefix.trim() !== "import")
+        return fail(`Use a side-effect import for stylesheets: import "${name}".`);
+      stylesheets.push(absolute ? name : cdn + name);
+      parts.push(js.slice(cursor, entry.importStart), ";");
+      cursor = entry.importEnd;
       continue;
     }
-    if (/^https?:/.test(name) || bundledModules.includes(name)) continue;
+    if (absolute || bundledModules.includes(name)) continue;
     packages.add(name);
   }
-  for (const [start, end] of cuts.reverse()) js = js.slice(0, start) + js.slice(end).replace(/^;/, "");
+  if (parts.length) js = parts.join("") + js.slice(cursor);
   return { ok: true, js, packages: [...packages], stylesheets };
 }

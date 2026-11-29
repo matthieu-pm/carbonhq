@@ -619,6 +619,17 @@ var CanvasAgent = (function(exports) {
   );
 }
 `;
+	function validReactSource(source) {
+		if (typeof source !== "string" || source.length > 524288) return false;
+		if (source.length * 3 <= 524288) return true;
+		let bytes = 0;
+		for (const char of source) {
+			const cp = char.codePointAt(0);
+			bytes += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+			if (bytes > 524288) return false;
+		}
+		return true;
+	}
 	function newLayer(kind, page, parent, x, y) {
 		const fill = newEffect("Fill");
 		fill.fields.color = kind === "Text" ? parent ? "#202020" : "#fafafa" : kind === "Frame" ? "#ffffff" : "#b9b9be";
@@ -718,7 +729,7 @@ var CanvasAgent = (function(exports) {
 			"Vector",
 			"Video",
 			"React"
-		].includes(l.kind) && (l.kind === "React" ? typeof l.code === "string" && l.code.length <= 524288 : l.code === void 0) && (l.css === void 0 || l.kind === "React" && typeof l.css === "string" && l.css.length <= 524288) && (l.kind === "Video" ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video) : l.video === void 0) && (l.poster === void 0 || l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster)) && (l.shape === void 0 || l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind) && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024) && strings(l.style) && validPath(l) && Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) && Array.isArray(l.effects) && l.effects.every(validEffect) && unique(l.effects)) || !unique(doc.tokens)) throw Error("This canvas contains unsupported data.");
+		].includes(l.kind) && (l.kind === "React" ? validReactSource(l.code) : l.code === void 0) && (l.css === void 0 || l.kind === "React" && validReactSource(l.css)) && (l.kind === "Video" ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video) : l.video === void 0) && (l.poster === void 0 || l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster)) && (l.shape === void 0 || l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind) && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024) && strings(l.style) && validPath(l) && Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) && Array.isArray(l.effects) && l.effects.every(validEffect) && unique(l.effects)) || !unique(doc.tokens)) throw Error("This canvas contains unsupported data.");
 		const layers = new Map(doc.elements.map((l) => [l.id, l]));
 		const pages = new Set(doc.pages.map((p) => p.id));
 		if (layers.size !== doc.elements.length || pages.size !== doc.pages.length) throw Error("Duplicate canvas identifiers.");
@@ -27121,7 +27132,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	];
 	var cdn = "https://esm.sh/";
 	function position(source, offset) {
-		const before = source.slice(0, offset).split("\n");
+		const before = source.slice(0, offset).split(/\r\n|[\n\r\u2028\u2029]/);
 		return {
 			line: before.length,
 			column: before[before.length - 1].length + 1
@@ -27165,25 +27176,34 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			error: { message: "Export the component as the module's default export." }
 		};
 		const packages = /* @__PURE__ */ new Set(), stylesheets = [];
-		const cuts = [];
+		const parts = [];
+		let cursor = 0;
 		for (const entry of imports) {
 			if (entry.type === "import-meta" || (entry.type === "dynamic" ? entry.glob : entry.typeOnly)) continue;
 			const name = entry.specifier;
-			if (!name) continue;
-			if (/^\.{0,2}\//.test(name)) return {
+			if (name === void 0) continue;
+			const fail = (message) => ({
 				ok: false,
-				error: { message: `"${name}" is a relative import. A React layer is one file; import packages by name.` }
-			};
-			if (/\.css(?:\?|$)/.test(name)) {
-				if (entry.type !== "static") continue;
-				stylesheets.push(/^https?:/.test(name) ? name : cdn + name);
-				cuts.push([entry.importStart, entry.importEnd]);
+				error: {
+					message,
+					line: position(js, entry.importStart).line
+				}
+			});
+			if (!name) return fail("Import a package name or a URL.");
+			if (/^\.{0,2}\//.test(name)) return fail(`"${name}" is a relative import. A React layer is one file; import packages by name.`);
+			const absolute = /^[a-z][a-z0-9+.-]*:/i.test(name);
+			if ((!absolute || /^https?:/i.test(name)) && name.split(/[?#]/, 1)[0].endsWith(".css")) {
+				const prefix = js.slice(entry.importStart, entry.start - 1).replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*/g, "");
+				if (entry.type !== "static" || prefix.trim() !== "import") return fail(`Use a side-effect import for stylesheets: import "${name}".`);
+				stylesheets.push(absolute ? name : cdn + name);
+				parts.push(js.slice(cursor, entry.importStart), ";");
+				cursor = entry.importEnd;
 				continue;
 			}
-			if (/^https?:/.test(name) || bundledModules.includes(name)) continue;
+			if (absolute || bundledModules.includes(name)) continue;
 			packages.add(name);
 		}
-		for (const [start, end] of cuts.reverse()) js = js.slice(0, start) + js.slice(end).replace(/^;/, "");
+		if (parts.length) js = parts.join("") + js.slice(cursor);
 		return {
 			ok: true,
 			js,
@@ -27293,10 +27313,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				break;
 			case "code": {
 				if (l.kind !== "React") throw Error("Choose a React layer.");
+				if (!validReactSource(a.code)) throw Error("Provide TSX source of at most 512 KiB.");
 				const compiled = compileReact(a.code);
 				if (!compiled.ok) {
 					const { line, column, message } = compiled.error;
-					throw Error(line ? `Line ${line}:${column}: ${message}` : message);
+					throw Error(line ? `Line ${line}${column ? ":" + column : ""}: ${message}` : message);
 				}
 				l.code = a.code;
 				return {
@@ -27307,6 +27328,8 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			}
 			case "css":
 				if (l.kind !== "React") throw Error("Choose a React layer.");
+				if (a.clear && a.css != null) throw Error("Choose CSS or --clear.");
+				if (!a.clear && !validReactSource(a.css)) throw Error("Provide CSS of at most 512 KiB or use --clear.");
 				if (a.clear) delete l.css;
 				else l.css = a.css;
 				break;
@@ -28578,13 +28601,26 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	* The headless board can't run components, so a React layer that hugs its content
 	* measures as nothing. Refuse when one could change the answer, rather than report zero.
 	*/
-	function refuseHuggingReact(doc, layer, parent) {
+	function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
 		const hugs = (l) => l.kind === "React" && ["width", "height"].some((axis) => sizingOf(l, axis) === "hug");
-		const ids = /* @__PURE__ */ new Set([layer.id]);
-		for (const id of ids) for (const l of doc.elements) if (l.parent === id) ids.add(l.id);
-		const flowSiblings = parent && usesFlow(parent) ? doc.elements.filter((l) => l.parent === parent.id) : [];
-		const found = [...doc.elements.filter((l) => ids.has(l.id)), ...flowSiblings].find(hugs);
-		requireValue(!found, `"${found?.name}" is a React layer that hugs its content, which only the open board can measure. Give it a fixed size with layer resize first.`);
+		if (doc.elements.some(hugs)) {
+			const layers = new Map(doc.elements.map((l) => [l.id, l]));
+			const children = /* @__PURE__ */ new Map();
+			for (const l of doc.elements) {
+				if (!children.has(l.parent)) children.set(l.parent, []);
+				children.get(l.parent).push(l);
+			}
+			const pending = /* @__PURE__ */ new Set();
+			for (let l = layer; l; l = layers.get(l.parent)) pending.add(l);
+			const exported = new Set(exporting ? [layer] : []);
+			for (const l of exported) for (const child of children.get(l.id) ?? []) exported.add(child);
+			for (const l of exported) pending.add(l);
+			for (const l of pending) {
+				if (hugs(l)) throw Error(`"${l.name}" is a React layer that hugs its content, which only the open board can measure. Give it a fixed size with layer resize first.`);
+				if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
+			}
+		}
+		return measureExport(doc, layer, board, origin);
 	}
 	function apply(raw, command, input, board, parsed) {
 		const { group, args: a } = JSON.parse(command);
@@ -28626,11 +28662,8 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				...patch
 			}
 		}));
-		const measure = () => {
-			refuseHuggingReact(doc, layer, parent);
-			return measureExport(doc, layer, board, "padding");
-		};
-		if (group === "export-svg") return JSON.stringify({ data: { markup: exportSvg(doc, layer.id, measureExport(doc, layer, board)) } });
+		const measure = () => measureHeadless(doc, layer, board);
+		if (group === "export-svg") return JSON.stringify({ data: { markup: exportSvg(doc, layer.id, measureHeadless(doc, layer, board, "border", true)) } });
 		switch (a.op) {
 			case "measure": {
 				const box = measure().get(layer.id);
@@ -28843,7 +28876,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			const { layers, root, dropped } = await importMedia(new File([bytes], args.path.split(/[\\/]/).pop()), args.page, args.parent);
 			const layer = layers.find((l) => l.id === root);
 			const parent = args.parent && selected(doc, args.parent);
-			const box = parent && measureExport(doc, parent, board).get(parent.id);
+			const box = parent && measureHeadless(doc, parent, board, "border").get(parent.id);
 			const width = box?.width ?? board.clientWidth, height = box?.height ?? board.clientHeight;
 			fitMedia(layer, box?.innerWidth ?? width, box?.innerHeight ?? height);
 			layer.x = args.x ?? (width - parseFloat(layer.style.width)) / 2;
