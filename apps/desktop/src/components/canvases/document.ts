@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { tokenDefaults, effectTypes, resolve, percent } from "./model.js";
+import { tokenDefaults, effectTypes, resolve, percent, flowDisplay } from "./model.js";
 export * from "./model.js";
 
 export type TokenKind = keyof typeof tokenDefaults;
@@ -51,6 +51,10 @@ export function degrees(value = "0deg") {
   return n;
 }
 
+export function usesFlow(layer?: Layer) {
+  return !!flowDisplay(layer?.style.display);
+}
+
 export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
   const css = Object.fromEntries(
     Object.entries(layer.style).map(([k, v]) => [
@@ -58,6 +62,10 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
       resolve(v, tokens),
     ]),
   ) as CSSProperties;
+  if (flowDisplay(css.display) === "grid") {
+    css.gridTemplateColumns ??= "repeat(3, minmax(0, 1fr))";
+    css.alignContent = "start";
+  }
   const fills: string[] = [],
     shadows: string[] = [],
     filters: string[] = [],
@@ -134,4 +142,15 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
   css.filter = filters.join(" ");
   css.backdropFilter = css.WebkitBackdropFilter = backdrop.join(" ");
   return css;
+}
+
+export function boardLayerStyle(layer: Layer, tokens: Token[], inFlow: boolean): CSSProperties {
+  return {
+    ...layerAppearance(layer, tokens),
+    position: inFlow ? "relative" : "absolute",
+    left: inFlow ? undefined : layer.x,
+    top: inFlow ? undefined : layer.y,
+    flexShrink: 0,
+    boxSizing: "border-box",
+  };
 }

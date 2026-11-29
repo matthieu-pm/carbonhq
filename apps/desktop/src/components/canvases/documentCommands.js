@@ -128,18 +128,6 @@ function layerAction(doc, a) {
       doc.elements = doc.elements.filter((layer) => !ids.has(layer.id));
       break;
     }
-    case "replace-color":
-      for (const id of subtree(doc, l.id)) {
-        for (const e of item(doc.elements, id).effects) {
-          if (!e.enabled || !e.fields.color || (e.kind === "Fill" && e.fields.type === "Image")) continue;
-          if (e.fields.color === a.old) e.fields.color = a.new;
-          if (e.kind === "Fill" && e.fields.type !== "Solid") {
-            if (e.fields.end === a.old) e.fields.end = a.new;
-            for (const stop of e.stops ?? []) if (stop.color === a.old) stop.color = a.new;
-          }
-        }
-      }
-      break;
     default:
       throw Error("Unknown layer action.");
   }
@@ -166,6 +154,12 @@ function effectAction(doc, a, input) {
   }
   const e = item(effects, a.id);
   switch (a.op) {
+    case "kind":
+      if (item(doc.elements, a.layer).path && ["Shadow","Inner shadow"].includes(e.kind)) throw Error("Vector shadows cannot switch kind.");
+      if (![["Shadow", "Inner shadow"], ["Filter", "Backdrop filter"]].some(pair => pair.includes(e.kind) && pair.includes(a.kind)))
+        throw Error("Choose a compatible shadow or filter kind.");
+      e.kind = a.kind;
+      break;
     case "set":
       if (["constructor", "__proto__", "prototype"].includes(a.field)) throw Error("Unknown effect field.");
       if (e.kind === "Stroke" && a.field === "color" && a.value.startsWith("@")) {

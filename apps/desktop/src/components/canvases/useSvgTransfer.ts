@@ -7,8 +7,9 @@ import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Layer, Document } from "./document";
 import { importSvg } from "./svgImport.js";
+import { measureExport } from "./measureExport";
 import { exportSvg } from "./svgExport.js";
-import { checkMediaBytes, importMedia, mediaExtensions, mediaType } from "./mediaImport";
+import { checkMediaBytes, fitMedia, importMedia, mediaExtensions, mediaType } from "./mediaImport";
 
 type DropPoint = { x: number; y: number; board: Element };
 
@@ -55,14 +56,9 @@ export function useSvgTransfer(
       : importMedia(source, page, parent?.id ?? null)));
     batch.forEach((data, i) => {
       const frame = data.layers[0];
-      if (frame.kind === "Video" || frame.effects.some(e => e.fields.type === "Image")) {
-        const width = parseFloat(frame.style.width), height = parseFloat(frame.style.height);
-        const availableW = parent ? parentElement?.clientWidth || parseFloat(parent.style.width) : board.width / view.zoom;
-        const availableH = parent ? parentElement?.clientHeight || parseFloat(parent.style.height) : board.height / view.zoom;
-        const scale = Math.min(1, availableW / width, availableH / height) || 1;
-        frame.style.width = Math.max(1, Math.round(width * scale)) + "px";
-        frame.style.height = Math.max(1, Math.round(height * scale)) + "px";
-      }
+      const availableW = parent ? parentElement?.clientWidth || parseFloat(parent.style.width) : board.width / view.zoom;
+      const availableH = parent ? parentElement?.clientHeight || parseFloat(parent.style.height) : board.height / view.zoom;
+      fitMedia(frame, availableW, availableH);
       for (const [axis, size, start] of [
         ["x", "width", "left"],
         ["y", "height", "top"],
@@ -107,7 +103,8 @@ export function useSvgTransfer(
   }
   async function output(save: boolean) {
     if (!doc || !selected) return;
-    const markup = exportSvg(doc, selected.id);
+    const board = root.current?.querySelector<HTMLElement>(".ce-board");
+    const markup = exportSvg(doc, selected.id, board ? measureExport(doc, selected, board) : undefined);
     if (!save) {
       await navigator.clipboard.writeText(markup);
       setNotice("Copied as SVG.");

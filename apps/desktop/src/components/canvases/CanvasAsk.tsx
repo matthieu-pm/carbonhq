@@ -1,3 +1,4 @@
+import { useCanvasWindowPart } from "@/lib/canvasWindow";
 import { useContext, useLayoutEffect, useRef, type RefObject } from "react";
 import mountAsk, { type AskHit, type AskItem } from "@/lib/askOverlay.js";
 import { addCanvasAnnotations } from "@/hooks/useAnnotations";
@@ -27,9 +28,10 @@ function batchFor(file: CanvasFile, destination: string) {
   return batch;
 }
 
-export function CanvasAsk({ board, active, setTool, file, page, camera, capture, hit }: {
+export function CanvasAsk({ board, primary, active, setTool, file, page, camera, capture, hit }: {
   board: RefObject<HTMLDivElement | null>;
   active: boolean;
+  primary: boolean;
   setTool: (tool: Tool) => void;
   file: CanvasFile;
   page: Page;
@@ -42,6 +44,27 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
   const latest = useRef({ hit, capture, page, reveal: target?.reveal });
   useLayoutEffect(() => { latest.current = { hit, capture, page, reveal: target?.reveal }; });
   const path = displayPath(canvasPath(file));
+  useCanvasWindowPart("ask", async ({ command }) => {
+    if (command.group !== "view" || command.args.op !== "annotate") throw Error("Choose an Ask annotation.");
+    const root = board.current;
+    if (!root || !destination) throw Error("Open a canvas conversation first.");
+    const { note, x, y, width, height } = command.args;
+    if (!note.trim()) throw Error("Enter an annotation.");
+    const element = x != null && y != null && width == null ? hit(x, y) : null;
+    if (x != null && width == null && !element) throw Error("Choose a visible layer or supply an area.");
+    const rect = element?.rect ?? { x: x ?? 0, y: y ?? 0, width: width ?? root.clientWidth, height: height ?? root.clientHeight };
+    const left = Math.max(0, rect.x), top = Math.max(0, rect.y);
+    const crop = { x: left, y: top, width: Math.min(root.clientWidth, rect.x + rect.width) - left,
+      height: Math.min(root.clientHeight, rect.y + rect.height) - top };
+    if (crop.width <= 0 || crop.height <= 0) throw Error("Choose an area on the visible board.");
+    const view = camera.get();
+    await addCanvasAnnotations(destination, [{ note, url: path + "#" + page.id, title: file.name + " / " + page.name,
+      target: element?.target ?? { kind: x == null ? "page" : "region" },
+      rect: { x: (rect.x - view.x) / view.zoom, y: (rect.y - view.y) / view.zoom, width: rect.width / view.zoom, height: rect.height / view.zoom },
+      crop: snapshot(root, view, page, capture, crop).then(png => invoke<Attachment>("canvas_snapshot", { png }, LOCAL)),
+    }]);
+    target?.reveal?.();
+  }, primary);
   useLayoutEffect(() => {
     const root = board.current;
     if (!root || !active || !destination) return;

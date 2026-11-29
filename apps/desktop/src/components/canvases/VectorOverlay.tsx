@@ -8,7 +8,7 @@ import {
   type Ref,
   type PointerEvent as PE,
 } from "react";
-import { newLayer, type Layer } from "./document";
+import { type Layer } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Tool } from "./CanvasBoard";
@@ -18,6 +18,7 @@ import {
   editablePaths,
   dragHandle,
   editedLayer,
+  drawnVector,
   length,
   rotate,
   snap,
@@ -166,10 +167,7 @@ export function VectorOverlay({
         if (g.source) {
           if (g.source === selected?.id) commit(g.paths);
         } else {
-          const layer = newLayer("Vector", page, g.parent, 0, 0);
-          if (!g.paths[g.index].closed) layer.effects = layer.effects.filter((e) => e.kind !== "Fill");
-          if (g.pencil) layer.effects.find((e) => e.kind === "Stroke")!.fields.width = "2px";
-          const result = editedLayer(layer, g.paths);
+          const result = drawnVector(page, g.parent, g.paths, g.index, g.pencil);
           session.change((d) => ({ ...d, elements: [...d.elements, result] }));
           select(result.id);
         }

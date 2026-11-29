@@ -1,5 +1,5 @@
 import { maxCanvasBytes } from "./canvasSave";
-import { newLayer } from "./document";
+import { newLayer, type Layer } from "./document";
 import { importSvg } from "./svgImport.js";
 
 const formats: Record<string, string> = {
@@ -94,4 +94,13 @@ export async function importMedia(file: File, page: string, parent: string | nul
     Object.assign(layer.effects[0].fields, { type: "Image", image: src, fit: "contain" });
   }
   return { layers: [layer], root: layer.id, dropped: [] as string[] };
+}
+
+
+export function fitMedia(layer: Layer, availableWidth: number, availableHeight: number) {
+  if (layer.kind !== "Video" && !layer.effects.some(e => e.fields.type === "Image")) return;
+  const width = parseFloat(layer.style.width), height = parseFloat(layer.style.height);
+  const scale = Math.min(1, availableWidth / width, availableHeight / height) || 1;
+  layer.style.width = Math.max(1, Math.round(width * scale)) + "px";
+  layer.style.height = Math.max(1, Math.round(height * scale)) + "px";
 }

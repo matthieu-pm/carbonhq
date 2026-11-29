@@ -17,8 +17,28 @@ pub struct CanvasArgs {
     /// Apply a document edit only at this revision.
     #[arg(long, global = true)]
     revision: Option<String>,
+    /// Headless window size in CSS pixels, e.g. 1280x720 (default 1440x900).
+    #[arg(long, global = true, value_parser = viewport)]
+    viewport: Option<[u16; 2]>,
+    /// Board size for percentage lengths. Defaults to the viewport.
+    #[arg(long, global = true, value_parser = viewport)]
+    board_size: Option<[u16; 2]>,
+    /// Inherited CSS font shorthand for headless layout. Use boardFont from view state.
+    #[arg(long, global = true)]
+    board_font: Option<String>,
     #[command(subcommand)]
     command: CanvasCommand,
+}
+
+fn viewport(value: &str) -> Result<[u16; 2], String> {
+    let (w, h) = value.split_once('x').ok_or("Use WIDTHxHEIGHT")?;
+    let dimension = |s: &str| {
+        s.parse::<u16>()
+            .ok()
+            .filter(|n| (1..=16384).contains(n))
+            .ok_or("Viewport dimensions must be 1–16384")
+    };
+    Ok([dimension(w)?, dimension(h)?])
 }
 
 /// All commands print JSON so an agent can pass returned IDs to the next action.
@@ -79,6 +99,9 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         canvas: args.canvas,
         revision: args.revision,
         command: args.command,
+        viewport: args.viewport,
+        board_size: args.board_size,
+        board_font: args.board_font,
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {

@@ -20,10 +20,13 @@ Commands print JSON. A document read returns `data` and `revision`. Pass that re
 | Command | Actions |
 | --- | --- |
 | Library | `projects`, `attach`, `list`, `search`, `create`, `folder`, `move`, `archive`, `restore` |
-| Document | `read`, `undo`, `redo` |
+| Document | `read`, `undo`, `redo`, `import-svg`, `export-svg` |
 | `page` | `list`, `add`, `rename`, `paint`, `remove` |
 | `layer` | `list`, `add`, `rename`, `text`, `move`, `nudge`, `resize`, `presets`, `preset`, `parent`, `style`, `replace-color`, `remove` |
-| `effect` | `list`, `add`, `set`, `image`, `enable`, `disable`, `move`, `remove`, `add-stop`, `set-stop`, `remove-stop` |
+| Drawing | `layer shape`, `shape-count`, `pen`, `pencil`, `path`, `points`, `point`, `flip`, `fill-rule`, `media` |
+| Inspector layout | `layer flow`, `layout-align`, `gap`, `padding`, `sizing`, `align`, `rotate`, `measure` |
+| Inspector appearance | `layer colors`, `color-opacity`, `radius` |
+| `effect` | `kind`, `opacity`, `reorder`, `list`, `add`, `set`, `image`, `enable`, `disable`, `move`, `remove`, `add-stop`, `set-stop`, `remove-stop` |
 | `token` | `list`, `add`, `rename`, `set`, `duplicate`, `apply`, `remove`, `import` |
 | `stroke` | `list`, `draw`, `erase` |
 | `comment` | `list`, `add`, `edit`, `remove`, `send` |
@@ -33,8 +36,24 @@ Use `--folder designs/mobile` to target a nested canvas. `list --archived` finds
 ```bash
 carbon canvas --canvas "$canvas" stroke draw page-1 '[[40,30],[55,45],[80,42]]'
 carbon canvas --canvas "$canvas" token import DESIGN.md
-carbon canvas --canvas "$canvas" layer style "$frame" display flex
+carbon canvas --canvas "$canvas" layer flow "$frame" vertical
 ```
+
+## Draw and lay out layers
+
+```bash
+carbon canvas --canvas "$canvas" layer flow "$frame" grid --columns 3
+carbon canvas --canvas "$canvas" layer padding "$frame" horizontal 16px
+carbon canvas --canvas "$canvas" layer gap "$frame" column 8px
+star=$(carbon canvas --canvas "$canvas" layer shape Star page-1 --parent "$frame" --count 7 | jq -r .data.id)
+carbon canvas --canvas "$canvas" layer measure "$star"
+carbon canvas --canvas "$canvas" layer flow "$frame" free
+carbon canvas --canvas "$canvas" export-svg "$frame" --out frame.svg
+```
+
+Shape layers stay editable. Use `shape-count` to change a star or polygon, `point` to move an anchor or handle, and `pencil` to fit a freehand path from parent-relative samples. `layer media PAGE PATH` fits project artwork inside its parent or board and centers it. Pass `--x` and `--y` to choose its position.
+
+Carbon measures layout in Chromium on the target machine, including text, percentages, grid tracks and wrapped flex children. Switching to Free keeps the measured child positions. Fixed sizing captures the rendered width or height. `--viewport 1280x800` sets the CSS viewport and `--board-size 900x600` sets the drawing area. The viewport defaults to 1440x900 and the board defaults to the viewport. To reproduce a desktop layout, copy `viewportSize`, `boardSize` and `boardFont` from `view state`. Pass the font with `--board-font "16px/1.5 sans-serif"`. The target machine needs the same fonts installed. On first use, Carbon downloads Chromium before applying the edit.
 
 ## Preview a frame before saving
 
@@ -67,9 +86,11 @@ carbon canvas --canvas "$canvas" comment send "$pin"
 | View commands | Actions |
 | --- | --- |
 | Navigation | `library`, `all-projects`, `refresh`, `search`, `layout`, `open`, `close`, `back`, `forward` |
-| Editor | `state`, `page`, `select`, `tool`, `mode`, `pan`, `zoom`, `fit`, `tree` |
+| Editor | `state`, `page`, `select`, `tool`, `mode`, `pan`, `zoom`, `fit`, `tree`, `renderer`, `toolbar`, `annotate` |
 | Panels | `panel`, `width`, `token-search`, `token` |
 | Editor history and saves | `undo`, `redo`, `save`, `reload`, `keep-mine` |
+
+`view annotate "Review this"` adds a screenshot to the active conversation draft. Supply a board-relative point with `--x` and `--y` to annotate a layer, or add `--width` and `--height` to mark a region. `view renderer` accepts `Graphics`, `DOM` or `Compare`. `view toolbar X Y` places the toolbar along its track, with each coordinate between 0 and 1.
 
 Tool and mode names match the labels in Carbon, including `Pen` and `Theme`. Panel names are `sidebar`, `inspector`, `pages` and `chat`. Use `show` or `hide`. `view zoom 1` sets 100 percent. `view reload` discards unsaved editor changes. `view keep-mine` attempts to save the editor's copy after a conflict.
 
