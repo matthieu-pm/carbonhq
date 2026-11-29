@@ -151,6 +151,18 @@ export const reactStarter = `export default function Component() {
 `;
 // One TSX module per layer. The cap keeps a pasted bundle from passing as source.
 export const maxReactSource = 512 * 1024;
+// QuickJS has no TextEncoder. Count UTF-8 bytes without allocating an encoded copy.
+export function validReactSource(source) {
+  if (typeof source !== "string" || source.length > maxReactSource) return false;
+  if (source.length * 3 <= maxReactSource) return true;
+  let bytes = 0;
+  for (const char of source) {
+    const cp = char.codePointAt(0);
+    bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (bytes > maxReactSource) return false;
+  }
+  return true;
+}
 export function newLayer(kind, page, parent, x, y) {
   const fill = newEffect("Fill");
   fill.fields.color =
@@ -327,9 +339,9 @@ export function readDocument(raw) {
         Number.isFinite(l.y) &&
         ["Frame", "Rectangle", "Text", "Vector", "Video", "React"].includes(l.kind) &&
         (l.kind === "React"
-          ? typeof l.code === "string" && l.code.length <= maxReactSource
+          ? validReactSource(l.code)
           : l.code === undefined) &&
-        (l.css === undefined || (l.kind === "React" && typeof l.css === "string" && l.css.length <= maxReactSource)) &&
+        (l.css === undefined || (l.kind === "React" && validReactSource(l.css))) &&
         (l.kind === "Video"
           ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video)
           : l.video === undefined) &&

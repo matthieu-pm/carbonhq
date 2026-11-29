@@ -59,12 +59,15 @@ fn read_source(
         _ => None,
     };
     if let Some(reader) = reader {
-        let mut text = String::new();
+        let mut bytes = Vec::new();
         reader
             .take(LIMIT + 1)
-            .read_to_string(&mut text)
+            .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        *value = Some(text);
+        if bytes.len() as u64 > LIMIT {
+            return Err("Source exceeds 512 KiB".into());
+        }
+        *value = Some(String::from_utf8(bytes).map_err(|e| e.to_string())?);
     }
     match value {
         None => Err(format!("Provide {flags}")),
@@ -166,5 +169,19 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         }
         Response::Error { message } => Err(message),
         other => Err(super::unexpected(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_source;
+
+    #[test]
+    fn oversized_utf8_file_reports_the_source_limit() {
+        let path = std::env::temp_dir().join(format!("carbon-canvas-source-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, "🌱".repeat(131_073)).unwrap();
+        let result = read_source(&mut None, Some(path.display().to_string()), None, "--file");
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap_err(), "Source exceeds 512 KiB");
     }
 }

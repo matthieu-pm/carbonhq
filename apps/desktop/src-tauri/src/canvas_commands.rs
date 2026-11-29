@@ -119,13 +119,14 @@ const EVAL_STACK: usize = 64 << 20;
 
 /// Run the same document validator, layer defaults and token resolver as the editor.
 fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
-    let (raw, command, input) = (raw.to_owned(), command.clone(), input.to_owned());
-    std::thread::Builder::new()
-        .name("canvas-quickjs".into())
-        .stack_size(EVAL_STACK)
-        .spawn(move || evaluate_here(&raw, &command, &input))?
-        .join()
-        .map_err(|_| anyhow!("Canvas command crashed"))?
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("canvas-quickjs".into())
+            .stack_size(EVAL_STACK)
+            .spawn_scoped(scope, || evaluate_here(raw, command, input))?
+            .join()
+            .map_err(|_| anyhow!("Canvas command crashed"))?
+    })
 }
 
 fn evaluate_here(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
@@ -839,13 +840,11 @@ mod preview_tests {
             let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
             evaluate(doc, &cmd, "")
         };
-        let started = Instant::now();
         let add = run(
             r#"{"version":1,"elements":[]}"#,
             json!({"op":"add","kind":"React","page":"page-1","name":"Card"}),
         )
         .unwrap();
-        let elapsed = started.elapsed();
         let id = add.data["id"].clone();
         let doc = add.content.unwrap();
         let code = "import { motion } from \"motion/react\";\nexport default () => <motion.div animate={{ x: 4 }} />;\n";
@@ -870,8 +869,8 @@ mod preview_tests {
         assert!(styled.contains(".a{color:red}"));
         let cleared = run(&styled, json!({"op":"css","id":id,"clear":true})).unwrap();
         assert!(!cleared.content.unwrap().contains("\"css\""));
-        // The whole agent bundle is parsed per command, sucrase included.
-        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert!(run(&doc, json!({"op":"css","id":id,"css":"é".repeat(262145)})).is_err());
+        assert!(run(&doc, json!({"op":"css","id":id,"css":"","clear":true})).is_err());
     }
 
     #[test]

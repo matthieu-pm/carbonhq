@@ -40,3 +40,4 @@ export function removeToken(doc: Document, token: Token): Document;
 export const presets: Record<string, Record<string, [number, number]>>;
 export const reactStarter: string;
 export const maxReactSource: number;
+export function validReactSource(source: unknown): boolean;

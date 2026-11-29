@@ -8,6 +8,7 @@ import {
   newLayer,
   readDocument,
   removeToken,
+  validReactSource,
   tokenDefaults,
   uid,
 } from "./model.js";
@@ -113,16 +114,19 @@ function layerAction(doc, a) {
     case "code": {
       if (l.kind !== "React") throw Error("Choose a React layer.");
       // Refuse what cannot compile, so the agent reads the error here rather than on the board.
+      if (!validReactSource(a.code)) throw Error("Provide TSX source of at most 512 KiB.");
       const compiled = compileReact(a.code);
       if (!compiled.ok) {
         const { line, column, message } = compiled.error;
-        throw Error(line ? `Line ${line}:${column}: ${message}` : message);
+        throw Error(line ? `Line ${line}${column ? ":" + column : ""}: ${message}` : message);
       }
       l.code = a.code;
       return { id: l.id, packages: compiled.packages, stylesheets: compiled.stylesheets };
     }
     case "css":
       if (l.kind !== "React") throw Error("Choose a React layer.");
+      if (a.clear && a.css != null) throw Error("Choose CSS or --clear.");
+      if (!a.clear && !validReactSource(a.css)) throw Error("Provide CSS of at most 512 KiB or use --clear.");
       if (a.clear) delete l.css;
       else l.css = a.css;
       break;
