@@ -35,7 +35,30 @@ export type Layer = {
 };
 export type InkPoint = [number, number];
 export type Stroke = { id: string; points: InkPoint[] };
-export type CommentPin = { id: string; x: number; y: number; text: string };
+export type CommentMessage = {
+  text: string;
+  author: string;
+  timestamp: string;
+};
+export type CommentPin = {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  author?: string | null;
+  timestamp?: string | null;
+  status?: "open" | "resolved";
+  replies?: CommentMessage[];
+};
+
+export function commentThreadText(pin: CommentPin) {
+  const messages = [pin, ...(pin.replies ?? [])].map(message => {
+    const attribution = [message.author ?? "Unknown author", message.timestamp].filter(Boolean).join(" · ");
+    return attribution + "\n" + message.text;
+  });
+  return [`Thread ${pin.id} (${pin.status ?? "open"})`, ...messages].join("\n\n");
+}
+
 export type Page = {
   id: string;
   name: string;

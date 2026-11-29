@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { importTokens, normalizeToken } from "./importTokens";
-import { layerAppearance, newEffect, newLayer, readDocument, removeToken, type Token } from "./document";
+import { commentThreadText, layerAppearance, newEffect, newLayer, readDocument, removeToken, type Token } from "./document";
 
 describe("project canvas documents", () => {
   const legacy = '{"version":1,"elements":[]}';
@@ -13,7 +13,9 @@ describe("project canvas documents", () => {
     const doc = readDocument(legacy);
     doc.pages[0].strokes = [{ id: "stroke", points: [[-4.5, 22], [17, 30]] }];
     doc.pages[0].comments = [{ id: "pin", x: 17, y: 30, text: "Round this corner" }];
-    expect(readDocument(JSON.stringify(doc))).toEqual(doc);
+    expect(readDocument(JSON.stringify(doc)).pages[0].comments?.[0]).toEqual({
+      ...doc.pages[0].comments[0], author: null, timestamp: null, replies: [], status: "open",
+    });
     doc.pages[0].strokes[0].points[1][0] = NaN;
     expect(() => readDocument(JSON.stringify(doc))).toThrow();
   });
@@ -140,4 +142,11 @@ it("validates vector geometry, dimensions and hierarchy", () => {
   expect(() => read({ ...vector, kind: "Rectangle" })).toThrow();
   expect(() => read({ ...vector, style: { ...vector.style, width: "1em" } })).toThrow();
   expect(() => read(vector, newLayer("Rectangle", "page-1", vector.id, 0, 0))).toThrow(/hierarchy/);
+});
+
+it("sends the root message and each attributed reply in order", () => {
+  const text = commentThreadText({ id: "pin", x: 0, y: 0, text: "Align this",
+    replies: [{ author: "session-1", timestamp: "2026-11-29T12:00:00Z", text: "Aligned" }],
+  });
+  expect(text).toBe("Thread pin (open)\n\nUnknown author\nAlign this\n\nsession-1 · 2026-11-29T12:00:00Z\nAligned");
 });

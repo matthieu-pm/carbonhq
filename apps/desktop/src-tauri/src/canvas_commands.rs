@@ -185,6 +185,7 @@ async fn source(req: &CanvasRequest) -> Result<String> {
             .map_err(anyhow::Error::msg)?;
     }
     match &req.command {
+        Cmd::Comment(_) => Ok(req.session_id.clone().unwrap_or_else(|| "user".into())),
         Cmd::Token(TokenAction::Import {
             path,
             source_project,
@@ -641,6 +642,10 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
                     | Redo
                     | Comment(
                         CommentAction::List { .. }
+                            | CommentAction::Show { .. }
+                            | CommentAction::Reply { .. }
+                            | CommentAction::Resolve { .. }
+                            | CommentAction::Reopen { .. }
                             | CommentAction::Add { .. }
                             | CommentAction::Edit { .. }
                             | CommentAction::Remove { .. }

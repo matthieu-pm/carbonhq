@@ -546,8 +546,20 @@ pub enum StrokeAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum CommentAction {
-    /// List pinned comments on a page.
-    List { page: String },
+    /// List threads across the canvas, optionally scoped to a page.
+    List {
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, value_parser = ["open", "resolved", "all"]))]
+        status: Option<String>,
+    },
+    /// Read the entire thread.
+    Show { id: String },
+    /// Append a message to a thread.
+    Reply { id: String, text: String },
+    /// Mark the feedback as addressed.
+    Resolve { id: String },
+    /// Return the thread to open feedback.
+    Reopen { id: String },
     /// Save a pinned comment.
     Add {
         page: String,

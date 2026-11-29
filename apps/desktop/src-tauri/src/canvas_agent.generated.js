@@ -722,7 +722,7 @@ var CanvasAgent = (function(exports) {
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
-		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && Number.isFinite(l.x) && Number.isFinite(l.y) && [
+		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string" && (c.status === void 0 || ["open", "resolved"].includes(c.status)) && (c.author == null || typeof c.author === "string") && (c.timestamp == null || typeof c.timestamp === "string") && (c.replies === void 0 || Array.isArray(c.replies) && c.replies.every((r) => r && typeof r.text === "string" && typeof r.author === "string" && typeof r.timestamp === "string"))) && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
 			"Rectangle",
 			"Text",
@@ -743,6 +743,12 @@ var CanvasAgent = (function(exports) {
 				visited.add(parent);
 				parent = container.parent;
 			}
+		}
+		for (const page of doc.pages) for (const pin of page.comments ?? []) {
+			pin.status ??= "open";
+			pin.replies ??= [];
+			pin.author ??= null;
+			pin.timestamp ??= null;
 		}
 		return doc;
 	}
@@ -2896,7 +2902,7 @@ var CanvasAgent = (function(exports) {
 	function isLineTerminator() {
 		return eat(TokenType.semi) || canInsertSemicolon();
 	}
-	function semicolon$1() {
+	function semicolon$2() {
 		if (!isLineTerminator()) unexpected("Unexpected token, expected \";\"");
 	}
 	function expect(type) {
@@ -13737,22 +13743,22 @@ var CanvasAgent = (function(exports) {
 	};
 	//#endregion
 	//#region ../../node_modules/.pnpm/@jridgewell+sourcemap-codec@1.6.0/node_modules/@jridgewell/sourcemap-codec/dist/sourcemap-codec.mjs
-	var comma = ",".charCodeAt(0);
-	var semicolon = ";".charCodeAt(0);
-	var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-	var intToChar = /* @__PURE__ */ new Uint8Array(64);
-	var charToInt = /* @__PURE__ */ new Uint8Array(128);
-	for (let i = 0; i < chars.length; i++) {
-		const c = chars.charCodeAt(i);
-		intToChar[i] = c;
-		charToInt[c] = i;
+	var comma$1 = ",".charCodeAt(0);
+	var semicolon$1 = ";".charCodeAt(0);
+	var chars$1 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	var intToChar$1 = /* @__PURE__ */ new Uint8Array(64);
+	var charToInt$1 = /* @__PURE__ */ new Uint8Array(128);
+	for (let i = 0; i < chars$1.length; i++) {
+		const c = chars$1.charCodeAt(i);
+		intToChar$1[i] = c;
+		charToInt$1[c] = i;
 	}
 	function encodeInteger(builder, num) {
 		do {
 			let clamped = num & 31;
 			num >>>= 5;
 			if (num > 0) clamped |= 32;
-			builder.write(intToChar[clamped]);
+			builder.write(intToChar$1[clamped]);
 		} while (num > 0);
 	}
 	function encodeSign(num) {
@@ -13793,12 +13799,12 @@ var CanvasAgent = (function(exports) {
 		let namesIndex = 0;
 		for (let i = 0; i < decoded.length; i++) {
 			const line = decoded[i];
-			if (i > 0) writer.write(semicolon);
+			if (i > 0) writer.write(semicolon$1);
 			if (line.length === 0) continue;
 			let genColumn = 0;
 			for (let j = 0; j < line.length; j++) {
 				const segment = line[j];
-				if (j > 0) writer.write(comma);
+				if (j > 0) writer.write(comma$1);
 				encodeInteger(writer, encodeSign(segment[0] - genColumn));
 				genColumn = segment[0];
 				if (segment.length === 1) continue;
@@ -13814,6 +13820,16 @@ var CanvasAgent = (function(exports) {
 			}
 		}
 		return writer.flush();
+	}
+	",".charCodeAt(0);
+	";".charCodeAt(0);
+	var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	var intToChar = /* @__PURE__ */ new Uint8Array(64);
+	var charToInt = /* @__PURE__ */ new Uint8Array(128);
+	for (let i = 0; i < chars.length; i++) {
+		const c = chars.charCodeAt(i);
+		intToChar[i] = c;
+		charToInt[c] = i;
 	}
 	(/* @__PURE__ */ __commonJSMin(((exports, module) => {
 		(function(global, factory) {
@@ -15678,7 +15694,7 @@ var CanvasAgent = (function(exports) {
 		parseBindingList(TokenType.parenR, isBlockScope);
 	}
 	function tsParseTypeMemberSemicolon() {
-		if (!eat(TokenType.comma)) semicolon$1();
+		if (!eat(TokenType.comma)) semicolon$2();
 	}
 	function tsParseSignatureMember() {
 		tsFillSignature(TokenType.colon);
@@ -15773,7 +15789,7 @@ var CanvasAgent = (function(exports) {
 			expect(TokenType.question);
 		} else eat(TokenType.question);
 		tsTryParseType();
-		semicolon$1();
+		semicolon$2();
 		expect(TokenType.braceR);
 	}
 	function tsParseTupleType() {
@@ -16081,7 +16097,7 @@ var CanvasAgent = (function(exports) {
 		tsTryParseTypeParameters();
 		expect(TokenType.eq);
 		tsParseType();
-		semicolon$1();
+		semicolon$2();
 	}
 	function tsParseEnumMember() {
 		if (match(TokenType.string)) parseLiteral();
@@ -16114,13 +16130,13 @@ var CanvasAgent = (function(exports) {
 		else if (match(TokenType.string)) parseExprAtom();
 		else unexpected();
 		if (match(TokenType.braceL)) tsParseModuleBlock();
-		else semicolon$1();
+		else semicolon$2();
 	}
 	function tsParseImportEqualsDeclaration() {
 		parseImportedIdentifier();
 		expect(TokenType.eq);
 		tsParseModuleReference();
-		semicolon$1();
+		semicolon$2();
 	}
 	function tsIsExternalModuleReference() {
 		return isContextual(ContextualKeyword._require) && lookaheadType() === TokenType.parenL;
@@ -16385,12 +16401,12 @@ var CanvasAgent = (function(exports) {
 			return true;
 		} else if (eat(TokenType.eq)) {
 			parseExpression();
-			semicolon$1();
+			semicolon$2();
 			return true;
 		} else if (eatContextual(ContextualKeyword._as)) {
 			expectContextual(ContextualKeyword._namespace);
 			parseIdentifier();
-			semicolon$1();
+			semicolon$2();
 			return true;
 		} else {
 			if (isContextual(ContextualKeyword._type)) {
@@ -16512,7 +16528,7 @@ var CanvasAgent = (function(exports) {
 		return false;
 	}
 	function tsParseIdentifierStatement(contextualKeyword) {
-		if (!tsParseExpressionStatement(contextualKeyword)) semicolon$1();
+		if (!tsParseExpressionStatement(contextualKeyword)) semicolon$2();
 	}
 	function tsParseExportDeclaration() {
 		const isDeclare = eatContextual(ContextualKeyword._declare);
@@ -17466,7 +17482,7 @@ var CanvasAgent = (function(exports) {
 		flowParseFunctionTypeParams();
 		expect(TokenType.parenR);
 		flowParseTypeAndPredicateInitialiser();
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowParseDeclare() {
 		if (match(TokenType._class)) flowParseDeclareClass();
@@ -17484,7 +17500,7 @@ var CanvasAgent = (function(exports) {
 	function flowParseDeclareVariable() {
 		next();
 		flowParseTypeAnnotatableIdentifier();
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowParseDeclareModule() {
 		if (match(TokenType.string)) parseExprAtom();
@@ -17502,7 +17518,7 @@ var CanvasAgent = (function(exports) {
 			if (match(TokenType._function) || match(TokenType._class)) flowParseDeclare();
 			else {
 				flowParseType();
-				semicolon$1();
+				semicolon$2();
 			}
 		} else if (match(TokenType._var) || match(TokenType._function) || match(TokenType._class) || isContextual(ContextualKeyword._opaque)) flowParseDeclare();
 		else if (match(TokenType.star) || match(TokenType.braceL) || isContextual(ContextualKeyword._interface) || isContextual(ContextualKeyword._type) || isContextual(ContextualKeyword._opaque)) parseExport();
@@ -17511,7 +17527,7 @@ var CanvasAgent = (function(exports) {
 	function flowParseDeclareModuleExports() {
 		expectContextual(ContextualKeyword._exports);
 		flowParseTypeAnnotation();
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowParseDeclareTypeAlias() {
 		next();
@@ -17559,7 +17575,7 @@ var CanvasAgent = (function(exports) {
 		flowParseRestrictedIdentifier();
 		if (match(TokenType.lessThan)) flowParseTypeParameterDeclaration();
 		flowParseTypeInitialiser(TokenType.eq);
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowParseOpaqueType(declare) {
 		expectContextual(ContextualKeyword._type);
@@ -17567,7 +17583,7 @@ var CanvasAgent = (function(exports) {
 		if (match(TokenType.lessThan)) flowParseTypeParameterDeclaration();
 		if (match(TokenType.colon)) flowParseTypeInitialiser(TokenType.colon);
 		if (!declare) flowParseTypeInitialiser(TokenType.eq);
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowParseTypeParameter() {
 		flowParseVariance();
@@ -17925,7 +17941,7 @@ var CanvasAgent = (function(exports) {
 				popTypeContext(oldIsType);
 			}
 		}
-		semicolon$1();
+		semicolon$2();
 	}
 	function flowShouldParseExportDeclaration() {
 		return isContextual(ContextualKeyword._type) || isContextual(ContextualKeyword._interface) || isContextual(ContextualKeyword._opaque) || isContextual(ContextualKeyword._enum);
@@ -18203,7 +18219,7 @@ var CanvasAgent = (function(exports) {
 			if (token.type === TokenType.name) simpleName = token.contextualKeyword;
 		}
 		if (simpleName == null) {
-			semicolon$1();
+			semicolon$2();
 			return;
 		}
 		if (eat(TokenType.colon)) parseLabeledStatement();
@@ -18271,12 +18287,12 @@ var CanvasAgent = (function(exports) {
 		next();
 		if (!isLineTerminator()) {
 			parseIdentifier();
-			semicolon$1();
+			semicolon$2();
 		}
 	}
 	function parseDebuggerStatement() {
 		next();
-		semicolon$1();
+		semicolon$2();
 	}
 	function parseDoStatement() {
 		next();
@@ -18351,7 +18367,7 @@ var CanvasAgent = (function(exports) {
 		next();
 		if (!isLineTerminator()) {
 			parseExpression();
-			semicolon$1();
+			semicolon$2();
 		}
 	}
 	function parseSwitchStatement() {
@@ -18374,7 +18390,7 @@ var CanvasAgent = (function(exports) {
 	function parseThrowStatement() {
 		next();
 		parseExpression();
-		semicolon$1();
+		semicolon$2();
 	}
 	function parseCatchClauseParam() {
 		parseBindingAtom(true);
@@ -18405,7 +18421,7 @@ var CanvasAgent = (function(exports) {
 	function parseVarStatement(isBlockScope) {
 		next();
 		parseVar(false, isBlockScope);
-		semicolon$1();
+		semicolon$2();
 	}
 	function parseWhileStatement() {
 		next();
@@ -18425,7 +18441,7 @@ var CanvasAgent = (function(exports) {
 	function parseIdentifierStatement(contextualKeyword) {
 		if (isTypeScriptEnabled) tsParseIdentifierStatement(contextualKeyword);
 		else if (isFlowEnabled) flowParseIdentifierStatement(contextualKeyword);
-		else semicolon$1();
+		else semicolon$2();
 	}
 	function parseBlock(isFunctionScope = false, contextId = 0) {
 		const startTokenIndex = state.tokens.length;
@@ -18635,7 +18651,7 @@ var CanvasAgent = (function(exports) {
 			parseMaybeAssign();
 			state.tokens[equalsTokenIndex].rhsEndIndex = state.tokens.length;
 		}
-		semicolon$1();
+		semicolon$2();
 	}
 	function parseClassId(isStatement, optionalId = false) {
 		if (isTypeScriptEnabled && (!isStatement || optionalId) && isContextual(ContextualKeyword._implements)) return;
@@ -18696,7 +18712,7 @@ var CanvasAgent = (function(exports) {
 			parseClass(true, true);
 		} else {
 			parseMaybeAssign();
-			semicolon$1();
+			semicolon$2();
 		}
 	}
 	function parseExportDeclaration() {
@@ -18727,7 +18743,7 @@ var CanvasAgent = (function(exports) {
 			parseExprAtom();
 			maybeParseImportAttributes();
 		}
-		semicolon$1();
+		semicolon$2();
 	}
 	function shouldParseExportStar() {
 		if (isFlowEnabled) return flowShouldParseExportStar();
@@ -18834,7 +18850,7 @@ var CanvasAgent = (function(exports) {
 			parseExprAtom();
 		}
 		maybeParseImportAttributes();
-		semicolon$1();
+		semicolon$2();
 	}
 	function shouldParseDefaultImport() {
 		return match(TokenType.name);
@@ -27487,27 +27503,77 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		}
 		return { id: t.id };
 	}
-	function markupAction(doc, group, a) {
+	function commentAction(doc, a, author) {
+		const pages = a.page ? [item(doc.pages, a.page)] : doc.pages;
+		if (a.op === "list") {
+			const status = a.status ?? "open";
+			if (![
+				"open",
+				"resolved",
+				"all"
+			].includes(status)) throw Error("Unknown thread status.");
+			return pages.flatMap((page) => (page.comments ?? []).filter((pin) => status === "all" || pin.status === status).map((pin) => ({
+				...pin,
+				page: page.id
+			})));
+		}
+		if (a.op === "add") {
+			const pin = {
+				id: uid(),
+				x: a.x,
+				y: a.y,
+				text: a.text,
+				author,
+				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+				status: "open",
+				replies: []
+			};
+			(pages[0].comments ??= []).push(pin);
+			return { id: pin.id };
+		}
+		const page = pages.find((page) => page.comments?.some((pin) => pin.id === a.id));
+		if (!page) throw Error("Unknown comment: " + a.id);
+		const pin = item(page.comments, a.id);
+		switch (a.op) {
+			case "show": return {
+				...pin,
+				page: page.id
+			};
+			case "edit":
+				pin.text = a.text;
+				break;
+			case "remove":
+				remove(page.comments, a.id);
+				break;
+			case "resolve":
+				pin.status = "resolved";
+				break;
+			case "reopen":
+				pin.status = "open";
+				break;
+			case "reply":
+				if (!a.text.trim()) throw Error("Enter a reply.");
+				pin.replies.push({
+					text: a.text,
+					author,
+					timestamp: (/* @__PURE__ */ new Date()).toISOString()
+				});
+				break;
+			default: throw Error("Unknown comment action.");
+		}
+		return { id: pin.id };
+	}
+	function strokeAction(doc, a) {
 		const p = item(doc.pages, a.page);
-		const key = group === "stroke" ? "strokes" : "comments";
-		if (a.op === "list") return p[key] ?? [];
-		const items = p[key] ??= [];
-		if (a.op === "erase" || a.op === "remove") {
+		if (a.op === "list") return p.strokes ?? [];
+		const items = p.strokes ??= [];
+		if (a.op === "erase") {
 			remove(items, a.id);
 			return { id: a.id };
 		}
-		if (a.op === "edit") {
-			item(items, a.id).text = a.text;
-			return { id: a.id };
-		}
-		const entry = group === "stroke" ? {
+		const entry = {
 			id: uid(),
 			points: JSON.parse(a.points)
-		} : {
-			id: uid(),
-			x: a.x,
-			y: a.y,
-			text: a.text
 		};
 		items.push(entry);
 		return { id: entry.id };
@@ -27542,12 +27608,14 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				data = tokenAction(doc, args, input);
 				break;
 			case "stroke":
+				data = strokeAction(doc, args);
+				break;
 			case "comment":
-				data = markupAction(doc, group, args);
+				data = commentAction(doc, args, input || "user");
 				break;
 			default: throw Error("Unknown document action.");
 		}
-		if (args.op === "list" || args.op === "presets") return JSON.stringify({ data });
+		if (args.op === "list" || args.op === "presets" || group === "comment" && args.op === "show") return JSON.stringify({ data });
 		const content = JSON.stringify(doc, null, 2) + "\n";
 		readDocument(content);
 		return JSON.stringify({
