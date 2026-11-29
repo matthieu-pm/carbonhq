@@ -175,6 +175,16 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::read_source;
+    use clap::Parser;
+
+    #[test]
+    fn fonts_accepts_names_or_used() {
+        let parses = |args: &[&str]| crate::Cli::try_parse_from(args).is_ok();
+        assert!(parses(&["carbon", "canvas", "fonts", "Helvetica Neue", "serif"]));
+        assert!(parses(&["carbon", "canvas", "fonts", "--used"]));
+        assert!(!parses(&["carbon", "canvas", "fonts"]));
+        assert!(!parses(&["carbon", "canvas", "fonts", "--used", "serif"]));
+    }
 
     #[test]
     fn oversized_utf8_file_reports_the_source_limit() {

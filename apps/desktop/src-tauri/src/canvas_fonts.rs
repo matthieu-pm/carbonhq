@@ -1,0 +1,152 @@
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
+use tokio::process::Command;
+
+#[cfg(target_os = "macos")]
+async fn installed(families: &[String]) -> Result<Vec<Value>> {
+    let output = Command::new("/usr/bin/osascript")
+        .args([
+            "-l",
+            "JavaScript",
+            "-e",
+            include_str!("canvas_fonts_macos.js"),
+            "--",
+        ])
+        .arg(serde_json::to_string(families)?)
+        .output()
+        .await?;
+    ensure!(
+        output.status.success(),
+        "Font enumeration failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn installed(families: &[String]) -> Result<Vec<Value>> {
+    let output = Command::new("fc-list")
+        .args(["--format", "%{family}\t%{weight}\t%{slant}\t%{file}\n"])
+        .output()
+        .await
+        .context("Font enumeration requires fontconfig (fc-list)")?;
+    ensure!(
+        output.status.success(),
+        "Fontconfig failed to enumerate installed fonts"
+    );
+    let mut faces = Vec::new();
+    for line in std::str::from_utf8(&output.stdout)?.lines() {
+        let fields: Vec<_> = line.splitn(4, '\t').collect();
+        let [names, weight, slant, path] = fields[..] else {
+            continue;
+        };
+        for family in names.split(',').filter(|name| {
+            families
+                .iter()
+                .any(|f| f.to_lowercase() == name.to_lowercase())
+        }) {
+            let weights: Vec<_> = weight
+                .trim_matches(['[', ']'])
+                .split_whitespace()
+                .filter_map(|w| w.parse::<i32>().ok())
+                .map(|w| {
+                    [
+                        (0, 100),
+                        (40, 200),
+                        (50, 300),
+                        (55, 350),
+                        (75, 380),
+                        (80, 400),
+                        (100, 500),
+                        (180, 600),
+                        (200, 700),
+                        (205, 800),
+                        (210, 900),
+                        (215, 1000),
+                    ]
+                    .into_iter()
+                    .min_by_key(|(fc, _)| (fc - w).abs())
+                    .unwrap()
+                    .1
+                })
+                .collect();
+            faces.push(
+                json!({"family":family, "minWeight":weights.first(), "maxWeight":weights.last(),
+                "style":match slant {"100"=>"italic","110"=>"oblique",_=>"normal"},
+                "source":if path.starts_with("/usr/share/") {"system"} else {"user-installed"}}),
+            );
+        }
+    }
+    Ok(faces)
+}
+
+fn report(family: &str, inventory: &[Value]) -> Value {
+    let name = family.to_lowercase();
+    let mut faces = Vec::new();
+    for face in inventory.iter().filter(|f| {
+        f["family"]
+            .as_str()
+            .is_some_and(|n| n.to_lowercase() == name)
+    }) {
+        if !faces.contains(face) {
+            faces.push(face.clone());
+        }
+    }
+    let installed = !faces.is_empty();
+    let generic = matches!(
+        name.as_str(),
+        "system-ui"
+            | "serif"
+            | "sans-serif"
+            | "monospace"
+            | "cursive"
+            | "fantasy"
+            | "math"
+            | "ui-serif"
+            | "ui-sans-serif"
+            | "ui-monospace"
+            | "ui-rounded"
+    );
+    let bundled = matches!(name.as_str(), "geist variable" | "geist mono variable");
+    if bundled {
+        faces.insert(0, json!({"family":family,"source":"bundled","minWeight":100,"maxWeight":900,"style":"normal"}));
+    }
+    let source = if generic {
+        Some("generic")
+    } else {
+        faces.first().and_then(|f| f["source"].as_str())
+    };
+    json!({"family":family,"available":generic || bundled || installed,"installed":installed,"source":source,"faces":faces})
+}
+
+/// Read the font registry where the headless renderer runs.
+pub(super) async fn lookup(families: &[String]) -> Result<Value> {
+    ensure!(
+        families.len() <= 128
+            && families
+                .iter()
+                .all(|f| !f.trim().is_empty() && f.len() <= 512),
+        "Provide up to 128 non-empty font family names of at most 512 bytes each"
+    );
+    let inventory = installed(families).await.context("Reading server fonts")?;
+    Ok(json!({"families":families.iter().map(|f| report(f, &inventory)).collect::<Vec<_>>()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separates_local_installation_from_renderer_availability() {
+        for (name, available) in [
+            ("system-ui", true),
+            ("serif", true),
+            ("Geist Variable", true),
+            ("Missing", false),
+        ] {
+            let info = report(name, &[]);
+            assert_eq!(info["available"], available);
+            assert_eq!(info["installed"], false);
+        }
+    }
+}

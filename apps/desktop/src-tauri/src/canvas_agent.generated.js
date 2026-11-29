@@ -27528,6 +27528,17 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				};
 				break;
 			}
+			case "fonts": {
+				const families = /* @__PURE__ */ new Set();
+				for (const layer of doc.elements.filter((layer) => layer.kind === "Text")) {
+					const stack = resolve(layer.style.fontFamily, doc.tokens);
+					for (const match of (stack ?? "").matchAll(/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,'"]+)/g)) {
+						const family = (match[1] ?? match[2] ?? match[3]).trim();
+						if (family) families.add(family);
+					}
+				}
+				return JSON.stringify({ data: { families: [...families] } });
+			}
 			case "read": return JSON.stringify({ data: doc });
 			case "page":
 				data = pageAction(doc, args);

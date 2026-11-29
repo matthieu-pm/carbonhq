@@ -19,6 +19,9 @@ use crate::{
     sink::Sink,
 };
 
+#[path = "canvas_fonts.rs"]
+mod fonts;
+
 type CanvasKey = (String, String, String);
 
 struct Edit {
@@ -630,7 +633,7 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         ensure!(
             matches!(
                 &req.command,
-                Read | ImportSvg(_)
+                Read | Fonts { used: true, .. } | ImportSvg(_)
                     | ExportSvg(_)
                     | Page(_)
                     | Layer(_)
@@ -650,6 +653,12 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         );
     }
     match &req.command {
+        Fonts { families, used } => {
+            ensure!(*used == families.is_empty(), "Choose font families or --used");
+            if !used {
+                return fonts::lookup(families).await;
+            }
+        }
         Projects => {
             return Ok(serde_json::to_value(
                 crate::projects::list_projects().await?,
@@ -788,6 +797,22 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[test]
+    fn used_fonts_resolve_tokens_and_skip_non_text_defaults() {
+        let layer = |id, kind, family| json!({
+            "id":id, "page":"page-1", "parent":null, "name":id, "kind":kind,
+            "text":"", "x":0, "y":0, "effects":[], "style":{"fontFamily":family}
+        });
+        let raw = json!({"version":1,
+            "tokens":[{"id":"body","name":"Body","kind":"Font family","value":"'Family, One', serif"}],
+            "elements":[layer("title","Text","@body"),layer("body","Text","serif"),layer("box","Rectangle","system-ui")]
+        });
+        let command = Cmd::Fonts { families: vec![], used: true };
+        let result = evaluate(&raw.to_string(), &command, "").unwrap();
+        assert_eq!(result.data["families"], json!(["Family, One", "serif"]));
+        assert!(result.content.is_none());
+    }
 
     #[tokio::test]
     async fn rendering_one_canvas_allows_edits_on_another() {

@@ -56,6 +56,13 @@ pub struct ExportSvg {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
+    /// Check families on the owning server, or list this canvas's text families.
+    Fonts {
+        #[cfg_attr(feature = "clap", arg(required_unless_present = "used", conflicts_with = "used"))]
+        families: Vec<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        used: bool,
+    },
     /// Import SVG artwork as editable vector layers.
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
