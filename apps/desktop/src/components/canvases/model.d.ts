@@ -32,6 +32,9 @@ export function pixels(value: string): number;
 export function validDash(value: string): boolean;
 export function uid(): string;
 export function newEffect(kind: EffectKind): Effect;
+export function duplicateLayer(doc: Document, options: {
+  id: string; count?: number; parent?: string; x?: number; y?: number; offset?: string;
+}): { elements: Layer[]; copies: { id: string; idMap: Record<string, string>; effectIds: Record<string, Record<string, string>>; stopIds: Record<string, Record<string, Record<string, string>>> }[] };
 export function newLayer(kind: LayerKind, page: string, parent: string | null, x: number, y: number): Layer;
 export function readDocument(raw: string): Document;
 export function resolve(value: string, tokens: Token[]): string;

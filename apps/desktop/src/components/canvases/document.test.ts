@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { importTokens, normalizeToken } from "./importTokens";
-import { layerAppearance, newEffect, newLayer, readDocument, removeToken, type Token } from "./document";
+import { duplicateLayer, layerAppearance, newEffect, newLayer, readDocument, removeToken, type Token } from "./document";
 
 describe("project canvas documents", () => {
   const legacy = '{"version":1,"elements":[]}';
@@ -140,4 +140,47 @@ it("validates vector geometry, dimensions and hierarchy", () => {
   expect(() => read({ ...vector, kind: "Rectangle" })).toThrow();
   expect(() => read({ ...vector, style: { ...vector.style, width: "1em" } })).toThrow();
   expect(() => read(vector, newLayer("Rectangle", "page-1", vector.id, 0, 0))).toThrow(/hierarchy/);
+});
+
+it("duplicates a row in sibling order and maps its nested paints independently", () => {
+  const doc = readDocument('{"version":1,"elements":[]}');
+  const row = newLayer("Frame", doc.pages[0].id, null, 12, 8);
+  const label = newLayer("Text", row.page, row.id, 0, 4);
+  const fill = newEffect("Fill");
+  fill.stops = [{ id: "stop", at: "50%", color: "@ink" }];
+  label.effects = [fill];
+  const next = newLayer("Frame", row.page, null, 0, 0);
+  doc.elements = [label, row, next];
+  const { elements, copies } = duplicateLayer(doc, { id: row.id, count: 2, offset: "-3,4" });
+  expect(elements.filter(l => !l.parent).map(l => l.id)).toEqual([row.id, copies[0].id, copies[1].id, next.id]);
+  for (const [i, copy] of copies.entries()) {
+    expect(elements.find(l => l.id === copy.id)).toMatchObject({ x: 12 - 3 * (i + 1), y: 8 + 4 * (i + 1) });
+    const cloned = elements.find(l => l.id === copy.idMap[label.id])!;
+    expect(cloned.parent).toBe(copy.id);
+    expect(cloned.effects[0].id).toBe(copy.effectIds[label.id][fill.id]);
+    expect(cloned.effects[0].id).not.toBe(fill.id);
+    expect(cloned.effects[0].stops?.[0]).toEqual({ ...fill.stops[0], id: copy.stopIds[label.id][fill.id].stop });
+    expect(cloned.effects[0].fields).not.toBe(fill.fields);
+  }
+  expect(doc.elements).toEqual([label, row, next]);
+});
+
+it("preserves vector, media, and React content when copying across pages", () => {
+  const doc = readDocument('{"version":1,"elements":[]}');
+  const [page] = doc.pages;
+  doc.pages.push({ ...page, id: "second" });
+  const frame = newLayer("Frame", page.id, null, 0, 0);
+  const parent = newLayer("Frame", "second", null, 4, 5);
+  const children = (["React", "Vector", "Video"] as const).map(kind =>
+    newLayer(kind, page.id, frame.id, 6, 7));
+  children[0].css = "main { color: red }";
+  children[2].video = "data:video/mp4;base64,AAAA";
+  doc.elements = [frame, ...children, parent];
+  const { elements, copies: [copy] } = duplicateLayer(doc, { id: frame.id, parent: parent.id, x: 8, y: 9 });
+  expect(elements.find(l => l.id === copy.id)).toMatchObject({ parent: parent.id, page: "second", x: 8, y: 9 });
+  for (const child of children) {
+    const cloned = elements.find(l => l.id === copy.idMap[child.id])!;
+    expect(cloned).toEqual({ ...child, page: "second", id: cloned.id, parent: copy.id,
+      effects: child.effects.map(effect => ({ ...effect, id: copy.effectIds[child.id][effect.id] })) });
+  }
 });

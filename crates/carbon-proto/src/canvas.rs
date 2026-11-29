@@ -172,6 +172,20 @@ pub enum PageAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum LayerAction {
+    /// Copy a layer subtree and return its fresh IDs for each copy.
+    Duplicate {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..)))]
+        count: u16,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "y", conflicts_with = "offset", allow_negative_numbers = true))]
+        x: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "x", allow_negative_numbers = true))]
+        y: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, value_name = "DX,DY", allow_hyphen_values = true))]
+        offset: Option<String>,
+    },
     /// Draw a toolbar shape. Width and height are signed drag distances.
     Shape {
         #[cfg_attr(feature = "clap", arg(value_parser = ["Line", "Arrow", "Ellipse", "Polygon", "Star"]))]

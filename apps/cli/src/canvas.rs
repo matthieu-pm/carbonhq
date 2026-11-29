@@ -177,6 +177,35 @@ mod tests {
     use super::read_source;
 
     #[test]
+    fn duplicate_placement_flags_apply_to_saved_and_preview_edits() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            canvas: super::CanvasArgs,
+        }
+
+        for preview in [false, true] {
+            let mut args = vec!["canvas"];
+            if preview {
+                args.push("preview");
+            }
+            args.extend(["layer", "duplicate", "row"]);
+            for (flags, valid) in [
+                (vec![], true),
+                (vec!["--offset", "-4,8", "--count", "2"], true),
+                (vec!["--x", "-4", "--y", "8"], true),
+                (vec!["--x", "4"], false),
+                (vec!["--count", "0"], false),
+                (vec!["--x", "4", "--y", "8", "--offset", "2,2"], false),
+            ] {
+                assert_eq!(Cli::try_parse_from([args.clone(), flags].concat()).is_ok(), valid);
+            }
+        }
+    }
+
+    #[test]
     fn oversized_utf8_file_reports_the_source_limit() {
         let path = std::env::temp_dir().join(format!("carbon-canvas-source-{}", uuid::Uuid::new_v4()));
         std::fs::write(&path, "🌱".repeat(131_073)).unwrap();

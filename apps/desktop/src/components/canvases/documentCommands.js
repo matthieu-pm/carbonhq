@@ -1,6 +1,7 @@
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
 import {
+  duplicateLayer,
   effectTypes,
   presets,
   pixels,
@@ -84,6 +85,11 @@ function layerAction(doc, a) {
     if (a.name != null) layer.name = a.name;
     doc.elements.push(layer);
     return { id: layer.id };
+  }
+  if (a.op === "duplicate") {
+    const { elements, copies } = duplicateLayer(doc, a);
+    doc.elements = elements;
+    return { copies };
   }
   const l = item(doc.elements, a.id);
   switch (a.op) {

@@ -51,6 +51,7 @@ import { CanvasBoard, type Tool } from "./CanvasBoard";
 import { CanvasCamera, zoomAt, initialView } from "./canvasCamera";
 import { CanvasToolPalette } from "./CanvasToolPalette";
 import { ToolButton } from "./EditorControls";
+import { duplicateLayer } from "./model.js";
 import { uid, usesFlow } from "./document";
 import { pageLayers, graphicsScene } from "./graphicsScene";
 import { LayerTree } from "./LayerTree";
@@ -336,6 +337,15 @@ export function CanvasEditor({
     const target = e.target as HTMLElement;
     if (liveReact || !root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
       return;
+    if (mode === "Design" && selected && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      session.change(d => {
+        const { elements, copies } = duplicateLayer(d, { id: selected.id });
+        select(copies[0].id);
+        return { ...d, elements };
+      });
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       session.travel(e.shiftKey);
