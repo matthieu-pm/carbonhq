@@ -8,6 +8,7 @@ import type { Change } from "./CanvasTheme";
 import type { PageLayers } from "./graphicsScene";
 import { InspectorLayout } from "./InspectorLayout";
 import { InspectorAppearance } from "./InspectorAppearance";
+import { InspectorReact } from "./InspectorReact";
 
 export const CanvasInspector = memo(function CanvasInspector({
   tree,
@@ -89,6 +90,7 @@ export const CanvasInspector = memo(function CanvasInspector({
         />}
         <Field label="Name" value={layer.name} onChange={(name) => update((l) => ({ ...l, name }))} />
       </section>
+      {layer.kind === "React" && <InspectorReact layer={layer} />}
       <InspectorLayout layer={layer} tree={tree} doc={doc} change={change} />
       {layer.kind === "Text" && (
         <section className="ce-section">

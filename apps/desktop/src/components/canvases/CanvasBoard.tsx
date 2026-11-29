@@ -40,6 +40,8 @@ import { CanvasCamera, zoomAt, type View } from "./canvasCamera";
 import type { AskHit } from "@/lib/askOverlay.js";
 import { CanvasAsk } from "./CanvasAsk";
 import { CanvasMarkup } from "./CanvasMarkup";
+import { FrameStatuses } from "./reactStatus";
+import { ReactFrame } from "./ReactFrame";
 
 import { isShapeTool, newShape, shapeGeometry, type ShapeTool } from "./shapeTools";
 
@@ -60,6 +62,7 @@ type Drag = {
   corner?: string;
 };
 const SelectedVideo = createContext<string | null>(null);
+const LiveReact = createContext<{ id: string | null; exit: () => void }>({ id: null, exit: () => {} });
 const DragGeometry = createContext<Drag | null>(null);
 
 function vector(p: Point, degrees: number): Point {
@@ -84,7 +87,12 @@ export function CanvasBoard({
   setTool,
   camera,
   session,
+  live = null,
+  setLive,
 }: {
+  /** The React layer taking input, entered by double-click or Enter. */
+  live?: string | null;
+  setLive?: (id: string | null) => void;
   vectorControls?: React.RefObject<VectorControls | null>;
   agentScene: GraphicsScene;
   scene: GraphicsScene;
@@ -108,6 +116,14 @@ export function CanvasBoard({
   useEffect(() => { if (editId && !vectorEditing) edit(null); }, [editId, vectorEditing]);
   const change = session.change;
   const board = useRef<HTMLDivElement>(null);
+  const statusStore = useContext(FrameStatuses);
+  const liveReact = useMemo(() => ({
+    id: live,
+    exit: () => {
+      setLive?.(null);
+      board.current?.focus({ preventScroll: true });
+    },
+  }), [live, setLive]);
   const gesture = useRef<Drag | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [measuring, setMeasuring] = useState(false);
@@ -288,6 +304,8 @@ export function CanvasBoard({
   }
   function down(e: PointerEvent<HTMLDivElement>) {
     if (tool === "Ask" || gesture.current || (e.button !== 0 && e.button !== 1)) return;
+    // A live frame swallows its own pointers, so any press that reaches the board landed outside it.
+    if (live) setLive?.(null);
     const view = camera.get(),
       root = e.currentTarget;
     root.focus({ preventScroll: true });
@@ -436,6 +454,18 @@ export function CanvasBoard({
     setDrag(null);
   }
   const activeLayer = drag?.mode === "move" || drag?.mode === "resize" ? drag.layer : undefined;
+  const frameAncestors = useMemo(() => {
+    const ids = new Set<string>();
+    for (const layer of doc.elements) {
+      if (layer.kind !== "React") continue;
+      let parent = layer.parent;
+      while (parent && !ids.has(parent)) {
+        ids.add(parent);
+        parent = scene.tree.byId.get(parent)?.parent ?? null;
+      }
+    }
+    return ids;
+  }, [doc.elements, scene.tree]);
   function render(l: Layer, inFlow: boolean, contents?: React.ReactNode): React.ReactNode {
     const body =
       l.kind === "Text"
@@ -447,11 +477,12 @@ export function CanvasBoard({
       return (
         <div key={l.id} data-layer={l.id} aria-label={l.name} style={style}>
           {l.path ? <VectorShape layer={l} tokens={doc.tokens} zoom={viewport.zoom} /> : l.video ?
-            <VideoPreview layer={l} /> : body}
+            <VideoPreview layer={l} /> : l.kind === "React" ? <ReactLayer layer={l} /> : body}
         </div>
       );
     }
-    return l === activeLayer ? (
+    // A React layer always renders through the consumer, so starting a drag never remounts its frame and resets the component.
+    return l === activeLayer || l.kind === "React" || frameAncestors.has(l.id) ? (
       <DragGeometry.Consumer key={l.id}>{element}</DragGeometry.Consumer>
     ) : (
       element(null)
@@ -523,7 +554,7 @@ export function CanvasBoard({
           : visible.map((i) => render(i.layer, false)),
     [showFlat, scene, visible, graphics, viewport, doc, activeLayer],
   );
-  const capture = (region: Bounds) => scene.visible(region).map((i) => render(i.layer, false));
+  const capture = (region: Bounds) => <FrameStatuses.Provider value={null}>{scene.visible(region).map((i) => render(i.layer, false))}</FrameStatuses.Provider>;
   const labels = useMemo(
     () => (preview ?? scene).visibleLabels(viewport.area, viewport.zoom),
     [scene, preview, viewport],
@@ -546,7 +577,13 @@ export function CanvasBoard({
       onPointerDown={down}
       onDoubleClick={e => {
         const hit = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest("[data-layer]")).find(Boolean);
-        controls.current?.double(e, find(hit?.getAttribute("data-layer") ?? null));
+        const layer = find(hit?.getAttribute("data-layer") ?? null);
+        if (layer?.kind === "React" && tool === "Select" && setLive) {
+          select(layer.id);
+          setLive(layer.id);
+          return;
+        }
+        controls.current?.double(e, layer);
       }}
       onPointerMove={e => { controls.current?.move(e); move(e); }}
       onPointerUp={e => { controls.current?.up(e); up(e); }}
@@ -568,7 +605,11 @@ export function CanvasBoard({
           </div>
         )}
         <SelectedVideo.Provider value={tool === "Select" && selected?.kind === "Video" ? selected.id : null}>
-          <DragGeometry.Provider value={drag}>{world}</DragGeometry.Provider>
+          <FrameStatuses.Provider value={reference ? null : statusStore}>
+          <LiveReact.Provider value={liveReact}>
+            <DragGeometry.Provider value={drag}>{world}</DragGeometry.Provider>
+          </LiveReact.Provider>
+          </FrameStatuses.Provider>
         </SelectedVideo.Provider>
         <div ref={labelContainer}>
           {labels.map((l) => {
@@ -593,7 +634,7 @@ export function CanvasBoard({
           setTool={setTool} selected={selected} select={select} session={session} page={page.id}
           editing={vectorEditing} setEditing={(on, id) => edit(on ? id ?? selected?.id ?? null : null)} />
       )}
-      {box && selected && !vectorEditing && <Selection box={box} camera={camera} />}
+      {box && selected && !vectorEditing && <Selection box={box} camera={camera} live={live === selected.id} />}
       <CanvasMarkup
         reference={reference}
         capture={capture}
@@ -651,11 +692,17 @@ function VideoPreview({ layer }: { layer: Layer }) {
     }} />;
 }
 
-function Selection({ box, camera }: { box: Box; camera: CanvasCamera }) {
+function ReactLayer({ layer }: { layer: Layer }) {
+  const { id, exit } = useContext(LiveReact);
+  return <ReactFrame layer={layer} live={id === layer.id} exit={exit} />;
+}
+
+function Selection({ box, camera, live }: { box: Box; camera: CanvasCamera; live: boolean }) {
   const view = useSyncExternalStore(camera.subscribe, camera.get);
   return (
     <div
       className="ce-selection"
+      data-live={live || undefined}
       style={{
         left: view.x + box.x * view.zoom,
         top: view.y + box.y * view.zoom,
@@ -668,7 +715,7 @@ function Selection({ box, camera }: { box: Box; camera: CanvasCamera }) {
         <span key={c} className={"ce-handle " + c} data-corner={c} />
       ))}
       <span className="ce-dimensions">
-        {Math.round(box.w)} × {Math.round(box.h)}
+        {live ? "Interacting · Esc to leave" : `${Math.round(box.w)} × ${Math.round(box.h)}`}
       </span>
     </div>
   );

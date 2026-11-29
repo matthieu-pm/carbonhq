@@ -262,6 +262,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried for CBN-173 — the shipped AICSS lattice orb (F) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
 
+[react-layer.html](apps/desktop/demo/react-layer.html) mounts the canvas editor over React layers (CBN-186): Tailwind, an npm package, a hugging layer with layer CSS, an npm stylesheet, a compile error, a render crash, hugging layers in an auto-layout frame, and a sandbox probe that prints what the frame can reach. The board culls layers outside the live pane, and `set viewport` resizes screenshots only, so a narrow session browser hides the right-hand column. The probe must read `origin null` and every row after it blocked.
+
 **Every demo's `<html>` carries `data-demo`**, or it cannot scroll: the app pins `html`, `body` and `#root` to the window with overflow hidden, since it owns every scroll container, and [App.css](apps/desktop/src/App.css) gives page scroll back only to that attribute.
 
 **A new demo mounts `<DemoThemeBar />`** ([ThemeBar.tsx](apps/desktop/src/demo/ThemeBar.tsx)): Settings' own theme swatches ([ThemeSwatches](apps/desktop/src/components/ThemeSwatches.tsx), arrow keys included) and Light/Dark on the app's theme store, since a surface is judged across every palette and both modes. No hand-rolled mode toggle, and no theme attributes hardcoded on the page's `<html>`. The recording demo has it; the three older demos predate it and are left as they were, on purpose.

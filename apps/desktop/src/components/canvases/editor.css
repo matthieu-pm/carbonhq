@@ -389,6 +389,39 @@
 }
 .ce-video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ce-video:not([controls]) { pointer-events: none; }
+.ce-react-frame { display: block; border: 0; background: transparent; color-scheme: normal; }
+.ce-react-frame[hidden] { display: none; }
+.ce-react-frame[data-live="false"] { pointer-events: none; }
+.ce-react-error {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  background: #2a1414;
+  color: #ffb4ab;
+  font: 11px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+}
+.ce-react-error[data-hug="true"] { position: static; width: max-content; max-width: 360px; }
+.ce-react-section p { margin: 0; }
+.ce-react-status { font-size: 12px; }
+.ce-react-status[data-state="error"] { color: var(--destructive); }
+.ce-react-note { color: var(--muted-foreground); font-size: 11px; }
+.ce-react-message,
+.ce-react-source {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--muted);
+  font: 11px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ce-react-source { margin-top: 6px; white-space: pre; }
+.ce-selection[data-live] { border-width: 2px; }
+.ce-selection[data-live] .ce-handle { display: none; }
 .ce-shape-preview { position: absolute; inset: 0; pointer-events: none; }
 .ce-selection,
 .ce-marquee {

@@ -131,6 +131,33 @@ function effectEdit(doc, a) {
   return result(doc, { id: effect.id });
 }
 
+/**
+ * The headless board can't run components, so a React layer that hugs its content
+ * measures as nothing. Refuse when one could change the answer, rather than report zero.
+ */
+function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
+  const hugs = l => l.kind === "React" && ["width", "height"].some(axis => sizingOf(l, axis) === "hug");
+  if (doc.elements.some(hugs)) {
+    const layers = new Map(doc.elements.map(l => [l.id, l]));
+    const children = new Map();
+    for (const l of doc.elements) {
+      if (!children.has(l.parent)) children.set(l.parent, []);
+      children.get(l.parent).push(l);
+    }
+    // Flow siblings share available space, including at ancestors of the selected layer.
+    const pending = new Set();
+    for (let l = layer; l; l = layers.get(l.parent)) pending.add(l);
+    const exported = new Set(exporting ? [layer] : []);
+    for (const l of exported) for (const child of children.get(l.id) ?? []) exported.add(child);
+    for (const l of exported) pending.add(l);
+    for (const l of pending) {
+      if (hugs(l)) throw Error(`"${l.name}" is a React layer that hugs its content, which only the open board can measure. Give it a fixed size with layer resize first.`);
+      if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
+    }
+  }
+  return measureExport(doc, layer, board, origin);
+}
+
 function apply(raw, command, input, board, parsed) {
   const { group, args: a } = JSON.parse(command);
   if (group === "effect" && ["opacity","reorder"].includes(a.op)) return effectEdit(readDocument(raw), a);
@@ -143,8 +170,8 @@ function apply(raw, command, input, board, parsed) {
   const layer = selected(doc, a.id), parent = doc.elements.find(l => l.id === layer.parent);
   const update = fn => { doc = editLayer(doc, layer, fn); };
   const style = patch => update(l => ({ ...l, style: { ...l.style, ...patch } }));
-  const measure = () => measureExport(doc, layer, board, "padding");
-  if (group === "export-svg") return JSON.stringify({ data: { markup: exportSvg(doc, layer.id, measureExport(doc, layer, board)) } });
+  const measure = () => measureHeadless(doc, layer, board);
+  if (group === "export-svg") return JSON.stringify({ data: { markup: exportSvg(doc, layer.id, measureHeadless(doc, layer, board, "border", true)) } });
   switch (a.op) {
     case "measure": {
       const box = measure().get(layer.id);
@@ -216,7 +243,7 @@ function apply(raw, command, input, board, parsed) {
     case "sizing": {
       const parentFlow = parent && flowOf(parent.style);
       requireValue(["width","height"].includes(a.axis), "Choose width or height.");
-      const canHug = sizingOf(layer,a.axis,parentFlow) === "hug" || layer.kind === "Text" || (layer.kind === "Frame" && usesFlow(layer));
+      const canHug = sizingOf(layer,a.axis,parentFlow) === "hug" || ["Text","React"].includes(layer.kind) || (layer.kind === "Frame" && usesFlow(layer));
       requireValue(a.mode === "fixed" || (a.mode === "hug" && canHug) || (a.mode === "fill" && parentFlow === "grid" && !layer.path), "Sizing mode unavailable for this layer.");
       const px = a.mode === "fixed" ? measure().get(layer.id)[a.axis] : undefined;
       update(l => withSizing(l, a.axis, a.mode, px));
@@ -279,7 +306,7 @@ export async function render(raw, command, input, size, location, font) {
     const { layers, root, dropped } = await importMedia(file, args.page, args.parent);
     const layer = layers.find(l => l.id === root);
     const parent = args.parent && selected(doc, args.parent);
-    const box = parent && measureExport(doc, parent, board).get(parent.id);
+    const box = parent && measureHeadless(doc, parent, board, "border").get(parent.id);
     const width = box?.width ?? board.clientWidth, height = box?.height ?? board.clientHeight;
     fitMedia(layer, box?.innerWidth ?? width, box?.innerHeight ?? height);
     layer.x = args.x ?? (width - parseFloat(layer.style.width)) / 2;

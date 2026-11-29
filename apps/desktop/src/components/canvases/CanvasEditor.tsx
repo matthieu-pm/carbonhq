@@ -45,6 +45,7 @@ import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
 import type { Project } from "@/types/events";
 import { useCanvasDocument } from "./useCanvasDocument";
 import { CanvasTheme } from "./CanvasTheme";
+import { FrameStatuses, createFrameStatuses } from "./reactStatus";
 import { CanvasInspector } from "./CanvasInspector";
 import { CanvasBoard, type Tool } from "./CanvasBoard";
 import { CanvasCamera, zoomAt, initialView } from "./canvasCamera";
@@ -200,6 +201,33 @@ export function CanvasEditor({
     [preview, page?.id, scene],
   );
   const selected = selectedId ? tree.byId.get(selectedId) : undefined;
+  const [frameStatuses] = useState(createFrameStatuses);
+  const [liveReactId, setLiveReact] = useState<string | null>(null);
+  // Selection and tool own the board, so changing either hands input back to the editor.
+  const liveReact = liveReactId && liveReactId === selected?.id && tool === "Select" && mode === "Design" ? liveReactId : null;
+  useEffect(() => {
+    if (!liveReact) {
+      setLiveReact(null);
+      return;
+    }
+    const leave = () => setLiveReact(null);
+    const focus = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLIFrameElement && event.target.dataset.live === "true")) leave();
+    };
+    const checkFrame = () => {
+      const status = frameStatuses.get(liveReact);
+      if (!status || status.state === "failed") leave();
+    };
+    checkFrame();
+    const unsubscribe = frameStatuses.subscribe(checkFrame);
+    window.addEventListener("pointerdown", leave, true);
+    window.addEventListener("focusin", focus, true);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("pointerdown", leave, true);
+      window.removeEventListener("focusin", focus, true);
+    };
+  }, [liveReact, frameStatuses]);
   const pick = useCallback((id: string | null) => {
     select(id);
     let parent = id ? tree.byId.get(id)?.parent : null;
@@ -306,7 +334,7 @@ export function CanvasEditor({
   });
   function keys(e: React.KeyboardEvent) {
     const target = e.target as HTMLElement;
-    if (!root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
+    if (liveReact || !root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
       return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
@@ -325,6 +353,11 @@ export function CanvasEditor({
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (mode === "Design" && vectorControls.current?.key(e)) return;
+    if (mode === "Design" && e.key === "Enter" && !target.closest("button:not(.ce-layer-row),summary,a") && tool === "Select" && selected?.kind === "React") {
+      e.preventDefault();
+      setLiveReact(selected.id);
+      return;
+    }
     if (e.key === "Escape") {
       select(null);
       setTool("Select");
@@ -419,6 +452,7 @@ export function CanvasEditor({
         if (input.matches("textarea,input[type=color]")) session.groupInput(input);
       }}
     >
+      <FrameStatuses.Provider value={frameStatuses}>
       {(!collapsed || onPeekHover) && (
         <SidebarFrame onPeekHover={onPeekHover}>
           <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation"
@@ -541,6 +575,8 @@ export function CanvasEditor({
               select={pick}
               camera={camera}
               session={session}
+              live={liveReact}
+              setLive={setLiveReact}
             />
             {renderer === "Compare" && <CanvasBoard reference askActive={askReference} selectAskBoard={setAskReference} graphics={false} scene={scene} agentScene={boardScene}
               doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick}
@@ -621,6 +657,7 @@ export function CanvasEditor({
           {composer && <div className="ce-hud justify-end">{composer}</div>}
         </div>
       )}
+      </FrameStatuses.Provider>
     </section>
   );
 }

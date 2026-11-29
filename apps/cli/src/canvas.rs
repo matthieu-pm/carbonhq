@@ -1,5 +1,5 @@
 use carbon_proto::{
-    canvas::{CanvasCommand, CanvasRequest, PreviewAction},
+    canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction},
     Request, Response,
 };
 
@@ -39,6 +39,41 @@ fn viewport(value: &str) -> Result<[u16; 2], String> {
             .ok_or("Viewport dimensions must be 1–16384")
     };
     Ok([dimension(w)?, dimension(h)?])
+}
+
+/// Fills a React layer's source from a local file or stdin, since the server may be another machine.
+fn read_source(
+    value: &mut Option<String>,
+    file: Option<String>,
+    stdin: Option<String>,
+    flags: &str,
+) -> Result<(), String> {
+    use std::io::Read;
+    // Matches the document validator's cap, so an oversized file fails here rather than over the wire.
+    const LIMIT: u64 = 512 * 1024;
+    let reader: Option<Box<dyn Read>> = match (file, stdin) {
+        (Some(path), _) => Some(Box::new(
+            std::fs::File::open(&path).map_err(|e| format!("{path}: {e}"))?,
+        )),
+        (None, Some(_)) => Some(Box::new(std::io::stdin())),
+        _ => None,
+    };
+    if let Some(reader) = reader {
+        let mut bytes = Vec::new();
+        reader
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > LIMIT {
+            return Err("Source exceeds 512 KiB".into());
+        }
+        *value = Some(String::from_utf8(bytes).map_err(|e| e.to_string())?);
+    }
+    match value {
+        None => Err(format!("Provide {flags}")),
+        Some(text) if text.len() as u64 > LIMIT => Err("Source exceeds 512 KiB".into()),
+        Some(_) => Ok(()),
+    }
 }
 
 /// All commands print JSON so an agent can pass returned IDs to the next action.
@@ -90,6 +125,20 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             action: PreviewAction::ExportSvg(a),
             ..
         } => output = a.out.take(),
+        CanvasCommand::Layer(LayerAction::Code { code, file, stdin, .. })
+        | CanvasCommand::Preview {
+            action: PreviewAction::Layer(LayerAction::Code { code, file, stdin, .. }),
+            ..
+        } => read_source(code, file.take(), stdin.take(), "--file, --code or -")?,
+        CanvasCommand::Layer(LayerAction::Css { css, file, stdin, clear, .. })
+        | CanvasCommand::Preview {
+            action: PreviewAction::Layer(LayerAction::Css { css, file, stdin, clear, .. }),
+            ..
+        } => {
+            if !*clear {
+                read_source(css, file.take(), stdin.take(), "--file, --css, - or --clear")?
+            }
+        }
         _ => {}
     }
     let request = CanvasRequest {
@@ -120,5 +169,19 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         }
         Response::Error { message } => Err(message),
         other => Err(super::unexpected(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_source;
+
+    #[test]
+    fn oversized_utf8_file_reports_the_source_limit() {
+        let path = std::env::temp_dir().join(format!("carbon-canvas-source-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, "🌱".repeat(131_073)).unwrap();
+        let result = read_source(&mut None, Some(path.display().to_string()), None, "--file");
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap_err(), "Source exceeds 512 KiB");
     }
 }

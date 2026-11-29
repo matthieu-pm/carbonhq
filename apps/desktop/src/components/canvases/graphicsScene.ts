@@ -154,6 +154,7 @@ function paintFor(layer: Layer, tokens: Token[], bounds: Bounds) {
   if (
     (s.overflow && !["hidden", "clip", "visible"].includes(s.overflow)) ||
     layer.kind === "Video" ||
+    layer.kind === "React" ||
     layer.kind === "Vector" ||
     layer.kind === "Text" ||
     (s.display && s.display !== "block") ||
