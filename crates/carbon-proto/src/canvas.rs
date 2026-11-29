@@ -791,6 +791,23 @@ impl CanvasCommand {
         }
     }
 
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        fn layer(_action: &LayerAction) -> bool {
+            false
+        }
+        match self {
+            CanvasCommand::Screenshot { .. } | CanvasCommand::Export { .. } => true,
+            CanvasCommand::Layer(action) => layer(action),
+            CanvasCommand::Preview { action, .. } => match action {
+                PreviewAction::Screenshot { .. } => true,
+                PreviewAction::Layer(action) => layer(action),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Whether the command names Vector layers or SVG, which an app before protocol v25 cannot parse.
     pub fn needs_vectors(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {
