@@ -172,6 +172,20 @@ pub enum PageAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum LayerAction {
+    /// Import a styled HTML group as editable layers.
+    Html {
+        page: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        markup: Option<String>,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "markup"))]
+        file: Option<String>,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "markup"]))]
+        stdin: Option<String>,
+    },
     /// Draw a toolbar shape. Width and height are signed drag distances.
     Shape {
         #[cfg_attr(feature = "clap", arg(value_parser = ["Line", "Arrow", "Ellipse", "Polygon", "Star"]))]
@@ -403,11 +417,13 @@ pub enum LayerAction {
     },
     /// Place a layer inside a frame or at the page root.
     Parent { id: String, parent: Option<String> },
-    /// Set one layout, typography or appearance property.
+    /// Set PROPERTY VALUE or several PROPERTY=VALUE pairs.
     Style {
         id: String,
         property: String,
-        value: String,
+        value: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pairs: Vec<String>,
     },
     /// Replace a selection color throughout a layer subtree.
     ReplaceColor {

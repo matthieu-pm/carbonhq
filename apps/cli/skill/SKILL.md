@@ -307,6 +307,10 @@ unless the user asks.
 
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
+Write one visual group per call with `canvas layer html PAGE [--parent ID] --file card.html`. Use `--markup STRING` or `-` for stdin. For example, `canvas preview layer html PAGE --markup '<div style="display:flex;gap:12px;padding:8px"><span>Inbox</span><span>3</span></div>'` adds an editable row and returns its layer IDs in document order. Use divs for flex or grid frames, plain text, span or p for text, img with an embedded raster data URL for an image fill, and inline SVG for editable vectors. Use inline styles and bind a whole property to a named canvas token with `var(--name)`. Unsupported declarations fail the group.
+
+Apply several edits at one revision with `layer style ID width=240px height=80px borderRadius=12px`. Quote a pair with spaces. The single-property form `layer style ID width 240px` still works. Both forms also work under `canvas preview`.
+
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.
 
 When editing a frame for a user, build it in view with `preview layer` and `preview effect`. Each command updates the open board. Use the returned IDs for subsequent edits. `preview read` includes your unsaved layers. Finish with `preview save` to commit the edits together or `preview cancel` to discard them. All Carbon harnesses supply the session ID. Ending the turn discards pending edits.
