@@ -721,6 +721,11 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Canvas design verbs share protocol v28 so coordinated branches keep one gate.
+    pub fn needs_design_verbs(&self) -> bool {
+        matches!(self, Self::Generate { .. })
+    }
+
     /// Older servers do not know these inspector operations.
     pub fn needs_inspector(&self) -> bool {
         match self {
