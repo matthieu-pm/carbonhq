@@ -155,7 +155,8 @@ function opacityPercent(value: string | undefined, tokens: Token[]) {
 function FillDetails({ e, tokens, apply, modify }: { e: Effect; tokens: Token[]; apply: Apply; modify: Modify }) {
   const [error, setError] = useState("");
   const f = e.fields;
-  const gradient = f.type !== "Solid" && f.type !== "Image";
+  const type = f.type || "Solid";
+  const gradient = type !== "Solid" && type !== "Image";
   const colorField = (key: string, label: string) => (
     <Field
       label={label}
@@ -177,7 +178,7 @@ function FillDetails({ e, tokens, apply, modify }: { e: Effect; tokens: Token[];
     <>
       <Segments
         label="Fill type"
-        value={f.type}
+        value={type}
         options={fillTypes.map((t) => ({ value: t, name: t }))}
         onChange={(type) => apply({ type })}
       />
@@ -430,14 +431,14 @@ function EffectDetails({
   );
 }
 
-function effectSummary(e: Effect) {
+function effectSummary(e: Effect, tokens: Token[]) {
   const f = e.fields;
   if (e.kind === "Shadow" || e.kind === "Inner shadow")
     return {
       name: e.kind === "Shadow" ? "Drop shadow" : "Inner shadow",
-      detail: [f.x, f.y, f.blur].map((v) => String(parseFloat(v) || 0)).join(" "),
+      detail: [f.x, f.y, f.blur].map((v) => (resolve(v, tokens) || "0").replace(/px$/, "")).join(" "),
     };
-  const type = f.type === "blur" ? "blur" : f.type;
+  const type = f.type || "Filter";
   return {
     name: (e.kind === "Backdrop filter" ? "Backdrop " : "") + (e.kind === "Filter" && type === "blur" ? "Layer blur" : type),
     detail: f.type === "drop-shadow" ? "" : f.amount,
@@ -499,7 +500,7 @@ export function FillSection({ layer, update, tokens }: SectionProps) {
             const { modify, apply, remove } = tools(e);
             const f = e.fields;
             const image = f.type === "Image";
-            const solid = f.type === "Solid";
+            const solid = !f.type || f.type === "Solid";
             const name = list.length > 1 ? "fill " + (i + 1) : "fill";
             return (
               <div className="cia-item" key={e.id} {...drag.rowProps(i)}>
@@ -522,7 +523,7 @@ export function FillSection({ layer, update, tokens }: SectionProps) {
                   opacity={opacityPercent(f.opacity, tokens)}
                   opacityBound={f.opacity?.startsWith("@")}
                   onColor={solid ? (color) => apply({ color }) : undefined}
-                  onOpacity={(n) => apply({ opacity: n + "%" })}
+                  onOpacity={f.opacity?.startsWith("@") ? undefined : (n) => apply({ opacity: n + "%" })}
                   off={!e.enabled}
                   details={<FillDetails e={e} tokens={tokens} apply={apply} modify={modify} />}
                   grip={drag.handle(i, name)}
@@ -677,7 +678,7 @@ function EffectItem({
   grip: ReactNode;
 }) {
   const { modify, apply, remove } = tools;
-  const { name, detail } = effectSummary(e);
+  const { name, detail } = effectSummary(e, tokens);
   const named = name.toLowerCase() + number;
   const shadow = e.kind === "Shadow" || e.kind === "Inner shadow";
   return (

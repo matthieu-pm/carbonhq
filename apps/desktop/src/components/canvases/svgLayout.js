@@ -22,18 +22,20 @@ function insets(frame, style, basis, resolve) {
   });
 }
 
-function aligned(value, space) {
+function aligned(value, space, reversed = false) {
+  if (reversed && value === "start") return space;
+  if (reversed && value === "end") return 0;
   if (value === "end" || value === "flex-end") return space;
   return value === "center" ? space / 2 : 0;
 }
 
-function distribution(value, free, count) {
+function distribution(value, free, count, reversed) {
   if (free > 0 && count) {
     if (value === "space-between" && count > 1) return [0, free / (count - 1)];
     if (value === "space-around") return [free / (2 * count), free / count];
     if (value === "space-evenly") return [free / (count + 1), free / (count + 1)];
   }
-  return [aligned(value, free), 0];
+  return [aligned(value, free, reversed), 0];
 }
 
 function flexLines(items, main, cross, gap, limit) {
@@ -129,10 +131,12 @@ export function exportBoxes(doc, root, children, resolve) {
       const leading = /^[\d.]+$/.test(style.lineHeight)
         ? font * Number(style.lineHeight)
         : length(style.lineHeight, font, font * 1.4);
-      if (!Number.isFinite(width)) width = parseFloat(style.width) || 1;
+      const [t, r, b, l] = insets(layer, style, parentWidth, resolve);
+      const lines = layer.kind === "Text" ? layer.text.split("\n") : [];
+      if (!Number.isFinite(width))
+        width = l + r + lines.reduce((longest, line) => Math.max(longest, line.length * font * 0.5), 0);
       if (!Number.isFinite(height))
-        height =
-          layer.kind === "Text" ? layer.text.split("\n").length * leading : parseFloat(style.height) || 1;
+        height = t + b + lines.length * leading;
     }
     if (!intrinsic.has(layer)) intrinsic.set(layer, new Map());
     intrinsic.get(layer).set(key, { width, height });
@@ -197,11 +201,11 @@ export function exportBoxes(doc, root, children, resolve) {
     let lineStart = 0;
     for (const line of lines) {
       const lineSize = wrap ? line.cross + stretch : crossSize;
-      const [start, extraGap] = distribution(style.justifyContent, mainSize - line.used, line.items.length);
+      const [start, extraGap] = distribution(style.justifyContent, mainSize - line.used, line.items.length, reverse);
       let offset = start;
       for (const item of line.items) {
         const m = reverse ? mainSize - offset - item[main] : offset;
-        const c = lineStart + aligned(style.alignItems, lineSize - item[cross]);
+        const c = lineStart + aligned(style.alignItems, lineSize - item[cross], style.flexWrap === "wrap-reverse");
         const across = style.flexWrap === "wrap-reverse" ? crossSize - c - item[cross] : c;
         visit(item.layer, {
           width: item.width,

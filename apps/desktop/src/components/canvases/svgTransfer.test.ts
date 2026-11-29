@@ -87,6 +87,35 @@ describe("SVG transfer", () => {
     expect([...svg.matchAll(/translate\(([^)]+)\)/g)].map(match => match[1])).toEqual(["80 0", "2 7", "44 0"]);
   });
 
+  it("sizes a grid row from its contents before resolving a percentage height", () => {
+    const grid = newLayer("Frame", "page-1", null, 0, 0);
+    Object.assign(grid.style, { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" });
+    const cards = ["100%", "20px", "12px"].map(height => {
+      const card = newLayer("Rectangle", grid.page, grid.id, 0, 0);
+      card.style.height = height;
+      return card;
+    });
+    const doc = readDocument(JSON.stringify({ version: 1, elements: [grid, ...cards] }));
+    expect(exportSvg(doc, cards[0].id)).toContain('viewBox="0 0 120 20"');
+    expect(exportSvg(doc, grid.id)).toContain('translate(0 20)');
+  });
+
+  it("respects physical start alignment on both reversed flex axes", () => {
+    const frame = newLayer("Frame", "page-1", null, 0, 0);
+    Object.assign(frame.style, {
+      display: "flex", width: "200px", height: "100px", flexDirection: "row-reverse",
+      justifyContent: "start", alignItems: "start", flexWrap: "wrap-reverse",
+    });
+    const children = [20, 30].map(height => {
+      const card = newLayer("Rectangle", frame.page, frame.id, 0, 0);
+      Object.assign(card.style, { width: "40px", height: height + "px" });
+      return card;
+    });
+    const doc = readDocument(JSON.stringify({ version: 1, elements: [frame, ...children] }));
+    const svg = exportSvg(doc, frame.id);
+    expect([...svg.matchAll(/translate\(([^)]+)\)/g)].map(match => match[1])).toEqual(["40 0", "0 0"]);
+  });
+
   it("scales stroke width and flattens groups", () => {
     expect(read(scaled).layers[1]).toMatchObject({
       x: 8,
