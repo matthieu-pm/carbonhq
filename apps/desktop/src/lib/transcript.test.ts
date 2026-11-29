@@ -318,9 +318,9 @@ describe("segmentWork", () => {
     const segments = segmentWork(turns[0]);
     expect(segments).toHaveLength(2);
     expect(segments[0].toolCalls).toBe(2);
-    expect(segments[0].prompt).not.toBeNull();
+    expect(segments[0].trailingRow).not.toBeNull();
     expect(segments[1].toolCalls).toBe(1);
-    expect(segments[1].prompt).toBeNull();
+    expect(segments[1].trailingRow).toBeNull();
   });
 
   /// `finalText` re-renders the turn's last message, and the turn-level counts
@@ -925,5 +925,43 @@ describe("incremental tool arguments", () => {
     expect(opened.payload.type === "tool_call_started" && opened.payload.input).toEqual({ path: "/a.txt" });
     expect(transcript.turns[0].toolCalls).toBe(1);
     expect(transcript.events.some((e) => e.payload.type === "tool_call_updated")).toBe(false);
+  });
+});
+
+describe("conversation checklists", () => {
+  const report = (seq: number, status: "in_progress" | "completed", content = "Run checks") =>
+    event(seq, { type: "task_list_updated", todos: [{ content, status }] });
+
+  it("updates the original row across turns and preserves it through collapse and replay", () => {
+    const events = [prompt(0, "start", false), text(1, "Checking"), report(2, "in_progress"),
+      callStarted(3, "run"), completed(4), prompt(5, "continue", false), report(6, "completed")];
+    const firstCard = (log: AgentEvent[]) => segmentWork(buildTranscript(log).turns[0])
+      .find((s) => s.trailingRow?.payload.type === "task_list_updated")?.trailingRow;
+    expect(firstCard(events.slice(0, 3))?.id).toBe("e-2");
+    expect(firstCard(JSON.parse(JSON.stringify(events)))).toMatchObject({
+      id: "e-2", payload: { todos: [{ content: "Run checks", status: "completed" }] },
+    });
+    expect(buildTranscript(events).turns[1].rows).toBe(0);
+    const newPlan = buildTranscript([...events, report(7, "in_progress", "Ship")]);
+    expect(segmentWork(newPlan.turns[1])[0].trailingRow?.id).toBe("e-7");
+  });
+
+  it("folds a fallback tool call and the confirmed report into one card", () => {
+    const start = event(0, {
+      type: "tool_call_started", callId: "c", name: "mcp__carbon_progress__update_checklist",
+      input: { todos: [{ content: "Run checks", status: "in_progress" }] },
+      rawInput: null, title: null, toolType: "mcp",
+    });
+    const { turns, todos } = buildTranscript([start, report(1, "completed"),
+      event(2, { type: "task_list_updated", todos: [] })]);
+    expect(todos).toBeNull();
+    expect(turns[0].work).toMatchObject([{ id: "e-0", payload: { todos: [{ status: "completed" }] } }]);
+  });
+
+  it("removes a cleared checklist and ignores a child's unrelated report", () => {
+    const child = { ...report(1, "in_progress"), subagent: { id: "child", label: null } };
+    const { turns, todos } = buildTranscript([report(0, "in_progress"), child, event(2, { type: "task_list_updated", todos: [] })]);
+    expect(todos).toBeNull();
+    expect(turns.flatMap(t => t.work)).toHaveLength(0);
   });
 });

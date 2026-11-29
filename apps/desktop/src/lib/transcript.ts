@@ -1,3 +1,4 @@
+import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
 import { activeMessageEvents } from "@/lib/messageEdit";
 import type { AgentEvent, FileEdit, ImageRef, ToolResult, Usage } from "@/types/events";
@@ -90,26 +91,17 @@ export function isToolGroup(item: WorkItem): item is ToolGroup {
   return "kind" in item && item.kind === "tool_group";
 }
 
-/// A prompt typed into the running turn, which is the only kind of user message
-/// that lives in a turn's `work` rather than opening one of its own.
-///
-/// It is the reader's own words, so it is the one work item a collapsed turn
-/// keeps on screen — hiding it behind "12 steps" files what someone just typed
-/// under the agent's activity. That exemption is also why it is subtracted from
-/// `rows`: that count is what the toggle promises to reveal, and a row already
-/// visible is not part of the promise.
-function isQueuedPrompt(item: WorkItem): boolean {
-  return !isToolGroup(item) && item.payload.type === "user_message";
+/// These rows stay in chronological order outside the work fold.
+function alwaysVisible(item: WorkItem): item is AgentEvent {
+  return !isToolGroup(item) && (item.payload.type === "user_message" || item.payload.type === "task_list_updated");
 }
 
-/// A stretch of a turn's work between queued prompts: the items to hide behind
-/// one summary line, and the prompt that ends the stretch (`null` on the last).
 export type TurnSegment = {
   items: WorkItem[];
   /// A call in this stretch is still awaiting its result, so it draws unfolded
   /// until that lands.
   running: boolean;
-  prompt: AgentEvent | null;
+  trailingRow: AgentEvent | null;
   toolCalls: number;
   messages: number;
   /// Rendered rows in `items` — zero means the segment draws no summary line,
@@ -117,7 +109,7 @@ export type TurnSegment = {
   rows: number;
 };
 
-/// Cuts a turn's work at each queued prompt, for the collapsed view.
+/// Cuts a turn's work at each queued prompt or checklist, for the collapsed view.
 ///
 /// Hiding the work flattens its order: with every row between them gone, the
 /// prompts all bunch together above the final answer, which misplaces the one
@@ -144,8 +136,8 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
       (e) => e.payload.type === "tool_call_started" && !resultByCallId.has(e.payload.callId),
     );
 
-  const push = (prompt: AgentEvent | null) => {
-    const running = prompt !== null && items.some(pending);
+  const push = (trailingRow: AgentEvent | null) => {
+    const running = trailingRow !== null && items.some(pending);
     let toolCalls = 0;
     let messages = 0;
     let rows = 0;
@@ -159,13 +151,13 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
       if (item.payload.type === "assistant_text") messages += 1;
       if (rendersRow(item)) rows += 1;
     }
-    segments.push({ items, running, prompt, toolCalls, messages, rows });
+    segments.push({ items, running, trailingRow, toolCalls, messages, rows });
     items = [];
   };
 
   for (const item of turn.work) {
-    if (isQueuedPrompt(item)) {
-      push(item as AgentEvent);
+    if (alwaysVisible(item)) {
+      push(item);
       continue;
     }
     items.push(item);
@@ -320,6 +312,7 @@ const RENDERS = new Set([
   // Only ever reached by a *queued* prompt. An ordinary one is a turn's header
   // rather than its work, so it never enters `work` for this to be asked about.
   "user_message",
+  "task_list_updated",
   "assistant_text",
   "reasoning",
   "tool_call_started",
@@ -600,7 +593,7 @@ function groupTurns(events: AgentEvent[], subagentIds: Set<string>): Turn[] {
     // Queued prompts stay on screen through a collapse, so they are not rows
     // the toggle has to account for. Without this a turn whose only extra row is
     // a queued prompt offers a toggle that reveals nothing.
-    const alwaysShown = work.filter(isQueuedPrompt).length;
+    const alwaysShown = work.filter(alwaysVisible).length;
     turns.push({
       ...rest,
       finalText,
@@ -749,6 +742,7 @@ function build(
   events: AgentEvent[];
   /// The same main-thread events, cut into user-prompt-to-turn-completed spans.
   turns: Turn[];
+  todos: Todo[] | null;
   subagents: SubagentRun[];
   subagentById: Map<string, SubagentRun>;
   resultByCallId: Map<string, ToolResult>;
@@ -938,12 +932,14 @@ function build(
   }
 
   const mainThread = events.filter((event) => !event.subagent);
+  const { rows: conversation, current: todos } = checklistHistory(mainThread);
 
   return {
     events: mainThread,
     // `subagentById` is keyed by the spawning call's id, so its key set is
     // exactly the calls that render as a `SubagentRow` and must not group.
-    turns: groupTurns(mainThread, new Set(subagentById.keys())),
+    turns: groupTurns(conversation, new Set(subagentById.keys())),
+    todos,
     // Newest first. The map is keyed in spawn order, which put the run the
     // reader is waiting on at the bottom of a list that only ever grows — and
     // the panel keeps its scroll position, so a long session opened the tab on
@@ -1003,7 +999,12 @@ export function drawsSameTurn(a: TurnView, b: TurnView): boolean {
       if (!isToolGroup(x) || !isToolGroup(y) || !sameItems(x.calls, y.calls)) return false;
       for (const call of x.calls) if (call.payload.type === "tool_call_started") calls.push(call.payload.callId);
     } else {
-      if (x !== y) return false;
+      if (x !== y) {
+        if (x.id !== y.id || x.payload.type !== "task_list_updated" || y.payload.type !== "task_list_updated") return false;
+        const next = y.payload.todos;
+        if (x.payload.todos.length !== next.length ||
+          x.payload.todos.some((item, j) => item.content !== next[j].content || item.status !== next[j].status)) return false;
+      }
       if (x.payload.type === "tool_call_started") calls.push(x.payload.callId);
     }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ChevronRight, Square } from "lucide-react";
 
 import BotAvatar from "@/components/BotAvatar";
@@ -6,6 +6,7 @@ import EventRow from "@/components/chat/EventRow";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compactTokens } from "@/lib/format";
+import { checklistHistory } from "@/lib/todos";
 import { subagentBrief } from "@/lib/tools";
 import type { SubagentRun } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
@@ -158,6 +159,7 @@ function RunRow({
   // A run whose spawn carries no brief and which has filed no events of its own
   // expands onto an empty box. Events arrive as it works, so this flips back on
   // by itself.
+  const rows = useMemo(() => open ? checklistHistory(run.events).rows : [], [open, run.events]);
   const hasContent = run.events.length > 0 || (run.spawn != null && hasBrief(run.spawn));
 
   return (
@@ -247,7 +249,7 @@ function RunRow({
             )
           )}
 
-          {run.events.map((event) => (
+          {rows.map((event) => (
             <EventRow key={event.id} event={event} resultByCallId={resultByCallId} />
           ))}
         </div>

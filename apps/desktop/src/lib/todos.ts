@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@/types/events";
+import type { AgentEvent, ToolResult } from "@/types/events";
 
 export type Todo = {
   content: string;
@@ -20,7 +20,8 @@ export type Todo = {
 /// checklist" are two questions, and the row's arguments have to be dropped on
 /// the first rather than the second or a merge expands onto its own JSON.
 export function isTodoCall(toolName: string): boolean {
-  return toolName === "TodoWrite" || toolName === "todo_write" || toolName === "update_plan";
+  return toolName === "TodoWrite" || toolName === "todo_write" || toolName === "update_plan"
+    || /^mcp__carbon_progress_*__update_checklist$/.test(toolName);
 }
 
 type Written = { merge: boolean; items: { id?: string; content?: string; status: Todo["status"] }[] };
@@ -52,7 +53,7 @@ function written(input: unknown): Written | null {
     ];
   });
 
-  return items.length > 0 ? { merge: call.merge === true, items } : null;
+  return rows.length === 0 || items.length > 0 ? { merge: call.merge === true, items } : null;
 }
 
 /// The task list a single call carries, or `null` where it carries none.
@@ -82,6 +83,7 @@ export function todoList(toolName: string, input: unknown): Todo[] | null {
 /// carries; an id the list has not met is appended where it brings text of its
 /// own and dropped where it does not, since a row with no words is not a row.
 function fold(previous: Todo[] | null, call: Written): Todo[] | null {
+  if (!call.merge && !call.items.length) return [];
   if (!call.merge || !previous) {
     const list = call.items.flatMap((item) =>
       item.content ? [{ content: item.content, status: item.status, id: item.id }] : [],
@@ -125,69 +127,82 @@ export function startsNewList(previous: Todo[] | null, next: Todo[]): boolean {
   return !next.some((todo) => before.has(todo.content));
 }
 
-/// The session's current task list.
-///
-/// **Read back out of the log rather than tracked in a map**, the bargain the
-/// context ring already makes: everything moving this list is persisted, so a
-/// reopened session shows what it showed live and nothing has to be kept in
-/// step with the turn.
-///
-/// The walk runs **forwards**, since a merge update only means anything against
-/// the list it updates — a backwards walk stopping at the newest call reads the
-/// last tick as the whole list.
-///
-/// A finished list is **kept**, not retired. It is the record of what the turn
-/// actually did, which is worth as much as the list of what is left.
-///
-/// **Claude Code's `TaskCreate`/`TaskUpdate` build the list one task a call**
-/// (v2.1.322), and the id an update names exists only in the create's *result*
-/// (`tool_use_result.task.id`, echoed as "Task #1 created"), so this walk reads
-/// completions too. A create landing on a list with nothing left open starts a
-/// new one: the CLI numbers tasks for the whole session and never retires
-/// them, so without that every plan the session ever made stacks up here.
-export function currentTodos(events: AgentEvent[]): Todo[] | null {
-  let list: Todo[] | null = null;
-  const creating = new Map<string, Todo>();
+/// Fold one agent’s events into checklists anchored at their first report.
+export function checklistHistory(events: AgentEvent[]) {
+  const results = new Map<string, ToolResult>();
+  for (const { payload } of events) {
+    if (payload.type === "tool_call_completed") results.set(payload.callId, payload.result);
+  }
+  const cards = new Map<AgentEvent, Todo[]>();
+  const consumed = new Set<AgentEvent>();
+  let anchor: AgentEvent | null = null;
+  let list: Todo[] = [];
+  let turn = 0;
+  let lastWriteTurn = 0;
+
   for (const event of events) {
-    // A child runs its own context and keeps its own list, so folding its
-    // writes in here lets a subagent replace what the conversation is tracking
-    // — and `startsNewList` then reads that as news and drags the pane open on
-    // somebody else's work. `subagent` is `null` for the main thread.
-    if (event.subagent) continue;
-    const payload = event.payload;
-    if (payload.type === "tool_call_completed") {
-      const created = creating.get(payload.callId);
-      if (!created || !list) continue;
-      creating.delete(payload.callId);
-      const id = payload.result.isError ? null : createdTaskId(payload.result);
-      // A create that failed, or answered with no id an update could name, made no task.
-      list = id ? list.map((todo) => (todo === created ? { ...todo, id } : todo)) : list.filter((todo) => todo !== created);
+    const p = event.payload;
+    if (p.type === "user_message" && !p.queued) turn++;
+    let next: Todo[];
+    let newPlan = false;
+    if (p.type === "task_list_updated") {
+      next = p.todos;
+      newPlan = startsNewList(list, next);
+    } else if (p.type === "tool_call_started") {
+      const result = results.get(p.callId);
+      if (result?.isError) continue;
+      const input = (p.input ?? {}) as Record<string, unknown>;
+      if (p.name === "TaskCreate") {
+        if (typeof input.subject !== "string" || !input.subject) continue;
+        const id = result && createdTaskId(result);
+        if (result && !id) continue;
+        newPlan = list.every((todo) => todo.status === "completed");
+        const todo: Todo = { content: input.subject, status: "pending", ...(id && { id }) };
+        next = [...(newPlan ? [] : list), todo];
+      } else if (p.name === "TaskUpdate") {
+        if (!list.some((todo) => todo.id !== undefined && todo.id === input.taskId)) continue;
+        next = input.status === "deleted" ? list.filter((todo) => todo.id !== input.taskId)
+          : list.map((todo) => todo.id !== input.taskId ? todo : {
+              ...todo,
+              status: typeof input.status === "string" ? statusOf(input.status) : todo.status,
+              content: typeof input.subject === "string" && input.subject ? input.subject : todo.content,
+            });
+      } else if (isTodoCall(p.name)) {
+        const call = written(p.input);
+        if (!call) continue;
+        next = fold(list, call) ?? [];
+        newPlan = !call.merge && startsNewList(list, next);
+      } else {
+        continue;
+      }
+    } else {
       continue;
     }
-    if (payload.type !== "tool_call_started") continue;
-    const input = (payload.input ?? {}) as Record<string, unknown>;
-    if (payload.name === "TaskCreate") {
-      if (typeof input.subject !== "string" || !input.subject) continue;
-      const todo: Todo = { content: input.subject, status: "pending" };
-      const open: Todo[] = list?.some((item) => item.status !== "completed") ? list : [];
-      list = [...open, todo];
-      creating.set(payload.callId, todo);
-    } else if (payload.name === "TaskUpdate") {
-      if (!list || typeof input.taskId !== "string") continue;
-      const { taskId, status, subject } = input;
-      list = status === "deleted"
-        ? list.filter((todo) => todo.id !== taskId)
-        : list.map((todo) => todo.id !== taskId ? todo : {
-            ...todo,
-            status: typeof status === "string" ? statusOf(status) : todo.status,
-            content: typeof subject === "string" && subject ? subject : todo.content,
-          });
-    } else if (isTodoCall(payload.name)) {
-      const call = written(payload.input);
-      if (call) list = fold(list, call);
+
+    consumed.add(event);
+    if (next.length === 0) {
+      const deleted = p.type === "tool_call_started" && p.name === "TaskUpdate";
+      if (anchor && (deleted || list.some((todo) => todo.status !== "completed"))) cards.delete(anchor);
+      anchor = null;
+    } else {
+      if (!anchor || (newPlan && (turn !== lastWriteTurn || list.every((t) => t.status === "completed")))) {
+        anchor = event;
+      }
+      cards.set(anchor, next);
     }
+    list = next;
+    lastWriteTurn = turn;
   }
-  return list && list.length > 0 ? list : null;
+  const rows = consumed.size === 0 ? events : events.flatMap((event): AgentEvent[] => {
+    const todos = cards.get(event);
+    if (todos) return [{ ...event, payload: { type: "task_list_updated", todos } }];
+    return consumed.has(event) ? [] : [event];
+  });
+  return { rows, current: list.length ? list : null };
+}
+
+export function currentTodos(events: AgentEvent[]): Todo[] | null {
+  return checklistHistory(events.filter((event) => !event.subagent)).current;
 }
 
 function createdTaskId(result: { text: string; structured?: unknown }): string | null {

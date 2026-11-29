@@ -47,6 +47,22 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(item.model, "vendor/model")
     }
 
+    func testChecklistUpdatesInPlaceAndSurvivesCollapse() throws {
+        let data = Data(#"""
+        [
+          {"id":"plan","sessionId":"s","payload":{"type":"tool_call_started","callId":"a","name":"update_plan","input":{"plan":[{"step":"Read","status":"inProgress"}]}}},
+          {"id":"done","sessionId":"s","payload":{"type":"task_list_updated","todos":[{"content":"Read","status":"completed"}]}},
+          {"id":"end","sessionId":"s","payload":{"type":"turn_completed","status":"success"}}
+        ]
+        """#.utf8)
+        let events = try JSONDecoder().decode([AgentEvent].self, from: data)
+        let turn = try XCTUnwrap(buildTurns(events, busy: false).first)
+        XCTAssertEqual(turn.work.count, 1)
+        guard case .checklist(let id, let tasks) = turn.segments.first?.prompt else { return XCTFail("missing checklist") }
+        XCTAssertEqual(id, "plan")
+        XCTAssertEqual(tasks.first?.status, "completed")
+    }
+
     func testToolInputUpdatesKeepOneTranscriptRow() throws {
         let data = Data(#"[{"id":"start","sessionId":"s","payload":{"type":"tool_call_started","callId":"call","name":"read_file","toolType":"file_read","input":{}}},{"id":"update","sessionId":"s","payload":{"type":"tool_call_updated","callId":"call","input":{"path":"/repo/main.swift"}}}]"#.utf8)
         let events = try JSONDecoder().decode([AgentEvent].self, from: data)

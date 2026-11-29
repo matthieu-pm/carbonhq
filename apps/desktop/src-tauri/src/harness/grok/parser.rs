@@ -153,7 +153,7 @@ pub enum GrokUpdate {
     /// A one-line recap grok writes after each turn, for its own session list.
     LastTurnSummary,
     ConfigOptionUpdate,
-    Plan,
+    Plan { entries: Vec<crate::events::ChecklistItem> },
     #[serde(other)]
     Unknown,
 }
