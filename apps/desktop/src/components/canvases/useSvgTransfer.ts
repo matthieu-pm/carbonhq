@@ -7,6 +7,7 @@ import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Layer, Document } from "./document";
 import { importSvg } from "./svgImport.js";
+import { measureExport } from "./measureExport";
 import { exportSvg } from "./svgExport.js";
 import { checkMediaBytes, importMedia, mediaExtensions, mediaType } from "./mediaImport";
 
@@ -107,7 +108,8 @@ export function useSvgTransfer(
   }
   async function output(save: boolean) {
     if (!doc || !selected) return;
-    const markup = exportSvg(doc, selected.id);
+    const board = root.current?.querySelector<HTMLElement>(".ce-board");
+    const markup = exportSvg(doc, selected.id, board ? measureExport(doc, selected, board) : undefined);
     if (!save) {
       await navigator.clipboard.writeText(markup);
       setNotice("Copied as SVG.");

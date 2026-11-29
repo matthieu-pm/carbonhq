@@ -12,12 +12,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
   type PointerEvent,
 } from "react";
 import {
   degrees,
-  layerAppearance,
+  boardLayerStyle,
+  usesFlow,
   newLayer,
   percent,
   resolve,
@@ -345,7 +345,7 @@ export function CanvasBoard({
       return;
     }
     if (!draw) select(layer?.id ?? null);
-    if (!draw && !corner && (!layer || find(layer.parent)?.style.display === "flex")) {
+    if (!draw && !corner && (!layer || usesFlow(find(layer.parent)))) {
       setMeasuring(false);
       return;
     }
@@ -436,21 +436,14 @@ export function CanvasBoard({
     setDrag(null);
   }
   const activeLayer = drag?.mode === "move" || drag?.mode === "resize" ? drag.layer : undefined;
-  function render(l: Layer, flex: boolean, contents?: React.ReactNode): React.ReactNode {
+  function render(l: Layer, inFlow: boolean, contents?: React.ReactNode): React.ReactNode {
     const body =
       l.kind === "Text"
         ? l.text
-        : (contents ?? scene.tree.children.get(l.id)?.map((c) => render(c, l.style.display === "flex")));
+        : (contents ?? scene.tree.children.get(l.id)?.map((c) => render(c, usesFlow(l))));
     function element(current: Drag | null) {
       const g = geometry(l, current);
-      const style: CSSProperties = {
-        ...layerAppearance({ ...l, style: g.style }, doc.tokens),
-        position: flex ? "relative" : "absolute",
-        left: flex ? undefined : g.x,
-        top: flex ? undefined : g.y,
-        flexShrink: 0,
-        boxSizing: "border-box",
-      };
+      const style = boardLayerStyle({ ...l, ...g }, doc.tokens, inFlow);
       return (
         <div key={l.id} data-layer={l.id} aria-label={l.name} style={style}>
           {l.path ? <VectorShape layer={l} tokens={doc.tokens} zoom={viewport.zoom} /> : l.video ?

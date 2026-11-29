@@ -48,7 +48,7 @@ import { CanvasBoard, type Tool } from "./CanvasBoard";
 import { CanvasCamera, zoomAt, initialView } from "./canvasCamera";
 import { CanvasToolPalette } from "./CanvasToolPalette";
 import { ToolButton } from "./EditorControls";
-import { uid } from "./document";
+import { uid, usesFlow } from "./document";
 import { pageLayers, graphicsScene } from "./graphicsScene";
 import { LayerTree } from "./LayerTree";
 import "./editor.css";
@@ -335,7 +335,7 @@ export function CanvasEditor({
       ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) &&
       editingLayers &&
       !target.closest("button") &&
-      (!selected.parent || tree.byId.get(selected.parent)?.style.display !== "flex")
+      (!selected.parent || !usesFlow(tree.byId.get(selected.parent)))
     ) {
       const n = e.shiftKey ? 10 : 1;
       e.preventDefault();
@@ -549,8 +549,7 @@ export function CanvasEditor({
           </div>
           {!embedded && <aside className="ce-inspector" hidden={!controlsOpen} aria-label="Canvas inspector">
             <header className="ce-inspector-head">
-              {svgActions}
-              <span aria-live="polite">{saving ? "Saving…" : ""}</span>
+              <span className="ce-inspector-status" aria-live="polite">{saving ? "Saving…" : "Inspector"}</span>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><button className="ce-zoom" aria-label="Canvas renderer">
                   {renderer} <ChevronDown size={12} /></button></DropdownMenuTrigger>
@@ -580,6 +579,7 @@ export function CanvasEditor({
             {controlsOpen && notices}
             <div className="ce-scroll">
               <CanvasInspector
+                actions={svgActions}
                 tree={tree}
                 key={selected?.id ?? page.id}
                 doc={doc}

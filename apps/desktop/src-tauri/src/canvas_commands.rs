@@ -78,6 +78,7 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
                 include_bytes!("../../src/components/canvases/tokenModel.js").as_slice(),
             )?;
             Module::declare(ctx.clone(), "svgImport.js", include_bytes!("../../src/components/canvases/svgImport.js").as_slice())?;
+            Module::declare(ctx.clone(), "svgLayout.js", include_bytes!("../../src/components/canvases/svgLayout.js").as_slice())?;
             Module::declare(ctx.clone(), "svgExport.js", include_bytes!("../../src/components/canvases/svgExport.js").as_slice())?;
             let (module, ready) = Module::declare(
                 ctx.clone(),
