@@ -56,18 +56,27 @@ export default function Orb({
   label?: string;
   className?: string;
 }) {
-  const orb = (
-    <LatticeOrb
-      variant={VARIANT[state]}
-      size={size}
-      label={label}
-      className={cn("shrink-0 text-foreground will-change-transform", className)}
-      style={{ "--orb-fg": "currentColor" } as CSSProperties}
-    />
-  );
-
+  // Our classes sit on a wrapper, never on the lattice's root: that root sets
+  // its own `color` at the same specificity as `text-foreground`, so which won
+  // would hang on stylesheet order. With `--orb-fg: currentColor` it inherits
+  // the wrapper's ink instead. Callers also position the mark through
+  // `className` (FloatingComposer pins it `absolute`), which needs the outermost
+  // element.
+  //
   // The lattice always announces itself, falling back to its own task word
   // ("Working…"). Most sites sit it beside a visible label, so without one of
   // ours it is decoration and reading both would say the state twice.
-  return label ? orb : <span aria-hidden className="inline-flex shrink-0">{orb}</span>;
+  return (
+    <span
+      aria-hidden={label ? undefined : true}
+      className={cn("inline-flex shrink-0 text-foreground will-change-transform", className)}
+    >
+      <LatticeOrb
+        variant={VARIANT[state]}
+        size={size}
+        label={label}
+        style={{ "--orb-fg": "currentColor" } as CSSProperties}
+      />
+    </span>
+  );
 }
