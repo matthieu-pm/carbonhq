@@ -1169,6 +1169,7 @@ fn as_questions(
     Some((
         PendingRequest::for_questions(request),
         AgentEventPayload::QuestionsAsked {
+            reply_as_message: None,
             request_id: request_id.to_string(),
             tool_use_id: request.tool_use_id.clone(),
             questions,

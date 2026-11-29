@@ -37,7 +37,7 @@ export default function QuestionRequest({
   /// Keyed by each question's verbatim text, because that is the key the
   /// harness matches on. A question the user skipped is absent rather than
   /// empty.
-  onAnswer: (answers: Record<string, string>) => void;
+  onAnswer: (answers: Record<string, string>) => void | Promise<boolean>;
   /// Whether the card takes focus on mount. False for a split pane that is
   /// not the focused one — see the effect below.
   autoFocus?: boolean;
@@ -132,11 +132,12 @@ export default function QuestionRequest({
         defaultItem={saved?.item}
         onItemChange={persist}
         onChange={persist}
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
           if (sent) return;
           setSent(true);
-          onAnswer(collectAnswers(new FormData(event.currentTarget), questions));
+          const delivered = await onAnswer(collectAnswers(new FormData(event.currentTarget), questions));
+          if (delivered === false) setSent(false);
         }}
       >
         {/* One question needs no "1 of 1". */}

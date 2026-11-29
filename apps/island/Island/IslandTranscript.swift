@@ -17,7 +17,7 @@ struct IslandTranscript: View {
 
     var body: some View {
         let busy = store.items[key]?.busy ?? false
-        let turns = buildTurns(store.transcripts[key]?.events ?? [], busy: busy).turns
+        let turns = buildTurns(store.transcripts[key]?.events ?? [], busy: busy, asks: store.asks[key] ?? []).turns
         let live = busy && turns.last?.running == true
         let shown = Array(turns.suffix(count))
         let earlier = count < turns.count || store.transcripts[key]?.olderBefore != nil

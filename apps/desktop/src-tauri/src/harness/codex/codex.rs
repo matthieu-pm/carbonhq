@@ -320,7 +320,7 @@ pub async fn init(
                 eprintln!("Failed to read Codex stdout: {error}");
             }
             let mapper = mapper::Mapper::new(reader.session_id.clone(), seq.clone());
-            questions::retire(&reader, &mapper, |_, _| true);
+            questions::retire(&reader, &mapper, questions::End::Child);
             crate::session::settle_dead_child(&reader.session_id, Codex, &seq, &status, &queued,
                 "Codex stopped before the turn finished", &reader.app).await;
         }
@@ -673,7 +673,7 @@ async fn read_stdout(
 
         if method == "serverRequest/resolved" {
             if let Some(id) = rpc::RequestId::of(&params["requestId"]) {
-                questions::retire(handles, &mapper, |rpc_id, _| *rpc_id == id);
+                questions::retire(handles, &mapper, questions::End::Resolved(&id));
             }
             continue;
         }
@@ -695,6 +695,15 @@ async fn read_stdout(
                 };
                 archived_image = archived.is_some();
                 params["item"]["savedPath"] = json!(archived);
+            }
+        }
+        if method == "item/started" && params["item"]["type"] == "userMessage"
+            && matches!(transport.as_ref(), Some(Transport::Rpc(thread)) if params["threadId"] == thread.id)
+        {
+            if let Some(client_id) = params["item"]["clientId"].as_str() {
+                if let Err(err) = questions::finish_async(&handles.pending, client_id, &handles.session_id, &seq, &handles.app).await {
+                    eprintln!("Could not record the Codex question answer: {err}");
+                }
             }
         }
         let event = match parser::parse_notification(&method, params) {
@@ -730,11 +739,13 @@ async fn read_stdout(
         // something already over.
         if let Transport::Rpc(thread) = transport {
             match &event {
-                parser::CodexEvent::TurnStarted(turn) => {
+                parser::CodexEvent::TurnStarted(turn) if turn.thread_id == thread.id => {
                     *thread.turn_id.lock().await = Some(turn.turn.id.clone());
                 }
-                parser::CodexEvent::TurnCompleted(turn) => {
-                    questions::retire(handles, &mapper, |_, turn_id| turn_id == turn.turn.id);
+                parser::CodexEvent::TurnCompleted(turn) if turn.thread_id == thread.id => {
+                    questions::retire(handles, &mapper, questions::End::Turn {
+                        id: &turn.turn.id, completed: matches!(turn.turn.status, parser::TurnStatus::Completed),
+                    });
                     *thread.turn_id.lock().await = None;
                 }
                 _ => {}
@@ -752,6 +763,7 @@ async fn read_stdout(
         };
 
         for agent_event in mapper.map(event) {
+            questions::hold_async(&handles.pending, &agent_event);
             crate::session::ingest(&ingest, agent_event, &handles.app).await;
         }
         if archived_image {

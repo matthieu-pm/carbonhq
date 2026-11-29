@@ -429,12 +429,18 @@ impl Mapper {
         match done.item {
             ThreadItem::Other => Vec::new(),
 
-            ThreadItem::AgentMessage { id, text, .. } => {
+            ThreadItem::AgentMessage { id, text, questions } => {
                 let mut out = self.close_block(&id);
-                out.push(self.event(AgentEventPayload::AssistantText {
+                let history = self.event(AgentEventPayload::AssistantText {
                     block: Some(block_ref(&id)),
                     text,
-                }));
+                });
+                let card = questions.filter(|qs| self.current.is_none() && !qs.is_empty())
+                    .map(|qs| super::questions::async_card(&id, history.id.clone(), qs));
+                out.push(history);
+                if let Some(card) = card {
+                    out.push(self.event(card));
+                }
                 out
             }
 
@@ -1235,6 +1241,21 @@ mod tests {
                     .is_none());
             }
         }
+    }
+
+    #[test]
+    fn async_question_message_opens_one_card_instead_of_a_bullet_list() {
+        let item = json!({"threadId":"t","turnId":"u","item":{
+            "type":"agentMessage","id":"call_1","phase":"final_answer","delivery":"async",
+            "text":"Change the image or the timing?\n- Image\n- Timing",
+            "questions":[{"title":"Change the image or the timing?","options":["Image","Timing"]},
+                         {"title":"Which shot?","options":null}]
+        }});
+        let events = map_one(&mut mapper(), "item/completed", item);
+        assert!(matches!(&events[..], [history, event] if matches!(history.payload, AgentEventPayload::AssistantText { .. }) && matches!(&event.payload,
+            AgentEventPayload::QuestionsAsked { request_id, questions, .. }
+                if request_id == &history.id && questions.len() == 2 && questions[0].options[1].label == "Timing"
+                    && questions.iter().all(|q| q.free_text))));
     }
 
     /// Codex echoes the prompt back as an item. Carbon already minted its own

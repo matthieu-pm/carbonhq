@@ -716,6 +716,7 @@ async fn read_stdout(
             // Registered before it is emitted, so a reader answering the frame
             // it appears cannot beat the entry that resolves the answer.
             let asked = mapper.synthesize(AgentEventPayload::QuestionsAsked {
+                reply_as_message: None,
                 request_id,
                 tool_use_id,
                 questions,

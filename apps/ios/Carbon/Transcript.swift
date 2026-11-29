@@ -254,8 +254,11 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
 /// The desktop's `buildTranscript`, cut down to what the phone draws:
 /// subagents' own events are skipped, a call joins its result on `callId` and
 /// is pending only while the session is busy, and runs of one tool group.
-func buildTurns(_ events: [AgentEvent], busy: Bool) -> (turns: [Turn], needsEarlierTasks: Bool) {
-    var removed = Set<String>()
+func buildTurns(_ events: [AgentEvent], busy: Bool, asks: [AgentEvent] = []) -> (turns: [Turn], needsEarlierTasks: Bool) {
+    var removed = Set(asks.compactMap { event -> String? in
+        guard case .questionsAsked(let ask) = event.payload, ask.replyAsMessage == true else { return nil }
+        return ask.requestId
+    })
     for event in events {
         if case .turnReplayed(let prompt, let replacement) = event.payload,
            let start = events.firstIndex(where: { $0.id == prompt }),

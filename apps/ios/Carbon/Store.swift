@@ -435,15 +435,18 @@ final class Store {
     }
 
     /// Answers keyed by each question's own text, which is how the CLI matches them.
-    func answer(_ key: SessionKey, requestId: String, answers: [String: String]) async {
+    @discardableResult
+    func answer(_ key: SessionKey, requestId: String, answers: [String: String]) async -> Bool {
         do {
-            _ = try await connections[key.server]?.call("answer_questions", [
+            _ = try await call(key.server, "answer_questions", [
                 "sessionId": .string(key.id), "requestId": .string(requestId),
                 "answers": .object(answers.mapValues(JSON.string)),
             ], as: JSON.self)
             retire(key, requestId)
+            return true
         } catch {
             lastError = error.localizedDescription
+            return false
         }
     }
 
@@ -555,10 +558,14 @@ final class Store {
         if !e.payload.isTransient, transcripts[key] != nil { transcripts[key]?.append(e) }
     }
 
-    /// Drops a session's cards once nothing could answer them: no turn
-    /// running and no background task left — the server's own rule.
+    /// An async question can still take a follow-up when the session is idle.
     private func strand(_ key: SessionKey) {
-        if items[key]?.busy != true && (tasks[key] ?? 0) == 0 { asks[key] = nil }
+        guard items[key]?.busy != true, (tasks[key] ?? 0) == 0 else { return }
+        asks[key]?.removeAll { event in
+            if case .questionsAsked(let request) = event.payload { return request.replyAsMessage != true }
+            return true
+        }
+        if asks[key]?.isEmpty == true { asks[key] = nil }
     }
 }
 

@@ -35,7 +35,7 @@ use crate::harness::rpc::{spawn_writer, Outbound, Pending};
 /// an error. The case this covers is the child that stays alive and stops
 /// answering, where Send and Stop would otherwise hang with nothing on screen
 /// saying why.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A JSON-RPC error object, kept whole rather than flattened to a string.
 ///
@@ -175,6 +175,13 @@ impl RpcClient {
         params: Value,
         timeout: Duration,
     ) -> Result<Value> {
+        self.begin_request(method, params, timeout)?.await
+    }
+
+    /// Enqueues a request under the caller's lock and waits for its reply after release.
+    pub(super) fn begin_request<'a>(
+        &'a self, method: &'a str, params: Value, timeout: Duration,
+    ) -> Result<impl std::future::Future<Output = Result<Value>> + 'a> {
         let id = self.next_id.fetch_add(1, Relaxed);
         let rx = self.pending.register(id);
 
@@ -184,7 +191,7 @@ impl RpcClient {
             return Err(err);
         }
 
-        self.pending.wait(&id, rx, timeout, method, "the agent").await
+        Ok(async move { self.pending.wait(&id, rx, timeout, method, "the agent").await })
     }
 
     /// Sends a notification: no id, so nothing to wait for.

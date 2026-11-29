@@ -2202,6 +2202,7 @@ impl SessionManager {
             return desk.answer(request_id, &answers, app);
         }
 
+        let _sending = Sending::enter().await;
         let slot = self.slot(session_id).await;
         let mut guard = slot.lock().await;
         live(&mut guard, session_id)?
@@ -3447,6 +3448,13 @@ impl Session {
         }
 
         let pending = if let Transport::Rpc(thread) = &self.stdin {
+            if let Some(prompt) = crate::harness::codex::questions::follow_up(
+                &self.pending_permissions, request_id, &answers,
+            ) {
+                return crate::harness::codex::questions::submit_async(
+                    self, thread, request_id, prompt, answers.is_empty(), app,
+                ).await;
+            }
             crate::harness::codex::questions::respond(
                 &self.pending_permissions, &thread.client, request_id, &answers,
             )?

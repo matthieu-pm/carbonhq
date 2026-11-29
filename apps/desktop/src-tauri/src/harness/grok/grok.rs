@@ -1096,6 +1096,7 @@ async fn raise_request(
             hold(handles, &request_id, pending);
 
             mapper.synthesize(AgentEventPayload::QuestionsAsked {
+                reply_as_message: None,
                 request_id,
                 tool_use_id: request.tool_call_id.clone(),
                 questions,

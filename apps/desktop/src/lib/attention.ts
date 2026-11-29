@@ -14,7 +14,7 @@ import type { SessionIndexItem, SessionStatus } from "@/types/events";
 /// at a time and unread is unread either way.
 export function attentionCount(
   statusBySession: Record<string, SessionStatus>,
-  asksBySession: Record<string, string[]>,
+  asksBySession: Record<string, readonly unknown[]>,
   items: Pick<SessionIndexItem, "sessionId" | "status">[],
 ): number {
   const persisted = new Map(items.map((item) => [item.sessionId, item.status]));
