@@ -61,7 +61,8 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// v28 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import and the design guide.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
 
@@ -152,6 +153,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -1513,6 +1515,17 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(react.version(), 27);
+        let style = |property: &str, value: &str| canvas::LayerAction::Style {
+            id: "layer".into(), property: property.into(), value: Some(value.into()), pairs: vec![],
+        };
+        let version = |command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() });
+        let html = version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
+            page: "page".into(), parent: None, markup: Some("<div/>".into()), file: None, stdin: None,
+        }));
+        assert_eq!(html.version(), 28);
+        assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
+        assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
+            action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 28);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1533,7 +1546,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react])
+            .chain([&preview, &svg, &vector, &measure, &react, &html])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

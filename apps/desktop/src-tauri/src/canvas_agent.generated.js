@@ -1203,8 +1203,11 @@ var CanvasAgent = (function(exports) {
 		yellow: "#ffff00",
 		yellowgreen: "#9acd32"
 	};
-	function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPaint) {
-		const paintColor = (value, opacity) => tokenPaint?.(value, opacity) ?? color(value, opacity);
+	function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPaint, inherited = {}) {
+		const paintColor = (value, opacity, current) => {
+			const paint = tokenPaint && value?.toLowerCase() === "currentcolor" ? current : value;
+			return tokenPaint?.(paint, opacity) ?? color(paint, opacity);
+		};
 		const { root, ids, styles } = xml(markup), rules = stylesheet(styles), dropped = /* @__PURE__ */ new Set();
 		const frame = newLayer("Frame", page, parent, x, y), layers = [frame];
 		frame.name = root.a.id || root.a["aria-label"] || "SVG";
@@ -1327,7 +1330,7 @@ var CanvasAgent = (function(exports) {
 			if (s.fill !== "none") {
 				const fill = newEffect("Fill"), g = paintRef(s.fill);
 				Object.assign(fill.fields, {
-					color: paintColor(s.fill),
+					color: paintColor(s.fill, void 0, s.color),
 					opacity: pct(s["fill-opacity"])
 				});
 				if (g?.stops.length) {
@@ -1369,7 +1372,7 @@ var CanvasAgent = (function(exports) {
 				const stroke = newEffect("Stroke"), scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 				const first = paintRef(s.stroke)?.stops[0];
 				Object.assign(stroke.fields, {
-					color: paintColor(first?.color ?? s.stroke, s["stroke-opacity"]),
+					color: paintColor(first?.color ?? s.stroke, s["stroke-opacity"], s.color),
 					width: Math.max(0, length$2(s["stroke-width"], 1) * scale) + "px",
 					cap: ["round", "square"].includes(s["stroke-linecap"]) ? s["stroke-linecap"] : "butt",
 					join: ["round", "bevel"].includes(s["stroke-linejoin"]) ? s["stroke-linejoin"] : "miter",
@@ -1379,7 +1382,7 @@ var CanvasAgent = (function(exports) {
 			}
 			layers.push(layer);
 		}
-		visit(root, identity, {}, 1, 1);
+		visit(root, identity, inherited, 1, 1);
 		for (const [key, axis] of [["width", "x"], ["height", "y"]]) {
 			const children = layers.slice(1);
 			const min = children.length ? Math.min(...children.map((l) => l[axis])) : 0;
@@ -1423,6 +1426,48 @@ var CanvasAgent = (function(exports) {
 		if (matches.length !== 1) throw Error("Expected one canvas token named " + variable[1]);
 		return matches[0];
 	}
+	var svgPaintStyles = /* @__PURE__ */ new Set([
+		"color",
+		"fill",
+		"fill-opacity",
+		"fill-rule",
+		"stroke",
+		"stroke-width",
+		"stroke-opacity",
+		"stroke-linecap",
+		"stroke-linejoin",
+		"stroke-dasharray",
+		"opacity",
+		"stop-color",
+		"stop-opacity"
+	]);
+	var svgTags = new Set("svg g defs symbol use path line polygon polyline circle ellipse rect linearGradient radialGradient stop title desc".split(" "));
+	var svgAttrs = new Set("id aria-label xmlns xmlns:xlink viewBox preserveAspectRatio width height transform x y x1 x2 y1 y2 cx cy r rx ry points d href xlink:href gradientUnits gradientTransform offset".split(" "));
+	function prepareSvg(root) {
+		for (const node of [root, ...root.querySelectorAll("*")]) {
+			if (!svgTags.has(node.localName)) throw Error("Unsupported SVG element: " + node.localName);
+			for (const declaration of (node.getAttribute("style") ?? "").split(";")) {
+				if (!declaration.trim()) continue;
+				const colon = declaration.indexOf(":");
+				const key = declaration.slice(0, colon).trim().toLowerCase();
+				const value = declaration.slice(colon + 1).trim();
+				const dimension = node === root && (key === "width" || key === "height");
+				if (colon < 1 || !svgPaintStyles.has(key) && !dimension || !CSS.supports(key, value)) throw Error("Unsupported SVG style: " + declaration);
+				if (dimension && !/^(?:0|(?:\d*\.)?\d+(?:px|pt|pc|in|cm|mm))$/i.test(value)) throw Error("Use an absolute SVG dimension: " + declaration);
+				node.setAttribute(key, value);
+			}
+			node.removeAttribute("style");
+			for (const { name, value } of node.attributes) {
+				if (!svgAttrs.has(name) && !svgPaintStyles.has(name)) throw Error("Unsupported SVG attribute: " + name);
+				if (value.includes("var(") && ![
+					"color",
+					"fill",
+					"stroke",
+					"stop-color"
+				].includes(name)) throw Error("Unsupported SVG token on " + name);
+			}
+		}
+	}
 	function applyStyles(node, layer, textStyle, tokens) {
 		for (const declaration of (node.getAttribute("style") ?? "").split(";")) {
 			if (!declaration.trim()) continue;
@@ -1462,15 +1507,16 @@ var CanvasAgent = (function(exports) {
 			if (layers.length >= 2e3 || depth > 48) throw Error("HTML exceeds the layer or nesting limit.");
 			const tag = node.localName;
 			if (tag === "svg") {
+				prepareSvg(node);
 				const svg = importSvg(node.outerHTML, {
 					page,
 					parent: owner
 				}, (paint, opacity) => {
-					const token = tokenFor(paint, doc.tokens);
+					const token = paint?.startsWith("@") ? doc.tokens.find((t) => "@" + t.id === paint) : tokenFor(paint, doc.tokens);
 					if (!token) return;
 					if (token.kind !== "Color" || opacity != null && Number(opacity) !== 1) throw Error("SVG token paint requires a Color token at full paint opacity.");
 					return "@" + token.id;
-				});
+				}, { color: inherited.color ?? "black" });
 				if (svg.dropped.length) throw Error("Unsupported SVG content: " + svg.dropped.join(", "));
 				layers.push(...svg.layers);
 				return;
@@ -1502,11 +1548,11 @@ var CanvasAgent = (function(exports) {
 				if (["flex", "inline-flex"].includes(node.style.display)) layer.style.flexDirection = "row";
 				applyStyles(node, layer, textStyle, doc.tokens);
 			}
+			const { color, ...font } = textStyle;
+			Object.assign(layer.style, font);
 			if (kind === "Text") {
 				if (node.childElementCount) throw Error("Nested markup in text requires separate text layers.");
 				layer.text = node.textContent.replace(/[\t\n\r ]+/g, " ");
-				const { color, ...style } = textStyle;
-				Object.assign(layer.style, style);
 				if (color) layer.effects[0].fields.color = color;
 			} else if (kind === "Rectangle") {
 				const image = node.getAttribute("src") || "";
@@ -1515,9 +1561,15 @@ var CanvasAgent = (function(exports) {
 					type: "Image",
 					image
 				});
-			} else for (const child of node.childNodes) walk(child, layer.id, textStyle, depth + 1);
+			} else {
+				const childStyle = { color };
+				for (const key of Object.keys(font)) childStyle[key] = "inherit";
+				for (const child of node.childNodes) walk(child, layer.id, childStyle, depth + 1);
+			}
 		}
-		for (const node of template.content.childNodes) walk(node, parent, {}, 0);
+		const roots = [...template.content.childNodes].filter((node) => node.nodeType !== 8 && (node.nodeType !== 3 || node.data.trim()));
+		if (roots.length !== 1) throw Error("Provide one HTML group per call. Wrap sibling elements in a div.");
+		walk(roots[0], parent, {}, 0);
 		if (!layers.length || layers.length > 2e3) throw Error("Provide between 1 and 2,000 canvas layers.");
 		doc.elements.push(...layers);
 		return layers.map((l) => l.id);
@@ -29016,7 +29068,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			"flow",
 			"media"
 		].includes(args.op)) await loadBoardFonts(doc);
-		if (group === "layer" && args.op === "html") return result(doc, { ids: importHtml(doc, args) });
+		if (group === "layer" && args.op === "html") {
+			const ids = importHtml(doc, args);
+			await checkCanvasImportSize(doc, location, true);
+			return result(doc, { ids });
+		}
 		if (group === "layer" && args.op === "media") {
 			const bytes = Uint8Array.fromBase64(input);
 			const { layers, root, dropped } = await importMedia(new File([bytes], args.path.split(/[\\/]/).pop()), args.page, args.parent);

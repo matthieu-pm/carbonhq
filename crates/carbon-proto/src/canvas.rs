@@ -756,6 +756,22 @@ impl CanvasCommand {
         }
     }
 
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            match action {
+                LayerAction::Html { .. } => true,
+                LayerAction::Style { property, value, pairs, .. } =>
+                    property.contains('=') || value.is_none() || !pairs.is_empty(),
+                _ => false,
+            }
+        }
+        match self {
+            Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
+            _ => false,
+        }
+    }
+
     /// Whether the command creates or edits a React layer, which an app before protocol v27 cannot parse.
     pub fn needs_react(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {

@@ -303,6 +303,7 @@ export async function render(raw, command, input, size, location, font) {
   if (geometry) await loadBoardFonts(doc);
   if (group === "layer" && args.op === "html") {
     const ids = importHtml(doc, args);
+    await checkCanvasImportSize(doc, location, true);
     return result(doc, { ids });
   }
   if (group === "layer" && args.op === "media") {

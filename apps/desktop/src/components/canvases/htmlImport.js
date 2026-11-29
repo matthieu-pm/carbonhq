@@ -12,6 +12,40 @@ function tokenFor(value, tokens) {
   return matches[0];
 }
 
+const svgPaintStyles = new Set([
+  "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+  "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "opacity", "stop-color", "stop-opacity",
+]);
+
+const svgTags = new Set("svg g defs symbol use path line polygon polyline circle ellipse rect linearGradient radialGradient stop title desc".split(" "));
+const svgAttrs = new Set(("id aria-label xmlns xmlns:xlink viewBox preserveAspectRatio width height transform x y x1 x2 y1 y2 " +
+  "cx cy r rx ry points d href xlink:href gradientUnits gradientTransform offset").split(" "));
+
+function prepareSvg(root) {
+  for (const node of [root, ...root.querySelectorAll("*")]) {
+    if (!svgTags.has(node.localName)) throw Error("Unsupported SVG element: " + node.localName);
+    for (const declaration of (node.getAttribute("style") ?? "").split(";")) {
+      if (!declaration.trim()) continue;
+      const colon = declaration.indexOf(":");
+      const key = declaration.slice(0, colon).trim().toLowerCase();
+      const value = declaration.slice(colon + 1).trim();
+      const dimension = node === root && (key === "width" || key === "height");
+      if (colon < 1 || (!svgPaintStyles.has(key) && !dimension) || !CSS.supports(key, value))
+        throw Error("Unsupported SVG style: " + declaration);
+      if (dimension && !/^(?:0|(?:\d*\.)?\d+(?:px|pt|pc|in|cm|mm))$/i.test(value))
+        throw Error("Use an absolute SVG dimension: " + declaration);
+      node.setAttribute(key, value);
+    }
+    node.removeAttribute("style");
+    for (const { name, value } of node.attributes) {
+      if (!svgAttrs.has(name) && !svgPaintStyles.has(name))
+        throw Error("Unsupported SVG attribute: " + name);
+      if (value.includes("var(") && !["color", "fill", "stroke", "stop-color"].includes(name))
+        throw Error("Unsupported SVG token on " + name);
+    }
+  }
+}
+
 function applyStyles(node, layer, textStyle, tokens) {
   for (const declaration of (node.getAttribute("style") ?? "").split(";")) {
     if (!declaration.trim()) continue;
@@ -53,13 +87,16 @@ export function importHtml(doc, { page, parent = null, markup }) {
     if (layers.length >= 2000 || depth > 48) throw Error("HTML exceeds the layer or nesting limit.");
     const tag = node.localName;
     if (tag === "svg") {
+      prepareSvg(node);
       const svg = importSvg(node.outerHTML, { page, parent: owner }, (paint, opacity) => {
-        const token = tokenFor(paint, doc.tokens);
+        const token = paint?.startsWith("@")
+          ? doc.tokens.find(t => "@" + t.id === paint)
+          : tokenFor(paint, doc.tokens);
         if (!token) return;
         if (token.kind !== "Color" || (opacity != null && Number(opacity) !== 1))
           throw Error("SVG token paint requires a Color token at full paint opacity.");
         return "@" + token.id;
-      });
+      }, { color: inherited.color ?? "black" });
       if (svg.dropped.length) throw Error("Unsupported SVG content: " + svg.dropped.join(", "));
       layers.push(...svg.layers);
       return;
@@ -84,21 +121,26 @@ export function importHtml(doc, { page, parent = null, markup }) {
       if (["flex", "inline-flex"].includes(node.style.display)) layer.style.flexDirection = "row";
       applyStyles(node, layer, textStyle, doc.tokens);
     }
+    const { color, ...font } = textStyle;
+    Object.assign(layer.style, font);
     if (kind === "Text") {
       if (node.childElementCount) throw Error("Nested markup in text requires separate text layers.");
       layer.text = node.textContent.replace(/[\t\n\r ]+/g, " ");
-      const { color, ...style } = textStyle;
-      Object.assign(layer.style, style);
       if (color) layer.effects[0].fields.color = color;
     } else if (kind === "Rectangle") {
       const image = node.getAttribute("src") || "";
       if (!embeddedImage.test(image)) throw Error("img requires an embedded PNG, JPEG, GIF or WebP data URL.");
       Object.assign(layer.effects[0].fields, { type: "Image", image });
     } else {
-      for (const child of node.childNodes) walk(child, layer.id, textStyle, depth + 1);
+      const childStyle = { color };
+      for (const key of Object.keys(font)) childStyle[key] = "inherit";
+      for (const child of node.childNodes) walk(child, layer.id, childStyle, depth + 1);
     }
   }
-  for (const node of template.content.childNodes) walk(node, parent, {}, 0);
+  const roots = [...template.content.childNodes].filter(node =>
+    node.nodeType !== 8 && (node.nodeType !== 3 || node.data.trim()));
+  if (roots.length !== 1) throw Error("Provide one HTML group per call. Wrap sibling elements in a div.");
+  walk(roots[0], parent, {}, 0);
   if (!layers.length || layers.length > 2000) throw Error("Provide between 1 and 2,000 canvas layers.");
   doc.elements.push(...layers);
   return layers.map(l => l.id);
