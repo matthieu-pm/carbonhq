@@ -240,7 +240,7 @@ pub(crate) use download::prepare_canvas_renderer;
 static CANVAS_PROFILE: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
 /// Measure a saved Canvas in a blank tab isolated from agent browsing sessions.
-pub(crate) async fn render_canvas(engine: &str, args: Value, size: [u16; 2]) -> Result<String, String> {
+pub(crate) async fn render_canvas(engine: &str, args: Value, size: [u16; 2], capture: Option<&str>) -> Result<String, String> {
     static RENDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _held = RENDER.lock().await;
     let tab = create_tab(&CANVAS_PROFILE, "about:blank", None).await?;
@@ -252,10 +252,10 @@ pub(crate) async fn render_canvas(engine: &str, args: Value, size: [u16; 2]) -> 
         automation::cdp(tab, "Emulation.setDeviceMetricsOverride", json!({
             "width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": false,
         })).await?;
-        automation::eval(tab, r#"(() => {
+        let setup = r#"(() => {
             const meta = document.createElement('meta');
             meta.httpEquiv = 'Content-Security-Policy';
-            meta.content = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:";
+            meta.content = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:; CAPTURE_POLICY";
             document.head.append(meta);
             // about:blank has secure random bytes but lacks the secure-context UUID convenience method.
             crypto.randomUUID ??= () => {
@@ -266,9 +266,35 @@ pub(crate) async fn render_canvas(engine: &str, args: Value, size: [u16; 2]) -> 
             };
             document.body.style.margin = '0';
             document.documentElement.style.height = '100%';
-        })()"#).await?;
+        })()"#;
+        let policy = if capture.is_some() {
+            "frame-src about:; script-src 'unsafe-inline' blob:;"
+        } else {
+            ""
+        };
+        automation::eval(tab, &setup.replace("CAPTURE_POLICY", policy)).await?;
+        if capture.is_some() {
+            automation::eval(tab, include_str!("../canvas_capture.generated.js")).await?;
+        }
+
         automation::eval(tab, engine).await?;
         let value = automation::eval(tab, &format!("CanvasAgent.render(...{args})")).await?;
+        if let Some(format) = capture {
+            let reply = if format == "pdf" {
+                automation::cdp(tab, "Page.printToPDF", json!({
+                    "printBackground": true, "preferCSSPageSize": true, "displayHeaderFooter": false
+                })).await?
+            } else {
+                automation::cdp(tab, "Emulation.setDefaultBackgroundColorOverride",
+                    json!({"color":{"r":0,"g":0,"b":0,"a":0}})).await?;
+                automation::cdp(tab, "Page.captureScreenshot", json!({
+                    "format":"png", "captureBeyondViewport":true,
+                    "clip":{"x":0,"y":0,"width":value["width"],"height":value["height"],"scale":1}
+                })).await?
+            };
+            let bytes = reply["data"].as_str().ok_or("Missing canvas file")?;
+            return Ok(json!({"data":{"bytes":bytes}}).to_string());
+        }
         value.as_str().map(str::to_owned).ok_or_else(|| "Missing Canvas renderer result".into())
     }.await;
     close_tab(&CANVAS_PROFILE, tab).await?;

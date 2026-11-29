@@ -309,6 +309,11 @@ Use `carbon canvas projects` to find attached project paths. Inside an attached 
 
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.
 
+After each meaningful section, run `canvas screenshot LAYER` (or `canvas preview screenshot LAYER` for unsaved edits). Open the printed PNG path with your image tool. Check spacing, type, contrast, alignment and clipping. Fix any problems and screenshot again before moving on. Use `--scale 2` for detail or `--out PATH` to keep a named copy. Match the editor with `--viewport`, `--board-size` and `--board-font`.
+
+Use `canvas export LAYER --format png --scale 2 --out cover.png` or `canvas export FRAME1 FRAME2 --format pdf --out deck.pdf`. PDF pages follow argument order and fit each layer. Use `canvas export --page PAGE_ID --format pdf --out page.pdf` for every top-level layer on a page in document order.
+
+
 When editing a frame for a user, build it in view with `preview layer` and `preview effect`. Each command updates the open board. Use the returned IDs for subsequent edits. `preview read` includes your unsaved layers. Finish with `preview save` to commit the edits together or `preview cancel` to discard them. All Carbon harnesses supply the session ID. Ending the turn discards pending edits.
 
 Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands for document edits. Use `--help` on a group to discover its actions. Headless edits work on the target machine, including with `--machine`.

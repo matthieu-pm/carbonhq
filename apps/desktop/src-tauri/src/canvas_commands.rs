@@ -56,7 +56,7 @@ const AGENT: &str = include_str!("canvas_agent.generated.js");
 
 fn needs_renderer(command: &Cmd) -> bool {
     match command {
-        Cmd::ExportSvg(_) | Cmd::Effect(EffectAction::Opacity { .. }) => true,
+        Cmd::Screenshot { .. } | Cmd::Export { .. } | Cmd::ExportSvg(_) | Cmd::Effect(EffectAction::Opacity { .. }) => true,
         Cmd::Layer(a) => {
             matches!(
                 a,
@@ -98,7 +98,20 @@ async fn execute(raw: String, req: &CanvasRequest, input: String) -> Result<(Str
                 location,
                 req.board_font
             ]);
-            let output = crate::headless::render_canvas(AGENT, args, size)
+            let capture = match &command {
+                Cmd::Screenshot { scale, .. } => {
+                    ensure!((1..=2).contains(scale), "Choose screenshot scale 1 or 2");
+                    Some("png")
+                }
+                Cmd::Export { format, scale, layers, page, .. } => {
+                    ensure!(matches!(format.as_str(), "png" | "pdf"), "Choose PNG or PDF");
+                    ensure!(scale.is_finite() && *scale > 0.0, "Invalid scale");
+                    ensure!(page.is_some() == layers.is_empty(), "Choose layers or a page");
+                    Some(format.as_str())
+                }
+                _ => None,
+            };
+            let output = crate::headless::render_canvas(AGENT, args, size, capture)
                 .await
                 .map_err(anyhow::Error::msg)?;
             return Ok((raw, serde_json::from_str(&output)?));
@@ -481,6 +494,7 @@ async fn preview(
                 return Ok(json!({"revision": current}));
             }
             ImportSvg(a) => Cmd::ImportSvg(a),
+            Screenshot { id, scale, out } => Cmd::Screenshot { id, scale, out },
             ExportSvg(a) => Cmd::ExportSvg(a),
             Read => Cmd::Read,
             Layer(action) => Cmd::Layer(action),
@@ -631,7 +645,7 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             matches!(
                 &req.command,
                 Read | ImportSvg(_)
-                    | ExportSvg(_)
+                    | Screenshot { .. } | Export { .. } | ExportSvg(_)
                     | Page(_)
                     | Layer(_)
                     | Effect(_)

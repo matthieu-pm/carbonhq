@@ -28864,6 +28864,10 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		});
 		document.body.append(board);
 		const { group, args } = JSON.parse(command);
+		if (group === "screenshot" || group === "export") {
+			await loadBoardFonts(doc);
+			return globalThis.CanvasCapture.prepare(doc, board, group, args);
+		}
 		if (group === "export-svg" || [
 			"measure",
 			"align",

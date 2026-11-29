@@ -90,8 +90,14 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             *session = super::parent_session_id();
         }
     }
+    let mut binary_output = None;
     let mut output = None;
     match &mut args.command {
+        CanvasCommand::Screenshot { out, .. } | CanvasCommand::Preview { action: PreviewAction::Screenshot { out, .. }, .. } => {
+            binary_output = Some(out.take().map(std::path::PathBuf::from).unwrap_or_else(||
+                std::env::temp_dir().join(format!("carbon-canvas-{}.png", uuid::Uuid::new_v4()))));
+        }
+        CanvasCommand::Export { out, .. } => binary_output = Some(std::path::PathBuf::from(&*out)),
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -154,6 +160,14 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
+            if let Some(path) = binary_output {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let encoded = data.pointer("/data/bytes").and_then(|v| v.as_str()).ok_or("Missing canvas file")?;
+                let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+                std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                println!("{}", path.display());
+                return Ok(());
+            }
             if let Some(path) = output {
                 let markup = data
                     .pointer("/data/markup")

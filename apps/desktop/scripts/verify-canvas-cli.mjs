@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, rm, writeFile, access, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,7 +39,7 @@ function run(args, expectedError) {
     assert.equal(result.status, 0, args.join(" ") + "\n" + result.stderr);
   }
   count++;
-  if (!expectedError) return JSON.parse(result.stdout);
+  if (!expectedError) return args.includes("screenshot") || args.includes("export") ? result.stdout.trim() : JSON.parse(result.stdout);
 }
 
 try {
@@ -167,6 +167,12 @@ try {
   assert.equal(box.width, 134);
   const starBox = sized("layer","measure",star);
   assert.equal(starBox.x, 156);
+  const png = path.join(home, "review.png");
+  assert.equal(run(["--viewport","1000x700","--board-size","800x600","preview","screenshot", grid, "--scale", "2", "--out", png]), png);
+  const header = await readFile(png);
+  assert.equal(header.subarray(1, 4).toString(), "PNG");
+  assert.equal(header.readUInt32BE(16), 600);
+  assert.equal(header.readUInt32BE(20), 360);
   assert.match(sized("export-svg",grid).markup, /translate\(156 /);
   sized("layer","flow",grid,"free");
   assert.deepEqual(sized("layer","measure", childId), box);
@@ -227,6 +233,10 @@ try {
   assert.match(video.poster,/^data:image\/jpeg;base64,/);
   const saved = run(["read"]);
   const committed = run(["preview","save"]).revision;
+  const pdf = path.join(home, "frames.pdf");
+  assert.equal(run(["export", grid, childId, "--format", "pdf", "--out", pdf]), pdf);
+  assert.equal((await readFile(pdf)).subarray(0, 5).toString(), "%PDF-");
+
   assert.equal(run(["layer","measure",image]).data.width,1);
   run(["--revision",saved.revision,"layer","shape-count",star,"11"], /revision changed/i);
   run(["--revision",committed,"layer","shape-count",star,"11"]);

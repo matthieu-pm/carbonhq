@@ -60,6 +60,29 @@ pub enum CanvasCommand {
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
     ExportSvg(ExportSvg),
+    /// Render a layer and print the PNG path.
+    Screenshot {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2)))]
+        scale: u8,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        out: Option<String>,
+    },
+    /// Export one layer to PNG or one or more layers to PDF.
+    Export {
+        #[cfg_attr(feature = "clap", arg(required_unless_present = "page", conflicts_with = "page"))]
+        layers: Vec<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, value_parser = ["png", "pdf"]))]
+        format: String,
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.0))]
+        scale: f64,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        out: String,
+    },
     /// List attached projects that can own canvases.
     Projects,
     /// Attach the selected project to Carbon.
@@ -133,6 +156,15 @@ pub enum PreviewAction {
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
     ExportSvg(ExportSvg),
+    /// Render a layer and print the PNG path.
+    Screenshot {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2)))]
+        scale: u8,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        out: Option<String>,
+    },
     /// Read this session's draft, or the saved canvas before its first edit.
     Read,
     /// Preview a layer edit and return its layer ID.
