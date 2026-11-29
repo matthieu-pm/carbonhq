@@ -121,7 +121,7 @@ import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
-import Rail, { RAIL_W, type RailPlace } from "@/components/layout/Rail";
+import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
 import { applyIssueView, type SavedIssueView } from "@/lib/issueViews";
@@ -627,19 +627,7 @@ function App() {
   const issuesOpen = designOpen ? designPlace === "issues" : codingIssuesOpen;
   const spacesOpen = designOpen ? designPlace === "spaces" : codingSpacesOpen;
   const canvasHome = designOpen && designPlace === "home";
-  const [peek, setPeek] = useState<RailPlace | null>(null);
-  const peekTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
-  const hoverPeek = (place: RailPlace, over: boolean) => {
-    if (over) {
-      window.clearTimeout(peekTimer.current);
-      setPeek(place);
-    } else {
-      window.clearTimeout(peekTimer.current);
-      // Leave time to cross the gap from the rail button to its card.
-      peekTimer.current = window.setTimeout(() => setPeek(current => current === place ? null : current), 200);
-    }
-  };
+  const { peek, hoverPeek, closePeek } = useSidebarPeek();
   const preview = collapsed ? peek : null;
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [pageRequest, setPageRequest] = useState<{ target: PageTarget; serial: number } | null>(null);
@@ -755,7 +743,7 @@ function App() {
     canvasLibrary.setLocation(canvasRoot);
     canvasLibrary.select(null);
     setSettingsOpen(false);
-    setPeek(null);
+    closePeek();
   };
   // The shell hides only once the lazy page has committed (`SettingsReady`
   // shares its Suspense boundary), or a first open drew a frame of bare window.
@@ -2096,7 +2084,7 @@ function App() {
   // whole window, so they close too.
   const goToSession = (go: () => void) => {
     setDesignOpen(false);
-    setPeek(null);
+    closePeek();
     setSpacesOpen(false);
     setIssuesOpen(false);
     closeSettings();
@@ -2109,7 +2097,7 @@ function App() {
     setDesignOpen(false);
     setSpacesOpen(false);
     setIssuesOpen(false);
-    setPeek(null);
+    closePeek();
     closeSettings();
   };
 
@@ -2117,7 +2105,7 @@ function App() {
     if (canvasHome && !settingsOpen) return openCanvasHome();
     setDesignOpen(true);
     setDesignPlace("home");
-    setPeek(null);
+    closePeek();
     closeSettings();
   };
 
@@ -2216,7 +2204,7 @@ function App() {
     const target = next.place;
     arrivingRef.current = placeKey(target);
     setNavHistory(next.history);
-    setPeek(null);
+    closePeek();
     if (target.page === "settings") {
       setSettingsTab(target.tab);
       setSettingsOpen(true);
@@ -2624,7 +2612,7 @@ function App() {
   };
 
   const toggleSidebar = () => {
-    setPeek(null);
+    closePeek();
     setCollapsed((prev) => !prev);
   };
   useHotkey("sidebar.toggle", toggleSidebar);
@@ -2901,7 +2889,7 @@ function App() {
   // chord that closed it would have to pick somewhere to land, which is the
   // guess `goToSession` exists so nothing has to make.
   const openSpaces = () => {
-    setPeek(null);
+    closePeek();
     setPagePickerOpen(false);
     closeSettings();
     if (designOpen) setDesignPlace("spaces");
@@ -2917,7 +2905,7 @@ function App() {
   }, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
-    setPeek(null);
+    closePeek();
     closeSettings();
     if (designOpen) setDesignPlace("issues");
     else { setSpacesOpen(false); setIssuesOpen(true); }
@@ -3098,7 +3086,7 @@ function App() {
       closeSettings();
       setDesignOpen(true);
       setDesignPlace("home");
-      setPeek(null);
+      closePeek();
     },
     openBeside: openCanvasBeside,
     navigate: forward => {
@@ -3192,7 +3180,7 @@ function App() {
   const separatorX = !breadcrumb && headerSidebarWidth >= SIDEBAR_MIN ? RAIL_W + headerSidebarWidth : 0;
   const separatorRight = separatorX ? separatorX + 1 : 0;
   const tabsStart = separatorRight ? separatorRight + TABS_PAST_SEPARATOR : 0;
-  const openSettings = () => { setPeek(null); setSettingsOpen(true); };
+  const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
       place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
@@ -3475,7 +3463,7 @@ function App() {
                     setDesignOpen(true);
                     setDesignPlace("home");
                     closeSettings();
-                    if (!canvasLibrary.active) setPeek(null);
+                    if (!canvasLibrary.active) closePeek();
                   } : undefined}
                   onSidebarWidth={setCanvasSidebarWidth} onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
               </CanvasComposerSlot.Provider>
@@ -3522,7 +3510,7 @@ function App() {
       summaryOpen={summaryShown}
       summaryKey={summaryId ?? undefined}
       overlay={singleDrop && <DropZone region={singleDrop.region} label={singleDrop.label} />}
-      sidebar={preview === (issuesOpen ? "issues" : "home") ? null : issuesOpen ? issuesSidebar : homeSidebar}
+      sidebar={issuesOpen ? issuesSidebar : homeSidebar}
       header={
         <div className="flex">
         <WindowToolbar fullscreen={fullscreen} className={cn("min-w-0 flex-1", dock.active && "@container/main-rail")}>
@@ -3950,15 +3938,15 @@ function App() {
       )}
     </AppShell>
     </div>
-    {(preview === "home" || preview === "issues" || preview === "settings") && (
-      <FloatingSidebar onHover={over => hoverPeek(preview, over)}>
-        {preview === "home" ? homeSidebar : preview === "issues" ? issuesSidebar : (
-          <Suspense fallback={null}>
-            <SettingsNavigation tab={settingsTab} onTabChange={tab => { setSettingsTab(tab); openSettings(); }} />
-          </Suspense>
-        )}
-      </FloatingSidebar>
-    )}
+    {collapsed && <MountOnce when={preview === "home"}>
+      <FloatingSidebar open={preview === "home"} onHover={over => hoverPeek("home", over)}>{homeSidebar}</FloatingSidebar>
+    </MountOnce>}
+    {preview === "issues" && <FloatingSidebar onHover={over => hoverPeek("issues", over)}>{issuesSidebar}</FloatingSidebar>}
+    {preview === "settings" && <FloatingSidebar onHover={over => hoverPeek("settings", over)}>
+      <Suspense fallback={null}>
+        <SettingsNavigation tab={settingsTab} onTabChange={tab => { setSettingsTab(tab); openSettings(); }} />
+      </Suspense>
+    </FloatingSidebar>}
     {/* Outside `AppShell` on purpose: it is fixed to the window rather than
         placed in the layout, and the shell has no slot that isn't a pane. */}
     <NoticeStack

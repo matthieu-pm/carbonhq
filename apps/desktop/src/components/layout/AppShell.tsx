@@ -11,12 +11,7 @@ type AppShellProps = {
   /// The always-on navigation column at the window's left edge.
   rail: ReactNode;
   sidebar: ReactNode;
-  /// Where the task sidebar is: `docked` inside the sheet beside the content,
-  /// `peek` floating over it while the rail's Home is hovered, `hidden` gone.
-  sidebarMode?: "docked" | "peek" | "hidden";
-  /// The pointer entering or leaving the floating sidebar, so the peek holds
-  /// while it is over the card and not just over the button that opened it.
-  onPeekHover?: (over: boolean) => void;
+  sidebarMode?: "docked" | "hidden";
   /// A page that takes the whole sheet, sidebar included — Spaces, which has
   /// a sidebar of its own. Mounted whenever given; `pageOpen` says whether it
   /// is what shows.
@@ -70,7 +65,6 @@ export default function AppShell({
   rail,
   sidebar,
   sidebarMode = "docked",
-  onPeekHover,
   page,
   pageOpen = false,
   tall = false,
@@ -91,14 +85,12 @@ export default function AppShell({
   float,
   children,
 }: AppShellProps) {
-  const [sidebarPlace, setSidebarPlace] = useState(sidebarMode === "peek" ? "peek" : "docked");
   const [previousLayout, setPreviousLayout] = useState({ sidebarMode, pageOpen });
   const [sidebarMotion, setSidebarMotion] = useState(false);
   if (previousLayout.sidebarMode !== sidebarMode || previousLayout.pageOpen !== pageOpen) {
     setPreviousLayout({ sidebarMode, pageOpen });
     // Spaces replaces the task sidebar; changing pages must not animate it or the tabs.
     setSidebarMotion(previousLayout.pageOpen === pageOpen);
-    if (sidebarMode !== "hidden") setSidebarPlace(sidebarMode);
   }
   const [motionReady, setMotionReady] = useState(false);
   useEffect(() => setMotionReady(true), []);
@@ -143,14 +135,9 @@ export default function AppShell({
             reason: transcripts, scroll pins and drafts wait here, and
             `display: none` is what takes the browser's native view down. */}
         <div className={cn("flex min-w-0 flex-1", pageOpen && "hidden")}>
-        {sidebarPlace === "docked" && (
-          // Inside the sheet, half the frame's scrim: a strip of the same
-          // card rather than a second card, so list and conversation read as
-          // one place to work with the rail outside it.
-          <SlidingSidebar open={sidebarMode === "docked"} ready={motionReady}>
-          <SidebarFrame>{sidebar}</SidebarFrame>
-          </SlidingSidebar>
-        )}
+        <SlidingSidebar open={sidebarMode === "docked"} ready={motionReady}>
+          {(sidebarMode === "docked" || sidebarMotion) && <SidebarFrame>{sidebar}</SidebarFrame>}
+        </SlidingSidebar>
         {/* `min-w-0` is load-bearing: without it a wide code block in the transcript
           sets the flex item's floor and pushes the sidebar off-screen. */}
         <div className="content-backdrop flex min-w-0 flex-1 flex-col">
@@ -203,21 +190,7 @@ export default function AppShell({
         </div>
         <div className="w-2 shrink-0 bg-surface-frame" />
       </div>
-      {sidebarPlace === "peek" && (
-        // Floats over the sheet beside the rail, on the page's own fill and the
-        // sheet's 8px corner, so it reads as the docked strip lifted out.
-        <SlidingSidebar
-          floating
-          open={sidebarMode === "peek"}
-          ready={motionReady}
-          className={floatingSidebarClass}
-          style={floatingSidebarPosition}
-          onPointerEnter={() => sidebarMode === "peek" && onPeekHover?.(true)}
-          onPointerLeave={() => onPeekHover?.(false)}
-        >
-          {sidebar}
-        </SlidingSidebar>
-      )}
+
     </div>
   );
 }
@@ -226,12 +199,8 @@ export default function AppShell({
 function SlidingSidebar({
   open,
   ready,
-  floating = false,
-  className,
-  style,
   children,
-  ...props
-}: React.ComponentProps<"div"> & { open: boolean; ready: boolean; floating?: boolean }) {
+}: { open: boolean; ready: boolean; children: ReactNode }) {
   const body = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(240);
   useLayoutEffect(() => {
@@ -250,9 +219,8 @@ function SlidingSidebar({
 
   return (
     <div
-      {...props}
-      className={cn(floating ? "sidebar-floating" : "sidebar-docked", className)}
-      style={{ ...style, "--sidebar-width": `${width}px` } as CSSProperties}
+      className="sidebar-docked"
+      style={{ "--sidebar-width": `${width}px` } as CSSProperties}
       data-open={open}
       data-ready={ready}
       aria-hidden={!open}
@@ -274,18 +242,19 @@ const floatingSidebarClass = cn("absolute bottom-2.5 z-40 flex overflow-hidden r
 const floatingSidebarPosition = { left: RAIL_W + 2, top: "calc(var(--titlebar-h) + 0.125rem)" };
 
 /// Portalling outside the page keeps its navigation available above either window shell.
-export function FloatingSidebar({ children, onHover }: { children: ReactNode; onHover: (over: boolean) => void }) {
+export function FloatingSidebar({ children, open = true, onHover }: { children: ReactNode; open?: boolean; onHover: (over: boolean) => void }) {
   const card = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!open) return;
     const node = card.current!;
     const measure = () => setBrowserSidebarRect(node.getBoundingClientRect());
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => { observer.disconnect(); setBrowserSidebarRect(null); };
-  }, []);
+  }, [open]);
   return createPortal(
-    <div ref={card} className={cn(floatingSidebarClass, "sidebar-floating")} data-open="true"
+    <div ref={card} className={cn(floatingSidebarClass, "sidebar-floating")} data-open={open} inert={!open} aria-hidden={!open}
       style={floatingSidebarPosition} onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
       {children}
     </div>, document.body,

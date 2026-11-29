@@ -141,6 +141,12 @@ export default function SpacesView({ active, projects, visibleProjects, request,
     else editSpaceTabs((s) => updateSpaceView(s, current.id, { query }));
   };
   const closeSearch = () => { if (view.query) changeQuery(""); setSearchOpen(false); };
+  const openSearch = () => {
+    onNavigate?.();
+    onExpandSidebar?.();
+    setSearchOpen(true);
+    requestAnimationFrame(() => search.current?.focus());
+  };
   const nav = (action: () => void) => () => { onNavigate?.(); action(); };
 
   useEffect(() => {
@@ -176,14 +182,14 @@ export default function SpacesView({ active, projects, visibleProjects, request,
         {searchOpen || view.query
           ? <div className="spaces-nav spaces-search-field group mb-3">
               <Search />
-              <input ref={search} autoFocus={searchOpen && !peek} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
+              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && !peek} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
                 onChange={(e) => changeQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); closeSearch(); }}
                 onBlur={() => { if (!view.query) setSearchOpen(false); }} />
               {view.query && <Kbd className="hidden group-focus-within:inline-flex">Esc</Kbd>}
               <ShortcutKeys ids={["search"]} className="ml-auto group-focus-within:hidden" />
             </div>
-          : <button className="spaces-nav mb-3" onClick={nav(() => { onExpandSidebar?.(); setSearchOpen(true); })}><Search />Search<ShortcutKeys ids={["search"]} className="ml-auto" /></button>}
+          : <button className="spaces-nav mb-3" onClick={openSearch}><Search />Search<ShortcutKeys ids={["search"]} className="ml-auto" /></button>}
         {SECTIONS.map(({ id, label, Icon }) => <button key={id} className="spaces-nav" aria-current={listCurrent(view.section === id && !view.project)} onClick={nav(() => chooseSection(id))}><Icon />{label}</button>)}
         <div className="spaces-section-label">Recents</div>
         {recents.map((recent) => <button key={pageKey(recent)} className="spaces-nav" aria-current={current.page && current.page.revision === undefined && pageKey(current.page) === pageKey(recent) ? "page" : undefined} onClick={nav(() => openTab({ id: recent.id, server: recent.server }, recent.title))}>{recent.format === "opf" ? <Presentation /> : <FileText />}<span className="truncate">{recent.title}</span></button>)}
@@ -223,7 +229,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
         })}
       </main>
     </div>
-    {peek && onPeekHover && <FloatingSidebar onHover={onPeekHover}>{sidebar}</FloatingSidebar>}
+    {sidebarCollapsed && onPeekHover && <FloatingSidebar open={peek} onHover={onPeekHover}>{sidebar}</FloatingSidebar>}
     <LinearImportDialog open={importOpen} onOpenChange={setImportOpen} server={view.project ? serverOfPath(view.project) : LOCAL}
       projectPaths={view.project ? ownerProjects([view.project], serverOfPath(view.project)) : []}
       onImported={(imported) => {

@@ -258,10 +258,17 @@ export function CanvasLibrary({
       setLayout(action.layout);
     } else throw Error("Choose grid or list.");
   });
+  const activatePeekSearch = () => {
+    onPeekNavigate?.();
+    requestAnimationFrame(() => search.current?.focus());
+  };
   const searchBox = (floating = false) => (
-    <SidebarSearch label="Search canvases" focusOnMount={!floating} inputRef={floating ? undefined : search} open={searchOpen} value={query}
+    <SidebarSearch label="Search canvases" focusOnMount={!floating} onFocus={floating ? activatePeekSearch : undefined} inputRef={floating ? undefined : search} open={searchOpen} value={query}
       onOpenChange={(open) => {
-        if (open) { onPeekNavigate?.(); library.select(null); }
+        if (open) {
+          if (floating) activatePeekSearch();
+          library.select(null);
+        }
         setSearchOpen(open);
       }}
       onChange={(value) => {

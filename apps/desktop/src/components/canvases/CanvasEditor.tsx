@@ -320,7 +320,10 @@ export function CanvasEditor({
     >
       {(!collapsed || onPeekHover) && (
         <SidebarFrame onPeekHover={onPeekHover}>
-          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation" onClickCapture={onPeekNavigate}>
+          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation"
+            onClickCapture={onPeekNavigate && (event => {
+              if (event.target instanceof Element && event.target.closest("button, input, select, textarea, label")) onPeekNavigate();
+            })}>
             {!collapsed && resizeHandle}
             <header className="ce-title">
               <Layers size={15} />

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleDot } from "lucide-react";
 
 import { DoodleOutline18, FilesGlyph18, House3Glyph18 } from "@/components/icons/nucleo";
@@ -14,6 +14,26 @@ import { cn } from "@/lib/utils";
 export const RAIL_W = 52;
 
 export type RailPlace = "home" | "design" | "spaces" | "issues" | "settings";
+
+export function useSidebarPeek() {
+  const [peek, setPeek] = useState<RailPlace | null>(null);
+  const peekTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
+  const hoverPeek = (place: RailPlace, over: boolean) => {
+    window.clearTimeout(peekTimer.current);
+    if (over) {
+      setPeek(place);
+    } else {
+      // Leave time to cross the gap from the rail button to its card.
+      peekTimer.current = window.setTimeout(() => setPeek(current => current === place ? null : current), 200);
+    }
+  };
+  const closePeek = () => {
+    window.clearTimeout(peekTimer.current);
+    setPeek(null);
+  };
+  return { peek, hoverPeek, closePeek };
+}
 
 /// The always-on column at the window's left edge: where you are, and the
 /// app-wide controls that belong to no list. Sits on the frame, under the

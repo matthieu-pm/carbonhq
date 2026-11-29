@@ -7,7 +7,7 @@ import { Kbd } from "@/components/ui/kbd";
 
 export const sidebarRow = "w-full justify-start px-1.5 text-ui text-sidebar-foreground/80 transition-none hover:bg-sidebar-accent/50 hover:text-sidebar-foreground/80 active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-sidebar-accent/50";
 
-export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, inputRef, focusOnMount = true }: {
+export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, inputRef, onFocus, focusOnMount = true }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: string;
@@ -16,6 +16,7 @@ export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, 
   id?: string;
   inputRef?: Ref<HTMLInputElement>;
   focusOnMount?: boolean;
+  onFocus?: () => void;
 }) {
   const openedHere = useRef(false);
   if (!open) return (
@@ -27,7 +28,7 @@ export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, 
   return (
     <div className="group flex h-7 w-full items-center gap-1 border border-transparent px-1.5 text-ui">
       <Search className="size-3.5 shrink-0" />
-      <input ref={inputRef} autoFocus={focusOnMount || openedHere.current} id={id} type="text" value={value} placeholder="Search" aria-label={label}
+      <input ref={inputRef} onFocus={onFocus} autoFocus={focusOnMount || openedHere.current} id={id} type="text" value={value} placeholder="Search" aria-label={label}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
