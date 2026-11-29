@@ -28131,7 +28131,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	}
 	//#endregion
 	//#region src/components/canvases/measureExport.ts
-	function measureExport(doc, selected, board, origin = "border") {
+	function measureExport(doc, selected, board, origin = "border", inspect) {
 		const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
 		const children = /* @__PURE__ */ new Map();
 		for (const layer of doc.elements) {
@@ -28157,6 +28157,8 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		function append(layer, parent, inFlow) {
 			const node = document.createElement("div");
 			const style = boardLayerStyle(layer, doc.tokens, inFlow);
+			node.style.borderRadius = "var(--ce-layer-radius, 0px)";
+			node.style.setProperty("--ce-layer-radius", String(Reflect.get(style, "--ce-layer-radius") ?? "0px"));
 			Object.assign(node.style, style, {
 				left: inFlow ? "" : layer.x + "px",
 				top: inFlow ? "" : layer.y + "px",
@@ -28186,10 +28188,135 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 					height: rect.height
 				});
 			}
+			if (inspect) {
+				host.style.visibility = "visible";
+				host.style.pointerEvents = "auto";
+				for (const [id, node] of nodes) node.style.rotate = String(boardLayerStyle(layers.get(id), doc.tokens, false).rotate ?? "");
+				inspect(nodes);
+			}
 			return boxes;
 		} finally {
 			host.remove();
 		}
+	}
+	//#endregion
+	//#region src/components/canvases/codeExport.js
+	function fillImage(layer, effectId) {
+		const fill = layer.effects.find((effect) => effect.kind === "Fill" && effect.fields.type === "Image" && (effectId ? effect.id === effectId : effect.enabled));
+		const match = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(fill?.fields.image ?? "");
+		if (!match) throw Error("Choose an image fill on this layer.");
+		return {
+			mime: match[1],
+			base64: match[2]
+		};
+	}
+	var prop = (value) => "{" + JSON.stringify(value) + "}";
+	var kebab = (key) => key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+	function attributes(style, tailwind) {
+		const classes = [];
+		if (tailwind) for (const [key, raw] of Object.entries(style)) {
+			if (raw == null || raw === "" || /[\s"'[\]\\_]/.test(raw) || String(raw).includes("url(")) continue;
+			const unit = typeof raw === "number" && ["left", "top"].includes(key) ? "px" : "";
+			classes.push("[" + kebab(key) + ":" + raw + unit + "]");
+			delete style[key];
+		}
+		return (classes.length ? " className=" + prop(classes.join(" ")) : "") + " style=" + prop(style);
+	}
+	function vector(layer, tokens, index) {
+		const { width, height } = layer.path;
+		const markup = exportSvg({
+			elements: [{
+				...layer,
+				style: {
+					...layer.style,
+					rotate: "0deg",
+					opacity: "1"
+				}
+			}],
+			tokens
+		}, layer.id, /* @__PURE__ */ new Map([[layer.id, {
+			width,
+			height,
+			x: 0,
+			y: 0
+		}]]));
+		const svg = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
+		svg.setAttribute("width", "100%");
+		svg.setAttribute("height", "100%");
+		svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+		svg.setAttribute("preserveAspectRatio", "none");
+		svg.setAttribute("overflow", "visible");
+		function serialize(node) {
+			const attrs = Array.from(node.attributes, ({ name, value }) => {
+				if (name === "id") value = "paint" + index + "-" + value;
+				value = value.replace(/url\(#(\w+)\)/g, "url(#paint" + index + "-$1)");
+				return " " + name.replace(/-(\w)/g, (_, c) => c.toUpperCase()) + "=" + prop(value);
+			}).join("");
+			return "<" + node.tagName + attrs + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
+		}
+		return serialize(svg);
+	}
+	function exportCode(doc, root, options, measure) {
+		if (root.kind === "React") return {
+			jsx: root.code,
+			css: root.css
+		};
+		const boxes = measure(root);
+		const tokens = doc.tokens.map((t) => ({
+			...t,
+			value: "var(--" + CSS.escape(t.name.replace(/^--/, "")) + ")"
+		}));
+		const children = /* @__PURE__ */ new Map();
+		for (const layer of doc.elements) {
+			if (!children.has(layer.parent)) children.set(layer.parent, []);
+			children.get(layer.parent).push(layer);
+		}
+		const files = {};
+		let serial = 0;
+		function draw(layer, inFlow, depth) {
+			const index = serial++;
+			let style = boardLayerStyle(layer, tokens, inFlow);
+			if ("--ce-layer-radius" in style) {
+				const radius = style["--ce-layer-radius"];
+				delete style["--ce-layer-radius"];
+				style = {
+					borderRadius: radius,
+					...style
+				};
+			}
+			if (layer === root) {
+				Object.assign(style, {
+					position: "relative",
+					left: void 0,
+					top: void 0
+				});
+				for (const axis of ["width", "height"]) if (/%|fit-content|auto/.test(style[axis])) style[axis] = boxes.get(layer.id)[axis] + "px";
+			}
+			const attrs = (options.no_ids ? "" : " id=" + prop(layer.id)) + attributes(style, options.tailwind);
+			const indent = "  ".repeat(depth);
+			let body;
+			if (layer.kind === "Text") return indent + "<span" + attrs + ">" + prop(layer.text) + "</span>";
+			if (layer.kind === "Video") return indent + "<video" + attrs + " src=" + prop(layer.video) + " />";
+			if (layer.kind === "Vector") body = vector(layer, tokens, index);
+			else if (layer.kind === "React") {
+				const name = "CanvasLayer" + index;
+				files[name + ".tsx"] = (layer.css ? "import \"./" + name + ".css\";\n" : "") + layer.code;
+				if (layer.css) files[name + ".css"] = layer.css;
+				body = "<" + name + " />";
+			} else {
+				const nested = children.get(layer.id) ?? [];
+				body = nested.length ? "\n" + nested.map((l) => draw(l, usesFlow(layer), depth + 1)).join("\n") + "\n" + indent : "";
+			}
+			return indent + "<div" + attrs + ">" + body + "</div>";
+		}
+		const tree = draw(root, false, 1);
+		return {
+			jsx: Object.keys(files).filter((f) => f.endsWith(".tsx")).map((f) => {
+				const name = f.slice(0, -4);
+				return "import " + name + " from \"./" + name + "\";\n";
+			}).join("") + "export default function CanvasDesign() {\n  return (\n" + tree + "\n  );\n}\n",
+			files
+		};
 	}
 	//#endregion
 	//#region src/components/canvases/mediaImport.ts
@@ -28601,7 +28728,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	* The headless board can't run components, so a React layer that hugs its content
 	* measures as nothing. Refuse when one could change the answer, rather than report zero.
 	*/
-	function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
+	function measureHeadless(doc, layer, board, origin = "padding", exporting = false, inspect) {
 		const hugs = (l) => l.kind === "React" && ["width", "height"].some((axis) => sizingOf(l, axis) === "hug");
 		if (doc.elements.some(hugs)) {
 			const layers = new Map(doc.elements.map((l) => [l.id, l]));
@@ -28620,10 +28747,26 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
 			}
 		}
-		return measureExport(doc, layer, board, origin);
+		return measureExport(doc, layer, board, origin, inspect);
 	}
 	function apply(raw, command, input, board, parsed) {
 		const { group, args: a } = JSON.parse(command);
+		if (group === "fill-image") return JSON.stringify({ data: fillImage(selected(readDocument(raw), a.id), a.effect) });
+		if (group === "export-jsx" || group === "styles") {
+			const doc = parsed ?? readDocument(raw);
+			const measure = (layer, inspect) => measureHeadless(doc, layer, board, "border", group === "export-jsx", inspect);
+			if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a, measure) });
+			const remaining = new Set(a.ids);
+			const styles = Object.create(null);
+			for (const id of remaining) measure(selected(doc, id), (nodes) => {
+				for (const [key, node] of nodes) {
+					if (!remaining.delete(key)) continue;
+					const css = getComputedStyle(node);
+					styles[key] = Object.fromEntries(Array.from(css, (name) => [name, css.getPropertyValue(name)]));
+				}
+			});
+			return JSON.stringify({ data: styles });
+		}
 		if (group === "effect" && ["opacity", "reorder"].includes(a.op)) return effectEdit(readDocument(raw), a);
 		if (group !== "layer" && !(group === "export-svg" && board)) return execute(raw, command, input);
 		if ([
@@ -28864,7 +29007,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		});
 		document.body.append(board);
 		const { group, args } = JSON.parse(command);
-		if (group === "export-svg" || [
+		if ([
+			"styles",
+			"export-jsx",
+			"export-svg"
+		].includes(group) || [
 			"measure",
 			"align",
 			"sizing",

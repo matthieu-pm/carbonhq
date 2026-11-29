@@ -91,6 +91,8 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         }
     }
     let mut output = None;
+    let mut image_output = None;
+    let mut jsx = false;
     match &mut args.command {
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
@@ -119,6 +121,11 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             if markup.len() > 5 << 20 {
                 return Err("SVG exceeds 5 MB".into());
             }
+        }
+        CanvasCommand::FillImage { out, .. } => image_output = Some(std::mem::take(out)),
+        CanvasCommand::ExportJsx { out, .. } => {
+            jsx = true;
+            output = out.take();
         }
         CanvasCommand::ExportSvg(a)
         | CanvasCommand::Preview {
@@ -154,11 +161,59 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
+            if let Some(path) = image_output {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let encoded = data
+                    .pointer("/data/base64")
+                    .and_then(|v| v.as_str())
+                    .ok_or("Missing fill image")?;
+                let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                println!("{}", serde_json::json!({"path":path}));
+                return Ok(());
+            }
             if let Some(path) = output {
                 let markup = data
-                    .pointer("/data/markup")
+                    .pointer(if jsx { "/data/jsx" } else { "/data/markup" })
                     .and_then(|v| v.as_str())
-                    .ok_or("Missing SVG markup")?;
+                    .ok_or("Missing exported markup")?;
+                if jsx {
+                    let parent = std::path::Path::new(&path)
+                        .parent()
+                        .unwrap_or(std::path::Path::new("."));
+                    if let Some(files) = data
+                        .pointer("/data/files")
+                        .and_then(|value| value.as_object())
+                    {
+                        for (name, content) in files {
+                            let valid = name.split_once('.').is_some_and(|(stem, ext)| {
+                                matches!(ext, "css" | "tsx")
+                                    && stem
+                                        .strip_prefix("CanvasLayer")
+                                        .is_some_and(|n| n.parse::<usize>().is_ok())
+                            });
+                            if !valid {
+                                return Err("Invalid component filename".into());
+                            }
+                            let dest = parent.join(name);
+                            if dest == std::path::Path::new(&path) {
+                                return Err("Output collides with a component filename".into());
+                            }
+                            let source = content.as_str().ok_or("Missing component source")?;
+                            use std::io::Write;
+                            match std::fs::File::create_new(&dest) {
+                                Ok(mut f) => {
+                                    f.write_all(source.as_bytes()).map_err(|e| e.to_string())?
+                                }
+                                Err(e)
+                                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                                        && std::fs::read(&dest).ok().as_deref()
+                                            == Some(source.as_bytes()) => {}
+                                Err(e) => return Err(format!("{}: {e}", dest.display())),
+                            }
+                        }
+                    }
+                }
                 std::fs::write(path, markup).map_err(|e| e.to_string())?;
             }
             println!(

@@ -61,7 +61,8 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// v28 adds JSX, computed styles and image fill export.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
 
@@ -152,6 +153,8 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if matches!(canvas.command,
+                canvas::CanvasCommand::ExportJsx { .. } | canvas::CanvasCommand::FillImage { .. } | canvas::CanvasCommand::Styles { .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -1493,6 +1496,10 @@ mod tests {
         }
         let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, board_font: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
+        let styles = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Styles { ids: vec!["layer".into()] }, ..canvas.clone()
+        });
+        assert_eq!(styles.version(), 28);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
             ..canvas.clone()
@@ -1533,7 +1540,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react])
+            .chain([&preview, &svg, &vector, &measure, &react, &styles])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

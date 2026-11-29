@@ -9,6 +9,7 @@ import { pencilFit } from "./pencilFit";
 import { dragHandle, drawnVector, editablePaths, editedLayer, split, sub, togglePoint, translate } from "./vectorEdit";
 import { editLayer } from "./layerEdit";
 import { measureExport } from "./measureExport";
+import { exportCode, fillImage } from "./codeExport";
 import { exportSvg } from "./svgExport";
 import { fitMedia, importMedia } from "./mediaImport";
 import { selectionPaint, replacePaint } from "./selectionPaint";
@@ -135,7 +136,7 @@ function effectEdit(doc, a) {
  * The headless board can't run components, so a React layer that hugs its content
  * measures as nothing. Refuse when one could change the answer, rather than report zero.
  */
-function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
+function measureHeadless(doc, layer, board, origin = "padding", exporting = false, inspect) {
   const hugs = l => l.kind === "React" && ["width", "height"].some(axis => sizingOf(l, axis) === "hug");
   if (doc.elements.some(hugs)) {
     const layers = new Map(doc.elements.map(l => [l.id, l]));
@@ -155,11 +156,27 @@ function measureHeadless(doc, layer, board, origin = "padding", exporting = fals
       if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
     }
   }
-  return measureExport(doc, layer, board, origin);
+  return measureExport(doc, layer, board, origin, inspect);
 }
 
 function apply(raw, command, input, board, parsed) {
   const { group, args: a } = JSON.parse(command);
+  if (group === "fill-image") return JSON.stringify({ data: fillImage(selected(readDocument(raw), a.id), a.effect) });
+  if (group === "export-jsx" || group === "styles") {
+    const doc = parsed ?? readDocument(raw);
+    const measure = (layer, inspect) => measureHeadless(doc, layer, board, "border", group === "export-jsx", inspect);
+    if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a, measure) });
+    const remaining = new Set(a.ids);
+    const styles = Object.create(null);
+    for (const id of remaining) measure(selected(doc, id), nodes => {
+      for (const [key, node] of nodes) {
+        if (!remaining.delete(key)) continue;
+        const css = getComputedStyle(node);
+        styles[key] = Object.fromEntries(Array.from(css, name => [name, css.getPropertyValue(name)]));
+      }
+    });
+    return JSON.stringify({ data: styles });
+  }
   if (group === "effect" && ["opacity","reorder"].includes(a.op)) return effectEdit(readDocument(raw), a);
   if (group !== "layer" && !(group === "export-svg" && board)) return execute(raw, command, input);
   if (["shape","pen","pencil"].includes(a.op)) return draw(readDocument(raw), a);
@@ -298,7 +315,7 @@ export async function render(raw, command, input, size, location, font) {
   document.body.append(board);
   const { group, args } = JSON.parse(command);
   // measureExport reads synchronously, so its first layout must already have the app's webfonts.
-  const geometry = group === "export-svg" || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
+  const geometry = ["styles", "export-jsx", "export-svg"].includes(group) || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
   if (geometry) await loadBoardFonts(doc);
   if (group === "layer" && args.op === "media") {
     const bytes = Uint8Array.fromBase64(input);

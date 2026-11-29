@@ -2,7 +2,7 @@ import { boardLayerStyle, usesFlow, type Document, type Layer } from "./document
 import type { ExportBox } from "./svgExport.js";
 
 // Measure the saved hierarchy at 1:1. The visible board may be zoomed, culled or showing an agent preview.
-export function measureExport(doc: Document, selected: Layer, board: HTMLElement, origin: "border" | "padding" = "border") {
+export function measureExport(doc: Document, selected: Layer, board: HTMLElement, origin: "border" | "padding" = "border", inspect?: (nodes: Map<string, HTMLElement>) => void) {
   const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
   const children = new Map<string, Layer[]>();
   for (const layer of doc.elements) {
@@ -29,6 +29,8 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
   function append(layer: Layer, parent: HTMLElement, inFlow: boolean) {
     const node = document.createElement("div");
     const style = boardLayerStyle(layer, doc.tokens, inFlow);
+    node.style.borderRadius = "var(--ce-layer-radius, 0px)";
+    node.style.setProperty("--ce-layer-radius", String(Reflect.get(style, "--ce-layer-radius") ?? "0px"));
     Object.assign(node.style, style, {
       left: inFlow ? "" : layer.x + "px",
       top: inFlow ? "" : layer.y + "px",
@@ -57,6 +59,14 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
         width: rect.width,
         height: rect.height,
       });
+    }
+    if (inspect) {
+      host.style.visibility = "visible";
+      host.style.pointerEvents = "auto";
+      for (const [id, node] of nodes) {
+        node.style.rotate = String(boardLayerStyle(layers.get(id)!, doc.tokens, false).rotate ?? "");
+      }
+      inspect(nodes);
     }
     return boxes;
   } finally {
