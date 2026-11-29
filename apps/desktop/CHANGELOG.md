@@ -22,6 +22,47 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.6 · 2026-11-28 · beta
+
+### New
+
+- **Edit a canvas beside chat.** Open a linked canvas from the conversation summary to draw or edit while keeping your draft in place. The canvas shortcut opens the one you used most recently.
+- **Open Design from the left rail.** Use the full Design workspace for layers and the inspector. Select Home to return to your previous conversation or draft.
+
+## 0.31.5 · 2026-11-26 · beta
+
+### New
+
+- **Floating composer on every tab.** Outside Chat, the session's composer floats as a card in the lower right, over Files, Changes and the browser too. Fold the conversation in and out from its title, resize it from the top and left edges, or minimize it to a round chat button. Its menu renames, pins, forks, settles or deletes the session, copies its ID, folder or branch, and opens it in another app.
+
+## 0.31.4 · 2026-11-26 · beta
+
+### New
+
+- **Browser annotations in Ask.** Click an element or drag over an area, then add a note. You can review the screenshots and edit your notes in the composer before sending them to the agent.
+- **Sounds switch.** Turn interface sounds on or off in Settings → Personalization, the new name for Appearance.
+
+### Fixed
+
+- **Grouped tool counts.** When a group gains another tool call, its new count displays cleanly without the previous count showing underneath.
+
+## 0.31.3 · 2026-11-26 · beta
+
+### New
+
+- **Canvas markup and comments.** Draw on a canvas freehand and send pinned comments to the chat.
+- **Canvas commands for agents.** Agents can create and edit canvases and drive the Design workspace with `carbon canvas`. They can build a frame on the open board as a preview before saving it.
+
+### Improved
+
+- **Faster canvases.** Large canvases pan, zoom and edit faster.
+- **Design composer.** The composer floats over the canvas in the Design workspace.
+- **Browser toolbar.** The Coding browser has a cleaner toolbar.
+
+### Fixed
+
+- **Canvas comments and recovery.** Comment snapshots capture the right area, and pending canvas edits survive a reconnect.
+
 ## 0.31.2 · 2026-11-21 · beta
 
 ### New

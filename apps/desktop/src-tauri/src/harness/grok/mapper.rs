@@ -106,6 +106,12 @@ impl Mapper {
 
     fn update(&mut self, update: GrokUpdate) -> Vec<AgentEvent> {
         match update {
+            GrokUpdate::Plan { entries } => {
+                let mut out = self.ensure_turn();
+                out.extend(self.close_open());
+                out.push(self.event(AgentEventPayload::TaskListUpdated { todos: entries }));
+                out
+            }
             GrokUpdate::AgentMessageChunk { content } => {
                 let Some(text) = content.text() else {
                     return Vec::new();
@@ -364,7 +370,6 @@ impl Mapper {
             | GrokUpdate::TaskBackgrounded
             | GrokUpdate::LastTurnSummary
             | GrokUpdate::ConfigOptionUpdate
-            | GrokUpdate::Plan
             | GrokUpdate::Unknown => Vec::new(),
         }
     }

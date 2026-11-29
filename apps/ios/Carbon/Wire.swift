@@ -362,13 +362,21 @@ func decodeImages(_ c: KeyedDecodingContainer<Key>) -> [ImageRef] {
     ((try? c.decode([LenientImage].self, forKey: "images")) ?? []).compactMap(\.ref)
 }
 
+struct ChecklistItem: Decodable {
+    var content: String
+    var status: String
+    var id: String?
+}
+
 struct ToolResult: Decodable {
+    let structured: JSON?
     let text: String
     let isError: Bool
     let images: [ImageRef]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
+        structured = try? c.decode(JSON.self, forKey: "structured")
         text = try c.decode(String.self, forKey: "text")
         isError = try c.decodeIfPresent(Bool.self, forKey: "isError") ?? false
         images = decodeImages(c)
@@ -380,6 +388,7 @@ enum Payload: Decodable {
     case turnCompleted(failed: Bool, finalText: String?)
     /// `queued` is a prompt typed into a running turn, which answers it inside that turn.
     case userMessage(text: String, fromTitle: String?, fromId: String?, queued: Bool, images: [ImageRef], mcpServers: [String])
+    case checklist([ChecklistItem])
     case assistantText(String)
     case toolStarted(callId: String, name: String, toolType: String, input: JSON, title: String?)
     case toolUpdated(callId: String, input: JSON)
@@ -415,6 +424,8 @@ enum Payload: Decodable {
                     queued: (try? c.decode(Bool.self, forKey: "queued")) ?? false,
                     images: decodeImages(c),
                     mcpServers: (try? c.decode([String].self, forKey: "mcpServers")) ?? [])
+            case "task_list_updated":
+                self = .checklist(try c.decode([ChecklistItem].self, forKey: "todos"))
             case "assistant_text":
                 self = .assistantText(try c.decode(String.self, forKey: "text"))
             case "tool_call_started":

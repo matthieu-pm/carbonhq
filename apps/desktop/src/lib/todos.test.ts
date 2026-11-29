@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { planAsked } from "./plan";
-import { currentTodos, isTodoCall, startsNewList, todoList } from "./todos";
+import { checklistHistory, currentTodos, isTodoCall, startsNewList, todoList } from "./todos";
 import { namedParts } from "./tools";
 import type { AgentEvent } from "@/types/events";
 
@@ -74,6 +74,27 @@ describe("Claude Code's TaskCreate and TaskUpdate", () => {
       { content: "Think", status: "completed", id: "1" },
       { content: "Count", status: "in_progress", id: "2" },
     ]);
+  });
+
+  it("recognizes a Claude history of incremental task writes", () => {
+    const update = toolCall("TaskUpdate", { taskId: "9", status: "completed" });
+    expect(checklistHistory([update]).needsEarlierTasks).toBe(true);
+    const hydrated = checklistHistory([...create("first", "Run tests", "9"), update]);
+    expect(hydrated.needsEarlierTasks).toBe(true);
+    expect(checklistHistory(create("second", "Test", "10")).needsEarlierTasks).toBe(true);
+    expect(hydrated.current?.[0].status).toBe("completed");
+  });
+
+  it("requests the missing Grok snapshot and preserves status on a rename", () => {
+    const update = toolCall("todo_write", { merge: true, todos: [{ id: "9", status: "completed" }] });
+    const snapshot = toolCall("todo_write", { todos: [{ id: "9", content: "Test" }] });
+    const rename = toolCall("todo_write", { merge: true, todos: [{ id: "9", content: "Run tests" }] });
+    expect(checklistHistory([update]).needsEarlierTasks).toBe(true);
+    expect(checklistHistory([rename]).needsEarlierTasks).toBe(true);
+    const hydrated = checklistHistory([snapshot, update, rename]);
+    expect(hydrated.needsEarlierTasks).toBe(false);
+    expect(hydrated.current).toEqual([{ id: "9", content: "Run tests", status: "completed" }]);
+    expect(checklistHistory([toolCall("todo_write", { todos: [] }), update]).needsEarlierTasks).toBe(false);
   });
 
   it("joins parallel creates to their own results", () => {

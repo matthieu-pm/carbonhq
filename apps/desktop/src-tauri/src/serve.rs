@@ -1193,6 +1193,8 @@ async fn connection(
     // waiting on this host waits forever.
     let mut failed = None;
     let mut closed = replies.closed.subscribe();
+    // Only watch calls retain this handle, so disconnecting also drops an in-flight registration.
+    let canvas_watch = Arc::new(std::sync::Mutex::new(None));
     let calls = Arc::new(Semaphore::new(CLIENT_CALLS));
     loop {
         if *closed.borrow() { break; }
@@ -1230,10 +1232,11 @@ async fn connection(
         // Concurrently, as Tauri runs async commands: a send that spawns a
         // child must not hold a permission reply behind it.
         let (sink, replies) = (sink.clone(), replies.clone());
+        let watch = (call.cmd == "watch_docs").then(|| canvas_watch.clone());
         tokio::spawn(crate::analytics::CLIENT_COUNTS.scope(counts, async move {
             let _permit = permit;
             let args = tag_dictation(&call.cmd, call.args, island);
-            let reply = match dispatch(&call.cmd, args, sink).await {
+            let reply = match dispatch(&call.cmd, args, sink, watch).await {
                 Ok(ok) => {
                     if island {
                         island_used(&call.cmd);
@@ -1370,10 +1373,12 @@ async fn dispatch_mac(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value
     }
 }
 
+type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
+
 /// Every core command the desktop exposes, minus the ones that act on the
 /// server's own desktop: opening apps and terminals, and the pasteboard.
 /// Mac-only modules are not compiled here.
-async fn dispatch(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value> {
+async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>) -> Result<Value, Value> {
     #[cfg(feature = "desktop")]
     if matches!(
         cmd,
@@ -1420,13 +1425,14 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value> {
         get_feature_flags() => ok(crate::settings::get_feature_flags().await);
         // Sessions.
         send_msg(
-            session_id: String, prompt: String, attachment_paths: Vec<String>,
+            session_id: String, prompt: String, canvas_prompt: Option<crate::CanvasPrompt>, attachment_paths: Vec<String>,
+            annotations: Option<Vec<crate::events::AnnotationInput>>,
             harness: Harness, model: ModelId, effort: Option<Effort>,
             permission_mode: ApprovalPolicy, fast: bool, cwd: String,
             branch: Option<String>, use_worktree: bool, worktree_name: Option<String>,
             base_ref: Option<String>, is_new_session: bool,
         ) => crate::send_msg(
-            &session_id, &prompt, attachment_paths, harness, model, effort,
+            &session_id, &prompt, canvas_prompt, attachment_paths, annotations, harness, model, effort,
             permission_mode, fast, &cwd, branch.as_deref(), use_worktree,
             worktree_name.as_deref(), base_ref.as_deref(), is_new_session, sink,
         ).await;
@@ -1450,21 +1456,22 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value> {
         delete_session(session_id: String) => crate::delete_session(&session_id).await;
         fork_session(session_id: String, fork_id: String, worktree: bool) =>
             crate::fork_session(&session_id, &fork_id, worktree).await;
+        link_session_canvas(session_id: String, path: String) => crate::session_canvases::link_open_file(session_id, path, &sink).await;
         session_index_item(session_id: String) => crate::session_index_item(&session_id).await;
         // `carbon --machine` from an agent on the Mac that added this machine.
         orchestrate(
             line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
             sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
-        ) => ok(crate::orchestration::answer_forward(
+        ) => ok(Box::pin(crate::orchestration::answer_forward(
             crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
-        ).await);
+        )).await);
         worktree_disposition(session_id: String) => crate::worktree_disposition(&session_id).await;
         remove_session_worktree(session_id: String) => crate::remove_session_worktree(&session_id).await;
         detach_session(session_id: String) => store::detach_session(&session_id).await;
         set_auto_continue(session_id: String, on: bool) => crate::auto_continue::set_auto_continue(session_id, on, sink).await;
         list_session_index_items(archived: bool) => store::list_session_index_items(archived).await;
         get_session_by_id(session_id: String, turns: Option<u32>) => store::get_session_by_id(&session_id, turns).await;
-        get_session_page(session_id: String, before: u64, turns: u32) => store::get_session_page(&session_id, before, turns).await;
+        get_session_page(session_id: String, before: u64, turns: u32) => store::get_session_page(&session_id, before, turns, sink).await;
         get_session_since(session_id: String, after: Vec<String>) => store::get_session_since(&session_id, after).await;
         get_session_recovery(session_id: String, after: Vec<String>) => store::get_session_recovery(&session_id, after).await;
 
@@ -1548,9 +1555,10 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value> {
         search_files(cwd: String, query: String, limit: usize) => files::search_files(cwd, query, limit).await;
         canvas_library(project_path: String) => crate::canvas_library::list(project_path).await;
         canvas_snapshot(png: String) => crate::attachments::canvas_snapshot(png).await.map_err(crate::Fail::from);
-        read_canvas_document(project_path: String, folder: String, name: String, archived: Option<bool>) => crate::canvas_library::read(project_path, folder, name, archived.unwrap_or(false)).await;
+        read_canvas_document(project_path: String, folder: String, name: String, archived: Option<bool>, include_preview: Option<bool>, gzip: Option<bool>) => crate::canvas_commands::editor_document(project_path, folder, name, archived.unwrap_or(false), include_preview.unwrap_or(false), gzip.unwrap_or(false)).await;
+        save_canvas_document_gzip(project_path: String, folder: String, name: String, previous: String, content: String, archived: Option<bool>) => crate::canvas_library::save_gzip(project_path, folder, name, previous, content, archived.unwrap_or(false)).await;
         save_canvas_document(project_path: String, folder: String, name: String, previous: String, content: String, archived: Option<bool>) => crate::canvas_library::save(project_path, folder, name, previous, content, archived.unwrap_or(false)).await;
-        change_canvas_library(project_path: String, action: crate::canvas_library::Action) => crate::canvas_library::change(project_path, action).await;
+        change_canvas_library(project_path: String, action: crate::canvas_library::Action) => crate::canvas_commands::change_library(project_path, action, &sink).await;
         list_dir(cwd: String, dir: String) => files::list_dir(cwd, dir).await;
         read_file(path: String) => read_file(&path).await;
         // Servers listening on *this* machine, which is the one a forwarded
@@ -1609,7 +1617,19 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value> {
             let sink = sink.clone();
             // Synchronous and it joins a watcher thread on replace, so off
             // the runtime's workers — the desktop's `(async)` for the same reason.
-            tokio::task::spawn_blocking(move || crate::docs::watch_docs(sink, scope, paths))
+            tokio::task::spawn_blocking(move || {
+                if scope == "canvas" {
+                    if let Some(watch) = canvas_watch {
+                        *watch.lock().map_err(|err| err.to_string())? = if paths.is_empty() {
+                            None
+                        } else {
+                            Some(crate::docs::file_watcher(sink, paths)?)
+                        };
+                        return Ok(());
+                    }
+                }
+                crate::docs::watch_docs(sink, scope, paths)
+            })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
         };
@@ -2032,11 +2052,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_one_canvas_watch_preserves_another_viewers_watch() {
+        let path = std::env::current_exe().unwrap();
+        let args = json!({ "scope": "canvas", "paths": [path] });
+        let first = CanvasWatch::default();
+        let second = CanvasWatch::default();
+        let sink = Sink::new(|_, _| {});
+        for watch in [&first, &second] {
+            dispatch("watch_docs", args.clone(), sink.clone(), Some(watch.clone())).await.unwrap();
+        }
+        dispatch("watch_docs", json!({ "scope": "canvas", "paths": [] }), sink, Some(first.clone())).await.unwrap();
+        assert!(first.lock().unwrap().is_none());
+        assert!(second.lock().unwrap().is_some());
+        assert_eq!(Arc::strong_count(&second), 1);
+    }
+
+    #[tokio::test]
     async fn unknown_and_malformed_commands_answer_err() {
         let sink = Sink::new(|_, _| {});
-        let err = dispatch("browser_open", Value::Null, sink.clone()).await.unwrap_err();
+        let err = dispatch("browser_open", Value::Null, sink.clone(), None).await.unwrap_err();
         assert_eq!(err, json!("unknown command browser_open"));
-        let err = dispatch("stop_task", json!({ "sessionId": 1 }), sink).await.unwrap_err();
+        let err = dispatch("stop_task", json!({ "sessionId": 1 }), sink, None).await.unwrap_err();
         assert!(err.as_str().unwrap().starts_with("invalid arguments to stop_task"));
     }
 }

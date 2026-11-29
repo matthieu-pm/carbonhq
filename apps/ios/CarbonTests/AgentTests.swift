@@ -47,10 +47,64 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(item.model, "vendor/model")
     }
 
+    func testChecklistUpdatesInPlaceAndSurvivesCollapse() throws {
+        let data = Data(#"""
+        [
+          {"id":"plan","sessionId":"s","payload":{"type":"tool_call_started","callId":"a","name":"update_plan","input":{"plan":[{"step":"Read","status":"inProgress"}]}}},
+          {"id":"done","sessionId":"s","payload":{"type":"task_list_updated","todos":[{"content":"Read","status":"completed"}]}},
+          {"id":"end","sessionId":"s","payload":{"type":"turn_completed","status":"success"}}
+        ]
+        """#.utf8)
+        let events = try JSONDecoder().decode([AgentEvent].self, from: data)
+        let turn = try XCTUnwrap(buildTurns(events, busy: false).turns.first)
+        XCTAssertEqual(turn.work.count, 1)
+        guard case .checklist(let id, let tasks) = turn.segments.first?.prompt else { return XCTFail("missing checklist") }
+        XCTAssertEqual(id, "plan")
+        XCTAssertEqual(tasks.first?.status, "completed")
+    }
+
+    func testRepeatedStepInLaterPlanKeepsTheCompletedCard() throws {
+        let data = Data(#"""
+        [
+          {"id":"first","sessionId":"s","payload":{"type":"task_list_updated","todos":[{"content":"Test","status":"completed"}]}},
+          {"id":"end","sessionId":"s","payload":{"type":"turn_completed","status":"success"}},
+          {"id":"prompt","sessionId":"s","payload":{"type":"user_message","text":"Again"}},
+          {"id":"second","sessionId":"s","payload":{"type":"task_list_updated","todos":[{"content":"Test","status":"pending"}]}}
+        ]
+        """#.utf8)
+        let events = try JSONDecoder().decode([AgentEvent].self, from: data)
+        let history = buildTurns(events, busy: true)
+        let ids = history.turns.flatMap(\.work).compactMap { item -> String? in
+            if case .checklist(let id, _) = item { return id }
+            return nil
+        }
+        XCTAssertEqual(ids, ["first", "second"])
+        XCTAssertFalse(history.needsEarlierTasks)
+    }
+
+    func testIncrementalUpdateLoadsItsTaskAndRepeatedCreateGetsANewCard() throws {
+        let data = Data(#"""
+        [
+          {"id":"first","sessionId":"s","payload":{"type":"task_list_updated","todos":[{"content":"Test","status":"pending","id":"1"}]}},
+          {"id":"update","sessionId":"s","payload":{"type":"tool_call_started","callId":"a","name":"TaskUpdate","input":{"taskId":"1","status":"completed"}}},
+          {"id":"second","sessionId":"s","payload":{"type":"tool_call_started","callId":"b","name":"TaskCreate","input":{"subject":"Test"}}}
+        ]
+        """#.utf8)
+        let events = try JSONDecoder().decode([AgentEvent].self, from: data)
+        XCTAssertTrue(buildTurns(Array(events.dropFirst()), busy: true).needsEarlierTasks)
+        let history = buildTurns(events, busy: true)
+        XCTAssertFalse(history.needsEarlierTasks)
+        let cards = history.turns.flatMap(\.work).compactMap { item -> String? in
+            if case .checklist(let id, let todos) = item { return id + "-" + todos[0].status }
+            return nil
+        }
+        XCTAssertEqual(cards, ["first-completed", "second-pending"])
+    }
+
     func testToolInputUpdatesKeepOneTranscriptRow() throws {
         let data = Data(#"[{"id":"start","sessionId":"s","payload":{"type":"tool_call_started","callId":"call","name":"read_file","toolType":"file_read","input":{}}},{"id":"update","sessionId":"s","payload":{"type":"tool_call_updated","callId":"call","input":{"path":"/repo/main.swift"}}}]"#.utf8)
         let events = try JSONDecoder().decode([AgentEvent].self, from: data)
-        let turns = buildTurns(events, busy: true)
+        let turns = buildTurns(events, busy: true).turns
         XCTAssertEqual(turns.count, 1)
         XCTAssertEqual(turns[0].work.count, 1)
         guard case .tool(let call) = turns[0].work[0] else { return XCTFail("missing tool") }

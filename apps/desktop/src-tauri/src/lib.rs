@@ -49,6 +49,7 @@ pub mod headless;
 pub mod recording;
 mod local_servers;
 mod canvas_library;
+mod session_canvases;
 mod canvas_commands;
 pub mod docs;
 pub mod pages;
@@ -198,11 +199,28 @@ pub fn http() -> &'static reqwest::Client {
     })
 }
 
+#[derive(serde::Deserialize)]
+struct CanvasPrompt {
+    text: String,
+    target: CanvasTarget,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct CanvasTarget {
+    project: String,
+    folder: String,
+    canvas: String,
+}
+
 #[cfg_attr(feature = "desktop", tauri::command)]
 async fn send_msg(
     session_id: &str,
     prompt: &str,
+    canvas_prompt: Option<CanvasPrompt>,
     attachment_paths: Vec<String>,
+    // What Ask marked on a browser page. Optional so a client from before
+    // annotations still sends.
+    annotations: Option<Vec<events::AnnotationInput>>,
     // Deserialized straight into the enum rather than matched off a string: the
     // wire spelling is `Harness`'s own `snake_case`, so a third arm here was a
     // third list to keep in step and its failure was one word — "invalid
@@ -249,10 +267,14 @@ async fn send_msg(
         _ => None,
     };
 
-    let outcome = manager()
+    let canvas_target = canvas_prompt.as_ref().map(|canvas| serde_json::json!(&canvas.target).to_string());
+    let prompt = canvas_prompt.as_ref().map_or(prompt, |canvas| canvas.text.as_str());
+    let mut outcome = manager()
         .send_msg(
             session_id,
             prompt,
+            canvas_target.as_deref(),
+            annotations.as_deref().unwrap_or_default(),
             &attachment_paths,
             // Nothing named, ever: the app tags its issues in the prompt
             // text, the composer's `#` picker being the only route, so there is
@@ -284,6 +306,13 @@ async fn send_msg(
             &sink,
         )
         .await?;
+    if let Some(canvas) = canvas_prompt {
+        let target = canvas.target;
+        let file = session_canvases::CanvasLink { project: target.project, folder: target.folder, name: target.canvas, archived: false };
+        if let Some(item) = session_canvases::record(session_id, file, &sink).await {
+            if let Some(snapshot) = outcome.snapshot.as_mut() { snapshot.index_item = item; }
+        }
+    }
     // The new entry rides back to the caller alone, so every other client — the
     // app beside an Island or a phone that started it — hears of it as `carbon new`'s
     // sessions are heard of. The caller's own copy replaces itself.
@@ -1021,6 +1050,7 @@ pub fn run() {
             files::read_file,
             markdown_export::save_markdown_files,
             markdown_export::save_powerpoint_file,
+            markdown_export::save_svg_file,
             browser_open,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_tabs,
@@ -1041,7 +1071,7 @@ pub fn run() {
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_devtools,
             #[cfg(all(feature = "cef", target_os = "macos"))]
-            cef::browser_pick,
+            cef::browser_annotate,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_snapshot,
             #[cfg(all(feature = "cef", target_os = "macos"))]

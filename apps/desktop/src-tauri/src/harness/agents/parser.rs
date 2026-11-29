@@ -98,7 +98,7 @@ pub enum SessionUpdate {
     },
     /// `session/load`'s replay of a prompt Carbon already logged.
     UserMessageChunk,
-    Plan,
+    Plan { entries: Vec<crate::events::ChecklistItem> },
     #[serde(other)]
     Unknown,
 }

@@ -1,7 +1,7 @@
 use crate::{
     attachments,
     events::{
-        AgentEvent, AgentEventPayload, ApprovalPolicy, ErrorSource, ImageRef,
+        AgentEvent, AgentEventPayload, AnnotationInput, ApprovalPolicy, ErrorSource, ImageRef,
         MessageSender, PermissionBehavior, TurnStatus,
     },
     git,
@@ -79,6 +79,9 @@ pub struct QueuedMessage {
     /// The raw prompt. Attachments are resolved at flush rather than now, so
     /// what the composer gets back on a cancel is what the user typed.
     pub text: String,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub canvas_target: Option<String>,
     pub attachment_paths: Vec<String>,
     /// Held with the prompt rather than looked up at flush: a relayed message
     /// can wait out a long turn, and the sending session may be renamed or
@@ -95,6 +98,10 @@ pub struct QueuedMessage {
     /// a child spawned to ask, which has no place inside a flush.
     #[serde(default)]
     pub mcp_servers: Vec<String>,
+    /// Browser annotations, crops still where they were taken until delivery
+    /// stores them.
+    #[serde(default)]
+    pub annotations: Vec<AnnotationInput>,
 }
 
 /// Held prompts, oldest first. Shared with the stdout task, which is where the
@@ -205,6 +212,7 @@ pub struct StatusTracker {
     /// Main-thread tool calls started and not yet finished. Not a status input —
     /// it decides whether an arriving prompt is written now or held.
     open_tool_calls: usize,
+    canvases: crate::session_canvases::FileUses,
     /// The newest turn died for want of a login.
     auth_failed: bool,
     /// When the usage limit that refused this turn resets. Read off the turn's
@@ -561,6 +569,7 @@ pub async fn settle_dead_child(
     if replaced {
         return;
     }
+    crate::canvas_commands::retire_previews(session_id).await;
 
     let item = match get_session_index_item(session_id).await {
         Ok(Some(item)) => item,
@@ -756,6 +765,8 @@ impl SessionManager {
         &self,
         session_id: &str,
         prompt: &str,
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         // Absolute paths of what the composer had attached. Re-read here rather
         // than uploaded: the frontend holds a thumbnail, not bytes.
         attachment_paths: &[String],
@@ -808,7 +819,7 @@ impl SessionManager {
         app: &Sink,
     ) -> Result<SendOutcome> {
         self.send_msg_inner(
-            session_id, prompt, attachment_paths, issue_ids, harness, model, effort,
+            session_id, prompt, canvas_target, annotations, attachment_paths, issue_ids, harness, model, effort,
             permission_mode, fast, cwd, branch, use_worktree, worktree_name, base_ref,
             is_new_session, parent_session_id, hidden, title, from, claim_continue, app,
             None, None,
@@ -820,6 +831,8 @@ impl SessionManager {
         &self,
         session_id: &str,
         prompt: &str,
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         attachment_paths: &[String],
         issue_ids: &[String],
         harness: Harness,
@@ -1152,7 +1165,7 @@ impl SessionManager {
             // project's anyway.
             let mcp_servers = crate::mcp_mentions::mentioned(harness, spawn_cwd, prompt).await;
             if let Err(error) = session
-                .send_msg(prompt, attachment_paths, issues, &mcp_servers, baseline, from, None, app)
+                .send_msg(prompt, attachment_paths, issues, &mcp_servers, canvas_target, annotations, baseline, from, None, app)
                 .await
             {
                 // Nothing has this session yet — it is inserted below — so
@@ -1404,7 +1417,7 @@ impl SessionManager {
                 // nothing for Carbon's queue to do here and no boundary for it to
                 // race for — whether or not a tool happens to be running now.
                 if matches!(s.stdin, Transport::Pi(_) | Transport::Grok(_)) {
-                    s.steer(prompt, attachment_paths, issues, mcp_servers, from, app).await?;
+                    s.steer(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await?;
                     return Ok(SendOutcome {
                         issues: linked,
                         ..Default::default()
@@ -1434,7 +1447,7 @@ impl SessionManager {
                         });
                     }
                     if let Some(queued) = s
-                        .queue_if_in_flight(prompt, attachment_paths, issues, mcp_servers, from.clone(), app)
+                        .queue_if_in_flight(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from.clone(), app)
                         .await
                     {
                         return Ok(SendOutcome {
@@ -1454,7 +1467,7 @@ impl SessionManager {
                     }
                 } else {
                     if tool_in_flight {
-                        s.queue_and_flush(prompt, attachment_paths, issues, mcp_servers, from, app)
+                        s.queue_and_flush(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app)
                             .await;
                         return Ok(SendOutcome {
                             issues: linked,
@@ -1462,7 +1475,7 @@ impl SessionManager {
                         });
                     }
 
-                    let queued = s.queue_msg(prompt, attachment_paths, issues, mcp_servers, from, app).await;
+                    let queued = s.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await;
                     return Ok(SendOutcome {
                         snapshot: None,
                         queued: Some(queued),
@@ -1475,7 +1488,7 @@ impl SessionManager {
             // but alive, so the narrower the gap the less of the user's own
             // editing lands on the turn's side of the diff.
             let baseline = git::snapshot_tree(&session_cwd).await;
-            s.send_msg(prompt, attachment_paths, issues, mcp_servers, baseline, from, dispatch.as_deref_mut(), app)
+            s.send_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, baseline, from, dispatch.as_deref_mut(), app)
                 .await?;
             return Ok(SendOutcome {
                 issues: linked,
@@ -1578,7 +1591,7 @@ impl SessionManager {
         }
 
         if let Err(error) = session
-            .send_msg(prompt, attachment_paths, issues, mcp_servers, baseline, from, dispatch.as_deref_mut(), app)
+            .send_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, baseline, from, dispatch.as_deref_mut(), app)
             .await
         {
             // Same reason as the creation path above: the insert is below, so
@@ -1669,7 +1682,7 @@ impl SessionManager {
         let prompt = dispatch.prompt().to_owned();
         let from = dispatch.sender().cloned();
         self.send_msg_inner(
-            &id, &prompt, &[], &[], target.harness, target.model, target.effort,
+            &id, &prompt, None, &[], &[], &[], target.harness, target.model, target.effort,
             target.permission_mode, target.fast, &target.cwd, None, false, None, None,
             false, None, false, None, from, None, app, Some(locked), Some(dispatch),
         ).await?;
@@ -1956,7 +1969,7 @@ impl SessionManager {
             unreachable!()
         };
         let mcp_servers = crate::mcp_mentions::mentioned(item.harness, &item.cwd, prompt).await;
-        session.send_msg(prompt, &[], issues, &mcp_servers, Some(plan.baseline), None, None, app).await
+        session.send_msg(prompt, &[], issues, &mcp_servers, None, &[], Some(plan.baseline), None, None, app).await
             .context("The old turn was rewound, but the revised prompt could not be sent. Your edit is preserved")?;
         let replacement = list_session_events(session_id)
             .await?
@@ -2306,6 +2319,7 @@ impl SessionManager {
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::close_session(session_id);
         crate::share::close_session(session_id);
+        crate::canvas_commands::retire_previews(session_id).await;
         // Settled is done with, so the profile goes too: an unsettled session's
         // browser starts signed out. Both, whichever browser made one.
         #[cfg(all(feature = "cef", target_os = "macos"))]
@@ -2560,8 +2574,8 @@ impl Session {
         app: &Sink,
     ) -> Result<Session> {
         let mut mcp = crate::mcp::proxy::SessionProxy::new(session_cwd, harness).await?;
-        let pi_extension = if harness == Harness::Pi && permission_mode != ApprovalPolicy::Plan {
-            Some(mcp.pi_extension().await?)
+        let pi_extension = if harness == Harness::Pi {
+            Some(mcp.pi_extension(permission_mode == ApprovalPolicy::Plan).await?)
         } else { None };
         let mut session = match harness {
             Harness::ClaudeCode => {
@@ -2746,6 +2760,8 @@ impl Session {
         attachment_paths: &[String],
         issues: &[IssueRef],
         mcp_servers: &[String],
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         baseline: Option<String>,
         from: Option<MessageSender>,
         mut dispatch: Option<&mut crate::orchestration::inbox::Dispatch>,
@@ -2758,6 +2774,8 @@ impl Session {
             attachment_paths,
             issues,
             mcp_servers,
+            canvas_target,
+            annotations,
             baseline.clone(),
             false,
             crate::harness::pi::Delivery::WhenIdle,
@@ -2781,6 +2799,7 @@ impl Session {
         // the baseline: nothing ran, so the changes panel reads the turn as
         // having changed nothing rather than diffing it against "now".
         if !runs {
+            crate::canvas_commands::retire_previews(&self.id).await;
             let closed = AgentEvent::mint(
                 self.id.clone(),
                 self.harness,
@@ -2826,6 +2845,8 @@ impl Session {
         attachment_paths: &[String],
         issues: &[IssueRef],
         mcp_servers: &[String],
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         from: Option<MessageSender>,
         app: &Sink,
     ) -> QueuedMessage {
@@ -2833,6 +2854,8 @@ impl Session {
             id: Uuid::now_v7().to_string(),
             session_id: self.id.clone(),
             text: prompt.to_string(),
+            canvas_target: canvas_target.map(str::to_owned),
+            annotations: annotations.to_vec(),
             attachment_paths: attachment_paths.to_vec(),
             from,
             issues: issues.to_vec(),
@@ -2865,6 +2888,8 @@ impl Session {
         attachment_paths: &[String],
         issues: &[IssueRef],
         mcp_servers: &[String],
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         from: Option<MessageSender>,
         app: &Sink,
     ) -> Option<QueuedMessage> {
@@ -2872,7 +2897,7 @@ impl Session {
         if !_turn.turn_in_flight() {
             return None;
         }
-        Some(self.queue_msg(prompt, attachment_paths, issues, mcp_servers, from, app).await)
+        Some(self.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await)
     }
 
     /// Takes back the newest held prompt, newest-first because that is the one
@@ -2914,6 +2939,8 @@ impl Session {
         attachment_paths: &[String],
         issues: &[IssueRef],
         mcp_servers: &[String],
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         from: Option<MessageSender>,
         app: &Sink,
     ) -> Result<()> {
@@ -2924,6 +2951,8 @@ impl Session {
             attachment_paths,
             issues,
             mcp_servers,
+            canvas_target,
+            annotations,
             // No baseline, for the reason a flushed prompt has none: the
             // changes panel pairs the newest baseline with the newest head
             // after it, so a snapshot taken mid-turn would cut the running
@@ -2970,10 +2999,12 @@ impl Session {
         attachment_paths: &[String],
         issues: &[IssueRef],
         mcp_servers: &[String],
+        canvas_target: Option<&str>,
+        annotations: &[AnnotationInput],
         from: Option<MessageSender>,
         app: &Sink,
     ) {
-        self.queue_msg(prompt, attachment_paths, issues, mcp_servers, from, app).await;
+        self.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await;
         flush_queued(
             &self.id,
             self.harness,
@@ -3415,35 +3446,30 @@ impl Session {
             bail!("that pi session is no longer running");
         }
 
-        let pending = {
-            let mut guard = self
-                .pending_permissions
-                .lock()
-                .expect("pending permissions mutex poisoned");
-
-            guard
+        let pending = if let Transport::Rpc(thread) = &self.stdin {
+            crate::harness::codex::questions::respond(
+                &self.pending_permissions, &thread.client, request_id, &answers,
+            )?
+        } else {
+            let pending = self.pending_permissions.lock()
+                .expect("pending permissions mutex poisoned")
                 .remove(request_id)
-                .with_context(|| format!("no pending permission request {request_id}"))?
+                .with_context(|| format!("no pending permission request {request_id}"))?;
+            match (&self.stdin, &pending.reply) {
+                (Transport::Grok(session), Reply::Rpc(rpc_id)) => {
+                    let result = crate::harness::grok::permissions::question_answer(&answers);
+                    session.client.respond(rpc_id.clone(), result)?;
+                }
+                _ => {
+                    write_line(
+                        self.stdin.lines()?,
+                        &answer_response(request_id, &pending, &answers),
+                    )
+                    .await?;
+                }
+            }
+            pending
         };
-
-        // grok asks as a JSON-RPC peer, so the answer names the id it asked
-        // with — and its result is an **internally tagged enum** rather than
-        // Claude Code's "allow with the answers folded into the tool's own
-        // input". Every shape without that `outcome` tag is refused outright,
-        // which fails the tool; see `grok::permissions::question_answer`.
-        match (&self.stdin, &pending.reply) {
-            (Transport::Grok(session), Reply::Rpc(rpc_id)) => {
-                let result = crate::harness::grok::permissions::question_answer(&answers);
-                session.client.respond(rpc_id.clone(), result)?;
-            }
-            _ => {
-                write_line(
-                    self.stdin.lines()?,
-                    &answer_response(request_id, &pending, &answers),
-                )
-                .await?;
-            }
-        }
 
         let decision = dialog_decided(
             &self.id,
@@ -3604,6 +3630,8 @@ async fn deliver_prompt(
     // The `$` mentions that matched. Their note goes to the child and not to
     // the event, unlike `issues` — see [`crate::mcp_mentions`].
     mcp_servers: &[String],
+    canvas_target: Option<&str>,
+    annotations: &[AnnotationInput],
     baseline: Option<String>,
     queued: bool,
     // Where this lands on a harness that can take a prompt into a turn already
@@ -3625,9 +3653,22 @@ async fn deliver_prompt(
     // Ahead of the event, because it is what decides the event's own text:
     // a non-image attachment becomes an `@path` mention on the prompt, and
     // the transcript has to show what the model was actually given.
-    let prepared = attachments::prepare(session_id, prompt, attachment_paths, harness).await?;
+    let mut prepared = attachments::prepare(session_id, prompt, attachment_paths, harness).await?;
+    let (annotations, crops) =
+        attachments::prepare_annotations(session_id, annotations, prepared.images.len()).await;
+    prepared.images.extend(crops);
     let text = prepared.text;
     let sent = crate::mcp_mentions::with_hint(&text, mcp_servers);
+    let note = attachments::annotations_note(&annotations);
+    let sent = match (sent.trim().is_empty(), note.is_empty()) {
+        (_, true) => sent,
+        (true, false) => note,
+        (false, false) => format!("{sent}\n\n{note}"),
+    };
+    let sent = match canvas_target {
+        Some(target) => format!("{sent}\n\nCarbon canvas target: {target}. Use carbon canvas with these --project, --folder and --canvas values. For frame edits, use preview layer and preview effect so the user sees each step. Finish with preview save, or preview cancel to discard."),
+        None => sent,
+    };
     let sent = crate::issues::drafting::with_context(session_id, &sent).await.map_err(anyhow::Error::msg)?;
 
     let sent = match dispatch.as_ref() {
@@ -3656,6 +3697,7 @@ async fn deliver_prompt(
         .filter(|interruption| interruption.resumed_at.is_none()).map(|interruption| interruption.id);
     let payload = AgentEventPayload::UserMessage {
         text,
+        annotations,
         issues: issues.to_vec(),
         mcp_servers: mcp_servers.to_vec(),
         images: prepared
@@ -3851,6 +3893,9 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     // subagent's writes land after this, but its report-back turn closes
     // with its own, fresher snapshot.
     if let AgentEventPayload::TurnCompleted { ref mut head, .. } = agent_event.payload {
+        if agent_event.subagent.is_none() {
+            crate::canvas_commands::retire_previews(ctx.session_id).await;
+        }
         *head = crate::git::snapshot_tree(ctx.session_cwd).await;
     }
 
@@ -3924,8 +3969,8 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     //
     // Order is status→queued, matching every other holder of both, so no
     // deadlock: nothing holds `queued` while awaiting `status`.
-    let (next_status, reserved, limit_reset) = if !tracked {
-        (None, false, None)
+    let (next_status, reserved, limit_reset, canvas_paths) = if !tracked {
+        (None, false, None, Vec::new())
     } else {
         let mut tracker = ctx.status.lock().await;
         let before = tracker.status();
@@ -3943,8 +3988,11 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
             tracker.on_send();
         }
         let after = tracker.status();
-        ((after != before).then_some(after), reserve, limit_reset)
+        ((after != before).then_some(after), reserve, limit_reset, tracker.canvases.observe(&agent_event))
     };
+    if !canvas_paths.is_empty() {
+        crate::session_canvases::record_paths(ctx.session_id, ctx.session_cwd, canvas_paths, app).await;
+    }
     if let Some(next) = next_status {
         publish_status(ctx.session_id, next, app).await;
     }
@@ -4401,6 +4449,8 @@ async fn flush_one_per_turn(
                 &message.attachment_paths,
                 &message.issues,
                 &message.mcp_servers,
+                message.canvas_target.as_deref(),
+                &message.annotations,
                 // No baseline, for `deliver_batch`'s reason.
                 None,
                 true,
@@ -4475,6 +4525,8 @@ async fn deliver_batch(
             &message.attachment_paths,
             &message.issues,
             &message.mcp_servers,
+            message.canvas_target.as_deref(),
+                &message.annotations,
             None,
             true,
             // A flush runs at a boundary, so there is no turn to steer into.
@@ -4587,27 +4639,27 @@ pub async fn strand_queue_on_exit(
         // row retiring the queued prompt would drop its attachments from the
         // transcript while telling the reader to resend it. Best effort — a
         // failed prep still surfaces the text rather than losing the prompt.
-        let (text, images) =
+        let (text, mut prepared_images) =
             match attachments::prepare(session_id, &message.text, &message.attachment_paths, harness)
                 .await
             {
-                Ok(prepared) => (
-                    prepared.text,
-                    prepared
-                        .images
-                        .iter()
-                        .map(|i| ImageRef {
-                            path: Some(i.stored_path.clone()),
-                            url: None,
-                            mime_type: Some(i.mime_type.clone()),
-                        })
-                        .collect(),
-                ),
+                Ok(prepared) => (prepared.text, prepared.images),
                 Err(err) => {
                     eprintln!("[fx strand prepare err] {err:#}");
                     (message.text.clone(), Vec::new())
                 }
             };
+        let (annotations, crops) =
+            attachments::prepare_annotations(session_id, &message.annotations, prepared_images.len()).await;
+        prepared_images.extend(crops);
+        let images = prepared_images
+            .iter()
+            .map(|i| ImageRef {
+                path: Some(i.stored_path.clone()),
+                url: None,
+                mime_type: Some(i.mime_type.clone()),
+            })
+            .collect();
         let bubble = AgentEvent::mint(
             session_id.to_string(),
             harness,
@@ -4616,6 +4668,7 @@ pub async fn strand_queue_on_exit(
             None,
             AgentEventPayload::UserMessage {
                 text,
+                annotations,
                 issues: message.issues.clone(),
                 mcp_servers: message.mcp_servers.clone(),
                 images,

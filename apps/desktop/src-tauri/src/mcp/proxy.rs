@@ -220,6 +220,7 @@ impl Entry {
 
 /// Owns a chat's routes and upstream processes, including across its idle turns.
 pub struct SessionProxy {
+    checklist: Option<super::checklist::ChecklistServer>,
     port: u16,
     routes: Routes,
     keys: Vec<String>,
@@ -269,6 +270,15 @@ impl SessionProxy {
             )?;
             proxy.suppressed.insert(name, url);
         }
+        if matches!(harness, Harness::Pi | Harness::Fx | Harness::Acp(_)) {
+            let server = super::checklist::ChecklistServer::start().await?;
+            let mut name = "carbon_progress".to_string();
+            while proxy.servers.contains_key(&name) || proxy.suppressed.contains_key(&name) {
+                name.push('_');
+            }
+            proxy.servers.insert(name, server.url.clone());
+            proxy.checklist = Some(server);
+        }
         Ok(proxy)
     }
 
@@ -298,6 +308,7 @@ impl SessionProxy {
         let hub = hub.as_ref().unwrap();
         let (notices_tx, notices) = mpsc::unbounded_channel();
         let mut proxy = Self {
+            checklist: None,
             port: hub.port,
             routes: hub.routes.clone(),
             keys: Vec::new(),
@@ -372,6 +383,9 @@ impl SessionProxy {
 
     /// Keeps proxy failures visible in the owning chat using its existing event counter.
     pub fn attach(&mut self, session_id: &str, harness: Harness, seq: Arc<AtomicU64>, sink: Sink) {
+        if let Some(checklist) = &self.checklist {
+            checklist.attach(session_id, harness, seq.clone(), sink.clone());
+        }
         let Some(mut notices) = self.notices.take() else {
             return;
         };
@@ -451,16 +465,23 @@ impl SessionProxy {
     }
 
     /// Pi's extension tools preserve its own permission extensions and server names.
-    pub async fn pi_extension(&mut self) -> Result<PathBuf> {
+    pub async fn pi_extension(&mut self, plan_only: bool) -> Result<PathBuf> {
         let dir = crate::store::get_home_app_dir()
             .await?
             .join("mcp-runtime")
             .join(uuid::Uuid::new_v4().to_string());
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join("proxy.mjs");
+        let plan_servers;
+        let servers = if plan_only {
+            plan_servers = BTreeMap::from([("carbon_progress".into(), self.checklist.as_ref().context("missing checklist tool")?.url.clone())]);
+            &plan_servers
+        } else {
+            &self.servers
+        };
         let source = include_str!("pi.mjs").replace(
             "/* CARBON_SERVERS */",
-            &serde_json::to_string(&self.servers)?,
+            &serde_json::to_string(servers)?,
         );
         crate::store::write_private_atomic(&path, source.as_bytes())?;
         self.directory = Some(dir);

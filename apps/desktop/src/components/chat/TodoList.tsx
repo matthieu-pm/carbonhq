@@ -73,10 +73,11 @@ export default function TodoList({
   live?: boolean;
 }) {
   return (
-    <ul className="flex flex-col gap-1.5">
+    <ul aria-label="Tasks" className="flex flex-col gap-1.5">
       {todos.map((todo, i) => (
         <li key={todo.id ?? i} className={cn("flex items-start leading-snug", dense ? "gap-2.5 text-xs" : "gap-2 text-chat")}>
           <TodoMark status={todo.status} dense={dense} />
+          <span className="sr-only">{{ pending: "Pending", in_progress: "In progress", completed: "Completed" }[todo.status]}.</span>
           <span
             className={cn(
               // Dimmed and not struck through: the tick beside it already says

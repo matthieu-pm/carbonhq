@@ -75,6 +75,7 @@ function qualifyRecord(value: unknown, server: ServerId): unknown {
   for (const key of ["cwd", "projectPath", "path"]) {
     if (typeof out[key] === "string") out[key] = qualify(out[key] as string, server);
   }
+  if (Array.isArray(out.canvases)) out.canvases = out.canvases.map(file => ({ ...file, project: qualify(file.project, server) }));
   if (out.snapshot) out.snapshot = qualifyRecord(out.snapshot, server);
   if (typeof out.sessionId === "string") noteSession(out.sessionId, server);
   return out;
@@ -174,6 +175,7 @@ export const APP_COMMANDS = new Set([
   "read_file",
   "save_markdown_files",
   "save_powerpoint_file",
+  "save_svg_file",
   "browser_open",
   "browser_tabs",
   "browser_history",
@@ -184,7 +186,7 @@ export const APP_COMMANDS = new Set([
   "browser_layout",
   "browser_shutter_ready",
   "browser_devtools",
-  "browser_pick",
+  "browser_annotate",
   "browser_snapshot",
   "chromium_status",
   "chromium_download",

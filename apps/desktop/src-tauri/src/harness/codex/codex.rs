@@ -37,6 +37,7 @@ pub mod models;
 pub mod parser;
 pub mod permissions;
 pub mod probe;
+pub(crate) mod questions;
 pub mod rpc;
 
 use permissions::ApprovalKind;
@@ -272,7 +273,7 @@ pub async fn init(
     }
 
     let mut child = command
-        .arg("app-server")
+        .args(["app-server", "-c", "features.default_mode_request_user_input=true"])
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
         .env(crate::mcp::proxy::CODEX_PROXY_BEARER_ENV, "carbon-proxy")
@@ -314,14 +315,14 @@ pub async fn init(
         let queued = queued.clone();
         let seq = seq.clone();
         async move {
-            let exit_id = reader.session_id.clone();
-            let exit_app = reader.app.clone();
-            if let Err(error) = read_stdout(stdout, reader, ready_rx, status.clone(), queued.clone(), seq.clone()).await
+            if let Err(error) = read_stdout(stdout, &reader, ready_rx, status.clone(), queued.clone(), seq.clone()).await
             {
                 eprintln!("Failed to read Codex stdout: {error}");
             }
-            crate::session::settle_dead_child(&exit_id, Codex, &seq, &status, &queued,
-                "Codex stopped before the turn finished", &exit_app).await;
+            let mapper = mapper::Mapper::new(reader.session_id.clone(), seq.clone());
+            questions::retire(&reader, &mapper, |_, _| true);
+            crate::session::settle_dead_child(&reader.session_id, Codex, &seq, &status, &queued,
+                "Codex stopped before the turn finished", &reader.app).await;
         }
     });
 
@@ -556,7 +557,7 @@ struct ReaderHandles {
 
 async fn read_stdout(
     stdout: ChildStdout,
-    handles: ReaderHandles,
+    handles: &ReaderHandles,
     ready: tokio::sync::oneshot::Receiver<Thread>,
     status: Arc<Mutex<StatusTracker>>,
     queued: QueuedMessages,
@@ -594,14 +595,22 @@ async fn read_stdout(
 
         let incoming = handles.client.accept(&line).await;
 
-        let (method, params) = match incoming {
+        let (method, mut params) = match incoming {
             Incoming::Notification { method, params } => (method, params),
 
             // Every server request blocks the turn until it is answered, so
             // silence is not neutral: it stalls the session until Codex's own
             // deadline, exactly as an unanswered `can_use_tool` does.
             Incoming::Request { id, method, params } => {
-                block_replay(&handles, &mapper, &status, "The turn requested a tool or unverified action.").await?;
+                block_replay(handles, &mapper, &status, "The turn requested a tool or unverified action.").await?;
+                if method == "item/tool/requestUserInput" {
+                    if let Err(error) = questions::raise(handles, &mapper, id.clone(), params) {
+                        let detail = error.to_string();
+                        record_failure(Codex, &handles.session_id, "unsupported_request", &detail, &line).await;
+                        let _ = handles.client.respond_err(id, -32602, &detail);
+                    }
+                    continue;
+                }
                 let kind = ApprovalKind::for_method(&method);
 
                 match kind {
@@ -612,7 +621,7 @@ async fn read_stdout(
                         // the one way this hangs, which is why a request that
                         // cannot be read is declined below rather than dropped.
                         if let Err(err) =
-                            raise_permission(&handles, &mut mapper, id.clone(), kind, params).await
+                            raise_permission(handles, &mut mapper, id.clone(), kind, params).await
                         {
                             record_failure(Codex,
                                 &handles.session_id,
@@ -656,31 +665,42 @@ async fn read_stdout(
             Incoming::Response { .. } | Incoming::Foreign => continue,
 
             Incoming::Malformed => {
-                block_replay(&handles, &mapper, &status, "A protocol message could not be read.").await?;
+                block_replay(handles, &mapper, &status, "A protocol message could not be read.").await?;
                 record_failure(Codex, &handles.session_id, "parse", "not a JSON-RPC message", &line).await;
                 continue;
             }
         };
 
-        if method == "hook/started" {
-            block_replay(&handles, &mapper, &status, "A hook ran during this turn.").await?;
+        if method == "serverRequest/resolved" {
+            if let Some(id) = rpc::RequestId::of(&params["requestId"]) {
+                questions::retire(handles, &mapper, |rpc_id, _| *rpc_id == id);
+            }
+            continue;
         }
+        if method == "hook/started" {
+            block_replay(handles, &mapper, &status, "A hook ran during this turn.").await?;
+        }
+        let mut archived_image = false;
         if matches!(method.as_str(), "item/started" | "item/completed")
             && crate::pages::images::is_native_generation(&params["item"])
         {
-            block_replay(&handles, &mapper, &status, "The agent used image generation.").await?;
-        }
-        if method == "item/completed" {
-            match crate::pages::images::capture_codex_output(&handles.session_id, &params["item"]).await {
-                Ok(true) => { let _ = handles.app.emit("space_images_changed", ()); }
-                Err(error) => eprintln!("Could not archive generated image: {error}"),
-                Ok(false) => {}
+            block_replay(handles, &mapper, &status, "The agent used image generation.").await?;
+            if method == "item/completed" {
+                let archived = match crate::pages::images::capture_codex_output(&handles.session_id, &params["item"]).await {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("Could not archive generated image: {error}");
+                        None
+                    }
+                };
+                archived_image = archived.is_some();
+                params["item"]["savedPath"] = json!(archived);
             }
         }
         let event = match parser::parse_notification(&method, params) {
             Ok(event) => event,
             Err(err) => {
-                block_replay(&handles, &mapper, &status, "An agent event could not be read.").await?;
+                block_replay(handles, &mapper, &status, "An agent event could not be read.").await?;
                 record_failure(Codex, &handles.session_id, "map", &err.to_string(), &line).await;
                 continue;
             }
@@ -691,7 +711,7 @@ async fn read_stdout(
         // are — it is a coverage gap, and the catch-all only stops it costing
         // the line.
         if matches!(event, parser::CodexEvent::Unknown) {
-            block_replay(&handles, &mapper, &status, "The agent reported an unknown event.").await?;
+            block_replay(handles, &mapper, &status, "The agent reported an unknown event.").await?;
             record_failure(Codex, &handles.session_id, "unknown_method", &method, &line).await;
             continue;
         }
@@ -713,7 +733,8 @@ async fn read_stdout(
                 parser::CodexEvent::TurnStarted(turn) => {
                     *thread.turn_id.lock().await = Some(turn.turn.id.clone());
                 }
-                parser::CodexEvent::TurnCompleted(_) => {
+                parser::CodexEvent::TurnCompleted(turn) => {
+                    questions::retire(handles, &mapper, |_, turn_id| turn_id == turn.turn.id);
                     *thread.turn_id.lock().await = None;
                 }
                 _ => {}
@@ -732,6 +753,9 @@ async fn read_stdout(
 
         for agent_event in mapper.map(event) {
             crate::session::ingest(&ingest, agent_event, &handles.app).await;
+        }
+        if archived_image {
+            let _ = handles.app.emit("space_images_changed", ());
         }
     }
 

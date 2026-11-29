@@ -268,7 +268,7 @@ impl PagesStore {
     }
 }
 
-fn matches_image_header(bytes: &[u8], mime: &str) -> bool {
+pub(super) fn matches_image_header(bytes: &[u8], mime: &str) -> bool {
     match mime {
         "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         "image/jpeg" => bytes.starts_with(&[0xff, 0xd8, 0xff]),

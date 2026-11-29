@@ -42,6 +42,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { useIntegrations } from "@/hooks/useIntegrations";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { SOUNDS_KEY } from "@/lib/soundPref";
 import { chordFor, useShortcutOverrides } from "@/hooks/useShortcuts";
 import { useTheme } from "@/hooks/useTheme";
 import { type ManualCheck, updateFailure } from "@/hooks/useUpdater";
@@ -106,6 +107,7 @@ export default function SettingsPage({
   onTabChange,
   rail,
   navigation,
+  collapsed = false,
   fullscreen,
   projects,
   spaces,
@@ -139,6 +141,7 @@ export default function SettingsPage({
   onTabChange: (tab: SettingsTab) => void;
   rail: ReactNode;
   navigation: ReactNode;
+  collapsed?: boolean;
   fullscreen: boolean;
   /// Every attached project, not the active space's — this is where one is
   /// filed into a space, so a narrowed list would hide the rows to move.
@@ -184,7 +187,7 @@ export default function SettingsPage({
   if (!open) return null;
 
   return (
-    <SettingsTabs tab={tab} onTabChange={onTabChange} onClose={onClose} rail={rail} navigation={navigation} fullscreen={fullscreen}>
+    <SettingsTabs tab={tab} onTabChange={onTabChange} onClose={onClose} rail={rail} collapsed={collapsed} navigation={navigation} fullscreen={fullscreen}>
       {(goTo) => ({
         appearance: (
           <>
@@ -206,6 +209,9 @@ export default function SettingsPage({
                 onChange={onAutoHidePanelChange}
               />
               <PanelSideRow value={panelSide} onChange={onPanelSideChange} />
+            </Section>
+            <Section>
+              <SoundsRow />
             </Section>
           </>
         ),
@@ -721,7 +727,23 @@ function UpdatesRow({
   );
 }
 
-/// Whether the Browser view takes a pane of chrome with it. Appearance rather
+/// The one switch over every sound Carbon plays in its window. Banners and the
+/// island are left alone: macOS and the island each have their own.
+function SoundsRow() {
+  const id = useId();
+  const [on, setOn] = useLocalStorage(SOUNDS_KEY, true);
+  return (
+    <SettingRow
+      id={id}
+      label="Sounds"
+      description="Notifications, dictation tones and the sidebar swipe in this window."
+    >
+      <Switch id={id} checked={on} onCheckedChange={setOn} />
+    </SettingRow>
+  );
+}
+
+/// Whether the Browser view takes a pane of chrome with it. Personalization rather
 /// than Integrations: the setting is about what the window does with its own
 /// chrome, not about the browser.
 function AutoHideRow({
@@ -1303,7 +1325,8 @@ function Section({ title, children }: { title?: string; children: ReactNode }) {
 /// own 14px. No keyboard in heroicons, so Shortcuts takes the bolt. MCP and
 /// Skills take Nucleo's filled UI glyphs, which sit at the same weight.
 const ALL_TABS = [
-  { id: "appearance", label: "Appearance", Icon: PaintBrushIcon },
+  // The id stays "appearance" so recorded navigation history still resolves.
+  { id: "appearance", label: "Personalization", Icon: PaintBrushIcon },
   { id: "spaces", label: "Profiles", Icon: Square3Stack3DIcon },
   { id: "servers", label: "Servers", Icon: ServerStackIcon },
   { id: "accounts", label: "Accounts", Icon: KeyIcon },
@@ -1343,7 +1366,7 @@ const TAB_SUBTITLES: Partial<Record<SettingsTab, string>> = {
 /// **About holds privacy and feedback**, which is the one grouping worth
 /// arguing about. Both answer what the app does with you rather than what it
 /// does for you: what is collected, and how to reach the person who wrote it.
-/// Privacy alone was too thin to be a tab and reads oddly next to Appearance.
+/// Privacy alone was too thin to be a tab and reads oddly next to Personalization.
 ///
 /// Bodies are switched, not hidden, unlike the right panel's. There is no
 /// scroll position or expensive render to preserve here, and mounting them all
@@ -1355,6 +1378,7 @@ function SettingsTabs({
   onClose,
   rail,
   navigation,
+  collapsed = false,
   fullscreen,
   children,
 }: {
@@ -1363,6 +1387,7 @@ function SettingsTabs({
   onClose: () => void;
   rail: ReactNode;
   navigation: ReactNode;
+  collapsed?: boolean;
   fullscreen: boolean;
   /// Handed a way to switch tab, which About's link to the changelog needs.
   children: (goTo: (tab: SettingsTab) => void) => Record<SettingsTab, ReactNode>;
@@ -1373,14 +1398,6 @@ function SettingsTabs({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
 
   const index = SETTINGS_TABS.findIndex((t) => t.id === tab);
-  const { refs, onKeyDown } = useRovingGroup(SETTINGS_TABS.length, index, (next) =>
-    setTab(SETTINGS_TABS[next].id),
-  );
-
-  // Focus lands on the picked group, so the arrows work at once and nothing
-  // behind the page keeps it.
-  useEffect(() => refs.current[index]?.focus(), []); // eslint-disable-line react-hooks/exhaustive-deps
-
   // On the document, so Escape leaves from wherever focus is, body included.
   // Anything inside that answers Escape itself — a menu, the chord recorder,
   // the space name field — marks the event handled first, and keeps it.
@@ -1397,6 +1414,7 @@ function SettingsTabs({
   return (
     <AppShell
       rail={rail}
+      sidebarMode={collapsed ? "hidden" : "docked"}
       header={
         <WindowToolbar fullscreen={fullscreen}>
           <div className="flex shrink-0 items-center">{navigation}</div>
@@ -1424,35 +1442,7 @@ function SettingsTabs({
         </WindowToolbar>
       }
       sidebar={
-        <aside className="flex min-h-0 w-60 shrink-0 flex-col overflow-y-auto px-2 py-2" aria-label="Settings navigation">
-          <div
-            role="tablist"
-            aria-label="Settings"
-            aria-orientation="vertical"
-            onKeyDown={onKeyDown}
-            className="flex flex-col gap-px"
-          >
-            {SETTINGS_TABS.map(({ id: value, label, Icon }, i) => (
-              <TabButton
-                key={value}
-                ref={(el) => {
-                  refs.current[i] = el;
-                }}
-                role="tab"
-                id={`${id}-${value}`}
-                aria-selected={tab === value}
-                aria-controls={`${id}-panel`}
-                tabIndex={tab === value ? 0 : -1}
-                active={tab === value}
-                onClick={() => setTab(value)}
-                className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-left aria-[selected=false]:hover:bg-sidebar-accent/50"
-              >
-                <Icon className="size-3.5 shrink-0" />
-                {label}
-              </TabButton>
-            ))}
-          </div>
-        </aside>
+        <SettingsNavigation tab={tab} onTabChange={setTab} panelId={id} focusOnMount={!collapsed} />
       }
       footer={null}
     >
@@ -1481,7 +1471,8 @@ function SettingsTabs({
           <div
             role="tabpanel"
             id={`${id}-panel`}
-            aria-labelledby={`${id}-${tab}`}
+            aria-label={collapsed ? SETTINGS_TABS[index].label : undefined}
+            aria-labelledby={collapsed ? undefined : `${id}-${tab}`}
             className="flex flex-col gap-7 [&>*]:shrink-0"
           >
             <SettingsHeaderSlot.Provider value={slot}>{children(setTab)[tab]}</SettingsHeaderSlot.Provider>
@@ -1489,5 +1480,54 @@ function SettingsTabs({
         </div>
       </div>
     </AppShell>
+  );
+}
+
+export function SettingsNavigation({ tab, onTabChange: setTab, panelId, focusOnMount = false }: {
+  tab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
+  panelId?: string;
+  focusOnMount?: boolean;
+}) {
+  const index = SETTINGS_TABS.findIndex(t => t.id === tab);
+  const { refs, onKeyDown } = useRovingGroup(SETTINGS_TABS.length, index, (next) =>
+    setTab(SETTINGS_TABS[next].id),
+  );
+
+  // Focus lands on the picked group, so the arrows work at once and nothing
+  // behind the page keeps it.
+  useEffect(() => { if (focusOnMount) refs.current[index]?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <aside className="flex min-h-0 w-60 shrink-0 flex-col overflow-y-auto px-2 py-2" aria-label="Settings navigation">
+      <div
+        role={panelId ? "tablist" : "navigation"}
+        aria-label="Settings"
+        aria-orientation={panelId ? "vertical" : undefined}
+        onKeyDown={panelId ? onKeyDown : undefined}
+        className="flex flex-col gap-px"
+      >
+        {SETTINGS_TABS.map(({ id: value, label, Icon }, i) => (
+          <TabButton
+            key={value}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            role={panelId ? "tab" : undefined}
+            id={panelId ? `${panelId}-${value}` : undefined}
+            aria-selected={panelId ? tab === value : undefined}
+            aria-current={!panelId && tab === value ? "page" : undefined}
+            aria-controls={panelId ? `${panelId}-panel` : undefined}
+            tabIndex={!panelId || tab === value ? 0 : -1}
+            active={tab === value}
+            onClick={() => setTab(value)}
+            className={cn("flex h-7 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 text-left", tab !== value && "hover:bg-sidebar-accent/50")}
+          >
+            <Icon className="size-3.5 shrink-0" />
+            {label}
+          </TabButton>
+        ))}
+      </div>
+    </aside>
   );
 }

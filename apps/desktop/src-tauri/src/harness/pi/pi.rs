@@ -61,7 +61,7 @@ const APPEND_SYSTEM_PROMPT: &str = include_str!("system_prompt.md");
 /// blocklist would let every one of those through under the one stance a reader
 /// picks precisely because it cannot write. An allowlist gets an unknown
 /// read-only tool wrong in the safe direction — it is simply not there.
-const PLAN_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
+const PLAN_TOOLS: [&str; 5] = ["read", "grep", "find", "ls", "mcp__carbon_progress__update_checklist"];
 
 /// The `--tools` allowlist a stance wants, or `None` for every tool pi has.
 ///
@@ -143,11 +143,6 @@ pub async fn init(
     if let Some(tools) = tools_for(permission_mode) {
         args.push("--tools".into());
         args.push(tools.join(","));
-        // An allowlist alone is not read-only since pi 1.0.4: `--tools` keeps
-        // MCP tools unless an entry starts with `mcp__`, and an MCP tool can
-        // write anything. Not declared to the model with this list, but one
-        // flag makes that certain rather than an accident of what is listed.
-        args.push("--no-mcp".into());
     }
 
     args.push("--append-system-prompt".into());
@@ -155,6 +150,7 @@ pub async fn init(
 
     let bin = crate::binpath::pi().await;
     let mut command = Command::new(&bin);
+    // The proxy extension supplies the allowed tools, including only the checklist in plan mode.
     command.arg("--no-mcp");
     if let Some(extension) = mcp_extension { command.arg("--extension").arg(extension); }
 
@@ -759,7 +755,7 @@ mod tests {
     fn plan_spawns_a_read_only_pi_and_nothing_else_gates() {
         assert_eq!(
             tools_for(ApprovalPolicy::Plan),
-            Some(vec!["read", "grep", "find", "ls"])
+            Some(vec!["read", "grep", "find", "ls", "mcp__carbon_progress__update_checklist"])
         );
 
         for ungated in [

@@ -6,34 +6,29 @@ use carbon_proto::canvas::{
 use rquickjs::{CatchResultExt, Function, Module};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
 
 use crate::{
-    canvas_library::{self as library, Action},
+    canvas_library::{self as library, revision, Action},
     sink::Sink,
 };
 
+type CanvasKey = (String, String, String);
+
 struct Edit {
-    key: (String, String, String),
+    key: CanvasKey,
     before: String,
     after: String,
     undone: bool,
 }
 
 static HISTORY: Mutex<VecDeque<Edit>> = Mutex::const_new(VecDeque::new());
-
-fn revision(raw: &str) -> String {
-    Sha256::digest(raw.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 #[derive(Deserialize)]
 struct Outcome {
@@ -69,6 +64,11 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
             )?;
             Module::declare(
                 ctx.clone(),
+                "vectorPath.js",
+                include_bytes!("../../src/components/canvases/vectorPath.js").as_slice(),
+            )?;
+            Module::declare(
+                ctx.clone(),
                 "model.js",
                 include_bytes!("../../src/components/canvases/model.js").as_slice(),
             )?;
@@ -77,6 +77,8 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
                 "tokenModel.js",
                 include_bytes!("../../src/components/canvases/tokenModel.js").as_slice(),
             )?;
+            Module::declare(ctx.clone(), "svgImport.js", include_bytes!("../../src/components/canvases/svgImport.js").as_slice())?;
+            Module::declare(ctx.clone(), "svgExport.js", include_bytes!("../../src/components/canvases/svgExport.js").as_slice())?;
             let (module, ready) = Module::declare(
                 ctx.clone(),
                 "documentCommands.js",
@@ -94,7 +96,7 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
 }
 
 async fn asset(project: String, path: &str) -> Result<PathBuf> {
-    let root = library::attached(project).await?;
+    let root = library::document_root(project).await?;
     let resolved = tokio::fs::canonicalize(root.join(path)).await?;
     ensure!(
         resolved.starts_with(&root) && resolved.is_file(),
@@ -147,6 +149,40 @@ fn changed(sink: &Sink, req: &CanvasRequest) -> Result<()> {
     sink.emit("canvas_changed", req)
 }
 
+async fn commit(
+    history: &mut VecDeque<Edit>,
+    key: &CanvasKey,
+    raw: String,
+    content: String,
+) -> Result<()> {
+    library::save(
+        key.0.clone(),
+        key.1.clone(),
+        key.2.clone(),
+        raw.clone(),
+        content.clone(),
+        false,
+    )
+    .await?;
+    history.retain(|e| &e.key != key || !e.undone);
+    history.push_back(Edit {
+        key: key.clone(),
+        before: raw,
+        after: content,
+        undone: false,
+    });
+    let mut bytes = history
+        .iter()
+        .map(|e| e.before.len() + e.after.len())
+        .sum::<usize>();
+    while history.len() > 80 || bytes > 64 << 20 {
+        if let Some(e) = history.pop_front() {
+            bytes -= e.before.len() + e.after.len();
+        }
+    }
+    Ok(())
+}
+
 /// Preserve compare-and-save semantics across CLI, desktop and other servers.
 async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
@@ -188,31 +224,7 @@ async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let mut next = current;
     if let Some(content) = result.content.filter(|content| content != &raw) {
         next = revision(&content);
-        library::save(
-            key.0.clone(),
-            key.1.clone(),
-            key.2.clone(),
-            raw.clone(),
-            content.clone(),
-            false,
-        )
-        .await?;
-        history.retain(|e| e.key != key || !e.undone);
-        history.push_back(Edit {
-            key: key.clone(),
-            before: raw,
-            after: content,
-            undone: false,
-        });
-        let mut bytes = history
-            .iter()
-            .map(|e| e.before.len() + e.after.len())
-            .sum::<usize>();
-        while history.len() > 80 || bytes > 64 << 20 {
-            if let Some(e) = history.pop_front() {
-                bytes -= e.before.len() + e.after.len();
-            }
-        }
+        commit(&mut history, &key, raw, content).await?;
         sink.emit(
             "canvas_changed",
             json!({"project": key.0, "folder": key.1, "canvas": key.2}),
@@ -221,14 +233,308 @@ async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     Ok(json!({"revision": next, "data": result.data}))
 }
 
+struct Draft {
+    base: String,
+    content: String,
+}
+
+struct PreviewSlot {
+    owner: String,
+    sink: Sink,
+    draft: Mutex<Option<Draft>>,
+}
+
+static DRAFTS: LazyLock<Mutex<HashMap<CanvasKey, Arc<PreviewSlot>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn remove_slot(key: &CanvasKey, slot: &Arc<PreviewSlot>) {
+    let mut drafts = DRAFTS.lock().await;
+    if drafts
+        .get(key)
+        .is_some_and(|current| Arc::ptr_eq(current, slot))
+    {
+        drafts.remove(key);
+    }
+}
+
+fn preview_changed(key: &CanvasKey, sink: &Sink) -> Result<()> {
+    sink.emit(
+        "canvas_preview_changed",
+        json!({"project": key.0, "folder": key.1, "canvas": key.2}),
+    )
+}
+
+/// Return a matching saved revision and preview together, including on reconnect.
+#[cfg(any(feature = "desktop", feature = "serve"))]
+pub(crate) async fn editor_document(
+    project: String,
+    folder: String,
+    name: String,
+    archived: bool,
+    include_preview: bool,
+    gzip: bool,
+) -> Result<Value, crate::Fail> {
+    let key = (project, folder, name);
+    let raw = library::read(key.0.clone(), key.1.clone(), key.2.clone(), archived).await?;
+    let preview = if include_preview && !archived {
+        let slot = DRAFTS.lock().await.get(&key).cloned();
+        match slot {
+            Some(slot) => slot
+                .draft
+                .lock()
+                .await
+                .as_ref()
+                .filter(|draft| draft.base == raw)
+                .map(|draft| draft.content.clone()),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let content = library::encode_wire(raw, gzip).await?;
+    if let Some(preview) = preview {
+        return Ok(
+            json!({"content": content, "preview": library::encode_wire(preview, gzip).await?}),
+        );
+    }
+    Ok(Value::String(content))
+}
+
+/// A stopped or finished turn can no longer save its outstanding preview.
+pub(crate) async fn retire_previews(owner: &str) {
+    let owned: Vec<_> = DRAFTS
+        .lock()
+        .await
+        .iter()
+        .filter(|(_, slot)| slot.owner == owner)
+        .map(|(key, slot)| (key.clone(), slot.clone()))
+        .collect();
+    for (key, slot) in owned {
+        let mut draft = slot.draft.lock().await;
+        remove_slot(&key, &slot).await;
+        if draft.take().is_some() {
+            let _ = preview_changed(&key, &slot.sink);
+        }
+    }
+}
+
+async fn preview(
+    mut req: CanvasRequest,
+    owner: &str,
+    action: carbon_proto::canvas::PreviewAction,
+    sink: &Sink,
+) -> Result<Value> {
+    use carbon_proto::canvas::PreviewAction::*;
+    let key = (req.project.clone(), req.folder.clone(), name(&req)?);
+    let slot = DRAFTS
+        .lock()
+        .await
+        .entry(key.clone())
+        .or_insert_with(|| {
+            Arc::new(PreviewSlot {
+                owner: owner.to_owned(),
+                sink: sink.clone(),
+                draft: Mutex::new(None),
+            })
+        })
+        .clone();
+    ensure!(
+        slot.owner == owner,
+        "Another agent is previewing this canvas"
+    );
+    let mut pending = slot.draft.lock().await;
+    ensure!(
+        DRAFTS
+            .lock()
+            .await
+            .get(&key)
+            .is_some_and(|current| Arc::ptr_eq(current, &slot)),
+        "Canvas preview ended. Read it again."
+    );
+    let result = async {
+        if matches!(action, Cancel) {
+            if pending.take().is_some() {
+                preview_changed(&key, sink)?;
+            }
+            return Ok(json!({"cancelled": true}));
+        }
+
+        let draft = pending.as_ref();
+        let saved = library::read(key.0.clone(), key.1.clone(), key.2.clone(), false).await?;
+        ensure!(
+            draft.is_none_or(|d| d.base == saved),
+            "Canvas changed during preview. Cancel the preview and read it again."
+        );
+        let raw = draft.map_or(&saved, |d| &d.content);
+        let current = revision(raw);
+        ensure!(
+            req.revision.as_ref().is_none_or(|r| r == &current),
+            "Canvas revision changed. Read it again."
+        );
+        req.command = match action {
+            Save => {
+                let draft = draft.context("No pending preview to save")?;
+                let mut history = HISTORY.lock().await;
+                ensure!(
+                    DRAFTS
+                        .lock()
+                        .await
+                        .get(&key)
+                        .is_some_and(|current| Arc::ptr_eq(current, &slot)),
+                    "Canvas preview ended. Read it again."
+                );
+                commit(&mut history, &key, saved, draft.content.clone()).await?;
+                *pending = None;
+                sink.emit(
+                    "canvas_changed",
+                    json!({"project": key.0, "folder": key.1, "canvas": key.2}),
+                )?;
+                return Ok(json!({"revision": current}));
+            }
+            ImportSvg(a) => Cmd::ImportSvg(a),
+            ExportSvg(a) => Cmd::ExportSvg(a),
+            Read => Cmd::Read,
+            Layer(action) => Cmd::Layer(action),
+            Effect(action) => Cmd::Effect(action),
+            Cancel => unreachable!(),
+        };
+        let input = source(&req).await?;
+        let raw = raw.clone();
+        let result =
+            tokio::task::spawn_blocking(move || evaluate(&raw, &req.command, &input)).await??;
+        let mut next = current;
+        if let Some(content) = result.content {
+            next = revision(&content);
+            *pending = Some(Draft {
+                base: saved,
+                content,
+            });
+            preview_changed(&key, sink)?;
+        }
+        Ok(json!({"revision": next, "data": result.data}))
+    }
+    .await;
+    if pending.is_none() {
+        remove_slot(&key, &slot).await;
+    }
+    result
+}
+
+/// Retire a draft when its backing file moves, even if a new canvas later reuses that name.
+pub(crate) async fn change_library(
+    project: String,
+    action: Action,
+    sink: &Sink,
+) -> Result<String, crate::Fail> {
+    let key = match &action {
+        Action::Move {
+            folder,
+            name,
+            destination,
+        } if folder != destination => Some((project.clone(), folder.clone(), name.clone())),
+        Action::Archive { folder, name } | Action::Restore { folder, name } => {
+            Some((project.clone(), folder.clone(), name.clone()))
+        }
+        _ => None,
+    };
+    let Some(key) = key else {
+        return library::change(project, action).await;
+    };
+    let mut history = HISTORY.lock().await;
+    let old = crate::session_canvases::CanvasLink {
+        project: key.0.clone(),
+        folder: key.1.clone(),
+        name: key.2.clone(),
+        archived: matches!(action, Action::Restore { .. }),
+    };
+    let mut new = old.clone();
+    match &action {
+        Action::Move { destination, .. } => new.folder.clone_from(destination),
+        Action::Archive { .. } => new.archived = true,
+        Action::Restore { .. } => new.archived = false,
+        _ => unreachable!(),
+    }
+    let result = library::change(project, action).await?;
+    match crate::store::relocate_linked_canvas(&old, &new).await {
+        Ok(items) => {
+            for item in items {
+                let _ = sink.emit(crate::orchestration::SESSION_CHANGED, &item);
+            }
+        }
+        Err(err) => eprintln!("[move session canvas link] {err}"),
+    }
+    history.retain(|edit| edit.key != key);
+    let slot = DRAFTS.lock().await.remove(&key);
+    drop(history);
+    if let Some(slot) = slot {
+        if slot.draft.lock().await.take().is_some() {
+            preview_changed(&key, &slot.sink)?;
+        }
+    }
+    Ok(result)
+}
+
 /// Dispatch library and document work on the machine that owns the attached checkout.
 pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
+    let owner = req.session_id.clone();
+    let project = req.project.clone();
+    let folder = req.folder.clone();
+    let target = match &req.command {
+        Cmd::Projects
+        | Cmd::Attach
+        | Cmd::List { .. }
+        | Cmd::Search { .. }
+        | Cmd::Folder { .. }
+        | Cmd::Archive
+        | Cmd::Move { .. }
+        | Cmd::Chat(_)
+        | Cmd::View(_)
+        | Cmd::Comment(CommentAction::Send { .. }) => None,
+        _ => req.canvas.clone(),
+    };
+    let create = matches!(req.command, Cmd::Create);
+    let value = dispatch(req, sink).await?;
+    if let Some(owner) = owner {
+        let name = if create {
+            value["name"].as_str()
+        } else {
+            target.as_deref()
+        };
+        if let Some(name) = name {
+            let link = crate::session_canvases::CanvasLink {
+                project,
+                folder,
+                name: name.to_owned(),
+                archived: false,
+            };
+            crate::session_canvases::record(&owner, link.clone(), sink).await;
+            // A new board opens beside the conversation that made it, never in Design.
+            if create {
+                let _ = sink.emit(
+                    "session_canvas_created",
+                    &json!({"sessionId": owner, "canvas": link}),
+                );
+            }
+        }
+    }
+    Ok(value)
+}
+
+async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     use Cmd::*;
+    if let Preview { session, action } = &req.command {
+        let owner = session
+            .clone()
+            .context("Run preview from a Carbon session or pass preview --session ID")?;
+        ensure!(!owner.is_empty(), "A preview needs a session");
+        let action = action.clone();
+        return preview(req, &owner, action, sink).await;
+    }
     if req.revision.is_some() {
         ensure!(
             matches!(
                 &req.command,
-                Read | Page(_)
+                Read | ImportSvg(_) | ExportSvg(_) | Page(_)
                     | Layer(_)
                     | Effect(_)
                     | Token(_)
@@ -258,12 +564,17 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         }
         View(_) | Chat(_) | Comment(CommentAction::Send { .. }) => {
             #[cfg(any(feature = "desktop", feature = "serve"))]
-            return crate::serve::host_call("canvas_view", serde_json::to_value(req)?)
-                .await
-                .context("Open the Carbon desktop window on the target machine for this action")?
-                .map_err(|err| {
-                    anyhow!("{}", err.as_str().unwrap_or("Canvas window request failed"))
-                });
+            {
+                let reply = crate::serve::host_call("canvas_view", serde_json::to_value(&req)?)
+                    .await
+                    .context("Open the Carbon desktop window on the target machine for this action")?
+                    .map_err(|err| anyhow!("{}", err.as_str().unwrap_or("Canvas window request failed")))?;
+                if let (Some(id), Some(file), Some(result)) = (&req.session_id, reply.get("usedCanvas"), reply.get("canvasResult")) {
+                    crate::session_canvases::record(id, serde_json::from_value(file.clone())?, sink).await;
+                    return Ok(result.clone());
+                }
+                return Ok(reply);
+            }
             #[cfg(not(any(feature = "desktop", feature = "serve")))]
             anyhow::bail!("Open the Carbon desktop window for this action");
         }
@@ -303,9 +614,7 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         },
         _ => return document(req, sink).await,
     };
-    let mut history = HISTORY.lock().await;
-    let name = library::change(req.project.clone(), action).await?;
-    history.retain(|e| !(e.key.0 == req.project && e.key.1 == req.folder && e.key.2 == name));
+    let name = change_library(req.project.clone(), action, sink).await?;
     changed(sink, &req)?;
     Ok(json!({"name": name}))
 }
@@ -362,4 +671,97 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
     .await;
     app.unlisten(listener);
     answer
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    #[test]
+    fn transfers_svg_in_quickjs() {
+        let cmd = serde_json::from_value(json!({"group":"import-svg","args":{"page":"page-1","x":0,"y":0,"markup":"<svg><path d='M0 0h24'/></svg>"}})).unwrap();
+        let imported = evaluate(r#"{"version":1,"elements":[]}"#, &cmd, "").unwrap();
+        let export = serde_json::from_value(json!({"group":"export-svg","args":{"id":imported.data["root"]}})).unwrap();
+        let result = evaluate(&imported.content.unwrap(), &export, "").unwrap();
+        assert!(result.content.is_none());
+        assert!(result.data["markup"].as_str().unwrap().contains("M0 0 L24 0"));
+    }
+
+    #[test]
+    fn replaces_vector_geometry_in_quickjs() {
+        let run = |doc: &str, args: Value| {
+            let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
+            evaluate(doc, &cmd, "").unwrap()
+        };
+        let add = run(
+            r#"{"version":1,"elements":[]}"#,
+            json!({"op":"add","kind":"Vector","page":"page-1","path":"m4 5h8","x":10}),
+        );
+        let replace = run(
+            &add.content.unwrap(),
+            json!({"op":"path","id":add.data["id"],"d":"m2 3v9"}),
+        );
+        let doc: Value = serde_json::from_str(&replace.content.unwrap()).unwrap();
+        let l = &doc["elements"][0];
+        let command = |group: &str, args: Value| {
+            serde_json::from_value(json!({"group": group, "args": args})).unwrap()
+        };
+        let raw = doc.to_string();
+        let resize = command(
+            "layer",
+            json!({"op":"resize","id":l["id"],"width":"4px","height":"18px"}),
+        );
+        let resized: Value =
+            serde_json::from_str(&evaluate(&raw, &resize, "").unwrap().content.unwrap()).unwrap();
+        assert_eq!(resized["elements"][0]["path"]["d"], "M0 0 L0 18");
+        let set_color = |value: &str| {
+            command(
+                "effect",
+                json!({"op":"set","layer":l["id"],"id":l["effects"][1]["id"],"field":"color","value":value}),
+            )
+        };
+        assert!(evaluate(&raw, &set_color("oklch(55% 0.2 270)"), "").is_ok());
+        assert!(evaluate(&raw, &set_color("url(external.svg)"), "").is_err());
+        assert_eq!(l["x"], 16);
+        assert_eq!(l["y"], 8);
+        assert_eq!(
+            l["path"],
+            json!({"d":"M0 0 L0 9","width":1,"height":9,"fillRule":"nonzero"})
+        );
+    }
+
+    #[tokio::test]
+    async fn ending_a_turn_discards_only_its_owners_previews() {
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let seen = events.clone();
+        let sink = Sink::new(move |event, payload| {
+            assert_eq!(event, "canvas_preview_changed");
+            seen.lock().unwrap().push(payload);
+        });
+        let key = |name: &str| ("preview-test".to_owned(), String::new(), name.to_owned());
+        for (name, owner) in [("Checkout", "owner-a"), ("Receipt", "owner-b")] {
+            DRAFTS.lock().await.insert(
+                key(name),
+                Arc::new(PreviewSlot {
+                    sink: sink.clone(),
+                    owner: owner.into(),
+                    draft: Mutex::new(Some(Draft {
+                        base: String::new(),
+                        content: String::new(),
+                    })),
+                }),
+            );
+        }
+        let other = DRAFTS.lock().await.get(&key("Receipt")).unwrap().clone();
+        let busy = other.draft.lock().await;
+        tokio::time::timeout(Duration::from_secs(2), retire_previews("owner-a"))
+            .await
+            .unwrap();
+        drop(busy);
+        assert!(!DRAFTS.lock().await.contains_key(&key("Checkout")));
+        assert!(DRAFTS.lock().await.contains_key(&key("Receipt")));
+        assert_eq!(events.lock().unwrap()[0]["canvas"], "Checkout");
+        retire_previews("owner-b").await;
+    }
 }

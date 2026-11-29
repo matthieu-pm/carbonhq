@@ -46,6 +46,11 @@ export function replaceDeletedCanvasChat(key: string, deletedId: string): string
   return id;
 }
 
+/** A canvas conversation lives in Design, so its canvas commands stay there. */
+export function isCanvasChat(sessionId: string) {
+  return Object.values(docks).some((dock) => dock.tabs.some((tab) => tab.id === sessionId));
+}
+
 export function useCanvasChat(key: string | null) {
   const dock = useSyncExternalStore(changed.subscribe, () => (key ? dockFor(key) : null));
   if (!key || !dock) return null;

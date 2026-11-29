@@ -1,16 +1,22 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
-import { invoke, listen, qualify } from "@/lib/transport";
+import { watchDocs } from "@/lib/servers";
+import { canvasKey, canvasPath, type CanvasFile } from "@/lib/canvasFile";
+import { listen, qualify, serverOfPath } from "@/lib/transport";
+import { readCanvas, readCanvasWithPreview } from "./canvasWire";
+import { CanvasSaveClient } from "./canvasSaveClient";
 import { readDocument, type CommentPin, type Document } from "./document";
 
-type Snapshot = { doc: Document | null; error: string; saving: boolean; conflict: boolean };
+type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
 const open = new Map<string, CanvasSession>();
 
+const watchedCanvases = new Map<symbol, string>();
+const updateCanvasWatch = () => watchDocs("canvas", [...new Set(watchedCanvases.values())]);
+
 export class CanvasSession {
-  private snapshot: Snapshot = { doc: null, error: "", saving: false, conflict: false };
+  private snapshot: Snapshot = { doc: null, preview: null, error: "", saving: false, conflict: false };
   private listeners = new Set<() => void>();
-  private saved = "";
+  private writer: CanvasSaveClient | null = null;
   private persisted: Document | null = null;
   private conflictRevision: string | null = null;
   private timer?: ReturnType<typeof setTimeout>;
@@ -55,11 +61,14 @@ export class CanvasSession {
       !this.listeners.size &&
       !this.pendingComments &&
       !this.loading &&
+      !this.reading &&
       !this.writing &&
       this.snapshot.doc === this.persisted &&
       open.get(key) === this
-    )
+    ) {
       open.delete(key);
+      this.writer?.dispose();
+    }
   }
   private update(change: Partial<Snapshot>) {
     this.snapshot = { ...this.snapshot, ...change };
@@ -68,6 +77,35 @@ export class CanvasSession {
   private args() {
     const { project: projectPath, folder, name } = this.file;
     return { projectPath, folder, name, archived: this.archived };
+  }
+  watchFile() {
+    const owner = Symbol();
+    const path = canvasPath(this.file);
+    let active = true;
+    const refresh = () => {
+      if (active && canvasPath(this.file) === path) void this.load(true);
+    };
+    const arm = async () => {
+      if (!active) return;
+      watchedCanvases.set(owner, path);
+      await updateCanvasWatch();
+      refresh();
+    };
+    const changed = listen<string>("doc_changed", ({ payload }) => {
+      if (payload === path) refresh();
+    });
+    const reconnect = listen("live_state", ({ server }) => {
+      if (server === serverOfPath(path)) void arm();
+    });
+    // Read after arming to catch a save between the initial read and watch registration.
+    void Promise.all([changed, reconnect]).then(arm);
+    return () => {
+      active = false;
+      watchedCanvases.delete(owner);
+      void updateCanvasWatch();
+      void changed.then(off => off());
+      void reconnect.then(off => off());
+    };
   }
   async load(refresh = false): Promise<void> {
     if (this.reading) {
@@ -84,8 +122,8 @@ export class CanvasSession {
     }
     this.reading = this.read(refresh).finally(() => {
       this.reading = null;
-      this.release();
       this.refreshIfQueued();
+      this.release();
     });
     return this.reading;
   }
@@ -114,25 +152,29 @@ export class CanvasSession {
       if (before !== this.persisted || this.snapshot.conflict) return;
     } else this.loading = true;
     try {
-      const raw = await invoke<string>("read_canvas_document", this.args());
+      const result = await readCanvasWithPreview(this.args());
+      const raw = result.content;
+      const unchanged = refresh && before && await this.writer?.matches(raw);
       if (key !== this.key()) return;
       if (
         refresh &&
         (this.loading || this.writing || before !== this.snapshot.doc || before !== this.persisted)
       )
         return;
-      if (refresh && before && raw === this.saved) {
-        this.update({ error: "" });
+      const preview = result.preview ? readDocument(result.preview) : null;
+      if (unchanged) {
+        this.update({ preview, error: "" });
         return;
       }
       const doc = readDocument(raw);
       this.persisted = doc;
-      this.saved = raw;
+      this.writer?.dispose();
+      this.writer = new CanvasSaveClient(raw, doc);
       this.history = [];
       this.future = [];
       this.group = null;
       this.conflictRevision = null;
-      flushSync(() => this.update({ doc, error: "", conflict: false, saving: false }));
+      flushSync(() => this.update({ doc, preview, error: "", conflict: false, saving: false }));
     } catch (err) {
       if (key === this.key() && (!refresh || before === this.snapshot.doc)) this.update({ error: String(err) });
     } finally {
@@ -191,7 +233,7 @@ export class CanvasSession {
   }
   private replace(doc: Document) {
     clearTimeout(this.timer);
-    this.update({ doc, saving: !this.snapshot.conflict });
+    this.update({ doc, preview: null, saving: !this.snapshot.conflict });
     if (!this.snapshot.conflict) this.timer = setTimeout(() => void this.flush(), 250);
   }
   async keepMine() {
@@ -199,7 +241,7 @@ export class CanvasSession {
     if (this.conflictRevision === null) {
       this.loading = true;
       try {
-        this.conflictRevision = await invoke<string>("read_canvas_document", this.args());
+        this.conflictRevision = await readCanvas(this.args());
       } catch (err) {
         this.update({ error: String(err) });
         return;
@@ -207,7 +249,7 @@ export class CanvasSession {
         this.loading = false;
       }
     }
-    this.saved = this.conflictRevision;
+    await this.writer?.rebase(this.conflictRevision);
     this.persisted = null;
     this.conflictRevision = null;
     this.update({ conflict: false });
@@ -221,8 +263,8 @@ export class CanvasSession {
     this.writing = this.saveChanges().finally(() => {
       this.writing = null;
       this.update({ saving: false });
-      this.release();
       this.refreshIfQueued();
+      this.release();
     });
     return this.writing;
   }
@@ -231,15 +273,13 @@ export class CanvasSession {
     try {
       while (this.snapshot.doc && this.snapshot.doc !== this.persisted) {
         const doc = this.snapshot.doc;
-        const content = JSON.stringify(doc, null, 2) + "\n";
         const key = this.key();
         try {
-          await invoke("save_canvas_document", { ...this.args(), previous: this.saved, content });
+          await this.writer!.save(this.args(), doc);
         } catch (err) {
           if (key !== this.key()) continue;
           throw err;
         }
-        this.saved = content;
         this.persisted = doc;
       }
     } catch (err) {
@@ -247,7 +287,7 @@ export class CanvasSession {
       if (error.includes("Canvas changed on disk")) {
         this.conflictRevision = null;
         this.update({ error, conflict: true });
-        this.conflictRevision = await invoke<string>("read_canvas_document", this.args()).catch(() => null);
+        this.conflictRevision = await readCanvas(this.args()).catch(() => null);
       } else this.update({ error });
     }
   }
@@ -274,18 +314,25 @@ export function useCanvasDocument(file: CanvasFile) {
   const snapshot = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
     void session.load(!!session.get().doc);
+    const stopWatching = session.watchFile();
     const refresh = () => {
       if (document.visibilityState === "visible") void session.load(true);
       else if (session.get().saving) void session.flush();
     };
-    const off = listen<{project: string; folder: string; canvas?: string; command?: {group: string}}>("canvas_changed", ({payload, server}) => {
+    type Change = { project: string; folder: string; canvas?: string; command?: { group: string } };
+    const onChange = ({ payload, server }: { payload: Change; server: string }) => {
       if (!["move", "archive", "restore"].includes(payload.command?.group ?? "") && session.file.project === qualify(payload.project, server) && session.file.folder === payload.folder && session.file.name === payload.canvas)
         void session.load(true);
-    });
+    };
+    const off = listen<Change>("canvas_changed", onChange);
+    const offPreview = listen<Change>("canvas_preview_changed", onChange);
+    void offPreview.then(() => session.load(true));
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      stopWatching();
       void off.then(remove => remove());
+      void offPreview.then(remove => remove());
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };

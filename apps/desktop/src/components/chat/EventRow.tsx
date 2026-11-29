@@ -1,3 +1,4 @@
+import TodoList from "./TodoList";
 import AssistantMessage from "@/components/chat/AssistantMessage";
 import Reasoning from "@/components/chat/Reasoning";
 import ToolCall from "@/components/chat/ToolCall";
@@ -66,6 +67,12 @@ export default function EventRow({
   const { payload } = event;
 
   switch (payload.type) {
+    case "task_list_updated":
+      return (
+        <div className="rounded-xl border border-border bg-card px-3.5 py-3">
+          <TodoList todos={payload.todos} />
+        </div>
+      );
     case "user_message":
       return (
         <UserMessage
@@ -74,6 +81,7 @@ export default function EventRow({
           images={payload.images}
           issues={payload.issues}
           mcpServers={payload.mcpServers}
+          annotations={payload.annotations}
           from={payload.from}
           cwd={payload.cwd}
           ts={event.ts}

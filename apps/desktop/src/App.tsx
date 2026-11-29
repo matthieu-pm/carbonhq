@@ -1,7 +1,7 @@
 import { useCanvasDesktop } from "@/hooks/useCanvasDesktop";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { invoke, listen, LOCAL, noteSession, serverOfPath } from "@/lib/transport";
+import { invoke, listen, LOCAL, noteSession, qualify, serverOfPath } from "@/lib/transport";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ExternalLink, FileDiff, MessageSquare, Minimize2, Plus } from "lucide-react";
 import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToolTab";
@@ -36,6 +36,7 @@ const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
 const FilesView = lazy(() => import("@/components/files/FilesView"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
 const SettingsPage = lazy(() => import("@/components/SettingsPage"));
+const SettingsNavigation = lazy(() => import("@/components/SettingsPage").then(m => ({ default: m.SettingsNavigation })));
 
 /// How far the titlebar's tabs start past the separator over the sidebar's
 /// edge. Flush, the lit tab's pill was drawn over the line and hid it.
@@ -51,7 +52,6 @@ import {
   activateTab,
   clearOpenError,
   closeTab,
-  describePick,
   isRecording,
   navigate,
   openInBrowser,
@@ -60,7 +60,7 @@ import {
   trackBrowserOpen,
   closeBlankTab,
   useBlankTabs,
-  setPickHandler,
+  setAnnotateHandler,
   useBrowserTabs,
 } from "@/lib/browser";
 import { setLinkOpener } from "@/lib/openLink";
@@ -118,9 +118,10 @@ import {
   type SplitGroup,
 } from "@/lib/groups";
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
+import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
-import AppShell from "@/components/layout/AppShell";
-import Rail, { RAIL_W } from "@/components/layout/Rail";
+import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
+import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
 import { applyIssueView, type SavedIssueView } from "@/lib/issueViews";
@@ -135,15 +136,17 @@ import {
   CanvasComposerSlot,
   canvasDraftKey,
   focusCanvasComposer,
+  isCanvasChat,
   replaceDeletedCanvasChat,
   tabTitle,
   useCanvasChat,
 } from "@/lib/canvasChat";
 import { CanvasChatPanel } from "@/components/canvases/CanvasChat";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
+import { EmbeddedCanvas } from "@/lib/canvasWindow";
+import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { canvasKey, canvasRoot, useCanvasLibrary } from "@/hooks/useCanvasLibrary";
 import AttachProjectDialog from "@/components/composer/AttachProjectDialog";
-import WorkspaceSwitch, { type Workspace } from "@/components/layout/WorkspaceSwitch";
 import WindowToolbar from "@/components/layout/WindowToolbar";
 import { placeKey, step as stepHistory, visit as visitPlace, type NavHistory, type PagePlace, type Place } from "@/lib/navHistory";
 import { addListTab, closeIssueTab, editIssueTabs, newListTabId, openIssueTab, updateListTab, useIssueTabs } from "@/lib/issueTabs";
@@ -156,9 +159,10 @@ import { cycledModels } from "@/lib/starredModels";
 import ViewTabs, { closeActiveTab, type ViewTab } from "@/components/layout/ViewTabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { attachmentKey, clearAttachments, pickAttachments, restoreAttachments } from "@/hooks/useAttachments";
+import { addAnnotations, restoreAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { useCodeTheme } from "@/hooks/useCodeTheme";
 import { refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
-import { closeFile, useOpenFiles } from "@/hooks/useOpenFiles";
+import { closeFile, linkCanvas, useOpenFiles } from "@/hooks/useOpenFiles";
 import { useFullscreen } from "@/hooks/useFullscreen";
 import { useGlass } from "@/hooks/useGlass";
 import { warmHighlighter } from "@/hooks/useHighlighter";
@@ -209,10 +213,10 @@ import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
 import { basename } from "@/lib/format";
-import { focusComposer, focusComposerEnd, focusComposerOnMount } from "@/lib/composerFocus";
+import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
-import { currentTodos, startsNewList, type Todo } from "@/lib/todos";
+import { startsNewList, type Todo } from "@/lib/todos";
 import { sessionBranch } from "@/lib/pr";
 import { crewAnchor, crewRows, crewSeen, inSidebar, withHiddenAsks } from "@/lib/crew";
 import { panelMove } from "@/lib/sidebarAuto";
@@ -242,12 +246,12 @@ function SettingsReady({ onReady }: { onReady: (ready: boolean) => void }) {
   return null;
 }
 
+const SessionCanvasEditor = lazy(() => import("@/components/canvases/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
 /// One empty set, so clearing the rail's open rows twice is one state change.
 const NO_ROWS: ReadonlySet<string> = new Set();
 
 function App() {
-  const [workspace, setWorkspace] = useState<Workspace>("Coding");
-  const designOpen = workspace === "Design";
+  const [designOpen, setDesignOpen] = useState(false);
   const {
     selectedSessionId,
     selectedSession,
@@ -394,7 +398,7 @@ function App() {
   /// send, since the composer clears its text straight after handing it over
   /// and that clear would otherwise be saved as the draft's prompt. It goes
   /// once a session exists, and comes back open if none was made.
-  const sendFromComposer = async (message: string, attachments: Attachment[]) => {
+  const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = []) => {
     // A new task in a project other than the filtered one would land outside
     // the list it was started from, so the filter follows it. All Projects
     // already shows it and stays.
@@ -412,13 +416,14 @@ function App() {
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
-      const sending = handleSendMsg(message, attachments);
+      const sending = handleSendMsg(message, attachments, null, undefined, annotations);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
       if (!(await sending) && nav === navGen.current) {
         if (!readDraft(selectedSessionId)) writeDraft(selectedSessionId, message);
         restoreAttachments(trayKey, attachments);
+        restoreAnnotations(trayKey, annotations);
       }
       return;
     }
@@ -429,7 +434,7 @@ function App() {
     // empty-draft sweep would delete a draft whose send may yet fail.
     leftDraft.current = null;
     setOpenDraftId(null);
-    const sending = handleSendMsg(message, attachments, base);
+    const sending = handleSendMsg(message, attachments, base, undefined, annotations);
     // Taken after the send's own bump, so only a move the reader makes while
     // it is out counts as leaving.
     const nav = navGen.current;
@@ -440,6 +445,7 @@ function App() {
       // The composer cleared both on handing them over.
       writeDraft(draftKey(id), prompt);
       restoreAttachments(draftKey(id), attachments);
+      restoreAnnotations(draftKey(id), annotations);
       setOpenDraftId(id);
     }
   };
@@ -621,26 +627,8 @@ function App() {
   const issuesOpen = designOpen ? designPlace === "issues" : codingIssuesOpen;
   const spacesOpen = designOpen ? designPlace === "spaces" : codingSpacesOpen;
   const canvasHome = designOpen && designPlace === "home";
-  // The task sidebar floating over the content while the rail's Home is
-  // hovered, wherever it is not docked. Closed a beat after the pointer leaves
-  // both the button and the card, so crossing the gap between them holds it.
-  const [peek, setPeek] = useState(false);
-  const peekTimer = useRef<number | undefined>(undefined);
-  // Spaces' own sidebar peeks from its own rail button, on Home's timing.
-  const [spacesPeek, setSpacesPeek] = useState(false);
-  const spacesPeekTimer = useRef<number | undefined>(undefined);
-  const hoverSpacesPeek = (over: boolean) => {
-    window.clearTimeout(spacesPeekTimer.current);
-    // One card at a time: moving from Home's button to this one would
-    // otherwise hold Home's open through its close delay.
-    if (over) { window.clearTimeout(peekTimer.current); setPeek(false); setSpacesPeek(true); }
-    else spacesPeekTimer.current = window.setTimeout(() => setSpacesPeek(false), 200);
-  };
-  const hoverPeek = (over: boolean) => {
-    window.clearTimeout(peekTimer.current);
-    if (over) { window.clearTimeout(spacesPeekTimer.current); setSpacesPeek(false); setPeek(true); }
-    else peekTimer.current = window.setTimeout(() => setPeek(false), 200);
-  };
+  const { peek, hoverPeek, closePeek } = useSidebarPeek();
+  const preview = collapsed ? peek : null;
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [pageRequest, setPageRequest] = useState<{ target: PageTarget; serial: number } | null>(null);
 
@@ -673,7 +661,7 @@ function App() {
   const [issueSearchRequest, setIssueSearchRequest] = useState<{ tabId: string; serial: number } | null>(null);
   const issueListContext = activeIssueTab.kind === "list" ? activeIssueTab : issueTabs.tabs.find((t) => t.kind === "list");
   const newIssue = () => {
-    setWorkspace("Coding");
+    setDesignOpen(false);
     const query = issueListContext?.kind === "list" ? issueListContext.query : null;
     goToSession(handleNewSession);
     beginIssueConversation(newTaskId, { tracker: query?.tracker ?? (activeIssueTab.kind === "list" ? activeIssueTab.tracker : activeIssueTab.ref.tracker), destination: query?.teamId ?? "", projectId: query?.projectId ?? null });
@@ -755,8 +743,7 @@ function App() {
     canvasLibrary.setLocation(canvasRoot);
     canvasLibrary.select(null);
     setSettingsOpen(false);
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
   };
   // The shell hides only once the lazy page has committed (`SettingsReady`
   // shares its Suspense boundary), or a first open drew a frame of bare window.
@@ -774,7 +761,7 @@ function App() {
     return () => clearTimeout(id);
   }, []);
   // The visible section also belongs to history. Closing resets the next
-  // open to Appearance; Back and Forward restore their own section instead.
+  // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
@@ -920,7 +907,7 @@ function App() {
 
   // The chat derives this too, but the panel and the header count need it here
   // and the memo makes the second pass free.
-  const { subagents, resultByCallId } = useMemo(
+  const { subagents, resultByCallId, todos: sessionTodos } = useMemo(
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
     () => buildTranscript(selectedSession?.events ?? [], busy, liveTaskIds),
@@ -1424,13 +1411,6 @@ function App() {
   const sessionPlan = usePlan(selectedSessionId);
   const hasPlanTab = sessionPlan !== null;
 
-  // Read off the session's own log rather than tracked as it arrives, the
-  // context ring's bargain: a reopened session shows the list it showed live.
-  // Memoized because it walks every event and this renders on each delta.
-  const sessionTodos = useMemo(
-    () => currentTodos(selectedSession?.events ?? []),
-    [selectedSession?.events],
-  );
   const sessionAttachments = useMemo(
     () => sessionMedia(selectedSession?.events ?? []),
     [selectedSession?.events],
@@ -1516,7 +1496,56 @@ function App() {
     sessionTodos !== null ||
     sessionAttachments.length > 0;
 
+  const canvasLinks = selectedSession?.canvases ?? sessionIndexItems.find(item => item.sessionId === selectedSessionId)?.canvases;
+  const [canvasPicks, setCanvasPicks] = useState<Record<string, string>>({});
+  // An agent's canvas draws before its link reaches the index, and only until then:
+  // kept longer, a library move would leave it pointing at the old folder.
+  const [unlinkedCanvases, setUnlinkedCanvases] = useState<Record<string, CanvasFile>>({});
+  const unlinked = selectedSessionId ? unlinkedCanvases[selectedSessionId] : undefined;
+  const unlinkedLanded = !!unlinked && !!canvasLinks?.some(file => canvasKey(file) === canvasKey(unlinked));
+  useEffect(() => {
+    if (!unlinkedLanded || !selectedSessionId) return;
+    setUnlinkedCanvases(({ [selectedSessionId]: _, ...rest }) => rest);
+  }, [unlinkedLanded, selectedSessionId]);
+  const canvases: CanvasFile[] = [
+    ...(unlinked && !unlinkedLanded ? [unlinked] : []),
+    ...(canvasLinks?.filter(file => !file.archived) ?? []),
+  ];
+  const hasDesignTab = canvases.length > 0;
+  const selectedCanvas = canvases.find(file => canvasKey(file) === canvasPicks[selectedSessionId ?? ""]) ?? canvases[0];
+  const markCanvasUsed = (file: CanvasFile) => {
+    if (selectedSessionId && (!canvasLinks?.[0] || canvasKey(file) !== canvasKey(canvasLinks[0]))) {
+      linkCanvas(selectedSessionId, canvasPath(file));
+    }
+  };
+  /// Docks the Design tab beside a conversation, which need not be the one on screen.
+  const openSessionCanvas = (file: CanvasFile, id = selectedSessionId, linked = false) => {
+    if (!id) return;
+    if (!linked && id === selectedSessionId) markCanvasUsed(file);
+    setCanvasPicks(picks => ({ ...picks, [id]: canvasKey(file) }));
+    setViewTabs(prev => prev[id] === "design" ? { ...prev, [id]: "chat" } : prev);
+    changeDock(d => dockTab(d, "design"), id);
+  };
+  const openCanvasBeside = (id: string, file: CanvasFile) => {
+    if (![...sessions, ...sessionIndexItems].some(item => item.sessionId === id)) return false;
+    setUnlinkedCanvases(all => ({ ...all, [id]: file }));
+    // The server records the agent's link itself.
+    openSessionCanvas(file, id, true);
+    return true;
+  };
+  const openCanvasBesideRef = useRef(openCanvasBeside);
+  openCanvasBesideRef.current = openCanvasBeside;
+  useEffect(() => {
+    const off = listen<{ sessionId: string; canvas: CanvasFile }>("session_canvas_created", ({ payload, server }) => {
+      if (isCanvasChat(payload.sessionId)) return;
+      const { project, folder, name } = payload.canvas;
+      openCanvasBesideRef.current(payload.sessionId, { project: qualify(project, server), folder, name });
+    });
+    return () => void off.then(stop => stop());
+  }, []);
+
   const tabs = tabOrder({
+    design: hasDesignTab,
     pr: hasPrTab,
     docs: hasDocsTab,
     issue: hasIssueTab,
@@ -1527,11 +1556,11 @@ function App() {
   useEffect(() => {
     if (!selectedSession || selectedSession.sessionId !== selectedSessionId) return;
     const removed = [...dock.side, ...dock.full].filter((tab) =>
-      (tab === "docs" && !hasDocsTab) || (tab === "issue" && !hasIssueTab));
+      (tab === "design" && !hasDesignTab) || (tab === "docs" && !hasDocsTab) || (tab === "issue" && !hasIssueTab));
     if (!removed.length) return;
     changeDock((d) => removed.reduce(closeDockTab, d));
     if (removed.some((tab) => tab === viewTab)) setViewTab("chat");
-  }, [selectedSessionId, selectedSession, dock, hasDocsTab, hasIssueTab, viewTab, changeDock]);
+  }, [selectedSessionId, selectedSession, dock, hasDesignTab, hasDocsTab, hasIssueTab, viewTab, changeDock]);
 
   // The attachment grid reads the session's whole log, but a transcript drawn
   // as a crew strip never pages past its tail — so the More tab pages in the
@@ -2023,19 +2052,21 @@ function App() {
     focusComposerOnMount();
   }, [setViewTab]);
 
-  // An element picked in the page lands in that session's draft, and the
-  // composer is brought on screen to show it — off the full view and onto
-  // Chat, since the composer is hidden there.
+  // What Ask sends lands as one pill in that session's composer, and the
+  // composer is brought on screen to show it: the floating card over the full
+  // view, Chat from the side panel.
+  const fullBrowserHasCard = viewTab === "browser";
   useEffect(() => {
-    setPickHandler((sessionId, element) => {
-      if (!element) return;
+    setAnnotateHandler((sessionId, annotations) => {
       const active = sessionId === browserSessionId;
-      appendToDraft(active ? composerKey : sessionId, describePick(element));
+      void addAnnotations(active ? attachmentKey(composerKey, composerCwd) : sessionId, annotations);
       if (!active) return;
-      openBrowserChat();
+      if (!fullBrowserHasCard) return openBrowserChat();
+      revealFloatingComposer();
+      focusComposerOnMount();
     });
-    return () => setPickHandler(null);
-  }, [browserSessionId, composerKey, openBrowserChat]);
+    return () => setAnnotateHandler(null);
+  }, [browserSessionId, composerKey, composerCwd, openBrowserChat, fullBrowserHasCard]);
 
   // Every way of arriving at a session, so none of them can forget to leave the
   // issues page. The two sidebar buttons closed it and the chords beside them
@@ -2045,8 +2076,8 @@ function App() {
   // back with it — so this is a navigation, not a dismissal. Settings cover the
   // whole window, so they close too.
   const goToSession = (go: () => void) => {
-    setWorkspace("Coding");
-    setPeek(false);
+    setDesignOpen(false);
+    closePeek();
     setSpacesOpen(false);
     setIssuesOpen(false);
     closeSettings();
@@ -2054,8 +2085,25 @@ function App() {
     go();
   };
 
+  const openRailHome = () => {
+    if (!designOpen) return goToSession(handleNewSession);
+    setDesignOpen(false);
+    setSpacesOpen(false);
+    setIssuesOpen(false);
+    closePeek();
+    closeSettings();
+  };
+
+  const openDesign = () => {
+    if (canvasHome && !settingsOpen) return openCanvasHome();
+    setDesignOpen(true);
+    setDesignPlace("home");
+    closePeek();
+    closeSettings();
+  };
+
   const referencePage = (page: LocatedPage<Page>) => {
-    setWorkspace("Coding");
+    setDesignOpen(false);
     appendToDraft(composerKey, pagePromptContext(page, activeServer));
     setSpacesOpen(false);
     setIssuesOpen(false);
@@ -2149,15 +2197,14 @@ function App() {
     const target = next.place;
     arrivingRef.current = placeKey(target);
     setNavHistory(next.history);
-    setPeek(false);
-    setSpacesPeek(false);
+    closePeek();
     if (target.page === "settings") {
       setSettingsTab(target.tab);
       setSettingsOpen(true);
     } else closeSettings();
     const page = target.page === "settings" ? target.returnTo : target;
     if (page.page === "canvas" || page.page === "design-spaces" || page.page === "design-issues") {
-      setWorkspace("Design");
+      setDesignOpen(true);
       setDesignPlace(page.page === "canvas" ? "home" : page.page === "design-spaces" ? "spaces" : "issues");
       if (page.page === "canvas") {
         setCanvasHomeVisit((n) => n + 1);
@@ -2167,7 +2214,7 @@ function App() {
       }
       return;
     }
-    setWorkspace("Coding");
+    setDesignOpen(false);
     setSpacesOpen(page.page === "spaces");
     setIssuesOpen(page.page === "issues");
     if (page.page !== "tasks" || page.sessionId === selectedSessionId) return;
@@ -2321,7 +2368,7 @@ function App() {
   /// only where no filter or space switch landed during the read — everything
   /// below is the click-time render's, and would undo that switch.
   const openFromNotice = async (sessionId: string) => {
-    setWorkspace("Coding");
+    setDesignOpen(false);
     const previous = selectedSessionId;
     const gen = filterGen.current;
     const selecting = handleSelectSessionIndexItem(sessionId);
@@ -2558,12 +2605,12 @@ function App() {
   };
 
   const toggleSidebar = () => {
+    closePeek();
     setCollapsed((prev) => !prev);
   };
   useHotkey("sidebar.toggle", toggleSidebar);
-  // Spaces suspends the shell's chords, and its sidebar answers to the same
-  // switch, so the chord is bound again where only that page can hear it.
-  useHotkey("sidebar.toggle", toggleSidebar, { enabled: (spacesOpen || canvasHome) && !settingsOpen, page: true });
+  // Full-window pages suspend the shell shortcuts and share the same sidebar switch.
+  useHotkey("sidebar.toggle", toggleSidebar, { enabled: spacesOpen || canvasHome || settingsOpen, page: true });
   // Takes the sidebar with it: the field lives there, and a chord that opened a
   // search nobody can see would be worse than no chord. `autoFocus` covers the
   // field this press mounts; the select covers the one already on screen, which
@@ -2835,7 +2882,7 @@ function App() {
   // chord that closed it would have to pick somewhere to land, which is the
   // guess `goToSession` exists so nothing has to make.
   const openSpaces = () => {
-    setPeek(false);
+    closePeek();
     setPagePickerOpen(false);
     closeSettings();
     if (designOpen) setDesignPlace("spaces");
@@ -2851,6 +2898,7 @@ function App() {
   }, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
+    closePeek();
     closeSettings();
     if (designOpen) setDesignPlace("issues");
     else { setSpacesOpen(false); setIssuesOpen(true); }
@@ -2858,7 +2906,7 @@ function App() {
   useHotkey("issues.open", openIssues);
   // Docked beside the content unless ⌘B put it away or Spaces, which brings
   // a sidebar of its own, holds the sheet.
-  const sidebarMode = !collapsed && !spacesOpen ? "docked" : peek ? "peek" : "hidden";
+  const sidebarMode = !collapsed && !spacesOpen ? "docked" : "hidden";
   const fullscreen = useFullscreen();
   useGlass(fullscreen);
 
@@ -2876,7 +2924,7 @@ function App() {
     selectedSession ?? sessionIndexItems.find((i) => i.sessionId === selectedSessionId) ?? null;
   const terminalSession = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen ? shownSession?.sessionId : null;
   const toolButton = (tab: PanelTab) => (
-    <HeaderIconButton key={tab} label={PANEL_LABELS[tab]} expanded={visibleTool(tab)} onClick={() => showPanel(tab)}>
+    <HeaderIconButton key={tab} label={PANEL_LABELS[tab]} expanded={visibleTool(tab)} onClick={() => tab === "design" && canvases?.[0] ? openSessionCanvas(canvases[0]) : showPanel(tab)}>
       <SessionToolIcon tab={tab} className="size-4" />
     </HeaderIconButton>
   );
@@ -3029,11 +3077,11 @@ function App() {
       if (path && !project) throw Error("Attach the project before opening its canvas.");
       if (project && !spaceProjects.includes(project)) changeSpace(project.space ?? null);
       closeSettings();
-      setWorkspace("Design");
+      setDesignOpen(true);
       setDesignPlace("home");
-      setPeek(false);
-      setSpacesPeek(false);
+      closePeek();
     },
+    openBeside: openCanvasBeside,
     navigate: forward => {
       if (!(forward ? canForward : canBack)) throw Error("No history in that direction.");
       goHistory(forward ? 1 : -1);
@@ -3048,6 +3096,14 @@ function App() {
         : `${basename(shownSession.projectPath)} / ${shownSession.title}`
     : "New Task";
   const toolBodies = shownSession && {
+    design: selectedCanvas && <EmbeddedCanvas.Provider value={true}>
+      <CanvasCommentTarget.Provider value={{ title: shownSession.title, send: async (text, capture) => {
+        const image = await invoke<Attachment>("canvas_snapshot", { png: await capture() }, serverOfPath(selectedCanvas.project));
+        if (!await handleSendMsg(text, [image], null, undefined, [], selectedCanvas)) throw Error("Could not send the canvas comment.");
+      } }}>
+        <SessionCanvasEditor key={canvasKey(selectedCanvas)} file={selectedCanvas} projects={projects} onUse={() => markCanvasUsed(selectedCanvas)} collapsed controlsOpen={false} />
+      </CanvasCommentTarget.Provider>
+    </EmbeddedCanvas.Provider>,
     more: <MorePanel todos={sessionTodos} live={busy} media={sessionAttachments} sessionId={shownSession.sessionId}
       subagents={{ runs: subagents, selectedId: selectedSubagentId, resultByCallId,
         live: busy || backgroundTasks.length > 0, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
@@ -3069,6 +3125,8 @@ function App() {
       changes={shownChanges.changes}
       changesLoading={shownChanges.loading}
       changesError={shownChanges.error}
+      canvases={canvases}
+      onOpenCanvas={file => { summary.closePopover(); openSessionCanvas(file); }}
       prs={pullRequests.prs}
       prsLoading={pullRequests.loading}
       prsError={pullRequests.error}
@@ -3109,37 +3167,271 @@ function App() {
       onForward={() => goHistory(1)}
     />
   );
-  // Only while the sidebars are collapsed: open, each page shows its own, and a
-  // card for the other page's would cover it.
   const headerSidebarWidth = canvasHome ? (collapsed ? 0 : canvasSidebarWidth) : spacesOpen ? spacesDrawn : sidebarDrawn;
   const breadcrumb = !designOpen && !spacesOpen && !issuesOpen && shownSession && hiddenParent;
   // A narrow sidebar can end inside the toolbar controls. Let the divider follow them there.
   const separatorX = !breadcrumb && headerSidebarWidth >= SIDEBAR_MIN ? RAIL_W + headerSidebarWidth : 0;
   const separatorRight = separatorX ? separatorX + 1 : 0;
   const tabsStart = separatorRight ? separatorRight + TABS_PAST_SEPARATOR : 0;
-  const spacesPeeks = pagesEnabled && !settingsOpen && collapsed;
+  const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
-      place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : "home"}
+      place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
       spaces={pagesEnabled}
-      onHome={designOpen ? openCanvasHome : () => goToSession(handleNewSession)}
+      onHome={openRailHome}
+      onDesign={openDesign}
       homeShortcut={designOpen ? null : "session.new"}
       onSpaces={openSpaces}
       onIssues={openIssues}
-      onHomeHover={(over) => !designOpen && !settingsOpen && collapsed && hoverPeek(over)}
-      peeks={!designOpen && !settingsOpen && collapsed}
-      onSpacesHover={(over) => spacesPeeks && hoverSpacesPeek(over)}
-      spacesPeeks={spacesPeeks}
+      onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>
           <UpdateRailButton status={updateStatus} blocked={anyRunning} failure={updateFailure(updateManual)} onInstall={() => void installUpdate()} />
           <SubscriptionUsageButton onAccounts={() => { setSettingsTab("accounts"); setSettingsOpen(true); }} />
-          <SettingsButton current={settingsOpen} onOpen={() => setSettingsOpen(true)} />
+          <SettingsButton current={settingsOpen} onOpen={openSettings} onHover={collapsed ? over => hoverPeek("settings", over) : undefined} />
         </>
       }
     />
   );
 
+  // One composer, drawn under the transcript on Chat and in the floating card
+  // everywhere else. Draft and tray are module stores, so moving between the
+  // two mounts loses nothing.
+  const composer = (floating: boolean) => (
+    <ChatInput
+      floating={floating}
+      placeholder={!selectedSessionId && pendingIssue ? "Describe an issue. @files. /skills." : undefined}
+      onSend={(message, attachments, annotations) => void sendFromComposer(message, attachments, annotations)}
+      commands={slashCommands}
+      commandsLoading={slashCommandsLoading}
+      mcpServers={mcpServers}
+      cwd={composerCwd}
+      onStop={handleInterrupt}
+      onCancelQueued={handleCancelQueued}
+      onCancelRecording={cancelRecording}
+      dictating={recorder.state !== "idle"}
+      dictation={activeServer === LOCAL && dictateControl}
+      away={!!canvasComposerKey}
+      queuedCount={queuedMessages.length}
+      busy={busy}
+      sessionId={composerKey}
+      isNewTask={!shownSession}
+      target={composerTarget}
+      issuesConnected={issuesConnected}
+      issueTrackers={integrations.connected}
+      sessions={composerSessions}
+      modelTakesImages={modelTakesImages}
+      error={error}
+      onDismissError={() => setError(null)}
+      archived={selectedSession?.archived ?? false}
+      onUnarchive={() =>
+        selectedSessionId &&
+        void handleSetSessionFlags(selectedSessionId, { archived: false })
+      }
+      onRemoveWorktree={
+        selectedSessionId && selectedSession?.worktreeName
+          ? () =>
+              void askAboutWorktree(
+                selectedSessionId,
+                selectedSession.worktreeName as string,
+                selectedSession.title,
+                "dialog",
+              )
+          : undefined
+      }
+      handoff={
+        <HandoffRow
+          actions={handoffActions(workStatus, sessionHasPr, !!selectedSessionId, handoffConfig)}
+          // Straight out as a prompt, exactly as if it had been typed. A
+          // turn already running queues it, like any other send.
+          onSend={(prompt) => void handleSendMsg(prompt)}
+          disabled={!selectedSessionId || !!sendHeld}
+        />
+      }
+      // Only on a new task. An agent is fixed at creation, so a live
+      // session cannot be pointed at one that is missing — and a session
+      // that already exists has a CLI that already ran.
+      notice={
+        offlineServer ? (
+          <ServerOfflineNotice server={offlineServer} />
+        ) : !selectedSessionId && missingAgent ? (
+          <AgentMissingNotice agent={missingAgent} />
+        ) : loggedOutAgent && authTurn && selectedSession ? (
+          <LoginExpiredNotice
+            agent={loggedOutAgent}
+            server={activeServer}
+            cwd={selectedSession.cwd}
+            onHandled={() => setLoginHandled(authTurn)}
+          />
+        ) : null
+      }
+      pending={
+        <>
+        {selectedSessionId && <RecoveryNotice key={`${activeServer}:${selectedSessionId}`} sessionId={selectedSessionId} server={activeServer} busy={busy} />}
+        {selectedItem?.continueAt && (
+          <AutoContinueNotice
+            at={selectedItem.continueAt}
+            off={selectedItem.continueOff}
+            onToggle={(on) =>
+              void invoke("set_auto_continue", { sessionId: selectedItem.sessionId, on }).catch(
+                setError,
+              )
+            }
+          />
+        )}
+        </>
+      }
+      held={sendHeld}
+      draftHint={
+        openDraftId ? (
+          <span className={cn("transition-colors duration-300", draftNudge && "text-foreground")}>
+            Changes auto-saved
+          </span>
+        ) : (
+          draftChord && `${formatChords([draftChord])[0].join("")} to save as draft`
+        )
+      }
+      agentUpdate={
+        !selectedSessionId && (
+          <AgentUpdateLine
+            harness={harness}
+            // pi and fx overwrite files a live child reads; the other three
+            // install beside it, so only these two wait on a running turn.
+            waiting={
+              (harness === "pi" || harness === "fx") &&
+              sessionIndexItems.some(
+                (s) =>
+                  s.harness === harness && statusBySession[s.sessionId] === "in_progress",
+              )
+            }
+          />
+        )
+      }
+      toolbar={
+        <ComposerToolbar
+          server={activeServer}
+          harness={harness}
+          onHarnessChange={setHarness}
+          models={models}
+          modelId={modelId}
+          effort={effort}
+          fast={fast}
+          onFastChange={setFast}
+          fastNote={fastNote}
+          onModelChange={handleModelChange}
+          onRefreshModels={refreshModels}
+          onReloadModels={reloadModels}
+          onSeedProvider={seedFxModels}
+          loadingModels={loadingModels}
+          permissionMode={permissionMode}
+          onPermissionModeChange={setPermissionMode}
+          projects={spaceProjects}
+          projectPath={projectPath}
+          onSelectProject={handleSelectProject}
+          onAttachProject={(server, list) => handleAttachProject(server, list, space)}
+          branches={branches}
+          branch={branch}
+          onSelectBranch={handleSelectBranch}
+          onOpenBranches={refreshBranches}
+          pendingBranch={pendingBranch}
+          onConfirmBranchSwitch={(stash) =>
+            pendingBranch && runCheckout(pendingBranch, stash)
+          }
+          onCancelBranchSwitch={() => setPendingBranch(null)}
+          useWorktree={useWorktree}
+          onToggleWorktree={() => setUseWorktree((v) => !v)}
+          onMentionPage={pagesEnabled ? () => setPagePickerOpen(true) : undefined}
+          onAttach={() => void pickAttachments(attachmentKey(composerKey, composerCwd))}
+          contextUsage={contextUsage}
+          sessionId={selectedSessionId}
+          isNewSession={!selectedSessionId}
+          busy={busy}
+          modelLast={!shownSession}
+        />
+      }
+    />
+  );
+  const issuesSidebar = (
+    <IssuesSidebar floating={sidebarMode !== "docked"}
+      query={issueListContext?.kind === "list" ? issueListContext.query : null}
+      label={issueListContext?.kind === "list" ? issueListContext.name || issueListContext.label : "Issues"}
+      onNewIssue={newIssue} onSearch={() => { openIssues(); searchIssues(); }}
+      onApply={view => { openIssues(); applySavedIssueView(view); }} />
+  );
+  const homeSidebar = (
+    <Sidebar
+      items={searchedSessions}
+      search={search}
+      onSearchChange={setSearch}
+      searchOpen={searchOpen}
+      onSearchOpenChange={setSearchOpen}
+      projects={spaceProjects}
+      space={space}
+      profiles={spaces}
+      profileAppearances={profileAppearances}
+      onProfileChange={changeSpace}
+      projectFilter={projectFilter}
+      onProjectFilterChange={changeProjectFilter}
+      onStepProjectFilter={stepProjectFilter}
+      statusBySession={statusBySession}
+      askingSessions={sidebarAsking}
+      prFor={prMarks.prFor}
+      // Cleared while the page is up. The column is showing issues, so a
+      // lit row would name a session that is nowhere on screen — and the
+      // selection itself is kept, which is what makes coming back free.
+      selectedSessionId={issuesOpen || spacesOpen || designOpen || settingsOpen ? null : selectedSessionId}
+      collapsed={false}
+      floating={sidebarMode !== "docked"}
+      // The sidebar is the reader leaving the crew, and it has to say so
+      // outright rather than lean on the selection moving. A row already
+      // selected — the crew member they are reading — moves nothing, so
+      // the anchor stood and the main column went on drawing the parent:
+      // the click read as broken, and the only way into that session's
+      // full view was ⌘-clicking it over in the crew, or clicking away to
+      // another row and back.
+      onSelect={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
+      onPrefetch={(sessionId) => void ensureLoaded(sessionId)}
+      groups={spaceGroups}
+      onDropSession={dropSession}
+      splitLearned={splitLearned}
+      onNewSession={() => goToSession(handleNewSession)}
+      onNewSessionInProject={(path) =>
+        goToSession(() => {
+          handleSelectProject(path);
+          handleNewSession();
+        })
+      }
+      drafts={sidebarDrafts}
+      openDraftId={issuesOpen ? null : openDraftId}
+      onOpenDraft={openDraft}
+      onDeleteDraft={(id) => {
+        writeDraft(draftKey(id), "");
+        clearAttachments(draftKey(id));
+        removeDraft(id);
+      }}
+      onDetach={detachSession}
+      onSetFlags={handleSetSessionFlags}
+      onFork={forkSession}
+      onDelete={deleteSession}
+      onMarkUnread={markSessionUnread}
+      archivedShown={archivedShown}
+      archivedRequested={archivedRequested}
+      onToggleArchived={() => {
+        if (draftsShown) setOpenDraftId(null);
+        setDraftsShown(false);
+        setShowArchived((v) => draftsShown || !v);
+      }}
+      draftsShown={draftsShown}
+      onToggleDrafts={() => {
+        if (draftsShown) setOpenDraftId(null);
+        else setShowArchived(false);
+        setDraftsShown(!draftsShown);
+      }}
+      updateStatus={updateStatus}
+      updateManual={updateManual}
+    />
+  );
+  const floatShown = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab !== "chat";
   return (
     <TooltipProvider>
     <DiffWorkerPool pair={codeThemePair}>
@@ -3150,9 +3442,8 @@ function App() {
     <AppShell
       rail={rail}
       sidebarMode={sidebarMode}
-      onPeekHover={hoverPeek}
       page={<>
-        <MountOnce when={canvasHome}>
+        <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasDock && canvasTab ? {
               title: tabTitle(canvasTab, canvasDock, canvasItems), send: sendFromCanvas,
@@ -3160,6 +3451,13 @@ function App() {
               <CanvasComposerSlot.Provider value={canvasComposer}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}
                   controlsOpen={!canvasDock?.open && canvasControlsOpen} visible={canvasHome && !settingsOpen}
+                  onPeekHover={preview === "design" ? over => hoverPeek("design", over) : undefined}
+                  onPeekNavigate={preview === "design" ? () => {
+                    setDesignOpen(true);
+                    setDesignPlace("home");
+                    closeSettings();
+                    if (!canvasLibrary.active) closePeek();
+                  } : undefined}
                   onSidebarWidth={setCanvasSidebarWidth} onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
               </CanvasComposerSlot.Provider>
             </CanvasCommentTarget.Provider>
@@ -3174,11 +3472,11 @@ function App() {
           </div>
         </MountOnce>
         {pagesEnabled && (
-        <MountOnce when={spacesOpen || spacesPeek}>
+        <MountOnce when={spacesOpen || preview === "spaces"}>
           <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} createSerial={pageCreateSerial}
             sidebarCollapsed={collapsed} onExpandSidebar={() => setCollapsed(false)}
-            peek={spacesPeek && spacesPeeks} onPeekHover={hoverSpacesPeek}
-            onNavigate={() => { window.clearTimeout(spacesPeekTimer.current); setSpacesPeek(false); openSpaces(); }}
+            peek={preview === "spaces"} onPeekHover={over => hoverPeek("spaces", over)}
+            onNavigate={openSpaces}
             onDockedWidth={setSpacesDrawn} closeTabRef={spaceTabCloser}
             visibleProjects={space ? spaceProjects.map((p) => p.path) : null}
             onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} />
@@ -3205,83 +3503,7 @@ function App() {
       summaryOpen={summaryShown}
       summaryKey={summaryId ?? undefined}
       overlay={singleDrop && <DropZone region={singleDrop.region} label={singleDrop.label} />}
-      sidebar={
-        issuesOpen ? <IssuesSidebar floating={sidebarMode !== "docked"}
-          query={issueListContext?.kind === "list" ? issueListContext.query : null}
-          label={issueListContext?.kind === "list" ? issueListContext.name || issueListContext.label : "Issues"}
-          onNewIssue={newIssue} onSearch={searchIssues} onApply={applySavedIssueView} /> :
-        <Sidebar
-          items={searchedSessions}
-          search={search}
-          onSearchChange={setSearch}
-          searchOpen={searchOpen}
-          onSearchOpenChange={setSearchOpen}
-          projects={spaceProjects}
-          space={space}
-          profiles={spaces}
-          profileAppearances={profileAppearances}
-          onProfileChange={changeSpace}
-          projectFilter={projectFilter}
-          onProjectFilterChange={changeProjectFilter}
-          onStepProjectFilter={stepProjectFilter}
-          statusBySession={statusBySession}
-          askingSessions={sidebarAsking}
-          prFor={prMarks.prFor}
-          // Cleared while the page is up. The column is showing issues, so a
-          // lit row would name a session that is nowhere on screen — and the
-          // selection itself is kept, which is what makes coming back free.
-          selectedSessionId={issuesOpen || spacesOpen ? null : selectedSessionId}
-          collapsed={false}
-          floating={sidebarMode !== "docked"}
-          // The sidebar is the reader leaving the crew, and it has to say so
-          // outright rather than lean on the selection moving. A row already
-          // selected — the crew member they are reading — moves nothing, so
-          // the anchor stood and the main column went on drawing the parent:
-          // the click read as broken, and the only way into that session's
-          // full view was ⌘-clicking it over in the crew, or clicking away to
-          // another row and back.
-          onSelect={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
-          onPrefetch={(sessionId) => void ensureLoaded(sessionId)}
-          groups={spaceGroups}
-          onDropSession={dropSession}
-          splitLearned={splitLearned}
-          onNewSession={() => goToSession(handleNewSession)}
-          onNewSessionInProject={(path) =>
-            goToSession(() => {
-              handleSelectProject(path);
-              handleNewSession();
-            })
-          }
-          drafts={sidebarDrafts}
-          openDraftId={issuesOpen ? null : openDraftId}
-          onOpenDraft={openDraft}
-          onDeleteDraft={(id) => {
-            writeDraft(draftKey(id), "");
-            clearAttachments(draftKey(id));
-            removeDraft(id);
-          }}
-          onDetach={detachSession}
-          onSetFlags={handleSetSessionFlags}
-          onFork={forkSession}
-          onDelete={deleteSession}
-          onMarkUnread={markSessionUnread}
-          archivedShown={archivedShown}
-          archivedRequested={archivedRequested}
-          onToggleArchived={() => {
-            if (draftsShown) setOpenDraftId(null);
-            setDraftsShown(false);
-            setShowArchived((v) => draftsShown || !v);
-          }}
-          draftsShown={draftsShown}
-          onToggleDrafts={() => {
-            if (draftsShown) setOpenDraftId(null);
-            else setShowArchived(false);
-            setDraftsShown(!draftsShown);
-          }}
-          updateStatus={updateStatus}
-          updateManual={updateManual}
-        />
-      }
+      sidebar={issuesOpen ? issuesSidebar : homeSidebar}
       header={
         <div className="flex">
         <WindowToolbar fullscreen={fullscreen} className={cn("min-w-0 flex-1", dock.active && "@container/main-rail")}>
@@ -3297,13 +3519,11 @@ function App() {
               sidebar, or a breadcrumb taking the tabs' place, it sits in the
               row before them. */}
           {/* Spaces draws its own sidebar, so its edge is `spacesDrawn`. */}
-          <div
-            className={cn("workspace-position flex shrink-0 items-center gap-2", separatorX > 0 && "absolute z-10 -translate-x-full")}
-            style={separatorRight ? { left: separatorRight } : undefined}
-          >
-            <WorkspaceSwitch value={workspace} onChange={(next) => { setPeek(false); setSpacesPeek(false); setWorkspace(next); }} />
-            <span aria-hidden className="h-4 w-px bg-hairline" />
-          </div>
+          <span
+            aria-hidden
+            className={cn("toolbar-divider h-4 w-px shrink-0 bg-hairline", separatorX > 0 && "absolute")}
+            style={separatorX ? { left: separatorX } : undefined}
+          />
 
           {/* A hidden session has no sidebar row, so this is the way back to
               the crew it sits in. */}
@@ -3503,165 +3723,30 @@ function App() {
         ) : null
       }
       footer={
-        // Only under the transcript it writes into. The other views are not
-        // conversations, and a composer under them would send into a session
-        // the reader can't see. Safe to unmount: the draft and the attachment
-        // tray are module-level stores precisely because the composer already
-        // unmounts crossing the empty state.
-        issuesOpen || viewTab !== "chat" ? null : (
-        <ChatInput
-          placeholder={!selectedSessionId && pendingIssue ? "Describe an issue. @files. /skills." : undefined}
-          onSend={(message, attachments) => void sendFromComposer(message, attachments)}
-          commands={slashCommands}
-          commandsLoading={slashCommandsLoading}
-          mcpServers={mcpServers}
-          cwd={composerCwd}
-          onStop={handleInterrupt}
-          onCancelQueued={handleCancelQueued}
-          onCancelRecording={cancelRecording}
-          dictating={recorder.state !== "idle"}
-          dictation={activeServer === LOCAL && dictateControl}
-          away={!!canvasComposerKey}
-          queuedCount={queuedMessages.length}
-          busy={busy}
-          sessionId={composerKey}
-          isNewTask={!shownSession}
-          target={composerTarget}
-          issuesConnected={issuesConnected}
-          issueTrackers={integrations.connected}
-          sessions={composerSessions}
-          modelTakesImages={modelTakesImages}
-          error={error}
-          onDismissError={() => setError(null)}
-          archived={selectedSession?.archived ?? false}
-          onUnarchive={() =>
-            selectedSessionId &&
-            void handleSetSessionFlags(selectedSessionId, { archived: false })
-          }
-          onRemoveWorktree={
-            selectedSessionId && selectedSession?.worktreeName
-              ? () =>
-                  void askAboutWorktree(
-                    selectedSessionId,
-                    selectedSession.worktreeName as string,
-                    selectedSession.title,
-                    "dialog",
-                  )
-              : undefined
-          }
-          handoff={
-            <HandoffRow
-              actions={handoffActions(workStatus, sessionHasPr, !!selectedSessionId, handoffConfig)}
-              // Straight out as a prompt, exactly as if it had been typed. A
-              // turn already running queues it, like any other send.
-              onSend={(prompt) => void handleSendMsg(prompt)}
-              disabled={!selectedSessionId || !!sendHeld}
-            />
-          }
-          // Only on a new task. An agent is fixed at creation, so a live
-          // session cannot be pointed at one that is missing — and a session
-          // that already exists has a CLI that already ran.
-          notice={
-            offlineServer ? (
-              <ServerOfflineNotice server={offlineServer} />
-            ) : !selectedSessionId && missingAgent ? (
-              <AgentMissingNotice agent={missingAgent} />
-            ) : loggedOutAgent && authTurn && selectedSession ? (
-              <LoginExpiredNotice
-                agent={loggedOutAgent}
-                server={activeServer}
-                cwd={selectedSession.cwd}
-                onHandled={() => setLoginHandled(authTurn)}
-              />
-            ) : null
-          }
-          pending={
-            <>
-            {selectedSessionId && <RecoveryNotice key={`${activeServer}:${selectedSessionId}`} sessionId={selectedSessionId} server={activeServer} busy={busy} />}
-            {selectedItem?.continueAt && (
-              <AutoContinueNotice
-                at={selectedItem.continueAt}
-                off={selectedItem.continueOff}
-                onToggle={(on) =>
-                  void invoke("set_auto_continue", { sessionId: selectedItem.sessionId, on }).catch(
-                    setError,
-                  )
-                }
-              />
-            )}
-            </>
-          }
-          held={sendHeld}
-          draftHint={
-            openDraftId ? (
-              <span className={cn("transition-colors duration-300", draftNudge && "text-foreground")}>
-                Changes auto-saved
-              </span>
-            ) : (
-              draftChord && `${formatChords([draftChord])[0].join("")} to save as draft`
-            )
-          }
-          agentUpdate={
-            !selectedSessionId && (
-              <AgentUpdateLine
-                harness={harness}
-                // pi and fx overwrite files a live child reads; the other three
-                // install beside it, so only these two wait on a running turn.
-                waiting={
-                  (harness === "pi" || harness === "fx") &&
-                  sessionIndexItems.some(
-                    (s) =>
-                      s.harness === harness && statusBySession[s.sessionId] === "in_progress",
-                  )
-                }
-              />
-            )
-          }
-          toolbar={
-            <ComposerToolbar
-              server={activeServer}
-              harness={harness}
-              onHarnessChange={setHarness}
-              models={models}
-              modelId={modelId}
-              effort={effort}
-              fast={fast}
-              onFastChange={setFast}
-              fastNote={fastNote}
-              onModelChange={handleModelChange}
-              onRefreshModels={refreshModels}
-              onReloadModels={reloadModels}
-              onSeedProvider={seedFxModels}
-              loadingModels={loadingModels}
-              permissionMode={permissionMode}
-              onPermissionModeChange={setPermissionMode}
-              projects={spaceProjects}
-              projectPath={projectPath}
-              onSelectProject={handleSelectProject}
-              onAttachProject={(server, list) => handleAttachProject(server, list, space)}
-              branches={branches}
-              branch={branch}
-              onSelectBranch={handleSelectBranch}
-              onOpenBranches={refreshBranches}
-              pendingBranch={pendingBranch}
-              onConfirmBranchSwitch={(stash) =>
-                pendingBranch && runCheckout(pendingBranch, stash)
-              }
-              onCancelBranchSwitch={() => setPendingBranch(null)}
-              useWorktree={useWorktree}
-              onToggleWorktree={() => setUseWorktree((v) => !v)}
-              onMentionPage={pagesEnabled ? () => setPagePickerOpen(true) : undefined}
-              onAttach={() => void pickAttachments(attachmentKey(composerKey, composerCwd))}
-              contextUsage={contextUsage}
-              sessionId={selectedSessionId}
-              isNewSession={!selectedSessionId}
-              busy={busy}
-              modelLast={!shownSession}
-            />
-          }
-        />
-        )
+        // Under the transcript on Chat alone. Every other tab floats it in a
+        // card naming the session it sends into, since a bare composer there
+        // would write to a conversation the reader can't see.
+        issuesOpen || viewTab !== "chat" ? null : composer(false)
       }
+      // A new task's full browser floats one too, with no session behind it yet.
+      float={floatShown && (selectedItem || !selectedSessionId) && (
+        <FloatingComposer
+          item={selectedItem ?? null}
+          busy={busy}
+          actions={{
+            onRename: (title) =>
+              selectedItem &&
+              void invoke("rename_session", { sessionId: selectedItem.sessionId, title }).catch(
+                (e) => console.error("rename failed", e),
+              ),
+            onSetFlags: (flags) => selectedItem && void handleSetSessionFlags(selectedItem.sessionId, flags),
+            onFork: (worktree) => selectedItem && void forkSession(selectedItem.sessionId, worktree),
+            onDelete: () => selectedItem && void deleteSession(selectedItem.sessionId),
+          }}
+          transcript={selectedItem ? () => <Chat {...paneState(selectedItem.sessionId)} {...paneChat} crowded rail={false} /> : undefined}
+          composer={composer(true)}
+        />
+      )}
     >
       {/* Hidden rather than unmounted, like everything else in this column:
           the list, its filters and its scroll survive a trip into a session and
@@ -3846,12 +3931,21 @@ function App() {
       )}
     </AppShell>
     </div>
+    {collapsed && <MountOnce when={preview === "home"}>
+      <FloatingSidebar open={preview === "home"} onHover={over => hoverPeek("home", over)}>{homeSidebar}</FloatingSidebar>
+    </MountOnce>}
+    {preview === "issues" && <FloatingSidebar onHover={over => hoverPeek("issues", over)}>{issuesSidebar}</FloatingSidebar>}
+    {preview === "settings" && <FloatingSidebar onHover={over => hoverPeek("settings", over)}>
+      <Suspense fallback={null}>
+        <SettingsNavigation tab={settingsTab} onTabChange={tab => { setSettingsTab(tab); openSettings(); }} />
+      </Suspense>
+    </FloatingSidebar>}
     {/* Outside `AppShell` on purpose: it is fixed to the window rather than
         placed in the layout, and the shell has no slot that isn't a pane. */}
     <NoticeStack
       onSelect={(id) => goToSession(() => void openNotice(id))}
       onOpenDrafts={() => {
-        setWorkspace("Coding");
+        setDesignOpen(false);
         setShowArchived(false);
         setDraftsShown(true);
       }}
@@ -3890,11 +3984,12 @@ function App() {
     <MountOnce when={settingsOpen || settingsWarm}>
     <SettingsPage
       open={settingsOpen}
+      collapsed={collapsed}
       onClose={closeSettings}
       tab={settingsTab}
       onTabChange={setSettingsTab}
       rail={rail}
-      navigation={navigation}
+      navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}
       // Every project, not the active space's: this is where a project is filed
       // into one, and a list narrowed by the space would hide exactly the rows

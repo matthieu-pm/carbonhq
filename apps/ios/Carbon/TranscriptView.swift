@@ -11,7 +11,7 @@ struct TranscriptView: View {
 
     var body: some View {
         let transcript = store.transcripts[key]
-        let turns = buildTurns(transcript?.events ?? [], busy: busy)
+        let (turns, needsEarlierTasks) = buildTurns(transcript?.events ?? [], busy: busy)
         let asks = store.asks[key] ?? []
         ScrollViewReader { proxy in
             ScrollView {
@@ -84,6 +84,9 @@ struct TranscriptView: View {
         }
         .modifier(LocalServersButton(key: key))
         .task { await store.open(key) }
+        .task(id: needsEarlierTasks ? transcript?.olderBefore : nil) {
+            if needsEarlierTasks, transcript?.olderBefore != nil { await store.loadOlder(key) }
+        }
         .prPanel(key)
         .sheet(isPresented: $fixing) { SettingsView(focus: key.server) }
     }
@@ -165,8 +168,9 @@ struct TurnView: View {
                 ForEach(Array(segments.enumerated()), id: \.offset) { i, segment in
                     let isOpen = open.contains(i)
                     // Same index as the finished turn's last stretch, so a fold opened mid-turn stays open.
-                    if turn.running && i == segments.count - 1 {
-                        LiveWork(items: segment.items, open: isOpen) { toggle(i) }
+                    if turn.running && (i == segments.count - 1 || segment.prompt?.isChecklist == true) {
+                        if !segment.items.isEmpty { LiveWork(items: segment.items, open: isOpen) { toggle(i) } }
+                        if let row = segment.prompt { ItemView(item: row) }
                     } else {
                         if !segment.items.isEmpty {
                             SummaryToggle(label: summaryLabel(segment.items), open: isOpen) { toggle(i) }
@@ -293,6 +297,22 @@ struct ItemView: View {
         switch item {
         case .text(_, let text):
             MarkdownText(text: text)
+        case .checklist(_, let tasks):
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(tasks.enumerated()), id: \.offset) { _, task in
+                    HStack(alignment: .firstTextBaseline) {
+                        Image(systemName: task.status == "completed" ? "checkmark.circle.fill" :
+                                task.status == "in_progress" ? "circle.lefthalf.filled" : "circle.dashed")
+                        Text(task.content)
+                    }
+                    .foregroundStyle(task.status == "in_progress" ? .primary : .secondary)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(task.status.replacingOccurrences(of: "_", with: " ")), \(task.content)")
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.2)))
         case .tool(let call):
             ToolRow(call: call)
         case .group(_, let name, let calls, let targets, let target):

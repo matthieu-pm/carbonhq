@@ -461,7 +461,8 @@ pub async fn answer_forward(forward: Forward, app: Sink) -> Response {
                     Request::CreateDraft(create) => create_draft(create, caller, &app).await,
                     Request::StartDraft(start) => start_draft(start, caller, &app).await,
                     Request::SendMessage(send) => send_message(send, forward.sender, receipt.as_ref(), &app).await,
-                    other => dispatch_inner(other, None, &app).await,
+                    // Keep the full local dispatcher out of every forwarded session-start frame.
+                    other => Box::pin(dispatch_inner(other, None, &app)).await,
                 }
             },
         ).await
@@ -1408,6 +1409,8 @@ async fn create_session(
         .send_msg(
             &session_id,
             &create.prompt,
+            None,
+            &[],
             &[],
             &create.issues,
             harness,
@@ -1598,6 +1601,8 @@ async fn start_session(draft: &StoredDraft, parent: Option<&str>, app: &Sink) ->
         .send_msg(
             &session_id,
             &draft.prompt,
+            None,
+            &[],
             &[],
             &[],
             draft.harness,
@@ -1896,6 +1901,8 @@ async fn send_message(
         .send_msg(
             &target.session_id,
             &prompt,
+            None,
+            &[],
             &[],
             // None named: a relayed message carries whatever it tags in its own
             // text, and must not re-aim the session it arrives at.

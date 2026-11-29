@@ -15,6 +15,7 @@ export const tokenDefaults: Record<
 >;
 export const effectTypes: readonly [
   "Fill",
+  "Stroke",
   "Outline",
   "Border",
   "Shadow",
@@ -26,6 +27,8 @@ export const effectTypes: readonly [
 export const filterDefaults: Record<string, string>;
 export const blendModes: string[];
 export function localCssValue(value: string): boolean;
+export function pixels(value: string): number;
+export function validDash(value: string): boolean;
 export function uid(): string;
 export function newEffect(kind: EffectKind): Effect;
 export function newLayer(kind: LayerKind, page: string, parent: string | null, x: number, y: number): Layer;

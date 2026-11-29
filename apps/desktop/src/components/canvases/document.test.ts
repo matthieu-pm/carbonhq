@@ -130,3 +130,14 @@ describe("project canvas documents", () => {
     expect(["0.5", "50", "50%"].map((v) => normalizeToken("Opacity", v))).toEqual(["50%", "50%", "50%"]);
   });
 });
+
+it("validates vector geometry, dimensions and hierarchy", () => {
+  const vector = newLayer("Vector", "page-1", null, 0, 0);
+  vector.path!.d = "M0 0 L1 1";
+  const read = (...elements: unknown[]) => readDocument(JSON.stringify({ version: 1, elements }));
+  expect(read(vector).elements[0]).toEqual(vector);
+  expect(() => read({ ...vector, path: { ...vector.path, d: "m0 0" } })).toThrow();
+  expect(() => read({ ...vector, kind: "Rectangle" })).toThrow();
+  expect(() => read({ ...vector, style: { ...vector.style, width: "1em" } })).toThrow();
+  expect(() => read(vector, newLayer("Rectangle", "page-1", vector.id, 0, 0))).toThrow(/hierarchy/);
+});

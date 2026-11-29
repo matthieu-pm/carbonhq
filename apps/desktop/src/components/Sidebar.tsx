@@ -18,7 +18,7 @@ import {
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import type { ProfileAppearances } from "@/lib/profileAppearance";
 import Orb from "@/components/Orb";
-import BotAvatar from "@/components/BotAvatar";
+import CrewAvatar from "@/components/CrewAvatar";
 
 import PrStateIcon, { prStateLabel } from "@/components/PrStateIcon";
 import UpdateRow from "@/components/UpdateRow";
@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/tooltip";
 import { draftTitle, type Draft } from "@/hooks/useDrafts";
 import { burstConfetti } from "@/lib/confetti";
+import { crewAvatarState } from "@/lib/crewAvatars";
 import type { ManualCheck } from "@/hooks/useUpdater";
 import { startSessionDrag, type DropTarget } from "@/lib/dragSession";
 import { basename, isToday, relativeTime } from "@/lib/format";
@@ -768,13 +769,15 @@ export function SidebarToggle({ onToggle }: { onToggle: () => void }) {
 ///
 /// At the rail's foot beside usage: settings are app-wide, and every control in
 /// the sidebar scopes the list under it.
-export function SettingsButton({ onOpen, current = false }: { onOpen: () => void; current?: boolean }) {
+export function SettingsButton({ onOpen, current = false, onHover }: { onOpen: () => void; current?: boolean; onHover?: (over: boolean) => void }) {
   return (
-    <Tooltip>
+    <Tooltip open={onHover ? false : undefined}>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
+          onPointerEnter={(e) => e.pointerType !== "touch" && onHover?.(true)}
+          onPointerLeave={() => onHover?.(false)}
           onClick={onOpen}
           aria-label="Settings"
           aria-current={current ? "page" : undefined}
@@ -1073,7 +1076,7 @@ export default function Sidebar({
           <ShortcutKeys ids={["session.new"]} className="ml-auto" />
         </Button>
 
-        <SidebarSearch open={searchOpen} onOpenChange={onSearchOpenChange} value={search}
+        <SidebarSearch focusOnMount={!floating} open={searchOpen} onOpenChange={onSearchOpenChange} value={search}
           onChange={onSearchChange} id={SEARCH_INPUT_ID} label="Search tasks" />
       </div>
 
@@ -2407,6 +2410,10 @@ function SessionRow({
           </span>
         )}
 
+        {/* Outside the title, whose `truncate` would clip the hop and the fur. */}
+        {item.parentSessionId && <CrewAvatar sessionId={item.sessionId} size={20}
+          state={crewAvatarState({ busy: status === "in_progress", asking })} className="mr-1" />}
+
         {/* The hover buttons float over this title's tail, and a mask fades
             the text out under them. A mask rather than a filled backdrop: the
             sidebar is glass, so no fill matches what is behind it. A live row's
@@ -2419,7 +2426,6 @@ function SessionRow({
               : "row-reached:[mask-image:linear-gradient(to_left,transparent_24px,black_40px)]",
           )}
         >
-          {item.parentSessionId && <BotAvatar seed={item.sessionId} working={status === "in_progress" && !asking} className="mr-1 size-5" />}
           {item.title}
         </span>
 

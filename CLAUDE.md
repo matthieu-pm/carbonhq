@@ -236,6 +236,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 **A demo is its own page, never a flag on the real one.** An HTML page in `apps/desktop/demo/` (`demo/<question>.html`) loading its own entry from `src/demo/`, and opened at `/demo/<question>.html`. Vite's dev server serves any HTML under the package root, so it is reachable under `pnpm dev`; `vite.config.ts` names no extra `rollupOptions.input`, so `pnpm build` emits `index.html` alone. Gating on a query flag was the rejected alternative: it puts demo-only branches inside production code paths. A demo mounts the **real** components with faked inputs, and needs no test seam in `src/`: stub the Tauri bridge in the demo itself.
 
+[annotate.html](apps/desktop/demo/annotate.html) runs Ask's page script, `annotate.js`, in an iframe with the page standing in for `cef/annotate.rs`, and mounts the real annotation pill in composer and sent states. Vite ignores `src-tauri`, so restart the dev server after editing the script.
+
 [browser-toolbar.html](apps/desktop/demo/browser-toolbar.html) mounts the browser pane's URL row in the full view over a dark and a light page, in the right panel at 512px and 320px, and with nothing open. The bridge logs what each control sends, and the `⋯` native menu is drawn as a list whose items fire their real actions.
 
 [update-rail.html](apps/desktop/demo/update-rail.html) mounts the real rail with the blue update button above usage, and the sidebar's update row beside it, in every update state: none, downloading with and without a size, ready, blocked by a running turn, and a failed install.
@@ -248,7 +250,15 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [font-sizes.html](apps/desktop/demo/font-sizes.html) mounts the UI and code font size rows above chrome, chat, a raw `text-sm` button, tool output, an Edit diff and the virtualized Files view. Its **Run size check** reads every computed size back at two non-default pairs and checks the Files view's row pitch matches its line height.
 
+[vector-drawing.html](apps/desktop/demo/vector-drawing.html) exercises Pen, Pencil and point editing on a rotated vector through the real board.
+
+[svg-transfer.html](apps/desktop/demo/svg-transfer.html) imports SVG fixtures into the real editor and compares their exported and re-imported artwork.
+
 [canvas-composer.html](apps/desktop/demo/canvas-composer.html) mounts the canvas editor with the Design workspace's floating composer in its stage, faked sends, a running turn and a failing send, with an inspector toggle and four widths, for judging where the card and the tool bar sit as the canvas narrows. The session pane is narrower than the 984px breakpoint, so check the side-by-side layout by widening the editor wrapper with `eval`.
+
+[floating-composer.html](apps/desktop/demo/floating-composer.html) mounts the floating composer (CBN-158) over a stand-in Files column with the real `ChatInput` in its floating mode: fold, minimise to the round button, the session menu with its R/P/A keys, a new task's card with no session behind it, a narrow column, and **Run resize check**, which drags the top-left corner with synthetic pointer events and reports the size before and after.
+
+[bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent bot and every crew character (CBN-167) at four sizes with a state switch, above the real conversation rows, subagent panel, pinned summary and Crew. The crew characters fade in over a few seconds on load while their fur is prepared, so take a screenshot after that.
 
 [activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried for CBN-173 — the shipped AICSS lattice orb (F) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
 

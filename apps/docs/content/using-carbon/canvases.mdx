@@ -5,10 +5,26 @@ sidebar:
   order: 9
 ---
 
-Choose **Design workspace** in the titlebar, then **New canvas**. Pick an attached project. Carbon saves each canvas under that project’s `canvases/` directory as a `.canvas.json` file.
+Choose **Design** below **Home** in the left rail, then **New canvas**. Pick an attached project. Carbon saves each canvas under that project’s `canvases/` directory as a `.canvas.json` file.
 
 Open a canvas from the library. Use the toolbar at the bottom to add a frame (**F**), rectangle (**R**) or text (**T**). Choose **Select** (**V**), then click a layer on the canvas or in **Layers** to edit it in the inspector. Edits save automatically.
+
+Draw a vector with **Pen** (**P**). Click for a corner or drag for a curve. Hold **Shift** to constrain the angle and **Alt** to move a handle independently. Click the first point to close the shape, or press **Enter** or **Escape** to finish an open path. **Backspace** takes back the last point. **Pencil** (**Shift+P**) fits a curve to a freehand stroke. End near the start to close it. Use **Markup** (**M**) for freehand annotations.
+
+Double-click a vector or select it and press **Enter** to edit its points. Shift-click points or drag a selection inside the shape. Drag points and handles, or nudge selected points with the arrow keys (**Shift** for 10 px). Click a segment to add a point, double-click a point to switch between smooth and corner, or press **Delete** to remove selected points. Choose **Pen** and click an open endpoint to extend it. Press **Escape** to leave point editing.
 
 Open **Theme** to create reusable tokens or import supported token definitions from a project’s `DESIGN.md`. Apply a token in the inspector to keep linked layers in sync when its value changes.
 
 Return to the library to search by name, filter by project, move canvases into folders, or restore a canvas from **Archive**.
+
+Create a Vector layer from SVG path data with `layer add Vector PAGE --path "M0 0 L80 40"` in the canvas CLI. Select it on the board to edit its fill rule, fill, stroke, and effects. Resizing scales the shape and preserves its stroke width.
+
+## Edit a canvas beside a conversation
+
+When a conversation uses a canvas, its **Design** button appears beside the other session tools. A canvas the agent creates or opens in a conversation shows there, beside the chat, without leaving the conversation. Click the button to edit the most recently used canvas while you chat. To open another linked canvas, choose its name under **Design canvases** in the pinned summary. Edits save to the same project file you see in the Design workspace.
+
+## Import and export SVG
+
+Paste SVG artwork, drop SVG files on the board, or choose **Import SVG…** in the toolbar. Each file becomes a frame with editable vector layers. Paste into a selected frame to centre the artwork inside it. Carbon reports skipped artwork such as text, images and clipping paths.
+
+Select a layer and choose **Copy as SVG** in the inspector or press **⌘⇧C**. Select a frame and choose **Export SVG…** to save its contents. From the CLI, use `carbon canvas import-svg PAGE --file drawing.svg` and `carbon canvas export-svg LAYER --out drawing.svg`.

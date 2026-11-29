@@ -50,10 +50,9 @@ function Demo() {
             place="home"
             spaces
             onHome={() => {}}
+            onDesign={() => {}}
             onSpaces={() => {}}
             onIssues={() => {}}
-            onHomeHover={() => {}}
-            peeks={false}
             footer={
               <>
                 <UpdateRailButton status={s.status} blocked={!!s.blocked} failure={updateFailure(s.manual ?? "idle")} onInstall={() => setInstalls((n) => n + 1)} />

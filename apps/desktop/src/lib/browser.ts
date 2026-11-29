@@ -5,7 +5,7 @@ import { readLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
 import { pushClosedTab } from "@/lib/tabOrder";
 import type { BrowserVisit } from "@/lib/history";
-import type { ChromiumStatus } from "@/types/events";
+import type { AnnotationInput, ChromiumStatus } from "@/types/events";
 import { zoomLevel } from "@/lib/zoom";
 
 /// The in-app browser's frontend half: tabs per session as the backend
@@ -42,6 +42,18 @@ let started = false;
 function start() {
   if (started) return;
   started = true;
+  // A reloaded frontend knows of no page on screen, but the one the last load
+  // placed is still up — and nothing here would ever hide it. Before any
+  // claim, so a pane presenting next is laid out after this.
+  void invoke("browser_layout", {
+    sessionId: "",
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    visible: false,
+    hole: null,
+  }).catch(() => undefined);
   void listen<{ sessionId: string; tabs: BrowserTab[] }>("browser_tabs", (e) => {
     const { sessionId, tabs } = e.payload;
     // A tab arriving is what the new tab on screen was waiting for, whoever
@@ -67,10 +79,14 @@ function start() {
     fetched.add(sessionId);
     notify();
   });
-  void listen<{ sessionId: string; element: PickedElement | null }>("browser_pick", (e) => {
-    picking.delete(e.payload.sessionId);
-    notify();
-    pickHandler?.(e.payload.sessionId, e.payload.element);
+  void listen<{ sessionId: string; annotations: AnnotationInput[] | null }>("browser_annotate", (e) => {
+    const { sessionId, annotations } = e.payload;
+    if (annotations === null) {
+      picking.delete(sessionId);
+      notify();
+    } else if (annotations.length) {
+      annotateHandler?.(sessionId, annotations);
+    }
   });
   // A ⌘-chord pressed inside the page. Chromium's view has focus, so the
   // document never saw the key; re-raise it as a synthetic event, which is
@@ -311,26 +327,15 @@ export function openDevTools(sessionId: string) {
   return invoke("browser_devtools", { sessionId });
 }
 
-// --- Picking an element ------------------------------------------------------
-
-type PickedElement = {
-  url: string;
-  title: string;
-  selector: string;
-  tag: string;
-  text: string;
-  attrs: Record<string, string>;
-  rect: { x: number; y: number; width: number; height: number };
-  styles: { color: string; background: string; font: string };
-};
+// --- Annotating with Ask ----------------------------------------------------
 
 const picking = new Set<string>();
-let pickHandler: ((sessionId: string, element: PickedElement | null) => void) | null = null;
+let annotateHandler: ((sessionId: string, annotations: AnnotationInput[]) => void) | null = null;
 
-/// `App` installs the one handler, since what a pick *does* — land in the
+/// `App` installs the one handler, since what a Send *does* — land in the
 /// composer — needs the composer.
-export function setPickHandler(fn: typeof pickHandler) {
-  pickHandler = fn;
+export function setAnnotateHandler(fn: typeof annotateHandler) {
+  annotateHandler = fn;
 }
 
 /// Sessions `carbon browser record` is recording, as `browser_recording` says.
@@ -402,34 +407,21 @@ export function isRecording(sessionId: string): boolean {
   return recording.has(sessionId);
 }
 
-export function usePicking(sessionId: string): boolean {
+export function useAnnotating(sessionId: string): boolean {
   return useSyncExternalStore(subscribe, () => picking.has(sessionId));
 }
 
-export function pickElement(sessionId: string, on: boolean) {
+/// Starts Ask on the active tab or pauses it without discarding annotations.
+export function annotate(sessionId: string, on: boolean) {
   openErrors.delete(sessionId);
   if (on) picking.add(sessionId);
   else picking.delete(sessionId);
   notify();
-  return invoke("browser_pick", { sessionId, start: on }).catch((error) => {
+  return invoke("browser_annotate", { sessionId, start: on }).catch((error) => {
     picking.delete(sessionId);
     openErrors.set(sessionId, String(error));
     notify();
   });
-}
-
-/// The block a pick appends to the draft: enough for the agent to find the
-/// element in the source without a screenshot.
-export function describePick(el: PickedElement): string {
-  const attrs = Object.entries(el.attrs)
-    .filter(([k]) => k !== "class" || el.attrs.class.length < 80)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(" ");
-  const text = el.text ? ` "${el.text}"` : "";
-  return [
-    `Browser element: \`${el.selector}\` on ${el.url}`,
-    `<${el.tag}${attrs ? " " + attrs : ""}>${text} · ${el.rect.width}×${el.rect.height} at (${el.rect.x}, ${el.rect.y}) · ${el.styles.font} · ${el.styles.color} on ${el.styles.background}`,
-  ].join("\n");
 }
 
 // --- The pending new tab -----------------------------------------------------
@@ -781,10 +773,39 @@ export function browserHistory(sessionId: string): Promise<BrowserVisit[]> {
   return invoke<BrowserVisit[]>("browser_history", { sessionId }).catch(() => []);
 }
 
+type Hole = { x: number; y: number; width: number; height: number; radius: number };
+let hole: Hole | null = null;
+let holeFrame = 0;
+
+/// Where the floating composer sits over the page, in CSS pixels, or `null`
+/// once it is gone. The native view draws over every DOM element, so the page
+/// is cut away there instead. One layout a frame, since a resize drag moves
+/// it on every pointer event.
+export function setBrowserHole(next: Hole | null) {
+  const same =
+    next === hole ||
+    (!!next && !!hole && next.x === hole.x && next.y === hole.y && next.width === hole.width &&
+      next.height === hole.height && next.radius === hole.radius);
+  if (same) return;
+  hole = next;
+  cancelAnimationFrame(holeFrame);
+  holeFrame = requestAnimationFrame(present);
+}
+
+let sidebarRect: DOMRectReadOnly | null = null;
+
+export function setBrowserSidebarRect(rect: DOMRectReadOnly | null) {
+  sidebarRect = rect;
+  present();
+}
+
 function hiding(): boolean {
   if (occluded || suggesting) return true;
   const winner = presenter();
-  return !!winner && shooting.has(winner.sessionId);
+  if (!winner) return false;
+  const view = winner.rect;
+  return shooting.has(winner.sessionId) || !!(sidebarRect && sidebarRect.left < view.right &&
+    sidebarRect.right > view.left && sidebarRect.top < view.bottom && sidebarRect.bottom > view.top);
 }
 
 export function useBrowserSnapshot(sessionId: string): Snapshot | null {
@@ -872,6 +893,13 @@ function present() {
       width: r.width * z,
       height: r.height * z,
       visible: true,
+      hole: hole && {
+        x: hole.x * z,
+        y: hole.y * z,
+        width: hole.width * z,
+        height: hole.height * z,
+        radius: hole.radius * z,
+      },
     })
       .catch(() => undefined)
       .then(() => {

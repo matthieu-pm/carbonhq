@@ -25,7 +25,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, Sel};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEvent, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
@@ -37,6 +37,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub mod automation;
 #[path = "history.rs"]
 mod history;
+#[path = "annotate.rs"]
+mod annotate;
 
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const HELPER: &str = "Carbon Helper.app/Contents/MacOS/Carbon Helper";
@@ -123,6 +125,19 @@ struct Layout {
     width: f64,
     height: f64,
     visible: bool,
+    hole: Option<Hole>,
+}
+
+/// What floats over the page — the session's composer card — in the same
+/// window points as the layout. The page is cut away there and lets the
+/// pointer through, since a native view draws over every DOM element.
+#[derive(Clone, Copy, Deserialize)]
+pub struct Hole {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
 }
 
 /// One tab as the frontend sees it.
@@ -815,6 +830,7 @@ fn apply_layout() {
                     NSSize::new(layout.width, layout.height),
                 );
                 view.setFrame(frame);
+                cut_hole(view, &layout, parent_height);
             }
             round_foot(view);
             if let Some(host) = browser.host() {
@@ -856,6 +872,154 @@ fn round_foot(view: &NSView) {
         let _: () = msg_send![layer, setCornerRadius: 8.0f64];
         let _: () = msg_send![layer, setMaskedCorners: BOTTOM];
         let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
+    }
+}
+
+/// The shown view and the hole in it, in its superview's coordinates, for
+/// `hole_hit_test`. One at a time: only the shown tab is ever cut.
+static HOLE: Mutex<Option<(usize, NSRect)>> = Mutex::new(None);
+
+/// Cuts the composer's card out of the page, and lets clicks there reach the
+/// webview under it. The mask is the whole bounds with the card's rounded
+/// rect taken out (even-odd), so the page's own corner rounding still applies.
+fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
+    let view_ptr = view as *const NSView as usize;
+    let cut = layout.hole.and_then(|h| {
+        // Clipped to the page, so a card beside it cuts nothing.
+        let left = h.x.max(layout.x);
+        let right = (h.x + h.width).min(layout.x + layout.width);
+        let top = h.y.max(layout.y);
+        let bottom = (h.y + h.height).min(layout.y + layout.height);
+        (right > left && bottom > top).then_some(h)
+    });
+    view.setWantsLayer(true);
+    let Some(h) = cut else {
+        *HOLE.lock().unwrap() = None;
+        unsafe {
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if !layer.is_null() {
+                let none: *mut AnyObject = std::ptr::null_mut();
+                let _: () = msg_send![layer, setMask: none];
+            }
+        }
+        return;
+    };
+    adopt_hole_class(view);
+    // AppKit's origin is the bottom left; the layout's is the top left.
+    let in_parent = NSRect::new(
+        NSPoint::new(h.x, parent_height - h.y - h.height),
+        NSSize::new(h.width, h.height),
+    );
+    *HOLE.lock().unwrap() = Some((view_ptr, in_parent));
+    let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(layout.width, layout.height));
+    let in_view = NSRect::new(
+        NSPoint::new(h.x - layout.x, layout.y + layout.height - h.y - h.height),
+        NSSize::new(h.width, h.height),
+    );
+    unsafe {
+        let layer: *mut AnyObject = msg_send![view, layer];
+        let Some(shape) = AnyClass::get(c"CAShapeLayer") else { return };
+        if layer.is_null() {
+            return;
+        }
+        let path = CGPathCreateMutable();
+        CGPathAddRect(path, std::ptr::null(), bounds);
+        let r = h.radius.min(h.width / 2.0).min(h.height / 2.0);
+        CGPathAddRoundedRect(path, std::ptr::null(), in_view, r, r);
+        let mask: *mut AnyObject = msg_send![shape, layer];
+        let _: () = msg_send![mask, setFrame: bounds];
+        let _: () = msg_send![mask, setPath: CgPath(path)];
+        let rule = objc2_foundation::NSString::from_str("even-odd");
+        let _: () = msg_send![mask, setFillRule: &*rule];
+        let _: () = msg_send![layer, setMask: mask];
+        CGPathRelease(path);
+    }
+}
+
+#[repr(transparent)]
+struct CgPath(*mut std::ffi::c_void);
+
+unsafe impl objc2::Encode for CgPath {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGPath", &[]));
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPathCreateMutable() -> *mut std::ffi::c_void;
+    fn CGPathAddRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: NSRect);
+    fn CGPathAddRoundedRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: NSRect, w: f64, h: f64);
+    fn CGPathRelease(path: *mut std::ffi::c_void);
+}
+
+/// Subclasses made for `hole_hit_test`, keyed by the class they extend.
+static HOLE_CLASSES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+/// Gives the view a subclass of its own class that answers `hitTest:` with
+/// nothing inside the hole — what KVO does to an observed object. Done to
+/// the instance rather than by swizzling the class, which could be one every
+/// other view in the window shares.
+fn adopt_hole_class(view: &NSView) {
+    use objc2::ffi::{
+        class_addMethod, objc_allocateClassPair, objc_registerClassPair, object_getClass, object_setClass,
+    };
+    unsafe {
+        let obj = view as *const NSView as *mut AnyObject;
+        let cls = object_getClass(obj) as usize;
+        let mut known = HOLE_CLASSES.lock().unwrap();
+        // Already ours, perhaps under a subclass someone else put on top since.
+        if hole_base(&known, &*obj).is_some() {
+            return;
+        }
+        let sub = match known.iter().find(|&&(base, _)| base == cls) {
+            Some(&(_, sub)) => sub,
+            None => {
+                let base = cls as *const AnyClass;
+                let name = format!("CarbonHole_{}\0", (*base).name().to_string_lossy());
+                let made = objc_allocateClassPair(base, name.as_ptr().cast(), 0);
+                if made.is_null() {
+                    return;
+                }
+                let imp: objc2::runtime::Imp = std::mem::transmute(hole_hit_test as *const ());
+                let types = format!("@@:{}\0", <NSPoint as objc2::Encode>::ENCODING);
+                class_addMethod(made, sel!(hitTest:), imp, types.as_ptr().cast());
+                objc_registerClassPair(made);
+                known.push((cls, made as usize));
+                made as usize
+            }
+        };
+        object_setClass(obj, sub as *const AnyClass);
+    }
+}
+
+/// `nil` inside the hole, so the window looks under this view and finds the
+/// webview with the card in it; anything else is the page's own answer.
+extern "C-unwind" fn hole_hit_test(this: &AnyObject, _sel: Sel, point: NSPoint) -> *mut AnyObject {
+    let inside = HOLE.lock().unwrap().is_some_and(|(view, r)| {
+        view == this as *const AnyObject as usize
+            && point.x >= r.origin.x
+            && point.x < r.origin.x + r.size.width
+            && point.y >= r.origin.y
+            && point.y < r.origin.y + r.size.height
+    });
+    if inside {
+        return std::ptr::null_mut();
+    }
+    let Some(base) = hole_base(&HOLE_CLASSES.lock().unwrap(), this) else { return std::ptr::null_mut() };
+    unsafe { msg_send![super(this, base), hitTest: point] }
+}
+
+/// The class our subclass extends, found by walking up from the instance's
+/// class. Not just its superclass: KVO isa-swizzles an observed view onto a
+/// subclass of whatever it was, and a super call from there would land back
+/// in `hole_hit_test` and recurse until the stack ran out.
+fn hole_base(known: &[(usize, usize)], obj: &AnyObject) -> Option<&'static AnyClass> {
+    let mut cls: &'static AnyClass = obj.class();
+    loop {
+        let at = cls as *const AnyClass as usize;
+        if let Some(&(base, _)) = known.iter().find(|&&(_, sub)| sub == at) {
+            return Some(unsafe { &*(base as *const AnyClass) });
+        }
+        cls = cls.superclass()?;
     }
 }
 
@@ -925,11 +1089,10 @@ fn sweep() {
             .map(|t| (t.id, t.session.clone()))
             .collect()
     };
-    let picking = PICKING.lock().unwrap().clone().unwrap_or_default();
     let candidates: Vec<i32> = candidates
         .into_iter()
         .filter(|(id, session)| {
-            !picking.contains(id) && automation::parked(*id).is_none() && !automation::driving(session)
+            !annotate::active(*id) && automation::parked(*id).is_none() && !automation::driving(session)
         })
         .map(|(id, _)| id)
         .collect();
@@ -1194,7 +1357,6 @@ wrap_life_span_handler! {
                 return;
             }
             automation::forget(id);
-            disarm_picker(id);
             let session = self.session.clone();
             // A discarded tab keeps its entry; only the browser goes.
             let ghost = {
@@ -1222,6 +1384,7 @@ wrap_life_span_handler! {
 /// Takes a tab's entry out, for a close. The active tab passes to the last
 /// one left.
 fn remove_tab(session: &str, id: i32) {
+    annotate::forget(id, session);
     let remaining = {
         let mut tabs = TABS.lock().unwrap();
         tabs.retain(|t| t.id != id);
@@ -1346,7 +1509,7 @@ wrap_display_handler! {
             update_tab(self.tab, |t| t.favicon = first);
         }
 
-        /// The element picker reports through the console — the one channel
+        /// Ask's annotating reports through the console — the one channel
         /// from page script back to here that needs no binding of its own.
         /// Its lines are swallowed; everything else passes through.
         fn on_console_message(
@@ -1366,32 +1529,17 @@ wrap_display_handler! {
                 }
                 return 1;
             }
-            let Some(rest) = text.strip_prefix(PICK_PREFIX) else {
+            let Some(rest) = text.strip_prefix(annotate::PREFIX) else {
                 let error = sys::cef_log_severity_t::from(level) == sys::cef_log_severity_t::LOGSEVERITY_ERROR;
                 automation::log(self.tab, error, text);
                 return 0;
             };
-            let id = self.tab;
-            // Any page can log the prefix; only a tab whose picker this app
-            // started is listened to, once, and only a payload of the shape
-            // `PICK_JS` writes — `null` for a cancel. Parsed before the gate
-            // is spent, so a malformed line costs nothing. A binding through
-            // the render process would be the trusted channel; this is the
-            // gate until there is one.
-            let Ok(element) = serde_json::from_str::<Option<PickedElement>>(rest) else { return 1 };
-            if !PICKING.lock().unwrap().get_or_insert_with(HashSet::new).remove(&id) {
-                return 1;
-            }
-            let Some(session) = session_of(id) else { return 1 };
-            if let Some(app) = APP.get() {
-                let _ = app.emit("browser_pick", PickEvent { session_id: session, element });
-            }
+            annotate::receive(self.tab, rest);
             1
         }
     }
 }
 
-const PICK_PREFIX: &str = "__carbon_pick__";
 
 const BG_PREFIX: &str = "__carbon_bg__";
 
@@ -1443,138 +1591,6 @@ const BG_JS: &str = r#"(() => {
   report();
 })();"#;
 
-/// Tabs whose picker is running. An entry is spent by the first pick line,
-/// and dropped by a navigation or a close, since the script that would
-/// write one is gone with the document.
-static PICKING: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
-
-/// Disarms a tab's picker and tells the pane, so its button does not stay
-/// pressed for a picker that no longer exists. From `on_load_start` on the
-/// main frame and from `on_before_close`.
-fn disarm_picker(id: i32) {
-    let was = PICKING.lock().unwrap().as_mut().map(|s| s.remove(&id)).unwrap_or(false);
-    if !was {
-        return;
-    }
-    if let (Some(app), Some(session)) = (APP.get(), session_of(id)) {
-        let _ = app.emit("browser_pick", PickEvent { session_id: session, element: None });
-    }
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PickEvent {
-    session_id: String,
-    /// `None` is a cancel.
-    element: Option<PickedElement>,
-}
-
-/// What `PICK_JS` reports, typed so a page cannot hand the composer an
-/// arbitrary object. Mirrors `PickedElement` in browser.ts.
-#[derive(Clone, Serialize, serde::Deserialize)]
-struct PickedElement {
-    url: String,
-    title: String,
-    selector: String,
-    tag: String,
-    text: String,
-    attrs: HashMap<String, String>,
-    rect: PickRect,
-    styles: PickStyles,
-}
-
-#[derive(Clone, Serialize, serde::Deserialize)]
-struct PickRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
-
-#[derive(Clone, Serialize, serde::Deserialize)]
-struct PickStyles {
-    color: String,
-    background: String,
-    font: String,
-}
-
-/// Injected into the page to pick an element: a highlight follows the
-/// pointer, a click reports the element under it and stops, Escape stops.
-/// Everything it needs to say goes out through `console.log` with
-/// `PICK_PREFIX`; see `on_console_message`. Re-running it replaces a live one.
-const PICK_JS: &str = r#"(() => {
-  if (window.__carbonPick) window.__carbonPick.stop();
-  const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #f5c400;background:rgba(245,196,0,.12);border-radius:3px;transition:all 40ms;';
-  document.documentElement.appendChild(box);
-  const say = (v) => console.log('__carbon_pick__' + (v ? JSON.stringify(v) : 'null'));
-  const selectorOf = (el) => {
-    const parts = [];
-    for (let e = el, i = 0; e && e.nodeType === 1 && i < 5; e = e.parentElement, i++) {
-      let s = e.tagName.toLowerCase();
-      if (e.id) { parts.unshift(s + '#' + CSS.escape(e.id)); break; }
-      const cls = [...e.classList].filter(c => !/^[a-z]+-\[|:/.test(c)).slice(0, 2);
-      if (cls.length) s += '.' + cls.map(CSS.escape).join('.');
-      const p = e.parentElement;
-      if (p) {
-        const same = [...p.children].filter(c => c.tagName === e.tagName);
-        if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(e) + 1) + ')';
-      }
-      parts.unshift(s);
-    }
-    return parts.join(' > ');
-  };
-  const at = (ev) => {
-    const el = document.elementFromPoint(ev.clientX, ev.clientY);
-    return el && el !== box ? el : null;
-  };
-  const move = (ev) => {
-    const el = at(ev);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    box.style.left = r.left + 'px'; box.style.top = r.top + 'px';
-    box.style.width = r.width + 'px'; box.style.height = r.height + 'px';
-  };
-  // The press is swallowed on both edges and the pick made on the click,
-  // so the page never sees a click on the element that was picked.
-  const block = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
-  const click = (ev) => {
-    ev.preventDefault(); ev.stopPropagation();
-    const el = at(ev);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    say({
-      url: location.href,
-      title: document.title,
-      selector: selectorOf(el),
-      tag: el.tagName.toLowerCase(),
-      text: (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 200),
-      attrs: Object.fromEntries(['id','class','role','aria-label','name','href','src','type','placeholder'].filter(a => el.getAttribute(a)).map(a => [a, el.getAttribute(a).slice(0, 120)])),
-      rect: { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
-      styles: { color: cs.color, background: cs.backgroundColor, font: cs.fontSize + ' ' + cs.fontFamily.split(',')[0] },
-    });
-    stop();
-  };
-  const key = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); say(null); stop(); } };
-  const opts = { capture: true };
-  const stop = () => {
-    document.removeEventListener('mousemove', move, opts);
-    document.removeEventListener('click', click, opts);
-    document.removeEventListener('mousedown', block, opts);
-    document.removeEventListener('mouseup', block, opts);
-    document.removeEventListener('keydown', key, opts);
-    box.remove();
-    delete window.__carbonPick;
-  };
-  document.addEventListener('mousemove', move, opts);
-  document.addEventListener('mousedown', block, opts);
-  document.addEventListener('mouseup', block, opts);
-  document.addEventListener('click', click, opts);
-  document.addEventListener('keydown', key, opts);
-  window.__carbonPick = { stop };
-})();"#;
-
 wrap_load_handler! {
     struct CarbonLoad {
         tab: i32,
@@ -1593,20 +1609,14 @@ wrap_load_handler! {
             });
         }
 
-        /// The main frame leaving its document takes the picker's script
-        /// with it. Judged here and not on the loading state, which reports
-        /// the whole browser: an iframe loading would disarm a picker whose
-        /// document is still there.
+        /// A new main-frame document: the page colour script goes in, and an
+        /// annotating tab's script goes back in with what was saved. Judged
+        /// on the frame and not on the loading state, which reports the
+        /// whole browser, so an iframe loading changes nothing.
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|f| f.is_main() != 0) else { return };
             frame.execute_java_script(Some(&CefString::from(BG_JS)), None, 0);
-        }
-
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
-            if !frame.map(|f| f.is_main() != 0).unwrap_or(false) {
-                return;
-            }
-            disarm_picker(self.tab);
+            annotate::resume(self.tab);
         }
 
         /// Chromium draws its own error page; this only records the reason
@@ -1976,8 +1986,16 @@ async fn await_shutter(shot: u64) {
 /// Which session is on screen and where, in CSS pixels from the window's
 /// top-left. `visible: false` hides every tab.
 #[tauri::command]
-pub fn browser_layout(session_id: String, x: f64, y: f64, width: f64, height: f64, visible: bool) -> Result<(), String> {
-    *LAYOUT.lock().unwrap() = Some((session_id, Layout { x, y, width, height, visible }));
+pub fn browser_layout(
+    session_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+    hole: Option<Hole>,
+) -> Result<(), String> {
+    *LAYOUT.lock().unwrap() = Some((session_id, Layout { x, y, width, height, visible, hole }));
     on_main(apply_layout)
 }
 
@@ -2170,24 +2188,23 @@ pub fn browser_devtools(session_id: String) -> Result<(), String> {
     })
 }
 
-/// Starts or stops the element picker in the active tab. The pick itself
-/// arrives as a `browser_pick` event.
+/// Starts or stops Ask's annotating in the active tab. What it collects
+/// arrives as a `browser_annotate` event on Send.
 #[tauri::command]
-pub fn browser_pick(session_id: String, start: bool) -> Result<(), String> {
+pub fn browser_annotate(session_id: String, start: bool) -> Result<(), String> {
     on_main(move || {
-        let Some(id) = active_id(&session_id) else { return };
-        let Some(frame) = browser_of(id).and_then(|b| b.main_frame()) else { return };
-        {
-            let mut picking = PICKING.lock().unwrap();
-            let set = picking.get_or_insert_with(HashSet::new);
-            if start {
-                set.insert(id);
-            } else {
-                set.remove(&id);
+        if start {
+            if let Some(id) = active_id(&session_id) {
+                annotate::start(id);
             }
+            return;
         }
-        let code = if start { PICK_JS } else { "window.__carbonPick && window.__carbonPick.stop()" };
-        frame.execute_java_script(Some(&CefString::from(code)), None, 0);
+        // Every tab of the session, not the active one: the reader may have
+        // switched tabs since Ask started, and the button speaks for the session.
+        let ids: Vec<i32> = TABS.lock().unwrap().iter().filter(|t| t.session == session_id).map(|t| t.id).collect();
+        for id in ids.into_iter().filter(|id| annotate::active(*id)) {
+            annotate::stop(id);
+        }
     })
 }
 
@@ -2197,16 +2214,24 @@ pub fn close_session(session_id: &str) {
     history::forget(session_id);
     let session_id = session_id.to_string();
     let _ = on_main(move || {
-        let browsers: Vec<Browser> = {
+        let (browsers, discarded) = {
             let mut tabs = TABS.lock().unwrap();
             // Discarded tabs have no browser to close and go now; one mid-wake
             // is closed by `on_after_created` on seeing `closing`.
+            let mut discarded = Vec::new();
             for t in tabs.iter_mut().filter(|t| t.session == session_id) {
                 t.closing = true;
+                if t.discarded && t.browser.is_none() {
+                    discarded.push(t.id);
+                }
             }
             tabs.retain(|t| t.session != session_id || !t.discarded || t.browser.is_some());
-            tabs.iter().filter(|t| t.session == session_id).filter_map(|t| t.browser.clone()).collect()
+            let browsers: Vec<Browser> = tabs.iter().filter(|t| t.session == session_id).filter_map(|t| t.browser.clone()).collect();
+            (browsers, discarded)
         };
+        for id in discarded {
+            annotate::forget(id, &session_id);
+        }
         if browsers.is_empty() {
             set_active(&session_id, None);
             publish(&session_id);
