@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useRef, type Ref } from "react";
 import { Search } from "lucide-react";
 
 import ShortcutKeys from "@/components/ShortcutKeys";
@@ -7,7 +7,7 @@ import { Kbd } from "@/components/ui/kbd";
 
 export const sidebarRow = "w-full justify-start px-1.5 text-ui text-sidebar-foreground/80 transition-none hover:bg-sidebar-accent/50 hover:text-sidebar-foreground/80 active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-sidebar-accent/50";
 
-export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, inputRef }: {
+export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, inputRef, focusOnMount = true }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: string;
@@ -15,9 +15,11 @@ export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, 
   label: string;
   id?: string;
   inputRef?: Ref<HTMLInputElement>;
+  focusOnMount?: boolean;
 }) {
+  const openedHere = useRef(false);
   if (!open) return (
-    <Button variant="ghost" size="sm" onClick={() => onOpenChange(true)} className={sidebarRow} aria-label={label}>
+    <Button variant="ghost" size="sm" onClick={() => { openedHere.current = true; onOpenChange(true); }} className={sidebarRow} aria-label={label}>
       <Search />Search
       <ShortcutKeys ids={["search"]} className="ml-auto" />
     </Button>
@@ -25,7 +27,7 @@ export function SidebarSearch({ open, onOpenChange, value, onChange, label, id, 
   return (
     <div className="group flex h-7 w-full items-center gap-1 border border-transparent px-1.5 text-ui">
       <Search className="size-3.5 shrink-0" />
-      <input ref={inputRef} autoFocus id={id} type="text" value={value} placeholder="Search" aria-label={label}
+      <input ref={inputRef} autoFocus={focusOnMount || openedHere.current} id={id} type="text" value={value} placeholder="Search" aria-label={label}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;

@@ -122,7 +122,7 @@ function Demo() {
       <div ref={host} className="h-[600px] min-h-0 border-y border-border">
         <AppShell sidebarMode={mode} sidebar={<DemoSidebar mode={mode} />} footer={null}
           rail={<Rail place="home" spaces={false} onHome={() => {}} onDesign={() => {}} onSpaces={() => {}} onIssues={() => {}}
-            onHomeHover={(over) => mode !== "docked" && setMode(over ? "peek" : "hidden")} peeks={mode !== "docked"} footer={null} />}
+            onHover={mode === "docked" ? undefined : (place, over) => place === "home" && setMode(over ? "peek" : "hidden")} footer={null} />}
           header={<WindowToolbar fullscreen><SidebarToggle onToggle={toggle} /><span className="text-ui">Sidebar motion</span></WindowToolbar>}
         >
           <div className="flex min-h-0 flex-1 items-center justify-center text-ui text-muted-foreground">The content follows the sidebar’s width.</div>

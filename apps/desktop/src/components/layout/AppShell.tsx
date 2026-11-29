@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { setBrowserSidebarRect } from "@/lib/browser";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 
 import { DROP_ATTR } from "@/lib/dragSession";
@@ -146,7 +148,7 @@ export default function AppShell({
           // card rather than a second card, so list and conversation read as
           // one place to work with the rail outside it.
           <SlidingSidebar open={sidebarMode === "docked"} ready={motionReady}>
-          <DockedSidebarFrame>{sidebar}</DockedSidebarFrame>
+          <SidebarFrame>{sidebar}</SidebarFrame>
           </SlidingSidebar>
         )}
         {/* `min-w-0` is load-bearing: without it a wide code block in the transcript
@@ -208,11 +210,8 @@ export default function AppShell({
           floating
           open={sidebarMode === "peek"}
           ready={motionReady}
-          className={cn(
-            "absolute bottom-2.5 z-40 flex overflow-hidden rounded-[8px] border border-edge-surface bg-background shadow-(--shadow-surface)",
-            SIDEBAR_TOKENS,
-          )}
-          style={{ left: RAIL_W + 2, top: "calc(var(--titlebar-h) + 0.125rem)" }}
+          className={floatingSidebarClass}
+          style={floatingSidebarPosition}
           onPointerEnter={() => sidebarMode === "peek" && onPeekHover?.(true)}
           onPointerLeave={() => onPeekHover?.(false)}
         >
@@ -271,7 +270,30 @@ export const SIDEBAR_TOKENS = cn(
   "not-dark:[&_[data-slot=kbd]]:bg-foreground/13",
 );
 
-export function DockedSidebarFrame({ children }: { children: ReactNode }) {
+const floatingSidebarClass = cn("absolute bottom-2.5 z-40 flex overflow-hidden rounded-[8px] border border-edge-surface bg-background shadow-(--shadow-surface)", SIDEBAR_TOKENS);
+const floatingSidebarPosition = { left: RAIL_W + 2, top: "calc(var(--titlebar-h) + 0.125rem)" };
+
+/// Portalling outside the page keeps its navigation available above either window shell.
+export function FloatingSidebar({ children, onHover }: { children: ReactNode; onHover: (over: boolean) => void }) {
+  const card = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = card.current!;
+    const measure = () => setBrowserSidebarRect(node.getBoundingClientRect());
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => { observer.disconnect(); setBrowserSidebarRect(null); };
+  }, []);
+  return createPortal(
+    <div ref={card} className={cn(floatingSidebarClass, "sidebar-floating")} data-open="true"
+      style={floatingSidebarPosition} onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
+      {children}
+    </div>, document.body,
+  );
+}
+
+export function SidebarFrame({ children, onPeekHover }: { children: ReactNode; onPeekHover?: (over: boolean) => void }) {
+  if (onPeekHover) return <FloatingSidebar onHover={onPeekHover}>{children}</FloatingSidebar>;
   return <div className={cn("flex h-full shrink-0 border-r border-hairline bg-surface-frame/50", SIDEBAR_TOKENS)}>{children}</div>;
 }
 
