@@ -9,11 +9,13 @@ struct SecretCard: View {
     @State private var sent = false
     @State private var unconfirmed = false
 
+    private var figmaCredential: Bool { request.target.kind == "figma_credential" }
+
     private var fileOnly: Bool { request.target.kind == "file" && (request.target.command ?? []).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
-            CardHeader(symbol: "key.fill", text: "\(request.agent) requests a one-time secret")
+            CardHeader(symbol: "key.fill", text: figmaCredential ? "Connect Figma" : "\(request.agent) requests a one-time secret")
             if request.state == "pending" && !unconfirmed {
                 destination
                 Text(request.purpose).font(Theme.Font.callout)
@@ -34,11 +36,11 @@ struct SecretCard: View {
                     Text(request.keepBlocked ?? "Creates a new file and leaves it on disk. Existing files are never replaced.")
                         .font(Theme.Font.meta).foregroundStyle(Theme.secondary)
                 }
-                Text("Carbon passes a reference to the agent and discards its copy after use. The approved command, file or website can still expose the value.")
+                Text(figmaCredential ? "Carbon saves this token on the selected server for future imports." : "Carbon passes a reference to the agent and discards its copy after use. The approved command, file or website can still expose the value.")
                     .font(Theme.Font.meta).foregroundStyle(Theme.secondary)
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
                     let expired = timeline.date.timeIntervalSince1970 * 1000 >= request.expiresAt
-                    Button(expired ? "Expired" : request.target.kind == "browser" ? "Fill and submit" : fileOnly ? "Keep in file" : "Run with secret") {
+                    Button(expired ? "Expired" : figmaCredential ? "Save Figma token" : request.target.kind == "browser" ? "Fill and submit" : fileOnly ? "Keep in file" : "Run with secret") {
                         submit()
                     }
                     .buttonStyle(PrimaryButtonStyle())
@@ -64,7 +66,7 @@ struct SecretCard: View {
 
     private var summary: String {
         switch request.state {
-        case "used": request.keepFile ? "Saved to \(request.target.path ?? "the approved file"). Carbon discarded its copy." : "Handed off once. Carbon discarded its copy."
+        case "used": figmaCredential ? "Saved in Carbon credentials." : request.keepFile ? "Saved to \(request.target.path ?? "the approved file"). Carbon discarded its copy." : "Handed off once. Carbon discarded its copy."
         case "denied": "Declined. Nothing was shared."
         case "expired": "Expired. Nothing was shared."
         case "cancelled": "Withdrawn. Nothing was shared."
@@ -73,7 +75,9 @@ struct SecretCard: View {
     }
 
     @ViewBuilder private var destination: some View {
-        if request.target.kind == "browser" {
+        if figmaCredential {
+            Text("Carbon credentials · Figma personal access token")
+        } else if request.target.kind == "browser" {
             Text(request.target.origin ?? "").font(Theme.Font.code)
             ForEach(request.target.fields ?? [], id: \.name) { field in
                 Text("\(field.name): \(field.selector)").font(Theme.Font.code)

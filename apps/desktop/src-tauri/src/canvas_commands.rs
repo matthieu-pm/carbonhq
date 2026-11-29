@@ -177,6 +177,9 @@ async fn asset(project: String, path: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+#[path = "canvas_figma.rs"]
+mod figma;
+
 async fn source(req: &CanvasRequest) -> Result<String> {
     #[cfg(any(feature = "desktop", feature = "serve"))]
     if needs_renderer(&req.command) {
@@ -185,6 +188,7 @@ async fn source(req: &CanvasRequest) -> Result<String> {
             .map_err(anyhow::Error::msg)?;
     }
     match &req.command {
+        Cmd::ImportFigma { url, .. } => figma::source(url).await,
         Cmd::Token(TokenAction::Import {
             path,
             source_project,
@@ -577,6 +581,7 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let folder = req.folder.clone();
     let target = match &req.command {
         Cmd::Projects
+        | Cmd::ConnectFigma
         | Cmd::Attach
         | Cmd::List { .. }
         | Cmd::Search { .. }
@@ -630,7 +635,8 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         ensure!(
             matches!(
                 &req.command,
-                Read | ImportSvg(_)
+                Read | ImportFigma { .. }
+                    | ImportSvg(_)
                     | ExportSvg(_)
                     | Page(_)
                     | Layer(_)
@@ -650,6 +656,27 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         );
     }
     match &req.command {
+        ConnectFigma => {
+            use carbon_proto::{SecretField, SecretRequest, SecretTarget};
+            return crate::secrets::request(
+                SecretRequest::Create {
+                    session_id: req
+                        .session_id
+                        .context("Run connect-figma in a Carbon session")?,
+                    purpose:
+                        "Save a Figma personal access token for importing frames on this server."
+                            .into(),
+                    fields: vec![SecretField {
+                        name: "FIGMA_TOKEN".into(),
+                        label: "Figma personal access token".into(),
+                    }],
+                    target: SecretTarget::FigmaCredential,
+                },
+                sink,
+            )
+            .await
+            .map_err(anyhow::Error::msg);
+        }
         Projects => {
             return Ok(serde_json::to_value(
                 crate::projects::list_projects().await?,
@@ -852,7 +879,10 @@ mod preview_tests {
         assert_eq!(edit.data["packages"], json!(["motion/react"]));
         let saved: Value = serde_json::from_str(&edit.content.unwrap()).unwrap();
         assert_eq!(saved["elements"][0]["code"], code);
-        let broken = run(&doc, json!({"op":"code","id":id,"code":"export default () => <div>;"}));
+        let broken = run(
+            &doc,
+            json!({"op":"code","id":id,"code":"export default () => <div>;"}),
+        );
         let error = broken.err().unwrap().to_string();
         assert!(error.contains("Line 1:"), "{error}");
         // Sucrase recurses per nesting level; a real component nests far deeper than one div.

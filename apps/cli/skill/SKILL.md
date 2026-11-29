@@ -305,6 +305,18 @@ unless the user asks.
 
 ## Project canvases
 
+To import a Figma frame, copy its link with the frame selected. From a Carbon session, run
+`carbon canvas connect-figma` and let the user enter their Figma personal access token in the
+secret card. The server saves it for later imports. Create the token in Figma account settings under
+Security → Personal access tokens. Select `file_content:read` for import and optionally
+`file_variables:read` for variable bindings where the account permits it.
+[Figma token setup](https://developers.figma.com/docs/rest-api/personal-access-tokens/).
+
+Run `carbon canvas --canvas NAME import-figma PAGE_ID "FRAME_URL"`. The returned root and layer IDs
+are editable. Supported frame layout, text, paths, solid, gradient and image fills, strokes, shadows and blur map to canvas
+properties. Components and instances become ordinary layers. Prototype interactions are omitted.
+Check the returned warnings for unsupported fills, effects and unavailable variables.
+
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.

@@ -56,6 +56,10 @@ pub struct ExportSvg {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
+    /// Import a selected Figma frame as editable layers.
+    ImportFigma { page: String, url: String },
+    /// Store a Figma personal access token through the session's secret card.
+    ConnectFigma,
     /// Import SVG artwork as editable vector layers.
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.

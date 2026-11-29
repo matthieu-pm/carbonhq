@@ -141,8 +141,12 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         }
         _ => {}
     }
+    let session_id = super::parent_session_id();
+    if matches!(&args.command, CanvasCommand::ConnectFigma) && session_id.is_none() {
+        return Err("Run connect-figma inside a Carbon session to open the secret card.".into());
+    }
     let request = CanvasRequest {
-        session_id: super::parent_session_id(),
+        session_id,
         project,
         folder: args.folder,
         canvas: args.canvas,

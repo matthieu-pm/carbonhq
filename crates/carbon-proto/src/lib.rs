@@ -61,7 +61,8 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// v28 adds Figma frame import and its credential card.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
 
@@ -152,6 +153,8 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::ImportFigma { .. } | canvas::CanvasCommand::ConnectFigma, .. })
+            | Request::Secret(SecretRequest::Create { target: SecretTarget::FigmaCredential, .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -233,6 +236,7 @@ pub struct SecretField {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SecretTarget {
+    FigmaCredential,
     Command { command: Vec<String> },
     File { path: String, command: Vec<String> },
     Browser { origin: String, fields: Vec<SecretSelector>, submit: String },

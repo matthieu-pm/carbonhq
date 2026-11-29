@@ -236,6 +236,12 @@ fn validate(purpose: &str, fields: &[SecretField], target: &SecretTarget) -> Res
         }
     }
     let command = match target {
+        SecretTarget::FigmaCredential => {
+            if fields.len() != 1 || fields[0].name != "FIGMA_TOKEN" {
+                return Err("Expected one Figma token.".into());
+            }
+            None
+        }
         SecretTarget::Command { command } if command.is_empty() => {
             return Err("Specify the command to approve.".into())
         }
@@ -428,6 +434,10 @@ async fn execute(r: &Handoff, values: &Values) -> Result<(Option<String>, Option
         return Err("The working directory changed. Ask for a new hand-off.".into());
     }
     match &r.target {
+        SecretTarget::FigmaCredential => {
+            crate::issues::set_credential("canvas.figma", Some(&values.0["FIGMA_TOKEN"])).await?;
+            Ok((None, None))
+        }
         SecretTarget::Command { command } => run(command, &r.cwd, &values.0, None).await,
         SecretTarget::File { path, command } => {
             let body = env_file(&values.0)?;
