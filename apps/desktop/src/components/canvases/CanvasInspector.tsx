@@ -1,3 +1,4 @@
+import { changeShapeCount } from "./shapeTools";
 import { editLayer } from "./layerEdit";
 import { memo, useMemo, useState } from "react";
 import {
@@ -95,7 +96,12 @@ export const CanvasInspector = memo(function CanvasInspector({
   return (
     <>
       <section className="ce-section">
-        <h3>{layer.kind}</h3>
+        <h3>{layer.shape?.kind ?? layer.kind}</h3>
+        {layer.shape && <Field
+          label={layer.shape.kind === "Star" ? "Points" : "Sides"} value={String(layer.shape.count)}
+          valid={v => /^\d+$/.test(v) && Number(v) >= 3 && Number(v) <= 1024}
+          onChange={v => update(l => changeShapeCount(l, Number(v)))}
+        />}
         <Field label="Name" value={layer.name} onChange={(name) => update((l) => ({ ...l, name }))} />
       </section>
       <section className="ce-section">

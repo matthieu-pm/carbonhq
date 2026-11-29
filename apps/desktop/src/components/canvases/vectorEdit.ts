@@ -76,6 +76,7 @@ export function editedLayer(layer: Layer, paths: Subpath[]): Layer {
   return {
     ...layer,
     ...add(layer, shift),
+    shape: undefined,
     path: { ...layer.path!, d, width, height },
     style: { ...layer.style, width: width + "px", height: height + "px" },
   };

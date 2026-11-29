@@ -1,14 +1,12 @@
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
-import { useContext, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
+import { useContext, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Bounds } from "./graphicsScene";
 import type { AnnotationRect } from "@/types/events";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
-import type { Tool } from "./CanvasBoard";
 import { initialView, type CanvasCamera, type View } from "./canvasCamera";
-import type { CanvasSession } from "./useCanvasDocument";
-import { uid, type CommentPin, type InkPoint, type Page } from "./document";
+import type { CommentPin, Page } from "./document";
 
 const ink = "#168bf0";
 
@@ -76,64 +74,19 @@ export function CanvasMarkup({
   reference, capture,
   page,
   camera,
-  tool,
-  session,
 }: {
   reference: boolean;
   capture: Capture;
   page: Page;
   camera: CanvasCamera;
-  tool: Tool;
-  session: CanvasSession;
 }) {
   const target = useContext(CanvasCommentTarget);
   const overlay = useRef<HTMLDivElement>(null);
-  const drawing = useRef<{ pointer: number; points: InkPoint[] } | null>(null);
-  const [points, setPoints] = useState<InkPoint[]>([]);
   const [selection, setPin] = useState<string | null>(null);
   const locked = useRef(false);
   const pin = page.comments?.find(p => p.id === selection);
-  const drawingTool = tool === "Markup";
-  const hasMarkup = drawingTool || pin || page.strokes?.length || page.comments?.length;
+  const hasMarkup = page.strokes?.length || page.comments?.length;
   const view = useSyncExternalStore(camera.subscribe, hasMarkup ? camera.get : () => initialView);
-  function position(e: { clientX: number; clientY: number }): InkPoint {
-    const r = overlay.current!.getBoundingClientRect();
-    return [(e.clientX - r.left - view.x) / view.zoom, (e.clientY - r.top - view.y) / view.zoom];
-  }
-  function down(e: PointerEvent<HTMLDivElement>) {
-    if (!drawingTool || e.button !== 0 || !e.isPrimary) return;
-    e.stopPropagation();
-    if (locked.current) return;
-    const point = position(e);
-    setPin(null);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drawing.current = { pointer: e.pointerId, points: [point] };
-    setPoints([point]);
-  }
-  function sample(e: PointerEvent) {
-    const stroke = drawing.current;
-    if (!stroke || stroke.pointer !== e.pointerId) return;
-    for (const event of [...(e.nativeEvent.getCoalescedEvents?.() ?? []), e]) {
-      const point = position(event);
-      const last = stroke.points[stroke.points.length - 1];
-      if (last[0] !== point[0] || last[1] !== point[1]) stroke.points.push(point);
-    }
-    return stroke.points;
-  }
-  function clear() {
-    drawing.current = null;
-    setPoints([]);
-  }
-  function up(e: PointerEvent) {
-    const sampled = sample(e);
-    if (!sampled) return;
-    const stroke = { id: uid(), points: sampled };
-    session.change((d) => ({
-      ...d,
-      pages: d.pages.map((p) => (p.id === page.id ? { ...p, strokes: [...(p.strokes ?? []), stroke] } : p)),
-    }));
-    clear();
-  }
   useCanvasWindowPart("markup", async ({command}) => {
     if (command.group !== "comment") throw Error("Unknown comment action.");
     const pin = page.comments?.find(p => p.id === command.args.id);
@@ -156,19 +109,7 @@ export function CanvasMarkup({
   const left = (x: number) => view.x + view.zoom * x;
   const top = (y: number) => view.y + view.zoom * y;
   return (
-    <div
-      ref={overlay}
-      className="ce-markup"
-      data-drawing={drawingTool}
-      onPointerDown={down}
-      onPointerMove={(e) => {
-        const sampled = sample(e);
-        if (sampled) setPoints([...sampled]);
-      }}
-      onPointerUp={up}
-      onPointerCancel={clear}
-      onLostPointerCapture={clear}
-    >
+    <div ref={overlay} className="ce-markup">
       <svg className="ce-ink" aria-hidden="true">
         <g
           transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}
@@ -178,7 +119,7 @@ export function CanvasMarkup({
           strokeLinecap="round"
           strokeLinejoin="round"
         >
-          {[...(page.strokes ?? []), ...(points.length ? [{ id: "drawing", points }] : [])].map((s) =>
+          {page.strokes?.map((s) =>
             s.points.length === 1 ? (
               <circle key={s.id} cx={s.points[0][0]} cy={s.points[0][1]} r={1.5} stroke="none" />
             ) : (

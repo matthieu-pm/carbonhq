@@ -1,10 +1,11 @@
-import { createHash, webcrypto } from "node:crypto";
+import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
-import { readDocument, type Document } from "./document";
+import { newLayer, readDocument, type Document } from "./document";
 import {
   applyCanvasPatch,
   canvasContent,
+  checkCanvasImportSize,
   canvasPatch,
   prepareCanvasSave,
   type CanvasSavePayload,
@@ -86,6 +87,17 @@ it("posts only the changed layer for a 100,000-layer document", () => {
   expect(canvasContent(mirror)).toBe(canvasContent(next));
 });
 
+it("checks the combined encoded media against the save frame limit", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const location = { projectPath: "/studio", folder: "", name: "media", archived: false };
+  const doc = readDocument(raw);
+  const clip = { ...newLayer("Video", "page-1", null, 0, 0),
+    video: "data:video/webm;base64," + randomBytes(7 << 20).toString("base64") };
+  doc.elements.push(clip);
+  await expect(checkCanvasImportSize(doc, location)).resolves.toBeUndefined();
+  doc.elements.push({ ...clip, id: "second" });
+  await expect(checkCanvasImportSize(doc, location)).rejects.toThrow(/too large to save/);
+});
 it("gzip keeps UTF-8 content exact and hashes the original disk bytes", async () => {
   vi.stubGlobal("crypto", webcrypto);
   const previous = raw + " ".repeat(1 << 20);

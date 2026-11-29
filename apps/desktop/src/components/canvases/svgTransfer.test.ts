@@ -90,6 +90,20 @@ describe("SVG transfer", () => {
       expect(markup).toContain(fragment);
     expect(markup.match(/<tspan/g)).toHaveLength(2);
   });
+  it("preserves child layers, text and fill opacity when exporting image fills", () => {
+    const frame = newLayer("Frame", "page-1", null, 0, 0);
+    const text = newLayer("Text", frame.page, frame.id, 4, 8);
+    text.text = "Caption";
+    for (const layer of [frame, text])
+      Object.assign(layer.effects[0].fields, { type: "Image", image: "data:image/png;base64,AA==", opacity: "40%" });
+    frame.style.borderRadius = "12px";
+    const markup = exportSvg(readDocument(JSON.stringify({ version: 1, elements: [frame, text] })), frame.id);
+    expect(markup.match(/<pattern /g)).toHaveLength(2);
+    expect(markup).toContain('fill-opacity="40%"');
+    expect(markup).toContain('rx="12"');
+    expect(markup).toContain("<clipPath");
+    expect(markup).toContain("Caption</tspan>");
+  });
   it("inherits and overrides paint, multiplies group opacity and scales nested SVG coordinates", () => {
     const { layers } = read(`<svg width="40" height="40"><g opacity=".5" stroke="red" stroke-dasharray="2,4">
       <svg x="4" y="5" viewBox="0 0 10 10" width="20" height="20">

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke, listen } from "@/lib/transport";
 import { watchDocs } from "@/lib/servers";
 import { CanvasSession, openCanvasDocument, relocateCanvasDocument } from "./useCanvasDocument";
-import type { Document } from "./document";
+import { newLayer, type Document } from "./document";
 
 vi.mock("@/lib/transport", async (original) => ({
   ...await original<typeof import("@/lib/transport")>(),
@@ -34,6 +34,26 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+it("refuses imports into frames that have moved to a different page", async () => {
+  const session = new CanvasSession(file);
+  await session.load();
+  const page = session.get().doc!.pages[0];
+  const frame = newLayer("Frame", "other", null, 0, 0);
+  session.change(d => ({ ...d, pages: [...d.pages, { ...page, id: "other" }], elements: [frame] }));
+  const doc = session.get().doc;
+  await expect(session.importLayers(page.id, frame.id, [newLayer("Text", page.id, frame.id, 0, 0)]))
+    .rejects.toThrow(/destination/);
+  expect(session.get().doc).toBe(doc);
+});
+
+it("keeps two concurrent imports when the second one finishes checking an older document", async () => {
+  const session = new CanvasSession(file);
+  await session.load();
+  const page = session.get().doc!.pages[0].id;
+  const layers = [newLayer("Rectangle", page, null, 0, 0), newLayer("Text", page, null, 0, 0)];
+  await Promise.all(layers.map(layer => session.importLayers(page, null, [layer])));
+  expect(session.get().doc!.elements).toEqual(layers);
+});
 it("coalesces continuous edits into one save and undo step", async () => {
   const session = new CanvasSession(file);
   await session.load();
