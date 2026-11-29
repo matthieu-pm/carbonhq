@@ -253,21 +253,21 @@ pub(crate) fn is_native_generation(item: &serde_json::Value) -> bool {
 pub(crate) async fn capture_codex_output(
     session_id: &str,
     item: &serde_json::Value,
-) -> Result<bool, String> {
-    if !is_native_generation(item) {
-        return Ok(false);
+) -> Result<Option<PathBuf>, String> {
+    if !is_native_generation(item) || item["status"] != "completed" {
+        return Ok(None);
     }
-    if item["status"] != "completed" {
-        return Ok(false);
-    }
-    let Some(encoded) = item["result"].as_str().filter(|data| !data.is_empty()) else {
-        return Ok(false);
-    };
-    let name = item["savedPath"]
+    let encoded = item["result"].as_str().filter(|data| !data.is_empty());
+    let saved = item["savedPath"]
         .as_str()
-        .and_then(|s| Path::new(s).file_name())
-        .and_then(|s| s.to_str())
-        .filter(|name| name.ends_with(".png"))
+        .map(Path::new)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "png"));
+    if encoded.is_none() && saved.is_none() {
+        return Ok(None);
+    }
+    let name = saved
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
         .map(str::to_owned)
         .or_else(|| {
             item["id"]
@@ -295,10 +295,24 @@ pub(crate) async fn capture_codex_output(
         .await
         .map_err(|e| e.to_string())?
     {
-        let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-        super::atomic(target, bytes).await?;
+        let bytes = match (encoded, saved) {
+            (Some(data), _) => STANDARD.decode(data).map_err(|e| e.to_string())?,
+            (None, Some(path)) if path.is_absolute() => {
+                let meta = tokio::fs::symlink_metadata(path).await.map_err(|e| e.to_string())?;
+                if !meta.is_file() {
+                    return Err("Expected a generated PNG file.".into());
+                }
+                let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
+                if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    return Err("Invalid generated PNG file.".into());
+                }
+                bytes
+            }
+            _ => return Ok(None),
+        };
+        super::atomic(target.clone(), bytes).await?;
     }
-    Ok(true)
+    Ok(Some(target))
 }
 
 fn session_images(
@@ -653,17 +667,31 @@ mod tests {
         let item = json!({"type":"extension","kind":"image_gen.generation","status":"completed",
             "id":"exec-poster","savedPath":"/generator/exec-poster.png","result":STANDARD.encode(b"poster"),
             "inputImages":[{"result":STANDARD.encode(b"photo")}]});
-        assert!(capture_codex_output(&session, &item).await.unwrap());
-        assert!(capture_codex_output(&session, &item).await.unwrap());
+        let archived = capture_codex_output(&session, &item).await.unwrap().unwrap();
+        assert_eq!(capture_codex_output(&session, &item).await.unwrap(), Some(archived.clone()));
         let dir = crate::store::get_home_app_dir()
             .await
             .unwrap()
             .join("attachments")
             .join(session);
         let paths = codex_outputs(None, &dir.join("generated")).unwrap();
-        assert_eq!(paths.len(), 1);
+        assert_eq!(paths, vec![archived]);
         assert_eq!(fs::read(&paths[0]).unwrap(), b"poster");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn path_only_generation_survives_removing_the_source() {
+        let session = uuid::Uuid::new_v4().to_string();
+        let source = std::env::temp_dir().join(format!("{session}.png"));
+        let bytes = b"\x89PNG\r\n\x1a\nposter";
+        fs::write(&source, bytes).unwrap();
+        let item = json!({"type":"imageGeneration","id":"poster","status":"completed","savedPath":source});
+        let path = capture_codex_output(&session, &item).await.unwrap().unwrap();
+        fs::remove_file(source).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(capture_codex_output(&session, &item).await.unwrap(), Some(path.clone()));
+        fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
     }
 
     #[test]

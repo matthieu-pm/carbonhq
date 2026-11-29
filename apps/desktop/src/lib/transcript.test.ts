@@ -33,11 +33,11 @@ function prompt(seq: number, text: string, queued: boolean): AgentEvent {
   });
 }
 
-function callStarted(seq: number, callId: string, input: Record<string, string> = {}): AgentEvent {
+function callStarted(seq: number, callId: string, input: Record<string, string> = {}, name = "Bash"): AgentEvent {
   return event(seq, {
     type: "tool_call_started",
     callId,
-    name: "Bash",
+    name,
     toolType: "other",
     input,
     rawInput: null,
@@ -299,6 +299,25 @@ describe("a failed turn whose sentence arrived twice", () => {
 });
 
 describe("segmentWork", () => {
+  it("keeps each generation in place and draws its result once across a queued prompt", () => {
+    const first = callStarted(1, "a", {}, "mcp__art__generate_image");
+    const second = callStarted(2, "b", {}, "mcp__art__generate_image");
+    const queued = prompt(3, "Keep both", true);
+    const log = [first, second, queued];
+    const live = buildTranscript(log, true);
+    expect(segmentWork(live.turns[0], live.resultByCallId).map((s) => s.trailing)).toEqual([...log, null]);
+    const image = { path: "/attachments/poster.png", url: null, mimeType: "image/png" };
+    const output = event(4, { type: "tool_call_completed", callId: "b", result: {
+      text: "", images: [image], isError: false, structured: null, exitCode: null, durationMs: null,
+    } });
+    const done = buildTranscript([...log, output, completed(5)], false);
+    const segments = segmentWork(done.turns[0]);
+    expect(segments.map((s) => s.trailing)).toEqual([...log, null]);
+    expect(segments.flatMap((s) => segmentMedia(s.items, null, done.resultByCallId))).toEqual([]);
+    expect(done.resultByCallId.get("b")?.images).toEqual([image]);
+    expect(done.resultByCallId.get("a")?.text).toMatch(ABANDONED);
+  });
+
   /// The collapsed view's whole reason: work is cut at each queued prompt so
   /// the prompt stays after the stretch it interrupted rather than bunching
   /// with the other prompts once the rows between them are hidden.
@@ -318,9 +337,9 @@ describe("segmentWork", () => {
     const segments = segmentWork(turns[0]);
     expect(segments).toHaveLength(2);
     expect(segments[0].toolCalls).toBe(2);
-    expect(segments[0].prompt).not.toBeNull();
+    expect(segments[0].trailing).not.toBeNull();
     expect(segments[1].toolCalls).toBe(1);
-    expect(segments[1].prompt).toBeNull();
+    expect(segments[1].trailing).toBeNull();
   });
 
   /// `finalText` re-renders the turn's last message, and the turn-level counts
