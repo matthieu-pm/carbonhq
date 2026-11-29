@@ -116,6 +116,16 @@ describe("SVG transfer", () => {
     expect([...svg.matchAll(/translate\(([^)]+)\)/g)].map(match => match[1])).toEqual(["40 0", "0 0"]);
   });
 
+  it("resolves nested grid percentage padding against its containing block", () => {
+    const outer = newLayer("Frame", "page-1", null, 0, 0);
+    outer.style.width = "400px";
+    const grid = newLayer("Frame", outer.page, outer.id, 0, 0);
+    Object.assign(grid.style, { display: "grid", width: "100px", padding: "10%" });
+    const child = newLayer("Rectangle", outer.page, grid.id, 0, 0);
+    const doc = readDocument(JSON.stringify({ version: 1, elements: [outer, grid, child] }));
+    expect(exportSvg(doc, grid.id)).toContain("translate(40 40)");
+  });
+
   it("scales stroke width and flattens groups", () => {
     expect(read(scaled).layers[1]).toMatchObject({
       x: 8,

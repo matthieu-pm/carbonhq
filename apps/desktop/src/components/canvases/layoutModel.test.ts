@@ -163,6 +163,16 @@ describe("switchFlow", () => {
     expect(switchFlow(reversed, frame.id, "vertical", none).elements[0].style.flexDirection).toBe("column-reverse");
   });
 
+  it("keeps relative and stretched children at their measured size when leaving a padded flex frame", () => {
+    const flowing = { ...doc, elements: [
+      { ...frame, style: { ...frame.style, display: "flex", padding: "0px 10px" } },
+      { ...a, style: { ...a.style, width: "100%" } },
+      { ...b, style: { ...b.style, width: "auto" } },
+    ] };
+    const free = switchFlow(flowing, frame.id, "free", () => ({ x: 10, y: 0, w: 280, h: 60 }));
+    expect(free.elements.slice(1).map(child => child.style.width)).toEqual(["280px", "280px"]);
+  });
+
   it("writes measured offsets back when leaving a flow", () => {
     const flowing = {
       ...doc,

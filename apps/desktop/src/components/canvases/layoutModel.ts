@@ -222,16 +222,19 @@ export function switchFlow(
       for (const axis of ["width", "height"] as const)
         if (HUG.includes(style[axis] ?? "")) updated = withSizing(updated, axis, "fixed", axis === "width" ? frameBox.w : frameBox.h);
   }
+  const [top, right, bottom, left] = sides(resolve(frame.style.padding, doc.tokens));
+  const padded = (value: string) => !/^0(?:\.0+)?(?:px|%|rem|em)?$/.test(value);
+  const grid = flowOf(frame.style) === "grid";
   const elements = doc.elements.map((l) => {
     if (l.id === frame.id) return updated;
     const box = boxes.get(l.id);
     if (!box || l.parent !== frame.id) return l;
     const child = { ...l, x: box.x, y: box.y, style: { ...l.style } };
-    if (flowOf(frame.style) === "grid") {
-      for (const axis of ["width", "height"] as const) {
-        if (resolve(l.style[axis], doc.tokens)?.includes("%"))
-          child.style[axis] = (axis === "width" ? box.w : box.h) + "px";
-      }
+    for (const axis of ["width", "height"] as const) {
+      const value = resolve(l.style[axis], doc.tokens) || "auto";
+      const paddedAxis = axis === "width" ? padded(left) || padded(right) : padded(top) || padded(bottom);
+      if (value === "auto" || ((grid || paddedAxis) && value.includes("%")))
+        child.style[axis] = (axis === "width" ? box.w : box.h) + "px";
     }
     return child;
   });

@@ -145,20 +145,20 @@ export function exportBoxes(doc, root, children, resolve) {
   function columns(style) {
     return Math.max(1, Number(style.gridTemplateColumns?.match(/^repeat\(\s*(\d+)/)?.[1] ?? 3));
   }
-  function place(layer, box, inside) {
+  function place(layer, box, inside, containingWidth) {
     boxes.set(layer.id, box);
     const kids = children.get(layer.id);
     if (!kids?.length) return;
     const style = styleOf(layer);
-    function visit(child, childBox) {
-      if (inside || ancestors.has(child.id)) place(child, childBox, inside || child.id === root.id);
+    function visit(child, childBox, parentWidth) {
+      if (inside || ancestors.has(child.id)) place(child, childBox, inside || child.id === root.id, parentWidth);
     }
     const flow = flowDisplay(style.display);
     if (!flow) {
-      for (const child of kids) visit(child, { ...size(child, box.width, box.height), x: child.x, y: child.y });
+      for (const child of kids) visit(child, { ...size(child, box.width, box.height), x: child.x, y: child.y }, box.width);
       return;
     }
-    const [top, right, bottom, left] = insets(layer, style, box.width, resolve);
+    const [top, right, bottom, left] = insets(layer, style, containingWidth, resolve);
     const width = Math.max(0, box.width - left - right),
       height = Math.max(0, box.height - top - bottom);
     const [rowGap, colGap = rowGap] = (style.gap || "0").trim().split(/\s+/);
@@ -179,7 +179,7 @@ export function exportBoxes(doc, root, children, resolve) {
             ...childBox,
             x: left + col * (track + gx) + aligned(style.justifyItems, track - childBox.width),
             y: y + aligned(style.alignItems, rowHeight - childBox.height),
-          });
+          }, track);
         });
         y += rowHeight + gy;
       }
@@ -212,12 +212,12 @@ export function exportBoxes(doc, root, children, resolve) {
           height: item.height,
           x: left + (horizontal ? m : across),
           y: top + (horizontal ? across : m),
-        });
+        }, width);
         offset += item[main] + gap + extraGap;
       }
       lineStart += lineSize + crossGap;
     }
   }
-  place(outer, { ...size(outer, null, null), x: outer.x, y: outer.y }, outer === root);
+  place(outer, { ...size(outer, null, null), x: outer.x, y: outer.y }, outer === root, null);
   return boxes;
 }

@@ -73,14 +73,17 @@ function drawingBoard(anchor: HTMLElement | null) {
   return anchor?.closest(".ce-editor")?.querySelector<HTMLElement>(".ce-board");
 }
 
-function measureNear(anchor: HTMLElement | null, id: string): Box | undefined {
+type BoardBox = Box & { innerWidth: number; innerHeight: number };
+
+function measureNear(anchor: HTMLElement | null, id: string): BoardBox | undefined {
   const el = drawingBoard(anchor)?.querySelector<HTMLElement>('[data-layer="' + CSS.escape(id) + '"]');
-  if (el) return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+  if (el) return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight,
+    innerWidth: el.clientWidth, innerHeight: el.clientHeight };
 }
 
 /** Re-reads the board after every commit, so read-only offsets and Hug sizes follow the flow. */
 function useBoxes(anchor: RefObject<HTMLElement | null>, ids: string[]) {
-  const [boxes, setBoxes] = useState<Record<string, Box | undefined>>({});
+  const [boxes, setBoxes] = useState<Record<string, BoardBox | undefined>>({});
   useLayoutEffect(() => {
     const next = Object.fromEntries(ids.map((id) => [id, measureNear(anchor.current, id)]));
     setBoxes((prev) => {
@@ -376,8 +379,8 @@ export function InspectorLayout({
     return Number.isFinite(fixed) ? fixed : axis === "width" ? box?.w : box?.h;
   };
 
-  const parentW = parent && size(parent, "width", boxes[parent.id]);
-  const parentH = parent && size(parent, "height", boxes[parent.id]);
+  const parentW = parent && (boxes[parent.id]?.innerWidth ?? size(parent, "width"));
+  const parentH = parent && (boxes[parent.id]?.innerHeight ?? size(parent, "height"));
   const alignBlocked = !parent
     ? "Align works inside a frame"
     : placed
@@ -395,22 +398,18 @@ export function InspectorLayout({
   }
 
   function flip(horizontal: boolean) {
-    update((l) =>
-      l.path
-        ? {
-            ...l,
-            // A mirror in screen space is a mirror in the layer's own space with the rotation negated.
-            style: { ...l.style, rotate: rotated("0deg", -degrees(l.style.rotate)) },
-            path: {
-              ...l.path,
-              d: transformPath(
-                l.path.d,
-                horizontal ? [-1, 0, 0, 1, l.path.width, 0] : [1, 0, 0, -1, 0, l.path.height],
-              ),
-            },
-          }
-        : l,
-    );
+    update((l) => {
+      if (!l.path) return l;
+      const angle = -degrees(l.style.rotate);
+      // Regular stars and polygons are horizontally symmetric. Keep their generated path editable.
+      if (l.shape) return { ...l, style: { ...l.style, rotate: rotated("0deg", angle + (horizontal ? 0 : 180)) } };
+      const { d, width, height } = l.path;
+      return {
+        ...l,
+        style: { ...l.style, rotate: rotated("0deg", angle) },
+        path: { ...l.path, d: transformPath(d, horizontal ? [-1, 0, 0, 1, width, 0] : [1, 0, 0, -1, 0, height]) },
+      };
+    });
   }
   const flipBlocked = layer.path ? undefined : "Flip works on vector layers";
 
