@@ -145,7 +145,6 @@ export default function SpacesView({ active, projects, visibleProjects, request,
     onNavigate?.();
     onExpandSidebar?.();
     setSearchOpen(true);
-    requestAnimationFrame(() => search.current?.focus());
   };
   const nav = (action: () => void) => () => { onNavigate?.(); action(); };
 
@@ -182,7 +181,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
         {searchOpen || view.query
           ? <div className="spaces-nav spaces-search-field group mb-3">
               <Search />
-              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && !peek} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
+              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && docked} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
                 onChange={(e) => changeQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); closeSearch(); }}
                 onBlur={() => { if (!view.query) setSearchOpen(false); }} />
