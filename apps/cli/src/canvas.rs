@@ -76,7 +76,40 @@ fn read_source(
     }
 }
 
-/// All commands print JSON so an agent can pass returned IDs to the next action.
+enum Output {
+    Json,
+    Svg(String),
+    Binary(Option<String>),
+}
+
+/// Stage beside the destination so a failed write leaves its previous contents intact.
+fn save_binary(
+    bytes: &[u8],
+    destination: Option<&std::path::Path>,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("carbon-canvas-").suffix(".png");
+    let mut file = if let Some(path) = destination {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        builder.tempfile_in(parent)?
+    } else {
+        builder.tempfile()?
+    };
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    if let Some(path) = destination {
+        file.persist(path)?;
+        Ok(path.to_owned())
+    } else {
+        Ok(file.keep()?.1)
+    }
+}
+
+/// Print document results as JSON and binary export destinations as local paths.
 pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     let project = match args.project {
         Some(path) => path,
@@ -90,14 +123,12 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             *session = super::parent_session_id();
         }
     }
-    let mut binary_output = None;
-    let mut output = None;
+    let mut output = Output::Json;
     match &mut args.command {
         CanvasCommand::Screenshot { out, .. } | CanvasCommand::Preview { action: PreviewAction::Screenshot { out, .. }, .. } => {
-            binary_output = Some(out.take().map(std::path::PathBuf::from).unwrap_or_else(||
-                std::env::temp_dir().join(format!("carbon-canvas-{}.png", uuid::Uuid::new_v4()))));
+            output = Output::Binary(out.take());
         }
-        CanvasCommand::Export { out, .. } => binary_output = Some(std::path::PathBuf::from(&*out)),
+        CanvasCommand::Export { out, .. } => output = Output::Binary(Some(std::mem::take(out))),
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -130,7 +161,11 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         | CanvasCommand::Preview {
             action: PreviewAction::ExportSvg(a),
             ..
-        } => output = a.out.take(),
+        } => {
+            if let Some(path) = a.out.take() {
+                output = Output::Svg(path);
+            }
+        }
         CanvasCommand::Layer(LayerAction::Code { code, file, stdin, .. })
         | CanvasCommand::Preview {
             action: PreviewAction::Layer(LayerAction::Code { code, file, stdin, .. }),
@@ -160,15 +195,16 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
-            if let Some(path) = binary_output {
+            if let Output::Binary(destination) = output {
                 use base64::{engine::general_purpose::STANDARD, Engine};
                 let encoded = data.pointer("/data/bytes").and_then(|v| v.as_str()).ok_or("Missing canvas file")?;
                 let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-                std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                let path = save_binary(&bytes, destination.as_deref().map(std::path::Path::new))
+                    .map_err(|e| format!("Could not save canvas export: {e}"))?;
                 println!("{}", path.display());
                 return Ok(());
             }
-            if let Some(path) = output {
+            if let Output::Svg(path) = output {
                 let markup = data
                     .pointer("/data/markup")
                     .and_then(|v| v.as_str())
@@ -189,6 +225,26 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::read_source;
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_exports_are_private_and_replace_the_destination() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let tmp = super::save_binary(b"png", None).unwrap();
+        let mode = std::fs::metadata(&tmp).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        std::fs::remove_file(tmp).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("design.pdf");
+        std::fs::write(&dst, b"original").unwrap();
+        let inode = std::fs::metadata(&dst).unwrap().ino();
+        super::save_binary(b"new pdf", Some(&dst)).unwrap();
+        assert_ne!(inode, std::fs::metadata(&dst).unwrap().ino());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new pdf");
+        assert!(super::save_binary(b"cannot replace directory", Some(dir.path())).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new pdf");
+    }
 
     #[test]
     fn oversized_utf8_file_reports_the_source_limit() {

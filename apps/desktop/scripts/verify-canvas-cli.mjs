@@ -69,6 +69,36 @@ try {
   assert.deepEqual(run(["layer", "presets"]).data.Phone["iPhone 16"], [393, 852]);
   run(["layer", "preset", frame, "iPhone 16"]);
   const text = id("layer", "add", "Text", page, "--parent", frame);
+  const capturePage = id("page", "add", "Capture checks");
+  const rounded = id("layer", "add", "Frame", capturePage);
+  run(["layer", "resize", rounded, "80px", "80px"]);
+  const squareChild = id("layer", "add", "Rectangle", capturePage, "--parent", rounded);
+  run(["layer", "move", squareChild, "0", "0"]);
+  run(["layer", "resize", squareChild, "80px", "80px"]);
+  const snapshot = async layer => {
+    const result = run(["screenshot", layer, "--out", path.join(home, "capture.png")]);
+    return readFile(result);
+  };
+  const square = await snapshot(rounded);
+  run(["layer", "style", rounded, "borderRadius", "20px"]);
+  const uniform = await snapshot(rounded);
+  assert.notDeepEqual(uniform, square);
+  run(["layer", "style", rounded, "borderRadius", "0px"]);
+  for (const corner of ["TopLeft", "TopRight", "BottomRight", "BottomLeft"]) {
+    run(["layer", "style", rounded, "border" + corner + "Radius", "20px"]);
+  }
+  assert.deepEqual(await snapshot(rounded), uniform);
+  const external = id("layer", "add", "React", capturePage, "--parent", rounded);
+  run(["layer", "code", external, "--code", 'import confetti from "canvas-confetti"; export default () => <button onClick={confetti}>Play</button>']);
+  run(["screenshot", external], /bundled React.*inline CSS/i);
+  await snapshot(squareChild);
+  run(["layer", "flow", rounded, "horizontal"]);
+  await snapshot(squareChild);
+  const multiPdf = path.join(home, "multi.pdf");
+  run(["export", squareChild, squareChild, "--format", "pdf", "--out", multiPdf]);
+  run(["export", ...Array(257).fill(squareChild), "--format", "pdf", "--out", multiPdf], /256 PDF pages/i);
+  assert.equal((await readFile(multiPdf)).subarray(0, 5).toString(), "%PDF-");
+  run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);
   run(["preview", "layer", "text", heading, "Payment"]);
