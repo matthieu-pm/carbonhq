@@ -381,7 +381,7 @@ pub enum LayerAction {
     Text {
         id: String,
         text: String,
-        #[arg(long)]
+        #[cfg_attr(feature = "clap", arg(long))]
         runs: Option<String>,
     },
     /// Read the layer, including its text runs.
