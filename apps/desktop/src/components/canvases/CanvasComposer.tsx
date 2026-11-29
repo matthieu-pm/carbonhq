@@ -23,6 +23,9 @@ import {
   sendWithAttachments,
 } from "@/hooks/useAttachments";
 import { readDraft, writeDraft } from "@/hooks/useDraft";
+import { useSlashCommands } from "@/hooks/useSlashCommands";
+import { useMcpMentions } from "@/hooks/useMcpMentions";
+import type { Connected } from "@/lib/issueTracker";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import {
@@ -32,13 +35,16 @@ import {
   useCanvasConversationChoices,
   type CanvasChatDock,
 } from "@/lib/canvasChat";
-import type { Attachment, SessionIndexItem } from "@/types/events";
+import type { Attachment, Harness, SessionIndexItem } from "@/types/events";
 
 export function CanvasComposer({
   file,
   dock,
   items,
   modelTakesImages,
+  harness,
+  cwd,
+  issueTrackers,
   busy,
   send,
   onStop,
@@ -54,6 +60,9 @@ export function CanvasComposer({
   dock: CanvasChatDock;
   items: SessionIndexItem[];
   modelTakesImages: boolean;
+  harness: Harness;
+  cwd: string;
+  issueTrackers: Connected;
   busy: boolean;
   send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<void>;
   onStop: () => Promise<void>;
@@ -71,6 +80,8 @@ export function CanvasComposer({
   const active = dock.tabs.find((t) => t.id === dock.active) ?? dock.tabs[0];
   const title = tabTitle(active, dock, items);
   const key = canvasDraftKey(file, dock);
+  const { commands, loading } = useSlashCommands(cwd, harness);
+  const mcpServers = useMcpMentions(cwd, harness);
   const [size, setSize] = useLocalStorage("carbon.canvas.composerSize", DEFAULT_FLOATING_SIZE);
   useCanvasWindowPart("chat", ({ command }) => {
     if (command.group === "view" && command.args.op === "width") {
@@ -209,8 +220,9 @@ export function CanvasComposer({
     stored={size} setStored={setSize}
     composer={<div className="relative">
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-b-2xl bg-background/80">Drop to attach</div>}
-      <ChatInput floating sessionId={key} canvasInputRef={registerCanvasComposer}
-        cwd={items.find(item => item.sessionId === active.id)?.cwd ?? file.project} sessions={items}
+      <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
+        cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}
+        issueTrackers={issueTrackers} issuesConnected={issueTrackers.linear || issueTrackers.github}
         placeholder={busy ? "Queue a follow-up…" : "Ask about this canvas…"}
         held={sending[key] ? "Sending message…" : null}
         busy={busy} modelTakesImages={modelTakesImages}

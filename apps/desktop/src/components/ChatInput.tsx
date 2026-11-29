@@ -178,6 +178,8 @@ type ChatInputProps = {
   /// when the user switches. `null` is the new task's own draft, not the
   /// absence of one.
   sessionId?: string | null;
+  /** A canvas draft stays with its file when its primary conversation is replaced. */
+  draftKey?: string | null;
   /// No session yet, so the composer leads the new-task home. The card grows a
   /// control row of its own: the text sits on top with room for a few lines,
   /// and the toolbar, dictation and Send share the row under it — in a session
@@ -280,6 +282,7 @@ export default function ChatInput({
   handoff,
   busy = false,
   sessionId = null,
+  draftKey = sessionId,
   isNewTask = false,
   target = null,
   placeholder,
@@ -290,7 +293,7 @@ export default function ChatInput({
   onRemoveWorktree,
   floating = false,
 }: ChatInputProps) {
-  const [message, setMessage] = useDraft(sessionId);
+  const [message, setMessage] = useDraft(draftKey);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
   // Past one line the text takes the card's whole width and the controls drop
@@ -354,7 +357,7 @@ export default function ChatInput({
 
   const [recent, recordCommand] = useRecentCommands();
 
-  const attachKey = attachmentKey(sessionId, cwd);
+  const attachKey = attachmentKey(draftKey, cwd);
   const attachments = useAttachments(attachKey);
   const annotations = useAnnotations(attachKey);
   const server = serverOfPath(cwd ?? "");

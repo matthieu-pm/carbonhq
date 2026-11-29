@@ -103,13 +103,21 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
       },
     });
     const unsubscribe = camera.subscribe(api.render);
-    const resize = new ResizeObserver(api.render);
+    // In Compare, Ask wraps within one board while the drawing palette spans both.
+    const fitToolbar = () => {
+      if (track) track.style.minHeight = api.toolbar.offsetHeight + "px";
+      api.render();
+    };
+    fitToolbar();
+    const resize = new ResizeObserver(fitToolbar);
+    resize.observe(api.toolbar);
     resize.observe(root);
     if (track) resize.observe(track);
     root.focus({ preventScroll: true });
     return () => {
       leaving = true;
       resize.disconnect();
+      track?.style.removeProperty("min-height");
       unsubscribe();
       api.close();
       for (const id of state.crops.keys()) if (!state.items.has(id)) state.crops.delete(id);

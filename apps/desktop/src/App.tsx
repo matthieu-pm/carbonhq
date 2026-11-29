@@ -3045,7 +3045,9 @@ function App() {
     void recorder.cancel();
     return true;
   };
-  const canvasComposer = canvasComposerKey && canvasFile && canvasDock && canvasTab && (
+  const canvasItem = canvasItems.find(item => item.sessionId === canvasTab?.id);
+  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem) : null;
+  const canvasComposer = canvasModel && canvasFile && canvasDock && canvasTab && (
     <CanvasComposer
       key={canvasKey(canvasFile)}
       file={canvasFile}
@@ -3058,7 +3060,10 @@ function App() {
         onOpenSubagent={id => openCanvasSessionPanel("more", id)}
         onSendNow={() => void invoke("interrupt_session", { sessionId: canvasTab.id }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
       />}
-      modelTakesImages={canvasModelFor(serverOfPath(canvasFile.project), canvasItems.find(i => i.sessionId === canvasTab.id)).model?.acceptsImages ?? true}
+      cwd={canvasItem?.cwd ?? canvasFile.project}
+      harness={canvasModel.harness}
+      modelTakesImages={canvasModel.model?.acceptsImages ?? true}
+      issueTrackers={integrations.connected}
       busy={paneState(canvasDock.active).busy}
       send={(text, attachments, annotations) => sendFromCanvas(text, undefined, attachments, annotations)}
       onStop={() => invoke("interrupt_session", { sessionId: canvasDock.active }, serverOfPath(canvasFile.project))}

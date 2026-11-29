@@ -569,8 +569,9 @@ function mountAsk(surface) {
   }
 
   const api = { stop, close, shot: shown, render };
-  if (!surface) window.__carbonAnnotate = api;
   render();
+  if (surface) return { ...api, toolbar: bar };
+  window.__carbonAnnotate = api;
   return api;
 }
 

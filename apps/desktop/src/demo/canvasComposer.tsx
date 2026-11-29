@@ -62,6 +62,8 @@ const attachment = (path: string): Attachment => ({
     const cmd = wrapped ? (outerArgs.cmd as string) : outer;
     const args = (wrapped ? outerArgs.args : outerArgs) as Record<string, unknown>;
     if (cmd === "canvas_snapshot") return { ...attachment("ask.png"), isImage: true, preview: "data:image/png;base64," + args.png };
+    if (cmd === "list_slash_commands") return [{ name: "review", description: "Review the changes", argumentHint: "", aliases: [] }];
+    if (cmd === "list_mcp_mentions") return [{ name: "design", scope: "project" }];
     if (cmd === "warm_file_index") return null;
     if (cmd === "read_canvas_document") return saved;
     if (cmd === "save_canvas_document") {
@@ -92,6 +94,9 @@ function Demo() {
       file={file}
       dock={dock}
       items={sessions}
+      cwd={file.project}
+      harness="codex"
+      issueTrackers={{ linear: false, github: false }}
       transcript={() => (
         <div className="h-full overflow-auto p-3">
           {log.filter(line => line.startsWith(dock.active + ":")).map((line, index) =>

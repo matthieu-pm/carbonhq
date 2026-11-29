@@ -21,4 +21,4 @@ export default function mountAsk(surface: {
   toWorld: (p: Shape) => Shape;
   toView: (p: Shape) => Shape;
   onMessage: (message: Message) => void;
-}): { close(): void; render(): void; shot(id: number): void };
+}): { toolbar: HTMLElement; close(): void; render(): void; shot(id: number): void };
