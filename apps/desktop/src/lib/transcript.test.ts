@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTranscript, drawsSameTurn, isToolGroup, segmentMedia, segmentWork, sessionMedia, type Turn } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, isToolGroup, segmentMedia, segmentWork, sessionMedia, type Turn } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -33,11 +33,11 @@ function prompt(seq: number, text: string, queued: boolean): AgentEvent {
   });
 }
 
-function callStarted(seq: number, callId: string, input: Record<string, string> = {}): AgentEvent {
+function callStarted(seq: number, callId: string, input: Record<string, string> = {}, name = "Bash"): AgentEvent {
   return event(seq, {
     type: "tool_call_started",
     callId,
-    name: "Bash",
+    name,
     toolType: "other",
     input,
     rawInput: null,
@@ -299,6 +299,25 @@ describe("a failed turn whose sentence arrived twice", () => {
 });
 
 describe("segmentWork", () => {
+  it("keeps each generation in place and draws its result once across a queued prompt", () => {
+    const first = callStarted(1, "a", {}, "mcp__art__generate_image");
+    const second = callStarted(2, "b", {}, "mcp__art__generate_image");
+    const queued = prompt(3, "Keep both", true);
+    const log = [first, second, queued];
+    const live = buildTranscript(log, true);
+    expect(segmentWork(live.turns[0], live.resultByCallId).map((s) => s.trailing)).toEqual([...log, null]);
+    const image = { path: "/attachments/poster.png", url: null, mimeType: "image/png" };
+    const output = event(4, { type: "tool_call_completed", callId: "b", result: {
+      text: "", images: [image], isError: false, structured: null, exitCode: null, durationMs: null,
+    } });
+    const done = buildTranscript([...log, output, completed(5)], false);
+    const segments = segmentWork(done.turns[0]);
+    expect(segments.map((s) => s.trailing)).toEqual([...log, null]);
+    expect(segments.flatMap((s) => segmentMedia(s.items, null, done.resultByCallId))).toEqual([]);
+    expect(done.resultByCallId.get("b")?.images).toEqual([image]);
+    expect(done.resultByCallId.get("a")?.text).toMatch(ABANDONED);
+  });
+
   /// The collapsed view's whole reason: work is cut at each queued prompt so
   /// the prompt stays after the stretch it interrupted rather than bunching
   /// with the other prompts once the rows between them are hidden.
@@ -318,9 +337,9 @@ describe("segmentWork", () => {
     const segments = segmentWork(turns[0]);
     expect(segments).toHaveLength(2);
     expect(segments[0].toolCalls).toBe(2);
-    expect(segments[0].trailingRow).not.toBeNull();
+    expect(segments[0].trailing).not.toBeNull();
     expect(segments[1].toolCalls).toBe(1);
-    expect(segments[1].trailingRow).toBeNull();
+    expect(segments[1].trailing).toBeNull();
   });
 
   /// `finalText` re-renders the turn's last message, and the turn-level counts
@@ -936,14 +955,33 @@ describe("conversation checklists", () => {
     const events = [prompt(0, "start", false), text(1, "Checking"), report(2, "in_progress"),
       callStarted(3, "run"), completed(4), prompt(5, "continue", false), report(6, "completed")];
     const firstCard = (log: AgentEvent[]) => segmentWork(buildTranscript(log).turns[0])
-      .find((s) => s.trailingRow?.payload.type === "task_list_updated")?.trailingRow;
+      .find((s) => s.trailing?.payload.type === "task_list_updated")?.trailing;
     expect(firstCard(events.slice(0, 3))?.id).toBe("e-2");
     expect(firstCard(JSON.parse(JSON.stringify(events)))).toMatchObject({
       id: "e-2", payload: { todos: [{ content: "Run checks", status: "completed" }] },
     });
     expect(buildTranscript(events).turns[1].rows).toBe(0);
     const newPlan = buildTranscript([...events, report(7, "in_progress", "Ship")]);
-    expect(segmentWork(newPlan.turns[1])[0].trailingRow?.id).toBe("e-7");
+    expect(segmentWork(newPlan.turns[1])[0].trailing?.id).toBe("e-7");
+  });
+
+  it("keeps the finished card when the next turn starts a plan with the same step", () => {
+    const { turns } = buildTranscript([report(0, "completed"), completed(1), prompt(2, "Run again", false),
+      report(3, "in_progress"), report(4, "completed")]);
+    const cards = turns.map((turn) => segmentWork(turn)[0].trailing);
+    expect(cards.map((card) => card?.id)).toEqual(["e-0", "e-3"]);
+    expect(cards[0]?.payload).toMatchObject({ todos: [{ status: "completed" }] });
+  });
+
+  it("locates the final answer when a checklist and more work follow it", () => {
+    const { turns } = buildTranscript([callStarted(0, "a"), text(1, "What I found"),
+      report(2, "in_progress"), callStarted(3, "b"), completed(4)]);
+    const segments = segmentWork(turns[0]);
+    expect(turns[0].rows).toBeGreaterThanOrEqual(3);
+    expect(turns[0].finalText).toBe("What I found");
+    expect(segments).toHaveLength(2);
+    expect(finalTextSegment(segments, turns[0].finalText)).toBe(0);
+    expect(finalTextSegment(segments, "A separate answer")).toBe(-1);
   });
 
   it("folds a fallback tool call and the confirmed report into one card", () => {

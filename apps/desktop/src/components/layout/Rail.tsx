@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleDot } from "lucide-react";
 
 import { DoodleOutline18, FilesGlyph18, House3Glyph18 } from "@/components/icons/nucleo";
@@ -15,6 +15,26 @@ export const RAIL_W = 52;
 
 export type RailPlace = "home" | "design" | "spaces" | "issues" | "settings";
 
+export function useSidebarPeek() {
+  const [peek, setPeek] = useState<RailPlace | null>(null);
+  const peekTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
+  const hoverPeek = (place: RailPlace, over: boolean) => {
+    window.clearTimeout(peekTimer.current);
+    if (over) {
+      setPeek(place);
+    } else {
+      // Leave time to cross the gap from the rail button to its card.
+      peekTimer.current = window.setTimeout(() => setPeek(current => current === place ? null : current), 200);
+    }
+  };
+  const closePeek = () => {
+    window.clearTimeout(peekTimer.current);
+    setPeek(null);
+  };
+  return { peek, hoverPeek, closePeek };
+}
+
 /// The always-on column at the window's left edge: where you are, and the
 /// app-wide controls that belong to no list. Sits on the frame, under the
 /// titlebar row, so the traffic lights keep the corner to themselves.
@@ -26,10 +46,7 @@ export default function Rail({
   homeShortcut = "session.new",
   onSpaces,
   onIssues,
-  onHomeHover,
-  peeks,
-  onSpacesHover,
-  spacesPeeks = false,
+  onHover,
   footer,
 }: {
   place: RailPlace;
@@ -41,17 +58,11 @@ export default function Rail({
   homeShortcut?: ShortcutId | null;
   onSpaces: () => void;
   onIssues: () => void;
-  /// Hovering Home peeks the task sidebar where it is not docked; `false` on
-  /// leave, so the card can close once the pointer is in neither.
-  onHomeHover: (over: boolean) => void;
-  /// Hovering Home opens the sidebar card, which its tooltip would cover.
-  peeks: boolean;
-  /// Hovering Spaces peeks its own sidebar while that one is collapsed.
-  onSpacesHover?: (over: boolean) => void;
-  spacesPeeks?: boolean;
+  onHover?: (place: RailPlace, over: boolean) => void;
   /// Usage and Settings, pinned to the foot.
   footer: ReactNode;
 }) {
+  const hover = (place: RailPlace) => onHover && ((over: boolean) => onHover(place, over));
   return (
     <nav
       aria-label="Navigation"
@@ -63,20 +74,19 @@ export default function Rail({
         shortcut={homeShortcut}
         current={place === "home"}
         onClick={onHome}
-        onHover={onHomeHover}
-        tooltip={!peeks}
+        onHover={hover("home")}
       >
         <House3Glyph18 />
       </RailButton>
-      <RailButton label="Design" shortcut={null} current={place === "design"} onClick={onDesign}>
+      <RailButton label="Design" shortcut={null} current={place === "design"} onClick={onDesign} onHover={hover("design")}>
         <DoodleOutline18 />
       </RailButton>
       {spaces && (
-        <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={onSpacesHover} tooltip={!spacesPeeks}>
+        <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
         </RailButton>
       )}
-      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues}>
+      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
       </RailButton>
       <div className="flex-1" />
@@ -91,7 +101,6 @@ function RailButton({
   current,
   onClick,
   onHover,
-  tooltip = true,
   children,
 }: {
   label: string;
@@ -99,13 +108,12 @@ function RailButton({
   current: boolean;
   onClick: () => void;
   onHover?: (over: boolean) => void;
-  tooltip?: boolean;
   children: ReactNode;
 }) {
   return (
     // `open={false}` rather than dropping the wrapper, so the button keeps its
     // place in the tree and a hover in progress survives the switch.
-    <Tooltip open={tooltip ? undefined : false}>
+    <Tooltip open={onHover ? false : undefined}>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
@@ -113,7 +121,7 @@ function RailButton({
           aria-label={label}
           aria-current={current ? "page" : undefined}
           onClick={onClick}
-          onPointerEnter={onHover && (() => onHover(true))}
+          onPointerEnter={onHover && ((e) => e.pointerType !== "touch" && onHover(true))}
           onPointerLeave={onHover && (() => onHover(false))}
           className={cn(
             "size-9 text-muted-foreground transition-none hover:bg-sidebar-accent/50 hover:text-foreground active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-sidebar-accent/50 [&_svg:not([class*='size-'])]:size-4.5",

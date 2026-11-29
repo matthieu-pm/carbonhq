@@ -234,7 +234,7 @@ export default function Chat({
     if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX);
   };
 
-  const { events, turns, subagentById, resultByCallId, editsByCallId, pendingAsks } = useMemo(
+  const { events, turns, subagentById, resultByCallId, editsByCallId, pendingAsks, needsEarlierTasks } = useMemo(
     () => buildTranscript(session?.events ?? [], busy, liveTaskIds),
     [session?.events, busy, liveTaskIds],
   );
@@ -431,6 +431,9 @@ export default function Chat({
   // With every held turn mounted, the rest of the log is read a page at a time
   // above it, and each page lands as more to backfill.
   const olderBefore = session?.olderBefore;
+  useEffect(() => {
+    if (active && needsEarlierTasks && sessionId && olderBefore != null) loadOlder(sessionId);
+  }, [active, needsEarlierTasks, sessionId, olderBefore]);
   useEffect(() => {
     if (!session) return;
     if (!backfilling) {

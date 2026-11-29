@@ -792,10 +792,20 @@ export function setBrowserHole(next: Hole | null) {
   holeFrame = requestAnimationFrame(present);
 }
 
+let sidebarRect: DOMRectReadOnly | null = null;
+
+export function setBrowserSidebarRect(rect: DOMRectReadOnly | null) {
+  sidebarRect = rect;
+  present();
+}
+
 function hiding(): boolean {
   if (occluded || suggesting) return true;
   const winner = presenter();
-  return !!winner && shooting.has(winner.sessionId);
+  if (!winner) return false;
+  const view = winner.rect;
+  return shooting.has(winner.sessionId) || !!(sidebarRect && sidebarRect.left < view.right &&
+    sidebarRect.right > view.left && sidebarRect.top < view.bottom && sidebarRect.bottom > view.top);
 }
 
 export function useBrowserSnapshot(sessionId: string): Snapshot | null {

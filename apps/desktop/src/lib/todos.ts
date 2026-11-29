@@ -24,7 +24,7 @@ export function isTodoCall(toolName: string): boolean {
     || /^mcp__carbon_progress_*__update_checklist$/.test(toolName);
 }
 
-type Written = { merge: boolean; items: { id?: string; content?: string; status: Todo["status"] }[] };
+type Written = { merge: boolean; items: { id?: string; content?: string; status?: Todo["status"] }[] };
 
 /// Codex's live protocol spells it `inProgress` where its own rollout log and
 /// every other harness spell it `in_progress`.
@@ -48,7 +48,7 @@ function written(input: unknown): Written | null {
       {
         id: typeof item.id === "string" ? item.id : undefined,
         content: typeof text === "string" && text ? text : undefined,
-        status: statusOf(item.status),
+        status: typeof item.status === "string" ? statusOf(item.status) : undefined,
       },
     ];
   });
@@ -67,8 +67,8 @@ export function todoList(toolName: string, input: unknown): Todo[] | null {
   const call = written(input);
   if (!call) return null;
 
-  const list = call.items.flatMap((item) =>
-    item.content ? [{ content: item.content, status: item.status, id: item.id }] : [],
+  const list = call.items.flatMap<Todo>((item) =>
+    item.content ? [{ content: item.content, status: item.status ?? "pending", id: item.id }] : [],
   );
   return list.length > 0 ? list : null;
 }
@@ -85,8 +85,8 @@ export function todoList(toolName: string, input: unknown): Todo[] | null {
 function fold(previous: Todo[] | null, call: Written): Todo[] | null {
   if (!call.merge && !call.items.length) return [];
   if (!call.merge || !previous) {
-    const list = call.items.flatMap((item) =>
-      item.content ? [{ content: item.content, status: item.status, id: item.id }] : [],
+    const list = call.items.flatMap<Todo>((item) =>
+      item.content ? [{ content: item.content, status: item.status ?? "pending", id: item.id }] : [],
     );
     // A write that replaces the list with nothing drawable leaves the previous
     // one standing: losing the list is the worse of the two wrong answers.
@@ -95,13 +95,13 @@ function fold(previous: Todo[] | null, call: Written): Todo[] | null {
 
   const merged = previous.map((todo) => {
     const update = call.items.find((item) => item.id !== undefined && item.id === todo.id);
-    return update ? { ...todo, status: update.status, content: update.content ?? todo.content } : todo;
+    return update ? { ...todo, status: update.status ?? todo.status, content: update.content ?? todo.content } : todo;
   });
 
   const seen = new Set(previous.map((todo) => todo.id));
-  const added = call.items.flatMap((item) =>
+  const added = call.items.flatMap<Todo>((item) =>
     item.content && !seen.has(item.id)
-      ? [{ content: item.content, status: item.status, id: item.id }]
+      ? [{ content: item.content, status: item.status ?? "pending", id: item.id }]
       : [],
   );
 
@@ -139,15 +139,18 @@ export function checklistHistory(events: AgentEvent[]) {
   let list: Todo[] = [];
   let turn = 0;
   let lastWriteTurn = 0;
+  let hasSnapshot = false;
+  let needsEarlierTasks = false;
 
   for (const event of events) {
     const p = event.payload;
     if (p.type === "user_message" && !p.queued) turn++;
     let next: Todo[];
     let newPlan = false;
+    let replacement = false;
     if (p.type === "task_list_updated") {
       next = p.todos;
-      newPlan = startsNewList(list, next);
+      replacement = true;
     } else if (p.type === "tool_call_started") {
       const result = results.get(p.callId);
       if (result?.isError) continue;
@@ -160,7 +163,11 @@ export function checklistHistory(events: AgentEvent[]) {
         const todo: Todo = { content: input.subject, status: "pending", ...(id && { id }) };
         next = [...(newPlan ? [] : list), todo];
       } else if (p.name === "TaskUpdate") {
-        if (!list.some((todo) => todo.id !== undefined && todo.id === input.taskId)) continue;
+        if (typeof input.taskId !== "string" || !input.taskId) continue;
+        if (!list.some((todo) => todo.id === input.taskId)) {
+          if (!hasSnapshot) needsEarlierTasks = true;
+          continue;
+        }
         next = input.status === "deleted" ? list.filter((todo) => todo.id !== input.taskId)
           : list.map((todo) => todo.id !== input.taskId ? todo : {
               ...todo,
@@ -170,8 +177,10 @@ export function checklistHistory(events: AgentEvent[]) {
       } else if (isTodoCall(p.name)) {
         const call = written(p.input);
         if (!call) continue;
+        if (call.merge && !hasSnapshot && call.items.some((item) =>
+          item.id && !item.content && !list.some((todo) => todo.id === item.id))) needsEarlierTasks = true;
         next = fold(list, call) ?? [];
-        newPlan = !call.merge && startsNewList(list, next);
+        replacement = !call.merge && (call.items.length === 0 || call.items.some((item) => item.content));
       } else {
         continue;
       }
@@ -179,13 +188,20 @@ export function checklistHistory(events: AgentEvent[]) {
       continue;
     }
 
+    if (replacement) {
+      hasSnapshot = true;
+      const finished = list.every((todo) => todo.status === "completed");
+      const laterTurn = turn !== lastWriteTurn;
+      newPlan = ((finished || laterTurn) && startsNewList(list, next))
+        || (finished && laterTurn && next.some((todo) => todo.status !== "completed"));
+    }
     consumed.add(event);
     if (next.length === 0) {
       const deleted = p.type === "tool_call_started" && p.name === "TaskUpdate";
       if (anchor && (deleted || list.some((todo) => todo.status !== "completed"))) cards.delete(anchor);
       anchor = null;
     } else {
-      if (!anchor || (newPlan && (turn !== lastWriteTurn || list.every((t) => t.status === "completed")))) {
+      if (!anchor || newPlan) {
         anchor = event;
       }
       cards.set(anchor, next);
@@ -198,7 +214,7 @@ export function checklistHistory(events: AgentEvent[]) {
     if (todos) return [{ ...event, payload: { type: "task_list_updated", todos } }];
     return consumed.has(event) ? [] : [event];
   });
-  return { rows, current: list.length ? list : null };
+  return { rows, current: list.length ? list : null, needsEarlierTasks };
 }
 
 export function currentTodos(events: AgentEvent[]): Todo[] | null {

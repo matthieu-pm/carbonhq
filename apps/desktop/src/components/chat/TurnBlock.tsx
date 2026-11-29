@@ -7,7 +7,7 @@ import MediaRow from "@/components/chat/MediaRow";
 import SubagentRow from "@/components/chat/SubagentRow";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -96,9 +96,7 @@ export default memo(function TurnBlock({
   // already sit in the shape they will finish in and only the stretch being
   // worked on is live.
   const segments = segmentWork(turn, running ? resultByCallId : undefined);
-  // The last message lives in the last segment, so opening that segment is what
-  // puts it on screen twice if `finalText` keeps rendering.
-  const lastOpen = collapsible && !!openSegments[segments.length - 1];
+  const answerExpanded = collapsible && openSegments[finalTextSegment(segments, turn.finalText)];
 
   /// One work item, shared by the expanded walk and a segment's queued prompt
   /// so the two views cannot drift on how a row draws.
@@ -139,48 +137,29 @@ export default memo(function TurnBlock({
     <div className="flex flex-col gap-3">
       {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
 
-      {/* The work is cut at each queued prompt and each stretch collapses
-          behind its own summary line — hiding the rows between the prompts
-          would bunch them all together at the end, and *when* the reader said
-          something is part of what they said. */}
       {segments.map((seg, i) => {
-        if (!running && !collapsible) {
-          return (
-            <Fragment key={i}>
-              {seg.items.map(renderItem)}
-              {seg.trailingRow && renderItem(seg.trailingRow)}
-            </Fragment>
-          );
-        }
         const open = !!openSegments[i];
         const toggle = () => setOpenSegments((prev) => ({ ...prev, [i]: !prev[i] }));
-        // Same index as the finished turn's last segment, so a fold the
-        // reader opened mid-turn is still open when the turn lands.
-        if (running && (i === segments.length - 1 || seg.trailingRow?.payload.type === "task_list_updated")) {
-          return (
-            <Fragment key={i}>
-              {seg.rows > 0 && <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />}
-              {seg.trailingRow && renderItem(seg.trailingRow)}
-            </Fragment>
-          );
-        }
-        // Open, every row draws its own pictures; closed, they would be
-        // behind the click, so they are lifted out under the summary.
-        const media = open || seg.running ? null : segmentMedia(seg.items, turn.finalText, resultByCallId);
+        const liveTail = running && (i === segments.length - 1 || seg.trailing?.payload.type === "task_list_updated");
+        const fold = !liveTail && (collapsible || running) && !seg.running;
+        const media = fold && !open ? segmentMedia(seg.items, turn.finalText, resultByCallId) : [];
         return (
           <Fragment key={i}>
-            {seg.rows > 0 && !seg.running && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
-            {media && media.length > 0 && <MediaRow media={media} />}
-            {(open || seg.running) && seg.items.map(renderItem)}
-            {seg.trailingRow && renderItem(seg.trailingRow)}
+            {liveTail ? (
+              <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
+            ) : (
+              <>
+                {fold && seg.rows > 0 && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
+                {media.length > 0 && <MediaRow media={media} />}
+                {(!fold || open) && seg.items.map(renderItem)}
+              </>
+            )}
+            {seg.trailing && renderItem(seg.trailing)}
           </Fragment>
         );
       })}
 
-      {/* Collapsed, this stands in for the turn's last message; with the last
-          segment open, that message already rendered above, so it would be a
-          duplicate. */}
-      {!lastOpen && collapsible && turn.finalText && <AssistantMessage text={turn.finalText} />}
+      {!answerExpanded && collapsible && turn.finalText && <AssistantMessage text={turn.finalText} />}
 
       {footer}
 

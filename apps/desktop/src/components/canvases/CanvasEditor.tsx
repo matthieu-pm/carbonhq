@@ -22,7 +22,7 @@ import {
   Square,
   Type,
 } from "lucide-react";
-import { DockedSidebarFrame } from "@/components/layout/AppShell";
+import { SidebarFrame } from "@/components/layout/AppShell";
 import Segmented from "@/components/Segmented";
 import { Button } from "@/components/ui/button";
 import {
@@ -70,6 +70,8 @@ export function CanvasEditor({
   collapsed,
   controlsOpen = true,
   sidebarStyle,
+  onPeekHover,
+  onPeekNavigate,
   resizeHandle,
   libraryError,
   onUse,
@@ -79,6 +81,8 @@ export function CanvasEditor({
   collapsed: boolean;
   controlsOpen?: boolean;
   sidebarStyle?: CSSProperties;
+  onPeekHover?: (over: boolean) => void;
+  onPeekNavigate?: () => void;
   resizeHandle?: ReactNode;
   libraryError?: string;
   onUse?: () => void;
@@ -314,10 +318,13 @@ export function CanvasEditor({
         if (input.matches("textarea,input[type=color]")) session.groupInput(input);
       }}
     >
-      {!collapsed && (
-        <DockedSidebarFrame>
-          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation">
-            {resizeHandle}
+      {(!collapsed || onPeekHover) && (
+        <SidebarFrame onPeekHover={onPeekHover}>
+          <aside className="ce-nav" style={sidebarStyle} aria-label="Canvas navigation"
+            onClickCapture={onPeekNavigate && (event => {
+              if (event.target instanceof Element && event.target.closest("button, input, select, textarea, label")) onPeekNavigate();
+            })}>
+            {!collapsed && resizeHandle}
             <header className="ce-title">
               <Layers size={15} />
               <strong>{file.name}</strong>
@@ -414,7 +421,7 @@ export function CanvasEditor({
                 </>
               ))}
           </aside>
-        </DockedSidebarFrame>
+        </SidebarFrame>
       )}
       {doc && page ? (
         <>

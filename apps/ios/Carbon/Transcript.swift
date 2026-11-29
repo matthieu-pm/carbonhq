@@ -164,13 +164,14 @@ func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "
 
 /// Keep each checklist anchored to its first write, including updates from later turns.
 private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results: [String: ToolResult])
-    -> (cards: [String: [ChecklistItem]], consumed: Set<String>) {
+    -> (cards: [String: [ChecklistItem]], consumed: Set<String>, needsEarlierTasks: Bool) {
     var cards: [String: [ChecklistItem]] = [:], consumed = Set<String>()
     var list: [ChecklistItem] = [], anchor: String?
     var turn = 0, lastWriteTurn = 0
+    var needsEarlierTasks = false, hasSnapshot = false
     for event in events {
         var next: [ChecklistItem]
-        var replacement = false
+        var replacement = false, newPlan = false
         var deleted = false
         switch event.payload {
         case .userMessage(_, _, _, false, _, _):
@@ -189,11 +190,15 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
                 let id = result?.structured?["task"]?["id"]?.string
                     ?? result?.text.firstMatch(of: #/Task #(\S+) created/#).map { String($0.1) }
                 if result != nil && id == nil { continue }
-                replacement = list.allSatisfy { $0.status == "completed" }
-                next = replacement ? [] : list
+                newPlan = list.allSatisfy { $0.status == "completed" }
+                next = newPlan ? [] : list
                 next.append(ChecklistItem(content: subject, status: "pending", id: id))
             case "TaskUpdate":
-                guard let id = input["taskId"]?.string, let i = list.firstIndex(where: { $0.id == id }) else { continue }
+                guard let id = input["taskId"]?.string, !id.isEmpty else { continue }
+                guard let i = list.firstIndex(where: { $0.id == id }) else {
+                    if !hasSnapshot { needsEarlierTasks = true }
+                    continue
+                }
                 next = list
                 if input["status"]?.string == "deleted" { next.remove(at: i); deleted = true }
                 else {
@@ -210,10 +215,12 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
                     let raw = row["status"]?.string ?? "pending"
                     let status = raw == "inProgress" ? "in_progress" : raw
                     if merge, let id, let i = next.firstIndex(where: { $0.id == id }) {
-                        next[i].status = status
+                        if row["status"]?.string != nil { next[i].status = status }
                         if let content, !content.isEmpty { next[i].content = content }
                     } else if let content, !content.isEmpty {
                         next.append(ChecklistItem(content: content, status: status, id: id))
+                    } else if merge, id != nil, !hasSnapshot {
+                        needsEarlierTasks = true
                     }
                 }
                 if !rows.isEmpty && next.isEmpty { continue }
@@ -222,13 +229,20 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
             }
         default: continue
         }
+        if replacement {
+            hasSnapshot = true
+            let finished = list.allSatisfy { $0.status == "completed" }
+            let laterTurn = lastWriteTurn != turn
+            let disjoint = Set(list.map(\.content)).isDisjoint(with: next.map(\.content))
+            newPlan = ((finished || laterTurn) && disjoint)
+                || (finished && laterTurn && next.contains { $0.status != "completed" })
+        }
         consumed.insert(event.id)
         if next.isEmpty {
             if let anchor, deleted || list.contains(where: { $0.status != "completed" }) { cards.removeValue(forKey: anchor) }
             anchor = nil
         } else {
-            let newPlan = replacement && Set(list.map(\.content)).isDisjoint(with: next.map(\.content))
-            if anchor == nil || (newPlan && (lastWriteTurn != turn || list.allSatisfy { $0.status == "completed" })) {
+            if anchor == nil || newPlan {
                 anchor = event.id
             }
             if let anchor { cards[anchor] = next }
@@ -236,13 +250,13 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
         list = next
         lastWriteTurn = turn
     }
-    return (cards, consumed)
+    return (cards, consumed, needsEarlierTasks)
 }
 
 /// The desktop's `buildTranscript`, cut down to what the phone draws:
 /// subagents' own events are skipped, a call joins its result on `callId` and
 /// is pending only while the session is busy, and runs of one tool group.
-func buildTurns(_ events: [AgentEvent], busy: Bool) -> [Turn] {
+func buildTurns(_ events: [AgentEvent], busy: Bool) -> (turns: [Turn], needsEarlierTasks: Bool) {
     var removed = Set<String>()
     for event in events {
         if case .turnReplayed(let prompt, let replacement) = event.payload,
@@ -358,7 +372,7 @@ func buildTurns(_ events: [AgentEvent], busy: Bool) -> [Turn] {
         }
     }
     close()
-    return turns
+    return (turns, history.needsEarlierTasks)
 }
 
 /// A relayed prompt opens with a line for the receiving agent; the bubble

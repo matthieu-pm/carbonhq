@@ -11,7 +11,7 @@ struct TranscriptView: View {
 
     var body: some View {
         let transcript = store.transcripts[key]
-        let turns = buildTurns(transcript?.events ?? [], busy: busy)
+        let (turns, needsEarlierTasks) = buildTurns(transcript?.events ?? [], busy: busy)
         let asks = store.asks[key] ?? []
         ScrollViewReader { proxy in
             ScrollView {
@@ -84,6 +84,9 @@ struct TranscriptView: View {
         }
         .modifier(LocalServersButton(key: key))
         .task { await store.open(key) }
+        .task(id: needsEarlierTasks ? transcript?.olderBefore : nil) {
+            if needsEarlierTasks, transcript?.olderBefore != nil { await store.loadOlder(key) }
+        }
         .prPanel(key)
         .sheet(isPresented: $fixing) { SettingsView(focus: key.server) }
     }

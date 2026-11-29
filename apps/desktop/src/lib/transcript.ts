@@ -91,17 +91,24 @@ export function isToolGroup(item: WorkItem): item is ToolGroup {
   return "kind" in item && item.kind === "tool_group";
 }
 
-/// These rows stay in chronological order outside the work fold.
-function alwaysVisible(item: WorkItem): item is AgentEvent {
-  return !isToolGroup(item) && (item.payload.type === "user_message" || item.payload.type === "task_list_updated");
+/// Keep these names in step with the gallery’s generator matching in spaces_images.rs.
+const GENERATOR_TOOLS = new Set(["imagegen", "generate_image", "generate_images", "image_generation"]);
+
+export function isImageGeneration(name: string): boolean {
+  return GENERATOR_TOOLS.has(name.split("__").pop() ?? "");
 }
 
+function staysVisible({ payload }: AgentEvent): boolean {
+  return payload.type === "user_message" || payload.type === "task_list_updated" || (payload.type === "tool_call_started" && isImageGeneration(payload.name));
+}
+
+/// A queued prompt, checklist or generated image stays between the stretches of activity around it.
 export type TurnSegment = {
   items: WorkItem[];
   /// A call in this stretch is still awaiting its result, so it draws unfolded
   /// until that lands.
   running: boolean;
-  trailingRow: AgentEvent | null;
+  trailing: AgentEvent | null;
   toolCalls: number;
   messages: number;
   /// Rendered rows in `items` — zero means the segment draws no summary line,
@@ -136,8 +143,8 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
       (e) => e.payload.type === "tool_call_started" && !resultByCallId.has(e.payload.callId),
     );
 
-  const push = (trailingRow: AgentEvent | null) => {
-    const running = trailingRow !== null && items.some(pending);
+  const push = (trailing: AgentEvent | null) => {
+    const running = trailing !== null && items.some(pending);
     let toolCalls = 0;
     let messages = 0;
     let rows = 0;
@@ -151,12 +158,12 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
       if (item.payload.type === "assistant_text") messages += 1;
       if (rendersRow(item)) rows += 1;
     }
-    segments.push({ items, running, trailingRow, toolCalls, messages, rows });
+    segments.push({ items, running, trailing, toolCalls, messages, rows });
     items = [];
   };
 
   for (const item of turn.work) {
-    if (alwaysVisible(item)) {
+    if (!isToolGroup(item) && staysVisible(item)) {
       push(item);
       continue;
     }
@@ -171,6 +178,16 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
   last.rows -= discount;
 
   return segments;
+}
+
+export function finalTextSegment(segments: TurnSegment[], text: string | null): number {
+  if (text) {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (segments[i].items.some((item) =>
+        !isToolGroup(item) && item.payload.type === "assistant_text" && item.payload.text === text)) return i;
+    }
+  }
+  return -1;
 }
 
 /// Every `carbon browser record` video named in a text, absolute paths only —
@@ -436,7 +453,7 @@ function groupKey(
   if (payload.type !== "tool_call_started") return null;
   if (payload.toolType === "subagent_spawn") return null;
   if (subagentIds.has(payload.callId)) return null;
-  if (withImages.has(payload.callId)) return null;
+  if (withImages.has(payload.callId) || isImageGeneration(payload.name)) return null;
   return payload.name;
 }
 
@@ -593,7 +610,7 @@ function groupTurns(events: AgentEvent[], subagentIds: Set<string>): Turn[] {
     // Queued prompts stay on screen through a collapse, so they are not rows
     // the toggle has to account for. Without this a turn whose only extra row is
     // a queued prompt offers a toggle that reveals nothing.
-    const alwaysShown = work.filter(alwaysVisible).length;
+    const alwaysShown = work.filter((item) => !isToolGroup(item) && staysVisible(item)).length;
     turns.push({
       ...rest,
       finalText,
@@ -618,7 +635,15 @@ function groupTurns(events: AgentEvent[], subagentIds: Set<string>): Turn[] {
     lastWasAssistantText: false,
   });
 
+  const generations = new Set<string>();
   for (const event of events) {
+    const { payload } = event;
+    if (payload.type === "tool_call_started" && isImageGeneration(payload.name)) {
+      generations.add(payload.callId);
+    }
+    // The generating row owns its result, even when a later turn received it.
+    if (payload.type === "tool_call_completed" && generations.delete(payload.callId)) continue;
+
     // A queued prompt does not open a turn: it was typed into one already
     // running, and the CLI answers both inside it and emits a single
     // `turn_completed` for the pair. Cutting here would leave the first turn
@@ -743,6 +768,7 @@ function build(
   /// The same main-thread events, cut into user-prompt-to-turn-completed spans.
   turns: Turn[];
   todos: Todo[] | null;
+  needsEarlierTasks: boolean;
   subagents: SubagentRun[];
   subagentById: Map<string, SubagentRun>;
   resultByCallId: Map<string, ToolResult>;
@@ -932,7 +958,7 @@ function build(
   }
 
   const mainThread = events.filter((event) => !event.subagent);
-  const { rows: conversation, current: todos } = checklistHistory(mainThread);
+  const { rows: conversation, current: todos, needsEarlierTasks } = checklistHistory(mainThread);
 
   return {
     events: mainThread,
@@ -940,6 +966,7 @@ function build(
     // exactly the calls that render as a `SubagentRow` and must not group.
     turns: groupTurns(conversation, new Set(subagentById.keys())),
     todos,
+    needsEarlierTasks,
     // Newest first. The map is keyed in spawn order, which put the run the
     // reader is waiting on at the bottom of a list that only ever grows — and
     // the panel keeps its scroll position, so a long session opened the tab on
