@@ -240,7 +240,10 @@ export function CanvasEditor({
   useCanvasWindowPart("editor", async ({ command }) => {
     if (command.group !== "view") throw Error("Choose a view command.");
     const a = command.args;
-    if (a.op === "state") return { page: page?.id, layer: selectedId, tool, mode, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+    if (a.op === "state") {
+      const board = root.current?.querySelector(".ce-board");
+      return { viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+    }
     if (!doc && a.op !== "reload") throw Error(error || "Canvas is loading.");
     const blurField = () => {
       const focused = document.activeElement;
@@ -257,6 +260,9 @@ export function CanvasEditor({
       case "mode":
         if (a.mode !== "Theme" && a.mode !== "Design") throw Error("Choose Design or Theme.");
         setMode(a.mode); break;
+      case "renderer":
+        if (!["Graphics", "DOM", "Compare"].includes(a.renderer)) throw Error("Unknown board renderer.");
+        setRenderer(a.renderer); break;
       case "tool": {
         const match = tools.find(t => t.name === (a.tool === "Comment" ? "Ask" : a.tool));
         if (!match) throw Error("Unknown canvas tool.");

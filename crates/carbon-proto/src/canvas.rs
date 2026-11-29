@@ -8,6 +8,10 @@ pub struct CanvasRequest {
     pub folder: String,
     pub canvas: Option<String>,
     pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_size: Option<[u16; 2]>,
     pub command: CanvasCommand,
 }
 
@@ -166,6 +170,149 @@ pub enum PageAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum LayerAction {
+    /// Draw a toolbar shape. Width and height are signed drag distances.
+    Shape {
+        #[cfg_attr(feature = "clap", arg(value_parser = ["Line", "Arrow", "Ellipse", "Polygon", "Star"]))]
+        kind: String,
+        page: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(
+            feature = "clap",
+            arg(long, default_value_t = 0., allow_negative_numbers = true)
+        )]
+        x: f64,
+        #[cfg_attr(
+            feature = "clap",
+            arg(long, default_value_t = 0., allow_negative_numbers = true)
+        )]
+        y: f64,
+        #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
+        width: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
+        height: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        count: Option<u16>,
+    },
+    /// Set polygon sides or star points (3–1024).
+    ShapeCount { id: String, count: u16 },
+    /// Draw an editable Pen path using parent-relative SVG coordinates.
+    Pen {
+        page: String,
+        path: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+    },
+    /// Fit a pencil stroke through a JSON array of parent-relative [x,y] samples.
+    Pencil {
+        page: String,
+        points: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, default_value_t = 1.))]
+        zoom: f64,
+    },
+    /// Import an image, video or SVG file from the attached project.
+    Media {
+        page: String,
+        path: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
+        x: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, allow_negative_numbers = true))]
+        y: Option<f64>,
+    },
+    /// Read editable vector anchors and their control handles.
+    Points { id: String },
+    /// Edit a local anchor. Move and handles take absolute X Y, split takes a fraction.
+    Point {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["move", "split", "toggle", "remove", "handle-in", "handle-out"]))]
+        operation: String,
+        subpath: usize,
+        index: usize,
+        #[cfg_attr(feature = "clap", arg(allow_negative_numbers = true))]
+        x: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(allow_negative_numbers = true))]
+        y: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        independent: bool,
+    },
+    /// Set a vector fill rule.
+    FillRule {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["nonzero", "evenodd"]))]
+        rule: String,
+    },
+    /// Rotate by an angle in degrees.
+    Rotate {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(allow_negative_numbers = true))]
+        angle: f64,
+    },
+    /// Mirror a vector across its horizontal or vertical axis.
+    Flip {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["horizontal", "vertical"]))]
+        direction: String,
+    },
+    /// Align the rotated layer bounds inside its free-layout parent.
+    Align {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["left", "center-x", "right", "top", "center-y", "bottom"]))]
+        edge: String,
+    },
+    /// Set frame flow. Free preserves child positions and sizes from the renderer.
+    Flow {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["free", "vertical", "horizontal", "grid"]))]
+        mode: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        columns: Option<u8>,
+    },
+    /// Edit an inspector gap. Auto distributes children along a flex frame's main axis.
+    Gap {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["main","row","column"]))]
+        axis: String,
+        value: String,
+    },
+    /// Edit one side or a pair of padding values, retaining the other sides.
+    Padding {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["all","horizontal","vertical","left","right","top","bottom"]))]
+        side: String,
+        value: String,
+    },
+    /// Choose a physical column and row on the auto-layout alignment pad.
+    LayoutAlign {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["start", "center", "end"]))]
+        horizontal: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["start", "center", "end"]))]
+        vertical: String,
+    },
+    /// Set inspector sizing. Fixed captures the rendered size on that axis.
+    Sizing {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["width", "height"]))]
+        axis: String,
+        #[cfg_attr(feature = "clap", arg(value_parser = ["fixed", "hug", "fill"]))]
+        mode: String,
+    },
+    /// Read rendered dimensions and coordinates relative to the parent padding edge.
+    Measure { id: String },
+    /// List visible selection colors, including gradient stops and token references.
+    Colors { id: String },
+    /// Set the alpha of a selection color across the layer subtree.
+    ColorOpacity {
+        id: String,
+        color: String,
+        percent: f64,
+    },
+    /// Set the uniform corner radius and clear individual corner overrides.
+    Radius { id: String, value: String },
     /// List frame size presets.
     Presets,
     /// Apply a named size preset to a frame.
@@ -241,6 +388,24 @@ pub enum LayerAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum EffectAction {
+    /// Move a paint or effect within its inspector section.
+    Reorder {
+        layer: String,
+        id: String,
+        index: usize,
+    },
+    /// Set fill opacity or the alpha of a stroke paint (0–100).
+    Opacity {
+        layer: String,
+        id: String,
+        percent: f64,
+    },
+    /// Switch between drop and inner shadow, or layer and backdrop filter.
+    Kind {
+        layer: String,
+        id: String,
+        kind: String,
+    },
     /// List a layer's effects.
     List { layer: String },
     /// Add an effect at the front of the stack.
@@ -373,6 +538,25 @@ pub enum CommentAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum ViewAction {
+    /// Move the floating toolbar within its track. Each coordinate ranges from 0 to 1.
+    Toolbar { x: f64, y: f64 },
+    /// Add an Ask screenshot to the conversation draft. Supply a board point, region, or no coordinates for the whole board.
+    Annotate {
+        note: String,
+        #[cfg_attr(feature = "clap", arg(long, requires = "y"))]
+        x: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "x"))]
+        y: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, requires_all = ["x", "height"]))]
+        width: Option<f64>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "width"))]
+        height: Option<f64>,
+    },
+    /// Select the open board renderer.
+    Renderer {
+        #[cfg_attr(feature = "clap", arg(value_parser = ["Graphics", "DOM", "Compare"]))]
+        renderer: String,
+    },
     /// Search the visible Theme token list.
     TokenSearch { query: String },
     /// Open a token editor, or dismiss it when no ID is given.
@@ -460,7 +644,67 @@ pub enum ChatAction {
     Stop,
 }
 
+impl LayerAction {
+    /// These authoring operations were added in protocol v26.
+    pub fn inspector_action(&self) -> bool {
+        matches!(
+            self,
+            Self::Shape { .. }
+                | Self::ShapeCount { .. }
+                | Self::Pen { .. }
+                | Self::Pencil { .. }
+                | Self::Media { .. }
+                | Self::Points { .. }
+                | Self::Point { .. }
+                | Self::FillRule { .. }
+                | Self::Rotate { .. }
+                | Self::Flip { .. }
+                | Self::Align { .. }
+                | Self::Flow { .. }
+                | Self::Gap { .. }
+                | Self::Padding { .. }
+                | Self::LayoutAlign { .. }
+                | Self::Sizing { .. }
+                | Self::Measure { .. }
+                | Self::Colors { .. }
+                | Self::ColorOpacity { .. }
+                | Self::Radius { .. }
+        )
+    }
+}
+
 impl CanvasCommand {
+    /// Older servers do not know these inspector operations.
+    pub fn needs_inspector(&self) -> bool {
+        match self {
+            Self::Layer(a)
+            | Self::Preview {
+                action: PreviewAction::Layer(a),
+                ..
+            } => a.inspector_action(),
+            Self::View(
+                ViewAction::Renderer { .. }
+                | ViewAction::Annotate { .. }
+                | ViewAction::Toolbar { .. },
+            )
+            | Self::Effect(
+                EffectAction::Kind { .. }
+                | EffectAction::Opacity { .. }
+                | EffectAction::Reorder { .. },
+            )
+            | Self::Preview {
+                action:
+                    PreviewAction::Effect(
+                        EffectAction::Kind { .. }
+                        | EffectAction::Opacity { .. }
+                        | EffectAction::Reorder { .. },
+                    ),
+                ..
+            } => true,
+            _ => false,
+        }
+    }
+
     /// Whether the command names Vector layers or SVG, which an app before protocol v25 cannot parse.
     pub fn needs_vectors(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {

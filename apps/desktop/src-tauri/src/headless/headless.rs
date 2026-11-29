@@ -235,6 +235,46 @@ async fn close_tab(session: &str, id: i32) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) use download::prepare_canvas_renderer;
+
+static CANVAS_PROFILE: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+
+/// Measure a saved Canvas in a blank tab isolated from agent browsing sessions.
+pub(crate) async fn render_canvas(engine: &str, args: Value, size: [u16; 2]) -> Result<String, String> {
+    static RENDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _held = RENDER.lock().await;
+    let tab = create_tab(&CANVAS_PROFILE, "about:blank", None).await?;
+    touch(tab);
+    let result = async {
+        tokio::time::timeout(TIMEOUT, async {
+            while !live(tab) { tokio::time::sleep(Duration::from_millis(10)).await; }
+        }).await.map_err(|_| "Canvas renderer did not attach")?;
+        automation::cdp(tab, "Emulation.setDeviceMetricsOverride", json!({
+            "width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": false,
+        })).await?;
+        automation::eval(tab, r#"(() => {
+            const meta = document.createElement('meta');
+            meta.httpEquiv = 'Content-Security-Policy';
+            meta.content = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:";
+            document.head.append(meta);
+            // about:blank has secure random bytes but lacks the secure-context UUID convenience method.
+            crypto.randomUUID ??= () => {
+                const bytes = crypto.getRandomValues(new Uint8Array(16));
+                bytes[6] = (bytes[6] & 15) | 64;
+                bytes[8] = (bytes[8] & 63) | 128;
+                return bytes.toHex().replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5');
+            };
+            document.body.style.margin = '0';
+            document.documentElement.style.height = '100%';
+        })()"#).await?;
+        automation::eval(tab, engine).await?;
+        let value = automation::eval(tab, &format!("CanvasAgent.render(...{args})")).await?;
+        value.as_str().map(str::to_owned).ok_or_else(|| "Missing Canvas renderer result".into())
+    }.await;
+    close_tab(&CANVAS_PROFILE, tab).await?;
+    result
+}
+
 async fn activate_tab(session: &str, id: i32) -> Result<(), String> {
     if session_of(id).as_deref() == Some(session) {
         set_active(session, Some(id));
@@ -424,7 +464,7 @@ async fn chrome_for(session: &str) -> Result<(), String> {
 }
 
 async fn launch(session: &str, exe: &Path, sandboxed: bool) -> Result<(), String> {
-    let profile = browser_dir().join(session);
+    let profile = browser_dir().join(if session == CANVAS_PROFILE.as_str() { "canvas-renderer" } else { session });
     std::fs::create_dir_all(&profile).map_err(|e| format!("could not create {}: {e}", profile.display()))?;
     let (to_chrome, chrome_reads) = {
         let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;

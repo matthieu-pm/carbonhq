@@ -315,6 +315,12 @@ Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands f
 
 Create a Vector with `layer add Vector PAGE --path "M10 10 L90 50"`. Replace its geometry with `layer path ID "…"` or use `layer resize ID 120px 80px` to scale its points while preserving stroke width.
 
+Use `layer shape Star PAGE --count 7` for an editable star. `layer shape-count` changes points or polygon sides. Use `layer pen`, `pencil`, `points`, `point`, `flip`, and `fill-rule` for drawing and editing paths. `layer media PAGE PATH` imports an image, video or SVG from the attached project.
+
+Use `layer flow ID grid --columns 3`, `layout-align`, `gap`, `padding`, and `sizing` for inspector layout. `layer measure ID` returns unrotated bounds in parent coordinates. `layer align`, Fixed sizing, switching to Free, and SVG export use headless Chromium. For a matching desktop, copy the editor's `viewportSize` and `boardSize` from `view state` into `--viewport WIDTHxHEIGHT --board-size WIDTHxHEIGHT`. The default is 1440x900 for both. Font metrics depend on the fonts installed on the target machine.
+
+Use `layer colors`, `replace-color`, `color-opacity`, and `radius` for selection appearance. `effect opacity` edits paint opacity, `effect kind` switches compatible shadow or filter kinds, and `effect reorder` moves a paint within its inspector section. With the desktop open, `view annotate NOTE` adds an Ask screenshot to the conversation draft. Pass `--x` and `--y` for a layer, plus `--width` and `--height` for a region, in visible board pixels.
+
 A canvas you create or `view open` from a conversation is linked to it and opens in that conversation's Design tab, beside the chat. Only a Design canvas conversation's `view open` opens the Design workspace. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. Use `view tool Pen` for vector paths and `view tool Pencil` for fitted freehand vectors. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's pin and a snapshot to that conversation. Sending a comment delivers a message immediately.
 
 ## Markdown Pages

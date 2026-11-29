@@ -1,4 +1,4 @@
-import { degrees, type Layer } from "./document";
+import { degrees, newLayer, type Layer } from "./document";
 import { parsePath, rebasePath, serializePath, type Point, type PathPoint, type Subpath } from "./vectorPath";
 
 export const add = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y });
@@ -91,4 +91,11 @@ export function editablePaths(d: string) {
         if (p[side]?.x === p.x && p[side]?.y === p.y) p[side] = null;
       }
   return paths;
+}
+
+export function drawnVector(page: string, parent: string | null, paths: Subpath[], active: number, pencil: boolean) {
+  const layer = newLayer("Vector", page, parent, 0, 0);
+  if (!paths[active].closed) layer.effects = layer.effects.filter(e => e.kind !== "Fill");
+  if (pencil) layer.effects.find(e => e.kind === "Stroke")!.fields.width = "2px";
+  return editedLayer(layer, paths);
 }

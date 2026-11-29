@@ -59,7 +59,8 @@ use std::path::PathBuf;
 /// v23 adds Canvas library, document and desktop requests.
 /// v24 adds transient Canvas frame previews.
 /// v25 adds Canvas Vector layers and SVG import and export.
-pub const PROTOCOL_VERSION: u32 = 25;
+/// v26 adds Canvas authoring tools and a headless board viewport.
+pub const PROTOCOL_VERSION: u32 = 26;
 
 pub mod canvas;
 
@@ -150,6 +151,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Preview { .. }, .. }) => 24,
             Request::Canvas(_) => 23,
@@ -1487,7 +1489,7 @@ mod tests {
             assert!(matches!(decoded.request, Request::LookupReceipt(ReceiptLookup { request }) if matches!(*request, Request::CreateSession(_) | Request::SendMessage(_))));
             assert!(wire.contains("lookup_receipt"));
         }
-        let canvas = canvas::CanvasRequest { session_id: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
+        let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
@@ -1499,6 +1501,8 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(svg.version(), 25);
+        let measure = Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Layer(canvas::LayerAction::Measure { id: "layer".into() }), ..canvas.clone() });
+        assert_eq!(measure.version(), 26);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1519,7 +1523,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector])
+            .chain([&preview, &svg, &vector, &measure])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

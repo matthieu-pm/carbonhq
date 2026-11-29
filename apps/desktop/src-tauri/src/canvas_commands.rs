@@ -1,9 +1,9 @@
 use anyhow::{anyhow, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use carbon_proto::canvas::{
-    CanvasCommand as Cmd, CanvasRequest, CommentAction, EffectAction, TokenAction,
+    CanvasCommand as Cmd, CanvasRequest, CommentAction, EffectAction, LayerAction, TokenAction,
 };
-use rquickjs::{CatchResultExt, Function, Module};
+use rquickjs::{CatchResultExt, Function};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -36,6 +36,57 @@ struct Outcome {
     content: Option<String>,
 }
 
+const AGENT: &str = include_str!("canvas_agent.generated.js");
+
+fn needs_renderer(command: &Cmd) -> bool {
+    match command {
+        Cmd::ExportSvg(_) | Cmd::Effect(EffectAction::Opacity { .. }) => true,
+        Cmd::Layer(a) => {
+            matches!(
+                a,
+                LayerAction::Measure { .. }
+                    | LayerAction::Gap { .. } | LayerAction::Padding { .. } | LayerAction::Radius { .. }
+                    | LayerAction::Media { .. }
+                    | LayerAction::Align { .. }
+                    | LayerAction::ReplaceColor { .. }
+                    | LayerAction::Colors { .. }
+                    | LayerAction::ColorOpacity { .. }
+            ) || matches!(a, LayerAction::Sizing { mode, .. } if mode == "fixed")
+                || matches!(a, LayerAction::Flow { mode, .. } if mode == "free")
+        }
+        _ => false,
+    }
+}
+
+async fn execute(raw: String, req: &CanvasRequest, input: String) -> Result<(String, Outcome)> {
+    let command = req.command.clone();
+    if needs_renderer(&command) {
+        #[cfg(any(feature = "serve", feature = "desktop"))]
+        {
+            let size = req.viewport.unwrap_or([1440, 900]);
+            let board = req.board_size.unwrap_or(size);
+            ensure!(
+                size.iter()
+                    .chain(board.iter())
+                    .all(|n| (1..=16384).contains(n)),
+                "Invalid board dimensions"
+            );
+            let args = json!([raw, serde_json::to_string(&command)?, input, board]);
+            let output = crate::headless::render_canvas(AGENT, args, size)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            return Ok((raw, serde_json::from_str(&output)?));
+        }
+        #[cfg(not(any(feature = "serve", feature = "desktop")))]
+        anyhow::bail!("Canvas measurement requires a server with headless rendering");
+    }
+    tokio::task::spawn_blocking(move || {
+        let output = evaluate(&raw, &command, &input)?;
+        Ok((raw, output))
+    })
+    .await?
+}
+
 /// Run the same document validator, layer defaults and token resolver as the editor.
 fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
     let runtime = rquickjs::Runtime::new()?;
@@ -62,33 +113,10 @@ fn evaluate(raw: &str, command: &Cmd, input: &str) -> Result<Outcome> {
                         })
                 })?,
             )?;
-            Module::declare(
-                ctx.clone(),
-                "vectorPath.js",
-                include_bytes!("../../src/components/canvases/vectorPath.js").as_slice(),
-            )?;
-            Module::declare(
-                ctx.clone(),
-                "model.js",
-                include_bytes!("../../src/components/canvases/model.js").as_slice(),
-            )?;
-            Module::declare(
-                ctx.clone(),
-                "tokenModel.js",
-                include_bytes!("../../src/components/canvases/tokenModel.js").as_slice(),
-            )?;
-            Module::declare(ctx.clone(), "svgImport.js", include_bytes!("../../src/components/canvases/svgImport.js").as_slice())?;
-            Module::declare(ctx.clone(), "svgLayout.js", include_bytes!("../../src/components/canvases/svgLayout.js").as_slice())?;
-            Module::declare(ctx.clone(), "svgExport.js", include_bytes!("../../src/components/canvases/svgExport.js").as_slice())?;
-            let (module, ready) = Module::declare(
-                ctx.clone(),
-                "documentCommands.js",
-                include_bytes!("../../src/components/canvases/documentCommands.js").as_slice(),
-            )?
-            .eval()?;
-            ready.finish::<()>()?;
-            module
-                .get::<_, Function>("execute")?
+            ctx.eval::<(), _>(AGENT.as_bytes())?;
+            ctx.globals()
+                .get::<_, rquickjs::Object>("CanvasAgent")?
+                .get::<_, Function>("run")?
                 .call((raw, command.as_str(), input))
         };
         run().catch(&ctx).map_err(|e| anyhow!("{e}"))
@@ -107,6 +135,10 @@ async fn asset(project: String, path: &str) -> Result<PathBuf> {
 }
 
 async fn source(req: &CanvasRequest) -> Result<String> {
+    #[cfg(any(feature = "desktop", feature = "serve"))]
+    if needs_renderer(&req.command) {
+        crate::headless::prepare_canvas_renderer().await.map_err(anyhow::Error::msg)?;
+    }
     match &req.command {
         Cmd::Token(TokenAction::Import {
             path,
@@ -122,6 +154,14 @@ async fn source(req: &CanvasRequest) -> Result<String> {
                 "Token file exceeds 4 MiB"
             );
             Ok(tokio::fs::read_to_string(path).await?)
+        }
+        Cmd::Layer(LayerAction::Media { path, .. }) => {
+            let path = asset(req.project.clone(), path).await?;
+            ensure!(
+                path.metadata()?.len() <= 192 << 20,
+                "Media exceeds the canvas document limit"
+            );
+            Ok(STANDARD.encode(tokio::fs::read(path).await?))
         }
         Cmd::Effect(EffectAction::Image { path, .. }) => {
             let path = asset(req.project.clone(), path).await?;
@@ -216,12 +256,7 @@ async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         return Ok(json!({"revision": revision}));
     }
 
-    let (raw, result) = tokio::task::spawn_blocking(move || {
-        let result = evaluate(&raw, &req.command, &input);
-        (raw, result)
-    })
-    .await?;
-    let result = result?;
+    let (raw, result) = execute(raw, &req, input).await?;
     let mut next = current;
     if let Some(content) = result.content.filter(|content| content != &raw) {
         next = revision(&content);
@@ -400,9 +435,7 @@ async fn preview(
             Cancel => unreachable!(),
         };
         let input = source(&req).await?;
-        let raw = raw.clone();
-        let result =
-            tokio::task::spawn_blocking(move || evaluate(&raw, &req.command, &input)).await??;
+        let (_, result) = execute(raw.clone(), &req, input).await?;
         let mut next = current;
         if let Some(content) = result.content {
             next = revision(&content);

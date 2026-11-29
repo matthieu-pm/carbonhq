@@ -1,3 +1,4 @@
+import { transformPath } from "./vectorPath.js";
 import { degrees, flowDisplay, resolve, type Document, type Layer, type Token } from "./document";
 
 export type Flow = "free" | "vertical" | "horizontal" | "grid";
@@ -246,4 +247,35 @@ export function placementIds(elements: Layer[], frame: Layer): string[] {
   const ids = elements.filter((l) => l.parent === frame.id).map((l) => l.id);
   if (HUG.includes(frame.style.width ?? "") || HUG.includes(frame.style.height ?? "")) ids.push(frame.id);
   return ids;
+}
+
+export function flipVector(l: Layer, horizontal: boolean): Layer {
+  if (!l.path) return l;
+  const angle = -degrees(l.style.rotate);
+  // Regular stars and polygons are horizontally symmetric. Keep their generated path editable.
+  if (l.shape) return { ...l, style: { ...l.style, rotate: rotated("0deg", angle + (horizontal ? 0 : 180)) } };
+  const { d, width, height } = l.path;
+  return {
+    ...l,
+    style: { ...l.style, rotate: rotated("0deg", angle) },
+    path: { ...l.path, d: transformPath(d, horizontal ? [-1, 0, 0, 1, width, 0] : [1, 0, 0, -1, 0, height]) },
+  };
+}
+
+export function gapPatch(style: Style, tokens: Token[], index: 0 | 1, value: string): Style {
+  if (value.toLowerCase() === "auto") return { justifyContent: "space-between" };
+  const flow = flowOf(style);
+  const next = gaps(style.gap, tokens);
+  next[index] = value;
+  const single = flow !== "grid" && (!style.flexWrap || style.flexWrap === "nowrap");
+  return {
+    gap: single ? value : joinGaps(next, tokens),
+    ...(autoGap(style) && index === (flow === "horizontal" ? 1 : 0) ? { justifyContent: "flex-start" } : {}),
+  };
+}
+
+export function paddingPatch(style: Style, tokens: Token[], which: number[], value: string): Style {
+  const next = sides(style.padding, tokens);
+  for (const i of which) next[i] = value;
+  return { padding: joinSides(next, tokens) };
 }

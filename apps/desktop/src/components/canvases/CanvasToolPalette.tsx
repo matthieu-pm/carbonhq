@@ -1,3 +1,4 @@
+import { useCanvasWindowPart } from "@/lib/canvasWindow";
 import { useRef, useState, type ReactNode } from "react";
 import { GripVertical } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,6 +11,13 @@ export function CanvasToolPalette({ children, hidden }: { children: ReactNode; h
   const bar = useRef<HTMLDivElement>(null);
   const grab = useRef<{ x: number; y: number } | null>(null);
   const [at, setAt] = useState(origin);
+
+  useCanvasWindowPart("palette", ({ command }) => {
+    if (command.group !== "view" || command.args.op !== "toolbar") throw Error("Choose a toolbar position.");
+    const { x, y } = command.args;
+    if (![x, y].every(v => v >= 0 && v <= 1)) throw Error("Use a position from 0 to 1.");
+    setAt({ x, y });
+  });
 
   function move(left: number, top: number) {
     const area = track.current!.getBoundingClientRect();
