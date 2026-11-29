@@ -96,6 +96,7 @@ export const SHORTCUTS = [
   { id: "tab.next", label: "Next tab", group: "Panels and views", chord: k("}", { shift: true, code: "BracketRight" }) },
   { id: "tab.reopen", label: "Reopen closed tab", group: "Panels and views", chord: k("t", { shift: true }) },
   { id: "chat.bottom", label: "Scroll chat to bottom", group: "Panels and views", chord: k("ArrowDown") },
+  { id: "design.open", label: "Open Design", group: "Panels and views", chord: k("b", { shift: true }) },
   { id: "spaces.open", label: "Open Spaces", group: "Panels and views", chord: k("p") },
   { id: "page.new", label: "New Page", group: "Panels and views", chord: k("p", { shift: true }) },
   { id: "issues.open", label: "Open issues", group: "Panels and views", chord: k("i") },
@@ -148,6 +149,7 @@ export const PREVIOUS_DEFAULTS: Partial<Record<ShortcutId, Chord | null>> = {
   "tab.reopen": null,
   "mode.toggle": null,
   "agent.update": null,
+  "design.open": null,
   // A new Page took ⌘⇧P, the chord beside ⌘P that opens Spaces.
   "project.next": k("p", { shift: true }),
   "page.new": null,

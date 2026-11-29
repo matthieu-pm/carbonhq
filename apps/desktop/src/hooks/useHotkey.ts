@@ -45,6 +45,7 @@ type HotkeyOptions = {
 const APP_WIDE: ReadonlySet<ShortcutId> = new Set([
   "settings",
   "session.new",
+  "design.open",
   "spaces.open",
   "page.new",
   "issues.open",
