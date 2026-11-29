@@ -61,16 +61,20 @@ export const CanvasInspector = memo(function CanvasInspector({
     );
   const range = selection?.id === layer.id && selection.text === layer.text && selection.start < selection.end ? selection : undefined;
   const selectedStyle = range ? layer.runs?.find(r => r.start <= range.start && r.end > range.start)?.style : undefined;
-  const style = (key: string, value: string) =>
-    update((l) => range && ["color", "fontSize", "fontWeight"].includes(key)
-      ? {...l, runs: styleRange(l, range.start, range.end, {[key]: value})}
-      : ({ ...l, style: { ...l.style, [key]: value } }));
+  const rangeFor = (key: string) =>
+    ["color", "fontSize", "fontWeight"].includes(key) ? range : undefined;
+  const style = (key: string, value: string) => {
+    const target = rangeFor(key);
+    update(l => target
+      ? {...l, runs: styleRange(l, target.start, target.end, {[key]: value})}
+      : {...l, style: {...l.style, [key]: value}});
+  };
   const field = (key: string, label: string, kinds: TokenKind[] = [], unit = "") => (
     <Field
       key={key}
       label={label}
-      value={selectedStyle?.[key] ?? layer.style[key] ?? ""}
-      tokens={range && ["fontSize", "fontWeight"].includes(key) ? [] : doc.tokens}
+      value={(rangeFor(key) ? selectedStyle?.[key] : undefined) ?? layer.style[key] ?? ""}
+      tokens={rangeFor(key) ? [] : doc.tokens}
       kinds={kinds}
       unit={unit}
       valid={(v) => CSS.supports(key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), v)}
