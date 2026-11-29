@@ -61,7 +61,7 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-/// v28 adds JSX, computed styles and image fill export.
+/// v28 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import and the design guide.
 pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
@@ -153,8 +153,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
-            Request::Canvas(canvas) if matches!(canvas.command,
-                canvas::CanvasCommand::ExportJsx { .. } | canvas::CanvasCommand::FillImage { .. } | canvas::CanvasCommand::Styles { .. }) => 28,
+            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,

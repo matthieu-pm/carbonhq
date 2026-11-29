@@ -1,6 +1,6 @@
 import sansFaces from "@fontsource-variable/geist/index.css?inline";
 import monoFaces from "@fontsource-variable/geist-mono/index.css?inline";
-import { degrees, localCssValue, readDocument, usesFlow } from "./document";
+import { boardLayerStyle, degrees, localCssValue, readDocument, usesFlow } from "./document";
 import { checkCanvasImportSize } from "./canvasSave";
 import { execute } from "./documentCommands";
 import { alignedOffset, columnsValue, flipVector, flowOf, gapPatch, paddingPatch, padPatch, rotated, sizingOf, switchFlow, withSizing } from "./layoutModel";
@@ -136,7 +136,7 @@ function effectEdit(doc, a) {
  * The headless board can't run components, so a React layer that hugs its content
  * measures as nothing. Refuse when one could change the answer, rather than report zero.
  */
-function measureHeadless(doc, layer, board, origin = "padding", exporting = false, inspect) {
+function validateMeasurement(doc, requested, exporting) {
   const hugs = l => l.kind === "React" && ["width", "height"].some(axis => sizingOf(l, axis) === "hug");
   if (doc.elements.some(hugs)) {
     const layers = new Map(doc.elements.map(l => [l.id, l]));
@@ -147,8 +147,10 @@ function measureHeadless(doc, layer, board, origin = "padding", exporting = fals
     }
     // Flow siblings share available space, including at ancestors of the selected layer.
     const pending = new Set();
-    for (let l = layer; l; l = layers.get(l.parent)) pending.add(l);
-    const exported = new Set(exporting ? [layer] : []);
+    for (const layer of requested) {
+      for (let l = layer; l && !pending.has(l); l = layers.get(l.parent)) pending.add(l);
+    }
+    const exported = new Set(exporting ? requested : []);
     for (const l of exported) for (const child of children.get(l.id) ?? []) exported.add(child);
     for (const l of exported) pending.add(l);
     for (const l of pending) {
@@ -156,7 +158,11 @@ function measureHeadless(doc, layer, board, origin = "padding", exporting = fals
       if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
     }
   }
-  return measureExport(doc, layer, board, origin, inspect);
+}
+
+function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
+  validateMeasurement(doc, [layer], exporting);
+  return measureExport(doc, layer, board, origin);
 }
 
 function apply(raw, command, input, board, parsed) {
@@ -164,15 +170,31 @@ function apply(raw, command, input, board, parsed) {
   if (group === "fill-image") return JSON.stringify({ data: fillImage(selected(readDocument(raw), a.id), a.effect) });
   if (group === "export-jsx" || group === "styles") {
     const doc = parsed ?? readDocument(raw);
-    const measure = (layer, inspect) => measureHeadless(doc, layer, board, "border", group === "export-jsx", inspect);
+    const measure = layer => measureHeadless(doc, layer, board, "border", true);
     if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a, measure) });
     const remaining = new Set(a.ids);
     const styles = Object.create(null);
-    for (const id of remaining) measure(selected(doc, id), nodes => {
+    const layers = new Map(doc.elements.map(layer => [layer.id, layer]));
+    const requested = Array.from(remaining, id => {
+      const layer = layers.get(id);
+      requireValue(layer, "Unknown layer: " + id);
+      return layer;
+    });
+    validateMeasurement(doc, requested, false);
+    for (const id of remaining) measureExport(doc, layers.get(id), board, "border", nodes => {
       for (const [key, node] of nodes) {
         if (!remaining.delete(key)) continue;
         const css = getComputedStyle(node);
-        styles[key] = Object.fromEntries(Array.from(css, name => [name, css.getPropertyValue(name)]));
+        const values = Object.fromEntries(Array.from(css, name => [name, css.getPropertyValue(name)]));
+        // Chromium enumerates longhands even when an authored shorthand has a computed value.
+        const layer = layers.get(key);
+        const authored = boardLayerStyle(layer, doc.tokens, usesFlow(layers.get(layer.parent)));
+        for (const property of Object.keys(authored)) {
+          const name = property.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+          const value = css.getPropertyValue(name);
+          if (value) values[name] = value;
+        }
+        styles[key] = values;
       }
     });
     return JSON.stringify({ data: styles });

@@ -901,6 +901,14 @@ var CanvasAgent = (function(exports) {
 		css.backdropFilter = css.WebkitBackdropFilter = backdrop.join(" ");
 		return css;
 	}
+	function vectorShadowFilter(layer, tokens) {
+		return layer.effects.filter((e) => e.enabled && e.kind === "Shadow").map(({ fields }) => "drop-shadow(" + [
+			"x",
+			"y",
+			"blur",
+			"color"
+		].map((k) => resolve(fields[k], tokens)).join(" ") + ")").join(" ");
+	}
 	function boardLayerStyle(layer, tokens, inFlow) {
 		return {
 			...layerAppearance(layer, tokens),
@@ -28227,6 +28235,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		const markup = exportSvg({
 			elements: [{
 				...layer,
+				effects: layer.effects.filter((e) => e.kind !== "Shadow"),
 				style: {
 					...layer.style,
 					rotate: "0deg",
@@ -28252,7 +28261,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				value = value.replace(/url\(#(\w+)\)/g, "url(#paint" + index + "-$1)");
 				return " " + name.replace(/-(\w)/g, (_, c) => c.toUpperCase()) + "=" + prop(value);
 			}).join("");
-			return "<" + node.tagName + attrs + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
+			const style = node === svg ? " style=" + prop({
+				display: "block",
+				filter: vectorShadowFilter(layer, tokens)
+			}) : "";
+			return "<" + node.tagName + attrs + style + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
 		}
 		return serialize(svg);
 	}
@@ -28296,7 +28309,10 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			const indent = "  ".repeat(depth);
 			let body;
 			if (layer.kind === "Text") return indent + "<span" + attrs + ">" + prop(layer.text) + "</span>";
-			if (layer.kind === "Video") return indent + "<video" + attrs + " src=" + prop(layer.video) + " />";
+			if (layer.kind === "Video") {
+				const poster = layer.poster ? " poster=" + prop(layer.poster) : "";
+				return indent + "<video" + attrs + " src=" + prop(layer.video) + poster + " />";
+			}
 			if (layer.kind === "Vector") body = vector(layer, tokens, index);
 			else if (layer.kind === "React") {
 				const name = "CanvasLayer" + index;
@@ -28728,7 +28744,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	* The headless board can't run components, so a React layer that hugs its content
 	* measures as nothing. Refuse when one could change the answer, rather than report zero.
 	*/
-	function measureHeadless(doc, layer, board, origin = "padding", exporting = false, inspect) {
+	function validateMeasurement(doc, requested, exporting) {
 		const hugs = (l) => l.kind === "React" && ["width", "height"].some((axis) => sizingOf(l, axis) === "hug");
 		if (doc.elements.some(hugs)) {
 			const layers = new Map(doc.elements.map((l) => [l.id, l]));
@@ -28738,8 +28754,8 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				children.get(l.parent).push(l);
 			}
 			const pending = /* @__PURE__ */ new Set();
-			for (let l = layer; l; l = layers.get(l.parent)) pending.add(l);
-			const exported = new Set(exporting ? [layer] : []);
+			for (const layer of requested) for (let l = layer; l && !pending.has(l); l = layers.get(l.parent)) pending.add(l);
+			const exported = new Set(exporting ? requested : []);
 			for (const l of exported) for (const child of children.get(l.id) ?? []) exported.add(child);
 			for (const l of exported) pending.add(l);
 			for (const l of pending) {
@@ -28747,22 +28763,39 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				if (usesFlow(l)) for (const child of children.get(l.id) ?? []) pending.add(child);
 			}
 		}
-		return measureExport(doc, layer, board, origin, inspect);
+	}
+	function measureHeadless(doc, layer, board, origin = "padding", exporting = false) {
+		validateMeasurement(doc, [layer], exporting);
+		return measureExport(doc, layer, board, origin);
 	}
 	function apply(raw, command, input, board, parsed) {
 		const { group, args: a } = JSON.parse(command);
 		if (group === "fill-image") return JSON.stringify({ data: fillImage(selected(readDocument(raw), a.id), a.effect) });
 		if (group === "export-jsx" || group === "styles") {
 			const doc = parsed ?? readDocument(raw);
-			const measure = (layer, inspect) => measureHeadless(doc, layer, board, "border", group === "export-jsx", inspect);
+			const measure = (layer) => measureHeadless(doc, layer, board, "border", true);
 			if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a, measure) });
 			const remaining = new Set(a.ids);
 			const styles = Object.create(null);
-			for (const id of remaining) measure(selected(doc, id), (nodes) => {
+			const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
+			validateMeasurement(doc, Array.from(remaining, (id) => {
+				const layer = layers.get(id);
+				requireValue(layer, "Unknown layer: " + id);
+				return layer;
+			}), false);
+			for (const id of remaining) measureExport(doc, layers.get(id), board, "border", (nodes) => {
 				for (const [key, node] of nodes) {
 					if (!remaining.delete(key)) continue;
 					const css = getComputedStyle(node);
-					styles[key] = Object.fromEntries(Array.from(css, (name) => [name, css.getPropertyValue(name)]));
+					const values = Object.fromEntries(Array.from(css, (name) => [name, css.getPropertyValue(name)]));
+					const layer = layers.get(key);
+					const authored = boardLayerStyle(layer, doc.tokens, usesFlow(layers.get(layer.parent)));
+					for (const property of Object.keys(authored)) {
+						const name = property.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+						const value = css.getPropertyValue(name);
+						if (value) values[name] = value;
+					}
+					styles[key] = values;
 				}
 			});
 			return JSON.stringify({ data: styles });

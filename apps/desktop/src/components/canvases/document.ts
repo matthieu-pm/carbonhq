@@ -147,6 +147,12 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
   return css;
 }
 
+export function vectorShadowFilter(layer: Layer, tokens: Token[]) {
+  return layer.effects.filter(e => e.enabled && e.kind === "Shadow").map(({ fields }) =>
+    "drop-shadow(" + ["x", "y", "blur", "color"].map(k => resolve(fields[k], tokens)).join(" ") + ")"
+  ).join(" ");
+}
+
 export function boardLayerStyle(layer: Layer, tokens: Token[], inFlow: boolean): CSSProperties {
   return {
     ...layerAppearance(layer, tokens),

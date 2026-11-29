@@ -1,4 +1,4 @@
-import { boardLayerStyle, usesFlow } from "./document";
+import { boardLayerStyle, usesFlow, vectorShadowFilter } from "./document";
 import { exportSvg } from "./svgExport";
 
 export function fillImage(layer, effectId) {
@@ -28,7 +28,7 @@ function attributes(style, tailwind) {
 
 function vector(layer, tokens, index) {
   const { width, height } = layer.path;
-  const neutral = { ...layer, style: { ...layer.style, rotate: "0deg", opacity: "1" } };
+  const neutral = { ...layer, effects: layer.effects.filter(e => e.kind !== "Shadow"), style: { ...layer.style, rotate: "0deg", opacity: "1" } };
   const markup = exportSvg({ elements: [neutral], tokens }, layer.id, new Map([[layer.id, { width, height, x: 0, y: 0 }]]));
   const svg = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
   svg.setAttribute("width", "100%");
@@ -43,7 +43,8 @@ function vector(layer, tokens, index) {
       const key = name.replace(/-(\w)/g, (_, c) => c.toUpperCase());
       return " " + key + "=" + prop(value);
     }).join("");
-    return "<" + node.tagName + attrs + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
+    const style = node === svg ? " style=" + prop({ display: "block", filter: vectorShadowFilter(layer, tokens) }) : "";
+    return "<" + node.tagName + attrs + style + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
   }
   return serialize(svg);
 }
@@ -77,7 +78,10 @@ export function exportCode(doc, root, options, measure) {
     const indent = "  ".repeat(depth);
     let body;
     if (layer.kind === "Text") return indent + "<span" + attrs + ">" + prop(layer.text) + "</span>";
-    if (layer.kind === "Video") return indent + "<video" + attrs + " src=" + prop(layer.video) + " />";
+    if (layer.kind === "Video") {
+      const poster = layer.poster ? " poster=" + prop(layer.poster) : "";
+      return indent + "<video" + attrs + " src=" + prop(layer.video) + poster + " />";
+    }
     if (layer.kind === "Vector") body = vector(layer, tokens, index);
     else if (layer.kind === "React") {
       const name = "CanvasLayer" + index;

@@ -99,6 +99,11 @@ try {
   run(["layer", "nudge", frame, "3", "-2"]);
   run(["layer", "resize", frame, "375px", "812px"]);
   run(["layer", "parent", frame, frame], /hierarchy/i);
+  const component = id("layer", "add", "React", page, "--parent", frame);
+  run(["layer", "sizing", component, "height", "hug"]);
+  for (const ids of [[text, component], [component, text]])
+    run(["styles", ...ids], /only the open board can measure/);
+  run(["layer", "remove", component]);
   const token = id("token", "add", "Radius", "Card", "12");
   run(["token", "rename", token, "Corner"]);
   const copy = id("token", "duplicate", token);
@@ -245,6 +250,7 @@ try {
   assert.match(video.poster,/^data:image\/jpeg;base64,/);
   const saved = run(["read"]);
   const committed = run(["preview","save"]).revision;
+  assert.ok(run(["export-jsx",videoId]).data.jsx.includes("poster={" + JSON.stringify(video.poster) + "}"));
   assert.equal(run(["layer","measure",image]).data.width,1);
   run(["--revision",saved.revision,"layer","shape-count",star,"11"], /revision changed/i);
   run(["--revision",committed,"layer","shape-count",star,"11"]);
