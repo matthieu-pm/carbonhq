@@ -30,6 +30,8 @@ import {
 import { SidebarFrame } from "@/components/layout/AppShell";
 import Segmented from "@/components/Segmented";
 import { Button } from "@/components/ui/button";
+import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { formatChord } from "@/lib/shortcuts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -87,6 +89,14 @@ function selectTool(state: ToolSelection, tool: Tool): ToolSelection {
   return { tool, picks: group ? { ...state.picks, [group.label]: tool } : state.picks };
 }
 
+function ToolMenuShortcut({ shortcut }: { shortcut: string }) {
+  if (!shortcut) return null;
+  const caps = formatChord({
+    key: shortcut.slice(-1), shift: shortcut.includes("⇧"), meta: shortcut.includes("⌘"), alt: false,
+  });
+  return <KbdGroup className="ml-auto">{caps.map(cap => <Kbd key={cap}>{cap}</Kbd>)}</KbdGroup>;
+}
+
 function ToolSlot({ group, selection, onPick, onImport }: {
   group: ToolGroup;
   selection: ToolSelection;
@@ -112,18 +122,18 @@ function ToolSlot({ group, selection, onPick, onImport }: {
             <ChevronDown />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" sideOffset={8} collisionPadding={8} className={group.label === "Shapes" ? "min-w-52" : undefined} aria-label={group.label + " tools"}>
+        <DropdownMenuContent side="top" sideOffset={8} collisionPadding={8} className="w-max min-w-0 max-w-(--radix-dropdown-menu-content-available-width)" aria-label={group.label + " tools"}>
           <DropdownMenuRadioGroup value={choice.name}>
             {group.tools.map(({ name, key, icon: ToolIcon }) => (
               <DropdownMenuRadioItem key={name} value={name} onSelect={() => onPick(name)}
                 className="pl-7 pr-2 [&_[data-slot=dropdown-menu-radio-item-indicator]]:left-1.5 [&_[data-slot=dropdown-menu-radio-item-indicator]]:right-auto">
-                <ToolIcon />{name}<span className="ml-auto text-xs text-muted-foreground">{key}</span>
+                <ToolIcon />{name}<ToolMenuShortcut shortcut={key} />
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
           {group.label === "Shapes" && (
             <DropdownMenuItem className="pl-7 pr-2" onSelect={onImport}>
-              <ImageIcon />Image/video/SVG…<span className="ml-auto text-xs text-muted-foreground">⇧⌘K</span>
+              <ImageIcon />Image/video/SVG…<ToolMenuShortcut shortcut="⇧⌘K" />
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>

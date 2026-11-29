@@ -242,7 +242,7 @@
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px 8px;
   padding: 5px 6px;
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-xl);
@@ -318,9 +318,24 @@
 .ce-tool-group {
   display: inline-flex;
   align-items: center;
+  border-radius: var(--radius-md);
+}
+.ce-tool-group:has([aria-pressed="true"]) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.ce-tool-group:has([aria-pressed="true"]) .ce-tool-chevron {
+  color: inherit;
+}
+.ce-tool-group > .ce-icon:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .ce-toolbar .ce-tool-chevron {
-  width: 24px;
+  width: 20px;
+  padding-inline-end: 2px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 .ce-toolbar .ce-tool-chevron svg {
   width: 12px;
