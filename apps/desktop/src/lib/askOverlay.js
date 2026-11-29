@@ -237,14 +237,15 @@ function mountAsk(surface) {
       comment.style.display = "none";
     }
 
+    const bounds = surface?.toolbarBounds?.();
     if (barAt) {
       const size = viewport();
       bar.style.left = Math.max(0, Math.min(barAt.x, size.width - bar.offsetWidth - 4)) + "px";
-      bar.style.top = Math.max(0, Math.min(barAt.y, size.height - bar.offsetHeight - 4)) + "px";
+      bar.style.top = Math.max(bounds?.top ?? 0, Math.min(barAt.y, (bounds?.bottom ?? size.height - 4) - bar.offsetHeight)) + "px";
       bar.style.transform = "";
     } else {
       bar.style.left = "50%";
-      bar.style.top = (board ? 44 : viewport().height - 64) + "px";
+      bar.style.top = (bounds?.top ?? (board ? 44 : viewport().height - 64)) + "px";
       bar.style.transform = "translateX(-50%)";
     }
   }
@@ -568,8 +569,9 @@ function mountAsk(surface) {
   }
 
   const api = { stop, close, shot: shown, render };
-  if (!surface) window.__carbonAnnotate = api;
   render();
+  if (surface) return { ...api, toolbar: bar };
+  window.__carbonAnnotate = api;
   return api;
 }
 

@@ -32,13 +32,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { canvasKey, type CanvasFile } from "@/hooks/useCanvasLibrary";
-import { CanvasComposerSlot } from "@/lib/canvasChat";
+import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
 import type { Project } from "@/types/events";
 import { useCanvasDocument } from "./useCanvasDocument";
 import { CanvasTheme } from "./CanvasTheme";
 import { CanvasInspector } from "./CanvasInspector";
 import { CanvasBoard, type Tool } from "./CanvasBoard";
 import { CanvasCamera, zoomAt, initialView } from "./canvasCamera";
+import { CanvasToolPalette } from "./CanvasToolPalette";
 import { ToolButton } from "./EditorControls";
 import { uid } from "./document";
 import { pageLayers, graphicsScene } from "./graphicsScene";
@@ -90,6 +91,7 @@ export function CanvasEditor({
   const embedded = useContext(EmbeddedCanvas);
   const { doc, preview, error, saving, conflict, session } = useCanvasDocument(file);
   const composer = useContext(CanvasComposerSlot);
+  const askTarget = useContext(CanvasCommentTarget);
   useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
   const [mode, setMode] = useState<"Design" | "Theme">("Design");
   const [tool, setTool] = useState<Tool>("Select");
@@ -427,14 +429,6 @@ export function CanvasEditor({
       {doc && page ? (
         <>
           <div className="ce-stage">
-            {embedded && <div className="absolute left-2 top-2 z-2 flex max-w-[calc(100%-1rem)] items-center gap-2 rounded-md bg-background/90 px-2 py-1 text-xs">
-              <span className="truncate">{file.name}</span>
-              {doc.pages.length > 1 && <select aria-label="Canvas page" value={page.id} onChange={e => activate(e.target.value)}>
-                {doc.pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>}
-              <button type="button" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={fit}>Fit</button>
-            </div>}
-            {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
             <CanvasBoard
               askActive={renderer !== "Compare" || !askReference} selectAskBoard={setAskReference}
               vectorControls={vectorControls}
@@ -453,12 +447,20 @@ export function CanvasEditor({
             {renderer === "Compare" && <CanvasBoard reference askActive={askReference} selectAskBoard={setAskReference} graphics={false} scene={scene} agentScene={boardScene}
               doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick}
               camera={camera} session={session} />}
-            <div className="ce-bottom">
-              {composer}
-              <div className="ce-toolbar" role="toolbar" aria-label="Canvas tools">
+            <div className="ce-hud">
+              {embedded && <div className="ce-page-switcher flex max-w-full self-start items-center gap-2 rounded-md bg-background/90 px-2 py-1 text-xs">
+                <span className="truncate">{file.name}</span>
+                {doc.pages.length > 1 && <select aria-label="Canvas page" value={page.id} onChange={e => activate(e.target.value)}>
+                  {doc.pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>}
+                <button type="button" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={fit}>Fit</button>
+              </div>}
+              {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
+              <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
                 <input hidden type="file" accept=".svg,image/svg+xml" multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
                 <ToolButton label="Import SVG…" onClick={svg.pick}><FileUp /></ToolButton>
                 {(!controlsOpen || embedded) && svgActions}
+                <span aria-hidden className="ce-tool-divider" />
                 {tools.map(({ name, key, icon: Icon }) => (
                   <ToolButton
                     key={name}
@@ -470,7 +472,8 @@ export function CanvasEditor({
                     <Icon />
                   </ToolButton>
                 ))}
-              </div>
+              </CanvasToolPalette>
+              {composer}
             </div>
           </div>
           {!embedded && <aside className="ce-inspector" hidden={!controlsOpen} aria-label="Canvas inspector">
@@ -517,13 +520,16 @@ export function CanvasEditor({
           </aside>}
         </>
       ) : (
-        <div className="ce-load" role={error ? "alert" : "status"}>
-          {error || "Opening canvas…"}
-          {error && (
-            <Button size="sm" onClick={() => void session.load()}>
-              Retry
-            </Button>
-          )}
+        <div className="ce-stage">
+          <div className="ce-load" role={error ? "alert" : "status"}>
+            {error || "Opening canvas…"}
+            {error && (
+              <Button size="sm" onClick={() => void session.load()}>
+                Retry
+              </Button>
+            )}
+          </div>
+          {composer && <div className="ce-hud justify-end">{composer}</div>}
         </div>
       )}
     </section>

@@ -13,6 +13,7 @@ type Message =
 
 export default function mountAsk(surface: {
   board: HTMLElement;
+  toolbarBounds?: () => { top: number; bottom: number };
   init: { items: AskItem[]; bar: Point | null };
   title: string;
   url: string;
@@ -20,4 +21,4 @@ export default function mountAsk(surface: {
   toWorld: (p: Shape) => Shape;
   toView: (p: Shape) => Shape;
   onMessage: (message: Message) => void;
-}): { close(): void; render(): void; shot(id: number): void };
+}): { toolbar: HTMLElement; close(): void; render(): void; shot(id: number): void };

@@ -217,56 +217,71 @@
   flex: 1;
   min-width: 0;
   container: ce-stage / inline-size;
-  --ce-tools-w: 260px;
 }
-/* Composer and tools share the bottom edge. Stacked by default: the composer
-   at the right, the tools centred above it. Where the stage is wide enough
-   for both on one line, the tools go back to the stage's centre and the
-   composer narrows to the room left of them, capped at its full 608px. */
-.ce-bottom {
+.ce-hud {
   position: absolute;
-  inset: auto 14px 14px;
+  inset: 0;
   z-index: 2;
   display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-end;
+  flex-direction: column;
   gap: 8px;
+  padding: 12px;
   pointer-events: none;
 }
-.ce-bottom > * {
-  pointer-events: auto;
-}
-.ce-composer {
-  --ce-composer-radius: calc(var(--radius) * 2.1);
-  width: min(608px, 100%);
-}
-.ce-bottom > .ce-toolbar {
-  align-self: center;
-}
-/* 984px is where the room right of the centred tools first holds a 340px
-   composer: (984 - 28) / 2 - 260 / 2 - 8. */
-@container ce-stage (min-width: 984px) {
-  .ce-bottom > .ce-toolbar {
-    position: absolute;
-    left: 50%;
-    bottom: 0;
-    transform: translateX(-50%);
-  }
-  .ce-composer {
-    width: min(608px, calc(50% - var(--ce-tools-w) / 2 - 8px));
-  }
+.ce-page-switcher, .ce-stage-notices { pointer-events: auto; }
+.ce-palette-track {
+  flex: 1 0 auto;
+  min-width: 0;
 }
 .ce-toolbar {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  min-height: 44px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
+  padding: 5px 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
   background: var(--popover);
   box-shadow: var(--shadow-surface);
-  backdrop-filter: blur(24px);
-  z-index: 1;
+  pointer-events: auto;
+}
+.ce-grip {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  cursor: grab;
+  touch-action: none;
+}
+.ce-grip:active { cursor: grabbing; }
+.ce-tool-divider {
+  height: 16px;
+  margin-inline: 3px;
+  border-inline-start: 1px solid var(--hairline);
+}
+.ce-composer {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 0;
+  min-width: 0;
+}
+.ce-composer > :is(section, button) {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+}
+.ce-composer [data-composer-toolbar] { flex-wrap: wrap; }
+.ce-composer > section > :last-child {
+  min-height: 0;
+  flex-shrink: 1;
 }
 .ce-icon {
   width: 24px;
@@ -300,21 +315,9 @@
   width: 18px;
   height: 18px;
 }
-/* The thumb is the card colour in light mode, which is the bar's own, so the pick reads as a recess. */
 .ce-toolbar .ce-icon[aria-pressed="true"] {
-  background: var(--surface-well);
-}
-/* Splits navigation tools (Select, Hand) from drawing tools. */
-.ce-toolbar .ce-icon:nth-child(3) {
-  margin-left: 13px;
-  position: relative;
-}
-.ce-toolbar .ce-icon:nth-child(3)::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  height: 16px;
-  border-left: 1px solid var(--hairline);
+  background: var(--accent);
+  color: var(--accent-foreground);
 }
 .ce-board {
   position: relative;
@@ -417,9 +420,6 @@
   display: none;
 }
 .ce-stage-notices {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 1;
   background: var(--background);
 }
 .ce-inspector-head {

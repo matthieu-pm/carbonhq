@@ -62,6 +62,9 @@ const attachment = (path: string): Attachment => ({
     const cmd = wrapped ? (outerArgs.cmd as string) : outer;
     const args = (wrapped ? outerArgs.args : outerArgs) as Record<string, unknown>;
     if (cmd === "canvas_snapshot") return { ...attachment("ask.png"), isImage: true, preview: "data:image/png;base64," + args.png };
+    if (cmd === "list_slash_commands") return [{ name: "review", description: "Review the changes", argumentHint: "", aliases: [] }];
+    if (cmd === "list_mcp_mentions") return [{ name: "design", scope: "project" }];
+    if (cmd === "warm_file_index") return null;
     if (cmd === "read_canvas_document") return saved;
     if (cmd === "save_canvas_document") {
       saved = String(args.content);
@@ -79,9 +82,6 @@ const attachment = (path: string): Attachment => ({
 
 const widths = { Wide: "100%", Medium: "1100px", Narrow: "760px", Tight: "380px" } as const;
 
-/// The canvas editor with the floating composer in its stage: the two-row card,
-/// its conversation menu, collapse, attachments, options and send. Sends land in
-/// the log under the bar after a short wait, so the in-flight state is visible.
 function Demo() {
   const dock = useCanvasChat(canvasKey(file))!;
   const [width, setWidth] = useState<keyof typeof widths>("Wide");
@@ -94,6 +94,15 @@ function Demo() {
       file={file}
       dock={dock}
       items={sessions}
+      cwd={file.project}
+      harness="codex"
+      issueTrackers={{ linear: false, github: false }}
+      transcript={() => (
+        <div className="h-full overflow-auto p-3">
+          {log.filter(line => line.startsWith(dock.active + ":")).map((line, index) =>
+            <p key={index}>{line.slice(dock.active.length + 2)}</p>)}
+        </div>
+      )}
       modelTakesImages
       busy={busy}
       send={async (text, attachments, annotations) => {

@@ -21,6 +21,7 @@ import SlashCommandMenu from "@/components/composer/SlashCommandMenu";
 import { Button } from "@/components/ui/button";
 import {
   addAttachmentPaths,
+  droppedAttachmentPaths,
   attachmentKey,
   readAttachments,
   clearAttachments,
@@ -177,6 +178,8 @@ type ChatInputProps = {
   /// when the user switches. `null` is the new task's own draft, not the
   /// absence of one.
   sessionId?: string | null;
+  /** A canvas draft stays with its file when its primary conversation is replaced. */
+  draftKey?: string | null;
   /// No session yet, so the composer leads the new-task home. The card grows a
   /// control row of its own: the text sits on top with room for a few lines,
   /// and the toolbar, dictation and Send share the row under it — in a session
@@ -208,6 +211,8 @@ type ChatInputProps = {
   /// Hidden while another composer has the screen — the canvas's, today. A
   /// window-wide drop and ⌘-attach then belong to that one, not to this tray.
   away?: boolean;
+  /** Canvas owns file drops and keyboard shortcuts, including while the card is minimised. */
+  canvasInputRef?: (el: HTMLElement | null) => void;
   /// Drawn inside the floating card on a tab that is not Chat: the card is the
   /// surface, so this drops its own frame, margins and the handoff row.
   floating?: boolean;
@@ -267,6 +272,7 @@ export default function ChatInput({
   dictation,
   dictating = false,
   away = false,
+  canvasInputRef,
   notice,
   pending,
   agentUpdate,
@@ -276,6 +282,7 @@ export default function ChatInput({
   handoff,
   busy = false,
   sessionId = null,
+  draftKey = sessionId,
   isNewTask = false,
   target = null,
   placeholder,
@@ -286,7 +293,7 @@ export default function ChatInput({
   onRemoveWorktree,
   floating = false,
 }: ChatInputProps) {
-  const [message, setMessage] = useDraft(sessionId);
+  const [message, setMessage] = useDraft(draftKey);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
   // Past one line the text takes the card's whole width and the controls drop
@@ -350,7 +357,7 @@ export default function ChatInput({
 
   const [recent, recordCommand] = useRecentCommands();
 
-  const attachKey = attachmentKey(sessionId, cwd);
+  const attachKey = attachmentKey(draftKey, cwd);
   const attachments = useAttachments(attachKey);
   const annotations = useAnnotations(attachKey);
   const server = serverOfPath(cwd ?? "");
@@ -617,17 +624,17 @@ export default function ChatInput({
   };
 
   useEffect(() => {
-    editorRef.current?.focus();
+    if (!canvasInputRef) editorRef.current?.focus();
     // The draft that just came back is text this composer has never had a caret
     // in, so the picker state left over from the session being switched away
     // from describes nothing here. Landing at the end is also where typing
     // resumes: a draft is an unfinished sentence.
     setCaret(messageRef.current.length);
     setDismissed(false);
-  }, [sessionId]);
+  }, [sessionId, canvasInputRef]);
 
   // ⌥ as well as ⌘, so the chord can't collide with the webview's own ⌘O.
-  useHotkey("attach", () => void pickAttachments(attachKey), { enabled: !away });
+  useHotkey("attach", () => void pickAttachments(attachKey), { enabled: !away && !canvasInputRef });
 
   // What Esc does, wherever focus is. Held in a ref so the listener below can
   // register once and still read current state. Returns whether it consumed the
@@ -691,17 +698,17 @@ export default function ChatInput({
   }, [away]);
 
   useEffect(() => {
-    if (away) return;
+    if (away || canvasInputRef) return;
     document.addEventListener("keydown", typeIntoComposer);
     return () => document.removeEventListener("keydown", typeIntoComposer);
-  }, [away]);
+  }, [away, canvasInputRef]);
 
   // The drop target is the whole window, not the card: a file aimed at the
   // composer while the transcript fills the screen would otherwise have to be
   // dropped on a 60px strip. The card is where the affordance is drawn, because
   // that is where the file is about to land.
   useEffect(() => {
-    if (archived || away) return;
+    if (archived || away || canvasInputRef) return;
 
     let unlisten: (() => void) | null = null;
     let live = true;
@@ -727,7 +734,7 @@ export default function ChatInput({
           setDragging(true);
         } else if (event.payload.type === "drop") {
           setDragging(false);
-          void addAttachmentPaths(attachKey, event.payload.paths);
+          void addAttachmentPaths(attachKey, droppedAttachmentPaths(event.payload));
         } else {
           setDragging(false);
         }
@@ -744,7 +751,7 @@ export default function ChatInput({
       live = false;
       unlisten?.();
     };
-  }, [attachKey, archived, away]);
+  }, [attachKey, archived, away, canvasInputRef]);
 
   // `busy` no longer gates this: a prompt typed into a running turn is queued
   // rather than refused, and the CLI folds it into that turn on its own.
@@ -1106,7 +1113,7 @@ export default function ChatInput({
                   // back from `App`, which has no route to this element.
                   innerRef={(el) => {
                     editorRef.current = el;
-                    registerComposer(el);
+                    (canvasInputRef ?? registerComposer)(el);
                   }}
                   value={message}
                   caret={caret}

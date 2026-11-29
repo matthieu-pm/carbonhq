@@ -1,12 +1,12 @@
 import type { SessionIndexItem } from "@/types/events";
-import { createContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { channel } from "./channel";
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 import { invoke, serverOfPath } from "./transport";
 import { canvasKey, type CanvasFile } from "./canvasFile";
 
 export type CanvasChatTab = { id: string; draft: boolean };
-type Dock = { open: boolean; active: string; tabs: CanvasChatTab[] };
+type Dock = { minimized?: boolean; open: boolean; active: string; tabs: CanvasChatTab[] };
 const storageKey = "carbon.canvas.conversations";
 const docks = readLocalStorage<Record<string, Dock>>(storageKey, {});
 const changed = channel<void>();
@@ -53,15 +53,20 @@ export function isCanvasChat(sessionId: string) {
 
 export function useCanvasChat(key: string | null) {
   const dock = useSyncExternalStore(changed.subscribe, () => (key ? dockFor(key) : null));
+  const setMinimized = useCallback((minimized: boolean) => {
+    if (key && !!dockFor(key).minimized !== minimized) update(key, d => ({ ...d, minimized }));
+  }, [key]);
   if (!key || !dock) return null;
   return {
     ...dock,
-    setOpen: (open: boolean) => update(key, (d) => ({ ...d, open })),
+    setOpen: (open: boolean) => update(key, (d) => ({ ...d, open, minimized: open ? false : d.minimized })),
+    setMinimized,
     select: (id: string) => update(key, (d) => ({ ...d, active: id })),
     add: (id: string, draft: boolean) =>
       update(key, (d) => ({
         ...d,
         open: true,
+        minimized: false,
         active: id,
         tabs: d.tabs.some((t) => t.id === id) ? d.tabs : [...d.tabs, { id, draft }],
       })),
@@ -124,10 +129,10 @@ export function useCanvasConversationChoices(project: string, open: boolean) {
   return { choices, error };
 }
 
-let canvasInput: HTMLTextAreaElement | null = null;
+let canvasInput: HTMLElement | null = null;
 
 /// Called by the floating composer's text box; `null` on unmount.
-export function registerCanvasComposer(el: HTMLTextAreaElement | null) {
+export function registerCanvasComposer(el: HTMLElement | null) {
   canvasInput = el;
 }
 

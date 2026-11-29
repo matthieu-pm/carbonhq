@@ -33,9 +33,9 @@ export function useCanvasDesktop(ui: Desktop) {
             visible: ui.visible,
             tabs: library.tabs,
             active: active ?? null,
-            inspector: !!active && ui.visible && ui.controls && !dock?.open,
+            inspector: !!active && ui.visible && ui.controls,
             sidebar: ui.sidebar,
-            chat: ui.visible && !!dock?.open,
+            chat: ui.visible && !!dock?.open && !dock.minimized,
             library: ui.visible ? canvasWindowPart("library", req) : null,
             editor: ui.visible && active ? await canvasWindowPart("editor", req) : null,
           };
@@ -117,14 +117,13 @@ export function useCanvasDesktop(ui: Desktop) {
     }
     if (command.group !== "chat") markUsed(active);
     if (command.group === "view" && command.args.op === "width") {
-      if (command.args.panel === "chat" && dock?.open) return canvasWindowPart("chat", req);
+      if (command.args.panel === "chat" && dock?.open && !dock.minimized) return canvasWindowPart("chat", req);
       throw Error("Choose an open sidebar or chat panel.");
     }
     if (command.group === "view" && command.args.op === "panel") {
       const { panel, visibility: value } = command.args;
       const show = visibility(value);
       if (panel === "inspector") {
-        if (show) dock?.setOpen(false);
         ui.setControls(show);
         return;
       }

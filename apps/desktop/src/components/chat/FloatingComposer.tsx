@@ -18,7 +18,7 @@ import type { SessionIndexItem } from "@/types/events";
 const GAP = 12;
 const MIN_W = 360;
 const MIN_H = 280;
-const DEFAULT_SIZE = { width: 520, height: 560 };
+export const DEFAULT_FLOATING_SIZE = { width: 520, height: 560 };
 /// How far the top edge must travel up before a collapsed card opens.
 const OPEN_PULL = 24;
 
@@ -42,7 +42,9 @@ export default function FloatingComposer({
   actions,
   transcript,
   composer,
+  canvas = false,
 }: {
+  canvas?: boolean;
   item: SessionIndexItem | null;
   busy: boolean;
   actions: Omit<SessionActions, "onRename"> & { onRename: (title: string) => void };
@@ -50,27 +52,11 @@ export default function FloatingComposer({
   transcript?: () => ReactNode;
   composer: ReactNode;
 }) {
-  const [stored, setStored] = useLocalStorage<Size>("carbon.floatingComposer.size", DEFAULT_SIZE);
+  const [stored, setStored] = useLocalStorage<Size>("carbon.floatingComposer.size", DEFAULT_FLOATING_SIZE);
   const [open, setExpanded] = useLocalStorage("carbon.floatingComposer.expanded", false);
   const expanded = open && !!item;
   const [hidden, setHidden] = useLocalStorage("carbon.floatingComposer.hidden", false);
-  // The size mid-drag, written to storage once on release.
-  const [live, setLive] = useState<Size | null>(null);
-  // Which edges are lit: the hovered handle's, held through its drag.
-  const [hovered, setHovered] = useState<Edges | null>(null);
-  const [dragging, setDragging] = useState<Edges | null>(null);
-  const lit = dragging ?? hovered;
   const [renaming, setRenaming] = useState(false);
-  const card = useRef<HTMLDivElement>(null);
-  const surface = useRef<HTMLElement>(null);
-  const room = useRoom(card, hidden);
-  useBrowserHole(surface, hidden);
-  const minWidth = Math.max(MIN_W, useToolbarFloor(surface, hidden, item?.sessionId));
-
-  const size = live ?? stored;
-  const width = clamp(size.width, minWidth, room.width - GAP * 2);
-  const height = clamp(size.height, MIN_H, room.height - GAP * 2);
-
   useEffect(() => setRenaming(false), [item?.sessionId]);
   useEffect(() => {
     const reveal = () => setHidden(false);
@@ -78,19 +64,91 @@ export default function FloatingComposer({
     return () => window.removeEventListener(REVEAL, reveal);
   }, [setHidden]);
 
+  const heading = (
+    <>
+      {item ? (
+        <AgentIcon harness={item.harness} server={serverOfPath(item.cwd)} className="pointer-events-none relative size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <MessageCircle className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      {!item ? (
+        <span className="ml-1 min-w-0 truncate text-ui font-medium">New task</span>
+      ) : renaming ? (
+        <RenameField
+          title={item.title}
+          onDone={(title) => {
+            setRenaming(false);
+            if (title && title !== item.title) actions.onRename(title);
+          }}
+        />
+      ) : (
+        <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{item.title}</span>
+      )}
+      {item && (
+        <SessionMenu item={item} busy={busy} actions={{ ...actions, onRename: () => setRenaming(true) }}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Task options"
+            className="relative shrink-0 text-muted-foreground"
+          >
+            <ChevronDown className="size-3.5" />
+          </Button>
+        </SessionMenu>
+      )}
+    </>
+  );
+  return <FloatingComposerCard heading={heading} busy={busy} transcript={item ? transcript : undefined} composer={composer}
+    stored={stored} setStored={setStored} expanded={expanded} setExpanded={setExpanded}
+    hidden={hidden} setHidden={setHidden} session={item?.sessionId} canvas={canvas} />;
+}
+
+export function FloatingComposerCard({
+  heading, busy, transcript, composer, stored, setStored, expanded, setExpanded, hidden, setHidden, session, canvas = false,
+}: {
+  heading: ReactNode;
+  busy: boolean;
+  transcript?: () => ReactNode;
+  composer: ReactNode;
+  stored: Size;
+  setStored: (size: Size) => void;
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+  hidden: boolean;
+  setHidden: (hidden: boolean) => void;
+  session?: string;
+  canvas?: boolean;
+}) {
+  // The size mid-drag, written to storage once on release.
+  const [live, setLive] = useState<Size | null>(null);
+  // Which edges are lit: the hovered handle's, held through its drag.
+  const [hovered, setHovered] = useState<Edges | null>(null);
+  const [dragging, setDragging] = useState<Edges | null>(null);
+  const lit = dragging ?? hovered;
+  const card = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLElement>(null);
+  const room = useRoom(card, hidden, canvas);
+  useBrowserHole(surface, hidden, !canvas);
+  const minWidth = Math.max(MIN_W, useToolbarFloor(surface, hidden, session));
+
+  const size = live ?? stored;
+  const width = clamp(size.width, minWidth, room.width - GAP * 2);
+  const height = clamp(size.height, MIN_H, room.height - GAP * 2);
+
   const startResize = (e: React.PointerEvent, edges: Edges) => {
     const box = surface.current;
     if (!box || e.button !== 0) return;
     e.preventDefault();
     setDragging(edges);
-    const from = { x: e.clientX, y: e.clientY, width, height: box.offsetHeight };
+    const from = { x: e.clientX, y: e.clientY, width: box.offsetWidth, height: box.offsetHeight };
     let opened = expanded;
     let last: Size = { width, height: opened ? height : stored.height };
     const move = (ev: PointerEvent) => {
       const pulled = from.y - ev.clientY;
       // A collapsed card has no height of its own to grow; pulling its top
       // edge far enough is asking to see the conversation.
-      if (edges.top && !opened && item && pulled > OPEN_PULL) {
+      if (edges.top && !opened && transcript && pulled > OPEN_PULL) {
         opened = true;
         setExpanded(true);
       }
@@ -119,7 +177,7 @@ export default function FloatingComposer({
 
   if (hidden) {
     return (
-      <div ref={card} className="pointer-events-none absolute inset-0 z-30">
+      <div ref={card} className={canvas ? "ce-composer" : "pointer-events-none absolute inset-0 z-30"}>
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -127,7 +185,7 @@ export default function FloatingComposer({
               type="button"
               aria-label="Show composer"
               onClick={() => setHidden(false)}
-              style={{ right: GAP, bottom: GAP }}
+              style={canvas ? undefined : { right: GAP, bottom: GAP }}
               className="group pointer-events-auto absolute flex size-9 cursor-pointer items-center justify-center rounded-full border border-edge-surface bg-composer p-[3px] text-foreground shadow-(--shadow-surface) backdrop-blur-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               {/* The hover fill sits inset from the rim, a disc inside the disc. */}
@@ -146,11 +204,11 @@ export default function FloatingComposer({
   const handle = "absolute z-20 touch-none";
   return (
     // The inset layer measures the column; only the card takes the pointer.
-    <div ref={card} className="pointer-events-none absolute inset-0 z-30">
+    <div ref={card} className={canvas ? "ce-composer" : "pointer-events-none absolute inset-0 z-30"}>
       <section
         ref={surface}
         aria-label="Composer"
-        style={{ right: GAP, bottom: GAP, width, height: expanded ? height : undefined }}
+        style={{ right: canvas ? undefined : GAP, bottom: canvas ? undefined : GAP, width, height: expanded ? height : undefined }}
         className="pointer-events-auto absolute flex flex-col rounded-2xl border border-edge-surface bg-composer shadow-(--shadow-surface) backdrop-blur-xl"
       >
         {([
@@ -186,7 +244,7 @@ export default function FloatingComposer({
         {/* The toggle lies under the row's controls, so a click anywhere on
             the row that is not one of them folds the conversation. */}
         <div className="relative flex h-12 shrink-0 items-center gap-1 pr-2 pl-3.5">
-          {item && (
+          {transcript && (
             <button
               type="button"
               aria-expanded={expanded}
@@ -195,37 +253,7 @@ export default function FloatingComposer({
               className="absolute inset-0 cursor-pointer rounded-t-2xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           )}
-          {item ? (
-            <AgentIcon harness={item.harness} server={serverOfPath(item.cwd)} className="pointer-events-none relative size-4 shrink-0 text-muted-foreground" />
-          ) : (
-            <MessageCircle className="size-4 shrink-0 text-muted-foreground" />
-          )}
-          {!item ? (
-            <span className="ml-1 min-w-0 truncate text-ui font-medium">New task</span>
-          ) : renaming ? (
-            <RenameField
-              title={item.title}
-              onDone={(title) => {
-                setRenaming(false);
-                if (title && title !== item.title) actions.onRename(title);
-              }}
-            />
-          ) : (
-            <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{item.title}</span>
-          )}
-          {item && (
-            <SessionMenu item={item} busy={busy} actions={{ ...actions, onRename: () => setRenaming(true) }}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Task options"
-                className="relative shrink-0 text-muted-foreground"
-              >
-                <ChevronDown className="size-3.5" />
-              </Button>
-            </SessionMenu>
-          )}
+          {heading}
           <span className="flex-1" />
           {busy && <Orb state="working" label="Working" size={16} className="pointer-events-none relative mr-1" />}
           <span className="relative">
@@ -274,10 +302,10 @@ function RenameField({ title, onDone }: { title: string; onDone: (title: string 
 
 /// Tells the browser where the card is, so a page under it is cut away and
 /// the card stays on top. A picker open above the text is part of the card.
-function useBrowserHole(ref: React.RefObject<HTMLElement | null>, hidden: boolean) {
+function useBrowserHole(ref: React.RefObject<HTMLElement | null>, hidden: boolean, enabled: boolean) {
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !enabled) return;
     let frame = 0;
     const report = () => {
       const r = el.getBoundingClientRect();
@@ -310,7 +338,7 @@ function useBrowserHole(ref: React.RefObject<HTMLElement | null>, hidden: boolea
       window.removeEventListener("resize", soon);
       setBrowserHole(null);
     };
-  }, [ref, hidden]);
+  }, [ref, hidden, enabled]);
 }
 
 /// The narrowest card that still fits the toolbar's pickers side by side.
@@ -356,10 +384,10 @@ function useToolbarFloor(ref: React.RefObject<HTMLElement | null>, hidden: boole
 }
 
 /// The column the card floats in, so it never grows past it.
-function useRoom(ref: React.RefObject<HTMLDivElement | null>, hidden: boolean): Size {
+function useRoom(ref: React.RefObject<HTMLDivElement | null>, hidden: boolean, canvas: boolean): Size {
   const [room, setRoom] = useState<Size>({ width: Infinity, height: Infinity });
   useLayoutEffect(() => {
-    const el = ref.current;
+    const el = canvas ? ref.current?.parentElement : ref.current;
     if (!el) return;
     const read = () => {
       // A hidden column reads zero; keep the last real size.
@@ -369,7 +397,7 @@ function useRoom(ref: React.RefObject<HTMLDivElement | null>, hidden: boolean): 
     const observer = new ResizeObserver(read);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [ref, hidden]);
+  }, [ref, hidden, canvas]);
   return room;
 }
 

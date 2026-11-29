@@ -140,7 +140,6 @@ import {
   replaceDeletedCanvasChat,
   useCanvasChat,
 } from "@/lib/canvasChat";
-import { CanvasChatPanel } from "@/components/canvases/CanvasChat";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
@@ -729,12 +728,9 @@ function App() {
   const canvasFile = canvasLibrary.active;
   const canvasDock = useCanvasChat(canvasFile ? canvasKey(canvasFile) : null);
   const canvasTab = canvasDock?.tabs.find(tab => tab.id === canvasDock.active);
-  const canvasChatVisible = !!canvasDock?.open && canvasEditorOpen;
+  const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
-  const toggleCanvasControls = () => {
-    if (canvasDock?.open) { canvasDock.setOpen(false); setCanvasControlsOpen(true); }
-    else setCanvasControlsOpen(open => !open);
-  };
+  const toggleCanvasControls = () => setCanvasControlsOpen(open => !open);
   useHotkey("panel.toggle", toggleCanvasControls, { enabled: canvasEditorOpen, page: true });
   const openCanvasHome = () => {
     setDesignPlace("home");
@@ -3049,13 +3045,25 @@ function App() {
     void recorder.cancel();
     return true;
   };
-  const canvasComposer = canvasComposerKey && canvasFile && canvasDock && canvasTab && (
+  const canvasItem = canvasItems.find(item => item.sessionId === canvasTab?.id);
+  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem) : null;
+  const canvasComposer = canvasModel && canvasFile && canvasDock && canvasTab && (
     <CanvasComposer
       key={canvasKey(canvasFile)}
       file={canvasFile}
       dock={canvasDock}
       items={canvasItems}
-      modelTakesImages={canvasModelFor(serverOfPath(canvasFile.project), canvasItems.find(i => i.sessionId === canvasTab.id)).model?.acceptsImages ?? true}
+      transcript={() => <Chat key={canvasTab.id} {...paneState(canvasTab.id)} {...paneChat} crowded rail={false}
+        onOpenSession={id => goToSession(() => void handleSelectSessionIndexItem(id))}
+        onOpenPlan={() => openCanvasSessionPanel("plan")}
+        onOpenSubagentPanel={() => openCanvasSessionPanel("more")}
+        onOpenSubagent={id => openCanvasSessionPanel("more", id)}
+        onSendNow={() => void invoke("interrupt_session", { sessionId: canvasTab.id }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
+      />}
+      cwd={canvasItem?.cwd ?? canvasFile.project}
+      harness={canvasModel.harness}
+      modelTakesImages={canvasModel.model?.acceptsImages ?? true}
+      issueTrackers={integrations.connected}
       busy={paneState(canvasDock.active).busy}
       send={(text, attachments, annotations) => sendFromCanvas(text, undefined, attachments, annotations)}
       onStop={() => invoke("interrupt_session", { sessionId: canvasDock.active }, serverOfPath(canvasFile.project))}
@@ -3094,27 +3102,6 @@ function App() {
         ? shownSession.title
         : `${basename(shownSession.projectPath)} / ${shownSession.title}`
     : "New Task";
-  const toolBodies = shownSession && {
-    design: selectedCanvas && <EmbeddedCanvas.Provider value={true}>
-      <CanvasCommentTarget.Provider value={{ draftKey: shownSession.sessionId, reveal: () => {
-        if (viewTab === "design") revealFloatingComposer();
-        else setViewTab("chat");
-        focusComposerOnMount();
-      }, send: async (text, capture) => {
-        const image = await invoke<Attachment>("canvas_snapshot", { png: await capture() }, serverOfPath(selectedCanvas.project));
-        if (!await handleSendMsg(text, [image], null, undefined, [], selectedCanvas)) throw Error("Could not send the canvas comment.");
-      } }}>
-        <SessionCanvasEditor key={canvasKey(selectedCanvas)} file={selectedCanvas} projects={projects} onUse={() => markCanvasUsed(selectedCanvas)} collapsed controlsOpen={false} />
-      </CanvasCommentTarget.Provider>
-    </EmbeddedCanvas.Provider>,
-    more: <MorePanel todos={sessionTodos} live={busy} media={sessionAttachments} sessionId={shownSession.sessionId}
-      subagents={{ runs: subagents, selectedId: selectedSubagentId, resultByCallId,
-        live: busy || backgroundTasks.length > 0, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
-    pr: <PrPanel branch={prBranch} cwd={shownSession.cwd} {...pullRequests} />,
-    docs: <DocsPanel sessionId={selectedSessionId} active={visibleTool("docs")} />,
-    plan: <PlanPanel sessionId={selectedSessionId} />,
-    issue: <IssuePanel sessionId={selectedSessionId} issues={sessionIssues} onUnlink={unlinkIssue} {...issueData} />,
-  };
   const summaryCard = shownSession && (
     <PinnedSummary
       key={summaryId}
@@ -3435,6 +3422,49 @@ function App() {
     />
   );
   const floatShown = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab !== "chat";
+  const canvasFullTab = floatShown && viewTab === "design" && !!selectedCanvas;
+  const floatingComposer = floatShown && (selectedItem || !selectedSessionId) && (
+    <FloatingComposer
+      canvas={canvasFullTab}
+      item={selectedItem ?? null}
+      busy={busy}
+      actions={{
+        onRename: (title) =>
+          selectedItem &&
+          void invoke("rename_session", { sessionId: selectedItem.sessionId, title }).catch(
+            (e) => console.error("rename failed", e),
+          ),
+        onSetFlags: (flags) => selectedItem && void handleSetSessionFlags(selectedItem.sessionId, flags),
+        onFork: (worktree) => selectedItem && void forkSession(selectedItem.sessionId, worktree),
+        onDelete: () => selectedItem && void deleteSession(selectedItem.sessionId),
+      }}
+      transcript={selectedItem ? () => <Chat {...paneState(selectedItem.sessionId)} {...paneChat} crowded rail={false} /> : undefined}
+      composer={composer(true)}
+    />
+  );
+  const toolBodies = shownSession && {
+    design: selectedCanvas && <EmbeddedCanvas.Provider value={true}>
+      <CanvasCommentTarget.Provider value={{ draftKey: shownSession.sessionId, reveal: () => {
+        if (viewTab === "design") revealFloatingComposer();
+        else setViewTab("chat");
+        focusComposerOnMount();
+      }, send: async (text, capture) => {
+        const image = await invoke<Attachment>("canvas_snapshot", { png: await capture() }, serverOfPath(selectedCanvas.project));
+        if (!await handleSendMsg(text, [image], null, undefined, [], selectedCanvas)) throw Error("Could not send the canvas comment.");
+      } }}>
+        <CanvasComposerSlot.Provider value={canvasFullTab ? floatingComposer : null}>
+          <SessionCanvasEditor key={canvasKey(selectedCanvas)} file={selectedCanvas} projects={projects} onUse={() => markCanvasUsed(selectedCanvas)} collapsed controlsOpen={false} />
+        </CanvasComposerSlot.Provider>
+      </CanvasCommentTarget.Provider>
+    </EmbeddedCanvas.Provider>,
+    more: <MorePanel todos={sessionTodos} live={busy} media={sessionAttachments} sessionId={shownSession.sessionId}
+      subagents={{ runs: subagents, selectedId: selectedSubagentId, resultByCallId,
+        live: busy || backgroundTasks.length > 0, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
+    pr: <PrPanel branch={prBranch} cwd={shownSession.cwd} {...pullRequests} />,
+    docs: <DocsPanel sessionId={selectedSessionId} active={visibleTool("docs")} />,
+    plan: <PlanPanel sessionId={selectedSessionId} />,
+    issue: <IssuePanel sessionId={selectedSessionId} issues={sessionIssues} onUnlink={unlinkIssue} {...issueData} />,
+  };
   return (
     <TooltipProvider>
     <DiffWorkerPool pair={codeThemePair}>
@@ -3453,7 +3483,7 @@ function App() {
             } : null}>
               <CanvasComposerSlot.Provider value={canvasComposer}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}
-                  controlsOpen={!canvasDock?.open && canvasControlsOpen} visible={canvasHome && !settingsOpen}
+                  controlsOpen={canvasControlsOpen} visible={canvasHome && !settingsOpen}
                   onPeekHover={preview === "design" ? over => hoverPeek("design", over) : undefined}
                   onPeekNavigate={preview === "design" ? () => {
                     setDesignOpen(true);
@@ -3464,14 +3494,6 @@ function App() {
                   onSidebarWidth={setCanvasSidebarWidth} onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
               </CanvasComposerSlot.Provider>
             </CanvasCommentTarget.Provider>
-            {canvasChatVisible && canvasFile && canvasDock && <CanvasChatPanel key={canvasKey(canvasFile)} file={canvasFile} rail={sideRail} dock={canvasDock} items={canvasItems}
-              pane={paneState(canvasDock.active)} chat={{ ...paneChat,
-                onOpenSession: id => goToSession(() => void handleSelectSessionIndexItem(id)),
-                onOpenPlan: () => openCanvasSessionPanel("plan"),
-                onOpenSubagentPanel: () => openCanvasSessionPanel("more"),
-                onOpenSubagent: id => openCanvasSessionPanel("more", id),
-                onSendNow: () => void invoke("interrupt_session", { sessionId: canvasDock.active }).catch(e => setError(String(e))),
-              }} />}
           </div>
         </MountOnce>
         {pagesEnabled && (
@@ -3597,14 +3619,14 @@ function App() {
             </div>
           )}
           {canvasEditorOpen && canvasDock && (
-            <HeaderIconButton label="Canvas chat" expanded={canvasDock.open} onClick={() => canvasDock.setOpen(!canvasDock.open)}>
+            <HeaderIconButton label="Canvas chat" expanded={canvasChatVisible} onClick={() => canvasDock.setOpen(!canvasChatVisible)}>
               <MessageSquare className="size-4" />
             </HeaderIconButton>
           )}
           {canvasEditorOpen && (
             <PanelToggle
-              label={canvasControlsOpen && !canvasDock?.open ? "Hide canvas controls" : "Show canvas controls"}
-              expanded={canvasControlsOpen && !canvasDock?.open}
+              label={canvasControlsOpen ? "Hide canvas controls" : "Show canvas controls"}
+              expanded={canvasControlsOpen}
               onToggle={toggleCanvasControls}
             />
           )}
@@ -3638,7 +3660,7 @@ function App() {
                 </div>
               ) : null}
         </WindowToolbar>
-        {(canvasChatVisible || (terminalSession && dock.active)) && (
+        {terminalSession && dock.active && (
           <div ref={setSideRail} className="relative mr-2 flex shrink-0 items-center" data-tauri-drag-region="deep">
             <span aria-hidden className="pointer-events-none absolute left-0 h-4 w-px bg-hairline" />
           </div>
@@ -3732,24 +3754,7 @@ function App() {
         issuesOpen || viewTab !== "chat" ? null : composer(false)
       }
       // A new task's full browser floats one too, with no session behind it yet.
-      float={floatShown && (selectedItem || !selectedSessionId) && (
-        <FloatingComposer
-          item={selectedItem ?? null}
-          busy={busy}
-          actions={{
-            onRename: (title) =>
-              selectedItem &&
-              void invoke("rename_session", { sessionId: selectedItem.sessionId, title }).catch(
-                (e) => console.error("rename failed", e),
-              ),
-            onSetFlags: (flags) => selectedItem && void handleSetSessionFlags(selectedItem.sessionId, flags),
-            onFork: (worktree) => selectedItem && void forkSession(selectedItem.sessionId, worktree),
-            onDelete: () => selectedItem && void deleteSession(selectedItem.sessionId),
-          }}
-          transcript={selectedItem ? () => <Chat {...paneState(selectedItem.sessionId)} {...paneChat} crowded rail={false} /> : undefined}
-          composer={composer(true)}
-        />
-      )}
+      float={canvasFullTab ? null : floatingComposer}
     >
       {/* Hidden rather than unmounted, like everything else in this column:
           the list, its filters and its scroll survive a trip into a session and

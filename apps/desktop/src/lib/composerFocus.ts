@@ -118,6 +118,7 @@ export function typeIntoComposer(e: KeyboardEvent) {
   if (!handsOver(e)) return;
 
   const target = e.target instanceof HTMLElement ? e.target : null;
+  if (target?.closest(".ce-editor") && !target.closest(".ce-composer")) return;
   if (isTextField(target) || target?.closest(OWNS_KEYS)) return;
   // The question card is a `<form>` whose choices answer to keys of their own.
   // The composer is one too, and its own buttons should still hand over.
