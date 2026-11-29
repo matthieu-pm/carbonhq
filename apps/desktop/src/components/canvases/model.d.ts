@@ -27,6 +27,7 @@ export const effectTypes: readonly [
 export const filterDefaults: Record<string, string>;
 export const blendModes: string[];
 export function localCssValue(value: string): boolean;
+export function flowDisplay(display?: string): "flex" | "grid" | null;
 export function pixels(value: string): number;
 export function validDash(value: string): boolean;
 export function uid(): string;

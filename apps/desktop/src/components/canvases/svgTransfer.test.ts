@@ -35,6 +35,58 @@ describe("SVG transfer", () => {
         ]);
     expect(geometry(again.layers)).toEqual(geometry(layers));
   });
+  it("reflows saved grid cells across rows, with token spacing and independent cell alignment", () => {
+    const frame = newLayer("Frame", "page-1", null, 200, 200);
+    Object.assign(frame.style, {
+      display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+      width: "332px", padding: "6px 10px", gap: "@gutter", justifyItems: "center", alignItems: "end",
+    });
+    const cards = [16, 20, 10, 12].map(height => {
+      const card = newLayer("Rectangle", frame.page, frame.id, 500, 500);
+      Object.assign(card.style, { width: "40px", height: height + "px" });
+      return card;
+    });
+    const doc = readDocument(JSON.stringify({
+      version: 1, elements: [frame, ...cards],
+      tokens: [{ id: "gutter", name: "Gutter", kind: "Spacing", value: "12px" }],
+    }));
+    function placements() {
+      return [...exportSvg(doc, frame.id).matchAll(/translate\(([^)]+)\)/g)].map(match => match[1]);
+    }
+    expect(placements()).toEqual(["38 10", "146 6", "254 16", "38 38"]);
+    doc.elements[0].style.gridTemplateColumns = "repeat(2, minmax(0, 1fr))";
+    expect(placements()).toEqual(["65 10", "227 6", "65 40", "227 38"]);
+  });
+
+  it("exports a hugging grid and a nested percentage-sized layer in its cell context", () => {
+    const frame = newLayer("Frame", "page-1", null, 20, 40);
+    Object.assign(frame.style, {
+      display: "grid", width: "240px", height: "fit-content",
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))", padding: "10px", gap: "20px",
+    });
+    const cards = [24, 40, 32].map(height => {
+      const card = newLayer("Rectangle", frame.page, frame.id, 800, 900);
+      Object.assign(card.style, { width: "100%", height: height + "px" });
+      return card;
+    });
+    const doc = readDocument(JSON.stringify({ version: 1, elements: [frame, ...cards] }));
+    expect(exportSvg(doc, frame.id)).toContain('viewBox="0 0 240 112"');
+    expect(exportSvg(doc, cards[2].id)).toContain('viewBox="0 0 100 32"');
+  });
+
+  it("exports flex children using flow and preserves free coordinates inside nested frames", () => {
+    const row = newLayer("Frame", "page-1", null, 0, 0);
+    Object.assign(row.style, { display: "flex", flexDirection: "row-reverse", width: "100px", gap: "6px" });
+    const a = newLayer("Frame", row.page, row.id, 300, 300);
+    a.style.width = "20px";
+    const b = newLayer("Rectangle", row.page, row.id, 400, 400);
+    b.style.width = "30px";
+    const child = newLayer("Rectangle", row.page, a.id, 2, 7);
+    const doc = readDocument(JSON.stringify({ version: 1, elements: [row, a, b, child] }));
+    const svg = exportSvg(doc, row.id);
+    expect([...svg.matchAll(/translate\(([^)]+)\)/g)].map(match => match[1])).toEqual(["80 0", "2 7", "44 0"]);
+  });
+
   it("scales stroke width and flattens groups", () => {
     expect(read(scaled).layers[1]).toMatchObject({
       x: 8,

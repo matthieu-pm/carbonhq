@@ -1,3 +1,4 @@
+import { exportBoxes } from "./svgLayout.js";
 import { resolve } from "./model.js";
 
 const escape = (s) =>
@@ -23,7 +24,7 @@ function degrees(s) {
   const n = parseFloat(s) || 0;
   return n * (s?.endsWith("turn") ? 360 : s?.endsWith("grad") ? 0.9 : s?.endsWith("rad") ? 180 / Math.PI : 1);
 }
-export function exportSvg(doc, layerId) {
+export function exportSvg(doc, layerId, measured) {
   const root = doc.elements.find((l) => l.id === layerId);
   if (!root) throw Error("Unknown layer.");
   const defs = [],
@@ -34,10 +35,12 @@ export function exportSvg(doc, layerId) {
   }
   const resolved = (fields) =>
     Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, resolve(v, doc.tokens)]));
+  const rootStyle = resolved(root.style);
+  const boxes = measured ?? exportBoxes(doc, root, children, value => resolve(value, doc.tokens));
   function draw(layer) {
-    const style = resolved(layer.style),
-      w = parseFloat(style.width) || 1,
-      h = parseFloat(style.height) || parseFloat(style.fontSize) || 1;
+    const box = boxes.get(layer.id);
+    const style = resolved(layer.style);
+    const { width: w, height: h } = box;
     const effect = (k) => layer.effects.find((e) => e.enabled && e.kind === k);
     const fill = effect("Fill"),
       f = resolved(fill?.fields ?? {}),
@@ -75,7 +78,7 @@ export function exportSvg(doc, layerId) {
     const angle = degrees(style.rotate);
     const common = {
       transform:
-        (layer === root ? "" : `translate(${layer.x} ${layer.y})`) +
+        (layer === root ? "" : `translate(${box.x} ${box.y})`) +
         (angle ? ` rotate(${angle} ${w / 2} ${h / 2})` : ""),
       opacity: style.opacity,
     };
@@ -110,12 +113,12 @@ export function exportSvg(doc, layerId) {
         "stroke-linejoin": s.join,
         "stroke-dasharray": s.dash,
       });
-    const box = {
+    const rect = {
       width: w,
       height: h,
       rx: parseFloat(style.borderRadius) || 0,
     };
-    if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...box });
+    if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...rect });
     if (layer.kind === "Text")
       return element(
         "text",
@@ -134,17 +137,14 @@ export function exportSvg(doc, layerId) {
     let contents = (children.get(layer.id) ?? []).map(draw).join("");
     if (style.overflow === "hidden") {
       const id = "clip" + defs.length;
-      defs.push(element("clipPath", { id }, element("rect", box)));
+      defs.push(element("clipPath", { id }, element("rect", rect)));
       contents = element("g", { "clip-path": "url(#" + id + ")" }, contents);
     }
-    return element("g", common, (fill ? element("rect", { ...fillAttrs, ...box }) : "") + contents);
+    return element("g", common, (fill ? element("rect", { ...fillAttrs, ...rect }) : "") + contents);
   }
-  const body = draw(root),
-    style = resolved(root.style);
-  const w = parseFloat(style.width) || 1;
-  const lines = root.text.split("\n").length;
-  const h = parseFloat(style.height) || (parseFloat(style.fontSize) || 16) * (1 + 1.2 * (lines - 1));
-  const angle = (degrees(style.rotate) * Math.PI) / 180;
+  const body = draw(root);
+  const { width: w, height: h } = boxes.get(root.id);
+  const angle = (degrees(rootStyle.rotate) * Math.PI) / 180;
   const stroke = root.path && root.effects.find((e) => e.enabled && e.kind === "Stroke");
   const bleed = stroke ? parseFloat(resolve(stroke.fields.width, doc.tokens)) || 0 : 0;
   const width = Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * h + bleed;

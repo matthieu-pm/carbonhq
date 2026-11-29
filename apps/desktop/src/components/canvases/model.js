@@ -41,6 +41,8 @@ const styleKeys = new Set([
   "alignItems",
   "justifyContent",
   "flexWrap",
+  "gridTemplateColumns",
+  "justifyItems",
   "gap",
   "padding",
   "fontFamily",
@@ -178,6 +180,11 @@ export function newLayer(kind, page, parent, x, y) {
       textAlign: "left",
     },
   };
+}
+export function flowDisplay(display) {
+  if (display === "flex" || display === "inline-flex") return "flex";
+  if (display === "grid" || display === "inline-grid") return "grid";
+  return null;
 }
 export function pixels(value) {
   return typeof value === "string" && /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?px$/i.test(value)

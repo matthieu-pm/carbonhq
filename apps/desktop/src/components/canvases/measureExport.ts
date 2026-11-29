@@ -1,0 +1,62 @@
+import { boardLayerStyle, usesFlow, type Document, type Layer } from "./document";
+import type { ExportBox } from "./svgExport.js";
+
+// Measure the saved hierarchy at 1:1. The visible board may be zoomed, culled or showing an agent preview.
+export function measureExport(doc: Document, selected: Layer, board: HTMLElement, origin: "border" | "padding" = "border") {
+  const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
+  const children = new Map<string, Layer[]>();
+  for (const layer of doc.elements) {
+    if (!layer.parent) continue;
+    const siblings = children.get(layer.parent);
+    if (siblings) siblings.push(layer);
+    else children.set(layer.parent, [layer]);
+  }
+  let root = selected;
+  while (root.parent) root = layers.get(root.parent)!;
+
+  const host = document.createElement("div");
+  Object.assign(host.style, {
+    position: "absolute",
+    inset: "0",
+    visibility: "hidden",
+    pointerEvents: "none",
+    width: board.clientWidth + "px",
+    height: board.clientHeight + "px",
+    contain: "strict",
+  });
+  host.inert = true;
+  const nodes = new Map<string, HTMLElement>();
+  function append(layer: Layer, parent: HTMLElement, inFlow: boolean) {
+    const node = document.createElement("div");
+    const style = boardLayerStyle(layer, doc.tokens, inFlow);
+    Object.assign(node.style, style, {
+      left: inFlow ? "" : layer.x + "px",
+      top: inFlow ? "" : layer.y + "px",
+      rotate: "none",
+    });
+    if (layer.kind === "Text") node.textContent = layer.text;
+    parent.append(node);
+    nodes.set(layer.id, node);
+    for (const child of children.get(layer.id) ?? []) append(child, node, usesFlow(layer));
+  }
+  append(root, host, false);
+  board.append(host);
+  try {
+    const boxes = new Map<string, ExportBox>();
+    const rects = new Map(Array.from(nodes, ([id, el]) => [id, el.getBoundingClientRect()]));
+    for (const [id, rect] of rects) {
+      const layer = layers.get(id)!;
+      const parent = layer.parent && rects.get(layer.parent);
+      const paddingOrigin = origin === "padding" && layer.parent ? nodes.get(layer.parent) : null;
+      boxes.set(id, {
+        x: parent ? rect.x - parent.x - (paddingOrigin?.clientLeft ?? 0) : 0,
+        y: parent ? rect.y - parent.y - (paddingOrigin?.clientTop ?? 0) : 0,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+    return boxes;
+  } finally {
+    host.remove();
+  }
+}
