@@ -133,7 +133,7 @@ export function useCanvasDesktop(ui: Desktop) {
       }
     }
     if (command.group === "comment" || (command.group === "view" &&
-        ["select", "page", "tree", "fit", "token"].includes(command.args.op))) {
+        ["select", "page", "tree", "fit", "token", "annotate"].includes(command.args.op))) {
       const key = canvasKey(active);
       await openCanvasDocument(active).synchronize();
       await waitForCanvasEditor(key);

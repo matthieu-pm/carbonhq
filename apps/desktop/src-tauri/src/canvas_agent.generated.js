@@ -867,6 +867,68 @@ var CanvasAgent = (function(exports) {
 		};
 	}
 	//#endregion
+	//#region src/components/canvases/layerEdit.ts
+	var slots = /* @__PURE__ */ new WeakMap();
+	function editLayer(doc, target, update) {
+		const before = doc.elements;
+		let index = before.indexOf(target);
+		if (index < 0) index = before.findIndex((layer) => layer.id === target.id);
+		if (index < 0) return doc;
+		let layer = update(before[index]);
+		if (layer.path) {
+			const width = pixels(layer.style.width), height = pixels(layer.style.height);
+			if (width !== layer.path.width || height !== layer.path.height) layer = {
+				...layer,
+				path: resizePath(layer.path, width, height)
+			};
+		}
+		if (layer === before[index]) return doc;
+		const elements = before.slice();
+		elements[index] = layer;
+		slots.set(elements, new WeakMap([[before, index]]));
+		return {
+			...doc,
+			elements
+		};
+	}
+	//#endregion
+	//#region src/components/canvases/canvasSave.ts
+	function canvasContent(doc) {
+		return JSON.stringify(doc, null, 2) + "\n";
+	}
+	async function checkCanvasImportSize(doc, location, compressedSave = typeof CompressionStream !== "undefined" && !!globalThis.crypto?.subtle) {
+		const blob = new Blob([canvasContent(doc)]);
+		const frameLimit = 16 << 20;
+		if (blob.size > 268435456) throw Error("This import exceeds the 256 MiB canvas document limit.");
+		const envelope = (cmd) => new Blob([JSON.stringify({
+			id: "18446744073709551615",
+			cmd,
+			args: {
+				...location,
+				previous: "",
+				content: ""
+			}
+		})]).size;
+		if (blob.size * 12 + envelope("save_canvas_document") <= frameLimit) return;
+		const tooLarge = () => Error("These files would make this canvas too large to save. Choose smaller files.");
+		if (!compressedSave) {
+			if (2 * (new Blob([JSON.stringify(await blob.text())]).size - 2) + envelope("save_canvas_document") > frameLimit) throw tooLarge();
+			return;
+		}
+		const reader = blob.stream().pipeThrough(new CompressionStream("gzip")).getReader();
+		const overhead = envelope("save_canvas_document_gzip") + 64;
+		let bytes = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			bytes += value.byteLength;
+			if (4 * Math.ceil(bytes / 3) + overhead > frameLimit) {
+				await reader.cancel();
+				throw tooLarge();
+			}
+		}
+	}
+	//#endregion
 	//#region src/components/canvases/svgImport.js
 	var identity = [
 		1,
@@ -2826,31 +2888,6 @@ var CanvasAgent = (function(exports) {
 		};
 	}
 	//#endregion
-	//#region src/components/canvases/layerEdit.ts
-	var slots = /* @__PURE__ */ new WeakMap();
-	function editLayer(doc, target, update) {
-		const before = doc.elements;
-		let index = before.indexOf(target);
-		if (index < 0) index = before.findIndex((layer) => layer.id === target.id);
-		if (index < 0) return doc;
-		let layer = update(before[index]);
-		if (layer.path) {
-			const width = pixels(layer.style.width), height = pixels(layer.style.height);
-			if (width !== layer.path.width || height !== layer.path.height) layer = {
-				...layer,
-				path: resizePath(layer.path, width, height)
-			};
-		}
-		if (layer === before[index]) return doc;
-		const elements = before.slice();
-		elements[index] = layer;
-		slots.set(elements, new WeakMap([[before, index]]));
-		return {
-			...doc,
-			elements
-		};
-	}
-	//#endregion
 	//#region src/components/canvases/measureExport.ts
 	function measureExport(doc, selected, board, origin = "border") {
 		const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
@@ -3533,6 +3570,7 @@ var CanvasAgent = (function(exports) {
 				const match = entries.find((e) => e.key === (old.startsWith("@") ? old : colorKey(old)));
 				if (!match) return JSON.stringify({ data: { id: layer.id } });
 				const next = a.op === "color-opacity" ? alpha(match.value, a.percent, doc.tokens) : a.new;
+				requireValue(next.startsWith("@") ? doc.tokens.some((t) => t.kind === "Color" && "@" + t.id === next) : localCssValue(next) && CSS.supports("color", next), "Choose a CSS color or an existing Color token.");
 				doc = replacePaint(doc, ids, match.raws, next);
 				break;
 			}
@@ -3542,13 +3580,14 @@ var CanvasAgent = (function(exports) {
 	function run(raw, command, input) {
 		return apply(raw, command, input, null);
 	}
-	async function render(raw, command, input, size) {
+	async function render(raw, command, input, size, location, font) {
 		const doc = readDocument(raw);
 		const fonts = document.createElement("style");
 		fonts.textContent = geist_default + geist_mono_default;
 		document.head.append(fonts);
 		const board = document.createElement("div");
-		board.style.font = "13px/1.5 \"Geist Variable\", sans-serif";
+		board.style.font = font ?? "13px/1.5 \"Geist Variable\", sans-serif";
+		requireValue(board.style.font, "Invalid board font shorthand.");
 		board.style.fontSynthesis = "none";
 		board.style.textRendering = "optimizeLegibility";
 		Object.assign(board.style, {
@@ -3576,6 +3615,7 @@ var CanvasAgent = (function(exports) {
 			layer.x = args.x ?? (width - parseFloat(layer.style.width)) / 2;
 			layer.y = args.y ?? (height - parseFloat(layer.style.height)) / 2;
 			doc.elements.push(...layers);
+			await checkCanvasImportSize(doc, location, true);
 			return result(doc, {
 				id: root,
 				layers: layers.map((l) => l.id),

@@ -151,7 +151,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
-            Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.command.needs_inspector() => 26,
+            Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Preview { .. }, .. }) => 24,
             Request::Canvas(_) => 23,
@@ -1489,7 +1489,7 @@ mod tests {
             assert!(matches!(decoded.request, Request::LookupReceipt(ReceiptLookup { request }) if matches!(*request, Request::CreateSession(_) | Request::SendMessage(_))));
             assert!(wire.contains("lookup_receipt"));
         }
-        let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
+        let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, board_font: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },

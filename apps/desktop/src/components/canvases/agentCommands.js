@@ -1,6 +1,7 @@
 import sansFaces from "@fontsource-variable/geist/index.css?inline";
 import monoFaces from "@fontsource-variable/geist-mono/index.css?inline";
 import { degrees, localCssValue, readDocument, usesFlow } from "./document";
+import { checkCanvasImportSize } from "./canvasSave";
 import { execute } from "./documentCommands";
 import { alignedOffset, columnsValue, flipVector, flowOf, gapPatch, paddingPatch, padPatch, rotated, sizingOf, switchFlow, withSizing } from "./layoutModel";
 import { changeShapeCount, isShapeTool, newShape } from "./shapeTools";
@@ -241,6 +242,10 @@ function apply(raw, command, input, board, parsed) {
       const match = entries.find(e => e.key === (old.startsWith("@") ? old : colorKey(old)));
       if (!match) return JSON.stringify({data:{id:layer.id}});
       const next = a.op === "color-opacity" ? alpha(match.value, a.percent, doc.tokens) : a.new;
+      const validColor = next.startsWith("@")
+        ? doc.tokens.some(t => t.kind === "Color" && "@" + t.id === next)
+        : localCssValue(next) && CSS.supports("color", next);
+      requireValue(validColor, "Choose a CSS color or an existing Color token.");
       doc = replacePaint(doc, ids, match.raws, next);
       break;
     }
@@ -252,13 +257,14 @@ export function run(raw, command, input) {
   return apply(raw, command, input, null);
 }
 
-export async function render(raw, command, input, size) {
+export async function render(raw, command, input, size, location, font) {
   const doc = readDocument(raw);
   const fonts = document.createElement("style");
   fonts.textContent = sansFaces + monoFaces;
   document.head.append(fonts);
   const board = document.createElement("div");
-  board.style.font = '13px/1.5 "Geist Variable", sans-serif';
+  board.style.font = font ?? '13px/1.5 "Geist Variable", sans-serif';
+  requireValue(board.style.font, "Invalid board font shorthand.");
   board.style.fontSynthesis = "none";
   board.style.textRendering = "optimizeLegibility";
   Object.assign(board.style, { width: size[0]+"px", height: size[1]+"px", position: "relative" });
@@ -279,6 +285,7 @@ export async function render(raw, command, input, size) {
     layer.x = args.x ?? (width - parseFloat(layer.style.width)) / 2;
     layer.y = args.y ?? (height - parseFloat(layer.style.height)) / 2;
     doc.elements.push(...layers);
+    await checkCanvasImportSize(doc, location, true);
     return result(doc, { id: root, layers: layers.map(l => l.id), dropped });
   }
   return apply(raw, command, input, board, doc);

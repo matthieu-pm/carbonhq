@@ -242,7 +242,9 @@ export function CanvasEditor({
     const a = command.args;
     if (a.op === "state") {
       const board = root.current?.querySelector(".ce-board");
-      return { viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+      const css = board && getComputedStyle(board);
+      const boardFont = css && [css.fontStyle, css.fontWeight, css.fontSize + "/" + css.lineHeight, css.fontFamily].join(" ");
+      return { boardFont, viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
     }
     if (!doc && a.op !== "reload") throw Error(error || "Canvas is loading.");
     const blurField = () => {

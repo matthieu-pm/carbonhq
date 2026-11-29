@@ -23,6 +23,9 @@ pub struct CanvasArgs {
     /// Board size for percentage lengths. Defaults to the viewport.
     #[arg(long, global = true, value_parser = viewport)]
     board_size: Option<[u16; 2]>,
+    /// Inherited CSS font shorthand for headless layout. Use boardFont from view state.
+    #[arg(long, global = true)]
+    board_font: Option<String>,
     #[command(subcommand)]
     command: CanvasCommand,
 }
@@ -98,6 +101,7 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         command: args.command,
         viewport: args.viewport,
         board_size: args.board_size,
+        board_font: args.board_font,
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {

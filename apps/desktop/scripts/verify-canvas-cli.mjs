@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, writeFile, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -188,6 +189,11 @@ try {
   run(["preview","effect","kind",grid,shadow,"Inner shadow"]);
   edit("replace-color", grid, "#fff", "#123456");
   assert.ok(edit("colors",grid).some(e => e.value === "#123456"));
+  const colorRevision = run(["preview", "read"]).revision;
+  for (const value of ["invalid-css-paint", "@missing"]) {
+    run(["preview", "layer", "replace-color", grid, "#123456", value], /CSS color/i);
+  }
+  assert.equal(run(["preview", "read"]).revision, colorRevision);
   edit("color-opacity",grid,"#123456","50");
   assert.ok(edit("colors",grid).some(e => e.value === "#12345680"));
   const paint = id("preview","effect","add",grid,"Fill");
@@ -206,6 +212,11 @@ try {
   assert.equal(textBox.width,96);
   assert.ok(Math.abs(textBox.height - 22.4) < 0.02);
   sized("layer","sizing",caption,"width","fixed");
+  edit("style", caption, "fontSize", "2em");
+  edit("resize", caption, "10em", "1px");
+  assert.equal(sized("layer", "measure", caption).width, 260);
+  assert.equal(run(["--board-font", "16px/1.5 sans-serif", "preview", "layer", "measure", caption]).data.width, 320);
+  run(["--board-font", "invalid-font", "preview", "layer", "measure", caption], /Invalid board font/i);
   const clip = Buffer.from("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAFiEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAVDsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYQ/gAAATYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh++89RO4TvCDgQFV7oEBhoVWX1ZQOOCdsIEYuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAHDngQCg66G/gQAAANACAJ0BKhgAEAAABwiFhYiZhIgBJBAXZdAfwBBn8LQA/vOk//8/M7txf1W//5h4/zDx/mHj/5g3XZAAdaGnpqXugQGloDACAJ0BKhgAEAAABwiFhYiZhIgBJBAASI9cAP7/uoMAHFO7a427i7OBALeG94EB8YHU","base64");
   await writeFile(path.join(project,"clip.webm"),clip);
   const videoId = edit("media",page,"clip.webm").id;
@@ -224,6 +235,12 @@ try {
   assert.equal(run(["read"]).revision,committed);
   run(["undo"]);
   assert.deepEqual(run(["read"]), saved);
+  // PNG decoders ignore trailing bytes. Incompressible data exercises the real save envelope.
+  await writeFile(path.join(project, "large.png"), Buffer.concat([file, randomBytes(7 << 20)]));
+  const imported = run(["preview", "layer", "media", page, "large.png"]);
+  run(["preview", "layer", "media", page, "large.png"], /too large to save/i);
+  assert.equal(run(["preview", "layer", "measure", imported.data.id]).revision, imported.revision);
+  run(["preview", "cancel"]);
   run(["view", "open"], /desktop window/i);
   run(["preview", "layer", "rename", frame, "Before move"]);
   run(["move", "designs"]);

@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Weak},
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex, OwnedMutexGuard};
 
 use crate::{
     canvas_library::{self as library, revision, Action},
@@ -30,6 +30,22 @@ struct Edit {
 
 static HISTORY: Mutex<VecDeque<Edit>> = Mutex::const_new(VecDeque::new());
 
+/// Serialize commands on one document while other canvases render or decode media.
+async fn lock_document(key: &CanvasKey) -> OwnedMutexGuard<()> {
+    static WRITERS: LazyLock<Mutex<HashMap<CanvasKey, Weak<Mutex<()>>>>> =
+        LazyLock::new(Default::default);
+    let writer = {
+        let mut writers = WRITERS.lock().await;
+        writers.retain(|_, writer| writer.strong_count() > 0);
+        writers.get(key).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let writer = Arc::new(Mutex::new(()));
+            writers.insert(key.clone(), Arc::downgrade(&writer));
+            writer
+        })
+    };
+    writer.lock_owned().await
+}
+
 #[derive(Deserialize)]
 struct Outcome {
     data: Value,
@@ -45,7 +61,9 @@ fn needs_renderer(command: &Cmd) -> bool {
             matches!(
                 a,
                 LayerAction::Measure { .. }
-                    | LayerAction::Gap { .. } | LayerAction::Padding { .. } | LayerAction::Radius { .. }
+                    | LayerAction::Gap { .. }
+                    | LayerAction::Padding { .. }
+                    | LayerAction::Radius { .. }
                     | LayerAction::Media { .. }
                     | LayerAction::Align { .. }
                     | LayerAction::ReplaceColor { .. }
@@ -71,7 +89,15 @@ async fn execute(raw: String, req: &CanvasRequest, input: String) -> Result<(Str
                     .all(|n| (1..=16384).contains(n)),
                 "Invalid board dimensions"
             );
-            let args = json!([raw, serde_json::to_string(&command)?, input, board]);
+            let location = json!({"projectPath": req.project, "folder": req.folder, "name": req.canvas, "archived": false});
+            let args = json!([
+                raw,
+                serde_json::to_string(&command)?,
+                input,
+                board,
+                location,
+                req.board_font
+            ]);
             let output = crate::headless::render_canvas(AGENT, args, size)
                 .await
                 .map_err(anyhow::Error::msg)?;
@@ -137,7 +163,9 @@ async fn asset(project: String, path: &str) -> Result<PathBuf> {
 async fn source(req: &CanvasRequest) -> Result<String> {
     #[cfg(any(feature = "desktop", feature = "serve"))]
     if needs_renderer(&req.command) {
-        crate::headless::prepare_canvas_renderer().await.map_err(anyhow::Error::msg)?;
+        crate::headless::prepare_canvas_renderer()
+            .await
+            .map_err(anyhow::Error::msg)?;
     }
     match &req.command {
         Cmd::Token(TokenAction::Import {
@@ -212,23 +240,27 @@ async fn commit(
         after: content,
         undone: false,
     });
+    trim_history(history, 64 << 20);
+    Ok(())
+}
+
+fn trim_history(history: &mut VecDeque<Edit>, budget: usize) {
     let mut bytes = history
         .iter()
         .map(|e| e.before.len() + e.after.len())
         .sum::<usize>();
-    while history.len() > 80 || bytes > 64 << 20 {
+    while history.len() > 1 && (history.len() > 80 || bytes > budget) {
         if let Some(e) = history.pop_front() {
             bytes -= e.before.len() + e.after.len();
         }
     }
-    Ok(())
 }
 
 /// Preserve compare-and-save semantics across CLI, desktop and other servers.
 async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
     let input = source(&req).await?;
-    let mut history = HISTORY.lock().await;
+    let _writer = lock_document(&key).await;
     let raw = library::read(key.0.clone(), key.1.clone(), key.2.clone(), false).await?;
     let current = revision(&raw);
     ensure!(
@@ -237,6 +269,7 @@ async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     );
     let redo = matches!(req.command, Cmd::Redo);
     if redo || matches!(req.command, Cmd::Undo) {
+        let mut history = HISTORY.lock().await;
         let entry = if redo {
             history.iter_mut().find(|e| e.key == key && e.undone)
         } else {
@@ -260,6 +293,7 @@ async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
     let mut next = current;
     if let Some(content) = result.content.filter(|content| content != &raw) {
         next = revision(&content);
+        let mut history = HISTORY.lock().await;
         commit(&mut history, &key, raw, content).await?;
         sink.emit(
             "canvas_changed",
@@ -277,7 +311,8 @@ struct Draft {
 struct PreviewSlot {
     owner: String,
     sink: Sink,
-    draft: Mutex<Option<Draft>>,
+    writer: Mutex<()>,
+    draft: watch::Sender<Option<Arc<Draft>>>,
 }
 
 static DRAFTS: LazyLock<Mutex<HashMap<CanvasKey, Arc<PreviewSlot>>>> =
@@ -317,8 +352,7 @@ pub(crate) async fn editor_document(
         match slot {
             Some(slot) => slot
                 .draft
-                .lock()
-                .await
+                .borrow()
                 .as_ref()
                 .filter(|draft| draft.base == raw)
                 .map(|draft| draft.content.clone()),
@@ -346,9 +380,9 @@ pub(crate) async fn retire_previews(owner: &str) {
         .map(|(key, slot)| (key.clone(), slot.clone()))
         .collect();
     for (key, slot) in owned {
-        let mut draft = slot.draft.lock().await;
+        let _writer = slot.writer.lock().await;
         remove_slot(&key, &slot).await;
-        if draft.take().is_some() {
+        if slot.draft.send_replace(None).is_some() {
             let _ = preview_changed(&key, &slot.sink);
         }
     }
@@ -370,7 +404,8 @@ async fn preview(
             Arc::new(PreviewSlot {
                 owner: owner.to_owned(),
                 sink: sink.clone(),
-                draft: Mutex::new(None),
+                writer: Mutex::new(()),
+                draft: watch::Sender::new(None),
             })
         })
         .clone();
@@ -378,7 +413,7 @@ async fn preview(
         slot.owner == owner,
         "Another agent is previewing this canvas"
     );
-    let mut pending = slot.draft.lock().await;
+    let _writer = slot.writer.lock().await;
     ensure!(
         DRAFTS
             .lock()
@@ -389,13 +424,14 @@ async fn preview(
     );
     let result = async {
         if matches!(action, Cancel) {
-            if pending.take().is_some() {
+            if slot.draft.send_replace(None).is_some() {
                 preview_changed(&key, sink)?;
             }
             return Ok(json!({"cancelled": true}));
         }
 
-        let draft = pending.as_ref();
+        let current_draft = slot.draft.borrow().clone();
+        let draft = current_draft.as_deref();
         let saved = library::read(key.0.clone(), key.1.clone(), key.2.clone(), false).await?;
         ensure!(
             draft.is_none_or(|d| d.base == saved),
@@ -420,7 +456,7 @@ async fn preview(
                     "Canvas preview ended. Read it again."
                 );
                 commit(&mut history, &key, saved, draft.content.clone()).await?;
-                *pending = None;
+                slot.draft.send_replace(None);
                 sink.emit(
                     "canvas_changed",
                     json!({"project": key.0, "folder": key.1, "canvas": key.2}),
@@ -439,16 +475,24 @@ async fn preview(
         let mut next = current;
         if let Some(content) = result.content {
             next = revision(&content);
-            *pending = Some(Draft {
+            let slots = DRAFTS.lock().await;
+            ensure!(
+                slots
+                    .get(&key)
+                    .is_some_and(|current| Arc::ptr_eq(current, &slot)),
+                "Canvas preview ended. Read it again."
+            );
+            slot.draft.send_replace(Some(Arc::new(Draft {
                 base: saved,
                 content,
-            });
+            })));
+            drop(slots);
             preview_changed(&key, sink)?;
         }
         Ok(json!({"revision": next, "data": result.data}))
     }
     .await;
-    if pending.is_none() {
+    if slot.draft.borrow().is_none() {
         remove_slot(&key, &slot).await;
     }
     result
@@ -474,6 +518,7 @@ pub(crate) async fn change_library(
     let Some(key) = key else {
         return library::change(project, action).await;
     };
+    let _writer = lock_document(&key).await;
     let mut history = HISTORY.lock().await;
     let old = crate::session_canvases::CanvasLink {
         project: key.0.clone(),
@@ -501,7 +546,7 @@ pub(crate) async fn change_library(
     let slot = DRAFTS.lock().await.remove(&key);
     drop(history);
     if let Some(slot) = slot {
-        if slot.draft.lock().await.take().is_some() {
+        if slot.draft.send_replace(None).is_some() {
             preview_changed(&key, &slot.sink)?;
         }
     }
@@ -568,7 +613,9 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         ensure!(
             matches!(
                 &req.command,
-                Read | ImportSvg(_) | ExportSvg(_) | Page(_)
+                Read | ImportSvg(_)
+                    | ExportSvg(_)
+                    | Page(_)
                     | Layer(_)
                     | Effect(_)
                     | Token(_)
@@ -601,10 +648,23 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             {
                 let reply = crate::serve::host_call("canvas_view", serde_json::to_value(&req)?)
                     .await
-                    .context("Open the Carbon desktop window on the target machine for this action")?
-                    .map_err(|err| anyhow!("{}", err.as_str().unwrap_or("Canvas window request failed")))?;
-                if let (Some(id), Some(file), Some(result)) = (&req.session_id, reply.get("usedCanvas"), reply.get("canvasResult")) {
-                    crate::session_canvases::record(id, serde_json::from_value(file.clone())?, sink).await;
+                    .context(
+                        "Open the Carbon desktop window on the target machine for this action",
+                    )?
+                    .map_err(|err| {
+                        anyhow!("{}", err.as_str().unwrap_or("Canvas window request failed"))
+                    })?;
+                if let (Some(id), Some(file), Some(result)) = (
+                    &req.session_id,
+                    reply.get("usedCanvas"),
+                    reply.get("canvasResult"),
+                ) {
+                    crate::session_canvases::record(
+                        id,
+                        serde_json::from_value(file.clone())?,
+                        sink,
+                    )
+                    .await;
                     return Ok(result.clone());
                 }
                 return Ok(reply);
@@ -712,14 +772,49 @@ mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
 
+    #[tokio::test]
+    async fn rendering_one_canvas_allows_edits_on_another() {
+        let key = (String::new(), String::new(), "First".to_owned());
+        let _writer = lock_document(&key).await;
+        let other = (String::new(), String::new(), "Second".to_owned());
+        let _other = tokio::time::timeout(Duration::from_secs(1), lock_document(&other))
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), lock_document(&key))
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_oversize_edit_can_still_be_undone() {
+        let edit = |name: &str| Edit {
+            key: Default::default(),
+            before: String::new(),
+            after: name.into(),
+            undone: false,
+        };
+        let mut history = VecDeque::from([edit("previous"), edit("large import")]);
+        trim_history(&mut history, 4);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].after, "large import");
+    }
+
     #[test]
     fn transfers_svg_in_quickjs() {
         let cmd = serde_json::from_value(json!({"group":"import-svg","args":{"page":"page-1","x":0,"y":0,"markup":"<svg><path d='M0 0h24'/></svg>"}})).unwrap();
         let imported = evaluate(r#"{"version":1,"elements":[]}"#, &cmd, "").unwrap();
-        let export = serde_json::from_value(json!({"group":"export-svg","args":{"id":imported.data["root"]}})).unwrap();
+        let export = serde_json::from_value(
+            json!({"group":"export-svg","args":{"id":imported.data["root"]}}),
+        )
+        .unwrap();
         let result = evaluate(&imported.content.unwrap(), &export, "").unwrap();
         assert!(result.content.is_none());
-        assert!(result.data["markup"].as_str().unwrap().contains("M0 0 L24 0"));
+        assert!(result.data["markup"]
+            .as_str()
+            .unwrap()
+            .contains("M0 0 L24 0"));
     }
 
     #[test]
@@ -780,15 +875,16 @@ mod preview_tests {
                 Arc::new(PreviewSlot {
                     sink: sink.clone(),
                     owner: owner.into(),
-                    draft: Mutex::new(Some(Draft {
+                    writer: Mutex::new(()),
+                    draft: watch::Sender::new(Some(Arc::new(Draft {
                         base: String::new(),
                         content: String::new(),
-                    })),
+                    }))),
                 }),
             );
         }
         let other = DRAFTS.lock().await.get(&key("Receipt")).unwrap().clone();
-        let busy = other.draft.lock().await;
+        let busy = other.writer.lock().await;
         tokio::time::timeout(Duration::from_secs(2), retire_previews("owner-a"))
             .await
             .unwrap();

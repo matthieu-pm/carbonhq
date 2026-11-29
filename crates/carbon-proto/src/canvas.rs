@@ -12,6 +12,8 @@ pub struct CanvasRequest {
     pub viewport: Option<[u16; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board_size: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_font: Option<String>,
     pub command: CanvasCommand,
 }
 
