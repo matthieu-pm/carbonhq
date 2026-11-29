@@ -202,7 +202,7 @@ export function CanvasEditor({
       if (next.size !== folded.size) fold(next);
     }
   }, [folded, tree]);
-  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, id => { pick(id); setTool("Select"); });
+  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
   function activate(id: string) {
     setPageId(id);
     select(null);

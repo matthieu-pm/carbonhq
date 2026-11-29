@@ -51,6 +51,38 @@ export function canvasContent(doc: Document) {
   return JSON.stringify(doc, null, 2) + "\n";
 }
 
+export const maxCanvasBytes = 256 << 20;
+
+// The server accepts one 16 MiB WebSocket frame per command. Include the envelope and the next save’s revision.
+export async function checkCanvasImportSize(doc: Document, location: import("./canvasWire").CanvasLocation) {
+  const blob = new Blob([canvasContent(doc)]);
+  const frameLimit = 16 << 20;
+  if (blob.size > maxCanvasBytes) throw Error("This import exceeds the 256 MiB canvas document limit.");
+  const envelope = (cmd: string) => new Blob([JSON.stringify({
+    id: "18446744073709551615", cmd, args: { ...location, previous: "", content: "" },
+  })]).size;
+  // JSON escaping takes at most six bytes per source byte, even on the plain two-copy save path.
+  if (blob.size * 12 + envelope("save_canvas_document") <= frameLimit) return;
+  const tooLarge = () => Error("These files would make this canvas too large to save. Choose smaller files.");
+  if (typeof CompressionStream === "undefined" || !globalThis.crypto?.subtle) {
+    const escaped = new Blob([JSON.stringify(await blob.text())]).size - 2;
+    if (2 * escaped + envelope("save_canvas_document") > frameLimit) throw tooLarge();
+    return;
+  }
+  const reader = blob.stream().pipeThrough(new CompressionStream("gzip")).getReader();
+  const overhead = envelope("save_canvas_document_gzip") + 64;
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    bytes += value.byteLength;
+    if (4 * Math.ceil(bytes / 3) + overhead > frameLimit) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+  }
+}
+
 export async function prepareCanvasSave(previous: string, content: string): Promise<CanvasSavePayload> {
   if (
     previous.length + content.length < 1 << 20 ||

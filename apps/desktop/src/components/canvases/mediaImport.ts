@@ -1,3 +1,4 @@
+import { maxCanvasBytes } from "./canvasSave";
 import { newLayer } from "./document";
 import { importSvg } from "./svgImport.js";
 
@@ -13,6 +14,10 @@ export function mediaType(name: string, mime = "") {
   if (mimeTypes.has(mime)) return mime;
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
   return Object.hasOwn(formats, extension) ? formats[extension] : undefined;
+}
+
+export function checkMediaBytes(bytes: number) {
+  if (4 * Math.ceil(bytes / 3) > maxCanvasBytes) throw Error("These files exceed the 256 MiB canvas document limit.");
 }
 
 function dataUrl(blob: Blob) {
@@ -66,6 +71,7 @@ export async function importMedia(file: File, page: string, parent: string | nul
     if (file.size > 5 << 20) throw Error("SVG exceeds 5 MB.");
     return importSvg(await file.text(), { page, parent });
   }
+  checkMediaBytes(file.size);
   const video = type.startsWith("video/");
   const blob = file.slice(0, file.size, type);
   const url = URL.createObjectURL(blob);
