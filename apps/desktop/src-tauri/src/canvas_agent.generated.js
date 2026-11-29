@@ -753,7 +753,10 @@ var CanvasAgent = (function(exports) {
 		"pen"
 	];
 	function pageEntries(doc) {
-		const entries = [...doc.pages];
+		const entries = doc.pages.map((page) => ({
+			id: page.id,
+			page
+		}));
 		for (const { id, index } of doc.dividers ?? []) entries.splice(index, 0, {
 			id,
 			kind: "divider"
@@ -762,11 +765,11 @@ var CanvasAgent = (function(exports) {
 	}
 	function arrangePages(doc, entries) {
 		const pages = [], dividers = [];
-		for (const [index, entry] of entries.entries()) if (entry.kind === "divider") dividers.push({
+		for (const [index, entry] of entries.entries()) if (entry.page) pages.push(entry.page);
+		else dividers.push({
 			id: entry.id,
 			index
 		});
-		else pages.push(entry);
 		return {
 			...doc,
 			pages,
@@ -775,7 +778,7 @@ var CanvasAgent = (function(exports) {
 	}
 	function movePage(doc, id, position) {
 		const entries = pageEntries(doc);
-		const page = entries.find((entry) => entry.id === id && entry.kind !== "divider");
+		const page = entries.find((entry) => entry.id === id && entry.page);
 		if (!page) throw Error("Unknown page: " + id);
 		const rest = entries.filter((entry) => entry !== page);
 		const { before, after, index } = position;
@@ -27277,7 +27280,13 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		return ids;
 	}
 	function pageAction(doc, a) {
-		if (a.op === "list") return pageEntries(doc);
+		if (a.op === "list") return pageEntries(doc).map((entry) => {
+			if (!entry.page) return entry;
+			return "kind" in entry.page ? {
+				...entry.page,
+				kind: "page"
+			} : entry.page;
+		});
 		if (a.op === "move") {
 			Object.assign(doc, movePage(doc, a.id, a));
 			return { id: a.id };
@@ -27294,7 +27303,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				Object.assign(doc, arrangePages(doc, entries));
 				return divider;
 			}
-			if (a.action !== "remove" || item(entries, a.id).kind !== "divider") throw Error("Choose a divider.");
+			if (a.action !== "remove" || item(entries, a.id).page) throw Error("Choose a divider.");
 			remove(entries, a.id);
 			Object.assign(doc, arrangePages(doc, entries));
 			return { id: a.id };

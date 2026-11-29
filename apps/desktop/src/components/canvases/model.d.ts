@@ -1,6 +1,6 @@
 import type { Document, Effect, EffectKind, Layer, LayerKind, Token } from "./document";
 type Page = Document["pages"][number];
-type PageEntry = Page | { id: string; kind: "divider" };
+type PageEntry = { id: string; page: Page } | { id: string; kind: "divider" };
 export const pageIcons: NonNullable<Page["icon"]>[];
 export function pageEntries(doc: Document): PageEntry[];
 export function movePage(doc: Document, id: string, position: { before?: string; after?: string; index?: number }): Document;

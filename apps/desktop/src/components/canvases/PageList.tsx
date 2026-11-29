@@ -49,20 +49,21 @@ export function PageList({
   };
   return (
     <div ref={list} className="ce-pages">
-      {pageEntries(doc).map((p) => {
-        const edge = drop?.id === p.id ? drop.edge : undefined;
-        if ("kind" in p)
+      {pageEntries(doc).map((entry) => {
+        const edge = drop?.id === entry.id ? drop.edge : undefined;
+        if (!("page" in entry))
           return (
             <div
-              key={p.id}
+              key={entry.id}
               role="separator"
-              data-page-entry={p.id}
+              data-page-entry={entry.id}
               data-edge={edge}
               className="ce-page-divider"
             >
               <hr />
             </div>
           );
+        const p = entry.page;
         const Glyph = pageGlyphs[p.icon ?? "none"];
         return renaming === p.id ? (
           <input

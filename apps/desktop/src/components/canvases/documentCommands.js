@@ -36,7 +36,10 @@ function subtree(doc, root) {
 }
 
 function pageAction(doc, a) {
-  if (a.op === "list") return pageEntries(doc);
+  if (a.op === "list") return pageEntries(doc).map(entry => {
+    if (!entry.page) return entry;
+    return "kind" in entry.page ? { ...entry.page, kind: "page" } : entry.page;
+  });
   if (a.op === "move") {
     Object.assign(doc, movePage(doc, a.id, a));
     return { id: a.id };
@@ -50,7 +53,7 @@ function pageAction(doc, a) {
       Object.assign(doc, arrangePages(doc, entries));
       return divider;
     }
-    if (a.action !== "remove" || item(entries, a.id).kind !== "divider") throw Error("Choose a divider.");
+    if (a.action !== "remove" || item(entries, a.id).page) throw Error("Choose a divider.");
     remove(entries, a.id);
     Object.assign(doc, arrangePages(doc, entries));
     return { id: a.id };

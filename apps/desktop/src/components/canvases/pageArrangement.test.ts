@@ -26,3 +26,17 @@ it("arranges pages across dividers and keeps dividers out of page lookups", () =
   page("divider", { action: "remove", id: divider.id });
   expect(page("list")).toEqual([original, second]);
 });
+
+it("preserves legacy page metadata that resembles a divider", () => {
+  const bundle = new URL("../../../src-tauri/src/canvas_agent.generated.js", import.meta.url);
+  const agent = runInNewContext(readFileSync(bundle, "utf8") + "\nCanvasAgent", { crypto, TextEncoder });
+  const legacy = { id: "a", name: "A", background: "#fff", kind: "divider", extra: 123 };
+  const other = { id: "b", name: "B", background: "#000", kind: "page" };
+  const raw = JSON.stringify({ version: 1, pages: [legacy, other], elements: [] });
+  const run = (content: string, args: object) =>
+    JSON.parse(agent.run(content, JSON.stringify({ group: "page", args }), ""));
+  const { content } = run(raw, { op: "move", id: "b", before: "a" });
+  expect(JSON.parse(content).pages).toEqual([other, legacy]);
+  expect(run(content, { op: "list" }).data.map((p: { kind: string }) => p.kind)).toEqual(["page", "page"]);
+  expect(() => run(content, { op: "divider", action: "remove", id: "a" })).toThrow();
+});

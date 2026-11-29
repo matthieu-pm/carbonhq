@@ -384,7 +384,7 @@ export function readDocument(raw) {
 export const pageIcons = ["flag", "globe", "pen"];
 
 export function pageEntries(doc) {
-  const entries = [...doc.pages];
+  const entries = doc.pages.map(page => ({ id: page.id, page }));
   for (const { id, index } of doc.dividers ?? []) entries.splice(index, 0, { id, kind: "divider" });
   return entries;
 }
@@ -392,15 +392,15 @@ export function pageEntries(doc) {
 export function arrangePages(doc, entries) {
   const pages = [], dividers = [];
   for (const [index, entry] of entries.entries()) {
-    if (entry.kind === "divider") dividers.push({ id: entry.id, index });
-    else pages.push(entry);
+    if (entry.page) pages.push(entry.page);
+    else dividers.push({ id: entry.id, index });
   }
   return { ...doc, pages, dividers };
 }
 
 export function movePage(doc, id, position) {
   const entries = pageEntries(doc);
-  const page = entries.find(entry => entry.id === id && entry.kind !== "divider");
+  const page = entries.find(entry => entry.id === id && entry.page);
   if (!page) throw Error("Unknown page: " + id);
   const rest = entries.filter(entry => entry !== page);
   const { before, after, index } = position;
