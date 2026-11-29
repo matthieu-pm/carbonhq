@@ -307,7 +307,8 @@ final class Composer {
 
     /// Carbon in front sounds its own notice, so a chime here would double it.
     private func chime() {
-        if !Self.carbonInFront { Sound.done?.playInBackground() }
+        guard !Self.carbonInFront, UserDefaults.standard.string(forKey: "island.notificationSound") != "off" else { return }
+        Sound.done?.playInBackground()
     }
 
     /// The panel shut: what was held is shown now, as the pill, with its one sound.

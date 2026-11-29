@@ -494,6 +494,7 @@ fn island_pref_valid(name: &str, value: &str) -> bool {
         "island.placement" => matches!(value, "notch" | "bottom"),
         "island.mode" => matches!(value, "compact" | "expanded"),
         "island.transcript" => matches!(value, "shown" | "hidden"),
+        "island.notificationSound" => matches!(value, "on" | "off"),
         "island.tap" => matches!(value, "single" | "double"),
         // A Carbon key code and modifier mask, or none.
         "island.captureKey" => {
@@ -537,6 +538,7 @@ pub async fn set_island_pref(name: String, value: String) -> Result<(), String> 
     // An island that is not running reads the file when it starts. Position and
     // layout, and the transcript, are only judged on screen, so those open the panel to show them.
     let ping = match name.as_str() {
+        "island.notificationSound" => return Ok(()), // Read at each chime.
         "island.placement" | "island.mode" | "island.transcript" => "com.yogesh.carbon.island.show",
         _ => "com.yogesh.carbon.island.prefs",
     };
@@ -576,6 +578,9 @@ mod island_pref_tests {
 
     #[test]
     fn takes_only_what_the_island_can_read() {
+        assert!(island_pref_valid("island.notificationSound", "on"));
+        assert!(island_pref_valid("island.notificationSound", "off"));
+        assert!(!island_pref_valid("island.notificationSound", "false"));
         assert!(island_pref_valid("island.placement", "bottom"));
         assert!(island_pref_valid("island.captureKey", "19 768"));
         assert!(island_pref_valid("island.captureKey", "none"));
