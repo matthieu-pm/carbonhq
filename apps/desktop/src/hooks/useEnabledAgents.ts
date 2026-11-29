@@ -42,11 +42,15 @@ export function setAgentEnabled(harness: Harness, on: boolean, server: ServerId 
   changed.emit();
 }
 
+export function useEnabledNativeAgents(): Harness[] {
+  return useSyncExternalStore(changed.subscribe, () => enabled, () => enabled);
+}
+
 /// The agents the picker offers and ⌘⇧A steps through, in picker order —
 /// native ones first, then the ACP agents the reader turned on on `server`.
 /// Sessions already running on a disabled agent are untouched.
 export function useEnabledAgents(server: ServerId = LOCAL): Harness[] {
-  const native = useSyncExternalStore(changed.subscribe, () => enabled, () => enabled);
+  const native = useEnabledNativeAgents();
   const acp = useAcpAgents(server);
   return useMemo(
     () => [...native, ...acp.filter((a) => a.enabled && a.supported).map((a) => a.harness)],
