@@ -723,6 +723,17 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            matches!(action, LayerAction::Duplicate { .. })
+        }
+        match self {
+            Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
+            _ => false,
+        }
+    }
+
     /// Older servers do not know these inspector operations.
     pub fn needs_inspector(&self) -> bool {
         match self {

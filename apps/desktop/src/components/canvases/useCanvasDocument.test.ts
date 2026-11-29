@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke, listen } from "@/lib/transport";
+import * as save from "./canvasSave";
 import { watchDocs } from "@/lib/servers";
 import { CanvasSession, openCanvasDocument, relocateCanvasDocument } from "./useCanvasDocument";
 import { newLayer, type Document } from "./document";
@@ -54,6 +55,24 @@ it("keeps two concurrent imports when the second one finishes checking an older 
   await Promise.all(layers.map(layer => session.importLayers(page, null, [layer])));
   expect(session.get().doc!.elements).toEqual(layers);
 });
+it("keeps the original selection target, document and undo history when a duplicate cannot be saved", async () => {
+  const session = new CanvasSession(file);
+  await session.load();
+  const frame = newLayer("Frame", "page-1", null, 0, 0);
+  session.change(d => ({ ...d, elements: [frame] }));
+  const before = session.get().doc;
+  const check = vi.spyOn(save, "checkCanvasImportSize").mockRejectedValueOnce(Error("too large to save"));
+  try {
+    await expect(session.duplicate(frame.id)).rejects.toThrow("too large to save");
+    expect(check.mock.calls[0][0].elements).toHaveLength(2);
+    expect(session.get().doc).toBe(before);
+    expect(session.travel(false)).toBe(true);
+    expect(session.get().doc?.elements).toHaveLength(0);
+  } finally {
+    check.mockRestore();
+  }
+});
+
 it("coalesces continuous edits into one save and undo step", async () => {
   const session = new CanvasSession(file);
   await session.load();

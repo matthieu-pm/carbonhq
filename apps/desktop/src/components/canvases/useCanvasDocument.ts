@@ -6,7 +6,7 @@ import { listen, qualify, serverOfPath } from "@/lib/transport";
 import { readCanvas, readCanvasWithPreview } from "./canvasWire";
 import { checkCanvasImportSize } from "./canvasSave";
 import { CanvasSaveClient } from "./canvasSaveClient";
-import { readDocument, type Document, type Layer } from "./document";
+import { duplicateLayer, readDocument, type Document, type Layer } from "./document";
 
 type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
 const open = new Map<string, CanvasSession>();
@@ -209,19 +209,31 @@ export class CanvasSession {
     this.replace(doc);
   };
   async importLayers(page: string, parent: string | null, layers: Layer[]) {
-    for (;;) {
-      const doc = this.snapshot.doc;
-      if (this.loading || !doc || !this.writer) throw Error("Reopen the canvas to import these files.");
+    await this.checkedLayerEdit(doc => {
       if (!doc.pages.some(p => p.id === page) ||
           (parent && !doc.elements.some(l => l.id === parent && l.kind === "Frame" && l.page === page))) {
         throw Error("The import destination has been removed or moved.");
       }
-      const next = { ...doc, elements: [...doc.elements, ...layers] };
+      return { elements: [...doc.elements, ...layers], value: undefined };
+    });
+  }
+  duplicate(id: string) {
+    return this.checkedLayerEdit(doc => {
+      const { elements, copies } = duplicateLayer(doc, { id });
+      return { elements, value: copies[0].id };
+    });
+  }
+  private async checkedLayerEdit<T>(edit: (doc: Document) => { elements: Layer[]; value: T }) {
+    for (;;) {
+      const doc = this.snapshot.doc;
+      if (this.loading || this.discardingDraft || !doc || !this.writer) throw Error("Reopen the canvas to edit its layers.");
+      const { elements, value } = edit(doc);
+      const next = { ...doc, elements };
       await checkCanvasImportSize(next, this.args());
       if (this.snapshot.doc !== doc) continue;
-      if (this.loading || !this.writer) throw Error("Reopen the canvas to import these files.");
+      if (this.loading || this.discardingDraft || !this.writer) throw Error("Reopen the canvas to edit its layers.");
       this.change(() => next);
-      return;
+      return value;
     }
   }
   travel(redo: boolean) {

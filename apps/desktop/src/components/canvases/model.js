@@ -209,6 +209,9 @@ export function duplicateLayer(doc, { id, count = 1, parent, x, y, offset }) {
       }
       layers.push(layer);
     }
+    // Fresh UUIDs have fixed width. Only root coordinates can shorten later copies.
+    if (n === 1 && count > 1 && (JSON.stringify(layers).length - 64) * count > 256 * 1024 * 1024)
+      throw Error("These copies exceed the 256 MiB canvas document limit.");
     copies.push({ id: idMap[id], idMap, effectIds, stopIds });
   }
   const at = parent == null || parent === source.parent ? doc.elements.indexOf(source) + 1 : doc.elements.length;

@@ -673,6 +673,7 @@ var CanvasAgent = (function(exports) {
 				}
 				layers.push(layer);
 			}
+			if (n === 1 && count > 1 && (JSON.stringify(layers).length - 64) * count > 268435456) throw Error("These copies exceed the 256 MiB canvas document limit.");
 			copies.push({
 				id: idMap[id],
 				idMap,
@@ -28910,6 +28911,13 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	}
 	async function render(raw, command, input, size, location, font) {
 		const doc = readDocument(raw);
+		const { group, args } = JSON.parse(command);
+		if (group === "layer" && args.op === "duplicate") {
+			const { elements, copies } = duplicateLayer(doc, args);
+			doc.elements = elements;
+			await checkCanvasImportSize(doc, location, true);
+			return result(doc, { copies });
+		}
 		const fonts = document.createElement("style");
 		fonts.textContent = geist_default + geist_mono_default;
 		document.head.append(fonts);
@@ -28924,7 +28932,6 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			position: "relative"
 		});
 		document.body.append(board);
-		const { group, args } = JSON.parse(command);
 		if (group === "export-svg" || [
 			"measure",
 			"align",

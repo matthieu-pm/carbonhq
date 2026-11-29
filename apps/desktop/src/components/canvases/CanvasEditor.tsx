@@ -51,7 +51,6 @@ import { CanvasBoard, type Tool } from "./CanvasBoard";
 import { CanvasCamera, zoomAt, initialView } from "./canvasCamera";
 import { CanvasToolPalette } from "./CanvasToolPalette";
 import { ToolButton } from "./EditorControls";
-import { duplicateLayer } from "./model.js";
 import { uid, usesFlow } from "./document";
 import { pageLayers, graphicsScene } from "./graphicsScene";
 import { LayerTree } from "./LayerTree";
@@ -184,6 +183,7 @@ export function CanvasEditor({
   const { tool } = selection;
   const [askReference, setAskReference] = useState(false);
   const [pageId, setPageId] = useState("");
+  const [duplicateError, setDuplicateError] = useState("");
   const [selectedId, select] = useState<string | null>(null);
   const [renaming, rename] = useState<string | null>(null);
   const [folded, fold] = useState(new Set<string>());
@@ -339,11 +339,9 @@ export function CanvasEditor({
       return;
     if (mode === "Design" && selected && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
       e.preventDefault();
-      session.change(d => {
-        const { elements, copies } = duplicateLayer(d, { id: selected.id });
-        select(copies[0].id);
-        return { ...d, elements };
-      });
+      setDuplicateError("");
+      void session.duplicate(selected.id).then(id => select(current => current === selected.id ? id : current))
+        .catch(err => setDuplicateError(String(err)));
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -414,8 +412,9 @@ export function CanvasEditor({
     {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
     {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
   </>;
-  const notices = (svg.notice || preview || libraryError || error) && (
+  const notices = (duplicateError || svg.notice || preview || libraryError || error) && (
     <>
+      {duplicateError && <p className="ce-notice" role="alert">{duplicateError}</p>}
       {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
