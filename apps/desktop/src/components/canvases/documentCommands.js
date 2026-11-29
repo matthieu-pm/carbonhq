@@ -1,3 +1,4 @@
+import { layerStructure } from "./layerStructure.js";
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
 import {
@@ -308,6 +309,9 @@ export function execute(raw, command, input) {
       data = pageAction(doc, args);
       break;
     case "layer":
+      if (["tree", "find", "info"].includes(args.op) || (args.op === "list" && args.parent != null)) {
+        return JSON.stringify({ data: layerStructure(doc, args) });
+      }
       data = layerAction(doc, args);
       break;
     case "effect":
