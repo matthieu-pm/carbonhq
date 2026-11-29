@@ -141,7 +141,7 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         }
         _ => {}
     }
-    let compact = args.command.structure_read();
+    let compact = args.command.needs_design_verbs();
     let request = CanvasRequest {
         session_id: super::parent_session_id(),
         project,

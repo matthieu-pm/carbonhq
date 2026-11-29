@@ -735,16 +735,19 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
-    /// Compact reads need a server that honors the parent filter.
-    pub fn structure_read(&self) -> bool {
-        match self {
-            Self::Layer(a) | Self::Preview { action: PreviewAction::Layer(a), .. } => matches!(
-                a,
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        fn layer(action: &LayerAction) -> bool {
+            matches!(action,
                 LayerAction::Tree { .. }
                     | LayerAction::Find { .. }
                     | LayerAction::Info { .. }
                     | LayerAction::List { parent: Some(_), .. }
-            ),
+            )
+        }
+        match self {
+            CanvasCommand::Layer(action)
+            | CanvasCommand::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
             _ => false,
         }
     }
