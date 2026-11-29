@@ -1,15 +1,15 @@
 {
-  "version": "0.31.6",
-  "notes": "### New\n\n- **Edit a canvas beside chat.** Open a linked canvas from the conversation summary to draw or edit while keeping your draft in place. The canvas shortcut opens the one you used most recently.\n- **Open Design from the left rail.** Use the full Design workspace for layers and the inspector. Select Home to return to your previous conversation or draft.",
-  "pub_date": "2026-11-28T20:00:59.414949Z",
+  "version": "0.31.7",
+  "notes": "### New\n\n- **Draw and exchange vectors in Canvas.** Use the Pen and Pencil tools, edit vector paths, and import or export SVGs.\n- **More controls for frames and layers.** Edit layout grids, fills, strokes, and effects in the redesigned inspector. The toolbar groups tools and includes media import.\n- **Canvas controls for agents.** The updated CLI lets agents add shapes and vectors, draw on a board, and edit inspector properties. Open Design with Command\u2013Shift\u2013B.\n- **Codex questions in chat.** Answer clarifying questions in the conversation and continue the same turn.\n\n### Improved\n\n- **Canvas chat and annotations.** Canvases created in a session open beside the conversation. The canvas composer uses the same controls as chat, and Ask captures annotations for the agent.\n- **Tasks and generated images.** Agent task lists stay current in the conversation, and generated images appear in chat.\n- **Crew and sidebar.** Crew members have distinct avatars, and collapsed sidebars open on hover from any page.\n\n### Fixed\n\n- **Carbon Island.** Old panels close after an update, and notification chimes follow the Sounds setting.\n- **Subscription usage.** Usage cards hide agents you have disabled.",
+  "pub_date": "2026-11-29T15:01:14.631811Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmgrbDhJbzNGNjl0RDVSOWcvU2IxZVR1RGZWdjZxNG1YQXJBUXBmSm1EYXE3dWdFSW8rU1lDWVRtUWMyQ2pKWnNrTGtGd2FIMlZpWEdzTGYyRXM1Tnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODk1OTk2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjYKMnNWQ0ZlcExGbnY4bjJmSGsyeWtTcUZITjhSNnhlQWZqd0RhOVVsc085bDZxeW9aNWx5MGpmRFl4ODBQeFU4dE1uOS93R3d4b2NyR21DRE5mVkFKQnc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.6/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlPbXRQdGhRNjEwcnlNN0hJbm5KOEdhdnM4N0ZlK1FTbDNkdHZnSm9XSjZZbk03QkNuOS8zem53ZWZSbXc3NEw3YTZKOVBERFdQU2hTRFQzdEVXYUFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY0NDI2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjcKaTR2TkxkK05tUTk1Rmg3MFNSNzJzcGZ6U0ZYTWsxRjBOdkF4eHhOb3FxNURSc1ArM1E2a0lxbE01MkpwUzZJNGxLSDd5UDFGSnptZXB0Qm1SMmhEQUE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.7/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmgrbDhJbzNGNjl0RDVSOWcvU2IxZVR1RGZWdjZxNG1YQXJBUXBmSm1EYXE3dWdFSW8rU1lDWVRtUWMyQ2pKWnNrTGtGd2FIMlZpWEdzTGYyRXM1Tnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1ODk1OTk2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjYKMnNWQ0ZlcExGbnY4bjJmSGsyeWtTcUZITjhSNnhlQWZqd0RhOVVsc085bDZxeW9aNWx5MGpmRFl4ODBQeFU4dE1uOS93R3d4b2NyR21DRE5mVkFKQnc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.6/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlPbXRQdGhRNjEwcnlNN0hJbm5KOEdhdnM4N0ZlK1FTbDNkdHZnSm9XSjZZbk03QkNuOS8zem53ZWZSbXc3NEw3YTZKOVBERFdQU2hTRFQzdEVXYUFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1OTY0NDI2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjcKaTR2TkxkK05tUTk1Rmg3MFNSNzJzcGZ6U0ZYTWsxRjBOdkF4eHhOb3FxNURSc1ArM1E2a0lxbE01MkpwUzZJNGxLSDd5UDFGSnptZXB0Qm1SMmhEQUE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.7/Carbon_universal.app.tar.gz"
     }
   }
 }
