@@ -111,8 +111,9 @@ export function CanvasComposer({
   const { choices, error: pickerError } = useCanvasConversationChoices(file.project, picking);
   const input = useRef<HTMLTextAreaElement | null>(null);
 
-  const canSend = (!!text.trim() || attachments.length > 0 || annotations.length > 0) && !sending;
-  const stopping = busy && !canSend && !sending;
+  const preparingAnnotations = annotations.some(a => a.preparing);
+  const canSend = !preparingAnnotations && (!!text.trim() || attachments.length > 0 || annotations.length > 0) && !sending;
+  const stopping = busy && !canSend && !sending && !preparingAnnotations;
 
   // A dictation started with ⌘D while folded has nowhere to draw its level.
   useEffect(() => {

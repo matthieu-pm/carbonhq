@@ -93,6 +93,7 @@ export function CanvasEditor({
   useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
   const [mode, setMode] = useState<"Design" | "Theme">("Design");
   const [tool, setTool] = useState<Tool>("Select");
+  const [askReference, setAskReference] = useState(false);
   const [pageId, setPageId] = useState("");
   const [selectedId, select] = useState<string | null>(null);
   const [renaming, rename] = useState<string | null>(null);
@@ -435,6 +436,7 @@ export function CanvasEditor({
             </div>}
             {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
             <CanvasBoard
+              askActive={renderer !== "Compare" || !askReference} selectAskBoard={setAskReference}
               vectorControls={vectorControls}
               scene={scene}
               agentScene={boardScene}
@@ -448,7 +450,7 @@ export function CanvasEditor({
               camera={camera}
               session={session}
             />
-            {renderer === "Compare" && <CanvasBoard reference graphics={false} scene={scene} agentScene={boardScene}
+            {renderer === "Compare" && <CanvasBoard reference askActive={askReference} selectAskBoard={setAskReference} graphics={false} scene={scene} agentScene={boardScene}
               doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick}
               camera={camera} session={session} />}
             <div className="ce-bottom">

@@ -79,6 +79,7 @@ export type CanvasChatDock = NonNullable<ReturnType<typeof useCanvasChat>>;
 
 export const CanvasCommentTarget = createContext<{
   draftKey: string;
+  reveal?: () => void;
   send: (text: string, image: () => Promise<string>) => Promise<void>;
 } | null>(null);
 

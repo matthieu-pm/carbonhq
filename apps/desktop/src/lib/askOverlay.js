@@ -95,7 +95,15 @@ function mountAsk(surface) {
   if (board) Object.assign(host.style, { position: "absolute", transform: "translateZ(0)" });
   const root = host.attachShadow({ mode: "closed" });
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(CSS);
+  sheet.replaceSync(board ? CSS + `
+    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
+    .layer, textarea, button { color: var(--foreground); }
+    .round, .bar .ghost, .send { border-radius: var(--radius-md); }
+    .grip, textarea::placeholder { color: var(--muted-foreground); }
+    .ghost:hover:not(:disabled), .submit:disabled { background: var(--veil-strong); color: var(--foreground); }
+    .send, .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    button:focus-visible { outline: 2px solid var(--ring); }
+  ` : CSS);
   root.adoptedStyleSheets = [sheet];
   const cursor = new CSSStyleSheet();
   const pin = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2 22V12a10 10 0 1 1 10 10Z" fill="${BLUE}" stroke="white" stroke-width="1.5"/></svg>`;

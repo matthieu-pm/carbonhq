@@ -752,8 +752,9 @@ export default function ChatInput({
   // A notice does gate it. Backend refuses the same send anyway, so this is not
   // the guard — it is what stops the reader finding that out by writing a
   // prompt and pressing a button that was never going to work.
+  const preparingAnnotations = annotations.some(a => a.preparing);
   const canSend =
-    !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
+    !preparingAnnotations && !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
 
   /// Dictation and Send, drawn in exactly one of two places.
   ///
@@ -775,7 +776,7 @@ export default function ChatInput({
           queue is reachable before a session exists. */}
       {!dictating &&
         (() => {
-          const stopping = busy && !canSend;
+          const stopping = busy && !canSend && !preparingAnnotations;
 
           return (
             <Button
@@ -828,7 +829,7 @@ export default function ChatInput({
     // Enter has its own path into here, so the disabled button is not the
     // guard — without this, the one route that never touches the button still
     // sends.
-    if (notice || held) return;
+    if (notice || held || preparingAnnotations) return;
 
     const trimmed = message.trim();
     // An attachment on its own is a real prompt — dropping a screenshot and

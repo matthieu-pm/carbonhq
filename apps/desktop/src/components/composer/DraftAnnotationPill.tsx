@@ -4,6 +4,7 @@ import { clearAnnotations, editAnnotation, removeAnnotation, type PendingAnnotat
 export default function DraftAnnotationPill({ items, draftKey }: { items: PendingAnnotation[]; draftKey: string | null }) {
   return (
     <AnnotationPill
+      preparing={items.some(a => a.preparing)}
       items={items.map((a) => ({
         key: a.id,
         note: a.note,

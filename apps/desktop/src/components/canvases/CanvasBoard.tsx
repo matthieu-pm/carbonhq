@@ -71,6 +71,8 @@ export function CanvasBoard({
   agentScene,
   graphics,
   reference = false,
+  askActive,
+  selectAskBoard,
   doc,
   page,
   selected,
@@ -85,6 +87,8 @@ export function CanvasBoard({
   scene: GraphicsScene;
   graphics: boolean;
   reference?: boolean;
+  askActive: boolean;
+  selectAskBoard: (reference: boolean) => void;
   doc: Document;
   page: Page;
   selected?: Layer;
@@ -245,7 +249,7 @@ export function CanvasBoard({
     root.addEventListener("wheel", wheel, { passive: false });
     return () => root.removeEventListener("wheel", wheel);
   }, [camera]);
-  function layerAt(clientX: number, clientY: number) {
+  function layerIdAt(clientX: number, clientY: number) {
     const root = board.current!;
     const r = root.getBoundingClientRect(), v = camera.get();
     const point = { x: (clientX - r.left - v.x) / v.zoom, y: (clientY - r.top - v.y) / v.zoom };
@@ -256,19 +260,20 @@ export function CanvasBoard({
         (el instanceof SVGElement ? el.closest("[data-layer]") : el)?.getAttribute("data-layer") ??
         el.getAttribute("data-frame-label");
       if (id) {
-        return scene.tree.byId.get(id);
+        return id;
       }
       if (el instanceof HTMLCanvasElement && el.dataset.paintStart !== undefined) {
         const id = hitGraphics(el, point.x, point.y);
         if (id) {
-          return scene.tree.byId.get(id);
+          return id;
         }
       }
     }
   }
   function askHit(x: number, y: number): AskHit | null {
     const root = board.current!.getBoundingClientRect();
-    const layer = layerAt(root.left + x, root.top + y);
+    const id = layerIdAt(root.left + x, root.top + y);
+    const layer = id && scene.tree.byId.get(id);
     if (!layer) return null;
     const el = node(layer.id);
     const bounds = scene.byId.get(layer.id)?.layout;
@@ -305,7 +310,7 @@ export function CanvasBoard({
       x: (e.clientX - r.left - view.x) / view.zoom,
       y: (e.clientY - r.top - view.y) / view.zoom,
     };
-    const hit = layerAt(e.clientX, e.clientY);
+    const hit = find(layerIdAt(e.clientX, e.clientY) ?? null);
     const draw = tool !== "Select";
     const layer = corner ? selected : hit;
     const parent = draw ? (hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null)) : (layer?.parent ?? null);
@@ -537,6 +542,9 @@ export function CanvasBoard({
       style={{
         backgroundColor: `color-mix(in srgb, ${resolve(page.background, doc.tokens)} ${percent(resolve(page.opacity ?? "100%", doc.tokens))}, transparent)`,
       }}
+      onPointerDownCapture={() => {
+        if (tool === "Ask" && !askActive) flushSync(() => selectAskBoard(reference));
+      }}
       onPointerDown={down}
       onDoubleClick={e => {
         const hit = document.elementsFromPoint(e.clientX, e.clientY).map(el => el.closest("[data-layer]")).find(Boolean);
@@ -595,8 +603,8 @@ export function CanvasBoard({
         tool={tool}
         session={session}
       />
-      {!reference && <CanvasAsk board={board} active={tool === "Ask"} setTool={setTool} file={session.file}
-        page={page} camera={camera} capture={capture} hit={askHit} />}
+      <CanvasAsk board={board} active={tool === "Ask" && askActive} setTool={setTool} file={session.file}
+        page={page} camera={camera} capture={capture} hit={askHit} />
       {drag?.mode === "draw" && (
         <div
           className="ce-marquee"

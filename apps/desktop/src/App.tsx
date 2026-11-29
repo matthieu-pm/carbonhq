@@ -3103,7 +3103,11 @@ function App() {
     : "New Task";
   const toolBodies = shownSession && {
     design: selectedCanvas && <EmbeddedCanvas.Provider value={true}>
-      <CanvasCommentTarget.Provider value={{ draftKey: shownSession.sessionId, send: async (text, capture) => {
+      <CanvasCommentTarget.Provider value={{ draftKey: shownSession.sessionId, reveal: () => {
+        if (viewTab === "design") revealFloatingComposer();
+        else setViewTab("chat");
+        focusComposerOnMount();
+      }, send: async (text, capture) => {
         const image = await invoke<Attachment>("canvas_snapshot", { png: await capture() }, serverOfPath(selectedCanvas.project));
         if (!await handleSendMsg(text, [image], null, undefined, [], selectedCanvas)) throw Error("Could not send the canvas comment.");
       } }}>

@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, type RefObject } from "react";
 import mountAsk, { type AskHit, type AskItem } from "@/lib/askOverlay.js";
-import { appendAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
+import { addCanvasAnnotations } from "@/hooks/useAnnotations";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, invoke, LOCAL } from "@/lib/transport";
@@ -37,9 +37,10 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
   capture: Capture;
   hit: (x: number, y: number) => AskHit | null;
 }) {
-  const destination = useContext(CanvasCommentTarget)?.draftKey;
-  const latest = useRef({ hit, capture, page });
-  useLayoutEffect(() => { latest.current = { hit, capture, page }; });
+  const target = useContext(CanvasCommentTarget);
+  const destination = target?.draftKey;
+  const latest = useRef({ hit, capture, page, reveal: target?.reveal });
+  useLayoutEffect(() => { latest.current = { hit, capture, page, reveal: target?.reveal }; });
   const path = displayPath(canvasPath(file));
   useLayoutEffect(() => {
     const root = board.current;
@@ -79,13 +80,13 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
           case "clear": state.items.clear(); state.crops.clear(); break;
           case "bar": state.bar = msg.at; break;
           case "send": {
-            const marked = [...state.items.values()].map(async (item): Promise<PendingAnnotation> => {
-              const png = await state.crops.get(item.id);
-              const crop = png ? await invoke<Attachment>("canvas_snapshot", { png }, LOCAL).catch(() => null) : null;
-              return { id: crypto.randomUUID(), note: item.note, url: item.url, title: item.title,
-                target: item.target, rect: item.area, imagePath: crop?.path ?? null, crop };
-            });
-            void Promise.all(marked).then(items => appendAnnotations(destination, items));
+            const marked = [...state.items.values()].map(({ id, note, url, title, target, area }) => ({
+              note, url, title, target, rect: area,
+              crop: Promise.resolve(state.crops.get(id)).then(png =>
+                png ? invoke<Attachment>("canvas_snapshot", { png }, LOCAL) : null),
+            }));
+            void addCanvasAnnotations(destination, marked);
+            latest.current.reveal?.();
             state.items.clear();
             state.crops.clear();
             setTool("Select");
