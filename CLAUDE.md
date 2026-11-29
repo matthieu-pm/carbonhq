@@ -250,6 +250,10 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [font-sizes.html](apps/desktop/demo/font-sizes.html) mounts the UI and code font size rows above chrome, chat, a raw `text-sm` button, tool output, an Edit diff and the virtualized Files view. Its **Run size check** reads every computed size back at two non-default pairs and checks the Files view's row pitch matches its line height.
 
+[vector-drawing.html](apps/desktop/demo/vector-drawing.html) exercises Pen, Pencil and point editing on a rotated vector through the real board.
+
+[svg-transfer.html](apps/desktop/demo/svg-transfer.html) imports SVG fixtures into the real editor and compares their exported and re-imported artwork.
+
 [canvas-composer.html](apps/desktop/demo/canvas-composer.html) mounts the canvas editor with the Design workspace's floating composer in its stage, faked sends, a running turn and a failing send, with an inspector toggle and four widths, for judging where the card and the tool bar sit as the canvas narrows. The session pane is narrower than the 984px breakpoint, so check the side-by-side layout by widening the editor wrapper with `eval`.
 
 [floating-composer.html](apps/desktop/demo/floating-composer.html) mounts the floating composer (CBN-158) over a stand-in Files column with the real `ChatInput` in its floating mode: fold, minimise to the round button, the session menu with its R/P/A keys, a new task's card with no session behind it, a narrow column, and **Run resize check**, which drags the top-left corner with synthetic pointer events and reports the size before and after.

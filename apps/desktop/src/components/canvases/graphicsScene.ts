@@ -153,6 +153,7 @@ function paintFor(layer: Layer, tokens: Token[], bounds: Bounds) {
   const s = layer.style;
   if (
     (s.overflow && !["hidden", "clip", "visible"].includes(s.overflow)) ||
+    layer.kind === "Vector" ||
     layer.kind === "Text" ||
     (s.display && s.display !== "block") ||
     (s.mixBlendMode && s.mixBlendMode !== "normal") ||
@@ -352,6 +353,7 @@ function staticPage(quads: PaintItem[]): FlatPage {
 function geometryOnly(before: Layer, after: Layer) {
   if (before.id !== after.id || before.page !== after.page || before.parent !== after.parent) return false;
   if (
+    before.path !== after.path ||
     before.kind !== after.kind ||
     before.name !== after.name ||
     before.text !== after.text ||

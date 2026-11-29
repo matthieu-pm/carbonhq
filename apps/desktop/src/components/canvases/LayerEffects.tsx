@@ -1,3 +1,4 @@
+import { validDash, pixels } from "./model.js";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { useState } from "react";
 import { Choice, Field, ToolButton } from "./EditorControls";
@@ -17,11 +18,13 @@ const strokeStyles = ["solid", "dashed", "dotted", "double", "groove", "ridge", 
 
 function EffectFields({
   effect: e,
+  vector,
   tokens,
   apply,
   modify,
 }: {
   effect: Effect;
+  vector: boolean;
   tokens: Token[];
   apply: (values: Record<string, string>) => void;
   modify: (fn: (e: Effect) => Effect) => void;
@@ -55,6 +58,38 @@ function EffectFields({
       onChange={(value) => apply({ [key]: value })}
     />
   );
+  if (e.kind === "Stroke")
+    return (
+      <>
+        {color()}
+        <Field
+          label="Width"
+          value={f.width}
+          unit="px"
+          valid={(v) => Number.isFinite(pixels(v))}
+          onChange={(width) => apply({ width })}
+        />
+        <Choice
+          label="Cap"
+          value={f.cap}
+          options={["butt", "round", "square"]}
+          onChange={(cap) => apply({ cap })}
+        />
+        <Choice
+          label="Join"
+          value={f.join}
+          options={["miter", "round", "bevel"]}
+          onChange={(join) => apply({ join })}
+        />
+        <Field
+          label="Dash"
+          allowEmpty
+          value={f.dash}
+          valid={validDash}
+          onChange={(dash) => apply({ dash })}
+        />
+      </>
+    );
   if (e.kind === "Fill")
     return (
       <>
@@ -212,7 +247,7 @@ function EffectFields({
           {shadowLength("x", "X")}
           {shadowLength("y", "Y")}
           {shadowLength("blur", "Blur")}
-          {shadowLength("spread", "Spread")}
+          {!vector && shadowLength("spread", "Spread")}
         </div>
         {color()}
       </>
@@ -248,7 +283,11 @@ export function LayerEffects({ layer, update, tokens }: { layer: Layer; update: 
   return (
     <>
       {effectTypes
-        .filter((kind) => kind !== "Text stroke" || layer.kind === "Text")
+        .filter((kind) =>
+          layer.path
+            ? ["Fill", "Stroke", "Shadow", "Filter", "Backdrop filter"].includes(kind)
+            : kind !== "Stroke" && (kind !== "Text stroke" || layer.kind === "Text"),
+        )
         .map((kind) => {
           const list = layer.effects.filter((e) => e.kind === kind);
           const single = kind === "Outline" || kind === "Text stroke";
@@ -308,6 +347,7 @@ export function LayerEffects({ layer, update, tokens }: { layer: Layer; update: 
                     <EffectFields
                       modify={modify}
                       effect={e}
+                      vector={layer.kind === "Vector"}
                       tokens={tokens}
                       apply={(fields) => modify((f) => ({ ...f, fields: { ...f.fields, ...fields } }))}
                     />

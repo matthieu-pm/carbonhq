@@ -457,3 +457,11 @@ describe("geometry uploads", () => {
     expect(gl.deleteBuffer).toHaveBeenCalledOnce();
   });
 });
+
+it("keeps even a solid Vector in the DOM", () => {
+  const layer = newLayer("Vector", "page", null, 0, 0);
+  layer.effects.pop();
+  const result = scene(layer);
+  expect(result.byId.get(layer.id)?.paint).toBeFalsy();
+  expect(result.flat).toBeUndefined();
+});

@@ -1,6 +1,9 @@
+import { importSvg } from "./svgImport.js";
+import { exportSvg } from "./svgExport.js";
 import {
   effectTypes,
   presets,
+  pixels,
   newEffect,
   newLayer,
   readDocument,
@@ -8,6 +11,7 @@ import {
   tokenDefaults,
   uid,
 } from "./model.js";
+import { normalizePath, rebasePath, resizePath } from "./vectorPath.js";
 import { normalizeToken, parseTokens } from "./tokenModel.js";
 
 function item(items, id) {
@@ -55,11 +59,25 @@ function pageAction(doc, a) {
   return { id: page.id };
 }
 
+
+function setPath(layer, d) {
+  if (!layer.path) throw Error("Choose a Vector layer.");
+  const box = rebasePath(normalizePath(d));
+  layer.path = { d: box.d, width: box.width, height: box.height, fillRule: layer.path.fillRule };
+  layer.x += box.x;
+  layer.y += box.y;
+  layer.style.width = box.width + "px";
+  layer.style.height = box.height + "px";
+}
+
 function layerAction(doc, a) {
   if (a.op === "presets") return presets;
   if (a.op === "list") return doc.elements.filter((layer) => !a.page || layer.page === a.page);
   if (a.op === "add") {
     const layer = newLayer(a.kind, a.page, a.parent, a.x ?? 0, a.y ?? 0);
+    if (a.kind === "Vector" && a.path == null) throw Error("Vector requires --path.");
+    if (a.kind === "Vector") setPath(layer, a.path);
+    else if (a.path != null) throw Error("--path requires a Vector layer.");
     if (a.name != null) layer.name = a.name;
     doc.elements.push(layer);
     return { id: layer.id };
@@ -87,6 +105,9 @@ function layerAction(doc, a) {
       Object.assign(l.style, { width: size[0] + "px", height: size[1] + "px" });
       break;
     }
+    case "path":
+      setPath(l, a.d);
+      break;
     case "resize":
       Object.assign(l.style, { width: a.width, height: a.height });
       break;
@@ -121,6 +142,9 @@ function layerAction(doc, a) {
     default:
       throw Error("Unknown layer action.");
   }
+  if (l.path && (a.op === "resize" || (a.op === "style" && ["width","height"].includes(a.property)))) {
+    l.path = resizePath(l.path, pixels(l.style.width), pixels(l.style.height));
+  }
   return { id: l.id };
 }
 
@@ -128,6 +152,8 @@ function effectAction(doc, a, input) {
   const effects = item(doc.elements, a.layer).effects;
   if (a.op === "list") return effects;
   if (a.op === "add") {
+    if (a.kind === "Stroke" && item(doc.elements, a.layer).kind !== "Vector")
+      throw Error("Stroke requires a Vector layer.");
     if (a.kind === "Text stroke" && item(doc.elements, a.layer).kind !== "Text")
       throw Error("Text stroke requires a text layer.");
     if (["Outline", "Text stroke"].includes(a.kind) && effects.some((e) => e.kind === a.kind))
@@ -141,6 +167,10 @@ function effectAction(doc, a, input) {
   switch (a.op) {
     case "set":
       if (["constructor", "__proto__", "prototype"].includes(a.field)) throw Error("Unknown effect field.");
+      if (e.kind === "Stroke" && a.field === "color" && a.value.startsWith("@")) {
+        const token = doc.tokens.find((t) => "@" + t.id === a.value);
+        if (token?.kind !== "Color") throw Error("Choose a Color token.");
+      }
       e.fields[a.field] = a.value;
       break;
     case "image":
@@ -248,6 +278,14 @@ export function execute(raw, command, input) {
   const { group, args } = JSON.parse(command);
   let data;
   switch (group) {
+    case "export-svg":
+      return JSON.stringify({ data: { markup: exportSvg(doc, args.id) } });
+    case "import-svg": {
+      const { layers, root, dropped } = importSvg(args.markup, args);
+      doc.elements.push(...layers);
+      data = { root, layers: layers.map(l => l.id), dropped };
+      break;
+    }
     case "read":
       return JSON.stringify({ data: doc });
     case "page":
