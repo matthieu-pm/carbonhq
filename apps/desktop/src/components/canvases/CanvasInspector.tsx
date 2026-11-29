@@ -1,3 +1,4 @@
+import { changeShapeCount } from "./shapeTools";
 import { editLayer } from "./layerEdit";
 import { memo, type ReactNode } from "react";
 import type { Document, Layer, Page, TokenKind } from "./document";
@@ -80,7 +81,12 @@ export const CanvasInspector = memo(function CanvasInspector({
   return (
     <>
       <section className="ce-section">
-        <div className="ce-heading ce-layer-heading"><h3>{layer.kind}</h3>{actions}</div>
+        <div className="ce-heading ce-layer-heading"><h3>{layer.shape?.kind ?? layer.kind}</h3>{actions}</div>
+        {layer.shape && <Field
+          label={layer.shape.kind === "Star" ? "Points" : "Sides"} value={String(layer.shape.count)}
+          valid={v => /^\d+$/.test(v) && Number(v) >= 3 && Number(v) <= 1024}
+          onChange={v => update(l => changeShapeCount(l, Number(v)))}
+        />}
         <Field label="Name" value={layer.name} onChange={(name) => update((l) => ({ ...l, name }))} />
       </section>
       <InspectorLayout layer={layer} tree={tree} doc={doc} change={change} />

@@ -313,7 +313,13 @@ export function readDocument(raw) {
         typeof l.text === "string" &&
         Number.isFinite(l.x) &&
         Number.isFinite(l.y) &&
-        ["Frame", "Rectangle", "Text", "Vector"].includes(l.kind) &&
+        ["Frame", "Rectangle", "Text", "Vector", "Video"].includes(l.kind) &&
+        (l.kind === "Video"
+          ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video)
+          : l.video === undefined) &&
+        (l.poster === undefined || (l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster))) &&
+        (l.shape === undefined || (l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind)
+          && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024)) &&
         strings(l.style) &&
         validPath(l) &&
         Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) &&

@@ -63,6 +63,7 @@ function pageAction(doc, a) {
 function setPath(layer, d) {
   if (!layer.path) throw Error("Choose a Vector layer.");
   const box = rebasePath(normalizePath(d));
+  delete layer.shape;
   layer.path = { d: box.d, width: box.width, height: box.height, fillRule: layer.path.fillRule };
   layer.x += box.x;
   layer.y += box.y;

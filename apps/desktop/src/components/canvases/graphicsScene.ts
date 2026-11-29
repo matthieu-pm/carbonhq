@@ -153,6 +153,7 @@ function paintFor(layer: Layer, tokens: Token[], bounds: Bounds) {
   const s = layer.style;
   if (
     (s.overflow && !["hidden", "clip", "visible"].includes(s.overflow)) ||
+    layer.kind === "Video" ||
     layer.kind === "Vector" ||
     layer.kind === "Text" ||
     (s.display && s.display !== "block") ||

@@ -5,6 +5,7 @@ import { commitPreview } from "./geometryPreview";
 import { editLayer } from "./layerEdit";
 import {
   createContext,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -22,7 +23,6 @@ import {
   resolve,
   type Document,
   type Layer,
-  type LayerKind,
   type Page,
 } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
@@ -41,7 +41,9 @@ import type { AskHit } from "@/lib/askOverlay.js";
 import { CanvasAsk } from "./CanvasAsk";
 import { CanvasMarkup } from "./CanvasMarkup";
 
-export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Markup" | "Ask" | LayerKind;
+import { isShapeTool, newShape, shapeGeometry, type ShapeTool } from "./shapeTools";
+
+export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Ask" | ShapeTool | "Frame" | "Rectangle" | "Text";
 type Point = { x: number; y: number };
 type Box = Point & { w: number; h: number; angle: number };
 type Drag = {
@@ -57,6 +59,7 @@ type Drag = {
   size?: Point;
   corner?: string;
 };
+const SelectedVideo = createContext<string | null>(null);
 const DragGeometry = createContext<Drag | null>(null);
 
 function vector(p: Point, degrees: number): Point {
@@ -385,16 +388,16 @@ export function CanvasBoard({
     if (gesture.current?.pointer !== e.pointerId) return;
     move(e);
     const g = gesture.current!;
-    if (g.mode === "draw" && (tool === "Frame" || tool === "Text" || tool === "Rectangle")) {
+    if (g.mode === "draw" && (tool === "Frame" || tool === "Text" || tool === "Rectangle" || isShapeTool(tool))) {
       const sized = Math.hypot(g.delta.x, g.delta.y) * g.view.zoom > 4;
-      const l = newLayer(
+      const l = isShapeTool(tool) ? newShape(tool, page.id, g.parent, g.local, sized ? g.delta : undefined) : newLayer(
         tool,
         page.id,
         g.parent,
         Math.round(g.local.x + (sized ? Math.min(0, g.delta.x) : 0)),
         Math.round(g.local.y + (sized ? Math.min(0, g.delta.y) : 0)),
       );
-      if (tool === "Text" && !g.parent) {
+      if (!g.parent && (tool === "Text" || tool === "Line" || tool === "Arrow")) {
         const sample = document.createElement("canvas").getContext("2d");
         if (sample) {
           sample.fillStyle = "#282828";
@@ -402,10 +405,11 @@ export function CanvasBoard({
           sample.fillStyle = getComputedStyle(e.currentTarget).backgroundColor;
           sample.fillRect(0, 0, 1, 1);
           const [r, g, b] = sample.getImageData(0, 0, 1, 1).data;
-          l.effects[0].fields.color = 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? "#202020" : "#fafafa";
+          const paint = l.effects[tool === "Text" ? 0 : 1];
+          paint.fields.color = 0.2126 * r + 0.7152 * g + 0.0722 * b > 140 ? "#202020" : "#fafafa";
         }
       }
-      if (sized) {
+      if (sized && !l.path) {
         l.style.width = Math.max(1, Math.abs(g.delta.x)) + "px";
         l.style.height = Math.max(1, Math.abs(g.delta.y)) + "px";
       }
@@ -442,7 +446,8 @@ export function CanvasBoard({
       const style = boardLayerStyle({ ...l, ...g }, doc.tokens, inFlow);
       return (
         <div key={l.id} data-layer={l.id} aria-label={l.name} style={style}>
-          {l.path ? <VectorShape layer={l} tokens={doc.tokens} zoom={viewport.zoom} /> : body}
+          {l.path ? <VectorShape layer={l} tokens={doc.tokens} zoom={viewport.zoom} /> : l.video ?
+            <VideoPreview layer={l} /> : body}
         </div>
       );
     }
@@ -562,7 +567,9 @@ export function CanvasBoard({
             <GraphicsPage flat={flat} area={viewport.area} zoom={viewport.zoom} />
           </div>
         )}
-        <DragGeometry.Provider value={drag}>{world}</DragGeometry.Provider>
+        <SelectedVideo.Provider value={tool === "Select" && selected?.kind === "Video" ? selected.id : null}>
+          <DragGeometry.Provider value={drag}>{world}</DragGeometry.Provider>
+        </SelectedVideo.Provider>
         <div ref={labelContainer}>
           {labels.map((l) => {
             const g = geometry(scene.tree.byId.get(l.id) ?? l, drag);
@@ -593,12 +600,13 @@ export function CanvasBoard({
         key={page.id}
         page={page}
         camera={camera}
-        tool={tool}
-        session={session}
       />
       <CanvasAsk board={board} active={tool === "Ask" && askActive} setTool={setTool} file={session.file}
         page={page} camera={camera} capture={capture} hit={askHit} />
-      {drag?.mode === "draw" && (
+      {drag?.mode === "draw" && isShapeTool(tool) && (
+        <ShapePreview tool={tool} drag={drag} board={board.current!} />
+      )}
+      {drag?.mode === "draw" && !isShapeTool(tool) && (
         <div
           className="ce-marquee"
           style={{
@@ -615,6 +623,32 @@ export function CanvasBoard({
       )}
     </div>
   );
+}
+
+function ShapePreview({ tool, drag, board }: { tool: ShapeTool; drag: Drag; board: HTMLElement }) {
+  const g = shapeGeometry(tool, drag.delta.x, drag.delta.y);
+  const rect = board.getBoundingClientRect();
+  const open = tool === "Line" || tool === "Arrow";
+  return (
+    <svg className="ce-shape-preview" width="100%" height="100%" aria-hidden="true">
+      <g transform={`translate(${drag.start.x - rect.left} ${drag.start.y - rect.top}) rotate(${drag.angle}) scale(${drag.view.zoom}) translate(${g.x} ${g.y})`}>
+        <path d={g.d} fill={open ? "none" : "#4b93ff20"} stroke="#4b93ff" vectorEffect="non-scaling-stroke" />
+      </g>
+    </svg>
+  );
+}
+
+function VideoPreview({ layer }: { layer: Layer }) {
+  const selected = useContext(SelectedVideo) === layer.id;
+  const [failed, setFailed] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  useEffect(() => { if (!selected) player.current?.pause(); }, [selected]);
+  if (failed) return <span role="status">This video format can’t be played here.</span>;
+  return <video ref={player} className="ce-video" src={layer.video} poster={layer.poster} aria-label={layer.name}
+    preload={layer.poster ? "metadata" : "auto"} playsInline controls={selected} onError={() => setFailed(true)}
+    onPointerDown={e => {
+      if (selected && e.clientY >= e.currentTarget.getBoundingClientRect().bottom - 48) e.stopPropagation();
+    }} />;
 }
 
 function Selection({ box, camera }: { box: Box; camera: CanvasCamera }) {

@@ -4,8 +4,9 @@ import { watchDocs } from "@/lib/servers";
 import { canvasKey, canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { listen, qualify, serverOfPath } from "@/lib/transport";
 import { readCanvas, readCanvasWithPreview } from "./canvasWire";
+import { checkCanvasImportSize } from "./canvasSave";
 import { CanvasSaveClient } from "./canvasSaveClient";
-import { readDocument, type Document } from "./document";
+import { readDocument, type Document, type Layer } from "./document";
 
 type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
 const open = new Map<string, CanvasSession>();
@@ -66,6 +67,7 @@ export class CanvasSession {
     ) {
       open.delete(key);
       this.writer?.dispose();
+      this.writer = null;
     }
   }
   private update(change: Partial<Snapshot>) {
@@ -206,6 +208,22 @@ export class CanvasSession {
     this.future = [];
     this.replace(doc);
   };
+  async importLayers(page: string, parent: string | null, layers: Layer[]) {
+    for (;;) {
+      const doc = this.snapshot.doc;
+      if (this.loading || !doc || !this.writer) throw Error("Reopen the canvas to import these files.");
+      if (!doc.pages.some(p => p.id === page) ||
+          (parent && !doc.elements.some(l => l.id === parent && l.kind === "Frame" && l.page === page))) {
+        throw Error("The import destination has been removed or moved.");
+      }
+      const next = { ...doc, elements: [...doc.elements, ...layers] };
+      await checkCanvasImportSize(next, this.args());
+      if (this.snapshot.doc !== doc) continue;
+      if (this.loading || !this.writer) throw Error("Reopen the canvas to import these files.");
+      this.change(() => next);
+      return;
+    }
+  }
   travel(redo: boolean) {
     if (this.loading) return;
     const next = (redo ? this.future : this.history).pop();

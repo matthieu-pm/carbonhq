@@ -4,7 +4,7 @@ export * from "./model.js";
 
 export type TokenKind = keyof typeof tokenDefaults;
 export type Token = { id: string; kind: TokenKind; name: string; value: string };
-export type LayerKind = "Frame" | "Rectangle" | "Text" | "Vector";
+export type LayerKind = "Frame" | "Rectangle" | "Text" | "Vector" | "Video";
 export type EffectKind = (typeof effectTypes)[number];
 export type GradientStop = { id: string; color: string; at: string };
 export type Effect = {
@@ -24,6 +24,9 @@ export type Layer = {
   x: number;
   y: number;
   style: Record<string, string>;
+  shape?: import("./shapeTools").CountedShape;
+  video?: string;
+  poster?: string;
   path?: import("./vectorPath").VectorPath;
   effects: Effect[];
 };

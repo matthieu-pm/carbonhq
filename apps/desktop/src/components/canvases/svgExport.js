@@ -75,6 +75,13 @@ export function exportSvg(doc, layerId, measured) {
       );
       paint = "url(#" + id + ")";
     }
+    if (f.type === "Image" && f.image) {
+      const id = "image" + defs.length;
+      const fit = f.fit === "cover" ? "xMidYMid slice" : f.fit === "100% 100%" ? "none" : "xMidYMid meet";
+      defs.push(element("pattern", { id, width: w, height: h, patternUnits: "userSpaceOnUse" },
+        element("image", { width: w, height: h, href: f.image, preserveAspectRatio: fit })));
+      paint = "url(#" + id + ")";
+    }
     const angle = degrees(style.rotate);
     const common = {
       transform:
@@ -118,6 +125,10 @@ export function exportSvg(doc, layerId, measured) {
       height: h,
       rx: parseFloat(style.borderRadius) || 0,
     };
+    if (layer.kind === "Video") {
+      if (!layer.poster) throw Error("This video has no still preview to export.");
+      return element("image", { ...common, width: w, height: h, href: layer.poster });
+    }
     if (layer.kind === "Rectangle") return element("rect", { ...common, ...fillAttrs, ...rect });
     if (layer.kind === "Text")
       return element(
