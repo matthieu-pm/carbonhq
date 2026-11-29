@@ -697,6 +697,15 @@ async fn read_stdout(
                 params["item"]["savedPath"] = json!(archived);
             }
         }
+        if method == "item/started" && params["item"]["type"] == "userMessage"
+            && matches!(transport.as_ref(), Some(Transport::Rpc(thread)) if params["threadId"] == thread.id)
+        {
+            if let Some(client_id) = params["item"]["clientId"].as_str() {
+                if let Err(err) = questions::finish_async(&handles.pending, client_id, &handles.session_id, &seq, &handles.app).await {
+                    eprintln!("Could not record the Codex question answer: {err}");
+                }
+            }
+        }
         let event = match parser::parse_notification(&method, params) {
             Ok(event) => event,
             Err(err) => {
@@ -730,10 +739,10 @@ async fn read_stdout(
         // something already over.
         if let Transport::Rpc(thread) = transport {
             match &event {
-                parser::CodexEvent::TurnStarted(turn) => {
+                parser::CodexEvent::TurnStarted(turn) if turn.thread_id == thread.id => {
                     *thread.turn_id.lock().await = Some(turn.turn.id.clone());
                 }
-                parser::CodexEvent::TurnCompleted(turn) => {
+                parser::CodexEvent::TurnCompleted(turn) if turn.thread_id == thread.id => {
                     questions::retire(handles, &mapper, questions::End::Turn {
                         id: &turn.turn.id, completed: matches!(turn.turn.status, parser::TurnStatus::Completed),
                     });

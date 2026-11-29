@@ -435,15 +435,18 @@ final class Store {
     }
 
     /// Answers keyed by each question's own text, which is how the CLI matches them.
-    func answer(_ key: SessionKey, requestId: String, answers: [String: String]) async {
+    @discardableResult
+    func answer(_ key: SessionKey, requestId: String, answers: [String: String]) async -> Bool {
         do {
-            _ = try await connections[key.server]?.call("answer_questions", [
+            _ = try await call(key.server, "answer_questions", [
                 "sessionId": .string(key.id), "requestId": .string(requestId),
                 "answers": .object(answers.mapValues(JSON.string)),
             ], as: JSON.self)
             retire(key, requestId)
+            return true
         } catch {
             lastError = error.localizedDescription
+            return false
         }
     }
 

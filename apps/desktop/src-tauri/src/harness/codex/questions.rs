@@ -3,7 +3,7 @@ use super::{
     rpc::{RequestId, RpcClient},
     ReaderHandles,
 };
-use crate::events::{AgentEventPayload, PermissionBehavior, Question, QuestionOption};
+use crate::events::{AgentEvent, AgentEventPayload, PermissionBehavior, Question, QuestionOption};
 use crate::harness::claude_code::permissions::{
     rpc_request_id, PendingPermissions, PendingRequest, Reply,
 };
@@ -96,6 +96,7 @@ fn unique_title(original: &str, used: impl Fn(&str) -> bool) -> String {
 /// Async questions arrive on a completed message and have no RPC id.
 pub(super) fn async_card(
     item_id: &str,
+    history_id: String,
     input: Vec<super::parser::AsyncQuestion>,
 ) -> AgentEventPayload {
     let mut titles = HashSet::new();
@@ -123,7 +124,7 @@ pub(super) fn async_card(
         })
         .collect();
     AgentEventPayload::QuestionsAsked {
-        request_id: rpc_request_id(),
+        request_id: history_id,
         tool_use_id: item_id.into(),
         questions,
         reply_as_message: Some(true),
@@ -150,7 +151,7 @@ pub(super) fn hold_async(pending: &PendingPermissions, event: &crate::events::Ag
                     input: Value::Null,
                     options: HashMap::new(),
                     reply: Reply::CodexAsyncQuestions {
-                        turn_id: event.turn_id.clone().unwrap_or_default(),
+                        submission: None,
                         titles: questions.iter().map(|q| q.question.clone()).collect(),
                     },
                 },
@@ -181,6 +182,146 @@ pub(crate) fn follow_up(
             .collect::<Vec<_>>()
             .join("\n\n"),
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmittedAnswer {
+    confirmed: std::sync::Arc<std::sync::OnceLock<()>>,
+    text: String,
+    baseline: Option<String>,
+    seq: u64,
+    queued: bool,
+    skipped: bool,
+}
+
+/// A steer is conditional on the still-running turn. A rejected send leaves the card open.
+pub(crate) async fn submit_async(
+    session: &crate::session::Session,
+    thread: &super::Thread,
+    request_id: &str,
+    text: String,
+    skipped: bool,
+    app: &crate::sink::Sink,
+) -> Result<()> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let epoch = session.status.lock().await.epoch();
+    let active = thread.turn_id.lock().await.clone();
+    let baseline = if active.is_none() {
+        let item = crate::store::get_session_index_item(&session.id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("session no longer exists"))?;
+        crate::git::snapshot_tree(&item.cwd).await
+    } else {
+        None
+    };
+    let queued = active.is_some();
+    let input = json!([{"type":"text", "text":text}]);
+    let (method, mut params) = match active {
+        Some(id) => (
+            "turn/steer",
+            json!({"threadId":thread.id, "expectedTurnId":id, "input":input}),
+        ),
+        None => (
+            "turn/start",
+            super::turn_params(&thread.id, &thread.settings.lock().unwrap(), input),
+        ),
+    };
+    params["clientUserMessageId"] = json!(request_id);
+    let confirmed = std::sync::Arc::new(std::sync::OnceLock::new());
+    let ack = {
+        let mut guard = session.pending_permissions.lock().unwrap();
+        let Some(Reply::CodexAsyncQuestions { submission, .. }) =
+            guard.get_mut(request_id).map(|p| &mut p.reply)
+        else {
+            bail!("This question was dismissed.");
+        };
+        let ack = thread
+            .client
+            .begin_request(method, params, super::rpc::REQUEST_TIMEOUT)?;
+        *submission = Some(SubmittedAnswer {
+            confirmed: confirmed.clone(),
+            text,
+            baseline,
+            seq: session.seq.fetch_add(1, Relaxed),
+            queued,
+            skipped,
+        });
+        ack
+    };
+    if let Err(error) = ack.await {
+        if confirmed.get().is_none() {
+            return Err(error);
+        }
+    }
+    if !queued {
+        let mut status = session.status.lock().await;
+        if status.epoch() == epoch {
+            if let Some(next) = status.on_send() {
+                crate::session::publish_status(&session.id, next, app).await;
+            }
+        }
+    }
+    finish_async(
+        &session.pending_permissions,
+        request_id,
+        &session.id,
+        &session.seq,
+        app,
+    )
+    .await
+}
+
+/// The RPC ack and native user-message echo confirm the same submission. Only the first publishes it.
+pub(super) async fn finish_async(
+    pending: &PendingPermissions,
+    request_id: &str,
+    session_id: &str,
+    seq: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    app: &crate::sink::Sink,
+) -> Result<()> {
+    let (answer, item_id) = {
+        let mut guard = pending.lock().unwrap();
+        let Some(Reply::CodexAsyncQuestions { submission, .. }) =
+            guard.get_mut(request_id).map(|p| &mut p.reply)
+        else {
+            return Ok(());
+        };
+        let Some(answer) = submission.take() else {
+            return Ok(());
+        };
+        let _ = answer.confirmed.set(());
+        (answer, guard.remove(request_id).unwrap().tool_use_id)
+    };
+    let harness = crate::harness::Harness::Codex;
+    let message = AgentEvent::mint(
+        session_id.into(),
+        harness,
+        answer.seq,
+        None,
+        None,
+        AgentEventPayload::UserMessage {
+            text: answer.text,
+            baseline: answer.baseline,
+            queued: answer.queued,
+            from: None,
+            cwd: None,
+            annotations: Vec::new(),
+            images: Vec::new(),
+            mcp_servers: Vec::new(),
+            issues: Vec::new(),
+        },
+    );
+    app.emit("agent_event", &message)?;
+    let decision = crate::session::dialog_decided(
+        session_id,
+        harness,
+        seq,
+        request_id,
+        item_id,
+        answer.skipped,
+    );
+    app.emit("agent_event", decision)?;
+    crate::store::append_session_event(session_id, message).await
 }
 
 /// Skipped questions stay absent, and even an answer containing a comma is one choice.
@@ -238,17 +379,17 @@ pub(super) enum End<'a> {
 }
 
 impl End<'_> {
+    /// Successful turns leave follow-ups answerable. Stopping the main thread dismisses them.
     fn retires(&self, reply: &Reply) -> bool {
         match (self, reply) {
             (Self::Resolved(id), Reply::CodexQuestions { rpc_id, .. }) => *id == rpc_id,
-            (Self::Turn { id, .. }, Reply::CodexQuestions { turn_id, .. })
-            | (
+            (Self::Turn { id, .. }, Reply::CodexQuestions { turn_id, .. }) => *id == turn_id,
+            (
                 Self::Turn {
-                    id,
-                    completed: false,
+                    completed: false, ..
                 },
-                Reply::CodexAsyncQuestions { turn_id, .. },
-            ) => *id == turn_id,
+                Reply::CodexAsyncQuestions { .. },
+            ) => true,
             (Self::Child, Reply::CodexQuestions { .. } | Reply::CodexAsyncQuestions { .. }) => true,
             _ => false,
         }
@@ -363,7 +504,7 @@ mod tests {
             {"title":"Which shot?"}, {"title":"Which shot?"}, {"title":"When?"}
         ]))
         .unwrap();
-        let event = mapper.synthesize(async_card("item", questions));
+        let event = mapper.synthesize(async_card("item", rpc_request_id(), questions));
         hold_async(&pending, &event);
         let AgentEventPayload::QuestionsAsked { request_id, .. } = &event.payload else {
             panic!()
@@ -382,7 +523,7 @@ mod tests {
         }
         .retires(reply));
         assert!(End::Turn {
-            id: "",
+            id: "later-turn",
             completed: false
         }
         .retires(reply));

@@ -957,7 +957,10 @@ function build(
     run.done = resultByCallId.has(run.id);
   }
 
-  const mainThread = events.filter((event) => !event.subagent);
+  // A pending async card displays its saved message until the reader answers.
+  const covered = new Set(pendingAsks.flatMap((ask) =>
+    ask.type === "questions_asked" && ask.replyAsMessage ? [ask.requestId] : []));
+  const mainThread = events.filter((event) => !event.subagent && !covered.has(event.id));
   const { rows: conversation, current: todos, needsEarlierTasks } = checklistHistory(mainThread);
 
   return {

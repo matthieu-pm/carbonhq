@@ -431,12 +431,16 @@ impl Mapper {
 
             ThreadItem::AgentMessage { id, text, questions } => {
                 let mut out = self.close_block(&id);
-                let card = questions.filter(|qs| self.current.is_none() && !qs.is_empty())
-                    .map(|qs| super::questions::async_card(&id, qs));
-                out.push(self.event(card.unwrap_or_else(|| AgentEventPayload::AssistantText {
+                let history = self.event(AgentEventPayload::AssistantText {
                     block: Some(block_ref(&id)),
                     text,
-                })));
+                });
+                let card = questions.filter(|qs| self.current.is_none() && !qs.is_empty())
+                    .map(|qs| super::questions::async_card(&id, history.id.clone(), qs));
+                out.push(history);
+                if let Some(card) = card {
+                    out.push(self.event(card));
+                }
                 out
             }
 
@@ -1248,9 +1252,9 @@ mod tests {
                          {"title":"Which shot?","options":null}]
         }});
         let events = map_one(&mut mapper(), "item/completed", item);
-        assert!(matches!(&events[..], [event] if matches!(&event.payload,
-            AgentEventPayload::QuestionsAsked { questions, .. }
-                if questions.len() == 2 && questions[0].options[1].label == "Timing"
+        assert!(matches!(&events[..], [history, event] if matches!(history.payload, AgentEventPayload::AssistantText { .. }) && matches!(&event.payload,
+            AgentEventPayload::QuestionsAsked { request_id, questions, .. }
+                if request_id == &history.id && questions.len() == 2 && questions[0].options[1].label == "Timing"
                     && questions.iter().all(|q| q.free_text))));
     }
 

@@ -62,7 +62,10 @@ pub enum Reply {
         question_ids: HashMap<String, String>,
     },
     /// Codex already acknowledged the async tool. Its reply is a user message.
-    CodexAsyncQuestions { turn_id: String, titles: Vec<String> },
+    CodexAsyncQuestions {
+        titles: Vec<String>,
+        submission: Option<crate::harness::codex::questions::SubmittedAnswer>,
+    },
     /// MCP consent answers with an elicitation result, without a decision wrapper.
     McpElicitation(crate::harness::codex::rpc::RequestId),
     /// A pi *extension* dialog (`select`, `confirm`, `input`), answered in its

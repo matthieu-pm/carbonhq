@@ -172,7 +172,7 @@ pub(crate) fn validate_native_history(value: &serde_json::Value, turn_id: &str) 
             !matches!(
                 item["type"].as_str(),
                 Some("userMessage" | "agentMessage" | "reasoning")
-            )
+            ) || item["questions"].as_array().is_some_and(|qs| !qs.is_empty())
         })
     {
         bail!("The native turn contains tools or effects Carbon cannot fully undo. Replay is blocked.");
@@ -300,6 +300,9 @@ mod tests {
         let safe = json!({"data":[{"id":"t","status":"completed","items":[{"type":"userMessage"},{"type":"agentMessage"}]}]});
         assert!(validate_native_history(&safe, "t").is_ok());
         assert!(validate_native_history(&safe, "another-turn").is_err());
+        let mut with_question = safe.clone();
+        with_question["data"][0]["items"][1]["questions"] = json!([{"title":"Which shot?"}]);
+        assert!(validate_native_history(&with_question, "t").is_err());
         for kind in [
             "commandExecution",
             "fileChange",

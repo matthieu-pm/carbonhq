@@ -767,6 +767,17 @@ describe("a pending ask", () => {
     expect(pending([ask(0, "a"), decided(1, "a"), ask(2, "b")])).toEqual(["b"]);
   });
 
+  it("shows the saved question when its live card is answered or lost on restart", () => {
+    const history = text(1, "Which shot?");
+    const card = event(2, { type: "questions_asked", requestId: history.id, toolUseId: "item",
+      replyAsMessage: true, questions: [] });
+    const open = buildTranscript([history, card], true);
+    expect(open.pendingAsks.map((ask) => ask.requestId)).toEqual([history.id]);
+    expect(open.events).not.toContain(history);
+    expect(buildTranscript([history, card, decided(3, history.id)]).events).toContain(history);
+    expect(buildTranscript([history]).events).toContain(history);
+  });
+
   // #301: a respawned Codex child numbered its requests from 0 again.
   it("is not retired by a decision made before it under the same id", () => {
     expect(pending([ask(0, "0"), decided(1, "0"), ask(2, "0")])).toEqual(["0"]);

@@ -11,8 +11,8 @@ struct TranscriptView: View {
 
     var body: some View {
         let transcript = store.transcripts[key]
-        let (turns, needsEarlierTasks) = buildTurns(transcript?.events ?? [], busy: busy)
         let asks = store.asks[key] ?? []
+        let (turns, needsEarlierTasks) = buildTurns(transcript?.events ?? [], busy: busy, asks: asks)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
@@ -851,8 +851,7 @@ struct QuestionsCard: View {
             Button {
                 busy = true
                 Task {
-                    await store.answer(key, requestId: request.requestId, answers: answers)
-                    Haptic.success()
+                    if await store.answer(key, requestId: request.requestId, answers: answers) { Haptic.success() }
                     busy = false
                 }
             } label: {
