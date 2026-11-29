@@ -523,9 +523,9 @@ impl Mapper {
                 let images = saved_path
                     .filter(|_| success)
                     .map(|path| ImageRef {
+                        mime_type: crate::attachments::image_mime(std::path::Path::new(&path)).map(str::to_owned),
                         path: Some(path),
                         url: None,
-                        mime_type: Some("image/png".into()),
                     })
                     .into_iter()
                     .collect();

@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub(super) const UPLOADS: &str = "gallery";
+const NATIVE_IMAGES: &str = "image-results";
 
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export, export_to = "events.ts")]
@@ -89,11 +90,12 @@ fn archived_result(
     {
         return Ok(Vec::new());
     }
+    let native_dir = dir.join(NATIVE_IMAGES);
     let mut paths: Vec<PathBuf> = result
         .images
         .into_iter()
         .filter_map(|image| image.path.map(PathBuf::from))
-        .filter(|path| path.parent() == Some(dir))
+        .filter(|path| path.parent() == Some(dir) || path.parent() == Some(native_dir.as_path()))
         .collect();
     if paths.is_empty() {
         if let (Ok(id), Some(blocks)) = (
@@ -210,13 +212,21 @@ fn files(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
 }
 
 /// Copy only native generator output from the indexed thread. Keep a finished copy if Codex cleans up.
-fn codex_outputs(source: Option<&Path>, archived: &Path) -> io::Result<Vec<PathBuf>> {
+fn codex_outputs(
+    source: Option<&Path>,
+    archived: &Path,
+    captured: &HashSet<std::ffi::OsString>,
+) -> io::Result<Vec<PathBuf>> {
     if let Some(source) = source.filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
     {
         for entry in files(source)? {
             let name = entry.file_name();
+            if captured.contains(&name) {
+                continue;
+            }
             let name = name.to_string_lossy();
-            if !entry.file_type()?.is_file() || !name.ends_with(".png") {
+            if !entry.file_type()?.is_file() || !(name.ends_with(".png") || name.ends_with(".gif"))
+            {
                 continue;
             }
             let target = archived.join(name.as_ref());
@@ -239,7 +249,8 @@ fn codex_outputs(source: Option<&Path>, archived: &Path) -> io::Result<Vec<PathB
         .into_iter()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|s| s == "png"))
+        .filter(|p| p.extension().is_some_and(|s| s == "png" || s == "gif"))
+        .filter(|p| p.file_name().is_some_and(|name| !captured.contains(name)))
         .collect())
 }
 
@@ -257,62 +268,92 @@ pub(crate) async fn capture_codex_output(
     if !is_native_generation(item) || item["status"] != "completed" {
         return Ok(None);
     }
-    let encoded = item["result"].as_str().filter(|data| !data.is_empty());
+    let encoded = item["result"]
+        .as_str()
+        .map(str::trim)
+        .filter(|data| !data.is_empty());
     let saved = item["savedPath"]
         .as_str()
         .map(Path::new)
-        .filter(|path| path.extension().is_some_and(|ext| ext == "png"));
-    if encoded.is_none() && saved.is_none() {
-        return Ok(None);
-    }
-    let name = saved
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .map(str::to_owned)
-        .or_else(|| {
-            item["id"]
-                .as_str()
-                .filter(|id| {
-                    !id.is_empty()
-                        && id
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                })
-                .map(|id| format!("{id}.png"))
+        .filter(|path| path.is_absolute());
+    let id = item["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing generated image ID.")?;
+    // Codex names its artifacts after the call ID, replacing non-filename characters with underscores.
+    let stem: String = id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
         })
-        .ok_or("Missing generated image name.")?;
+        .collect();
+    let ext = match encoded {
+        Some(data) if data.starts_with("R0lGODdh") || data.starts_with("R0lGODlh") => "gif",
+        Some(_) => "png",
+        None => match saved.and_then(Path::extension).and_then(|ext| ext.to_str()) {
+            Some("gif") => "gif",
+            Some("png") => "png",
+            _ => return Ok(None),
+        },
+    };
     let dir = crate::store::get_home_app_dir()
         .await
         .map_err(|e| e.to_string())?
         .join("attachments")
         .join(session_id)
-        .join("generated");
+        .join(NATIVE_IMAGES);
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| e.to_string())?;
-    let target = dir.join(name);
+    let target = dir.join(format!("{stem}.{ext}"));
     if !tokio::fs::try_exists(&target)
         .await
         .map_err(|e| e.to_string())?
     {
-        let bytes = match (encoded, saved) {
-            (Some(data), _) => STANDARD.decode(data).map_err(|e| e.to_string())?,
-            (None, Some(path)) if path.is_absolute() => {
-                let meta = tokio::fs::symlink_metadata(path).await.map_err(|e| e.to_string())?;
-                if !meta.is_file() {
-                    return Err("Expected a generated PNG file.".into());
-                }
-                let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
-                if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                    return Err("Invalid generated PNG file.".into());
-                }
-                bytes
-            }
-            _ => return Ok(None),
+        let mime = if ext == "gif" {
+            "image/gif"
+        } else {
+            "image/png"
         };
-        super::atomic(target.clone(), bytes).await?;
+        if let Some(data) = encoded {
+            let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+            if !super::assets::matches_image_header(&bytes, mime) {
+                return Err("Invalid generated image file.".into());
+            }
+            super::atomic(target.clone(), bytes).await?;
+        } else if let Some(path) = saved {
+            let source = path.to_owned();
+            let dest = target.clone();
+            tokio::task::spawn_blocking(move || copy_generated_image(&source, &dest, mime))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(Some(target))
+}
+
+/// Check and copy from one file handle, even if the agent moves the output during capture.
+fn copy_generated_image(source: &Path, dest: &Path, mime: &str) -> io::Result<()> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("Expected a generated image file."));
+    }
+    let mut header = [0; 8];
+    file.read_exact(&mut header)?;
+    if !super::assets::matches_image_header(&header, mime) {
+        return Err(io::Error::other("Invalid generated image file."));
+    }
+    crate::store::write_private_atomic_from(dest, header.as_slice().chain(file))
 }
 
 fn session_images(
@@ -330,6 +371,26 @@ fn session_images(
         }
         let attachments = home.join("attachments").join(&session.session_id);
         let mut paths = Vec::new();
+        let native_dir = attachments.join(NATIVE_IMAGES);
+        let mut captured = HashSet::new();
+        let log = home
+            .join("sessions")
+            .join(format!("{}.jsonl", session.session_id));
+        if let Some(outputs) = listing.available(tool_outputs(&log, &attachments)) {
+            for image in outputs {
+                if !image.path.is_file() {
+                    continue;
+                }
+                if image.path.parent() == Some(native_dir.as_path()) {
+                    if let Some(name) = image.path.file_name() {
+                        captured.insert(name.to_owned());
+                    }
+                }
+                if seen.insert((image.event_id, image.index)) {
+                    paths.push(image.path);
+                }
+            }
+        }
         if session.harness == Harness::Codex {
             let source = session
                 .thread_id
@@ -340,18 +401,9 @@ fn session_images(
             if let Some(outputs) = listing.available(codex_outputs(
                 source.as_deref(),
                 &attachments.join("generated"),
+                &captured,
             )) {
                 paths.extend(outputs);
-            }
-        }
-        let log = home
-            .join("sessions")
-            .join(format!("{}.jsonl", session.session_id));
-        if let Some(outputs) = listing.available(tool_outputs(&log, &attachments)) {
-            for image in outputs {
-                if image.path.is_file() && seen.insert((image.event_id, image.index)) {
-                    paths.push(image.path);
-                }
             }
         }
         paths.sort();
@@ -665,18 +717,23 @@ mod tests {
     async fn codex_completion_keeps_the_poster_when_the_generator_moves_it() {
         let session = uuid::Uuid::new_v4().to_string();
         let item = json!({"type":"extension","kind":"image_gen.generation","status":"completed",
-            "id":"exec-poster","savedPath":"/generator/exec-poster.png","result":STANDARD.encode(b"poster"),
+            "id":"exec-poster","savedPath":"/generator/exec-poster.png","result":STANDARD.encode(b"\x89PNG\r\n\x1a\nposter"),
             "inputImages":[{"result":STANDARD.encode(b"photo")}]});
-        let archived = capture_codex_output(&session, &item).await.unwrap().unwrap();
-        assert_eq!(capture_codex_output(&session, &item).await.unwrap(), Some(archived.clone()));
+        let archived = capture_codex_output(&session, &item)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            capture_codex_output(&session, &item).await.unwrap(),
+            Some(archived.clone())
+        );
         let dir = crate::store::get_home_app_dir()
             .await
             .unwrap()
             .join("attachments")
             .join(session);
-        let paths = codex_outputs(None, &dir.join("generated")).unwrap();
-        assert_eq!(paths, vec![archived]);
-        assert_eq!(fs::read(&paths[0]).unwrap(), b"poster");
+        assert_eq!(archived, dir.join(NATIVE_IMAGES).join("exec-poster.png"));
+        assert_eq!(fs::read(archived).unwrap(), b"\x89PNG\r\n\x1a\nposter");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -686,12 +743,78 @@ mod tests {
         let source = std::env::temp_dir().join(format!("{session}.png"));
         let bytes = b"\x89PNG\r\n\x1a\nposter";
         fs::write(&source, bytes).unwrap();
-        let item = json!({"type":"imageGeneration","id":"poster","status":"completed","savedPath":source});
-        let path = capture_codex_output(&session, &item).await.unwrap().unwrap();
+        let item =
+            json!({"type":"imageGeneration","id":"poster","status":"completed","savedPath":source});
+        let path = capture_codex_output(&session, &item)
+            .await
+            .unwrap()
+            .unwrap();
         fs::remove_file(source).unwrap();
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert_eq!(capture_codex_output(&session, &item).await.unwrap(), Some(path.clone()));
+        assert_eq!(
+            capture_codex_output(&session, &item).await.unwrap(),
+            Some(path.clone())
+        );
         fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fork_keeps_generated_gif_and_gallery_prefers_its_creator() {
+        use crate::{events::ApprovalPolicy, models::ModelId, store};
+        let id = uuid::Uuid::new_v4().to_string();
+        let parent = SessionIndexItem::new(
+            &id,
+            Harness::Codex,
+            "/p",
+            "/p",
+            None,
+            None,
+            "GIF",
+            ModelId::new("codex"),
+            None,
+            ApprovalPolicy::Auto,
+            false,
+            None,
+        );
+        let fork = parent.fork(&uuid::Uuid::new_v4().to_string(), None);
+        let bytes = b"GIF89a\x01\x00\x01\x00";
+        let item = json!({"type":"imageGeneration","id":"art","status":"completed","result":STANDARD.encode(bytes)});
+        let path = capture_codex_output(&id, &item).await.unwrap().unwrap();
+        assert_eq!(path.file_name().unwrap(), "art.gif");
+
+        let payloads = [
+            json!({"type":"tool_call_started","callId":"art","name":"image_generation","toolType":"other","input":{}}),
+            json!({"type":"tool_call_completed","callId":"art","result":{
+                "text":"","images":[{"path":path,"mimeType":"image/gif"}]}}),
+        ];
+        for (seq, payload) in payloads.into_iter().enumerate() {
+            let event = serde_json::from_value(json!({"id":uuid::Uuid::new_v4(),"sessionId":id,
+                "seq":seq,"harness":"codex","ts":"","payload":payload}))
+            .unwrap();
+            store::append_session_event(&id, event).await.unwrap();
+        }
+        let home = store::get_home_app_dir().await.unwrap();
+        let mut copied = store::copy_session_log(&id, &fork.session_id, "/p")
+            .await
+            .unwrap();
+        let inherited = PathBuf::from(copied[1].payload.images_mut()[0].path.as_ref().unwrap());
+        assert_ne!(path, inherited);
+        let legacy_dir = home.join("attachments").join(&id).join("generated");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(legacy_dir.join("art.gif"), bytes).unwrap();
+        let listing = session_images(&home, None, vec![parent, fork.clone()]);
+        assert_eq!(listing.images.len(), 1);
+        assert_eq!(listing.images[0].path, path);
+
+        fs::remove_dir_all(home.join("attachments").join(&id)).unwrap();
+        let listing = session_images(&home, None, vec![fork.clone()]);
+        assert_eq!(listing.images.len(), 1);
+        assert_eq!(listing.images[0].path, inherited);
+        assert_eq!(fs::read(inherited).unwrap(), bytes);
+        fs::remove_dir_all(home.join("attachments").join(&fork.session_id)).unwrap();
+        for session in [&id, &fork.session_id] {
+            fs::remove_file(store::get_session_path(session).await.unwrap()).unwrap();
+        }
     }
 
     #[test]
@@ -704,12 +827,12 @@ mod tests {
         fs::write(root.join("photo.png"), b"reference").unwrap();
         std::os::unix::fs::symlink(root.join("photo.png"), source.join("linked.png")).unwrap();
         assert_eq!(
-            codex_outputs(Some(&source), &archive).unwrap(),
+            codex_outputs(Some(&source), &archive, &HashSet::new()).unwrap(),
             vec![archive.join("call_poster.png")]
         );
         fs::remove_dir_all(&source).unwrap();
         assert_eq!(
-            codex_outputs(Some(&source), &archive).unwrap(),
+            codex_outputs(Some(&source), &archive, &HashSet::new()).unwrap(),
             vec![archive.join("call_poster.png")]
         );
         fs::remove_dir_all(root).unwrap();

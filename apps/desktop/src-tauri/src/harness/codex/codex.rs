@@ -680,6 +680,7 @@ async fn read_stdout(
         if method == "hook/started" {
             block_replay(handles, &mapper, &status, "A hook ran during this turn.").await?;
         }
+        let mut archived_image = false;
         if matches!(method.as_str(), "item/started" | "item/completed")
             && crate::pages::images::is_native_generation(&params["item"])
         {
@@ -692,9 +693,7 @@ async fn read_stdout(
                         None
                     }
                 };
-                if archived.is_some() {
-                    let _ = handles.app.emit("space_images_changed", ());
-                }
+                archived_image = archived.is_some();
                 params["item"]["savedPath"] = json!(archived);
             }
         }
@@ -754,6 +753,9 @@ async fn read_stdout(
 
         for agent_event in mapper.map(event) {
             crate::session::ingest(&ingest, agent_event, &handles.app).await;
+        }
+        if archived_image {
+            let _ = handles.app.emit("space_images_changed", ());
         }
     }
 
