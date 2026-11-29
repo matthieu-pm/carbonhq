@@ -56,7 +56,7 @@ export default function Orb({
   label?: string;
   className?: string;
 }) {
-  return (
+  const orb = (
     <LatticeOrb
       variant={VARIANT[state]}
       size={size}
@@ -65,4 +65,9 @@ export default function Orb({
       style={{ "--orb-fg": "currentColor" } as CSSProperties}
     />
   );
+
+  // The lattice always announces itself, falling back to its own task word
+  // ("Working…"). Most sites sit it beside a visible label, so without one of
+  // ours it is decoration and reading both would say the state twice.
+  return label ? orb : <span aria-hidden className="inline-flex shrink-0">{orb}</span>;
 }
