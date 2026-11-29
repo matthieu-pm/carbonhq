@@ -1,4 +1,4 @@
-//! Ask: annotating a page. The page half is `browser/annotate.js`, which
+//! Ask: annotating a page. The page half shares the canvas Ask overlay, which
 //! talks back through the console (`on_console_message`); this half holds
 //! what each tab has saved, takes the crops, and hands the lot to the
 //! composer on Send as a `browser_annotate` event.
@@ -21,7 +21,7 @@ use std::time::Duration;
 use tauri::Emitter;
 
 pub(super) const PREFIX: &str = "__carbon_annotate__";
-const JS: &str = include_str!("../browser/annotate.js");
+const JS: &str = include_str!("../../../src/lib/askOverlay.js");
 
 static ANNOTATING: Mutex<Option<HashMap<i32, State>>> = Mutex::new(None);
 
@@ -187,7 +187,8 @@ pub(super) fn forget(id: i32, session: &str) {
 fn inject(id: i32, items: &[Item], bar: Option<Point>) {
     let Some(frame) = browser_of(id).and_then(|b| b.main_frame()) else { return };
     let init = json!({ "items": items, "bar": bar });
-    let code = format!("window.__carbonAnnotateInit = {init};\n{JS}");
+    let script = JS.trim_end().strip_suffix("export default mountAsk;").expect("Ask module export");
+    let code = format!("(() => {{ window.__carbonAnnotateInit = {init};\n{script}\nmountAsk(); }})();");
     frame.execute_java_script(Some(&CefString::from(code.as_str())), None, 0);
 }
 

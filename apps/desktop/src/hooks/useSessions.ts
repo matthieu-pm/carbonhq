@@ -1204,7 +1204,7 @@ const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null) => {
 
 const sendCanvasMessage = async (
   file: CanvasFile, id: string, draft: boolean, message: string, attachments: Attachment[],
-  replaceDeleted?: () => string,
+  replaceDeleted?: () => string, annotations: PendingAnnotation[] = [],
 ) => {
   const project = file.project;
   const server = serverOfPath(project);
@@ -1226,7 +1226,9 @@ const sendCanvasMessage = async (
     fast: item?.fast ?? fastFor(prefs.fast, harness, models, modelId),
     projectPath: project, useWorktree: !item && prefs.useWorktree, branch: item?.branch ?? null,
   };
-  await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file });
+  if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations)) {
+    throw Error("Could not send the canvas message.");
+  }
 };
 
 // Takes back the newest prompt still waiting on the backend and hands its text

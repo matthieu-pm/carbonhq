@@ -6,7 +6,7 @@ import { newEffect, newLayer } from "@/components/canvases/document";
 import { Button } from "@/components/ui/button";
 import DictateControl from "@/components/composer/DictateControl";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { CanvasComposerSlot, useCanvasChat } from "@/lib/canvasChat";
+import { CanvasCommentTarget, canvasDraftKey, CanvasComposerSlot, useCanvasChat } from "@/lib/canvasChat";
 import { canvasKey } from "@/lib/canvasFile";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { Attachment, SessionIndexItem } from "@/types/events";
@@ -61,6 +61,7 @@ const attachment = (path: string): Attachment => ({
     const wrapped = outer === "server_invoke";
     const cmd = wrapped ? (outerArgs.cmd as string) : outer;
     const args = (wrapped ? outerArgs.args : outerArgs) as Record<string, unknown>;
+    if (cmd === "canvas_snapshot") return { ...attachment("ask.png"), isImage: true, preview: "data:image/png;base64," + args.png };
     if (cmd === "read_canvas_document") return saved;
     if (cmd === "save_canvas_document") {
       saved = String(args.content);
@@ -95,12 +96,12 @@ function Demo() {
       items={sessions}
       modelTakesImages
       busy={busy}
-      send={async (text, attachments) => {
+      send={async (text, attachments, annotations) => {
         await new Promise((r) => setTimeout(r, 600));
         if (fail) throw Error("This conversation is no longer available.");
         if (!dock.open) dock.setOpen(true);
         dock.sent(dock.active);
-        setLog((l) => [...l, `${dock.active}: ${text} [${attachments.map((a) => a.name).join(", ")}]`]);
+        setLog((l) => [...l, `${dock.active}: ${text} [${[...attachments.map(a => a.name), ...annotations.map(a => a.note)].join(", ")}]`]);
       }}
       onStop={async () => setBusy(false)}
       onOpenInTasks={() => setLog((l) => [...l, `open in Tasks: ${dock.active}`])}
@@ -138,6 +139,7 @@ function Demo() {
         </div>
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 border-r border-hairline" style={{ width: widths[width] }}>
+            <CanvasCommentTarget.Provider value={{ draftKey: canvasDraftKey(file, dock), send: async () => {} }}>
             <CanvasComposerSlot.Provider value={composer}>
               <CanvasEditor
                 file={file}
@@ -149,6 +151,7 @@ function Demo() {
                 libraryError=""
               />
             </CanvasComposerSlot.Provider>
+            </CanvasCommentTarget.Provider>
           </div>
         </div>
         <div className="shrink-0 [&>div]:static [&>div]:flex-row [&>div]:items-center">

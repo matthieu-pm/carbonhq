@@ -25,6 +25,7 @@ export type PillItem = {
 /// as pictures to look at.
 export default function AnnotationPill({
   items,
+  preparing = false,
   onClear,
   onEdit,
   onDelete,
@@ -32,6 +33,7 @@ export default function AnnotationPill({
   align = "start",
 }: {
   items: PillItem[];
+  preparing?: boolean;
   onClear?: () => void;
   onEdit?: (key: string, note: string) => void;
   onDelete?: (key: string) => void;
@@ -51,7 +53,7 @@ export default function AnnotationPill({
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hairline-strong bg-card px-2.5 text-ui text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <MessageSquareText className="size-3.5 text-muted-foreground" />
-            {count}
+            {preparing ? "Preparing " + count + "…" : count}
           </button>
         </HoverCard.Trigger>
 

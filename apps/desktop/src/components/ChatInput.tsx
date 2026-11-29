@@ -10,7 +10,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ArrowUp, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
 
-import AnnotationPill from "@/components/chat/AnnotationPill";
+import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
 import FileMentionMenu from "@/components/composer/FileMentionMenu";
 import IssueMentionMenu from "@/components/composer/IssueMentionMenu";
@@ -31,8 +31,6 @@ import {
 } from "@/hooks/useAttachments";
 import {
   clearAnnotations,
-  editAnnotation,
-  removeAnnotation,
   useAnnotations,
   type PendingAnnotation,
 } from "@/hooks/useAnnotations";
@@ -754,8 +752,9 @@ export default function ChatInput({
   // A notice does gate it. Backend refuses the same send anyway, so this is not
   // the guard — it is what stops the reader finding that out by writing a
   // prompt and pressing a button that was never going to work.
+  const preparingAnnotations = annotations.some(a => a.preparing);
   const canSend =
-    !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
+    !preparingAnnotations && !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
 
   /// Dictation and Send, drawn in exactly one of two places.
   ///
@@ -777,7 +776,7 @@ export default function ChatInput({
           queue is reachable before a session exists. */}
       {!dictating &&
         (() => {
-          const stopping = busy && !canSend;
+          const stopping = busy && !canSend && !preparingAnnotations;
 
           return (
             <Button
@@ -830,7 +829,7 @@ export default function ChatInput({
     // Enter has its own path into here, so the disabled button is not the
     // guard — without this, the one route that never touches the button still
     // sends.
-    if (notice || held) return;
+    if (notice || held || preparingAnnotations) return;
 
     const trimmed = message.trim();
     // An attachment on its own is a real prompt — dropping a screenshot and
@@ -1066,18 +1065,7 @@ export default function ChatInput({
                 Padded on the same edges as the textarea below it. */}
             {annotations.length > 0 && (
               <div className="px-3 pt-3">
-                <AnnotationPill
-                  items={annotations.map((a) => ({
-                    key: a.id,
-                    note: a.note,
-                    target: a.target,
-                    url: a.url,
-                    src: a.crop?.preview ?? null,
-                  }))}
-                  onClear={() => clearAnnotations(attachKey)}
-                  onEdit={(id, note) => editAnnotation(attachKey, id, note)}
-                  onDelete={(id) => removeAnnotation(attachKey, id)}
-                />
+                <DraftAnnotationPill items={annotations} draftKey={attachKey} />
               </div>
             )}
 

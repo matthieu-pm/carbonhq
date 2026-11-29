@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { AnnotationRect, AnnotationTarget } from "@/types/events";
-import script from "../../src-tauri/src/browser/annotate.js?raw";
+import script from "@/lib/askOverlay.js?raw";
 import "../App.css";
 
 /// Ask's page script, run in a plain iframe with this page standing in for
@@ -70,7 +70,7 @@ function Demo() {
   const inject = (items: unknown[], bar: unknown) => {
     const win = frame.current?.contentWindow as (Window & { eval: (s: string) => void }) | null;
     if (!win) return;
-    win.eval(`window.__carbonAnnotateInit = ${JSON.stringify({ items, bar })};\n${script}`);
+    win.eval(`window.__carbonAnnotateInit = ${JSON.stringify({ items, bar })};\n${script.replace("export default mountAsk;", "mountAsk();")}`);
   };
 
   // The console line is the whole channel, as in the app.

@@ -1,4 +1,4 @@
-// Injected into a page by Ask (cef.rs, `ANNOTATE_JS`): click to annotate the
+// Shared by Canvas and Browser Ask. In the browser, click to annotate the
 // element under the pointer, drag to annotate an area. Everything it tells
 // Carbon goes out as one `console.log` line prefixed `__carbon_annotate__`;
 // Carbon answers a crop request by calling `window.__carbonAnnotate.shot`.
@@ -7,12 +7,22 @@
 //
 // Built without innerHTML and styled through a constructed sheet, since a
 // page's Trusted Types or CSP would refuse both of the shorter routes.
-(() => {
-  const init = window.__carbonAnnotateInit || { items: [] };
-  delete window.__carbonAnnotateInit;
-  if (window.__carbonAnnotate) window.__carbonAnnotate.stop();
+function mountAsk(surface) {
+  const init = surface?.init ?? window.__carbonAnnotateInit ?? { items: [] };
+  if (!surface) {
+    delete window.__carbonAnnotateInit;
+    window.__carbonAnnotate?.stop();
+  }
+  const board = surface?.board;
+  const events = board ?? window;
+  const viewport = () => board ? { width: board.clientWidth, height: board.clientHeight } : { width: innerWidth, height: innerHeight };
+  const origin = () => board?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const point = (ev) => {
+    const { left, top } = origin();
+    return { x: ev.clientX - left, y: ev.clientY - top };
+  };
 
-  const say = (message) => console.log("__carbon_annotate__" + JSON.stringify(message));
+  const say = surface?.onMessage ?? ((message) => console.log("__carbon_annotate__" + JSON.stringify(message)));
   const BLUE = "#2f6feb";
 
   const CSS = `
@@ -82,13 +92,23 @@
   // root keeps them off everything inside.
   const host = document.createElement("carbon-annotate");
   host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
+  if (board) Object.assign(host.style, { position: "absolute", transform: "translateZ(0)" });
   const root = host.attachShadow({ mode: "closed" });
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(CSS);
+  sheet.replaceSync(board ? CSS + `
+    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
+    .layer, textarea, button { color: var(--foreground); }
+    .round, .bar .ghost, .send { border-radius: var(--radius-md); }
+    .grip, textarea::placeholder { color: var(--muted-foreground); }
+    .ghost:hover:not(:disabled), .submit:disabled { background: var(--veil-strong); color: var(--foreground); }
+    .send, .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    button:focus-visible { outline: 2px solid var(--ring); }
+  ` : CSS);
   root.adoptedStyleSheets = [sheet];
   const cursor = new CSSStyleSheet();
   const pin = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2 22V12a10 10 0 1 1 10 10Z" fill="${BLUE}" stroke="white" stroke-width="1.5"/></svg>`;
-  cursor.replaceSync(`html, html * { cursor: url("data:image/svg+xml,${encodeURIComponent(pin)}") 2 22, crosshair !important; }`);
+  const scope = board ? '.ce-board[data-tool="Ask"]' : "html";
+  cursor.replaceSync(`${scope}, ${scope} * { cursor: url("data:image/svg+xml,${encodeURIComponent(pin)}") 2 22, crosshair !important; }`);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursor];
 
   const hoverBox = el("div", "hover");
@@ -112,9 +132,10 @@
   const grip = button("grip", "Move", icon("grip"));
   const bar = el("div", "bar", [grip, label, shotButton, hideButton, clearButton, sendButton, closeButton]);
 
+  if (board) Object.assign(bar.style, { width: "max-content", maxWidth: "calc(100% - 8px)", flexWrap: "wrap", height: "auto", minHeight: "44px", justifyContent: "center" });
   const layer = el("div", "layer", [hoverBox, dragBox, selBox, markers, comment, bar]);
   root.append(layer);
-  document.documentElement.appendChild(host);
+  (board ?? document.documentElement).appendChild(host);
 
   /// Saved annotations, in the order the pill will list them. `area` and
   /// `marker` are page coordinates, so they scroll with the page; `rect` is
@@ -134,15 +155,17 @@
   let sendAfterRequest = false;
 
   const inUi = (ev) => ev.composedPath().includes(host);
-  const here = (item) => item.url === location.href;
-  const toView = (p) => ({ x: p.x - scrollX, y: p.y - scrollY });
+  const currentUrl = () => surface?.url ?? location.href;
+  const here = (item) => item.url === currentUrl();
+  const toView = surface?.toView ?? ((p) => ({ ...p, x: p.x - scrollX, y: p.y - scrollY }));
+  const toWorld = surface?.toWorld ?? ((p) => ({ ...p, x: p.x + scrollX, y: p.y + scrollY }));
 
   const place = (node, r) => {
     const v = toView(r);
     node.style.left = v.x + "px";
     node.style.top = v.y + "px";
-    node.style.width = r.width + "px";
-    node.style.height = r.height + "px";
+    node.style.width = v.width + "px";
+    node.style.height = v.height + "px";
   };
 
   const selectorOf = (node) => {
@@ -163,10 +186,15 @@
   };
   const CSS_escape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s);
 
-  const elementAt = (x, y) => {
+  const selectionAt = surface?.hit ?? ((x, y) => {
     const node = document.elementFromPoint(x, y);
-    return node && node !== host ? node : null;
-  };
+    if (!node || node === host) return null;
+    const { x: left, y: top, width, height } = node.getBoundingClientRect();
+    return { rect: { x: left, y: top, width, height }, target: {
+      kind: "element", selector: selectorOf(node), tag: node.tagName.toLowerCase(),
+      text: (node.innerText || node.textContent || "").trim().replace(/\s+/g, " ").slice(0, 200),
+    } };
+  });
 
   function render() {
     label.textContent = "Annotating · " + items.length;
@@ -210,12 +238,13 @@
     }
 
     if (barAt) {
-      bar.style.left = barAt.x + "px";
-      bar.style.top = barAt.y + "px";
+      const size = viewport();
+      bar.style.left = Math.max(0, Math.min(barAt.x, size.width - bar.offsetWidth - 4)) + "px";
+      bar.style.top = Math.max(0, Math.min(barAt.y, size.height - bar.offsetHeight - 4)) + "px";
       bar.style.transform = "";
     } else {
       bar.style.left = "50%";
-      bar.style.top = innerHeight - 64 + "px";
+      bar.style.top = (board ? 44 : viewport().height - 64) + "px";
       bar.style.transform = "translateX(-50%)";
     }
   }
@@ -225,9 +254,13 @@
   function placeComment() {
     const v = toView(draft.marker);
     const a = toView(draft.area);
-    const w = 300;
+    const { width: innerWidth, height: innerHeight } = viewport();
+    const w = Math.min(300, innerWidth - 16);
+    comment.style.width = w + "px";
     const h = comment.offsetHeight || 42;
-    const avoid = bar.getBoundingClientRect();
+    const box = bar.getBoundingClientRect();
+    const offset = origin();
+    const avoid = { left: box.left - offset.left, top: box.top - offset.top, right: box.right - offset.left, bottom: box.bottom - offset.top };
     const fits = (x, y) =>
       x >= 8 && y >= 8 && x + w <= innerWidth - 8 && y + h <= innerHeight - 8 &&
       !(x < avoid.right && x + w > avoid.left && y < avoid.bottom && y + h > avoid.top);
@@ -235,14 +268,14 @@
     const spots = [
       [v.x + 32, v.y - 30],
       [v.x - w - 8, v.y - 30],
-      [midX, Math.max(v.y, a.y + draft.area.height) + 8],
+      [midX, Math.max(v.y, a.y + a.height) + 8],
       [midX, Math.min(v.y - 24, a.y) - h - 8],
     ];
     // A page too small for any of those still shows it, just above the bar.
     const fallback = [midX, Math.max(8, avoid.top - h - 8)];
     const sideY = Math.max(8, Math.min(v.y, innerHeight - h - 8));
-    const outside = ([x, y]) => x >= a.x + draft.area.width || x + w <= a.x || y >= a.y + draft.area.height || y + h <= a.y;
-    const candidates = [...spots, [a.x + draft.area.width + 8, sideY], [a.x - w - 8, sideY], fallback];
+    const outside = ([x, y]) => x >= a.x + a.width || x + w <= a.x || y >= a.y + a.height || y + h <= a.y;
+    const candidates = [...spots, [a.x + a.width + 8, sideY], [a.x - w - 8, sideY], fallback];
     const [x, y] = candidates.find((p) => fits(...p) && outside(p)) ?? spots.find((p) => fits(...p)) ?? fallback;
     comment.style.left = x + "px";
     comment.style.top = y + "px";
@@ -264,21 +297,28 @@
       editing: false,
       target,
       rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
-      area: { x: rect.x + scrollX, y: rect.y + scrollY, width: rect.width, height: rect.height },
-      marker: { x: marker.x + scrollX, y: marker.y + scrollY },
-      url: location.href,
-      title: document.title,
+      area: toWorld(rect),
+      marker: toWorld(marker),
+      url: currentUrl(),
+      title: surface?.title ?? document.title,
     };
     input.value = "";
     // Mask just the selected pixels. Controls outside the crop stay on screen.
+    const { width: innerWidth, height: innerHeight } = viewport();
     const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
     const r = Math.min(innerWidth, rect.x + rect.width), b = Math.min(innerHeight, rect.y + rect.height);
     layer.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x}px ${y}px, ${r}px ${y}px, ${r}px ${b}px, ${x}px ${b}px, ${x}px ${y}px)`;
     render();
     grow();
     input.focus({ preventScroll: true });
-    const viewport = { width: innerWidth, height: innerHeight };
-    const shot = { id, request: () => say({ type: "shot", id, rect, viewport }) };
+    const size = { width: innerWidth, height: innerHeight };
+    const shot = { id, request: () => say({ type: "shot", id, rect, viewport: size }) };
+    if (board) {
+      // Canvas renders a clean copy, so its crop never needs to mask or block the next selection.
+      shot.request();
+      shown(id);
+      return;
+    }
     pendingShot = shot;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (pendingShot !== shot) return;
@@ -321,9 +361,9 @@
       if (at >= 0) items[at] = item;
       else items.push(item);
       say({ type: "save", item });
-    } else if (editing) {
-      items = items.filter((i) => i.id !== item.id);
-      say({ type: "remove", id: item.id });
+    } else {
+      if (editing) items = items.filter((i) => i.id !== item.id);
+      if (editing || board) say({ type: "remove", id: item.id });
     }
     render();
   }
@@ -342,20 +382,21 @@
   const onDown = (ev) => {
     if (inUi(ev) || ev.button !== 0) return;
     swallow(ev);
-    press = { x: ev.clientX, y: ev.clientY };
+    press = point(ev);
     dragging = false;
   };
 
   const onMove = (ev) => {
+    const { x, y } = point(ev);
     if (press) {
-      if (!dragging && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > 4) dragging = true;
+      if (!dragging && Math.hypot(x - press.x, y - press.y) > 4) dragging = true;
       if (dragging) {
         hoverBox.style.display = "none";
         dragBox.style.display = "block";
-        dragBox.style.left = Math.min(press.x, ev.clientX) + "px";
-        dragBox.style.top = Math.min(press.y, ev.clientY) + "px";
-        dragBox.style.width = Math.abs(ev.clientX - press.x) + "px";
-        dragBox.style.height = Math.abs(ev.clientY - press.y) + "px";
+        dragBox.style.left = Math.min(press.x, x) + "px";
+        dragBox.style.top = Math.min(press.y, y) + "px";
+        dragBox.style.width = Math.abs(x - press.x) + "px";
+        dragBox.style.height = Math.abs(y - press.y) + "px";
       }
       return;
     }
@@ -363,12 +404,11 @@
       hoverBox.style.display = "none";
       return;
     }
-    const node = elementAt(ev.clientX, ev.clientY);
-    if (!node) return;
-    const r = node.getBoundingClientRect();
+    const r = selectionAt(x, y)?.rect;
+    if (!r) { hoverBox.style.display = "none"; return; }
     hoverBox.style.display = "block";
-    hoverBox.style.left = r.left + "px";
-    hoverBox.style.top = r.top + "px";
+    hoverBox.style.left = r.x + "px";
+    hoverBox.style.top = r.y + "px";
     hoverBox.style.width = r.width + "px";
     hoverBox.style.height = r.height + "px";
   };
@@ -377,32 +417,22 @@
     if (!press) return;
     swallow(ev);
     const start = press;
+    const { x, y } = point(ev);
     press = null;
     dragBox.style.display = "none";
     if (dragging) {
       dragging = false;
       const rect = {
-        x: Math.min(start.x, ev.clientX),
-        y: Math.min(start.y, ev.clientY),
-        width: Math.abs(ev.clientX - start.x),
-        height: Math.abs(ev.clientY - start.y),
+        x: Math.min(start.x, x),
+        y: Math.min(start.y, y),
+        width: Math.abs(x - start.x),
+        height: Math.abs(y - start.y),
       };
-      begin({ kind: "region" }, rect, { x: ev.clientX, y: ev.clientY });
+      begin({ kind: "region" }, rect, { x: x, y: y });
       return;
     }
-    const node = elementAt(start.x, start.y);
-    if (!node) return;
-    const r = node.getBoundingClientRect();
-    begin(
-      {
-        kind: "element",
-        selector: selectorOf(node),
-        tag: node.tagName.toLowerCase(),
-        text: (node.innerText || node.textContent || "").trim().replace(/\s+/g, " ").slice(0, 200),
-      },
-      { x: r.left, y: r.top, width: r.width, height: r.height },
-      { x: start.x, y: start.y },
-    );
+    const hit = selectionAt(start.x, start.y);
+    if (hit) begin(hit.target, hit.rect, start);
   };
 
   const onKey = (ev) => {
@@ -413,6 +443,13 @@
   };
 
   const onScroll = () => render();
+  const releaseOutside = (ev) => {
+    if (!board?.contains(ev.target)) {
+      press = null;
+      dragging = false;
+      dragBox.style.display = hoverBox.style.display = "none";
+    }
+  };
 
   input.addEventListener("input", () => {
     grow();
@@ -434,6 +471,7 @@
   });
 
   shotButton.addEventListener("click", () => {
+    const { width: innerWidth, height: innerHeight } = viewport();
     begin({ kind: "page" }, { x: 0, y: 0, width: innerWidth, height: innerHeight }, { x: innerWidth - 40, y: 40 });
   });
   hideButton.addEventListener("click", () => {
@@ -467,9 +505,11 @@
     const dy = ev.clientY - box.top;
     grip.setPointerCapture(ev.pointerId);
     const move = (e) => {
+      const { x, y } = point(e);
+      const { width: innerWidth, height: innerHeight } = viewport();
       barAt = {
-        x: Math.min(Math.max(4, e.clientX - dx), innerWidth - box.width - 4),
-        y: Math.min(Math.max(4, e.clientY - dy), innerHeight - box.height - 4),
+        x: Math.min(Math.max(4, x - dx), innerWidth - box.width - 4),
+        y: Math.min(Math.max(4, y - dy), innerHeight - box.height - 4),
       };
       render();
     };
@@ -501,20 +541,22 @@
     ["contextmenu", swallow],
     ["keydown", onKey],
   ];
-  for (const [type, fn] of listeners) window.addEventListener(type, fn, opts);
+  for (const [type, fn] of listeners) events.addEventListener(type, fn, opts);
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", onScroll);
+  if (board) window.addEventListener("mouseup", releaseOutside, true);
 
   function stop() {
     pendingShot = null;
     capturing = null;
     clearTimeout(waiting);
-    for (const [type, fn] of listeners) window.removeEventListener(type, fn, opts);
+    for (const [type, fn] of listeners) events.removeEventListener(type, fn, opts);
     window.removeEventListener("scroll", onScroll, { capture: true });
     window.removeEventListener("resize", onScroll);
+    if (board) window.removeEventListener("mouseup", releaseOutside, true);
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== cursor);
     host.remove();
-    delete window.__carbonAnnotate;
+    if (!surface) delete window.__carbonAnnotate;
   }
 
   function close() {
@@ -525,6 +567,10 @@
     say({ type: "close" });
   }
 
-  window.__carbonAnnotate = { stop, close, shot: (id) => shown(id) };
+  const api = { stop, close, shot: shown, render };
+  if (!surface) window.__carbonAnnotate = api;
   render();
-})();
+  return api;
+}
+
+export default mountAsk;

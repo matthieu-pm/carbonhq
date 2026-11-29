@@ -7,7 +7,7 @@ import type { AnnotationInput, Attachment } from "@/types/events";
 /// One annotation Ask sent to the composer, waiting for the prompt it rides
 /// on. `crop` is its picture, described like an attachment so the pill can
 /// draw it and a remote send can upload it.
-export type PendingAnnotation = AnnotationInput & { id: string; crop: Attachment | null };
+export type PendingAnnotation = AnnotationInput & { id: string; crop: Attachment | null; preparing?: boolean };
 
 /// Keyed like `useAttachments`, and for its reasons: two writers in two
 /// places, and a composer that remounts. Not persisted either — the crops it
@@ -36,7 +36,30 @@ export async function addAnnotations(key: string | null, inputs: AnnotationInput
     id: crypto.randomUUID(),
     crop: crops.find((c) => c.path === a.imagePath) ?? null,
   }));
+  appendAnnotations(key, added);
+}
+
+export function appendAnnotations(key: string | null, added: PendingAnnotation[]) {
   write(key, [...readAnnotations(key), ...added]);
+}
+
+/// Reserve the notes in Send order while Canvas finishes writing their crops.
+export async function addCanvasAnnotations(
+  key: string,
+  inputs: (Omit<AnnotationInput, "imagePath"> & { crop: Promise<Attachment | null> })[],
+) {
+  const added: PendingAnnotation[] = inputs.map(({ crop: _crop, ...note }) => ({
+    ...note, id: crypto.randomUUID(), imagePath: null, crop: null, preparing: true,
+  }));
+  appendAnnotations(key, added);
+  const crops = new Map(await Promise.all(added.map(async (item, index) =>
+    [item.id, await inputs[index].crop.catch(() => null)] as const,
+  )));
+  write(key, readAnnotations(key).map(item => {
+    if (!crops.has(item.id)) return item;
+    const crop = crops.get(item.id) ?? null;
+    return { ...item, crop, imagePath: crop?.path ?? null, preparing: false };
+  }));
 }
 
 export function editAnnotation(key: string | null, id: string, note: string) {
@@ -73,7 +96,7 @@ export function useAnnotations(key: string | null): PendingAnnotation[] {
 /// own copy, for a remote send.
 export function toInputs(annotations: PendingAnnotation[], cropPath: (a: PendingAnnotation) => string | null): AnnotationInput[] {
   return annotations.map((pending) => {
-    const { id: _id, crop: _crop, ...a } = pending;
+    const { id: _id, crop: _crop, preparing: _preparing, ...a } = pending;
     return { ...a, imagePath: cropPath(pending) };
   });
 }
