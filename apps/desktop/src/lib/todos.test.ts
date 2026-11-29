@@ -76,11 +76,12 @@ describe("Claude Code's TaskCreate and TaskUpdate", () => {
     ]);
   });
 
-  it("requests an older page for a task update until its creation has loaded", () => {
+  it("recognizes a Claude history of incremental task writes", () => {
     const update = toolCall("TaskUpdate", { taskId: "9", status: "completed" });
     expect(checklistHistory([update]).needsEarlierTasks).toBe(true);
     const hydrated = checklistHistory([...create("first", "Run tests", "9"), update]);
-    expect(hydrated.needsEarlierTasks).toBe(false);
+    expect(hydrated.needsEarlierTasks).toBe(true);
+    expect(checklistHistory(create("second", "Test", "10")).needsEarlierTasks).toBe(true);
     expect(hydrated.current?.[0].status).toBe("completed");
   });
 
@@ -89,6 +90,7 @@ describe("Claude Code's TaskCreate and TaskUpdate", () => {
     const snapshot = toolCall("todo_write", { todos: [{ id: "9", content: "Test" }] });
     const rename = toolCall("todo_write", { merge: true, todos: [{ id: "9", content: "Run tests" }] });
     expect(checklistHistory([update]).needsEarlierTasks).toBe(true);
+    expect(checklistHistory([rename]).needsEarlierTasks).toBe(true);
     const hydrated = checklistHistory([snapshot, update, rename]);
     expect(hydrated.needsEarlierTasks).toBe(false);
     expect(hydrated.current).toEqual([{ id: "9", content: "Run tests", status: "completed" }]);

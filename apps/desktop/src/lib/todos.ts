@@ -160,14 +160,13 @@ export function checklistHistory(events: AgentEvent[]) {
         const id = result && createdTaskId(result);
         if (result && !id) continue;
         newPlan = list.every((todo) => todo.status === "completed");
+        if (!hasSnapshot) needsEarlierTasks = true;
         const todo: Todo = { content: input.subject, status: "pending", ...(id && { id }) };
         next = [...(newPlan ? [] : list), todo];
       } else if (p.name === "TaskUpdate") {
         if (typeof input.taskId !== "string" || !input.taskId) continue;
-        if (!list.some((todo) => todo.id === input.taskId)) {
-          if (!hasSnapshot) needsEarlierTasks = true;
-          continue;
-        }
+        if (!hasSnapshot) needsEarlierTasks = true;
+        if (!list.some((todo) => todo.id === input.taskId)) continue;
         next = input.status === "deleted" ? list.filter((todo) => todo.id !== input.taskId)
           : list.map((todo) => todo.id !== input.taskId ? todo : {
               ...todo,
@@ -177,8 +176,7 @@ export function checklistHistory(events: AgentEvent[]) {
       } else if (isTodoCall(p.name)) {
         const call = written(p.input);
         if (!call) continue;
-        if (call.merge && !hasSnapshot && call.items.some((item) =>
-          item.id && !item.content && !list.some((todo) => todo.id === item.id))) needsEarlierTasks = true;
+        if (call.merge && !hasSnapshot) needsEarlierTasks = true;
         next = fold(list, call) ?? [];
         replacement = !call.merge && (call.items.length === 0 || call.items.some((item) => item.content));
       } else {

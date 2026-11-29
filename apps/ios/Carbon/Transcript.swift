@@ -190,15 +190,14 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
                 let id = result?.structured?["task"]?["id"]?.string
                     ?? result?.text.firstMatch(of: #/Task #(\S+) created/#).map { String($0.1) }
                 if result != nil && id == nil { continue }
+                if !hasSnapshot { needsEarlierTasks = true }
                 newPlan = list.allSatisfy { $0.status == "completed" }
                 next = newPlan ? [] : list
                 next.append(ChecklistItem(content: subject, status: "pending", id: id))
             case "TaskUpdate":
                 guard let id = input["taskId"]?.string, !id.isEmpty else { continue }
-                guard let i = list.firstIndex(where: { $0.id == id }) else {
-                    if !hasSnapshot { needsEarlierTasks = true }
-                    continue
-                }
+                if !hasSnapshot { needsEarlierTasks = true }
+                guard let i = list.firstIndex(where: { $0.id == id }) else { continue }
                 next = list
                 if input["status"]?.string == "deleted" { next.remove(at: i); deleted = true }
                 else {
@@ -209,6 +208,7 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
                 || name.wholeMatch(of: #/mcp__carbon_progress_*__update_checklist/#) != nil:
                 guard case .array(let rows) = input["todos"] ?? input["plan"] else { continue }
                 let merge = input["merge"] == .bool(true)
+                if merge && !hasSnapshot { needsEarlierTasks = true }
                 next = merge ? list : []
                 for row in rows {
                     let id = row["id"]?.string, content = row["content"]?.string ?? row["step"]?.string
@@ -219,8 +219,6 @@ private func checklists(_ events: [AgentEvent], inputs: [String: JSON], results:
                         if let content, !content.isEmpty { next[i].content = content }
                     } else if let content, !content.isEmpty {
                         next.append(ChecklistItem(content: content, status: status, id: id))
-                    } else if merge, id != nil, !hasSnapshot {
-                        needsEarlierTasks = true
                     }
                 }
                 if !rows.isEmpty && next.isEmpty { continue }
