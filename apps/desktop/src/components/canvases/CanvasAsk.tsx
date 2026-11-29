@@ -47,7 +47,13 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
     if (!root || !active || !destination) return;
     const state = batchFor(file, destination);
     let leaving = false;
+    const track = root.closest(".ce-stage")?.querySelector<HTMLElement>(".ce-palette-track");
     const api = mountAsk({
+      toolbarBounds: track ? () => {
+        const rect = track.getBoundingClientRect();
+        const top = root.getBoundingClientRect().top;
+        return { top: rect.top - top, bottom: rect.bottom - top };
+      } : undefined,
       board: root,
       title: file.name + " / " + page.name,
       url: path + "#" + page.id,
@@ -99,6 +105,7 @@ export function CanvasAsk({ board, active, setTool, file, page, camera, capture,
     const unsubscribe = camera.subscribe(api.render);
     const resize = new ResizeObserver(api.render);
     resize.observe(root);
+    if (track) resize.observe(track);
     root.focus({ preventScroll: true });
     return () => {
       leaving = true;

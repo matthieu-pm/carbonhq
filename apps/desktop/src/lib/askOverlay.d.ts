@@ -13,6 +13,7 @@ type Message =
 
 export default function mountAsk(surface: {
   board: HTMLElement;
+  toolbarBounds?: () => { top: number; bottom: number };
   init: { items: AskItem[]; bar: Point | null };
   title: string;
   url: string;

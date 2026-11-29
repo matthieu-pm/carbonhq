@@ -365,8 +365,8 @@ Profiles switch directly from a row of filled icons below the session list. All 
 
 ## Design workspace composer
 
-**The canvas composer floats at the stage's lower right, and the transcript stays in the panel.** Two 45px rows: the conversation it sends into with its picker and a collapse, then attach, text, options, dictation and Send. Its footprint follows the reference it was drawn from: 608px wide where there is room, a 21px corner (`--radius` × 2.1, one rung past the composer's own 2xl, since the scale stops there), and Send a foreground disc rather than `--primary`, so dark mode gets the light neutral circle. It took the panel's place as the only canvas composer, so the panel is the transcript alone. Collapse keeps the header at full width.
+The canvas uses the same floating card and message input as task tabs. Its header holds the canvas conversation picker. Clicking the rest of the header expands the transcript inside the card. The top and left edges resize it, and Minimise leaves a chat button at the lower right. The inspector can stay open alongside a conversation.
 
-**The tool bar keeps its place at the canvas's centre, and the card makes room.** Where the stage is 984px or wider the card narrows to the space right of the centred tools (608px down to about 340px); below that the two stack, tools centred above the card, which takes its full width again. Moving the tools aside to fit the card was the first version and was rejected: the tools are the canvas's, and they should not move because a composer arrived. The breakpoint is a container query on the stage, so the inspector and the chat panel opening move it without any script.
+The canvas tools start at the top center. Their grip moves them within the space above the composer. The palette wraps when the stage narrows, and its drag bounds follow the rendered card as the reader resizes it or switches conversations. Ask takes the palette’s place while annotating.
 
 **While a canvas is open the session composer stands down** (`away`): it stays mounted and hidden, and a window-wide drop or ⌘-attach would otherwise pin a file to a tray nobody can see.
