@@ -27,7 +27,34 @@ pub struct CanvasArgs {
     #[arg(long, global = true)]
     board_font: Option<String>,
     #[command(subcommand)]
-    command: CanvasCommand,
+    command: CanvasCliCommand,
+}
+
+#[derive(clap::Subcommand)]
+enum CanvasCliCommand {
+    /// Read the canvas design guide or one section.
+    Guide { topic: Option<GuideTopic> },
+    #[command(flatten)]
+    Document(CanvasCommand),
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum GuideTopic {
+    Workflow,
+    Styles,
+    Handoff,
+    Review,
+}
+
+impl GuideTopic {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Workflow => include_str!("../guide/workflow.md"),
+            Self::Styles => include_str!("../guide/styles.md"),
+            Self::Handoff => include_str!("../guide/handoff.md"),
+            Self::Review => include_str!("../guide/review.md"),
+        }
+    }
 }
 
 fn viewport(value: &str) -> Result<[u16; 2], String> {
@@ -76,8 +103,21 @@ fn read_source(
     }
 }
 
-/// All commands print JSON so an agent can pass returned IDs to the next action.
-pub fn run(mut args: CanvasArgs) -> Result<(), String> {
+/// Serve the guide locally and send canvas operations to the target machine.
+pub fn run(args: CanvasArgs) -> Result<(), String> {
+    use clap::ValueEnum;
+    let mut command = match args.command {
+        CanvasCliCommand::Guide { topic } => {
+            let sections = match &topic {
+                Some(section) => std::slice::from_ref(section),
+                None => GuideTopic::value_variants(),
+            };
+            let text = sections.iter().map(|section| section.text()).collect::<Vec<_>>();
+            print!("{}", text.join("\n"));
+            return Ok(());
+        }
+        CanvasCliCommand::Document(command) => command,
+    };
     let project = match args.project {
         Some(path) => path,
         None => {
@@ -85,13 +125,13 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
             super::repo_root(&cwd).unwrap_or_else(|| cwd.display().to_string())
         }
     };
-    if let CanvasCommand::Preview { session, .. } = &mut args.command {
+    if let CanvasCommand::Preview { session, .. } = &mut command {
         if session.is_none() {
             *session = super::parent_session_id();
         }
     }
     let mut output = None;
-    match &mut args.command {
+    match &mut command {
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -147,7 +187,7 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
         folder: args.folder,
         canvas: args.canvas,
         revision: args.revision,
-        command: args.command,
+        command,
         viewport: args.viewport,
         board_size: args.board_size,
         board_font: args.board_font,
@@ -174,7 +214,20 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::read_source;
+    use super::{read_source, GuideTopic};
+    use clap::ValueEnum;
+
+    #[test]
+    fn guide_topics_have_named_sections_in_reading_order() {
+        let topics = GuideTopic::value_variants();
+        assert!(matches!(topics.first(), Some(GuideTopic::Workflow)));
+        assert!(matches!(topics.last(), Some(GuideTopic::Review)));
+        for topic in topics {
+            let name = topic.to_possible_value().unwrap();
+            let heading = topic.text().lines().next().unwrap().to_ascii_lowercase();
+            assert_eq!(heading, format!("## {}", name.get_name()));
+        }
+    }
 
     #[test]
     fn oversized_utf8_file_reports_the_source_limit() {
