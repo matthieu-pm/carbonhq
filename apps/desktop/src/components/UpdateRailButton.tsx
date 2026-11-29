@@ -43,20 +43,22 @@ export default function UpdateRailButton({
         {/* `aria-disabled` rather than `disabled`: a disabled button fires no
             pointer events, so the tooltip saying why could never open. */}
         <Button
+          variant="ghost"
           size="icon"
           aria-label={label}
           aria-disabled={waiting}
           onClick={() => !waiting && onInstall()}
           className={cn(
-            "relative size-9 overflow-hidden bg-accent-update text-accent-update-foreground shadow-(--shadow-button) hover:bg-accent-update-hover active:not-aria-[haspopup]:translate-y-0 [&_svg:not([class*='size-'])]:size-4.5",
-            "aria-disabled:cursor-default aria-disabled:hover:bg-accent-update",
+            "relative size-9 transition-none hover:bg-sidebar-accent/50 active:not-aria-[haspopup]:translate-y-0 aria-disabled:cursor-default dark:hover:bg-sidebar-accent/50",
             blocked && !downloading && "opacity-60",
           )}
         >
-          <Download className={cn(downloading && percent === null && "animate-pulse motion-reduce:animate-none")} />
+          <span aria-hidden className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-accent-update text-accent-update-foreground">
+            <Download className={cn("size-4", downloading && percent === null && "animate-pulse motion-reduce:animate-none")} />
+          </span>
           {downloading && percent !== null && (
-            <span aria-hidden className="absolute inset-x-1.5 bottom-1 h-0.5 overflow-hidden rounded-full bg-accent-update-foreground/30">
-              <span className="block h-full rounded-full bg-accent-update-foreground transition-[width] duration-200 ease-out" style={{ width: `${percent}%` }} />
+            <span aria-hidden className="absolute inset-x-1.5 bottom-0 h-0.5 overflow-hidden rounded-full bg-accent-update/30">
+              <span className="block h-full rounded-full bg-accent-update transition-[width] duration-200 ease-out" style={{ width: `${percent}%` }} />
             </span>
           )}
         </Button>

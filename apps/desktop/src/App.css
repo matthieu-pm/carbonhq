@@ -143,8 +143,7 @@
   --accent-merge-seam: inset 1px 0 1px oklch(1 0 0 / 10%);
   /* The rail's update button. Fixed like merge, since a waiting update has to
      read as one whatever the palette; dark enough to carry white in both modes. */
-  --accent-update: oklch(0.58 0.15 245);
-  --accent-update-hover: oklch(0.64 0.15 245);
+  --accent-update: #398fff;
   --accent-update-foreground: oklch(0.985 0 0);
 }
 
@@ -1002,7 +1001,6 @@
   --color-accent-merge-hover: var(--accent-merge-hover);
   --color-accent-merge-foreground: var(--accent-merge-foreground);
   --color-accent-update: var(--accent-update);
-  --color-accent-update-hover: var(--accent-update-hover);
   --color-accent-update-foreground: var(--accent-update-foreground);
 
   /* A highlight travelling across the text, not a fade of the whole line —
