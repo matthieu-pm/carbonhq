@@ -183,7 +183,7 @@ mod tests {
             vec!["carbon", "canvas", "comment", "list", "--status", "resolved"],
             vec!["carbon", "canvas", "comment", "list", "page-1"],
             vec!["carbon", "canvas", "comment", "show", "pin"],
-            vec!["carbon", "canvas", "comment", "reply", "pin", "Aligned"],
+            vec!["carbon", "canvas", "comment", "reply", "pin", "Aligned", "--page", "page-2"],
             vec!["carbon", "canvas", "comment", "resolve", "pin"],
             vec!["carbon", "canvas", "comment", "reopen", "pin"],
         ] {

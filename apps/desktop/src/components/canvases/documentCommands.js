@@ -269,7 +269,7 @@ function tokenAction(doc, a, input) {
 }
 
 function commentAction(doc, a, author) {
-  const pages = a.page ? [item(doc.pages, a.page)] : doc.pages;
+  const pages = a.page != null ? [item(doc.pages, a.page)] : doc.pages;
   if (a.op === "list") {
     const status = a.status ?? "open";
     if (!["open", "resolved", "all"].includes(status)) throw Error("Unknown thread status.");
@@ -283,7 +283,9 @@ function commentAction(doc, a, author) {
     (pages[0].comments ??= []).push(pin);
     return { id: pin.id };
   }
-  const page = pages.find(page => page.comments?.some(pin => pin.id === a.id));
+  const matches = pages.filter(page => page.comments?.some(pin => pin.id === a.id));
+  if (matches.length > 1) throw Error("Comment ID occurs on multiple pages. Pass --page PAGE_ID.");
+  const [page] = matches;
   if (!page) throw Error("Unknown comment: " + a.id);
   const pin = item(page.comments, a.id);
   switch (a.op) {

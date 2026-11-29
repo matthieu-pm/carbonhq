@@ -325,7 +325,7 @@ Use `layer colors`, `replace-color`, `color-opacity`, and `radius` for selection
 
 A canvas you create or `view open` from a conversation is linked to it and opens in that conversation's Design tab, beside the chat. Only a Design canvas conversation's `view open` opens the Design workspace. Read `view state` to discover the active tab, page and selection. `view` also controls tools, panels and viewport. Use `view tool Pen` for vector paths and `view tool Pencil` for fitted freehand vectors. `chat` targets the canvas conversation. `comment send PIN_ID` sends the visible page's whole thread and a snapshot to that conversation. Sending a comment delivers a message immediately.
 
-Work through feedback with `carbon canvas --canvas NAME comment list --status open`. Use `comment show ID` to read the discussion. Fix the item, run `comment reply ID "What changed"`, then `comment resolve ID`. Replies from an agent carry its session ID. Use `comment list --status resolved` to review completed items or `comment reopen ID` to return one to the open list. An optional page ID scopes the list. Use `--status all` for both states.
+Work through feedback with `carbon canvas --canvas NAME comment list --status open`. Use `comment show ID` to read the discussion. Fix the item, run `comment reply ID "What changed"`, then `comment resolve ID`. Replies from an agent carry its session ID. Use `comment list --status resolved` to review completed items or `comment reopen ID` to return one to the open list. An optional page ID scopes the list. If two pages contain the same pin ID, pass `--page PAGE_ID` to show, reply, resolve or reopen. Use `--status all` for both states.
 
 ## Markdown Pages
 

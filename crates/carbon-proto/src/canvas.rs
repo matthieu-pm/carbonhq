@@ -553,13 +553,30 @@ pub enum CommentAction {
         status: Option<String>,
     },
     /// Read the entire thread.
-    Show { id: String },
+    Show {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
     /// Append a message to a thread.
-    Reply { id: String, text: String },
+    Reply {
+        id: String,
+        text: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
     /// Mark the feedback as addressed.
-    Resolve { id: String },
+    Resolve {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
     /// Return the thread to open feedback.
-    Reopen { id: String },
+    Reopen {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
     /// Save a pinned comment.
     Add {
         page: String,
@@ -750,6 +767,18 @@ impl CanvasCommand {
             } => true,
             _ => false,
         }
+    }
+
+    /// Whether the command uses a v28 design-agent verb, which an app before protocol v28 cannot parse.
+    pub fn needs_design_verbs(&self) -> bool {
+        matches!(self, Self::Comment(
+            CommentAction::Show { .. }
+            | CommentAction::Reply { .. }
+            | CommentAction::Resolve { .. }
+            | CommentAction::Reopen { .. }
+            | CommentAction::List { page: None, .. }
+            | CommentAction::List { status: Some(_), .. }
+        ))
     }
 
     /// Whether the command creates or edits a React layer, which an app before protocol v27 cannot parse.
