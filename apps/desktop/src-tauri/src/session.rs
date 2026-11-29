@@ -3676,7 +3676,8 @@ async fn deliver_prompt(
     let sent = match canvas_target {
         Some(target) => format!(
             "{sent}\n\nCarbon canvas target: {target}. Use `carbon canvas` with these --project, --folder and --canvas values. \
-            Before editing, read `carbon canvas guide` once per session and follow it."
+            Before editing, read `carbon canvas guide` once per session and follow it. \
+            If the guide is unavailable, build editable layers with `preview layer` and `preview effect`, then `preview save` or `preview cancel`."
         ),
         None => sent,
     };
