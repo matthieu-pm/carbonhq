@@ -393,14 +393,14 @@ async fn admit(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
     // instead and counts its sessions itself.
     // `deflate`: a remote link can be slow enough that a transcript's bytes
     // are most of the wait. Loopback below leaves it off, as pure CPU.
-    admit_with(url, json!({ "v": PROTOCOL, "token": token, "counts": true, "deflate": true })).await
+    admit_with(url, json!({ "v": PROTOCOL, "figmaCredentials": true, "token": token, "counts": true, "deflate": true })).await
 }
 
 /// This Mac's own server, which may call back into the app: browser steps go
 /// to the app's Chromium where this build has one.
 async fn admit_as_host(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
     let browser = cfg!(all(feature = "cef", target_os = "macos"));
-    admit_with(url, json!({ "v": PROTOCOL, "token": token, "host": { "browser": browser } })).await
+    admit_with(url, json!({ "v": PROTOCOL, "figmaCredentials": true, "token": token, "host": { "browser": browser } })).await
 }
 
 fn set_status(id: &str, status: ServerStatus, error: Option<String>) {

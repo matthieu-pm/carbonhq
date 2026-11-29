@@ -324,7 +324,7 @@ function connect(server: Remote): Promise<WebSocket> {
   socket ??= new Promise<WebSocket>((resolve, reject) => {
     const ws = new WebSocket(server.url);
     let admitted = false;
-    ws.onopen = () => ws.send(JSON.stringify({ v: PROTOCOL, token: server.token }));
+    ws.onopen = () => ws.send(JSON.stringify({ v: PROTOCOL, figmaCredentials: true, token: server.token }));
     ws.onmessage = ({ data }) => {
       const frame = JSON.parse(data);
       if (!admitted) {

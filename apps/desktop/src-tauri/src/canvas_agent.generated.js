@@ -993,6 +993,13 @@ var CanvasAgent = (function(exports) {
 	function importFigma({ node, images = {}, variables = {} }, { page, parent = null, x = 0, y = 0 }) {
 		const layers = [], tokens = [], warnings = /* @__PURE__ */ new Set(), bindings = /* @__PURE__ */ new Map();
 		function bound(alias, kind, value) {
+			if (Array.isArray(alias)) {
+				if (alias.some((entry) => entry.id !== alias[0]?.id)) {
+					warnings.add("Mixed variable bindings use their resolved values");
+					return value;
+				}
+				alias = alias[0];
+			}
 			if (!alias) return value;
 			const variable = variables[alias.id];
 			if (!variable) {
@@ -1023,7 +1030,8 @@ var CanvasAgent = (function(exports) {
 				warnings.add("Skipped layer without bounds: " + n.name);
 				return;
 			}
-			const paths = n.fillGeometry ?? [];
+			const outlined = !n.fillGeometry?.length && !!n.strokeGeometry?.length;
+			const paths = outlined ? n.strokeGeometry : n.fillGeometry ?? [];
 			const kind = n.type === "TEXT" ? "Text" : Array.isArray(n.children) ? "Frame" : paths.length && n.type !== "RECTANGLE" ? "Vector" : "Rectangle";
 			const layer = newLayer(kind, page, parentId, box.x - origin.x, box.y - origin.y);
 			layers.push(layer);
@@ -1052,10 +1060,23 @@ var CanvasAgent = (function(exports) {
 					height: Math.max(1, n.size?.y ?? box.height),
 					fillRule: paths[0].windingRule === "EVENODD" ? "evenodd" : "nonzero"
 				};
+				if (outlined) {
+					const bounds = rebasePath(layer.path.d);
+					layer.x += bounds.x;
+					layer.y += bounds.y;
+					Object.assign(layer.path, {
+						d: bounds.d,
+						width: bounds.width,
+						height: bounds.height
+					});
+				}
 				s.width = px(layer.path.width);
 				s.height = px(layer.path.height);
 			}
-			if (n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL") Object.assign(s, {
+			const flow = n.layoutMode === "HORIZONTAL" || n.layoutMode === "VERTICAL";
+			const mixed = flow && n.children?.some((child) => child.visible !== false && child.layoutPositioning === "ABSOLUTE");
+			if (mixed) warnings.add("Frames with absolutely positioned children use fixed positions");
+			if (flow && !mixed) Object.assign(s, {
 				display: "flex",
 				flexDirection: n.layoutMode === "HORIZONTAL" ? "row" : "column",
 				gap: bound(n.boundVariables?.itemSpacing, "Spacing", px(n.itemSpacing)),
@@ -1068,7 +1089,23 @@ var CanvasAgent = (function(exports) {
 				alignItems: alignment[n.counterAxisAlignItems] ?? "flex-start",
 				justifyContent: alignment[n.primaryAxisAlignItems] ?? "flex-start"
 			});
-			if (kind === "Frame" && n.layoutWrap === "WRAP") s.flexWrap = "wrap";
+			if (!mixed && kind !== "Vector") {
+				const horizontal = n.layoutMode === "HORIZONTAL";
+				const sizing = [[
+					"width",
+					n.layoutSizingHorizontal,
+					horizontal ? n.primaryAxisSizingMode : n.counterAxisSizingMode
+				], [
+					"height",
+					n.layoutSizingVertical,
+					horizontal ? n.counterAxisSizingMode : n.primaryAxisSizingMode
+				]];
+				for (const [axis, mode, legacy] of sizing) {
+					if (mode === "HUG" || !mode && flow && legacy === "AUTO") s[axis] = "fit-content";
+					if (mode === "FILL") warnings.add("Fill-container sizing uses measured dimensions");
+				}
+			}
+			if (flow && !mixed && n.layoutWrap === "WRAP") s.flexWrap = "wrap";
 			if (kind === "Text") {
 				layer.text = n.characters ?? "";
 				const t = n.style ?? {};
@@ -1084,7 +1121,7 @@ var CanvasAgent = (function(exports) {
 				if (n.characterStyleOverrides?.length) warnings.add("Mixed text styles use the layer style");
 			}
 			layer.effects = [];
-			for (const p of n.fills ?? []) {
+			for (const p of (outlined && kind === "Vector" ? n.strokes : n.fills) ?? []) {
 				if (p.visible === false) continue;
 				const fill = newEffect("Fill");
 				if (p.type === "SOLID") fill.fields.color = bound(p.boundVariables?.color, "Color", color$1(p.color));
@@ -1125,7 +1162,7 @@ var CanvasAgent = (function(exports) {
 				fill.fields.opacity = (p.opacity ?? 1) * 100 + "%";
 				layer.effects.push(fill);
 			}
-			for (const p of n.strokes ?? []) {
+			for (const p of (outlined && kind === "Vector" ? [] : n.strokes) ?? []) {
 				if (p.visible === false) continue;
 				if (p.type !== "SOLID") {
 					warnings.add("Skipped stroke: " + p.type);

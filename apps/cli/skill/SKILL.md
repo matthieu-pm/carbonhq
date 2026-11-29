@@ -315,7 +315,9 @@ Security → Personal access tokens. Select `file_content:read` for import and o
 Run `carbon canvas --canvas NAME import-figma PAGE_ID "FRAME_URL"`. The returned root and layer IDs
 are editable. Supported frame layout, text, paths, solid, gradient and image fills, strokes, shadows and blur map to canvas
 properties. Components and instances become ordinary layers. Prototype interactions are omitted.
-Check the returned warnings for unsupported fills, effects and unavailable variables.
+Hug sizing stays editable. Fill-container sizing uses the measured dimensions. Frames mixing auto layout
+and absolutely positioned children keep their measured child positions. Check the returned warnings for
+layout fallbacks, unsupported paints and effects, and unavailable variables.
 
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 

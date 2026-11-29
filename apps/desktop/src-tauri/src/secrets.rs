@@ -58,12 +58,15 @@ fn now() -> i64 {
 }
 
 /// Reconnects carry only metadata; no secret value ever enters this store.
-pub fn snapshot() -> Vec<Handoff> {
-    REQUESTS.lock().unwrap().values().cloned().collect()
+pub fn snapshot(figma_credentials: bool) -> Vec<Handoff> {
+    REQUESTS.lock().unwrap().values()
+        .filter(|r| figma_credentials || !matches!(r.target, SecretTarget::FigmaCredential))
+        .cloned().collect()
 }
 
-pub fn for_session(session: &str) -> Vec<Handoff> {
-    let mut requests: Vec<_> = snapshot()
+/// Only expose targets that this client can explain before submission.
+pub fn for_session(session: &str, figma_credentials: bool) -> Vec<Handoff> {
+    let mut requests: Vec<_> = snapshot(figma_credentials)
         .into_iter()
         .filter(|r| r.session_id == session)
         .collect();
@@ -87,7 +90,7 @@ pub async fn clean_stale() -> Result<(), String> {
 fn changed(session: &str, sink: &Sink) {
     sink.emit(
         "secret_requests_changed",
-        json!({ "sessionId": session, "requests": for_session(session) }),
+        json!({ "sessionId": session, "requests": for_session(session, true) }),
     )
     .ok();
 }
@@ -357,9 +360,13 @@ pub async fn answer(
     id: &str,
     values: HashMap<String, String>,
     keep_file: bool,
+    figma_credentials: bool,
     sink: &Sink,
 ) -> Result<(), String> {
     let values = Values(values);
+    if !figma_credentials && matches!(get(session, id)?.target, SecretTarget::FigmaCredential) {
+        return Err("Update Carbon to save a Figma credential.".into());
+    }
     let r = claim(session, id, &values, keep_file)?;
     changed(session, sink);
     let sink = sink.clone();
@@ -715,6 +722,22 @@ mod tests {
             browser: None,
             temp_path: PathBuf::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn legacy_clients_cannot_receive_or_answer_figma_handoffs() {
+        let mut request = handoff();
+        request.target = SecretTarget::FigmaCredential;
+        let id = request.id.clone();
+        let session = request.session_id.clone();
+        REQUESTS.lock().unwrap().insert(id.clone(), request);
+        assert!(for_session(&session, true).iter().any(|r| r.id == id));
+        assert!(snapshot(false).iter().all(|r| r.id != id));
+        assert!(for_session(&session, false).iter().all(|r| r.id != id));
+        let sink = Sink::new(|_, _| {});
+        let error = answer(&session, &id, HashMap::new(), false, false, &sink).await.unwrap_err();
+        assert!(error.contains("Update Carbon"));
+        assert_eq!(REQUESTS.lock().unwrap().remove(&id).unwrap().state, "pending");
     }
 
     #[test]

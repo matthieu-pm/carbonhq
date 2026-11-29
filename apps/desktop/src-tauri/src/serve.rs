@@ -122,6 +122,7 @@ struct RetainedFrame {
 
 /// Events and replies share a budget, held until the socket finishes writing.
 struct ClientFrames {
+    figma_credentials: bool,
     sender: mpsc::Sender<RetainedFrame>,
     bytes: Arc<Semaphore>,
     items: Arc<Semaphore>,
@@ -129,11 +130,11 @@ struct ClientFrames {
 }
 
 impl ClientFrames {
-    fn new() -> (Arc<Self>, mpsc::Receiver<RetainedFrame>) {
+    fn new(figma_credentials: bool) -> (Arc<Self>, mpsc::Receiver<RetainedFrame>) {
         let (sender, receiver) = mpsc::channel(CLIENT_FRAMES);
         let (closed, _) = watch::channel(false);
         (Arc::new(Self {
-            sender, bytes: Arc::new(Semaphore::new(CLIENT_BYTES)),
+            figma_credentials, sender, bytes: Arc::new(Semaphore::new(CLIENT_BYTES)),
             items: Arc::new(Semaphore::new(CLIENT_FRAMES)), closed,
         }), receiver)
     }
@@ -535,18 +536,26 @@ impl Hub {
         clients.retain(|client| client.strong_count() > 0);
         if clients.is_empty() { return; }
         let frame: Arc<str> = json!({ "event": event, "payload": payload }).to_string().into();
+        let legacy_frame: Option<Arc<str>> = (event == "secret_requests_changed").then(|| {
+            let mut payload = payload.clone();
+            if let Some(rows) = payload["requests"].as_array_mut() {
+                rows.retain(|r| r["target"]["kind"] != "figma_credential");
+            }
+            json!({ "event": event, "payload": payload }).to_string().into()
+        });
         let preview = event == "agent_event" && payload["payload"]["type"] == "delta";
         clients.retain(|client| client.upgrade().is_some_and(|client| {
+            let frame = if client.figma_credentials { &frame } else { legacy_frame.as_ref().unwrap_or(&frame) };
             if preview { client.preview(frame.clone()); !*client.closed.borrow() }
             else { client.send(frame.clone()).is_some() }
         }));
     }
 
     /// Snapshot and registration meet atomically with publication, including unlogged asks.
-    fn subscribe(&self) -> (Arc<ClientFrames>, mpsc::Receiver<RetainedFrame>) {
+    fn subscribe(&self, figma_credentials: bool) -> (Arc<ClientFrames>, mpsc::Receiver<RetainedFrame>) {
         let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        let (client, outgoing) = ClientFrames::new();
-        client.send(live.snapshot().into());
+        let (client, outgoing) = ClientFrames::new(figma_credentials);
+        client.send(live.snapshot(figma_credentials).into());
         self.clients.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&client));
         (client, outgoing)
     }
@@ -672,6 +681,8 @@ fn same_token(given: &str, token: &str) -> bool {
 #[derive(Deserialize)]
 struct Hello {
     v: u32,
+    #[serde(default, rename = "figmaCredentials")]
+    figma_credentials: bool,
     #[serde(default)]
     token: String,
     #[serde(default)]
@@ -826,14 +837,14 @@ impl Live {
         }
     }
 
-    fn snapshot(&self) -> String {
-        json!({ "event": "live_state", "payload": self.payload() }).to_string()
+    fn snapshot(&self, figma_credentials: bool) -> String {
+        json!({ "event": "live_state", "payload": self.payload(figma_credentials) }).to_string()
     }
 
-    fn payload(&self) -> Value {
+    fn payload(&self, figma_credentials: bool) -> Value {
         let tasks: Vec<&Value> = self.tasks.values().collect();
         let queued: Vec<&Value> = self.queued.values().collect();
-        json!({ "asks": self.asks, "tasks": tasks, "queued": queued, "secrets": crate::secrets::snapshot() })
+        json!({ "asks": self.asks, "tasks": tasks, "queued": queued, "secrets": crate::secrets::snapshot(figma_credentials) })
     }
 }
 
@@ -1126,7 +1137,9 @@ async fn connection(
     // Subscribed only once admitted, so nothing reaches a client the token
     // has not let in — and under the lock the sink notes events with, so the
     // snapshot and the stream meet exactly.
-    let (replies, mut outgoing) = hub.subscribe();
+    let hello = serde_json::from_str::<Hello>(&hello).ok();
+    let figma_credentials = hello.as_ref().is_some_and(|h| h.figma_credentials);
+    let (replies, mut outgoing) = hub.subscribe(figma_credentials);
     // `release` is the CLI release this binary shipped in, which is what the
     // app compares with the newest one out. Set by release-cli.yml alone, so a
     // local build says none and is never offered an update. `dictation` is
@@ -1142,7 +1155,6 @@ async fn connection(
     });
     // The welcome stays text whatever was asked: a client reads it before it
     // knows whether this server understood `deflate` at all.
-    let hello = serde_json::from_str::<Hello>(&hello).ok();
     let deflate = hello.as_ref().is_some_and(|h| h.deflate);
     tokio::time::timeout(write_timeout(welcome.to_string().len()), write.send(Message::text(welcome.to_string()))).await??;
 
@@ -1235,7 +1247,7 @@ async fn connection(
         tokio::spawn(crate::analytics::CLIENT_COUNTS.scope(counts, async move {
             let _permit = permit;
             let args = tag_dictation(&call.cmd, call.args, island);
-            let reply = match dispatch(&call.cmd, args, sink, watch).await {
+            let reply = match dispatch(&call.cmd, args, sink, watch, figma_credentials).await {
                 Ok(ok) => {
                     if island {
                         island_used(&call.cmd);
@@ -1377,7 +1389,7 @@ type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 /// Every core command the desktop exposes, minus the ones that act on the
 /// server's own desktop: opening apps and terminals, and the pasteboard.
 /// Mac-only modules are not compiled here.
-async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>) -> Result<Value, Value> {
+async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
     #[cfg(feature = "desktop")]
     if matches!(
         cmd,
@@ -1415,10 +1427,10 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         // What a connect opens with, asked again by an app whose webview was
         // not yet listening when it connected — `carbon-serve` included, which
         // an app installed after it meets as This Mac.
-        live_state() => ok(HUB.live.lock().unwrap_or_else(|e| e.into_inner()).payload());
-        list_secret_requests(session_id: String) => ok(crate::secrets::for_session(&session_id));
+        live_state() => ok(HUB.live.lock().unwrap_or_else(|e| e.into_inner()).payload(figma_credentials));
+        list_secret_requests(session_id: String) => ok(crate::secrets::for_session(&session_id, figma_credentials));
         answer_secret_request(session_id: String, id: String, values: HashMap<String, String>, keep_file: bool) =>
-            crate::secrets::answer(&session_id, &id, values, keep_file, &sink).await;
+            crate::secrets::answer(&session_id, &id, values, keep_file, figma_credentials, &sink).await;
         deny_secret_request(session_id: String, id: String) =>
             crate::secrets::deny(&session_id, &id, &sink);
         get_feature_flags() => ok(crate::settings::get_feature_flags().await);
@@ -1668,6 +1680,23 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn secret_broadcasts_filter_targets_by_client_capability() {
+        let hub = Hub::default();
+        let (_legacy_client, mut legacy) = hub.subscribe(false);
+        let (_current_client, mut current) = hub.subscribe(true);
+        legacy.try_recv().unwrap();
+        current.try_recv().unwrap();
+        let command = json!({ "target": { "kind": "command" } });
+        let figma = json!({ "target": { "kind": "figma_credential" } });
+        let requests = json!([command, figma]);
+        hub.publish("secret_requests_changed", &json!({ "requests": requests }));
+        let legacy: Value = serde_json::from_str(&legacy.try_recv().unwrap().text).unwrap();
+        let current: Value = serde_json::from_str(&current.try_recv().unwrap().text).unwrap();
+        assert_eq!(legacy["payload"]["requests"], json!([command]));
+        assert_eq!(current["payload"]["requests"], requests);
+    }
+
     #[test]
     fn write_deadlines_allow_large_frames_on_slow_links() {
         assert!(write_timeout(2 * 1024 * 1024) > std::time::Duration::from_secs(32));
@@ -1677,7 +1706,7 @@ mod tests {
     #[tokio::test]
     async fn recovery_replies_and_token_bursts_leave_the_connection_open() {
         let hub = Hub::default();
-        let (client, mut outgoing) = hub.subscribe();
+        let (client, mut outgoing) = hub.subscribe(false);
         let reply: Arc<str> = "r".repeat(2 * 1024 * 1024).into();
         for _ in 0..CLIENT_CALLS { client.send(reply.clone()).unwrap(); }
         let delta = json!({ "payload": { "type": "delta", "delta": "text_delta", "text": "x".repeat(512) } });
@@ -1697,7 +1726,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_oversized_reply_fails_its_call_without_disconnecting() {
-        let (client, mut outgoing) = ClientFrames::new();
+        let (client, mut outgoing) = ClientFrames::new(false);
         client.reply(json!(7), json!({ "id": 7, "ok": "x".repeat(INFLATED_CAP as usize) }));
         let reply: Value = serde_json::from_str(&outgoing.recv().await.unwrap().text).unwrap();
         assert_eq!(reply["id"], 7);
@@ -1708,7 +1737,7 @@ mod tests {
 
     #[tokio::test]
     async fn stream_budget_counts_the_frame_in_flight_and_releases_on_drop() {
-        let (client, mut outgoing) = ClientFrames::new();
+        let (client, mut outgoing) = ClientFrames::new(false);
         let frame: Arc<str> = "x".repeat(1024 * 1024).into();
         client.send(frame.clone()).unwrap();
         let sending = outgoing.recv().await.unwrap();
@@ -1726,8 +1755,8 @@ mod tests {
     #[tokio::test]
     async fn a_stalled_subscriber_never_blocks_a_fast_one_and_reconnect_restores_live_state() {
         let hub = Hub::default();
-        let (slow, _stalled) = hub.subscribe();
-        let (fast, mut outgoing) = hub.subscribe();
+        let (slow, _stalled) = hub.subscribe(false);
+        let (fast, mut outgoing) = hub.subscribe(false);
         outgoing.recv().await.unwrap();
         hub.publish("session_status", &json!({ "sessionId": "s", "status": "in_progress" }));
         outgoing.recv().await.unwrap();
@@ -1747,7 +1776,7 @@ mod tests {
         assert!(*slow.closed.borrow());
         assert!(!*fast.closed.borrow());
         assert!(slow.items.available_permits() == 0);
-        let (_reconnected, mut recovered) = hub.subscribe();
+        let (_reconnected, mut recovered) = hub.subscribe(false);
         hub.publish("output", &json!("after snapshot"));
         let snapshot: Value = serde_json::from_str(&recovered.recv().await.unwrap().text).unwrap();
         assert_eq!(snapshot["event"], "live_state");
@@ -1760,7 +1789,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_disconnected_reply_reader_closes_without_retaining_more_replies() {
-        let (client, outgoing) = ClientFrames::new();
+        let (client, outgoing) = ClientFrames::new(false);
         drop(outgoing);
         assert!(client.send("reply".into()).is_none());
         assert!(*client.closed.borrow());
@@ -1781,7 +1810,7 @@ mod tests {
         ws.send(Message::text(json!({ "v": PROTOCOL, "token": "tok" }).to_string())).await.unwrap();
         ws.next().await.unwrap().unwrap();
         ws.next().await.unwrap().unwrap();
-        let (_fast, mut fast) = hub.subscribe();
+        let (_fast, mut fast) = hub.subscribe(false);
         fast.recv().await.unwrap();
         let payload = json!("x".repeat(1024 * 1024));
         for _ in 0..256 {
@@ -1928,7 +1957,7 @@ mod tests {
         );
         assert!(open(&live).is_empty());
         assert!(live.tasks.is_empty());
-        assert!(live.snapshot().contains("\"live_state\""));
+        assert!(live.snapshot(false).contains("\"live_state\""));
     }
 
     #[test]
@@ -1950,7 +1979,7 @@ mod tests {
         let mut live = Live::default();
         live.note("queue_changed", &json!({ "sessionId": "s", "queued": [{ "id": "a" }] }));
         live.note("queue_changed", &json!({ "sessionId": "s", "queued": [{ "id": "a" }, { "id": "b" }] }));
-        assert_eq!(live.payload()["queued"][0]["queued"].as_array().unwrap().len(), 2);
+        assert_eq!(live.payload(false)["queued"][0]["queued"].as_array().unwrap().len(), 2);
         live.note("queue_changed", &json!({ "sessionId": "s", "queued": [] }));
         assert!(live.queued.is_empty());
     }
@@ -2072,9 +2101,9 @@ mod tests {
         let second = CanvasWatch::default();
         let sink = Sink::new(|_, _| {});
         for watch in [&first, &second] {
-            dispatch("watch_docs", args.clone(), sink.clone(), Some(watch.clone())).await.unwrap();
+            dispatch("watch_docs", args.clone(), sink.clone(), Some(watch.clone()), false).await.unwrap();
         }
-        dispatch("watch_docs", json!({ "scope": "canvas", "paths": [] }), sink, Some(first.clone())).await.unwrap();
+        dispatch("watch_docs", json!({ "scope": "canvas", "paths": [] }), sink, Some(first.clone()), false).await.unwrap();
         assert!(first.lock().unwrap().is_none());
         assert!(second.lock().unwrap().is_some());
         assert_eq!(Arc::strong_count(&second), 1);
@@ -2083,9 +2112,9 @@ mod tests {
     #[tokio::test]
     async fn unknown_and_malformed_commands_answer_err() {
         let sink = Sink::new(|_, _| {});
-        let err = dispatch("browser_open", Value::Null, sink.clone(), None).await.unwrap_err();
+        let err = dispatch("browser_open", Value::Null, sink.clone(), None, false).await.unwrap_err();
         assert_eq!(err, json!("unknown command browser_open"));
-        let err = dispatch("stop_task", json!({ "sessionId": 1 }), sink, None).await.unwrap_err();
+        let err = dispatch("stop_task", json!({ "sessionId": 1 }), sink, None, false).await.unwrap_err();
         assert!(err.as_str().unwrap().starts_with("invalid arguments to stop_task"));
     }
 }

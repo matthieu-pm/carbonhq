@@ -61,7 +61,7 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-/// v28 adds Figma frame import and its credential card.
+/// v28 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import and the design guide.
 pub const PROTOCOL_VERSION: u32 = 28;
 
 pub mod canvas;
@@ -153,8 +153,8 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
-            Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::ImportFigma { .. } | canvas::CanvasCommand::ConnectFigma, .. })
-            | Request::Secret(SecretRequest::Create { target: SecretTarget::FigmaCredential, .. }) => 28,
+            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 28,
+            Request::Secret(SecretRequest::Create { target: SecretTarget::FigmaCredential, .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -1497,6 +1497,12 @@ mod tests {
         }
         let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, board_font: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
+        let figma = [canvas::CanvasCommand::ConnectFigma, canvas::CanvasCommand::ImportFigma {
+            page: "page".into(), url: "https://www.figma.com/design/file?node-id=1-2".into(),
+        }].map(|command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() }));
+        for request in &figma {
+            assert_eq!(request.version(), 28);
+        }
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
             ..canvas.clone()
@@ -1538,6 +1544,7 @@ mod tests {
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
             .chain([&preview, &svg, &vector, &measure, &react])
+            .chain(&figma)
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
