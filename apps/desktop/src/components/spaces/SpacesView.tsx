@@ -1,9 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { FileText, Folder, Plus, Presentation, Search, Trash2 } from "lucide-react";
 import ShortcutKeys from "@/components/ShortcutKeys";
-import { SIDEBAR_TOKENS } from "@/components/layout/AppShell";
-import { RAIL_W } from "@/components/layout/Rail";
+import { FloatingSidebar } from "@/components/layout/AppShell";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { Kbd } from "@/components/ui/kbd";
 import ListTabBody from "./ListTabBody";
@@ -78,9 +76,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   const seen = useRef(new Set<string>());
   seen.current.add(state.active);
 
-  // Keep the floating rows mounted while hidden so hovering never opens an empty card.
   const docked = active && !sidebarCollapsed;
-  const floating = !docked;
   // The width eases only while the sidebar opens or shuts. Left on, it eased
   // every frame of a resize drag too, so the page trailed the pointer.
   const [motion, setMotion] = useState(false);
@@ -145,6 +141,11 @@ export default function SpacesView({ active, projects, visibleProjects, request,
     else editSpaceTabs((s) => updateSpaceView(s, current.id, { query }));
   };
   const closeSearch = () => { if (view.query) changeQuery(""); setSearchOpen(false); };
+  const openSearch = () => {
+    onNavigate?.();
+    onExpandSidebar?.();
+    setSearchOpen(true);
+  };
   const nav = (action: () => void) => () => { onNavigate?.(); action(); };
 
   useEffect(() => {
@@ -173,21 +174,21 @@ export default function SpacesView({ active, projects, visibleProjects, request,
 
   const listCurrent = (match: boolean) => (!current.page && match ? "page" : undefined);
   const sidebar = (
-      <aside className="spaces-sidebar">
+      <aside className="spaces-sidebar" style={widthVar}>
         <button className="spaces-nav" onClick={nav(() => void create(undefined, view.section === "slides"))} disabled={creating}>
           <Plus />{view.section === "slides" ? "New slide deck" : <>New Page<ShortcutKeys ids={["page.new"]} className="ml-auto" /></>}
         </button>
         {searchOpen || view.query
           ? <div className="spaces-nav spaces-search-field group mb-3">
               <Search />
-              <input ref={search} autoFocus={searchOpen} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
+              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && docked} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
                 onChange={(e) => changeQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); closeSearch(); }}
                 onBlur={() => { if (!view.query) setSearchOpen(false); }} />
               {view.query && <Kbd className="hidden group-focus-within:inline-flex">Esc</Kbd>}
               <ShortcutKeys ids={["search"]} className="ml-auto group-focus-within:hidden" />
             </div>
-          : <button className="spaces-nav mb-3" onClick={nav(() => { onExpandSidebar?.(); setSearchOpen(true); })}><Search />Search<ShortcutKeys ids={["search"]} className="ml-auto" /></button>}
+          : <button className="spaces-nav mb-3" onClick={openSearch}><Search />Search<ShortcutKeys ids={["search"]} className="ml-auto" /></button>}
         {SECTIONS.map(({ id, label, Icon }) => <button key={id} className="spaces-nav" aria-current={listCurrent(view.section === id && !view.project)} onClick={nav(() => chooseSection(id))}><Icon />{label}</button>)}
         <div className="spaces-section-label">Recents</div>
         {recents.map((recent) => <button key={pageKey(recent)} className="spaces-nav" aria-current={current.page && current.page.revision === undefined && pageKey(current.page) === pageKey(recent) ? "page" : undefined} onClick={nav(() => openTab({ id: recent.id, server: recent.server }, recent.title))}>{recent.format === "opf" ? <Presentation /> : <FileText />}<span className="truncate">{recent.title}</span></button>)}
@@ -201,17 +202,9 @@ export default function SpacesView({ active, projects, visibleProjects, request,
       </aside>
   );
 
-  const shell = typeof document === "undefined" ? null : document.querySelector<HTMLElement>(".app-shell");
-  // Drawn in the shell, not in this page, so it floats over Home and Issues
-  // too, from where Home's own card does: Spaces is hidden there.
-  const card = floating && <div className={cn("spaces-sidebar-float sidebar-floating absolute bottom-2.5 z-40 flex overflow-hidden rounded-[8px] border border-edge-surface bg-background shadow-(--shadow-surface)", SIDEBAR_TOKENS)}
-    style={{ ...widthVar, left: RAIL_W + 2, top: "calc(var(--titlebar-h) + 0.125rem)" }}
-    data-open={peek} aria-hidden={!peek} inert={!peek || undefined}
-    onPointerEnter={() => peek && onPeekHover?.(true)} onPointerLeave={() => onPeekHover?.(false)}>{sidebar}</div>;
-
   return <div className={cn("spaces-workspace", !active && "hidden")} style={widthVar}>
     <div className="spaces-body">
-      <div className="spaces-sidebar-frame" data-open={!sidebarCollapsed} data-motion={motion} inert={sidebarCollapsed || undefined}>{!floating && sidebar}{docked && handle}</div>
+      <div className="spaces-sidebar-frame" data-open={!sidebarCollapsed} data-motion={motion} inert={sidebarCollapsed || undefined}>{docked && sidebar}{docked && handle}</div>
       <main className="content-backdrop spaces-main library-pane">
         {createError && <div role="alert" className="spaces-error mt-4">{createError}<button onClick={() => setCreateError(null)}>Dismiss</button></div>}
         {state.tabs.map((tab) => {
@@ -235,7 +228,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
         })}
       </main>
     </div>
-    {card && (shell ? createPortal(card, shell) : card)}
+    {sidebarCollapsed && onPeekHover && <FloatingSidebar open={peek} onHover={onPeekHover}>{sidebar}</FloatingSidebar>}
     <LinearImportDialog open={importOpen} onOpenChange={setImportOpen} server={view.project ? serverOfPath(view.project) : LOCAL}
       projectPaths={view.project ? ownerProjects([view.project], serverOfPath(view.project)) : []}
       onImported={(imported) => {
