@@ -1195,8 +1195,8 @@ var CanvasAgent = (function(exports) {
 				};
 				if (!node.ignored) {
 					top.children.push(node);
-					if (top.parts && open === "tspan") top.parts.push(node);
-					if (open === "text" || open === "tspan") node.parts = [];
+					if (top.parts) top.parts.push(node);
+					if (open === "text" || top.parts && ["tspan", "a"].includes(open)) node.parts = [];
 					if (a.id) ids.set(a.id, node);
 					if (open === "style") styles.push(node);
 				}
@@ -1565,6 +1565,12 @@ var CanvasAgent = (function(exports) {
 			if (["hidden", "collapse"].includes(s.visibility)) return;
 			if (tag === "text") {
 				if (layers.length > 5e3) throw Error("SVG exceeds 5 000 shapes.");
+				if (m[0] !== 1 || m[1] !== 0 || m[2] !== 0 || m[3] !== 1) dropped.add("text transform");
+				if ([a.x, a.y].some((v) => v && !Number.isFinite(length$2(v, NaN))) || [
+					a.dx,
+					a.dy,
+					a.rotate
+				].some((v) => v !== void 0)) dropped.add("text positioning");
 				const fontSize = length$2(s["font-size"], 16);
 				const x = length$2(a.x), y = length$2(a.y) - (a.y === void 0 ? 0 : fontSize);
 				const layer = newLayer("Text", page, frame.id, m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
@@ -1603,10 +1609,27 @@ var CanvasAgent = (function(exports) {
 							style: inherited
 						});
 					} else {
-						if (part.a.x !== void 0 && part.a.dy === "1.2em") layer.text += "\n";
+						if (!part.parts) {
+							if (![
+								"title",
+								"desc",
+								"metadata"
+							].includes(part.tag)) dropped.add(part.tag);
+							continue;
+						}
+						if (part.tag === "a" && (part.a.href || part.a["xlink:href"])) dropped.add("text link");
+						const fields = computed(part);
+						if (fields.transform) dropped.add("text transform");
+						const line = part.a.x === "0" && ["1em", "1.2em"].includes(part.a.dy);
+						if (line && part.a.dy === "1.2em") layer.text += "\n";
+						if ((part.a.x !== void 0 || part.a.dy !== void 0) && !line || [
+							part.a.y,
+							part.a.dx,
+							part.a.rotate
+						].some((v) => v !== void 0)) dropped.add("text positioning");
 						append(part, {
 							...inherited,
-							...styleOf(computed(part))
+							...styleOf(fields)
 						});
 					}
 				}

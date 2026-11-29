@@ -12,7 +12,7 @@ export function styleRange(
   style: Record<string, string>,
 ): TextRun[];
 export function validRuns(text: string, runs: unknown): boolean;
-export function editText(layer: Layer, text: string): Layer;
+export function editText(layer: Layer, text: string, caret: number, selection?: {start: number; end: number}): Layer;
 export function spanStyle(
   style?: Record<string, string>,
 ): Record<string, string> | undefined;

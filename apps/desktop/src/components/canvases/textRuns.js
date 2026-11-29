@@ -108,20 +108,19 @@ export function styleRange(layer, start, end, style) {
   return runs;
 }
 
-export function editText(layer, text) {
+export function editText(layer, text, caret, selection) {
   if (!layer.runs?.length) return { ...layer, text };
-  let start = 0;
-  while (start < text.length && text[start] === layer.text[start]) start++;
-  let oldEnd = layer.text.length,
-    newEnd = text.length;
-  while (
-    oldEnd > start &&
-    newEnd > start &&
-    layer.text[oldEnd - 1] === text[newEnd - 1]
-  ) {
+  // Anchor the unchanged suffix at the caret. Repeated characters alone cannot locate a deletion.
+  let oldEnd = layer.text.length, newEnd = text.length;
+  while (newEnd > caret && oldEnd > 0 && layer.text[oldEnd - 1] === text[newEnd - 1]) {
     oldEnd--;
     newEnd--;
   }
+  let limit = Math.min(oldEnd, newEnd);
+  if (selection?.end === oldEnd && selection.start <= limit)
+    limit = selection.start;
+  let start = 0;
+  while (start < limit && layer.text[start] === text[start]) start++;
   const delta = newEnd - oldEnd;
   const runs = layer.runs
     .map((run) => ({

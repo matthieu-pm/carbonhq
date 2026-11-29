@@ -109,8 +109,8 @@ export const CanvasInspector = memo(function CanvasInspector({
               setSelection({id: layer.id, text: layer.text, start, end});
             }}
             onChange={e => {
-              const value = e.currentTarget.value;
-              update(l => editText(l, value));
+              const {value, selectionEnd: caret} = e.currentTarget;
+              update(l => editText(l, value, caret, range));
             }}
           />
           {range && <Field label="Selection color" kinds={["Color"]} value={selectedStyle?.color ?? ""}

@@ -17,7 +17,7 @@ it("merges style properties across gaps and keeps UTF-16 boundaries", () => {
     ["br", { fontWeight: "700", color: "red" }],
     ["ight", { fontWeight: "700" }],
   ]);
-  expect(editText(layer, "a🌙 bright").runs?.[0].start).toBe(1);
+  expect(editText(layer, "a🌙 bright", 1).runs?.[0].start).toBe(1);
 });
 
 it("round trips mixed SVG text, line breaks and a gradient", () => {
@@ -32,4 +32,24 @@ it("round trips mixed SVG text, line breaks and a gradient", () => {
     .layers[1];
   expect(imported.text).toBe(layer.text);
   expect(imported.runs).toEqual(layer.runs);
+});
+
+it("keeps the surviving character's style when equal characters are edited", () => {
+  const layer = newLayer("Text", "page-1", null, 0, 0);
+  layer.text = "AA";
+  layer.runs = styleRange(layer, 1, 2, {color: "red"});
+  expect(editText(layer, "A", 0).runs).toEqual([{start: 0, end: 1, style: {color: "red"}}]);
+  expect(editText(layer, "A", 1).runs).toEqual([]);
+  expect(editText(layer, "AAA", 1, {start: 0, end: 0}).runs?.[0].start).toBe(2);
+});
+
+it("preserves linked SVG text and reports omitted layout and links", () => {
+  const {layers, dropped} = importSvg(
+    '<svg><g transform="scale(2)"><text>Hello <a href="#x"><tspan fill="red">world</tspan></a>!</text></g>' +
+    '<text><tspan x="0" y="16">A</tspan><tspan x="0" y="32">B</tspan></text></svg>',
+    {page: "page-1"},
+  );
+  expect(layers[1].text).toBe("Hello world!");
+  expect(layers[1].runs).toEqual([{start: 6, end: 11, style: {color: "red"}}]);
+  expect(dropped.sort()).toEqual(["text link", "text positioning", "text transform"]);
 });

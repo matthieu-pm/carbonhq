@@ -88,8 +88,8 @@ function xml(source) {
       };
       if (!node.ignored) {
         top.children.push(node);
-        if (top.parts && open === "tspan") top.parts.push(node);
-        if (open === "text" || open === "tspan") node.parts = [];
+        if (top.parts) top.parts.push(node);
+        if (open === "text" || (top.parts && ["tspan", "a"].includes(open))) node.parts = [];
         if (a.id) ids.set(a.id, node);
         if (open === "style") styles.push(node);
       }
@@ -473,6 +473,11 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
     if (["hidden", "collapse"].includes(s.visibility)) return;
     if (tag === "text") {
       if (layers.length > 5000) throw Error("SVG exceeds 5 000 shapes.");
+      if (m[0] !== 1 || m[1] !== 0 || m[2] !== 0 || m[3] !== 1)
+        dropped.add("text transform");
+      if ([a.x, a.y].some(v => v && !Number.isFinite(length(v, NaN))) ||
+          [a.dx, a.dy, a.rotate].some(v => v !== undefined))
+        dropped.add("text positioning");
       const fontSize = length(s["font-size"], 16);
       const x = length(a.x), y = length(a.y) - (a.y === undefined ? 0 : fontSize);
       const layer = newLayer("Text", page, frame.id, m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]);
@@ -512,8 +517,19 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
             if (part && Object.keys(inherited).length)
               (layer.runs ??= []).push({start, end: layer.text.length, style: inherited});
           } else {
-            if (part.a.x !== undefined && part.a.dy === "1.2em") layer.text += "\n";
-            append(part, {...inherited, ...styleOf(computed(part))});
+            if (!part.parts) {
+              if (!["title", "desc", "metadata"].includes(part.tag)) dropped.add(part.tag);
+              continue;
+            }
+            if (part.tag === "a" && (part.a.href || part.a["xlink:href"])) dropped.add("text link");
+            const fields = computed(part);
+            if (fields.transform) dropped.add("text transform");
+            const line = part.a.x === "0" && ["1em", "1.2em"].includes(part.a.dy);
+            if (line && part.a.dy === "1.2em") layer.text += "\n";
+            if ((part.a.x !== undefined || part.a.dy !== undefined) && !line ||
+                [part.a.y, part.a.dx, part.a.rotate].some(v => v !== undefined))
+              dropped.add("text positioning");
+            append(part, {...inherited, ...styleOf(fields)});
           }
         }
       }
