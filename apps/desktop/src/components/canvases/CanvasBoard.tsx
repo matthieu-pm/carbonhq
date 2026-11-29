@@ -37,9 +37,11 @@ import {
   type PaintGroup,
 } from "./graphicsScene";
 import { CanvasCamera, zoomAt, type View } from "./canvasCamera";
+import type { AskHit } from "@/lib/askOverlay.js";
+import { CanvasAsk } from "./CanvasAsk";
 import { CanvasMarkup } from "./CanvasMarkup";
 
-export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Markup" | "Comment" | LayerKind;
+export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Markup" | "Ask" | LayerKind;
 type Point = { x: number; y: number };
 type Box = Point & { w: number; h: number; angle: number };
 type Drag = {
@@ -243,8 +245,41 @@ export function CanvasBoard({
     root.addEventListener("wheel", wheel, { passive: false });
     return () => root.removeEventListener("wheel", wheel);
   }, [camera]);
+  function layerAt(clientX: number, clientY: number) {
+    const root = board.current!;
+    const r = root.getBoundingClientRect(), v = camera.get();
+    const point = { x: (clientX - r.left - v.x) / v.zoom, y: (clientY - r.top - v.y) / v.zoom };
+    for (const el of document.elementsFromPoint(clientX, clientY)) {
+      if (el === root) break;
+      if (!root.contains(el)) continue;
+      const id =
+        (el instanceof SVGElement ? el.closest("[data-layer]") : el)?.getAttribute("data-layer") ??
+        el.getAttribute("data-frame-label");
+      if (id) {
+        return scene.tree.byId.get(id);
+      }
+      if (el instanceof HTMLCanvasElement && el.dataset.paintStart !== undefined) {
+        const id = hitGraphics(el, point.x, point.y);
+        if (id) {
+          return scene.tree.byId.get(id);
+        }
+      }
+    }
+  }
+  function askHit(x: number, y: number): AskHit | null {
+    const root = board.current!.getBoundingClientRect();
+    const layer = layerAt(root.left + x, root.top + y);
+    if (!layer) return null;
+    const el = node(layer.id);
+    const bounds = scene.byId.get(layer.id)?.layout;
+    const view = camera.get();
+    const box = el?.getBoundingClientRect();
+    const rect = box ? { x: box.x - root.left, y: box.y - root.top, width: box.width, height: box.height }
+      : bounds && { x: view.x + bounds.x * view.zoom, y: view.y + bounds.y * view.zoom, width: bounds.w * view.zoom, height: bounds.h * view.zoom };
+    return rect ? { target: { kind: "element", selector: layer.id, tag: layer.kind, text: layer.name }, rect } : null;
+  }
   function down(e: PointerEvent<HTMLDivElement>) {
-    if (gesture.current || (e.button !== 0 && e.button !== 1)) return;
+    if (tool === "Ask" || gesture.current || (e.button !== 0 && e.button !== 1)) return;
     const view = camera.get(),
       root = e.currentTarget;
     root.focus({ preventScroll: true });
@@ -270,25 +305,7 @@ export function CanvasBoard({
       x: (e.clientX - r.left - view.x) / view.zoom,
       y: (e.clientY - r.top - view.y) / view.zoom,
     };
-    let hit: Layer | undefined;
-    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
-      if (el === root) break;
-      if (!root.contains(el)) continue;
-      const id =
-        (el instanceof SVGElement ? el.closest("[data-layer]") : el)?.getAttribute("data-layer") ??
-        el.getAttribute("data-frame-label");
-      if (id) {
-        hit = find(id);
-        break;
-      }
-      if (el instanceof HTMLCanvasElement && el.dataset.paintStart !== undefined) {
-        const id = hitGraphics(el, point.x, point.y);
-        if (id) {
-          hit = find(id);
-          break;
-        }
-      }
-    }
+    const hit = layerAt(e.clientX, e.clientY);
     const draw = tool !== "Select";
     const layer = corner ? selected : hit;
     const parent = draw ? (hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null)) : (layer?.parent ?? null);
@@ -578,6 +595,8 @@ export function CanvasBoard({
         tool={tool}
         session={session}
       />
+      {!reference && <CanvasAsk board={board} active={tool === "Ask"} setTool={setTool} file={session.file}
+        page={page} camera={camera} capture={capture} hit={askHit} />}
       {drag?.mode === "draw" && (
         <div
           className="ce-marquee"

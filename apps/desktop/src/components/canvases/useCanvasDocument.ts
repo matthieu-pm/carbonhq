@@ -5,7 +5,7 @@ import { canvasKey, canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { listen, qualify, serverOfPath } from "@/lib/transport";
 import { readCanvas, readCanvasWithPreview } from "./canvasWire";
 import { CanvasSaveClient } from "./canvasSaveClient";
-import { readDocument, type CommentPin, type Document } from "./document";
+import { readDocument, type Document } from "./document";
 
 type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
 const open = new Map<string, CanvasSession>();
@@ -30,7 +30,6 @@ export class CanvasSession {
   private future: Document[] = [];
   private loading = false;
   private discardingDraft = false;
-  private pendingComments = 0;
   private archived = false;
   constructor(public file: CanvasFile) {}
   private key() {
@@ -59,7 +58,6 @@ export class CanvasSession {
     const key = this.key();
     if (
       !this.listeners.size &&
-      !this.pendingComments &&
       !this.loading &&
       !this.reading &&
       !this.writing &&
@@ -185,20 +183,6 @@ export class CanvasSession {
     if (!this.refreshAgain) return;
     this.refreshAgain = false;
     void this.load(true);
-  }
-  async sendComment(pageId: string, pin: CommentPin, send: () => Promise<void>) {
-    // A reopened tab must see the same document while delivery is outstanding.
-    this.pendingComments++;
-    try {
-      await send();
-      this.change(doc => ({
-        ...doc,
-        pages: doc.pages.map(page => page.id === pageId ? { ...page, comments: [...(page.comments ?? []), pin] } : page),
-      }));
-    } finally {
-      this.pendingComments--;
-      this.release();
-    }
   }
   groupInput(input: Element) {
     this.input = input;

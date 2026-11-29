@@ -596,7 +596,7 @@ pub fn annotations_note(annotations: &[Annotation]) -> String {
         return String::new();
     }
     let mut lines = vec![format!(
-        "Browser annotations ({}). The user marked these on a page in Carbon's browser; each crop is attached as the image named.",
+        "Annotations ({}). Each selection includes its source and bounds. Crops are attached as numbered images.",
         annotations.len()
     )];
     for (i, a) in annotations.iter().enumerate() {
@@ -744,7 +744,7 @@ mod tests {
         ]);
         assert_eq!(
             note,
-            "Browser annotations (2). The user marked these on a page in Carbon's browser; each crop is attached as the image named.\n\
+            "Annotations (2). Each selection includes its source and bounds. Crops are attached as numbered images.\n\
              1. element `main > h1` (<h1> \"Orchestrate agents\"), 300×41 at (10, 20) on https://carbonhq.sh/, image 2\n\
              \u{20}  Note: Make it bigger\n   and bolder\n\
              2. region 300×41 at (10, 20) on https://carbonhq.sh/docs"

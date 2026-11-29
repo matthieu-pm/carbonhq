@@ -17,7 +17,7 @@ import {
   Pencil,
   PenTool,
   Highlighter,
-  MessageSquare,
+  SquareDashedMousePointer,
   Plus,
   Square,
   Type,
@@ -54,7 +54,7 @@ const tools = [
   { name: "Pen", icon: PenTool, key: "P" },
   { name: "Pencil", icon: Pencil, key: "⇧P" },
   { name: "Markup", icon: Highlighter, key: "M" },
-  { name: "Comment", icon: MessageSquare, key: "C" },
+  { name: "Ask", icon: SquareDashedMousePointer, key: "C" },
 ] as const;
 
 const tabs = [
@@ -180,7 +180,7 @@ export function CanvasEditor({
         if (a.mode !== "Theme" && a.mode !== "Design") throw Error("Choose Design or Theme.");
         setMode(a.mode); break;
       case "tool": {
-        const match = tools.find(t => t.name === a.tool);
+        const match = tools.find(t => t.name === (a.tool === "Comment" ? "Ask" : a.tool));
         if (!match) throw Error("Unknown canvas tool.");
         setTool(match.name); break;
       }
@@ -463,7 +463,7 @@ export function CanvasEditor({
                     label={name}
                     shortcut={key}
                     active={tool === name}
-                    onClick={() => setTool(name)}
+                    onClick={() => setTool(name === "Ask" && tool === "Ask" ? "Select" : name)}
                   >
                     <Icon />
                   </ToolButton>

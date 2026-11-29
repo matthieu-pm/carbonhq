@@ -657,18 +657,6 @@
   color: var(--foreground);
   cursor: default;
 }
-.ce-comment-box input { flex: 1; min-width: 0; padding: 4px; outline: none; }
-.ce-comment-box button {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  color: white;
-  background: #168bf0;
-}
-.ce-comment-box button:disabled { background: var(--muted); color: var(--muted-foreground); }
-.ce-comment-box small { width: 100%; padding-inline: 4px; color: var(--muted-foreground); }
 .ce-comment-box p { overflow-wrap: anywhere; max-height: 8rem; overflow: auto; }
 
 .ce-board[aria-label="DOM reference board"] {

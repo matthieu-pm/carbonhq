@@ -10,7 +10,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ArrowUp, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
 
-import AnnotationPill from "@/components/chat/AnnotationPill";
+import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
 import FileMentionMenu from "@/components/composer/FileMentionMenu";
 import IssueMentionMenu from "@/components/composer/IssueMentionMenu";
@@ -31,8 +31,6 @@ import {
 } from "@/hooks/useAttachments";
 import {
   clearAnnotations,
-  editAnnotation,
-  removeAnnotation,
   useAnnotations,
   type PendingAnnotation,
 } from "@/hooks/useAnnotations";
@@ -1066,18 +1064,7 @@ export default function ChatInput({
                 Padded on the same edges as the textarea below it. */}
             {annotations.length > 0 && (
               <div className="px-3 pt-3">
-                <AnnotationPill
-                  items={annotations.map((a) => ({
-                    key: a.id,
-                    note: a.note,
-                    target: a.target,
-                    url: a.url,
-                    src: a.crop?.preview ?? null,
-                  }))}
-                  onClear={() => clearAnnotations(attachKey)}
-                  onEdit={(id, note) => editAnnotation(attachKey, id, note)}
-                  onDelete={(id) => removeAnnotation(attachKey, id)}
-                />
+                <DraftAnnotationPill items={annotations} draftKey={attachKey} />
               </div>
             )}
 

@@ -3,7 +3,7 @@ import { useContext, useRef, useState, useSyncExternalStore, type PointerEvent }
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Bounds } from "./graphicsScene";
-import { ArrowUp } from "lucide-react";
+import type { AnnotationRect } from "@/types/events";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
 import type { Tool } from "./CanvasBoard";
 import { initialView, type CanvasCamera, type View } from "./canvasCamera";
@@ -12,16 +12,12 @@ import { uid, type CommentPin, type InkPoint, type Page } from "./document";
 
 const ink = "#168bf0";
 
-type Capture = (area: Bounds) => React.ReactNode;
+export type Capture = (area: Bounds) => React.ReactNode;
 
-async function snapshot(overlay: HTMLElement, view: View, page: Page, pin: CommentPin, capture: Capture) {
+export async function snapshot(board: HTMLElement, view: View, page: Page, capture: Capture, rect: AnnotationRect, pin?: CommentPin) {
   const { default: render } = await import("html2canvas-pro");
-  const board = overlay.parentElement;
-  if (!overlay.isConnected || !board) throw Error("Reopen the canvas to send this comment.");
-  const width = Math.min(800, board.clientWidth),
-    height = Math.min(600, board.clientHeight);
-  const x = width / 2 - pin.x * view.zoom;
-  const y = height / 2 - pin.y * view.zoom;
+  const width = Math.max(1, Math.ceil(rect.width)), height = Math.max(1, Math.ceil(rect.height));
+  const x = view.x - rect.x, y = view.y - rect.y;
   const background = await render(board, {
     onclone: (_, clone) => {
       const world = clone.querySelector<HTMLElement>(".ce-world");
@@ -43,7 +39,7 @@ async function snapshot(overlay: HTMLElement, view: View, page: Page, pin: Comme
     scale: 1,
     logging: false,
     backgroundColor: null,
-    ignoreElements: (el) => el.matches(".ce-markup, .ce-selection, .ce-frame-label, .ce-reference-label, [data-paint-start]"),
+    ignoreElements: (el) => el.matches("carbon-annotate, .ce-markup, .ce-selection, .ce-frame-label, .ce-reference-label, [data-paint-start]"),
   });
   const image = document.createElement("canvas");
   image.width = background.width;
@@ -65,12 +61,14 @@ async function snapshot(overlay: HTMLElement, view: View, page: Page, pin: Comme
     ctx.arc(...points[0], 1.5, 0, 2 * Math.PI);
     ctx.fill();
   }
-  ctx.beginPath();
-  ctx.arc(pin.x, pin.y, 5 / view.zoom, 0, 2 * Math.PI);
-  ctx.fill();
-  ctx.strokeStyle = "white";
-  ctx.lineWidth = 1.5 / view.zoom;
-  ctx.stroke();
+  if (pin) {
+    ctx.beginPath();
+    ctx.arc(pin.x, pin.y, 5 / view.zoom, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5 / view.zoom;
+    ctx.stroke();
+  }
   return image.toDataURL("image/png").split(",")[1];
 }
 
@@ -92,13 +90,10 @@ export function CanvasMarkup({
   const overlay = useRef<HTMLDivElement>(null);
   const drawing = useRef<{ pointer: number; points: InkPoint[] } | null>(null);
   const [points, setPoints] = useState<InkPoint[]>([]);
-  const [selection, setPin] = useState<CommentPin | string | null>(null);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const [selection, setPin] = useState<string | null>(null);
   const locked = useRef(false);
-  const saved = typeof selection === "string";
-  const pin = saved ? page.comments?.find(p => p.id === selection) : selection;
-  const drawingTool = tool === "Markup" || tool === "Comment";
+  const pin = page.comments?.find(p => p.id === selection);
+  const drawingTool = tool === "Markup";
   const hasMarkup = drawingTool || pin || page.strokes?.length || page.comments?.length;
   const view = useSyncExternalStore(camera.subscribe, hasMarkup ? camera.get : () => initialView);
   function position(e: { clientX: number; clientY: number }): InkPoint {
@@ -110,11 +105,6 @@ export function CanvasMarkup({
     e.stopPropagation();
     if (locked.current) return;
     const point = position(e);
-    if (tool === "Comment") {
-      setError("");
-      setPin({ id: uid(), x: point[0], y: point[1], text: "" });
-      return;
-    }
     setPin(null);
     e.currentTarget.setPointerCapture(e.pointerId);
     drawing.current = { pointer: e.pointerId, points: [point] };
@@ -150,32 +140,19 @@ export function CanvasMarkup({
     if (!pin || !target || !overlay.current) throw Error("Open the page containing this comment.");
     if (locked.current) throw Error("A comment is already being sent.");
     if (!pin.text.trim()) throw Error("Enter comment text before sending.");
-    await deliver(pin, true);
-  }, !reference);
-  async function deliver(pin: CommentPin, alreadySaved = false) {
-    const markup = overlay.current;
-    if (!pin.text.trim() || locked.current || !target || !markup) throw Error("Comment is unavailable.");
-    const sent = { ...pin, text: pin.text.trim() };
+    const board = overlay.current.parentElement!;
+    const width = Math.min(800, board.clientWidth), height = Math.min(600, board.clientHeight);
+    const rect = { x: view.x + pin.x * view.zoom - width / 2, y: view.y + pin.y * view.zoom - height / 2, width, height };
     locked.current = true;
-    setSending(true);
-    setError("");
     try {
-      const send = () => target.send(
-        sent.text + "\n\nPage: " + page.name + " (" + Math.round(sent.x) + ", " + Math.round(sent.y) + ")",
-        () => snapshot(markup, view, page, sent, capture),
+      await target.send(
+        pin.text.trim() + "\n\nPage: " + page.name + " (" + Math.round(pin.x) + ", " + Math.round(pin.y) + ")",
+        () => snapshot(board, view, page, capture, rect, pin),
       );
-      if (alreadySaved) await send();
-      else await session.sendComment(page.id, sent, send);
-      setPin(null);
-    } catch (e) {
-      setError(String(e));
-      throw e;
     } finally {
       locked.current = false;
-      setSending(false);
     }
-  }
-  const markers = [...(page.comments ?? []), ...(pin && !saved ? [pin] : [])];
+  }, !reference);
   const left = (x: number) => view.x + view.zoom * x;
   const top = (y: number) => view.y + view.zoom * y;
   return (
@@ -210,7 +187,7 @@ export function CanvasMarkup({
           )}
         </g>
       </svg>
-      {markers.map((p, i) => (
+      {(page.comments ?? []).map((p, i) => (
         <button
           key={p.id}
           type="button"
@@ -221,7 +198,6 @@ export function CanvasMarkup({
           onClick={() => {
             if (!locked.current) {
               setPin(pin?.id === p.id ? null : p.id);
-              setError("");
             }
           }}
         >
@@ -229,7 +205,7 @@ export function CanvasMarkup({
         </button>
       ))}
       {pin && (
-        <form
+        <div
           className="ce-comment-box"
           aria-label="Canvas comment"
           onPointerDown={(e) => e.stopPropagation()}
@@ -237,42 +213,15 @@ export function CanvasMarkup({
             left: `clamp(4px, ${left(pin.x) + 37}px, 100% - min(290px, 100% - 8px) - 4px)`,
             top: `clamp(4px, ${top(pin.y) - 31}px, 100% - 72px)`,
           }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!saved) void deliver(pin).catch(() => {});
-          }}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !sending) {
+            if (e.key === "Escape") {
               e.stopPropagation();
               setPin(null);
             }
           }}
         >
-          {saved ? (
-            <p>{pin.text}</p>
-          ) : (
-            <>
-              <input
-                key={pin.id}
-                autoFocus
-                placeholder="Add a comment"
-                aria-label="Add a comment"
-                value={pin.text}
-                readOnly={sending}
-                onChange={(e) => setPin({ ...pin, text: e.target.value })}
-              />
-              <button
-                type="submit"
-                disabled={!pin.text.trim() || sending || !target}
-                aria-label={`Send to ${target?.title ?? "conversation"}`}
-              >
-                <ArrowUp size={16} />
-              </button>
-              {target && <small>To {target.title}</small>}
-            </>
-          )}
-          {error && <p role="alert">{error}</p>}
-        </form>
+          <p>{pin.text}</p>
+        </div>
       )}
     </div>
   );

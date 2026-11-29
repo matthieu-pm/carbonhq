@@ -138,7 +138,6 @@ import {
   focusCanvasComposer,
   isCanvasChat,
   replaceDeletedCanvasChat,
-  tabTitle,
   useCanvasChat,
 } from "@/lib/canvasChat";
 import { CanvasChatPanel } from "@/components/canvases/CanvasChat";
@@ -3014,7 +3013,7 @@ function App() {
     });
   };
   const canvasSending = useRef(new Set<string>());
-  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = []) => {
+  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = [], annotations: PendingAnnotation[] = []) => {
     if (!canvasFile || !canvasTab || !canvasDock) throw Error("Open a canvas conversation first.");
     const { id, draft } = canvasTab;
     if (canvasSending.current.has(id)) throw Error("Another message is being sent to this conversation.");
@@ -3029,7 +3028,7 @@ function App() {
       const server = serverOfPath(canvasFile.project);
       const attachments = capture ? [await invoke<Attachment>("canvas_snapshot", { png: await capture() }, server), ...pinned] : pinned;
       canvasDock.setOpen(true);
-      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted);
+      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations);
       canvasDock.sent(destination);
     } finally {
       canvasSending.current.delete(id);
@@ -3065,7 +3064,7 @@ function App() {
       items={canvasItems}
       modelTakesImages={canvasModelFor(serverOfPath(canvasFile.project), canvasItems.find(i => i.sessionId === canvasTab.id)).model?.acceptsImages ?? true}
       busy={paneState(canvasDock.active).busy}
-      send={(text, attachments) => sendFromCanvas(text, undefined, attachments)}
+      send={(text, attachments, annotations) => sendFromCanvas(text, undefined, attachments, annotations)}
       onStop={() => invoke("interrupt_session", { sessionId: canvasDock.active }, serverOfPath(canvasFile.project))}
       onOpenInTasks={canvasTab.draft ? undefined : () => goToSession(() => void handleSelectSessionIndexItem(canvasTab.id))}
       dictation={dictationServer === LOCAL && dictateControl}
@@ -3104,7 +3103,7 @@ function App() {
     : "New Task";
   const toolBodies = shownSession && {
     design: selectedCanvas && <EmbeddedCanvas.Provider value={true}>
-      <CanvasCommentTarget.Provider value={{ title: shownSession.title, send: async (text, capture) => {
+      <CanvasCommentTarget.Provider value={{ draftKey: shownSession.sessionId, send: async (text, capture) => {
         const image = await invoke<Attachment>("canvas_snapshot", { png: await capture() }, serverOfPath(selectedCanvas.project));
         if (!await handleSendMsg(text, [image], null, undefined, [], selectedCanvas)) throw Error("Could not send the canvas comment.");
       } }}>
@@ -3452,8 +3451,8 @@ function App() {
       page={<>
         <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
-            <CanvasCommentTarget.Provider value={canvasDock && canvasTab ? {
-              title: tabTitle(canvasTab, canvasDock, canvasItems), send: sendFromCanvas,
+            <CanvasCommentTarget.Provider value={canvasComposerKey ? {
+              draftKey: canvasComposerKey, send: sendFromCanvas,
             } : null}>
               <CanvasComposerSlot.Provider value={canvasComposer}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}

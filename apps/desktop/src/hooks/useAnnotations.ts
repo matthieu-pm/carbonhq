@@ -36,6 +36,10 @@ export async function addAnnotations(key: string | null, inputs: AnnotationInput
     id: crypto.randomUUID(),
     crop: crops.find((c) => c.path === a.imagePath) ?? null,
   }));
+  appendAnnotations(key, added);
+}
+
+export function appendAnnotations(key: string | null, added: PendingAnnotation[]) {
   write(key, [...readAnnotations(key), ...added]);
 }
 

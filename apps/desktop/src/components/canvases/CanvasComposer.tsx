@@ -14,6 +14,8 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { clearAnnotations, restoreAnnotations, useAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
+import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
@@ -79,7 +81,7 @@ export function CanvasComposer({
   items: SessionIndexItem[];
   modelTakesImages: boolean;
   busy: boolean;
-  send: (text: string, attachments: Attachment[]) => Promise<void>;
+  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<void>;
   onStop: () => Promise<void>;
   /// Opens the active conversation in Tasks. Absent until it has been sent to.
   onOpenInTasks?: () => void;
@@ -97,6 +99,7 @@ export function CanvasComposer({
   const server = serverOfPath(file.project);
   const [text, setText] = useDraft(key);
   const attachments = useAttachments(key);
+  const annotations = useAnnotations(key);
   const [collapsed, setCollapsed] = useLocalStorage("carbon.canvas.composerCollapsed", false);
   const [sendStates, setSendStates] = useState<Record<string, { sending?: boolean; error?: string }>>({});
   const { sending = false, error = "" } = sendStates[key] ?? {};
@@ -108,13 +111,13 @@ export function CanvasComposer({
   const { choices, error: pickerError } = useCanvasConversationChoices(file.project, picking);
   const input = useRef<HTMLTextAreaElement | null>(null);
 
-  const canSend = (!!text.trim() || attachments.length > 0) && !sending;
+  const canSend = (!!text.trim() || attachments.length > 0 || annotations.length > 0) && !sending;
   const stopping = busy && !canSend && !sending;
 
   // A dictation started with ⌘D while folded has nowhere to draw its level.
   useEffect(() => {
-    if (dictating) setCollapsed(false);
-  }, [dictating, setCollapsed]);
+    if (dictating || annotations.length) setCollapsed(false);
+  }, [dictating, annotations.length, setCollapsed]);
 
   useEffect(
     () => (server === LOCAL ? undefined : keepUploading(server, () => readAttachments(key))),
@@ -191,10 +194,12 @@ export function CanvasComposer({
     if (!canSend) return;
     const message = text.trim();
     updateSend({ sending: true, error: "" });
+    clearAnnotations(key);
     try {
-      await sendWithAttachments(key, pins => send(message, pins));
+      await sendWithAttachments(key, pins => send(message, pins, annotations));
       if (readDraft(key) === text) setText("");
     } catch (e) {
+      restoreAnnotations(key, annotations);
       setError(String(e));
     } finally {
       updateSend({ sending: false });
@@ -287,6 +292,7 @@ export function CanvasComposer({
               </button>
             </div>
           )}
+          {annotations.length > 0 && <div className="px-3 pt-3"><DraftAnnotationPill items={annotations} draftKey={key} /></div>}
           {attachments.length > 0 && (
             <div className="px-3 pt-3">
               <AttachmentTray
