@@ -61,7 +61,8 @@ use std::path::PathBuf;
 /// v25 adds Canvas Vector layers and SVG import and export.
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// v29 adds Canvas design-agent verbs, including styled text edits.
+pub const PROTOCOL_VERSION: u32 = 29;
 
 pub mod canvas;
 
@@ -152,6 +153,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 29,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
             Request::Canvas(canvas) if canvas.command.needs_vectors() => 25,
@@ -1513,6 +1515,10 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(react.version(), 27);
+        let info = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Layer(canvas::LayerAction::Info { id: "layer".into() }),
+            ..canvas.clone()
+        });
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1533,12 +1539,38 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react])
+            .chain([&preview, &svg, &vector, &measure, &react, &info])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn styled_text_requires_its_protocol_on_every_route() {
+        use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
+        let id = String::from("layer");
+        let text = |runs| LayerAction::Text { id: id.clone(), text: "Hello".into(), runs };
+        for (action, floor, preview_floor) in [
+            (text(None), 23, 24),
+            (text(Some("[]".into())), 29, 29),
+            (LayerAction::TextRange { id: id.clone(), start: 0, end: 5, style: "{}".into() }, 29, 29),
+            (LayerAction::Info { id: id.clone() }, 29, 29),
+        ] {
+            for (command, version) in [
+                (CanvasCommand::Layer(action.clone()), floor),
+                (CanvasCommand::Preview { session: None, action: PreviewAction::Layer(action) }, preview_floor),
+            ] {
+                let local = Request::Canvas(CanvasRequest {
+                    session_id: None, project: ".".into(), folder: String::new(), canvas: Some("demo".into()),
+                    revision: None, viewport: None, board_size: None, board_font: None, command,
+                });
+                let remote = Request::OnMachine(OnMachine { machine: "vps".into(), request: Box::new(local.clone()) });
+                assert_eq!(Envelope::new(local).v, version);
+                assert_eq!(Envelope::new(remote).v, version);
+            }
+        }
     }
 
     /// A unit variant inside a flattened, internally tagged enum: the one shape

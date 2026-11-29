@@ -723,6 +723,20 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Older servers accept Text while discarding unknown runs.
+    pub fn needs_design_verbs(&self) -> bool {
+        match self {
+            Self::Layer(action)
+            | Self::Preview { action: PreviewAction::Layer(action), .. } => matches!(
+                action,
+                LayerAction::Text { runs: Some(_), .. }
+                    | LayerAction::TextRange { .. }
+                    | LayerAction::Info { .. }
+            ),
+            _ => false,
+        }
+    }
+
     /// Older servers do not know these inspector operations.
     pub fn needs_inspector(&self) -> bool {
         match self {
