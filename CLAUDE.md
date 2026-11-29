@@ -250,6 +250,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [canvas-composer.html](apps/desktop/demo/canvas-composer.html) mounts the canvas editor with the Design workspace's floating composer in its stage, faked sends, a running turn and a failing send, with an inspector toggle and four widths, for judging where the card and the tool bar sit as the canvas narrows. The session pane is narrower than the 984px breakpoint, so check the side-by-side layout by widening the editor wrapper with `eval`.
 
+[activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried for CBN-173 — the shipped AICSS lattice orb (F) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
+
 **Every demo's `<html>` carries `data-demo`**, or it cannot scroll: the app pins `html`, `body` and `#root` to the window with overflow hidden, since it owns every scroll container, and [App.css](apps/desktop/src/App.css) gives page scroll back only to that attribute.
 
 **A new demo mounts `<DemoThemeBar />`** ([ThemeBar.tsx](apps/desktop/src/demo/ThemeBar.tsx)): Settings' own theme swatches ([ThemeSwatches](apps/desktop/src/components/ThemeSwatches.tsx), arrow keys included) and Light/Dark on the app's theme store, since a surface is judged across every palette and both modes. No hand-rolled mode toggle, and no theme attributes hardcoded on the page's `<html>`. The recording demo has it; the three older demos predate it and are left as they were, on purpose.
