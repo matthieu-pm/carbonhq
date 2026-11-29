@@ -379,21 +379,19 @@ export function InspectorLayout({
     return Number.isFinite(fixed) ? fixed : axis === "width" ? box?.w : box?.h;
   };
 
-  const parentW = parent && (boxes[parent.id]?.innerWidth ?? size(parent, "width"));
-  const parentH = parent && (boxes[parent.id]?.innerHeight ?? size(parent, "height"));
-  const alignBlocked = !parent
-    ? "Align works inside a frame"
-    : placed
-      ? "Auto layout places this layer"
-      : parentW === undefined || parentH === undefined
-        ? "The frame's size is not known yet"
-        : undefined;
+  const alignBlocked = !parent ? "Align works inside a frame" : placed ? "Auto layout places this layer" : undefined;
   function align(axis: "x" | "y", place: Place) {
-    const w = size(layer, "width", own),
-      h = size(layer, "height", own);
-    if (w === undefined || h === undefined || parentW === undefined || parentH === undefined) return;
+    const board = drawingBoard(anchor.current);
+    if (!parent || !board) return;
+    const parentBox = boxes[parent.id];
+    const saved = !parentBox || !own ? measureExport(doc, layer, board) : undefined;
+    const inner = parentBox ?? saved?.get(parent.id);
+    const child = saved?.get(layer.id);
+    const w = child?.width ?? size(layer, "width", own);
+    const h = child?.height ?? size(layer, "height", own);
+    if (!inner || w === undefined || h === undefined) return;
     const angle = degrees(s.rotate);
-    const value = axis === "x" ? alignedOffset(place, parentW, w, h, angle) : alignedOffset(place, parentH, h, w, angle);
+    const value = axis === "x" ? alignedOffset(place, inner.innerWidth, w, h, angle) : alignedOffset(place, inner.innerHeight, h, w, angle);
     update((l) => ({ ...l, [axis]: value }));
   }
 

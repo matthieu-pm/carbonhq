@@ -42,13 +42,16 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
   append(root, host, false);
   board.append(host);
   try {
-    const boxes = new Map<string, ExportBox>();
+    const boxes = new Map<string, ExportBox & { innerWidth: number; innerHeight: number }>();
     const rects = new Map(Array.from(nodes, ([id, el]) => [id, el.getBoundingClientRect()]));
     for (const [id, rect] of rects) {
       const layer = layers.get(id)!;
       const parent = layer.parent && rects.get(layer.parent);
       const paddingOrigin = origin === "padding" && layer.parent ? nodes.get(layer.parent) : null;
+      const node = nodes.get(id)!;
       boxes.set(id, {
+        innerWidth: node.clientWidth,
+        innerHeight: node.clientHeight,
         x: parent ? rect.x - parent.x - (paddingOrigin?.clientLeft ?? 0) : 0,
         y: parent ? rect.y - parent.y - (paddingOrigin?.clientTop ?? 0) : 0,
         width: rect.width,
