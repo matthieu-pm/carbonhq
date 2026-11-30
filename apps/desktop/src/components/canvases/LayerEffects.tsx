@@ -1,4 +1,4 @@
-import { effectKinds, reorder, strokeKinds } from "./effectOrder";
+import { effectKinds, fillTypes, filterUnit, percentValue, reorder, strokeKinds, strokeStyles } from "./effectOrder";
 import { validDash, pixels } from "./model.js";
 import { Aperture, Eye, EyeOff, Layers, Minus, MoreHorizontal, Plus, SlidersHorizontal } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
@@ -28,9 +28,6 @@ import {
 type Update = (fn: (layer: Layer) => Layer) => void;
 type Apply = (values: Record<string, string>) => void;
 type Modify = (fn: (e: Effect) => Effect) => void;
-const strokeStyles = ["solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"];
-const fillTypes = ["Solid", "Linear", "Radial", "Conic", "Image"];
-const percentValue = /^\d+(\.\d+)?%$/;
 
 function Heading({ title, empty, children }: { title: string; empty: boolean; children?: ReactNode }) {
   return (
@@ -411,7 +408,7 @@ function EffectDetails({
           <Field
             label="Amount"
             value={f.amount}
-            unit={f.type === "blur" ? "px" : f.type === "hue-rotate" ? "deg" : f.type === "drop-shadow" ? "" : "%"}
+            unit={filterUnit(f.type)}
             valid={(v) => CSS.supports("filter", f.type + "(" + v + ")")}
             onChange={(amount) => apply({ amount })}
           />

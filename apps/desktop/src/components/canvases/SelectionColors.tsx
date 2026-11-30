@@ -21,14 +21,14 @@ export function SelectionColors({
 }: {
   tree: PageLayers;
   doc: Document;
-  layer: Layer;
+  layer: Layer | Layer[];
   change: Change;
 }) {
   const [all, setAll] = useState(false);
   const { ids, entries } = useMemo(() => {
     return selectionPaint(tree.children, layer);
   }, [tree, layer]);
-  const parent = !!tree.children.get(layer.id)?.length;
+  const parent = Array.isArray(layer) || !!tree.children.get(layer.id)?.length;
   if (!entries.length || (!parent && entries.length < 2)) return null;
 
   const replace = (raws: Set<string>, next: string) =>

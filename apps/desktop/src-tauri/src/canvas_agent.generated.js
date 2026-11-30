@@ -861,7 +861,7 @@ var CanvasAgent = (function(exports) {
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
-		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string" && (c.status === void 0 || ["open", "resolved"].includes(c.status)) && (c.author == null || typeof c.author === "string") && (c.timestamp == null || typeof c.timestamp === "string") && (c.replies === void 0 || Array.isArray(c.replies) && c.replies.every((r) => r && typeof r.text === "string" && typeof r.author === "string" && typeof r.timestamp === "string"))) && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
+		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string" && (c.status === void 0 || ["open", "resolved"].includes(c.status)) && (c.author == null || typeof c.author === "string") && (c.timestamp == null || typeof c.timestamp === "string") && (c.replies === void 0 || Array.isArray(c.replies) && c.replies.every((r) => r && typeof r.text === "string" && typeof r.author === "string" && typeof r.timestamp === "string"))) && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.group === void 0 || l.group === true && l.kind === "Frame") && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
 			"Rectangle",
 			"Text",
@@ -1979,14 +1979,7 @@ var CanvasAgent = (function(exports) {
 		let index = before.indexOf(target);
 		if (index < 0) index = before.findIndex((layer) => layer.id === target.id);
 		if (index < 0) return doc;
-		let layer = update(before[index]);
-		if (layer.path) {
-			const width = pixels(layer.style.width), height = pixels(layer.style.height);
-			if (width !== layer.path.width || height !== layer.path.height) layer = {
-				...layer,
-				path: resizePath(layer.path, width, height)
-			};
-		}
+		const layer = updatedLayer(before[index], update);
 		if (layer === before[index]) return doc;
 		const elements = before.slice();
 		elements[index] = layer;
@@ -1995,6 +1988,17 @@ var CanvasAgent = (function(exports) {
 			...doc,
 			elements
 		};
+	}
+	function updatedLayer(current, update) {
+		let layer = update(current);
+		if (layer.path) {
+			const width = pixels(layer.style.width), height = pixels(layer.style.height);
+			if (width !== layer.path.width || height !== layer.path.height) layer = {
+				...layer,
+				path: resizePath(layer.path, width, height)
+			};
+		}
+		return layer;
 	}
 	//#endregion
 	//#region src/components/canvases/canvasSave.ts
@@ -29118,7 +29122,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 	}
 	//#endregion
 	//#region src/components/canvases/measureExport.ts
-	function measureExport(doc, selected, board, origin = "border", inspect) {
+	function measureExport(doc, selected, board, origin = "border", inspect, intrinsicStyle) {
 		const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
 		const children = /* @__PURE__ */ new Map();
 		for (const layer of doc.elements) {
@@ -29127,8 +29131,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			if (siblings) siblings.push(layer);
 			else children.set(layer.parent, [layer]);
 		}
-		let root = selected;
-		while (root.parent) root = layers.get(root.parent);
+		const roots = /* @__PURE__ */ new Set();
+		for (let root of Array.isArray(selected) ? selected : [selected]) {
+			while (root.parent) root = layers.get(root.parent);
+			roots.add(root);
+		}
 		const host = document.createElement("div");
 		Object.assign(host.style, {
 			position: "absolute",
@@ -29146,7 +29153,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			const style = boardLayerStyle(layer, doc.tokens, inFlow);
 			node.style.borderRadius = "var(--ce-layer-radius, 0px)";
 			node.style.setProperty("--ce-layer-radius", String(Reflect.get(style, "--ce-layer-radius") ?? "0px"));
-			Object.assign(node.style, style, {
+			Object.assign(node.style, style, intrinsicStyle?.(layer), {
 				left: inFlow ? "" : layer.x + "px",
 				top: inFlow ? "" : layer.y + "px",
 				rotate: "none"
@@ -29162,7 +29169,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			nodes.set(layer.id, node);
 			for (const child of children.get(layer.id) ?? []) append(child, node, usesFlow(layer));
 		}
-		append(root, host, false);
+		for (const root of roots) append(root, host, false);
 		board.append(host);
 		try {
 			const boxes = /* @__PURE__ */ new Map();
@@ -29524,9 +29531,10 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			entry.uses++;
 			byKey.set(key, entry);
 		};
-		const pending = [layer];
+		const pending = Array.isArray(layer) ? [...layer].reverse() : [layer];
 		while (pending.length) {
 			const item = pending.pop();
+			if (ids.has(item.id)) continue;
 			ids.add(item.id);
 			for (const child of children.get(item.id) ?? []) pending.push(child);
 			for (const e of item.effects) {

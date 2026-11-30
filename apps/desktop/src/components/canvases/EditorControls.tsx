@@ -44,17 +44,20 @@ export function Choice({
   label,
   value,
   options,
+  mixed,
   onChange,
 }: {
   label: string;
   value: string;
   options: readonly string[];
+  mixed?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <label className="ce-field">
       <span>{label}</span>
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        {mixed && <option value="" disabled>Mixed</option>}
         {options.map((o) => (
           <option key={o}>{o}</option>
         ))}
@@ -70,6 +73,8 @@ export function Field({
   tokens = [],
   kinds = [],
   unit = "",
+  placeholder,
+  onDetachMixed,
   allowEmpty = false,
   valid,
 }: {
@@ -79,6 +84,8 @@ export function Field({
   tokens?: Token[];
   kinds?: TokenKind[];
   unit?: string;
+  placeholder?: string;
+  onDetachMixed?: () => void;
   allowEmpty?: boolean;
   valid?: (value: string) => boolean;
 }) {
@@ -102,6 +109,7 @@ export function Field({
       )}
       <input
         aria-label={label}
+        placeholder={placeholder}
         value={draft ?? (bound ? bound.name : value)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
@@ -123,19 +131,21 @@ export function Field({
         }}
       />
       {!!eligible.length && (
-        <label className="ce-binding" data-bound={!!bound}>
+        <label className="ce-binding" data-bound={!!bound || !!onDetachMixed}>
           <Link2 size={13} />
           <select
             aria-label={"Bind " + label + " to token"}
-            value={bound?.id ?? ""}
+            value={onDetachMixed ? "mixed" : bound ? "@" + bound.id : ""}
             onChange={(e) => {
               setDraft(null);
-              onChange(e.target.value ? "@" + e.target.value : actual);
+              if (!e.target.value && onDetachMixed) onDetachMixed();
+              else onChange(e.target.value || actual);
             }}
           >
+            {onDetachMixed && <option value="mixed" disabled>Mixed bindings</option>}
             <option value="">Literal value</option>
             {eligible.map((t) => (
-              <option key={t.id} value={t.id}>
+              <option key={t.id} value={"@" + t.id}>
                 {t.name}
               </option>
             ))}

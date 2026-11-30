@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Atom, ChevronDown, ChevronRight, Frame, PenTool, Square, Type, Video } from "lucide-react";
+import { Atom, ChevronDown, ChevronRight, Frame, Group, PenTool, Square, Type, Video } from "lucide-react";
 import type { PageLayers } from "./graphicsScene";
 
 const glyph = { Frame, Vector: PenTool, Rectangle: Square, Text: Type, Video, React: Atom };
@@ -11,15 +11,20 @@ export const LayerTree = memo(function LayerTree({
   fold,
   selected,
   pick,
+  pickMany,
+  toggle,
   pagesOpen,
 }: {
   tree: PageLayers;
   folded: Set<string>;
   fold: Dispatch<SetStateAction<Set<string>>>;
   pagesOpen: boolean;
-  selected: string | null;
+  selected: ReadonlySet<string>;
+  pickMany: (ids: string[]) => void;
+  toggle: (id: string) => void;
   pick: (id: string) => void;
 }) {
+  const anchor = useRef<string | null>(null);
   const nav = useRef<HTMLElement>(null);
   const [range, setRange] = useState({ first: 0, last: 40 });
   const rows = useMemo(() => {
@@ -56,12 +61,12 @@ export const LayerTree = memo(function LayerTree({
     <nav ref={nav} aria-label="Layers" style={{ height: rows.length * height, position: "relative" }}>
       {rows.slice(range.first, range.last).map(({ id, depth }, i) => {
         const layer = tree.byId.get(id)!;
-        const Glyph = glyph[layer.kind];
+        const Glyph = layer.group ? Group : glyph[layer.kind];
         return (
           <div
             key={layer.id}
             className="ce-tree-row"
-            data-selected={selected === layer.id}
+            data-selected={selected.has(layer.id)}
             style={{
               position: "absolute",
               insetInline: 0,
@@ -91,8 +96,20 @@ export const LayerTree = memo(function LayerTree({
             )}
             <button
               className="ce-layer-row"
-              aria-pressed={selected === layer.id}
-              onClick={() => pick(layer.id)}
+              aria-pressed={selected.has(layer.id)}
+              onClick={e => {
+                const anchorId = anchor.current && selected.has(anchor.current) ? anchor.current : selected.values().next().value;
+                const from = e.shiftKey ? rows.findIndex(row => row.id === anchorId) : -1;
+                if (e.shiftKey && from >= 0) {
+                  const to = range.first + i;
+                  const ids = rows.slice(Math.min(from, to), Math.max(from, to) + 1).map(row => row.id);
+                  pickMany(e.metaKey || e.ctrlKey ? [...new Set([...selected, ...ids])] : ids);
+                } else {
+                  anchor.current = layer.id;
+                  if (e.metaKey || e.ctrlKey) toggle(layer.id);
+                  else pick(layer.id);
+                }
+              }}
             >
               <Glyph size={14} />
               <span>{layer.name}</span>

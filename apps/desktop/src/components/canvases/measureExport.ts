@@ -12,7 +12,7 @@ export function canvasBoardMetrics(board: Element | null | undefined) {
 }
 
 // Measure the saved hierarchy at 1:1. The visible board may be zoomed, culled or showing an agent preview.
-export function measureExport(doc: Document, selected: Layer, board: HTMLElement, origin: "border" | "padding" = "border", inspect?: (nodes: Map<string, HTMLElement>) => void) {
+export function measureExport(doc: Document, selected: Layer | Layer[], board: HTMLElement, origin: "border" | "padding" = "border", inspect?: (nodes: Map<string, HTMLElement>) => void, intrinsicStyle?: (layer: Layer) => Partial<CSSStyleDeclaration> | undefined) {
   const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
   const children = new Map<string, Layer[]>();
   for (const layer of doc.elements) {
@@ -21,8 +21,11 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
     if (siblings) siblings.push(layer);
     else children.set(layer.parent, [layer]);
   }
-  let root = selected;
-  while (root.parent) root = layers.get(root.parent)!;
+  const roots = new Set<Layer>();
+  for (let root of Array.isArray(selected) ? selected : [selected]) {
+    while (root.parent) root = layers.get(root.parent)!;
+    roots.add(root);
+  }
 
   const host = document.createElement("div");
   Object.assign(host.style, {
@@ -41,7 +44,7 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
     const style = boardLayerStyle(layer, doc.tokens, inFlow);
     node.style.borderRadius = "var(--ce-layer-radius, 0px)";
     node.style.setProperty("--ce-layer-radius", String(Reflect.get(style, "--ce-layer-radius") ?? "0px"));
-    Object.assign(node.style, style, {
+    Object.assign(node.style, style, intrinsicStyle?.(layer), {
       left: inFlow ? "" : layer.x + "px",
       top: inFlow ? "" : layer.y + "px",
       rotate: "none",
@@ -61,7 +64,7 @@ export function measureExport(doc: Document, selected: Layer, board: HTMLElement
     nodes.set(layer.id, node);
     for (const child of children.get(layer.id) ?? []) append(child, node, usesFlow(layer));
   }
-  append(root, host, false);
+  for (const root of roots) append(root, host, false);
   board.append(host);
   try {
     const boxes = new Map<string, ExportBox & { innerWidth: number; innerHeight: number }>();
