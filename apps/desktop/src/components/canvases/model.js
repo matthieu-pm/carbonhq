@@ -24,7 +24,7 @@ export const effectTypes = [
   "Backdrop filter",
   "Text stroke",
 ];
-const styleKeys = new Set([
+export const styleKeys = new Set([
   "width",
   "height",
   "rotate",
@@ -55,7 +55,7 @@ const styleKeys = new Set([
   "textDecoration",
   "textTransform",
 ]);
-const embeddedImage = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const embeddedImage = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 export function localCssValue(value) {
   return !/[\\]|\/\*|(?:url|src|image|image-set|paint|element|var|attr)\s*\(/i.test(value);
 }

@@ -1,3 +1,4 @@
+import { importHtml } from "./htmlImport.js";
 import sansFaces from "@fontsource-variable/geist/index.css?inline";
 import monoFaces from "@fontsource-variable/geist-mono/index.css?inline";
 import { degrees, duplicateLayer, localCssValue, readDocument, usesFlow } from "./document";
@@ -306,6 +307,11 @@ export async function render(raw, command, input, size, location, font) {
   // measureExport reads synchronously, so its first layout must already have the app's webfonts.
   const geometry = group === "export-svg" || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
   if (geometry) await loadBoardFonts(doc);
+  if (group === "layer" && args.op === "html") {
+    const ids = importHtml(doc, args);
+    await checkCanvasImportSize(doc, location, true);
+    return result(doc, { ids });
+  }
   if (group === "layer" && args.op === "media") {
     const bytes = Uint8Array.fromBase64(input);
     const file = new File([bytes], args.path.split(/[\\/]/).pop());

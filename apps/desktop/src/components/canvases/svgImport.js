@@ -362,7 +362,11 @@ const named = {
   yellow: "#ffff00",
   yellowgreen: "#9acd32",
 };
-export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
+export function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPaint, inherited = {}) {
+  const paintColor = (value, opacity, current) => {
+    const paint = tokenPaint && value?.toLowerCase() === "currentcolor" ? current : value;
+    return tokenPaint?.(paint, opacity) ?? color(paint, opacity);
+  };
   const { root, ids, styles } = xml(markup),
     rules = stylesheet(styles),
     dropped = new Set();
@@ -402,7 +406,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
         return {
           id: uid(),
           at: pct(s.offset ?? 0),
-          color: color(s["stop-color"], s["stop-opacity"]),
+          color: paintColor(s["stop-color"], s["stop-opacity"]),
         };
       });
     return {
@@ -492,7 +496,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
       const fill = newEffect("Fill"),
         g = paintRef(s.fill);
       Object.assign(fill.fields, {
-        color: color(s.fill),
+        color: paintColor(s.fill, undefined, s.color),
         opacity: pct(s["fill-opacity"]),
       });
       if (g?.stops.length) {
@@ -536,7 +540,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
         scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
       const first = paintRef(s.stroke)?.stops[0];
       Object.assign(stroke.fields, {
-        color: color(first?.color ?? s.stroke, s["stroke-opacity"]),
+        color: paintColor(first?.color ?? s.stroke, s["stroke-opacity"], s.color),
         width: Math.max(0, length(s["stroke-width"], 1) * scale) + "px",
         cap: ["round", "square"].includes(s["stroke-linecap"]) ? s["stroke-linecap"] : "butt",
         join: ["round", "bevel"].includes(s["stroke-linejoin"]) ? s["stroke-linejoin"] : "miter",
@@ -548,7 +552,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }) {
     }
     layers.push(layer);
   }
-  visit(root, identity, {}, 1, 1);
+  visit(root, identity, inherited, 1, 1);
   for (const [key, axis] of [
     ["width", "x"],
     ["height", "y"],

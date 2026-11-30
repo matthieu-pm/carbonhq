@@ -4,6 +4,7 @@ import { exportSvg } from "./svgExport.js";
 import {
   duplicateLayer,
   pageEntries, pageIcons, movePage, arrangePages,
+  styleKeys,
   effectTypes,
   presets,
   pixels,
@@ -170,14 +171,26 @@ function layerAction(doc, a) {
     case "parent":
       l.parent = a.parent;
       break;
-    case "style":
-      Object.defineProperty(l.style, a.property, {
-        value: a.value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
+    case "style": {
+      let entries;
+      if (a.property.includes("=")) {
+        entries = [a.property, ...(a.value == null ? [] : [a.value]), ...(a.pairs ?? [])].map(pair => {
+          const at = pair.indexOf("=");
+          if (at < 1 || at === pair.length - 1) throw Error("Expected property=value: " + pair);
+          return [pair.slice(0, at), pair.slice(at + 1)];
+        });
+      } else {
+        if (a.value == null || a.pairs?.length) throw Error("Use PROPERTY VALUE or PROPERTY=VALUE pairs.");
+        entries = [[a.property, a.value]];
+      }
+      for (const [key, value] of entries) {
+        if (!styleKeys.has(key)) throw Error("Unsupported style property: " + key);
+        l.style[key] = value;
+      }
+      if (l.path && entries.some(([key]) => key === "width" || key === "height"))
+        l.path = resizePath(l.path, pixels(l.style.width), pixels(l.style.height));
       break;
+    }
     case "remove": {
       const ids = subtree(doc, l.id);
       doc.elements = doc.elements.filter((layer) => !ids.has(layer.id));
@@ -186,7 +199,7 @@ function layerAction(doc, a) {
     default:
       throw Error("Unknown layer action.");
   }
-  if (l.path && (a.op === "resize" || (a.op === "style" && ["width","height"].includes(a.property)))) {
+  if (l.path && a.op === "resize") {
     l.path = resizePath(l.path, pixels(l.style.width), pixels(l.style.height));
   }
   return { id: l.id };

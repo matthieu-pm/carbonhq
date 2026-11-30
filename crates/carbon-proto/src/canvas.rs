@@ -225,6 +225,20 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long, value_name = "DX,DY", allow_hyphen_values = true))]
         offset: Option<String>,
     },
+    /// Import a styled HTML group as editable layers.
+    Html {
+        page: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        markup: Option<String>,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "markup"))]
+        file: Option<String>,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(value_parser = ["-"], conflicts_with_all = ["file", "markup"]))]
+        stdin: Option<String>,
+    },
     /// Draw a toolbar shape. Width and height are signed drag distances.
     Shape {
         #[cfg_attr(feature = "clap", arg(value_parser = ["Line", "Arrow", "Ellipse", "Polygon", "Star"]))]
@@ -482,11 +496,13 @@ pub enum LayerAction {
     },
     /// Place a layer inside a frame or at the page root.
     Parent { id: String, parent: Option<String> },
-    /// Set one layout, typography or appearance property.
+    /// Set PROPERTY VALUE or several PROPERTY=VALUE pairs.
     Style {
         id: String,
         property: String,
-        value: String,
+        value: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pairs: Vec<String>,
     },
     /// Replace a selection color throughout a layer subtree.
     ReplaceColor {
@@ -791,13 +807,17 @@ impl CanvasCommand {
     /// Whether the command uses a v29 design-agent verb, which an app before protocol v29 cannot parse.
     pub fn needs_design_verbs(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {
-            matches!(action,
+            match action {
                 LayerAction::Duplicate { .. }
-                    | LayerAction::Tree { .. }
-                    | LayerAction::Find { .. }
-                    | LayerAction::Info { .. }
-                    | LayerAction::List { parent: Some(_), .. }
-            )
+                | LayerAction::Tree { .. }
+                | LayerAction::Find { .. }
+                | LayerAction::Info { .. }
+                | LayerAction::List { parent: Some(_), .. }
+                | LayerAction::Html { .. } => true,
+                LayerAction::Style { property, value, pairs, .. } =>
+                    property.contains('=') || value.is_none() || !pairs.is_empty(),
+                _ => false,
+            }
         }
         match self {
             Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),

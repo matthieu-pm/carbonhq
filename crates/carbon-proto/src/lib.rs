@@ -1556,6 +1556,17 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(page_icon.version(), 29);
+        let style = |property: &str, value: &str| canvas::LayerAction::Style {
+            id: "layer".into(), property: property.into(), value: Some(value.into()), pairs: vec![],
+        };
+        let version = |command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() });
+        let html = version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
+            page: "page".into(), parent: None, markup: Some("<div/>".into()), file: None, stdin: None,
+        }));
+        assert_eq!(html.version(), 29);
+        assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
+        assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
+            action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 29);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1576,7 +1587,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

@@ -60,7 +60,8 @@ fn needs_renderer(command: &Cmd) -> bool {
         Cmd::Layer(a) => {
             matches!(
                 a,
-                LayerAction::Measure { .. }
+                LayerAction::Html { .. }
+                    | LayerAction::Measure { .. }
                     | LayerAction::Gap { .. }
                     | LayerAction::Padding { .. }
                     | LayerAction::Radius { .. }
@@ -842,6 +843,27 @@ mod preview_tests {
         trim_history(&mut history, 4);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].after, "large import");
+    }
+
+    #[test]
+    fn batch_style_resizes_vector_geometry_once() {
+        let run = |doc: &str, args: Value| {
+            let cmd = serde_json::from_value(json!({"group":"layer","args":args})).unwrap();
+            evaluate(doc, &cmd, "")
+        };
+        let vector = run(
+            r#"{"version":1,"elements":[]}"#,
+            json!({"op":"add","kind":"Vector","page":"page-1","path":"M0 0L10 10"}),
+        ).unwrap();
+        let result = run(
+            &vector.content.unwrap(),
+            json!({"op":"style","id":vector.data["id"],"property":"width=20px","value":"height=30px","pairs":["opacity=50%"]}),
+        ).unwrap();
+        let doc: Value = serde_json::from_str(&result.content.unwrap()).unwrap();
+        let layer = &doc["elements"][0];
+        assert_eq!(layer["path"]["width"], 20);
+        assert_eq!(layer["path"]["height"], 30);
+        assert_eq!(layer["style"]["opacity"], "50%");
     }
 
     #[test]

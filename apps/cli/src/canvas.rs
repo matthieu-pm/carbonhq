@@ -165,6 +165,10 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
             action: PreviewAction::ExportSvg(a),
             ..
         } => output = a.out.take(),
+        CanvasCommand::Layer(LayerAction::Html { markup, file, stdin, .. })
+        | CanvasCommand::Preview {
+            action: PreviewAction::Layer(LayerAction::Html { markup, file, stdin, .. }), ..
+        } => read_source(markup, file.take(), stdin.take(), "--file, --markup or -")?,
         CanvasCommand::Layer(LayerAction::Code { code, file, stdin, .. })
         | CanvasCommand::Preview {
             action: PreviewAction::Layer(LayerAction::Code { code, file, stdin, .. }),
