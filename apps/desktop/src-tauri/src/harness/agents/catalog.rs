@@ -241,7 +241,7 @@ fn install(registry: Arc<Registry>) {
 
 /// Fetches the registry and keeps it. A failed fetch leaves what was there.
 async fn refresh() -> Result<()> {
-    let body = reqwest::Client::new()
+    let body = crate::http()
         .get(REGISTRY_URL)
         .timeout(FETCH_TIMEOUT)
         .send()

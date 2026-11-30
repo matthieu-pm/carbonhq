@@ -1568,6 +1568,8 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         canvas_place_generated_png(project: String, folder: String, canvas: String, page: String, image: String, layer: Option<String>, fill: Option<String>) => crate::canvas_commands::place_generated_png(project, folder, canvas, page, image, layer, fill, &sink).await.map_err(|e| e.to_string());
         canvas_library(project_path: String) => crate::canvas_library::list(project_path).await;
         canvas_snapshot(png: String) => crate::attachments::canvas_snapshot(png).await.map_err(crate::Fail::from);
+        render_canvas_selection(content: String, gzip: bool, layer: String, format: String, viewport: [u16; 2], board_size: [u16; 2], board_font: String) =>
+            crate::canvas_commands::render_selection(content, gzip, layer, format, viewport, board_size, board_font).await.map_err(crate::Fail::from);
         read_canvas_document(project_path: String, folder: String, name: String, archived: Option<bool>, include_preview: Option<bool>, gzip: Option<bool>) => crate::canvas_commands::editor_document(project_path, folder, name, archived.unwrap_or(false), include_preview.unwrap_or(false), gzip.unwrap_or(false)).await;
         save_canvas_document_gzip(project_path: String, folder: String, name: String, previous: String, content: String, archived: Option<bool>) => crate::canvas_library::save_gzip(project_path, folder, name, previous, content, archived.unwrap_or(false)).await;
         save_canvas_document(project_path: String, folder: String, name: String, previous: String, content: String, archived: Option<bool>) => crate::canvas_library::save(project_path, folder, name, previous, content, archived.unwrap_or(false)).await;

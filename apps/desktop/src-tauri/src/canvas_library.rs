@@ -369,6 +369,22 @@ pub(crate) async fn encode_wire(raw: String, gzip: bool) -> Result<String, crate
     .context("Canvas compression stopped")??)
 }
 
+/// Bound the expanded document before handing it to the editor or renderer.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+pub(crate) fn decode_gzip(content: &str) -> Result<String> {
+    const MAX_BYTES: u64 = 256 << 20;
+    let compressed = STANDARD.decode(content)?;
+    let mut raw = String::new();
+    GzDecoder::new(&compressed[..])
+        .take(MAX_BYTES + 1)
+        .read_to_string(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= MAX_BYTES,
+        "Canvas exceeds the 256 MiB document limit"
+    );
+    Ok(raw)
+}
+
 /// Compare under the same library lock as an ordinary save, using the digest of the last read.
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub(crate) async fn save_gzip(
@@ -382,16 +398,7 @@ pub(crate) async fn save_gzip(
     let project = document_root(project_path).await?;
     Ok(tokio::task::spawn_blocking(move || -> Result<()> {
         let _guard = WRITES.blocking_lock();
-        const MAX_BYTES: u64 = 256 << 20;
-        let compressed = STANDARD.decode(content)?;
-        let mut raw = String::new();
-        GzDecoder::new(&compressed[..])
-            .take(MAX_BYTES + 1)
-            .read_to_string(&mut raw)?;
-        ensure!(
-            raw.len() as u64 <= MAX_BYTES,
-            "Canvas exceeds the 256 MiB compressed-save limit"
-        );
+        let raw = decode_gzip(&content)?;
         save_checked(
             &project,
             &folder,

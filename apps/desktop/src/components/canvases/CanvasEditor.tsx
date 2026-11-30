@@ -1,6 +1,7 @@
 import { PageList } from "./PageList";
+import { canvasBoardMetrics } from "./measureExport";
 import { mediaAccept } from "./mediaImport";
-import { useSvgTransfer } from "./useSvgTransfer";
+import { useCanvasTransfer } from "./useCanvasTransfer";
 import { selectionRoots, toggleLayer, wrapLayers, measureSelection, preservesFlow } from "./layerSelection";
 import { MultiLayerInspector } from "./MultiLayerInspector";
 import { editLayer } from "./layerEdit";
@@ -250,7 +251,7 @@ export function CanvasEditor({
   }, [folded, tree]);
   const pick = useCallback((id: string | null) => chooseLayers(id ? [id] : []), [chooseLayers]);
   const toggle = (id: string) => chooseLayers(toggleLayer([...ids], id));
-  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
+  const transfer = useCanvasTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
   function activate(id: string) {
     setPageId(id);
     pickMany([]);
@@ -290,9 +291,7 @@ export function CanvasEditor({
     const a = command.args;
     if (a.op === "state") {
       const board = root.current?.querySelector(".ce-board");
-      const css = board && getComputedStyle(board);
-      const boardFont = css && [css.fontStyle, css.fontWeight, css.fontSize + "/" + css.lineHeight, css.fontFamily].join(" ");
-      return { boardFont, viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, layers: [...ids], tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+      return { ...canvasBoardMetrics(board), page: page?.id, layer: selectedId, layers: [...ids], tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
     }
     if (!doc && a.op !== "reload") throw Error(error || "Canvas is loading.");
     const blurField = () => {
@@ -383,12 +382,12 @@ export function CanvasEditor({
     }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c" && selected) {
       e.preventDefault();
-      svg.copy();
+      transfer.copy();
       return;
     }
     if (mode === "Design" && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      svg.pick();
+      transfer.pick();
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -444,15 +443,25 @@ export function CanvasEditor({
     <ToolButton label="Group selection" shortcut="⌘G" onClick={() => wrap("Group")}><Group /></ToolButton>
     <ToolButton label="Frame selection" shortcut="⌥⌘G" onClick={() => wrap("Frame")}><Frame /></ToolButton>
   </>;
-  const svgActions = <>
+  const selectionActions = <>
     {wrapActions}
-    {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
-    {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
+    {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={transfer.copy}><Copy /></ToolButton>}
+    {selected && <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="ce-zoom" disabled={transfer.exporting} aria-label="Export selection">
+          <FileDown size={14} />{transfer.exporting ? "Exporting…" : "Export"}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="Export format">
+        {(["png", "svg", "pdf"] as const).map(format =>
+          <DropdownMenuItem key={format} onSelect={() => transfer.save(format)}>{format.toUpperCase()}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>}
   </>;
-  const notices = (actionError || svg.notice || preview || libraryError || error) && (
+  const notices = (actionError || transfer.notice || preview || libraryError || error) && (
     <>
       {actionError && <p className="ce-notice" role="alert">{actionError}</p>}
-      {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
+      {transfer.notice && <p className="ce-notice" role="status">{transfer.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
         <p className="ce-notice" role="alert">
@@ -491,7 +500,7 @@ export function CanvasEditor({
       data-canvas-key={canvasKey(file)}
       onPointerDownCapture={onUse}
       onKeyDownCapture={onUse}
-      {...svg.events}
+      {...transfer.events}
       onKeyDown={keys}
       onInputCapture={(e) => {
         const input = e.target as Element;
@@ -592,11 +601,11 @@ export function CanvasEditor({
               </div>}
               {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
               <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
-                <input hidden type="file" accept={mediaAccept} multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-                {(!controlsOpen || embedded) && svgActions}
+                <input hidden type="file" accept={mediaAccept} multiple ref={transfer.input} onChange={e => { transfer.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+                {(!controlsOpen || embedded) && selectionActions}
                 {layers.length > 0 && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
                 {toolGroups.map(group => (
-                  <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={svg.pick} />
+                  <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={transfer.pick} />
                 ))}
               </CanvasToolPalette>
               {composer}
@@ -635,7 +644,7 @@ export function CanvasEditor({
             <div className="ce-scroll">
               {layers.length > 1 ? <MultiLayerInspector key={JSON.stringify([...ids])} doc={doc} tree={tree}
                 layers={layers} ids={ids} change={session.change} actions={wrapActions} /> : <CanvasInspector
-                actions={svgActions}
+                actions={selectionActions}
                 tree={tree}
                 key={selected?.id ?? page.id}
                 doc={doc}

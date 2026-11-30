@@ -2,6 +2,15 @@ import { segments, spanStyle } from "./textRuns.js";
 import { boardLayerStyle, usesFlow, type Document, type Layer } from "./document";
 import type { ExportBox } from "./svgExport.js";
 
+export function canvasBoardMetrics(board: Element | null | undefined) {
+  const css = board && getComputedStyle(board);
+  return {
+    viewportSize: [window.innerWidth, window.innerHeight],
+    boardSize: board && [board.clientWidth, board.clientHeight],
+    boardFont: css && [css.fontStyle, css.fontWeight, css.fontSize + "/" + css.lineHeight, css.fontFamily].join(" "),
+  };
+}
+
 // Measure the saved hierarchy at 1:1. The visible board may be zoomed, culled or showing an agent preview.
 export function measureExport(doc: Document, selected: Layer | Layer[], board: HTMLElement, origin: "border" | "padding" = "border", inspect?: (nodes: Map<string, HTMLElement>) => void, intrinsicStyle?: (layer: Layer) => Partial<CSSStyleDeclaration> | undefined) {
   const layers = new Map(doc.elements.map((layer) => [layer.id, layer]));
