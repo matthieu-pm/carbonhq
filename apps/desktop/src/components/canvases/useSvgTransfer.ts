@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { fileSrc, invoke, LOCAL } from "@/lib/transport";
+import { fileSrc, invoke, LOCAL, serverOfPath } from "@/lib/transport";
 import type { FileBody } from "@/types/events";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Layer, Document } from "./document";
 import { importSvg } from "./svgImport.js";
-import { measureExport } from "./measureExport";
+import { canvasBoardMetrics, measureExport } from "./measureExport";
+import { prepareCanvasSave } from "./canvasSave";
 import { exportSvg } from "./svgExport.js";
 import { checkMediaBytes, fitMedia, importMedia, mediaExtensions, mediaType } from "./mediaImport";
 
@@ -34,6 +35,7 @@ export function useSvgTransfer(
   select: (id: string) => void,
 ) {
   const [notice, setNotice] = useState("");
+  const [exporting, setExporting] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const context = useMemo(() => ({ session, page, selectedId: selected?.id, tool }), [session, page, selected?.id, tool]);
   const active = useRef<typeof context | null>(null);
@@ -101,24 +103,52 @@ export function useSvgTransfer(
     });
     if (paths) await insert(await Promise.all(paths.map(readMedia)));
   }
-  async function output(save: boolean) {
-    if (!doc || !selected) return;
+  function svgMarkup() {
+    if (!doc || !selected) throw Error("Select a layer to export.");
     const board = root.current?.querySelector<HTMLElement>(".ce-board");
-    const markup = exportSvg(doc, selected.id, board ? measureExport(doc, selected, board) : undefined);
-    if (!save) {
-      await navigator.clipboard.writeText(markup);
-      setNotice("Copied as SVG.");
-      return;
+    return exportSvg(doc, selected.id, board ? measureExport(doc, selected, board) : undefined);
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(svgMarkup());
+    setNotice("Copied as SVG.");
+  }
+  async function save(format: "png" | "svg" | "pdf") {
+    if (!doc || !selected || exporting) return;
+    setExporting(true);
+    setNotice("");
+    try {
+      let blob: Blob;
+      if (format === "svg") {
+        const markup = svgMarkup();
+        if (isNative()) {
+          await invoke("save_svg_file", { title: selected.name, markup }, LOCAL);
+          return;
+        }
+        blob = new Blob([markup], { type: "image/svg+xml" });
+      } else {
+        const board = root.current?.querySelector<HTMLElement>(".ce-board");
+        if (!board) throw Error("Open the canvas to export a layer.");
+        const { viewportSize: viewport, boardSize, boardFont } = canvasBoardMetrics(board);
+        const payload = await prepareCanvasSave("", JSON.stringify(doc));
+        const data = await invoke<string>("render_canvas_selection", {
+          content: payload.content, gzip: !!payload.gzip, layer: selected.id, format,
+          viewport, boardSize, boardFont,
+        }, serverOfPath(session.file.project));
+        if (isNative()) {
+          await invoke("save_canvas_binary", { title: selected.name, format, data }, LOCAL);
+          return;
+        }
+        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        blob = new Blob([bytes], { type: format === "png" ? "image/png" : "application/pdf" });
+      }
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = selected.name + "." + format;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } finally {
+      setExporting(false);
     }
-    if (isNative()) {
-      await invoke("save_svg_file", { title: selected.name, markup }, LOCAL);
-      return;
-    }
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([markup], { type: "image/svg+xml" }));
-    link.download = selected.name + ".svg";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
   const latest = useRef(insert);
   latest.current = insert;
@@ -147,8 +177,9 @@ export function useSvgTransfer(
     input,
     files: (list: File[]) => void insert(list).catch(fail),
     pick: () => void pick().catch(fail),
-    copy: () => void output(false).catch(fail),
-    save: () => void output(true).catch(fail),
+    copy: () => void copy().catch(fail),
+    exporting,
+    save: (format: "png" | "svg" | "pdf") => void save(format).catch(fail),
     events: {
       onPaste: (e: React.ClipboardEvent) => {
         const target = e.target as HTMLElement;

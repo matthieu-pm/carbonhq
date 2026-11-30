@@ -6,6 +6,7 @@ import { sizingOf } from "./layoutModel";
 import { compileReact } from "./reactCompile";
 import { ReactFrame } from "./ReactFrame";
 import { createFrameStatuses, FrameStatuses } from "./reactStatus";
+import { segments, spanStyle } from "./textRuns.js";
 import { VectorShape } from "./VectorShape";
 
 type Selection = { id?: string; layers?: string[]; page?: string; format?: string; scale: number };
@@ -15,6 +16,12 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 20));
 
 function hugs(layer: Layer) {
   return sizingOf(layer, "width", undefined) === "hug" || sizingOf(layer, "height", undefined) === "hug";
+}
+
+function styledText(layer: Layer) {
+  return layer.runs?.length
+    ? segments(layer).map(part => <span key={part.start} style={spanStyle(part.style)}>{part.text}</span>)
+    : layer.text;
 }
 
 export async function prepare(doc: Document, board: HTMLElement, group: string, args: Selection) {
@@ -94,7 +101,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
       const intrinsic = hugs(layer);
       let content: ReactNode;
       if (intrinsic && layer.kind === "React") content = reactLayer(layer, pending);
-      else if (layer.kind === "Text") content = layer.text;
+      else if (layer.kind === "Text") content = styledText(layer);
       else if (onPath || intrinsic) {
         const inFlow = usesFlow(layer);
         content = children.get(layer.id)?.filter(l => needed.has(l.id) || inFlow).map(l => layout(l, inFlow));
@@ -123,7 +130,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
       if (layer.kind === "React") body = reactLayer(layer, pending);
       else if (layer.path) body = <VectorShape layer={layer} tokens={doc.tokens} zoom={1}/>;
       else if (layer.video) body = <video src={layer.video} poster={layer.poster} muted preload="auto" style={{width:"100%",height:"100%",objectFit:"contain"}}/>;
-      else if (layer.kind === "Text") body = layer.text;
+      else if (layer.kind === "Text") body = styledText(layer);
       else body = children.get(layer.id)?.map(child => paint(child, usesFlow(layer)));
       return <div key={layer.id} data-layer={layer.id} style={{ ...boardLayerStyle(layer, doc.tokens, flow), ...fixed }}>{body}</div>;
     }

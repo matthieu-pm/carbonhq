@@ -56,21 +56,7 @@ pub async fn save_powerpoint_file(
     title: String,
     data: String,
 ) -> Result<(), String> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    tokio::task::spawn_blocking(move || {
-        let Some(picked) = app.dialog().file()
-            .set_file_name(format!("{}.pptx", file_name(&title)))
-            .add_filter("PowerPoint", &["pptx"])
-            .blocking_save_file()
-        else {
-            return Ok(());
-        };
-        let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
-        let path = picked.into_path().map_err(|e| e.to_string())?;
-        std::fs::write(path, bytes).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    save_binary(app, title, data, "PowerPoint", "pptx").await
 }
 
 /// Let the reader choose where the canvas export is written.
@@ -86,6 +72,37 @@ pub async fn save_svg_file(app: tauri::AppHandle, title: String, markup: String)
         }
         Ok(())
     }).await.map_err(|e| e.to_string())?
+}
+
+/// Save a rendered Canvas selection to the destination chosen in the native sheet.
+#[tauri::command]
+pub async fn save_canvas_binary(app: tauri::AppHandle, title: String, format: String, data: String) -> Result<(), String> {
+    let (label, extension) = match format.as_str() {
+        "png" => ("PNG", "png"),
+        "pdf" => ("PDF", "pdf"),
+        _ => return Err("Choose PNG or PDF".into()),
+    };
+    save_binary(app, title, data, label, extension).await
+}
+
+async fn save_binary(
+    app: tauri::AppHandle, title: String, data: String, label: &'static str, extension: &'static str,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    tokio::task::spawn_blocking(move || {
+        let Some(picked) = app.dialog().file()
+            .set_file_name(format!("{}.{extension}", file_name(&title)))
+            .add_filter(label, &[extension])
+            .blocking_save_file()
+        else {
+            return Ok(());
+        };
+        let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(path, bytes).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// A title as a file name: path separators and control characters out, and

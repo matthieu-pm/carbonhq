@@ -1,4 +1,5 @@
 import { PageList } from "./PageList";
+import { canvasBoardMetrics } from "./measureExport";
 import { mediaAccept } from "./mediaImport";
 import { useSvgTransfer } from "./useSvgTransfer";
 import { editLayer } from "./layerEdit";
@@ -280,9 +281,7 @@ export function CanvasEditor({
     const a = command.args;
     if (a.op === "state") {
       const board = root.current?.querySelector(".ce-board");
-      const css = board && getComputedStyle(board);
-      const boardFont = css && [css.fontStyle, css.fontWeight, css.fontSize + "/" + css.lineHeight, css.fontFamily].join(" ");
-      return { boardFont, viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+      return { ...canvasBoardMetrics(board), page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
     }
     if (!doc && a.op !== "reload") throw Error(error || "Canvas is loading.");
     const blurField = () => {
@@ -407,9 +406,19 @@ export function CanvasEditor({
       );
     }
   }
-  const svgActions = <>
+  const selectionActions = <>
     {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
-    {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
+    {selected && <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="ce-zoom" disabled={svg.exporting} aria-label="Export selection">
+          <FileDown size={14} />{svg.exporting ? "Exporting…" : "Export"}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label="Export format">
+        {(["png", "svg", "pdf"] as const).map(format =>
+          <DropdownMenuItem key={format} onSelect={() => svg.save(format)}>{format.toUpperCase()}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>}
   </>;
   const notices = (duplicateError || svg.notice || preview || libraryError || error) && (
     <>
@@ -555,7 +564,7 @@ export function CanvasEditor({
               {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
               <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
                 <input hidden type="file" accept={mediaAccept} multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-                {(!controlsOpen || embedded) && svgActions}
+                {(!controlsOpen || embedded) && selectionActions}
                 {selected && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
                 {toolGroups.map(group => (
                   <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={svg.pick} />
@@ -596,7 +605,7 @@ export function CanvasEditor({
             {controlsOpen && notices}
             <div className="ce-scroll">
               <CanvasInspector
-                actions={svgActions}
+                actions={selectionActions}
                 tree={tree}
                 key={selected?.id ?? page.id}
                 doc={doc}

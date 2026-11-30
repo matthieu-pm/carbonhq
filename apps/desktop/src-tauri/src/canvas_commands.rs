@@ -391,6 +391,28 @@ fn preview_changed(key: &CanvasKey, sink: &Sink) -> Result<()> {
     )
 }
 
+/// Render the editor snapshot so pending edits are included without saving the canvas.
+#[cfg(any(feature = "desktop", feature = "serve"))]
+pub(crate) async fn render_selection(
+    content: String, gzip: bool, layer: String, format: String,
+    viewport: [u16; 2], board_size: [u16; 2], board_font: String,
+) -> Result<String> {
+    ensure!(matches!(format.as_str(), "png" | "pdf"), "Choose PNG or PDF");
+    let request = CanvasRequest {
+        session_id: None, project: String::new(), folder: String::new(), canvas: None,
+        revision: None, viewport: Some(viewport), board_size: Some(board_size), board_font: Some(board_font),
+        command: Cmd::Export { layers: vec![layer], page: None, format, scale: 1.0, out: String::new() },
+    };
+    let raw = if gzip {
+        tokio::task::spawn_blocking(move || library::decode_gzip(&content)).await??
+    } else {
+        content
+    };
+    let input = source(&request).await?;
+    let (_, mut result) = execute(raw, &request, input).await?;
+    serde_json::from_value(result.data["bytes"].take()).context("Missing canvas export")
+}
+
 /// Return a matching saved revision and preview together, including on reconnect.
 #[cfg(any(feature = "desktop", feature = "serve"))]
 pub(crate) async fn editor_document(
