@@ -20,6 +20,7 @@ export type Layer = {
   page: string;
   parent: string | null;
   kind: LayerKind;
+  group?: true;
   name: string;
   text: string;
   runs?: TextRun[];

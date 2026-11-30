@@ -54,7 +54,8 @@ type Drag = {
   start: Point;
   view: View;
   delta: Point;
-  mode: "pan" | "move" | "draw" | "resize";
+  mode: "pan" | "move" | "draw" | "resize" | "marquee";
+  additive?: boolean;
   local: Point;
   angle: number;
   parent: string | null;
@@ -83,6 +84,9 @@ export function CanvasBoard({
   doc,
   page,
   selected,
+  selection,
+  pickMany,
+  toggle,
   select,
   tool,
   setTool,
@@ -104,6 +108,9 @@ export function CanvasBoard({
   doc: Document;
   page: Page;
   selected?: Layer;
+  selection: ReadonlySet<string>;
+  pickMany: (ids: string[]) => void;
+  toggle: (id: string) => void;
   select: (id: string | null) => void;
   tool: Tool;
   setTool: (t: Tool) => void;
@@ -303,6 +310,55 @@ export function CanvasBoard({
       : bounds && { x: view.x + bounds.x * view.zoom, y: view.y + bounds.y * view.zoom, width: bounds.w * view.zoom, height: bounds.h * view.zoom };
     return rect ? { target: { kind: "element", selector: layer.id, tag: layer.kind, text: layer.name }, rect } : null;
   }
+  function visibleBoxes() {
+    const el = board.current!;
+    const rect = el.getBoundingClientRect();
+    const view = camera.get();
+    const boxes = new Map<string, Bounds>();
+    for (const node of el.querySelectorAll<HTMLElement>(".ce-world [data-layer]")) {
+      const b = node.getBoundingClientRect();
+      boxes.set(node.dataset.layer!, { x: (b.x - rect.x - view.x) / view.zoom, y: (b.y - rect.y - view.y) / view.zoom,
+        w: b.width / view.zoom, h: b.height / view.zoom });
+    }
+    return boxes;
+  }
+  function marqueeIds(g: Drag) {
+    const area = { x: g.local.x + Math.min(0, g.delta.x), y: g.local.y + Math.min(0, g.delta.y),
+      w: Math.abs(g.delta.x), h: Math.abs(g.delta.y) };
+    const dom = visibleBoxes();
+    const ids: string[] = [];
+    function visit(l: Layer) {
+      const b = dom.get(l.id) ?? savedScene.byId.get(l.id)?.layout;
+      const kids = tree.children.get(l.id);
+      if (b && intersection(area, b).w > 0 && intersection(area, b).h > 0 &&
+        (!kids || (b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h))) {
+        ids.push(l.id);
+      } else {
+        kids?.forEach(visit);
+      }
+    }
+    tree.children.get(g.parent)?.forEach(visit);
+    return ids;
+  }
+  const [multiBoxes, setMultiBoxes] = useState<Bounds[]>([]);
+  useLayoutEffect(() => {
+    if (selection.size < 2) return;
+    const update = () => {
+      const dom = visibleBoxes();
+      const boxes: Bounds[] = [];
+      for (const id of selection) {
+        const b = dom.get(id) ?? scene.byId.get(id)?.layout;
+        if (b && intersection(viewport.area, b).w > 0 && intersection(viewport.area, b).h > 0) boxes.push(b);
+      }
+      setMultiBoxes(boxes);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    for (const el of board.current!.querySelectorAll<HTMLElement>(".ce-world [data-layer]")) {
+      if (selection.has(el.dataset.layer!)) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [selection, scene, viewport, camera, graphics, size]);
   function down(e: PointerEvent<HTMLDivElement>) {
     if (tool === "Ask" || gesture.current || (e.button !== 0 && e.button !== 1)) return;
     // A live frame swallows its own pointers, so any press that reaches the board landed outside it.
@@ -332,7 +388,12 @@ export function CanvasBoard({
       x: (e.clientX - r.left - view.x) / view.zoom,
       y: (e.clientY - r.top - view.y) / view.zoom,
     };
-    const hit = find(layerIdAt(e.clientX, e.clientY) ?? null);
+    let hit = find(layerIdAt(e.clientX, e.clientY) ?? null);
+    if (tool === "Select" && hit && !selection.has(hit.id) && !e.metaKey && !e.ctrlKey && !vectorEditing) {
+      for (let ancestor = find(hit?.parent ?? null); ancestor; ancestor = find(ancestor.parent)) {
+        if (ancestor.group) hit = ancestor;
+      }
+    }
     const draw = tool !== "Select";
     const layer = corner ? selected : hit;
     const parent = draw ? (hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null)) : (layer?.parent ?? null);
@@ -361,6 +422,25 @@ export function CanvasBoard({
     }
     if (controls.current?.down(e, point, local, parent, parentAngle, hit)) {
       setMeasuring(false);
+      return;
+    }
+    const label = target.closest("[data-frame-label]");
+    const marquee = !draw && !corner && (!layer || (layer.kind === "Frame" && !layer.group && !label && !selection.has(layer.id)));
+    if (!draw && e.shiftKey && layer && !corner) {
+      toggle(layer.id);
+      setMeasuring(false);
+      e.preventDefault();
+      return;
+    }
+    if (marquee) {
+      const g: Drag = { pointer: e.pointerId, start: { x: e.clientX, y: e.clientY }, view,
+        delta: { x: 0, y: 0 }, mode: "marquee", local: point, angle: 0, parent: layer?.id ?? null,
+        additive: e.shiftKey, layer };
+      root.setPointerCapture(e.pointerId);
+      gesture.current = g;
+      setDrag(g);
+      setMeasuring(false);
+      e.preventDefault();
       return;
     }
     if (!draw) select(layer?.id ?? null);
@@ -407,7 +487,12 @@ export function CanvasBoard({
     if (gesture.current?.pointer !== e.pointerId) return;
     move(e);
     const g = gesture.current!;
-    if (g.mode === "draw" && (tool === "Frame" || tool === "Text" || tool === "Rectangle" || isShapeTool(tool))) {
+    if (g.mode === "marquee") {
+      if (Math.hypot(g.delta.x, g.delta.y) * g.view.zoom > 3) {
+        const hits = marqueeIds(g);
+        pickMany(g.additive ? [...new Set([...selection, ...hits])] : hits);
+      } else if (!g.additive) select(g.layer?.id ?? null);
+    } else if (g.mode === "draw" && (tool === "Frame" || tool === "Text" || tool === "Rectangle" || isShapeTool(tool))) {
       const sized = Math.hypot(g.delta.x, g.delta.y) * g.view.zoom > 4;
       const l = isShapeTool(tool) ? newShape(tool, page.id, g.parent, g.local, sized ? g.delta : undefined) : newLayer(
         tool,
@@ -612,6 +697,8 @@ export function CanvasBoard({
           </LiveReact.Provider>
           </FrameStatuses.Provider>
         </SelectedVideo.Provider>
+        {selection.size > 1 && multiBoxes.map((b, i) => <div key={i} className="ce-selection" aria-hidden
+          style={{ left: b.x, top: b.y, width: b.w, height: b.h, borderWidth: 1 / viewport.zoom }} />)}
         <div ref={labelContainer}>
           {labels.map((l) => {
             const g = geometry(scene.tree.byId.get(l.id) ?? l, drag);
@@ -621,7 +708,7 @@ export function CanvasBoard({
                 data-frame-label={l.id}
                 className="ce-frame-label"
                 style={{ left: g.x, top: g.y, transform: "scale(var(--ce-inverse-zoom)) translateY(-100%)" }}
-                onClick={() => { if (find(l.id)) select(l.id); }}
+                onClick={e => { if (e.detail === 0 && find(l.id)) select(l.id); }}
               >
                 {l.name}
               </button>
@@ -649,7 +736,7 @@ export function CanvasBoard({
       {drag?.mode === "draw" && isShapeTool(tool) && (
         <ShapePreview tool={tool} drag={drag} board={board.current!} />
       )}
-      {drag?.mode === "draw" && !isShapeTool(tool) && (
+      {(drag?.mode === "marquee" || (drag?.mode === "draw" && !isShapeTool(tool))) && (
         <div
           className="ce-marquee"
           style={{

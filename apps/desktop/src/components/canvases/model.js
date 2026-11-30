@@ -398,6 +398,7 @@ export function readDocument(raw) {
         (l.parent === null || validId(l.parent)) &&
         typeof l.name === "string" &&
         typeof l.text === "string" &&
+        (l.group === undefined || (l.group === true && l.kind === "Frame")) &&
         (l.runs === undefined || (l.kind === "Text" && validRuns(l.text, l.runs))) &&
         Number.isFinite(l.x) &&
         Number.isFinite(l.y) &&

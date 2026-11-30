@@ -1,6 +1,8 @@
 import { PageList } from "./PageList";
 import { mediaAccept } from "./mediaImport";
 import { useSvgTransfer } from "./useSvgTransfer";
+import { selectionRoots, toggleLayer, wrapLayers, measureSelection, preservesFlow } from "./layerSelection";
+import { MultiLayerInspector } from "./MultiLayerInspector";
 import { editLayer } from "./layerEdit";
 import { EmbeddedCanvas, useCanvasWindowPart, useEditorStatus, visibility } from "@/lib/canvasWindow";
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -16,6 +18,7 @@ import {
   Triangle,
   Star,
   Frame,
+  Group,
   Hand,
   Layers,
   MousePointer2,
@@ -182,8 +185,8 @@ export function CanvasEditor({
   const { tool } = selection;
   const [askReference, setAskReference] = useState(false);
   const [pageId, setPageId] = useState("");
-  const [duplicateError, setDuplicateError] = useState("");
-  const [selectedId, select] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [picked, pickMany] = useState<string[]>([]);
   const [renaming, rename] = useState<string | null>(null);
   const [folded, fold] = useState(new Set<string>());
   const [pagesOpen, showPages] = useState(true);
@@ -200,7 +203,10 @@ export function CanvasEditor({
     () => preview ? graphicsScene(pageLayers(preview.elements, page?.id), preview.tokens) : scene,
     [preview, page?.id, scene],
   );
-  const selected = selectedId ? tree.byId.get(selectedId) : undefined;
+  const layers = useMemo(() => picked.flatMap(id => tree.byId.get(id) ?? []), [picked, tree]);
+  const ids = useMemo(() => new Set(layers.map(l => l.id)), [layers]);
+  const selected = layers.length === 1 ? layers[0] : undefined;
+  const selectedId = selected?.id ?? null;
   const [frameStatuses] = useState(createFrameStatuses);
   const [liveReactId, setLiveReact] = useState<string | null>(null);
   // Selection and tool own the board, so changing either hands input back to the editor.
@@ -228,22 +234,26 @@ export function CanvasEditor({
       window.removeEventListener("focusin", focus, true);
     };
   }, [liveReact, frameStatuses]);
-  const pick = useCallback((id: string | null) => {
-    select(id);
-    let parent = id ? tree.byId.get(id)?.parent : null;
-    if (parent) {
-      const next = new Set(folded);
+  const chooseLayers = useCallback((chosen: string[]) => {
+    pickMany(chosen);
+    setActionError("");
+    if (!folded.size) return;
+    const next = new Set(folded);
+    for (const id of chosen) {
+      let parent = tree.byId.get(id)?.parent;
       while (parent) {
         next.delete(parent);
         parent = tree.byId.get(parent)?.parent;
       }
-      if (next.size !== folded.size) fold(next);
     }
+    if (next.size !== folded.size) fold(next);
   }, [folded, tree]);
+  const pick = useCallback((id: string | null) => chooseLayers(id ? [id] : []), [chooseLayers]);
+  const toggle = (id: string) => chooseLayers(toggleLayer([...ids], id));
   const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
   function activate(id: string) {
     setPageId(id);
-    select(null);
+    pickMany([]);
     camera.set(initialView);
   }
   const zoom = (next: number) => {
@@ -282,7 +292,7 @@ export function CanvasEditor({
       const board = root.current?.querySelector(".ce-board");
       const css = board && getComputedStyle(board);
       const boardFont = css && [css.fontStyle, css.fontWeight, css.fontSize + "/" + css.lineHeight, css.fontFamily].join(" ");
-      return { boardFont, viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
+      return { boardFont, viewportSize: [window.innerWidth, window.innerHeight], boardSize: board && [board.clientWidth, board.clientHeight], page: page?.id, layer: selectedId, layers: [...ids], tool, mode, renderer, view: camera.latest(), pagesOpen, folded: [...folded], saving, conflict, error, ready: !!doc };
     }
     if (!doc && a.op !== "reload") throw Error(error || "Canvas is loading.");
     const blurField = () => {
@@ -332,15 +342,38 @@ export function CanvasEditor({
     }
     if (["undo", "redo", "save", "reload", "keep-mine"].includes(a.op) && session.get().error) throw Error(session.get().error);
   });
+  function wrap(kind: "Group" | "Frame") {
+    const board = root.current?.querySelector<HTMLElement>(".ce-board");
+    if (!doc || !board || layers.length < 2) return;
+    try {
+      const roots = selectionRoots(layers, tree);
+      const boxes = measureSelection(doc, roots, tree, board);
+      const wrapped = wrapLayers(doc, roots, boxes, kind);
+      if (!preservesFlow(wrapped.doc, roots, tree, board, boxes)) {
+        setActionError("Wrapping would move layers in this auto layout. Select adjacent layers or switch the parent to Free.");
+        return;
+      }
+      setActionError("");
+      session.change(current => current === doc ? wrapped.doc : current);
+      if (session.get().doc === wrapped.doc) pickMany(wrapped.ids);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  }
   function keys(e: React.KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (liveReact || !root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
       return;
+    if (mode === "Design" && layers.length > 1 && !e.shiftKey && (e.metaKey || e.ctrlKey) && e.code === "KeyG") {
+      e.preventDefault();
+      wrap(e.altKey ? "Frame" : "Group");
+      return;
+    }
     if (mode === "Design" && selected && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
       e.preventDefault();
-      setDuplicateError("");
-      void session.duplicate(selected.id).then(id => select(current => current === selected.id ? id : current))
-        .catch(err => setDuplicateError(String(err)));
+      setActionError("");
+      void session.duplicate(selected.id).then(id => pickMany(current => current.length === 1 && current[0] === selected.id ? [id] : current))
+        .catch(err => setActionError(String(err)));
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
@@ -366,7 +399,7 @@ export function CanvasEditor({
       return;
     }
     if (e.key === "Escape") {
-      select(null);
+      pickMany([]);
       setTool("Select");
       return;
     }
@@ -377,16 +410,16 @@ export function CanvasEditor({
       return;
     }
     const editingLayers = mode === "Design" && !!target.closest('.ce-board, nav[aria-label="Layers"]');
-    if (editingLayers && selected && ["Delete", "Backspace"].includes(e.key)) {
+    if (editingLayers && layers.length && ["Delete", "Backspace"].includes(e.key)) {
       e.preventDefault();
       const ids = new Set<string>();
       const take = (id: string) => {
         ids.add(id);
         tree.children.get(id)?.forEach((l) => take(l.id));
       };
-      take(selected.id);
+      for (const l of layers) if (!ids.has(l.id)) take(l.id);
       session.change((d) => ({ ...d, elements: d.elements.filter((l) => !ids.has(l.id)) }));
-      select(null);
+      pickMany([]);
     }
     if (
       selected &&
@@ -407,13 +440,18 @@ export function CanvasEditor({
       );
     }
   }
+  const wrapActions = layers.length > 1 && <>
+    <ToolButton label="Group selection" shortcut="⌘G" onClick={() => wrap("Group")}><Group /></ToolButton>
+    <ToolButton label="Frame selection" shortcut="⌥⌘G" onClick={() => wrap("Frame")}><Frame /></ToolButton>
+  </>;
   const svgActions = <>
+    {wrapActions}
     {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
     {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
   </>;
-  const notices = (duplicateError || svg.notice || preview || libraryError || error) && (
+  const notices = (actionError || svg.notice || preview || libraryError || error) && (
     <>
-      {duplicateError && <p className="ce-notice" role="alert">{duplicateError}</p>}
+      {actionError && <p className="ce-notice" role="alert">{actionError}</p>}
       {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
@@ -514,7 +552,7 @@ export function CanvasEditor({
                     {pagesOpen && (
                       <PageList doc={doc} active={page.id} change={session.change} activate={activate} renaming={renaming} rename={rename} />
                     )}
-                    <LayerTree pagesOpen={pagesOpen} tree={tree} folded={folded} fold={fold} selected={selectedId} pick={pick} />
+                    <LayerTree pagesOpen={pagesOpen} tree={tree} folded={folded} fold={fold} selected={ids} pick={pick} pickMany={chooseLayers} toggle={toggle} />
                   </div>
                 </>
               ))}
@@ -535,14 +573,14 @@ export function CanvasEditor({
               tool={tool}
               setTool={setTool}
               selected={selected}
-              select={pick}
+              select={pick} selection={ids} pickMany={chooseLayers} toggle={toggle}
               camera={camera}
               session={session}
               live={liveReact}
               setLive={setLiveReact}
             />
             {renderer === "Compare" && <CanvasBoard reference askActive={askReference} selectAskBoard={setAskReference} graphics={false} scene={scene} agentScene={boardScene}
-              doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick}
+              doc={doc} page={page} tool={tool} setTool={setTool} selected={selected} select={pick} selection={ids} pickMany={chooseLayers} toggle={toggle}
               camera={camera} session={session} />}
             <div className="ce-hud">
               {embedded && <div className="ce-page-switcher flex max-w-full self-start items-center gap-2 rounded-md bg-background/90 px-2 py-1 text-xs">
@@ -556,7 +594,7 @@ export function CanvasEditor({
               <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
                 <input hidden type="file" accept={mediaAccept} multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
                 {(!controlsOpen || embedded) && svgActions}
-                {selected && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
+                {layers.length > 0 && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
                 {toolGroups.map(group => (
                   <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={svg.pick} />
                 ))}
@@ -595,7 +633,8 @@ export function CanvasEditor({
             </header>
             {controlsOpen && notices}
             <div className="ce-scroll">
-              <CanvasInspector
+              {layers.length > 1 ? <MultiLayerInspector key={JSON.stringify([...ids])} doc={doc} tree={tree}
+                layers={layers} ids={ids} change={session.change} actions={wrapActions} /> : <CanvasInspector
                 actions={svgActions}
                 tree={tree}
                 key={selected?.id ?? page.id}
@@ -603,7 +642,7 @@ export function CanvasEditor({
                 page={page}
                 layer={selected}
                 change={session.change}
-              />
+              />}
             </div>
           </aside>}
         </>

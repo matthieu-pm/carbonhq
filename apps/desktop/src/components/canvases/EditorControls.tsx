@@ -44,17 +44,20 @@ export function Choice({
   label,
   value,
   options,
+  mixed,
   onChange,
 }: {
   label: string;
   value: string;
   options: readonly string[];
+  mixed?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
     <label className="ce-field">
       <span>{label}</span>
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        {mixed && <option value="" disabled>Mixed</option>}
         {options.map((o) => (
           <option key={o}>{o}</option>
         ))}
@@ -70,6 +73,7 @@ export function Field({
   tokens = [],
   kinds = [],
   unit = "",
+  placeholder,
   allowEmpty = false,
   valid,
 }: {
@@ -79,6 +83,7 @@ export function Field({
   tokens?: Token[];
   kinds?: TokenKind[];
   unit?: string;
+  placeholder?: string;
   allowEmpty?: boolean;
   valid?: (value: string) => boolean;
 }) {
@@ -102,6 +107,7 @@ export function Field({
       )}
       <input
         aria-label={label}
+        placeholder={placeholder}
         value={draft ?? (bound ? bound.name : value)}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {

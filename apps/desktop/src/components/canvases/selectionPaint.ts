@@ -10,7 +10,7 @@ function paintKeys(effect: Effect) {
 
 type Entry = { key: string; value: string; raws: Set<string>; uses: number };
 
-export function selectionPaint(children: Pick<ReadonlyMap<string, Layer[]>, "get">, layer: Layer) {
+export function selectionPaint(children: Pick<ReadonlyMap<string, Layer[]>, "get">, layer: Layer | Layer[]) {
   const ids = new Set<string>();
   const byKey = new Map<string, Entry>();
   const note = (raw: string) => {
@@ -20,9 +20,10 @@ export function selectionPaint(children: Pick<ReadonlyMap<string, Layer[]>, "get
     entry.uses++;
     byKey.set(key, entry);
   };
-  const pending = [layer];
+  const pending = Array.isArray(layer) ? [...layer].reverse() : [layer];
   while (pending.length) {
     const item = pending.pop()!;
+    if (ids.has(item.id)) continue;
     ids.add(item.id);
     for (const child of children.get(item.id) ?? []) pending.push(child);
     for (const e of item.effects) {

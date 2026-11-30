@@ -14,16 +14,26 @@ export function editLayer(doc: Document, target: Layer, update: (layer: Layer) =
   let index = before.indexOf(target);
   if (index < 0) index = before.findIndex((layer) => layer.id === target.id);
   if (index < 0) return doc;
-  let layer = update(before[index]);
+  const layer = updatedLayer(before[index], update);
+  if (layer === before[index]) return doc;
+  const elements = before.slice();
+  elements[index] = layer;
+  slots.set(elements, new WeakMap([[before, index]]));
+  return { ...doc, elements };
+}
+
+function updatedLayer(current: Layer, update: (layer: Layer) => Layer) {
+  let layer = update(current);
   if (layer.path) {
     const width = pixels(layer.style.width),
       height = pixels(layer.style.height);
     if (width !== layer.path.width || height !== layer.path.height)
       layer = { ...layer, path: resizePath(layer.path, width, height) };
   }
-  if (layer === before[index]) return doc;
-  const elements = before.slice();
-  elements[index] = layer;
-  slots.set(elements, new WeakMap([[before, index]]));
+  return layer;
+}
+
+export function editLayers(doc: Document, ids: ReadonlySet<string>, update: (layer: Layer) => Layer): Document {
+  const elements = doc.elements.map(layer => ids.has(layer.id) ? updatedLayer(layer, update) : layer);
   return { ...doc, elements };
 }
