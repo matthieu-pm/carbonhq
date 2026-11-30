@@ -181,6 +181,7 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
         }
         _ => {}
     }
+    let compact = args.command.needs_design_verbs();
     let request = CanvasRequest {
         session_id: super::parent_session_id(),
         project,
@@ -201,10 +202,12 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
                     .ok_or("Missing SVG markup")?;
                 std::fs::write(path, markup).map_err(|e| e.to_string())?;
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?
-            );
+            let json = if compact {
+                serde_json::to_string(&data)
+            } else {
+                serde_json::to_string_pretty(&data)
+            };
+            println!("{}", json.map_err(|e| e.to_string())?);
             Ok(())
         }
         Response::Error { message } => Err(message),

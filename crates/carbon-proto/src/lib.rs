@@ -1534,9 +1534,18 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(preview_duplicate.version(), 29);
-        assert_eq!(Request::Canvas(canvas::CanvasRequest {
-            command: canvas::CanvasCommand::Layer(canvas::LayerAction::List { page: None }), ..canvas.clone()
-        }).version(), 23);
+        let info = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Layer(canvas::LayerAction::Info { id: "layer".into() }),
+            ..canvas.clone()
+        });
+        assert_eq!(info.version(), 29);
+        for (parent, version) in [(None, 23), (Some("parent".into()), 29)] {
+            let list = Request::Canvas(canvas::CanvasRequest {
+                command: canvas::CanvasCommand::Layer(canvas::LayerAction::List { parent, page: None }),
+                ..canvas.clone()
+            });
+            assert_eq!(list.version(), version);
+        }
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1557,7 +1566,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

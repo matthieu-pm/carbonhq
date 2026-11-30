@@ -309,6 +309,13 @@ Before editing, read `carbon canvas guide` once per session. Revisit a section w
 
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
+On large canvases, prefer compact layer queries over `read`. All four work under `canvas preview layer` to include unsaved edits.
+
+- `layer tree [ID | --page PAGE] [--depth N]` returns rows in outline order. Depth zero shows roots. Sizes are authored CSS values.
+- `layer find [--name GLOB] [--kind KIND] [--text SUBSTRING] [--page PAGE] [--within ID]` combines case-sensitive filters. Quote name patterns (`*` and `?`). The subtree includes its root. Each match includes its page ID and ancestor path.
+- `layer info ID` returns the full layer, including effects, token references, parent ID and child IDs.
+- `layer list --parent ID` returns summaries of direct children.
+
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.
 
 When editing a frame for a user, build it in view with `preview layer` and `preview effect`. Each command updates the open board. Use the returned IDs for subsequent edits. `preview read` includes your unsaved layers. Finish with `preview save` to commit the edits together or `preview cancel` to discard them. All Carbon harnesses supply the session ID. Ending the turn discards pending edits.

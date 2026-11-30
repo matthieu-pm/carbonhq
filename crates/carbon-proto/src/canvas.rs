@@ -345,10 +345,36 @@ pub enum LayerAction {
     Presets,
     /// Apply a named size preset to a frame.
     Preset { id: String, name: String },
-    /// List layers, optionally on one page.
+    /// Outline layers from a root or page. Root layers have depth zero.
+    Tree {
+        #[cfg_attr(feature = "clap", arg(conflicts_with = "page"))]
+        id: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        depth: Option<u32>,
+    },
+    /// Search layers using all supplied filters.
+    Find {
+        #[cfg_attr(feature = "clap", arg(long))]
+        name: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        kind: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        text: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        within: Option<String>,
+    },
+    /// Inspect one layer and its immediate relationships.
+    Info { id: String },
+    /// List layers on a page or directly under a parent.
     List {
         #[cfg_attr(feature = "clap", arg(long))]
         page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        parent: Option<String>,
     },
     /// Create a Frame, Rectangle, Text, Vector or React layer. React starts from a starter component.
     Add {
@@ -738,7 +764,13 @@ impl CanvasCommand {
     /// Whether the command uses a v29 design-agent verb, which an app before protocol v29 cannot parse.
     pub fn needs_design_verbs(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {
-            matches!(action, LayerAction::Duplicate { .. })
+            matches!(action,
+                LayerAction::Duplicate { .. }
+                    | LayerAction::Tree { .. }
+                    | LayerAction::Find { .. }
+                    | LayerAction::Info { .. }
+                    | LayerAction::List { parent: Some(_), .. }
+            )
         }
         match self {
             Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
