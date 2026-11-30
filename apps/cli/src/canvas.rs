@@ -76,16 +76,25 @@ fn read_source(
     }
 }
 
+/// Keep the base64 payload within the orchestration protocol's 11 MiB frame.
+fn read_generated_png(path: &str) -> Result<String, String> {
+    use base64::Engine;
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(|e| e.to_string())?
+        .take((8 << 20) + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > 8 << 20 { return Err("Generated image exceeds the CLI's 8 MiB transport limit".into()); }
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 /// All commands print JSON so an agent can pass returned IDs to the next action.
 pub fn run(mut args: CanvasArgs) -> Result<(), String> {
-    if let CanvasCommand::Generate {
-        accept_plan_usage, ..
-    } = &args.command
-    {
+    if let CanvasCommand::Generate { accept_plan_usage, .. } = &args.command {
+        let disclosure = "This starts a normal task with the selected agent, using its usual tools and permissions in this project, just as if you started it yourself. The agent's plan usage or connected provider charges apply.";
         if !accept_plan_usage {
-            return Err("Disclose the verified provider and billing source before generation. Generate only when explicitly asked.".into());
+            return Err(format!("{disclosure} Retry with --accept-plan-usage only after the user explicitly asks and sees this disclosure."));
         }
-        return Err("Image generation is unavailable: no verified image-only adapter is supported. No request was sent. Update Carbon when a capability-gated adapter is available.".into());
+        eprintln!("{disclosure}");
     }
     let project = match args.project {
         Some(path) => path,
@@ -101,6 +110,10 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
     }
     let mut output = None;
     match &mut args.command {
+        CanvasCommand::StoreGenerated { file, image, .. } => {
+            let path = file.take().ok_or("Provide --file with the generated PNG")?;
+            *image = Some(read_generated_png(&path)?);
+        }
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -186,29 +199,12 @@ mod tests {
     use super::read_source;
 
     #[test]
-    fn generation_is_refused_locally_before_project_or_server_access() {
-        #[derive(clap::Parser)]
-        struct Command {
-            #[command(flatten)]
-            args: super::CanvasArgs,
-        }
-        use clap::Parser;
-        for flags in [vec![], vec!["--accept-plan-usage"]] {
-            let args = Command::parse_from(
-                [
-                    "carbon",
-                    "--project",
-                    "/nonexistent-project",
-                    "generate",
-                    "fixture",
-                ]
-                .into_iter()
-                .chain(flags),
-            )
-            .args;
-            let error = super::run(args).unwrap_err();
-            assert!(error.contains("billing source") || error.contains("No request was sent"));
-        }
+    fn generated_image_transport_limit_is_checked_before_sending() {
+        let path = std::env::temp_dir().join(format!("carbon-png-{}", uuid::Uuid::new_v4()));
+        std::fs::File::create(&path).unwrap().set_len((8 << 20) + 1).unwrap();
+        let result = super::read_generated_png(path.to_str().unwrap());
+        std::fs::remove_file(path).unwrap();
+        assert!(result.unwrap_err().contains("8 MiB transport limit"));
     }
 
     #[test]

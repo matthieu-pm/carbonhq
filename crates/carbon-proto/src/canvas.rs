@@ -56,13 +56,29 @@ pub struct ExportSvg {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "group", content = "args", rename_all = "kebab-case")]
 pub enum CanvasCommand {
-    /// Generate using the selected canvas agent and its existing plan.
+    /// Generate an image with a normal task in the selected agent.
     Generate {
         prompt: String,
-        /// Acknowledge that generation uses the selected agent's plan allowance.
+        /// This starts a normal task with the selected agent, using its usual tools and permissions in this project, just as if you started it yourself.
+        /// The agent's plan usage or connected provider charges apply.
         #[serde(default)]
         #[cfg_attr(feature = "clap", arg(long))]
         accept_plan_usage: bool,
+        #[cfg_attr(feature = "clap", arg(long, requires = "fill"))]
+        layer: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, requires = "layer"))]
+        fill: Option<String>,
+    },
+    /// Save a generated PNG through Carbon and place it on the canvas.
+    StoreGenerated {
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: String,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long, required = true))]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "clap", arg(skip))]
+        image: Option<String>,
         #[cfg_attr(feature = "clap", arg(long, requires = "fill"))]
         layer: Option<String>,
         #[cfg_attr(feature = "clap", arg(long, requires = "layer"))]

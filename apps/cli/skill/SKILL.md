@@ -821,38 +821,44 @@ the cure is safe.
 
 ## Generate canvas images
 
-Generate only when the user explicitly asks. Verify and disclose the provider
-and billing source before submission. A verified native Codex operation requires
-the existing ChatGPT subscription; other agents and MCP generators can have
-separate billing and are rejected until their cost source is verified. Carbon
-installs nothing, requests no keys and never uses an API-key fallback.
+Generate only when the user explicitly asks. Before using `--accept-plan-usage`,
+show this disclosure: This starts a normal task with the selected agent, using
+its usual tools and permissions in this project, just as if you started it
+yourself. The agent's plan usage or connected provider charges apply.
 
 ```bash
 carbon canvas --project /attached/project --canvas Artwork generate "A quiet forest at dawn" --accept-plan-usage
 carbon canvas --project /attached/project --canvas Artwork generate "Soft paper texture" --layer LAYER_ID --fill FILL_ID --accept-plan-usage
 ```
 
-Generation requires an adapter with verifiable image-only execution controls.
-The current native Codex protocol does not expose these controls, so Carbon
-rejects Generate locally in the CLI without sending a request, including to
-older servers. The editor rejects it before starting an agent or using plan
-allowance. Future support needs a capability verified before dispatch. A feature
-flag or subscription login alone does not establish a restricted operation.
-Do not forward the image description to the coding conversation as a fallback,
-request keys or install another provider. Logged-out, feature-off and failed
-probe states report separate errors in editor preflight. A fresh conversation
-does not require a previous generated image to check availability.
+The image request runs in the selected agent's normal conversation. Its tools
+and permissions are unchanged; Carbon cannot enforce an image-only boundary.
+Carbon installs nothing and requests no keys. Native Codex requires enabled
+image generation and an existing ChatGPT login, with distinct feature, login
+and probe errors. Other agents must advertise an image-generation tool or have
+a successful image result in this conversation. Tool availability does not
+prove subscription billing; connected providers may charge separately.
+A fresh Codex conversation does not require a prior generated image.
 
-Carbon owns media saving and placement. Its placement operation accepts PNG
-bytes, decodes a complete still PNG under a 16 MiB input, 64 MiB decoded,
-8192 pixels per dimension and 16 megapixel limit, validates the target, and writes
-a new file under the attached project's `.carbon/canvas-media/` without following
-directory symlinks, and commits the
-new layer or image fill. A `saved: true` receipt means both file and canvas edit
-completed. An unsupported generation error is never a saved-image receipt.
+A successful Generate reply is `status: "submitted"`, `submitted: true`,
+`saved: false`, with the agent session ID. That means a task was submitted;
+it does not mean an image exists. Internal host envelopes are removed from the
+CLI result. An old host returning only `ok: true` is rejected with an update
+message; inspect the conversation before retrying to avoid duplicate tasks.
 
-A host reply must contain an explicit submitted receipt (`status: "submitted"`,
-`submitted: true`, `saved: false`, plus a session or job ID) or a completed saved
-receipt. Internal `usedCanvas`/`canvasResult` wrappers are removed before the
-CLI receives the result. A stale host returning only `ok: true` is rejected with
-an update instruction; inspect the conversation before retrying.
+After its image tool returns a PNG, the agent hands the bytes to Carbon:
+
+```bash
+carbon canvas --project /attached/project --canvas Artwork store-generated --file /path/to/tool-output.png --page PAGE_ID
+carbon canvas --project /attached/project --canvas Artwork store-generated --file /path/to/tool-output.png --page PAGE_ID --layer LAYER_ID --fill FILL_ID
+```
+
+Use the canvas's actual page ID. The CLI accepts up to 8 MiB per PNG to fit the
+transport frame. Carbon fully decodes the still PNG under a
+16 MiB input, 64 MiB decoded, 8192 pixels per dimension and 16 megapixel limit.
+It writes an exclusive file under `.carbon/canvas-media/` without following
+directory symlinks, then commits the layer or image fill. Failed placement
+removes the uncommitted media. Only its `status: "saved"`, `saved: true` receipt
+means both file and canvas edit completed. Do not write directly into the media
+directory or substitute another placement command. Report tool/account errors
+plainly, and generate no additional image without another explicit request.

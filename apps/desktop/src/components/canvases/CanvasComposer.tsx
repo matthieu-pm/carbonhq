@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ImagePlus, Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
 import { invoke } from "@/lib/transport";
+import { GENERATION_DISCLOSURE, submitCanvasGeneration } from "@/lib/canvasGeneration";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import ChatInput from "@/components/ChatInput";
 import { DEFAULT_FLOATING_SIZE, FloatingComposerCard } from "@/components/chat/FloatingComposer";
@@ -92,7 +93,7 @@ export function CanvasComposer({
     }
   });
   const [generating, setGenerating] = useState(false);
-  const [imageSavedFor, setImageSavedFor] = useState<string | null>(null);
+  const [imageSubmittedFor, setImageSubmittedFor] = useState<string | null>(null);
   const [imagePrompt, setImagePrompt] = useState("");
   const [imageError, setImageError] = useState("");
   const [submittingImage, setSubmittingImage] = useState(false);
@@ -225,12 +226,11 @@ export function CanvasComposer({
     setSubmittingImage(true);
     setImageError("");
     try {
-      const receipt = await invoke<{ status: string; saved: boolean }>("canvas_generate_image", {
+      await submitCanvasGeneration(active.id, () => invoke("canvas_generate_image", {
         sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
         prompt: imagePrompt, harness, acceptPlanUsage: true, layer: null, fill: null,
-      });
-      if (!receipt.saved) throw Error("Generation did not save an image. Inspect the canvas before retrying.");
-      setImageSavedFor(active.id);
+      }), task => send(task, [], []));
+      setImageSubmittedFor(active.id);
       dock.setOpen(true);
       setMinimized(false);
       setGenerating(false);
@@ -245,22 +245,20 @@ export function CanvasComposer({
   return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
     <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
       <DialogHeader><DialogTitle>Generate an image</DialogTitle>
-        <DialogDescription>{harness === "codex"
-          ? "Requires a verified ChatGPT subscription and an adapter that can enforce image-only generation. Supported operations use that subscription's allowance. Unsupported adapters return an error before generation starts."
-          : "This agent's image provider and billing source are not verified. Connected MCP generators may have separate charges, so generation will not start."} Carbon installs nothing and requests no new keys.</DialogDescription>
+        <DialogDescription>{GENERATION_DISCLOSURE}</DialogDescription>
       </DialogHeader>
       <label className="grid gap-2 text-sm">Describe your image
         <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
       </label>
       {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
-      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Checking…" : harness === "codex" ? "Generate using my plan" : "Check availability"}</Button></div>
+      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate image"}</Button></div>
     </DialogContent>
   </Dialog><FloatingComposerCard
     canvas heading={heading} busy={busy} transcript={transcript} session={active.id}
     hidden={!!dock.minimized} setHidden={setMinimized} expanded={dock.open} setExpanded={dock.setOpen}
     stored={size} setStored={setSize}
     composer={<div className="relative">
-      {imageSavedFor === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Generated image saved in the project and placed on this canvas.</p>}
+      {imageSubmittedFor === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Image task submitted. The image is saved only after the agent reports successful placement.</p>}
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-b-2xl bg-background/80">Drop to attach</div>}
       <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
         cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}

@@ -4,6 +4,7 @@ import { canvasKey, type CanvasFile, type useCanvasLibrary } from "./useCanvasLi
 import { canvasWindowPart, useCanvasWindow, visibility, waitForCanvasEditor, type WindowRequest } from "@/lib/canvasWindow";
 import { isCanvasChat, type CanvasChatDock } from "@/lib/canvasChat";
 import { invoke } from "@/lib/transport";
+import { GENERATION_DISCLOSURE, submitCanvasGeneration } from "@/lib/canvasGeneration";
 import type { SessionIndexItem } from "@/types/events";
 
 type Desktop = {
@@ -146,11 +147,11 @@ export function useCanvasDesktop(ui: Desktop) {
     if (command.group === "comment") return canvasWindowPart("markup", req);
     if (!dock) throw Error("Canvas conversation is unavailable.");
     if (command.group === "generate") {
-      if (!command.args.accept_plan_usage) throw Error("Disclose the verified provider and billing source before requesting generation.");
-      return invoke("canvas_generate_image", {
+      if (!command.args.accept_plan_usage) throw Error(GENERATION_DISCLOSURE);
+      return submitCanvasGeneration(dock.active, () => invoke("canvas_generate_image", {
         sessionId: dock.active, project: active.project, folder: active.folder, canvas: active.name,
         prompt: command.args.prompt, harness: null, acceptPlanUsage: true, layer: command.args.layer, fill: command.args.fill,
-      });
+      }), ui.send);
     }
     const chat = command.args;
     switch (chat.op) {

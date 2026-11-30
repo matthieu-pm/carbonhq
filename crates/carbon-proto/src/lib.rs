@@ -62,7 +62,8 @@ use std::path::PathBuf;
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
 /// v28 adds explicit Canvas image generation requests.
-pub const PROTOCOL_VERSION: u32 = 28;
+/// v29 adds confined generated-image persistence.
+pub const PROTOCOL_VERSION: u32 = 29;
 
 pub mod canvas;
 
@@ -153,6 +154,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if matches!(canvas.command, canvas::CanvasCommand::StoreGenerated { .. }) => 29,
             Request::Canvas(canvas) if matches!(canvas.command, canvas::CanvasCommand::Generate { .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
             Request::Canvas(canvas) if canvas.viewport.is_some() || canvas.board_size.is_some() || canvas.board_font.is_some() || canvas.command.needs_inspector() => 26,
@@ -1520,6 +1522,11 @@ mod tests {
             ..canvas.clone()
         });
         assert_eq!(generate.version(), 28);
+        let persist = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::StoreGenerated { page: "page-1".into(), file: None, image: Some("bytes".into()), layer: None, fill: None },
+            ..canvas.clone()
+        });
+        assert_eq!(persist.version(), 29);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1540,7 +1547,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
