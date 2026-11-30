@@ -39,17 +39,18 @@ it("refreshing the library ignores a supplied canvas name", async () => {
 });
 
 
-it("returns a wrapped submitted receipt only after one preflight and one send", async () => {
+it("preflights a fresh canvas with its selected harness and reports the actual send destination", async () => {
   vi.mocked(invoke).mockResolvedValue({ status: "ready", prompt: "normal generation task" });
-  const send = vi.fn().mockResolvedValue(undefined);
+  const send = vi.fn().mockResolvedValue("replacement-image-agent");
   useCanvasDesktop({
-    visible: true, library: { active }, dock: { active: "image-agent" }, send,
+    visible: true, harness: "codex", library: { active }, dock: { active: "fresh-image-agent" }, send,
   } as unknown as Parameters<typeof useCanvasDesktop>[0]);
   const handle = vi.mocked(useCanvasWindow).mock.calls.at(-1)![0];
   await expect(handle({ project: active.project, folder: active.folder, canvas: active.name,
     session_id: "requester", command: { group: "generate", args: { prompt: "fixture", accept_plan_usage: true, layer: null, fill: null } },
-  })).resolves.toEqual({ usedCanvas: active, canvasResult: { status: "submitted", submitted: true, saved: false, sessionId: "image-agent" } });
+  })).resolves.toEqual({ usedCanvas: active, canvasResult: { status: "submitted", submitted: true, saved: false, sessionId: "replacement-image-agent" } });
   expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("canvas_generate_image", expect.objectContaining({ sessionId: "fresh-image-agent", harness: "codex" }));
   expect(send).toHaveBeenCalledExactlyOnceWith("normal generation task");
 });
 

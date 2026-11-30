@@ -2,13 +2,14 @@ export const GENERATION_DISCLOSURE = "This starts a normal task with the selecte
 
 /** A successful preflight alone never counts as a submitted or saved image. */
 export async function submitCanvasGeneration(
-  sessionId: string,
   preflight: () => Promise<{ status: string; prompt: string }>,
-  send: (text: string) => Promise<void>,
+  send: (text: string) => Promise<string>,
 ) {
   const ready = await preflight();
   if (ready.status !== "ready" || !ready.prompt?.trim())
     throw Error("The server did not prepare a generation task. Update Carbon before retrying.");
-  await send(ready.prompt);
+  const sessionId = await send(ready.prompt);
+  if (!sessionId?.trim())
+    throw Error("The agent task may have started, but its destination is unknown. Inspect the conversation before retrying.");
   return { status: "submitted", submitted: true, saved: false, sessionId };
 }

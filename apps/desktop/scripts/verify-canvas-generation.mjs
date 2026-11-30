@@ -70,6 +70,7 @@ try {
     ws.onerror = reject;
     ws.onmessage = ({ data }) => { const frame = JSON.parse(data); frame.err ? reject(Error(frame.err)) : resolve(); };
   });
+  const hostSessionId = "fresh-host-conversation";
   let submissions = 0;
   let staleHost = false;
   ws.onmessage = async ({ data }) => {
@@ -83,14 +84,14 @@ try {
           return;
         }
         const command = frame.args.command.args;
-        const ready = await invoke("canvas_generate_image", { sessionId, project, folder: "", canvas,
+        const ready = await invoke("canvas_generate_image", { sessionId: hostSessionId, project, folder: "", canvas,
           prompt: command.prompt, harness: "codex", acceptPlanUsage: command.accept_plan_usage, layer: command.layer ?? null, fill: command.fill ?? null });
         assert.equal(ready.status, "ready");
         assert.match(ready.prompt, /usual tools and project permissions/);
         assert.match(ready.prompt, /store-generated/);
         submissions++;
         ws.send(JSON.stringify({ reply: frame.call, ok: { usedCanvas: { project, folder: "", name: canvas },
-          canvasResult: { status: "submitted", submitted: true, saved: false, sessionId } } }));
+          canvasResult: { status: "submitted", submitted: true, saved: false, sessionId: hostSessionId } } }));
       } catch (err) { ws.send(JSON.stringify({ reply: frame.call, err: String(err) })); }
       return;
     }
@@ -136,7 +137,7 @@ try {
   const submitted = await generate();
   assert.equal(submitted.status, "submitted");
   assert.equal(submitted.saved, false);
-  assert.equal(submitted.sessionId, sessionId);
+  assert.equal(submitted.sessionId, hostSessionId);
   assert.equal(submissions, 1);
   staleHost = true;
   await generate(/Update the Carbon desktop app/);

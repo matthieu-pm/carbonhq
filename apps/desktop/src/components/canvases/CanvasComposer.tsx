@@ -67,7 +67,7 @@ export function CanvasComposer({
   cwd: string;
   issueTrackers: Connected;
   busy: boolean;
-  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<void>;
+  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<string>;
   onStop: () => Promise<void>;
   /// Opens the active conversation in Tasks. Absent until it has been sent to.
   onOpenInTasks?: () => void;
@@ -211,7 +211,7 @@ export function CanvasComposer({
     try {
       setSending(prev => ({ ...prev, [key]: true }));
       setError("");
-      await sendWithAttachments(key, attachments => send(message, attachments, annotations));
+      await sendWithAttachments(key, async attachments => { await send(message, attachments, annotations); });
     } catch (e) {
       const next = readDraft(key);
       writeDraft(key, [draft, next].filter(Boolean).join("\n"));
@@ -226,11 +226,11 @@ export function CanvasComposer({
     setSubmittingImage(true);
     setImageError("");
     try {
-      await submitCanvasGeneration(active.id, () => invoke("canvas_generate_image", {
+      const receipt = await submitCanvasGeneration(() => invoke("canvas_generate_image", {
         sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
         prompt: imagePrompt, harness, acceptPlanUsage: true, layer: null, fill: null,
       }), task => send(task, [], []));
-      setImageSubmittedFor(active.id);
+      setImageSubmittedFor(receipt.sessionId);
       dock.setOpen(true);
       setMinimized(false);
       setGenerating(false);
