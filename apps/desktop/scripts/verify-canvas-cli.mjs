@@ -120,6 +120,11 @@ try {
     const result = run(["screenshot", layer, "--out", path.join(home, "capture.png")]);
     return readFile(result);
   };
+  const line = id("layer", "add", "Vector", capturePage, "--path", "M0 0 L90 0");
+  const lineStroke = run(["effect", "list", line]).data.find(effect => effect.kind === "Stroke");
+  run(["effect", "set", line, lineStroke.id, "width", "10px"]);
+  const linePng = await readFile(run(["export", line, "--format", "png", "--out", path.join(home, "line.png")]));
+  assert.deepEqual([linePng.readUInt32BE(16), linePng.readUInt32BE(20)], [100, 11]);
   const square = await snapshot(rounded);
   run(["layer", "style", rounded, "borderRadius", "20px"]);
   const uniform = await snapshot(rounded);

@@ -1,7 +1,7 @@
 import { PageList } from "./PageList";
 import { canvasBoardMetrics } from "./measureExport";
 import { mediaAccept } from "./mediaImport";
-import { useSvgTransfer } from "./useSvgTransfer";
+import { useCanvasTransfer } from "./useCanvasTransfer";
 import { editLayer } from "./layerEdit";
 import { EmbeddedCanvas, useCanvasWindowPart, useEditorStatus, visibility } from "@/lib/canvasWindow";
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -241,7 +241,7 @@ export function CanvasEditor({
       if (next.size !== folded.size) fold(next);
     }
   }, [folded, tree]);
-  const svg = useSvgTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
+  const transfer = useCanvasTransfer(root, session, doc, page?.id, selected, camera, tool, id => { pick(id); setTool("Select"); });
   function activate(id: string) {
     setPageId(id);
     select(null);
@@ -349,12 +349,12 @@ export function CanvasEditor({
     }
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "c" && selected) {
       e.preventDefault();
-      svg.copy();
+      transfer.copy();
       return;
     }
     if (mode === "Design" && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      svg.pick();
+      transfer.pick();
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -407,23 +407,23 @@ export function CanvasEditor({
     }
   }
   const selectionActions = <>
-    {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
+    {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={transfer.copy}><Copy /></ToolButton>}
     {selected && <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="ce-zoom" disabled={svg.exporting} aria-label="Export selection">
-          <FileDown size={14} />{svg.exporting ? "Exporting…" : "Export"}
+        <button type="button" className="ce-zoom" disabled={transfer.exporting} aria-label="Export selection">
+          <FileDown size={14} />{transfer.exporting ? "Exporting…" : "Export"}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label="Export format">
         {(["png", "svg", "pdf"] as const).map(format =>
-          <DropdownMenuItem key={format} onSelect={() => svg.save(format)}>{format.toUpperCase()}</DropdownMenuItem>)}
+          <DropdownMenuItem key={format} onSelect={() => transfer.save(format)}>{format.toUpperCase()}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>}
   </>;
-  const notices = (duplicateError || svg.notice || preview || libraryError || error) && (
+  const notices = (duplicateError || transfer.notice || preview || libraryError || error) && (
     <>
       {duplicateError && <p className="ce-notice" role="alert">{duplicateError}</p>}
-      {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
+      {transfer.notice && <p className="ce-notice" role="status">{transfer.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
         <p className="ce-notice" role="alert">
@@ -462,7 +462,7 @@ export function CanvasEditor({
       data-canvas-key={canvasKey(file)}
       onPointerDownCapture={onUse}
       onKeyDownCapture={onUse}
-      {...svg.events}
+      {...transfer.events}
       onKeyDown={keys}
       onInputCapture={(e) => {
         const input = e.target as Element;
@@ -563,11 +563,11 @@ export function CanvasEditor({
               </div>}
               {!controlsOpen && notices && <div className="ce-stage-notices">{notices}</div>}
               <CanvasToolPalette hidden={tool === "Ask" && !!askTarget}>
-                <input hidden type="file" accept={mediaAccept} multiple ref={svg.input} onChange={e => { svg.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+                <input hidden type="file" accept={mediaAccept} multiple ref={transfer.input} onChange={e => { transfer.files(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
                 {(!controlsOpen || embedded) && selectionActions}
                 {selected && (!controlsOpen || embedded) && <span aria-hidden className="ce-tool-divider" />}
                 {toolGroups.map(group => (
-                  <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={svg.pick} />
+                  <ToolSlot key={group.label} group={group} selection={selection} onPick={setTool} onImport={transfer.pick} />
                 ))}
               </CanvasToolPalette>
               {composer}

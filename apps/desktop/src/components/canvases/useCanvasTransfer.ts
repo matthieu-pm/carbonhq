@@ -24,7 +24,7 @@ async function readMedia(path: string) {
   checkMediaBytes(Number(response.headers.get("content-length")));
   return new File([await response.blob()], name);
 }
-export function useSvgTransfer(
+export function useCanvasTransfer(
   root: RefObject<HTMLElement | null>,
   session: CanvasSession,
   doc: Document | null | undefined,
