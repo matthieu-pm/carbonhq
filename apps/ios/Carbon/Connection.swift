@@ -134,7 +134,7 @@ final class Connection {
 
     private func run(_ t: URLSessionWebSocketTask, _ gen: Int) async {
         do {
-            var fields: [String: JSON] = ["v": JSON(serveProtocol), "token": .string(token)]
+            var fields: [String: JSON] = ["v": JSON(serveProtocol), "token": .string(token), "figmaCredentials": .bool(true)]
             if let client { fields["client"] = .string(client) }
             let hello = try JSONEncoder().encode(fields)
             try await t.send(.string(String(decoding: hello, as: UTF8.self)))

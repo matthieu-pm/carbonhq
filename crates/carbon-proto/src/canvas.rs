@@ -75,6 +75,10 @@ pub enum CanvasCommand {
         #[cfg_attr(feature = "clap", arg(long))]
         used: bool,
     },
+    /// Import a selected Figma frame as editable layers.
+    ImportFigma { page: String, url: String },
+    /// Store a Figma personal access token through the session's secret card.
+    ConnectFigma,
     /// Import SVG artwork as editable vector layers.
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
@@ -947,6 +951,7 @@ impl CanvasCommand {
             ) => true,
             Self::Screenshot { .. } | Self::Export { .. } => true,
             Self::Preview { action: PreviewAction::Screenshot { .. }, .. } => true,
+            Self::ImportFigma { .. } | Self::ConnectFigma => true,
             _ => false,
         }
     }

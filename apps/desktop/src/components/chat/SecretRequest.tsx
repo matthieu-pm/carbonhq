@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 /// caller passes it through untouched; a change of target is a new request,
 /// never an edit to this one.
 export type SecretTarget =
+  | { kind: "figma_credential" }
   | { kind: "command"; command: string[]; cwd: string }
   | { kind: "file"; path: string; command: string[]; cwd: string }
   | {
@@ -99,7 +100,7 @@ export default function SecretRequest({
     <div className="rounded-2xl border border-border bg-card p-4 shadow-(--shadow-card)">
       <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
         <KeyRound className="size-3.5" aria-hidden />
-        {request.agent ? `${request.agent} requests a one-time secret` : "One-time secret"}
+        {request.target.kind === "figma_credential" ? "Connect Figma" : request.agent ? `${request.agent} requests a one-time secret` : "One-time secret"}
       </div>
 
       <Destination target={target} fields={request.fields} />
@@ -348,6 +349,7 @@ function MaskedField({
 /// above this card is guaranteed to be on screen, so the destination has to be
 /// here in full.
 function Destination({ target, fields }: { target: SecretTarget; fields: SecretField[] }) {
+  if (target.kind === "figma_credential") return <p>Carbon credentials · Figma personal access token</p>;
   if (target.kind === "browser") {
     const labels = new Map(fields.map((field) => [field.id, field.label]));
     const { scheme, host } = splitOrigin(target.origin);
@@ -442,6 +444,7 @@ function keepHint(fileOnly: boolean, keep: boolean) {
 }
 
 function submitLabel(target: SecretTarget, keepFile: boolean) {
+  if (target.kind === "figma_credential") return "Save Figma token";
   if (target.kind === "browser") return "Fill and submit";
   if (target.kind === "command") return "Run with secret";
   if (target.command.length === 0) return "Keep in file";
@@ -449,6 +452,7 @@ function submitLabel(target: SecretTarget, keepFile: boolean) {
 }
 
 function footnote(target: SecretTarget, keepFile: boolean) {
+  if (target.kind === "figma_credential") return "Carbon saves this token on the selected server for future imports.";
   const base = "Carbon passes the agent a reference, keeps the value out of its saved transcript and logs, and discards its copy after use. The approved command, file or website can still expose it.";
   if (target.kind === "browser")
     return `${base} You handle any MFA or CAPTCHA. It doesn't sign you out.`;
@@ -477,6 +481,7 @@ function settledLine({ status, target, keepFile }: SecretRequestView) {
     case "unconfirmed":
       return "hand-off is not yet confirmed.";
     case "used":
+      if (target.kind === "figma_credential") return "saved in Carbon credentials.";
       if (target.kind === "browser")
         return `filled and submitted on ${splitOrigin(target.origin).host}. Carbon discarded its copy.`;
       if (target.kind === "file" && keepFile)

@@ -1,5 +1,6 @@
 import { layerStructure } from "./layerStructure.js";
 import { validRuns, styleRange } from "./textRuns.js";
+import { importFigma } from "./figmaImport.js";
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
 import {
@@ -382,6 +383,14 @@ export function execute(raw, command, input) {
   switch (group) {
     case "export-svg":
       return JSON.stringify({ data: { markup: exportSvg(doc, args.id) } });
+    case "import-figma": {
+      item(doc.pages, args.page);
+      const { layers, tokens, root, warnings } = importFigma(JSON.parse(input), args);
+      doc.elements.push(...layers);
+      doc.tokens.push(...tokens);
+      data = { root, layers: layers.map(l => l.id), warnings };
+      break;
+    }
     case "import-svg": {
       const { layers, root, dropped } = importSvg(args.markup, args);
       doc.elements.push(...layers);

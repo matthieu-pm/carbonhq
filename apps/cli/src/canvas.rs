@@ -322,8 +322,12 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
         CanvasCommand::Layer(action) | CanvasCommand::Preview { action: PreviewAction::Layer(action), .. }
             if matches!(action, LayerAction::Tree { .. } | LayerAction::Find { .. } | LayerAction::Info { .. } | LayerAction::List { parent: Some(_), .. })
     );
+    let session_id = super::parent_session_id();
+    if matches!(&command, CanvasCommand::ConnectFigma) && session_id.is_none() {
+        return Err("Run connect-figma inside a Carbon session to open the secret card.".into());
+    }
     let request = CanvasRequest {
-        session_id: super::parent_session_id(),
+        session_id,
         project,
         folder: args.folder,
         canvas: args.canvas,

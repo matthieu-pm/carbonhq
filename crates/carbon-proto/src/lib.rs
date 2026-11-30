@@ -237,6 +237,7 @@ pub struct SecretField {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SecretTarget {
+    FigmaCredential,
     Command { command: Vec<String> },
     File { path: String, command: Vec<String> },
     Browser { origin: String, fields: Vec<SecretSelector>, submit: String },
@@ -1508,6 +1509,12 @@ mod tests {
             command: canvas::CanvasCommand::Styles { ids: vec!["layer".into()] }, ..canvas.clone()
         });
         assert_eq!(styles.version(), 29);
+        let figma = [canvas::CanvasCommand::ConnectFigma, canvas::CanvasCommand::ImportFigma {
+            page: "page".into(), url: "https://www.figma.com/design/file?node-id=1-2".into(),
+        }].map(|command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() }));
+        for request in &figma {
+            assert_eq!(request.version(), 29);
+        }
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
             ..canvas.clone()

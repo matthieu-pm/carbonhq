@@ -3,6 +3,7 @@ import { channel } from "@/lib/channel";
 import { invoke, listen, noteSession, serverOfSession } from "@/lib/transport";
 
 export type SecretTarget =
+  | { kind: "figma_credential" }
   | { kind: "command"; command: string[] }
   | { kind: "file"; path: string; command: string[] }
   | { kind: "browser"; origin: string; fields: { name: string; selector: string }[]; submit: string };

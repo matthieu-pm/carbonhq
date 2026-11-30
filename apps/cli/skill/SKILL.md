@@ -324,6 +324,20 @@ Generic families resolve per script and machine. The renderer embeds Geist Varia
 Geist Mono Variable. It does not fetch Google Fonts. If server font enumeration fails,
 `inventoryError` explains the failure and `null` means the local status is unknown.
 
+To import a Figma frame, copy its link with the frame selected. From a Carbon session, run
+`carbon canvas connect-figma` and let the user enter their Figma personal access token in the
+secret card. The server saves it for later imports. Create the token in Figma account settings under
+Security → Personal access tokens. Select `file_content:read` for import and optionally
+`file_variables:read` for variable bindings where the account permits it.
+[Figma token setup](https://developers.figma.com/docs/rest-api/personal-access-tokens/).
+
+Run `carbon canvas --canvas NAME import-figma PAGE_ID "FRAME_URL"`. The returned root and layer IDs
+are editable. Supported frame layout, text, paths, solid, gradient and image fills, strokes, shadows and blur map to canvas
+properties. Components and instances become ordinary layers. Prototype interactions are omitted.
+Hug sizing stays editable. Fill-container sizing uses the measured dimensions. Frames mixing auto layout
+and absolutely positioned children keep their measured child positions. Check the returned warnings for
+layout fallbacks, unsupported paints and effects, and unavailable variables.
+
 Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
 On large canvases, prefer compact layer queries over `read`. All four work under `canvas preview layer` to include unsaved edits.
