@@ -345,6 +345,10 @@ When implementing a canvas design in a codebase, use the exact exported layout, 
 - `carbon canvas styles ID [ID…]` returns computed CSS keyed by layer ID. Pass `--board-size`, `--viewport` and `--board-font` to match the target layout when measuring percentages and content-sized layers.
 - `carbon canvas fill-image LAYER [--effect ID] --out PATH` saves the original image bytes locally. Omit the effect ID to select the first enabled image fill.
 
+After each meaningful section, run `canvas screenshot LAYER` (or `canvas preview screenshot LAYER` for unsaved edits). Open the printed PNG path with your image tool. Check spacing, type, contrast, alignment and clipping. Fix any problems and screenshot again before moving on. Use `--scale 2` for detail or `--out PATH` to keep a named copy. Headless capture runs React layers offline. Use bundled React, inline CSS and embedded assets. External packages and remote stylesheets need the open editor. Match the editor with `--viewport`, `--board-size` and `--board-font`.
+
+Use `canvas export LAYER --format png --scale 2 --out cover.png` or `canvas export FRAME1 FRAME2 --format pdf --out deck.pdf`. PDF pages follow argument order and fit each layer. Each export supports up to 256 pages, 100,000 layer renders and 256 megapixels in total. Use `canvas export --page PAGE_ID --format pdf --out page.pdf` for every top-level layer on a page in document order.
+
 
 When editing a frame for a user, build it in view with `preview layer` and `preview effect`. Each command updates the open board. Use the returned IDs for subsequent edits. `preview read` includes your unsaved layers. Finish with `preview save` to commit the edits together or `preview cancel` to discard them. All Carbon harnesses supply the session ID. Ending the turn discards pending edits.
 

@@ -343,6 +343,10 @@ export async function render(raw, command, input, size, location, font) {
   board.style.textRendering = "optimizeLegibility";
   Object.assign(board.style, { width: size[0]+"px", height: size[1]+"px", position: "relative" });
   document.body.append(board);
+  if (group === "screenshot" || group === "export") {
+    await loadBoardFonts(doc);
+    return globalThis.CanvasCapture.prepare(doc, board, group, args);
+  }
   // measureExport reads synchronously, so its first layout must already have the app's webfonts.
   const geometry = ["styles", "export-jsx", "export-svg"].includes(group) || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
   if (geometry) await loadBoardFonts(doc);

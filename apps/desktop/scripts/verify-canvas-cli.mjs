@@ -39,7 +39,7 @@ function run(args, expectedError) {
     assert.equal(result.status, 0, args.join(" ") + "\n" + result.stderr);
   }
   count++;
-  if (!expectedError) return JSON.parse(result.stdout);
+  if (!expectedError) return args.includes("screenshot") || args.includes("export") ? result.stdout.trim() : JSON.parse(result.stdout);
 }
 
 try {
@@ -110,6 +110,36 @@ try {
   run(["layer", "style", frame, "width=240px", "height=80px"]);
   run(["undo"]);
   assert.deepEqual(run(["read"]), beforeStyle);
+  const capturePage = id("page", "add", "Capture checks");
+  const rounded = id("layer", "add", "Frame", capturePage);
+  run(["layer", "resize", rounded, "80px", "80px"]);
+  const squareChild = id("layer", "add", "Rectangle", capturePage, "--parent", rounded);
+  run(["layer", "move", squareChild, "0", "0"]);
+  run(["layer", "resize", squareChild, "80px", "80px"]);
+  const snapshot = async layer => {
+    const result = run(["screenshot", layer, "--out", path.join(home, "capture.png")]);
+    return readFile(result);
+  };
+  const square = await snapshot(rounded);
+  run(["layer", "style", rounded, "borderRadius", "20px"]);
+  const uniform = await snapshot(rounded);
+  assert.notDeepEqual(uniform, square);
+  run(["layer", "style", rounded, "borderRadius", "0px"]);
+  for (const corner of ["TopLeft", "TopRight", "BottomRight", "BottomLeft"]) {
+    run(["layer", "style", rounded, "border" + corner + "Radius", "20px"]);
+  }
+  assert.deepEqual(await snapshot(rounded), uniform);
+  const external = id("layer", "add", "React", capturePage, "--parent", rounded);
+  run(["layer", "code", external, "--code", 'import confetti from "canvas-confetti"; export default () => <button onClick={confetti}>Play</button>']);
+  run(["screenshot", external], /bundled React.*inline CSS/i);
+  await snapshot(squareChild);
+  run(["layer", "flow", rounded, "horizontal"]);
+  await snapshot(squareChild);
+  const multiPdf = path.join(home, "multi.pdf");
+  run(["export", squareChild, squareChild, "--format", "pdf", "--out", multiPdf]);
+  run(["export", ...Array(257).fill(squareChild), "--format", "pdf", "--out", multiPdf], /256 PDF pages/i);
+  assert.equal((await readFile(multiPdf)).subarray(0, 5).toString(), "%PDF-");
+  run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);
   run(["preview", "layer", "text", heading, "Payment"]);
@@ -231,6 +261,12 @@ try {
   assert.equal(box.width, 134);
   const starBox = sized("layer","measure",star);
   assert.equal(starBox.x, 156);
+  const png = path.join(home, "review.png");
+  assert.equal(run(["--viewport","1000x700","--board-size","800x600","preview","screenshot", grid, "--scale", "2", "--out", png]), png);
+  const header = await readFile(png);
+  assert.equal(header.subarray(1, 4).toString(), "PNG");
+  assert.equal(header.readUInt32BE(16), 600);
+  assert.equal(header.readUInt32BE(20), 360);
   assert.match(sized("export-svg",grid).markup, /translate\(156 /);
   sized("layer","flow",grid,"free");
   assert.deepEqual(sized("layer","measure", childId), box);
@@ -292,6 +328,10 @@ try {
   const saved = run(["read"]);
   const committed = run(["preview","save"]).revision;
   assert.ok(run(["export-jsx",videoId]).data.jsx.includes("poster={" + JSON.stringify(video.poster) + "}"));
+  const pdf = path.join(home, "frames.pdf");
+  assert.equal(run(["export", grid, childId, "--format", "pdf", "--out", pdf]), pdf);
+  assert.equal((await readFile(pdf)).subarray(0, 5).toString(), "%PDF-");
+
   assert.equal(run(["layer","measure",image]).data.width,1);
   run(["--revision",saved.revision,"layer","shape-count",star,"11"], /revision changed/i);
   run(["--revision",committed,"layer","shape-count",star,"11"]);

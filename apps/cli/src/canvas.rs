@@ -103,6 +103,43 @@ fn read_source(
     }
 }
 
+enum Output {
+    Json,
+    /// Exported SVG or JSX text, written to this path.
+    Markup(String),
+    /// A rendered PNG or PDF, at this path or a private temporary file.
+    Binary(Option<String>),
+    /// The original image behind a fill.
+    FillImage(String),
+}
+
+/// Stage beside the destination so a failed write leaves its previous contents intact.
+fn save_binary(
+    bytes: &[u8],
+    destination: Option<&std::path::Path>,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("carbon-canvas-").suffix(".png");
+    let mut file = if let Some(path) = destination {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        builder.tempfile_in(parent)?
+    } else {
+        builder.tempfile()?
+    };
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    if let Some(path) = destination {
+        file.persist(path)?;
+        Ok(path.to_owned())
+    } else {
+        Ok(file.keep()?.1)
+    }
+}
+
 /// Reserve the main filename first so the filesystem resolves aliases before any source is written.
 fn write_component_tree(
     output: &std::path::Path,
@@ -195,10 +232,13 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
             *session = super::parent_session_id();
         }
     }
-    let mut output = None;
-    let mut image_output = None;
+    let mut output = Output::Json;
     let mut jsx = false;
     match &mut command {
+        CanvasCommand::Screenshot { out, .. } | CanvasCommand::Preview { action: PreviewAction::Screenshot { out, .. }, .. } => {
+            output = Output::Binary(out.take());
+        }
+        CanvasCommand::Export { out, .. } => output = Output::Binary(Some(std::mem::take(out))),
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ImportSvg(a),
@@ -227,16 +267,22 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
                 return Err("SVG exceeds 5 MB".into());
             }
         }
-        CanvasCommand::FillImage { out, .. } => image_output = Some(std::mem::take(out)),
+        CanvasCommand::FillImage { out, .. } => output = Output::FillImage(std::mem::take(out)),
         CanvasCommand::ExportJsx { out, .. } => {
             jsx = true;
-            output = out.take();
+            if let Some(path) = out.take() {
+                output = Output::Markup(path);
+            }
         }
         CanvasCommand::ExportSvg(a)
         | CanvasCommand::Preview {
             action: PreviewAction::ExportSvg(a),
             ..
-        } => output = a.out.take(),
+        } => {
+            if let Some(path) = a.out.take() {
+                output = Output::Markup(path);
+            }
+        }
         CanvasCommand::Layer(LayerAction::Html { markup, file, stdin, .. })
         | CanvasCommand::Preview {
             action: PreviewAction::Layer(LayerAction::Html { markup, file, stdin, .. }), ..
@@ -289,18 +335,31 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
-            if let Some(path) = image_output {
-                use base64::{engine::general_purpose::STANDARD, Engine};
-                let encoded = data
-                    .pointer("/data/base64")
-                    .and_then(|v| v.as_str())
-                    .ok_or("Missing fill image")?;
-                let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-                println!("{}", serde_json::json!({"path":path}));
-                return Ok(());
-            }
-            if let Some(path) = output {
+            let path = match output {
+                Output::FillImage(path) => {
+                    use base64::{engine::general_purpose::STANDARD, Engine};
+                    let encoded = data
+                        .pointer("/data/base64")
+                        .and_then(|v| v.as_str())
+                        .ok_or("Missing fill image")?;
+                    let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+                    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                    println!("{}", serde_json::json!({"path":path}));
+                    return Ok(());
+                }
+                Output::Binary(destination) => {
+                    use base64::{engine::general_purpose::STANDARD, Engine};
+                    let encoded = data.pointer("/data/bytes").and_then(|v| v.as_str()).ok_or("Missing canvas file")?;
+                    let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+                    let path = save_binary(&bytes, destination.as_deref().map(std::path::Path::new))
+                        .map_err(|e| format!("Could not save canvas export: {e}"))?;
+                    println!("{}", path.display());
+                    return Ok(());
+                }
+                Output::Markup(path) => Some(path),
+                Output::Json => None,
+            };
+            if let Some(path) = path {
                 let markup = data
                     .pointer(if jsx { "/data/jsx" } else { "/data/markup" })
                     .and_then(|v| v.as_str())
@@ -417,6 +476,26 @@ mod tests {
             crate::Cli::try_parse_from(args).unwrap();
         }
         assert!(crate::Cli::try_parse_from(["carbon", "canvas", "comment", "list", "--status", "closed"]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_exports_are_private_and_replace_the_destination() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let tmp = super::save_binary(b"png", None).unwrap();
+        let mode = std::fs::metadata(&tmp).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+        std::fs::remove_file(tmp).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("design.pdf");
+        std::fs::write(&dst, b"original").unwrap();
+        let inode = std::fs::metadata(&dst).unwrap().ino();
+        super::save_binary(b"new pdf", Some(&dst)).unwrap();
+        assert_ne!(inode, std::fs::metadata(&dst).unwrap().ino());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new pdf");
+        assert!(super::save_binary(b"cannot replace directory", Some(dir.path())).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new pdf");
     }
 
     #[test]

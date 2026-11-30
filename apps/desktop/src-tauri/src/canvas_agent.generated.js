@@ -29777,6 +29777,10 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			position: "relative"
 		});
 		document.body.append(board);
+		if (group === "screenshot" || group === "export") {
+			await loadBoardFonts(doc);
+			return globalThis.CanvasCapture.prepare(doc, board, group, args);
+		}
 		if ([
 			"styles",
 			"export-jsx",

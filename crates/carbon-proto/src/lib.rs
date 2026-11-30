@@ -1589,6 +1589,22 @@ mod tests {
         assert_eq!(threads.version(), 29);
         assert_eq!(comment_list(Some("page"), Some("resolved")).version(), 29);
         assert_eq!(comment_list(Some("page"), None).version(), 23);
+        let screenshot = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Screenshot { id: "frame".into(), scale: 2, out: None },
+            ..canvas.clone()
+        });
+        assert_eq!(screenshot.version(), 29);
+        for command in [
+            canvas::CanvasCommand::Preview {
+                session: None,
+                action: canvas::PreviewAction::Screenshot { id: "frame".into(), scale: 1, out: None },
+            },
+            canvas::CanvasCommand::Export {
+                layers: vec![], page: Some("page".into()), format: "pdf".into(), scale: 1.0, out: String::new(),
+            },
+        ] {
+            assert_eq!(Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() }).version(), 29);
+        }
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1609,7 +1625,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
