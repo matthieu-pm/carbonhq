@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, inputClassName } from "@/components/ui/input";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
+import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { displayPath, invoke } from "@/lib/transport";
 import type { Harness, Model, Project } from "@/types/events";
 import { frequencies, stamp, weekdays, type Automation, type Schedule, type Spec } from "./types";
@@ -34,13 +35,15 @@ export default function AutomationEditor({
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
+  const availability = useAgentAvailability(server);
+  const missing = (h: Harness) => availability?.some((agent) => agent.harness === h && !agent.available);
   const [spec, setSpec] = useState<Spec>(
     () =>
       automation?.spec ?? {
         name: "",
         prompt: "",
         project: displayPath(projects[0]?.path ?? ""),
-        harness: agents[0],
+        harness: agents.find((agent) => !missing(agent)) ?? agents[0],
         model: "",
         schedule: {
           frequency: "daily",
@@ -96,6 +99,8 @@ export default function AutomationEditor({
   const unchanged = automation && JSON.stringify(schedule) === JSON.stringify(automation.spec.schedule);
   const finished = unchanged && schedule.frequency === "once" && !automation.nextRun;
   const next = !finished && preview?.schedule === schedule ? preview.at : null;
+  const expiredWhilePaused = unchanged && schedule.frequency === "once" && !automation.enabled
+    && automation.nextRun && new Date(automation.nextRun).getTime() <= Date.now();
   const valid = !!unchanged || !!next;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -144,7 +149,10 @@ export default function AutomationEditor({
                 value={spec.project}
                 onChange={(e) => update({ project: e.target.value })}
               >
-                {!projects.length && <option value="">Attach a project first</option>}
+                {spec.project && !projects.some((p) => displayPath(p.path) === spec.project) && (
+                  <option value={spec.project} disabled>{spec.project} (unavailable)</option>
+                )}
+                {!spec.project && <option value="">{projects.length ? "Choose a project" : "Attach a project first"}</option>}
                 {projects.map((p) => (
                   <option key={p.path} value={displayPath(p.path)}>
                     {p.name}
@@ -160,9 +168,12 @@ export default function AutomationEditor({
                 onChange={(e) => update({ harness: e.target.value as Harness, model: "" })}
               >
                 {!agents.length && <option value="">Enable an agent with manual approvals</option>}
+                {spec.harness && !agents.includes(spec.harness) && (
+                  <option value={spec.harness} disabled>{AGENT_NAMES[spec.harness]} (disabled)</option>
+                )}
                 {agents.map((h) => (
-                  <option key={h} value={h}>
-                    {AGENT_NAMES[h]}
+                  <option key={h} value={h} disabled={missing(h)}>
+                    {AGENT_NAMES[h]}{missing(h) ? " (not installed)" : ""}
                   </option>
                 ))}
               </select>
@@ -258,7 +269,9 @@ export default function AutomationEditor({
               ? (automation && !automation.enabled ? "When resumed · " : "Next run · ") + stamp(next, schedule.timezone)
               : finished
                 ? "Schedule finished"
-                : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
+                : expiredWhilePaused
+                  ? "The scheduled time has passed. Resuming will mark this run as skipped."
+                  : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
           </p>
           {error && (
             <p role="alert" className="text-ui text-destructive">
@@ -273,6 +286,7 @@ export default function AutomationEditor({
               disabled={
                 !valid ||
                 saving ||
+                missing(spec.harness) ||
                 !agents.includes(spec.harness) ||
                 !projects.some((p) => displayPath(p.path) === spec.project)
               }

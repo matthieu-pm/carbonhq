@@ -72,8 +72,13 @@ for line in sys.stdin:
                 break
         else:
             sys.exit(0)
-    print(json.dumps({'type':'result', 'subtype':'success', 'is_error':False,
-        'result':'fixture complete', 'duration_ms':1, 'duration_api_ms':1,
+    limited = 'rate limited fixture' in json.dumps(frame)
+    if limited:
+        print(json.dumps({'type':'rate_limit_event','rate_limit_info':{
+            'status':'rejected','resetsAt':4070908800,'isUsingOverage':False},
+            'uuid':'limit','session_id':os.environ['CARBON_SESSION_ID']}), flush=True)
+    print(json.dumps({'type':'result', 'subtype':'success', 'is_error':limited,
+        'result':'Usage limit reached' if limited else 'fixture complete', 'duration_ms':1, 'duration_api_ms':1,
         'num_turns':1, 'session_id':os.environ['CARBON_SESSION_ID'],
         'total_cost_usd':0, 'modelUsage':{}, 'usage':{'input_tokens':0,'output_tokens':0,'cache_creation_input_tokens':0,'cache_read_input_tokens':0}}), flush=True)
 "#).unwrap();
@@ -543,4 +548,56 @@ async fn automation_claims_survive_restart_and_use_the_session_approval_channel(
         .iter()
         .any(|e| e["payload"]["type"] == "turn_completed"));
     final_server.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_user_followups_can_auto_continue_a_rate_limited_automation_session() {
+    let fixture = Fixture::new();
+    let mut server = fixture.start().await;
+    let project = fixture.0.join("project");
+    let attached = fixture.call("add_project", json!({"path":project})).await;
+    let id = fixture.call("save_automation", json!({"spec":{
+        "name":"Rate limit", "prompt":"rate limited fixture", "project":attached[0]["path"],
+        "harness":"claude_code", "model":"opus",
+        "schedule":{"frequency":"once","time":"09:00:00","date":"2099-01-05","timezone":"UTC"}
+    }})).await;
+    fixture.call("run_automation", json!({"id":id})).await;
+    let run = wait_for_run(&fixture, &id, "failed").await;
+    let session = &run["sessionId"];
+    assert_eq!(run["detail"], "Usage limit reached");
+    let args = json!({"sessionId":session});
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let view = fixture.call("get_session_by_id", args.clone()).await;
+            if view["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["payload"]["type"] == "turn_completed")
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let item = fixture.call("session_index_item", args.clone()).await;
+    assert!(item["continueAt"].is_null());
+    fixture
+        .call(
+            "send_msg",
+            json!({"sessionId":session,"prompt":"rate limited fixture",
+        "attachmentPaths":[],"harness":"claude_code","model":"opus","permissionMode":"manual",
+        "fast":false,"cwd":project,"useWorktree":false,"isNewSession":false}),
+        )
+        .await;
+    timeout(Duration::from_secs(10), async {
+        while fixture.call("session_index_item", args.clone()).await["continueAt"].is_null() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.kill().await.unwrap();
 }

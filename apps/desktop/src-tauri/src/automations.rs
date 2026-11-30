@@ -137,6 +137,7 @@ type Job = (Spec, String);
 
 enum Trigger {
     Manual,
+    ResumeExpired,
     Timer { available_since: Instant },
 }
 
@@ -181,10 +182,17 @@ impl State {
 
     fn enable(&mut self, id: &str, enabled: bool, now: Instant) -> Result<()> {
         let a = self.automation(id)?;
-        if enabled && !a.enabled {
-            a.next_run = Some(a.spec.schedule.preview(now)?);
-        }
+        let resuming = enabled && !a.enabled;
         a.enabled = enabled;
+        if resuming {
+            if a.spec.schedule.frequency == Frequency::Once {
+                if a.next_run.is_some_and(|due| due <= now) {
+                    self.claim(id, now, Trigger::ResumeExpired)?;
+                }
+            } else {
+                a.next_run = a.spec.schedule.next(now)?;
+            }
+        }
         Ok(())
     }
 
@@ -200,7 +208,7 @@ impl State {
             .context("Automation no longer exists.")?;
         let mut reason = None;
         let mut occurrence = None;
-        if let Trigger::Timer { available_since } = trigger {
+        if !matches!(trigger, Trigger::Manual) {
             let Some(due) = a.next_run.filter(|d| a.enabled && *d <= now) else {
                 return Ok(None);
             };
@@ -214,11 +222,16 @@ impl State {
             {
                 return Ok(None);
             }
-            if due < available_since && a.spec.schedule.frequency != Frequency::Once {
-                reason = Some("Missed while the scheduler was unavailable.");
-            } else if busy {
-                reason = Some("The previous run was still active.");
-            }
+            reason = match trigger {
+                Trigger::ResumeExpired => Some("The schedule was paused at this time."),
+                Trigger::Timer { available_since }
+                    if due < available_since && a.spec.schedule.frequency != Frequency::Once =>
+                {
+                    Some("Missed while the scheduler was unavailable.")
+                }
+                _ if busy => Some("The previous run was still active."),
+                _ => None,
+            };
         } else {
             ensure!(!busy, "This automation already has an active run.");
         }
@@ -325,12 +338,10 @@ fn outcome(event: &AgentEvent) -> Option<(Status, Option<String>)> {
     let detail = final_text
         .as_deref()
         .filter(|t| !t.trim().is_empty())
-        .or_else(|| {
-            if status == Status::Succeeded {
-                None
-            } else {
-                stop_reason.as_deref()
-            }
+        .or(match status {
+            Status::Failed => Some("Turn failed"),
+            Status::Interrupted => Some("Turn interrupted"),
+            _ => None,
         })
         .map(|text| text.chars().take(500).collect());
     Some((status, detail))
@@ -507,29 +518,13 @@ async fn dispatch(spec: Spec, session_id: &str, sink: &Sink) -> Result<()> {
         spec.model
     };
     let outcome = session::manager()
-        .send_msg(
+        .send_automation(
             session_id,
             &spec.prompt,
-            None,
-            &[],
-            &[],
-            &[],
+            &spec.project,
+            &spec.name,
             spec.harness,
             model,
-            None,
-            ApprovalPolicy::Manual,
-            false,
-            &spec.project,
-            None,
-            false,
-            None,
-            None,
-            true,
-            None,
-            false,
-            Some(&spec.name),
-            None,
-            None,
             sink,
         )
         .await?;
@@ -597,9 +592,19 @@ pub(crate) async fn list() -> Result<State, Fail> {
     Ok(view)
 }
 
+async fn ensure_agent_available(harness: Harness) -> Result<()> {
+    ensure!(
+        crate::binpath::agent_available(harness).await,
+        "{} isn't installed on this machine.",
+        harness.label()
+    );
+    Ok(())
+}
+
 /// Editing the prompt or agent preserves the schedule cursor.
 pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail> {
     attached(&spec.project).await?;
+    ensure_agent_available(spec.harness).await?;
     Ok(service()?
         .update(|state| state.save(id, spec, Utc::now()))
         .await?)
@@ -741,6 +746,55 @@ mod tests {
             s.automations[0].next_run.unwrap(),
             at("2026-11-30T01:30:00Z")
         );
+    }
+
+    #[test]
+    fn resuming_an_expired_one_off_records_one_skip_without_dispatch() {
+        let start = at("2026-03-01T00:00:00Z");
+        let later = at("2026-03-03T00:00:00Z");
+        let mut once = schedule(Frequency::Once);
+        once.date = Some("2026-03-02".parse().unwrap());
+        let mut state = State::default();
+        let id = state.save(None, spec(once), start).unwrap();
+        let due = state.automation(&id).unwrap().next_run;
+        state.enable(&id, false, start).unwrap();
+        state.enable(&id, true, later).unwrap();
+        state.enable(&id, true, later).unwrap();
+        assert!(state.automations[0].enabled);
+        assert!(state.automations[0].next_run.is_none());
+        assert_eq!(state.runs.len(), 1);
+        assert_eq!(state.runs[0].scheduled_for, due);
+        assert_eq!(state.runs[0].status, Status::Skipped);
+        assert!(state.runs[0].session_id.is_none());
+    }
+
+    #[test]
+    fn failed_turns_show_the_agent_error_or_a_readable_fallback() {
+        for (text, expected) in [
+            (Some("Sign in again"), "Sign in again"),
+            (None, "Turn failed"),
+        ] {
+            let event = AgentEvent::mint(
+                "test".into(),
+                Harness::Codex,
+                0,
+                None,
+                None,
+                AgentEventPayload::TurnCompleted {
+                    status: TurnStatus::Error,
+                    stop_reason: Some("stop_sequence".into()),
+                    final_text: text.map(str::to_owned),
+                    usage: None,
+                    duration_ms: None,
+                    head: None,
+                    auth_failed: false,
+                },
+            );
+            assert_eq!(
+                outcome(&event),
+                Some((Status::Failed, Some(expected.into())))
+            );
+        }
     }
 
     #[test]

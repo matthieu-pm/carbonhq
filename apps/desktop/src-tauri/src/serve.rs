@@ -529,8 +529,10 @@ impl Default for Hub {
 }
 
 impl Hub {
+    /// The history row follows the same outstanding requests as the session.
     pub(crate) fn awaiting_input(&self, session: &str) -> bool {
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().any(|ask| ask["sessionId"] == session)
+        let asked = self.live.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().any(|ask| ask["sessionId"] == session);
+        asked || crate::secrets::awaiting_input(session)
     }
 
     /// Records state before publishing under the same lock a subscriber takes.
