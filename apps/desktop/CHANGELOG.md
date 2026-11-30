@@ -22,6 +22,21 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.8 · 2026-11-30 · beta
+
+### New
+
+- **Import designs into Canvas.** Bring in Figma frames as editable layers, turn HTML into layer groups, or add a React layer.
+- **Export canvas work.** Save a PNG or PDF, capture a screenshot, or export layers as JSX with computed CSS and image files.
+- **Discuss a design in place.** Reply to canvas comments, resolve a thread, and find resolved discussions again.
+- **Generate images on a canvas.** Choose an installed agent, review the generation details, and place the resulting image on the canvas.
+
+### Improved
+
+- **Edit layers and pages.** Duplicate layer groups, style individual text ranges, reorder pages, and organize them with icons and dividers.
+- **Design with the CLI.** Agents can inspect a layer tree, look up fonts on the canvas server, apply styles in batches, and consult the built-in canvas design guide.
+- **Answer Codex questions in chat.** Clarifying questions sent while Codex keeps working now appear as answerable cards.
+
 ## 0.31.7 · 2026-11-29 · beta
 
 ### New
