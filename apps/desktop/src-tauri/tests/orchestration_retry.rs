@@ -58,6 +58,20 @@ for line in sys.stdin:
         continue
     with open(os.environ['CARBON_RETRY_PROMPTS'], 'a') as log:
         log.write(json.dumps(frame) + '\n')
+    if 'automation approval fixture' in json.dumps(frame):
+        assert sys.argv[sys.argv.index('--permission-mode')+1] == 'manual'
+        print(json.dumps({'type':'system','subtype':'init','session_id':os.environ['CARBON_SESSION_ID'],
+            'cwd':os.getcwd(),'tools':['Bash'],'mcp_servers':[],'model':'opus','permissionMode':'default',
+            'claude_code_version':'2.1.325','agents':[],'fast_mode_state':'off'}), flush=True)
+        print(json.dumps({'type':'control_request','request_id':'approval-fixture','request':{
+            'subtype':'can_use_tool','tool_name':'Bash','tool_use_id':'fixture-tool','input':{'command':'pwd'}}}), flush=True)
+        for response in sys.stdin:
+            decision = json.loads(response).get('response', {})
+            if decision.get('request_id') == 'approval-fixture':
+                assert decision['response']['behavior'] == 'allow'
+                break
+        else:
+            sys.exit(0)
     print(json.dumps({'type':'result', 'subtype':'success', 'is_error':False,
         'result':'fixture complete', 'duration_ms':1, 'duration_api_ms':1,
         'num_turns':1, 'session_id':os.environ['CARBON_SESSION_ID'],
@@ -94,7 +108,11 @@ for line in sys.stdin:
             .unwrap();
         timeout(Duration::from_secs(15), async {
             loop {
-                if data.join("serve-port").exists()
+                let port_owner = std::fs::read_to_string(data.join("serve-port"))
+                    .ok()
+                    .and_then(|s| s.lines().nth(2)?.parse::<u32>().ok());
+                if port_owner == child.id()
+                    && port_owner.is_some()
                     && data.join("serve-token").exists()
                     && UnixStream::connect(data.join("carbon.sock")).await.is_ok()
                 {
@@ -414,4 +432,115 @@ async fn tracked_creation_receipt_survives_an_unreadable_task_registry() {
     std::fs::rename(&backup, &registry).unwrap();
     server.kill().await.unwrap();
     server.wait().await.unwrap();
+}
+
+async fn wait_for_run(fixture: &Fixture, automation: &Value, status: &str) -> Value {
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let view = fixture.call("list_automations", json!({})).await;
+            if let Some(run) = view["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|r| &r["automationId"] == automation)
+            {
+                if run["status"] == status {
+                    return run.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("automation {automation} did not reach {status}"))
+}
+
+#[tokio::test]
+async fn automation_claims_survive_restart_and_use_the_session_approval_channel() {
+    let fixture = Fixture::new();
+    let mut server = fixture.start().await;
+    let project = fixture.0.join("project");
+    let attached = fixture.call("add_project", json!({"path":project})).await;
+    let mut spec = json!({
+        "name":"Approval fixture", "prompt":"automation approval fixture", "project":attached[0]["path"],
+        "harness":"claude_code", "model":"",
+        "schedule":{"frequency":"daily","time":"09:00:00","timezone":"UTC"}
+    });
+    let daily = fixture.call("save_automation", json!({"spec":spec})).await;
+    fixture
+        .call("enable_automation", json!({"id":daily,"enabled":false}))
+        .await;
+    let before = fixture.call("list_automations", json!({})).await["automations"][0].clone();
+    fixture.call("run_automation", json!({"id":daily})).await;
+    let held = wait_for_run(&fixture, &daily, "needs_approval").await;
+    let session = &held["sessionId"];
+    fixture
+        .call(
+            "respond_permission",
+            json!({"sessionId":session,"requestId":"approval-fixture","optionId":"once"}),
+        )
+        .await;
+    assert_eq!(
+        wait_for_run(&fixture, &daily, "succeeded").await["detail"],
+        "fixture complete"
+    );
+    assert_eq!(
+        fixture.call("list_automations", json!({})).await["automations"][0],
+        before
+    );
+
+    fixture.call("run_automation", json!({"id":daily})).await;
+    let interrupted = wait_for_run(&fixture, &daily, "needs_approval").await;
+    assert_ne!(interrupted["sessionId"], *session);
+    spec["prompt"] = json!("once after downtime");
+    spec["schedule"] =
+        json!({"frequency":"once","time":"09:00:00","timezone":"UTC","date":"2099-01-05"});
+    let once = fixture.call("save_automation", json!({"spec":spec})).await;
+    server.kill().await.unwrap();
+
+    // Leave the durable file as it would look after downtime and a crash between transcript and run writes.
+    let path = fixture.0.join("data/automations.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    state["runs"][0]["status"] = json!("running");
+    for a in state["automations"].as_array_mut().unwrap() {
+        a["enabled"] = json!(true);
+        a["nextRun"] = json!("2020-01-05T09:00:00Z");
+        if a["id"] == once {
+            a["spec"]["schedule"]["date"] = json!("2020-01-05");
+        }
+    }
+    std::fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut restarted = fixture.start().await;
+    wait_for_run(&fixture, &once, "succeeded").await;
+    let view = fixture.call("list_automations", json!({})).await;
+    let runs = view["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 4);
+    assert_eq!(runs[0]["status"], "succeeded");
+    assert_eq!(runs[1]["status"], "interrupted");
+    assert!(runs.iter().any(|r| r["automationId"] == daily
+        && r["status"] == "skipped"
+        && r["sessionId"].is_null()));
+    restarted.kill().await.unwrap();
+    let mut final_server = fixture.start().await;
+    let final_view = fixture.call("list_automations", json!({})).await;
+    assert_eq!(final_view, view);
+    assert_eq!(
+        std::fs::read_to_string(fixture.0.join("prompts.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        3
+    );
+    fixture.call("delete_automation", json!({"id":daily})).await;
+    let snapshot = fixture
+        .call("get_session_by_id", json!({"sessionId":session}))
+        .await;
+    assert_eq!(snapshot["sessionId"], *session);
+    assert!(snapshot["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["payload"]["type"] == "turn_completed"));
+    final_server.kill().await.unwrap();
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleDot } from "lucide-react";
+import { CircleDot, Clock3 } from "lucide-react";
 
 import { DoodleOutline18, FilesGlyph18, House3Glyph18 } from "@/components/icons/nucleo";
 
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 /// off first, since the rail is drawn whatever else is open.
 export const RAIL_W = 52;
 
-export type RailPlace = "home" | "design" | "spaces" | "issues" | "settings";
+export type RailPlace = "home" | "design" | "spaces" | "issues" | "automations" | "settings";
 
 export function useSidebarPeek() {
   const [peek, setPeek] = useState<RailPlace | null>(null);
@@ -45,6 +45,7 @@ export default function Rail({
   onDesign,
   onSpaces,
   onIssues,
+  onAutomations,
   onHover,
   footer,
 }: {
@@ -56,6 +57,7 @@ export default function Rail({
   onDesign: () => void;
   onSpaces: () => void;
   onIssues: () => void;
+  onAutomations?: () => void;
   onHover?: (place: RailPlace, over: boolean) => void;
   /// Usage and Settings, pinned to the foot.
   footer: ReactNode;
@@ -87,6 +89,9 @@ export default function Rail({
       <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
       </RailButton>
+      {onAutomations && <RailButton label="Automations" current={place === "automations"} onClick={onAutomations}>
+        <Clock3 />
+      </RailButton>}
       <div className="flex-1" />
       <div className="flex flex-col items-center gap-1">{footer}</div>
     </nav>
@@ -102,7 +107,7 @@ function RailButton({
   children,
 }: {
   label: string;
-  shortcut: ShortcutId;
+  shortcut?: ShortcutId;
   current: boolean;
   onClick: () => void;
   onHover?: (over: boolean) => void;
@@ -131,7 +136,7 @@ function RailButton({
       </TooltipTrigger>
       <TooltipContent side="right">
         {label}
-        <ShortcutKeys ids={[shortcut]} />
+        {shortcut && <ShortcutKeys ids={[shortcut]} />}
       </TooltipContent>
     </Tooltip>
   );

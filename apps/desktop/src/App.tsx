@@ -121,6 +121,7 @@ import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
+import AutomationsPage from "@/components/automations/AutomationsPage";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
@@ -616,6 +617,8 @@ function App() {
   // and not a per-session tab, so it is neither in `viewTabs` nor in the
   // selection: it is a place the reader goes and comes back from, and the
   // session they were in is still there when they do.
+  const [automationPlace, setAutomationPlace] = useState(false);
+  const automationsOpen = !designOpen && automationPlace;
   const [codingIssuesOpen, setIssuesOpen] = useState(false);
   const [codingSpacesOpen, setSpacesOpen] = useState(false);
   const [designPlace, setDesignPlace] = useState<"home" | "spaces" | "issues">("home");
@@ -779,7 +782,7 @@ function App() {
   };
   // Layout, not ordinary: the switch must be down before the page paints, or a
   // keystroke in that frame reaches a shell nobody can see.
-  useLayoutEffect(() => setHotkeysSuspended(settingsOpen || spacesOpen || canvasHome), [settingsOpen, spacesOpen, canvasHome]);
+  useLayoutEffect(() => setHotkeysSuspended(settingsOpen || spacesOpen || canvasHome || automationsOpen), [settingsOpen, spacesOpen, canvasHome, automationsOpen]);
 
   // Dictation writes into the composer's draft through the module-level store,
   // not through a prop: the controls reach `ChatInput` as an opaque node, so
@@ -1050,7 +1053,7 @@ function App() {
     [visibleSessions, crewAnchorId, statusBySession, askingSessions],
   );
   const crewExists = crew.length > 0 && !groupOf(spaceGroups, crewAnchorId);
-  const summaryEligible = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab === "chat" && selectedSessionId !== null;
+  const summaryEligible = !designOpen && !issuesOpen && !spacesOpen && !automationsOpen && !settingsOpen && viewTab === "chat" && selectedSessionId !== null;
   // The anchor owns the summary choice, so focusing a child keeps the rail or popover open.
   const summaryId = (crewExists && crewAnchorId) || selectedSessionId;
   const summary = usePinnedSummary(summaryId, summaryEligible, crewExists || !activeGroup);
@@ -1065,7 +1068,7 @@ function App() {
   const crewDrawn = crewAvailable && !crewHidden && summaryShown;
   const sidebarDrawn = usePaneWidth("sidebar");
 
-  const sessionToolsVisible = !issuesOpen && !designOpen && !settingsOpen && !spacesOpen;
+  const sessionToolsVisible = !issuesOpen && !designOpen && !settingsOpen && !spacesOpen && !automationsOpen;
   const panelShown = sessionToolsVisible && !!dock.active;
   const visibleTool = (tab: PanelTab) => sessionToolsVisible && (dock.active === tab || viewTab === tab);
   const showPanel = useCallback((tab: PanelTab, id = selectedSessionId) => {
@@ -2071,6 +2074,7 @@ function App() {
   // back with it — so this is a navigation, not a dismissal. Settings cover the
   // whole window, so they close too.
   const goToSession = (go: () => void) => {
+    setAutomationPlace(false);
     setDesignOpen(false);
     closePeek();
     setSpacesOpen(false);
@@ -2090,6 +2094,7 @@ function App() {
   };
 
   const openDesign = () => {
+    setAutomationPlace(false);
     if (canvasHome && !settingsOpen) return openCanvasHome();
     setDesignOpen(true);
     setDesignPlace("home");
@@ -2115,6 +2120,7 @@ function App() {
       return;
     }
     setPageOpener((target) => {
+      setAutomationPlace(false);
       setPageRequest((previous) => ({ target, serial: (previous?.serial ?? 0) + 1 }));
       setPagePickerOpen(false);
       if (designOpen) setDesignPlace("spaces");
@@ -2152,7 +2158,7 @@ function App() {
   // ends up on screen, so no route in has to remember to; a step marks where
   // it is going so its own arrival is not recorded as a new visit.
   const codingPlace = {
-    page: codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
+    page: automationsOpen ? "automations" : codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
     sessionId: selectedSessionId,
   } as const;
   const pagePlace: PagePlace = !designOpen ? codingPlace
@@ -2199,6 +2205,7 @@ function App() {
       setSettingsOpen(true);
     } else closeSettings();
     const page = target.page === "settings" ? target.returnTo : target;
+    setAutomationPlace(page.page === "automations");
     if (page.page === "canvas" || page.page === "design-spaces" || page.page === "design-issues") {
       setDesignOpen(true);
       setDesignPlace(page.page === "canvas" ? "home" : page.page === "design-spaces" ? "spaces" : "issues");
@@ -2391,6 +2398,20 @@ function App() {
     (await invoke<SessionIndexItem | null>("session_index_item", { sessionId: id }).catch(
       () => null,
     ));
+
+  const openAutomationSession = async (id: string, server: string) => {
+    noteSession(id, server);
+    const item = await indexItem(id);
+    if (!item) return setError("This session is no longer available.");
+    if (!sessionInSpace(projects, space, item.projectPath)) {
+      changeSpace(projects.find(p => p.path === item.projectPath)?.space ?? null);
+    }
+    goToSession(() => {
+      leaveCrew();
+      setViewTabs(tabs => ({ ...tabs, [id]: "chat" }));
+      void openFromNotice(id);
+    });
+  };
 
   /// A notice or banner click. A hidden session is drawn in its parent's crew,
   /// so it opens the parent — where the parent still exists.
@@ -2878,6 +2899,7 @@ function App() {
   // chord that closed it would have to pick somewhere to land, which is the
   // guess `goToSession` exists so nothing has to make.
   const openSpaces = () => {
+    setAutomationPlace(false);
     closePeek();
     setPagePickerOpen(false);
     closeSettings();
@@ -2894,6 +2916,7 @@ function App() {
   }, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
+    setAutomationPlace(false);
     closePeek();
     closeSettings();
     if (designOpen) setDesignPlace("issues");
@@ -2918,7 +2941,7 @@ function App() {
   // empty pane until it lands rather than a different screen.
   const shownSession =
     selectedSession ?? sessionIndexItems.find((i) => i.sessionId === selectedSessionId) ?? null;
-  const terminalSession = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen ? shownSession?.sessionId : null;
+  const terminalSession = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && !automationsOpen ? shownSession?.sessionId : null;
   const toolButton = (tab: PanelTab) => (
     <HeaderIconButton key={tab} label={PANEL_LABELS[tab]} expanded={visibleTool(tab)} onClick={() => tab === "design" && canvases?.[0] ? openSessionCanvas(canvases[0]) : showPanel(tab)}>
       <SessionToolIcon tab={tab} className="size-4" />
@@ -3169,12 +3192,20 @@ function App() {
   const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
-      place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
+      place={settingsOpen ? "settings" : automationsOpen ? "automations" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
       spaces={pagesEnabled}
       onHome={openRailHome}
       onDesign={openDesign}
       onSpaces={openSpaces}
       onIssues={openIssues}
+      onAutomations={() => {
+        closeSettings();
+        closePeek();
+        setDesignOpen(false);
+        setSpacesOpen(false);
+        setIssuesOpen(false);
+        setAutomationPlace(true);
+      }}
       onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>
@@ -3423,7 +3454,7 @@ function App() {
       updateManual={updateManual}
     />
   );
-  const floatShown = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab !== "chat";
+  const floatShown = !designOpen && !issuesOpen && !spacesOpen && !automationsOpen && !settingsOpen && viewTab !== "chat";
   const canvasFullTab = floatShown && viewTab === "design" && !!selectedCanvas;
   const floatingComposer = floatShown && (selectedItem || !selectedSessionId) && (
     <FloatingComposer
@@ -3478,6 +3509,8 @@ function App() {
       rail={rail}
       sidebarMode={sidebarMode}
       page={<>
+        {automationsOpen && <AutomationsPage key={activeServer} server={activeServer} projects={spaceProjects}
+          agents={enabledAgents} scoped={!!space} onSession={openAutomationSession} />}
         <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasComposerKey ? {
@@ -3509,7 +3542,7 @@ function App() {
             onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} />
         </MountOnce>
       )}</>}
-      pageOpen={canvasHome || spacesOpen}
+      pageOpen={automationsOpen || canvasHome || spacesOpen}
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
@@ -3538,7 +3571,7 @@ function App() {
               so the toggle no longer has a strip of its own to live in. */}
           <div className="flex shrink-0 items-center">
             {navigation}
-            <SidebarToggle onToggle={toggleSidebar} />
+            {!automationsOpen && <SidebarToggle onToggle={toggleSidebar} />}
           </div>
 
           {/* Divides the buttons from the tabs. Over the sidebar's edge it
@@ -3546,15 +3579,15 @@ function App() {
               sidebar, or a breadcrumb taking the tabs' place, it sits in the
               row before them. */}
           {/* Spaces draws its own sidebar, so its edge is `spacesDrawn`. */}
-          <span
+          {!automationsOpen && <span
             aria-hidden
             className={cn("toolbar-divider h-4 w-px shrink-0 bg-hairline", separatorX > 0 && "absolute")}
             style={separatorX ? { left: separatorX } : undefined}
-          />
+          />}
 
           {/* A hidden session has no sidebar row, so this is the way back to
               the crew it sits in. */}
-          {!designOpen && breadcrumb && (
+          {!automationsOpen && !designOpen && breadcrumb && (
             <button
               type="button"
               onClick={() =>
@@ -3568,7 +3601,7 @@ function App() {
           {/* Keep each strip's local state across page switches; hidden strips release their shortcuts. */}
           {canvasHome && !settingsOpen && <CanvasTabs library={canvasLibrary} alignX={tabsStart} />}
           <ViewTabs
-            active={!issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
+            active={!automationsOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
             sessionId={browserSessionId}
             title={viewTitle}
             repoTabs={!!shownSession}
@@ -3632,7 +3665,7 @@ function App() {
               onToggle={toggleCanvasControls}
             />
           )}
-          {spacesOpen || canvasHome ? null : issuesOpen
+          {automationsOpen || spacesOpen || canvasHome ? null : issuesOpen
             ? (
                 <>
                   {activeIssueTab.kind === "issue" && (
