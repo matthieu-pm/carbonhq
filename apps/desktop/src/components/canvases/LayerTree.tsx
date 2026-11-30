@@ -98,7 +98,8 @@ export const LayerTree = memo(function LayerTree({
               className="ce-layer-row"
               aria-pressed={selected.has(layer.id)}
               onClick={e => {
-                const from = e.shiftKey ? rows.findIndex(row => row.id === (anchor.current && selected.has(anchor.current) ? anchor.current : selected.values().next().value)) : -1;
+                const anchorId = anchor.current && selected.has(anchor.current) ? anchor.current : selected.values().next().value;
+                const from = e.shiftKey ? rows.findIndex(row => row.id === anchorId) : -1;
                 if (e.shiftKey && from >= 0) {
                   const to = range.first + i;
                   const ids = rows.slice(Math.min(from, to), Math.max(from, to) + 1).map(row => row.id);

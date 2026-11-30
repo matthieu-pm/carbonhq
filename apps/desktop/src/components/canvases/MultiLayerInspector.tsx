@@ -1,10 +1,11 @@
 import { changeShapeCount } from "./shapeTools";
 import type { ReactNode } from "react";
-import { blendModes, pixels, validDash, type Effect, type Document, type Layer, type TokenKind, usesFlow } from "./document";
+import { blendModes, filterDefaults, pixels, resolve, validDash, type Effect, type Document, type Layer, type TokenKind, usesFlow } from "./document";
 import { Choice, Field } from "./EditorControls";
 import type { Change } from "./CanvasTheme";
 import type { PageLayers } from "./graphicsScene";
 import { editLayers } from "./layerEdit";
+import { fillTypes, filterUnit, percentValue, strokeStyles } from "./effectOrder";
 import { SelectionColors } from "./SelectionColors";
 
 function commonValue(layers: Layer[], read: (layer: Layer) => string) {
@@ -22,14 +23,22 @@ export function MultiLayerInspector({ doc, layers, ids, tree, change, actions }:
     const dimension = key === "width" || key === "height";
     const value = commonValue(layers, l => l.style[key] ?? fallback);
     const mixedCorners = key === "borderRadius" && layers.some(l => corners.some(k => k in l.style && l.style[k] !== value));
+    function setStyle(l: Layer, v: string) {
+      const style = { ...l.style, [key]: v };
+      if (key === "borderRadius") for (const corner of corners) delete style[corner];
+      return { ...l, style };
+    }
+    const keys = key === "borderRadius" ? [key, ...corners] : [key];
+    const mixedBinding = (mixedCorners || value === undefined) && layers.some(l => keys.some(k => l.style[k]?.startsWith("@")));
     return <Field key={key} label={label} value={mixedCorners ? "" : value ?? ""}
       placeholder={mixedCorners || value === undefined ? "Mixed" : undefined} kinds={kinds} tokens={doc.tokens} unit={unit}
       valid={v => dimension && vectors ? pixels(v) > 0 : CSS.supports(key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()), v)}
-      onChange={v => update(l => {
-        const style = { ...l.style, [key]: v };
-        if (key === "borderRadius") for (const corner of corners) delete style[corner];
+      onChange={v => update(l => setStyle(l, v))}
+      onDetachMixed={mixedBinding ? () => update(l => {
+        const style = { ...l.style };
+        for (const k of keys) if (style[k]?.startsWith("@")) style[k] = resolve(style[k], doc.tokens);
         return { ...l, style };
-      })} />;
+      }) : undefined} />;
   };
   const choice = (key: string, label: string, options: string[]) => {
     const value = commonValue(layers, l => l.style[key] ?? options[0]);
@@ -40,28 +49,81 @@ export function MultiLayerInspector({ doc, layers, ids, tree, change, actions }:
     const active = (l: Layer) => l.effects.filter(e => e.enabled && e.kind === effect.kind);
     const slot = active(layers[0]).findIndex(e => e.id === effect.id);
     if (slot < 0 || !layers.every(l => active(l)[slot])) return;
-    const field = (key: string, label: string, css: string, kinds: TokenKind[] = [], unit = "") => {
-      const read = (l: Layer) => active(l)[slot].fields[key];
-      if (!layers.every(l => read(l) !== undefined)) return;
-      const value = commonValue(layers, read);
-      return <Field key={key} label={label} value={value ?? ""} placeholder="Mixed" kinds={kinds} tokens={doc.tokens}
-        unit={unit} allowEmpty={key === "dash"} valid={v => key === "dash" ? validDash(v)
-          : effect.kind === "Stroke" && key === "width" ? Number.isFinite(pixels(v)) : CSS.supports(css, v)}
-        onChange={v => update(l => {
-          const target = active(l)[slot];
-          return { ...l, effects: l.effects.map(e => e.id === target.id ? { ...e, fields: { ...e.fields, [key]: v } } : e) };
-        })} />;
+    const effects = layers.map(l => active(l)[slot]);
+    const targets = new Map(layers.map((l, i) => [l.id, effects[i].id]));
+    function modify(transform: (e: Effect) => Effect) {
+      update(l => ({ ...l, effects: l.effects.map(e => e.id === targets.get(l.id) ? transform(e) : e) }));
+    }
+    const patch = (fields: Record<string, string>) => modify(e => ({ ...e, fields: { ...e.fields, ...fields } }));
+    const effectChoice = (key: string, label: string, options: string[], fallback: string,
+      apply = (v: string) => patch({ [key]: v })) => {
+      const first = effects[0].fields[key] ?? fallback;
+      const mixed = effects.some(e => (e.fields[key] ?? fallback) !== first);
+      return <Choice label={label} value={mixed ? "" : first} options={options} mixed={mixed} onChange={apply} />;
     };
+    function sharedField(label: string, read: (e: Effect) => string | undefined, write: (e: Effect, v: string) => Effect,
+      kinds: TokenKind[], unit: string, valid: (v: string) => boolean, allowEmpty = false) {
+      const values = effects.map(read);
+      if (values.some(v => v === undefined)) return;
+      const mixed = values.some(v => v !== values[0]);
+      const mixedBinding = mixed && kinds.length > 0 && values.some(v => v?.startsWith("@"));
+      return <Field label={label} value={mixed ? "" : values[0] ?? ""} placeholder={mixed ? "Mixed" : undefined}
+        kinds={kinds} tokens={doc.tokens} unit={unit} allowEmpty={allowEmpty} valid={valid}
+        onDetachMixed={mixedBinding ? () => modify(e => {
+          const raw = read(e);
+          return raw?.startsWith("@") ? write(e, resolve(raw, doc.tokens)) : e;
+        }) : undefined}
+        onChange={v => modify(e => write(e, v))} />;
+    }
+    const field = (key: string, label: string, css: string, kinds: TokenKind[] = [], unit = "", fallback?: string) =>
+      sharedField(label, e => e.fields[key] ?? fallback, (e, v) => ({ ...e, fields: { ...e.fields, [key]: v } }), kinds, unit, v => {
+        if (key === "dash") return validDash(v);
+        if (key === "startAt" || key === "endAt") return percentValue.test(v);
+        if (key === "width" && effect.kind === "Stroke") return Number.isFinite(pixels(v));
+        if (key === "amount") return effects.every(e => CSS.supports("filter", e.fields.type + "(" + v + ")"));
+        return CSS.supports(css, v);
+      }, key === "dash");
+    function stopField(i: number, key: "at" | "color") {
+      const color = key === "color";
+      return sharedField(`Stop ${i + 1} ${color ? "color" : "position"}`, e => e.stops?.[i]?.[key], (e, v) => {
+        const stops = e.stops?.map((stop, j) => i === j ? { ...stop, [key]: v } : stop);
+        if (!color) stops?.sort((a, b) => parseFloat(a.at) - parseFloat(b.at));
+        return { ...e, stops };
+      }, color ? ["Color"] : [], color ? "" : "%", v => color ? CSS.supports("color", v) : percentValue.test(v));
+    }
     const fill = effect.kind === "Fill";
-    const hasColor = !fill || layers.every(l => active(l)[slot].fields.type !== "Image");
-    if (!fill && !effect.fields.color) return;
+    const filter = effect.kind === "Filter" || effect.kind === "Backdrop filter";
+    const gradients = fill && effects.every(e => ["Linear", "Radial", "Conic"].includes(e.fields.type));
+    const filterType = effects.every(e => e.fields.type === effect.fields.type) ? effect.fields.type : undefined;
     return <section className="ce-section" key={index}>
       <h3>{effect.kind}{active(layers[0]).length > 1 ? " " + (slot + 1) : ""}</h3>
-      {hasColor && field("color", effect.kind + " color", "color", ["Color"])}
-      {fill && field("opacity", "Fill opacity", "opacity", ["Opacity"], "%")}
+      {fill && effectChoice("type", "Fill type", fillTypes, "Solid")}
+      {(!fill || effects.every(e => e.fields.type !== "Image")) && field("color", effect.kind + " color", "color", ["Color"])}
+      {fill && field("opacity", "Fill opacity", "opacity", ["Opacity"], "%", "100%")}
+      {gradients && <>
+        {field("end", "End color", "color", ["Color"])}
+        {field("startAt", "Start position", "width", [], "%", "0%")}
+        {effect.stops?.map((stop, i) => effects.every(e => e.stops?.[i]) && <div className="ce-grid" key={stop.id}>
+          {stopField(i, "color")}{stopField(i, "at")}
+        </div>)}
+        {field("endAt", "End position", "width", [], "%", "100%")}
+        {effects.every(e => e.fields.type !== "Radial") && field("angle", "Angle", "rotate", [], "deg")}
+      </>}
+      {fill && effects.every(e => e.fields.type === "Image") && effectChoice("fit", "Image size", ["cover", "contain", "100% 100%", "auto"], "cover")}
       {field("width", effect.kind + " width", "border-width", [], "px")}
-      {effect.kind === "Stroke" && field("dash", "Dash", "stroke-dasharray")}
+      {effect.kind === "Stroke" && <>
+        {effectChoice("cap", "Cap", ["butt", "round", "square"], "butt")}
+        {effectChoice("join", "Join", ["miter", "round", "bevel"], "miter")}
+        {field("dash", "Dash", "stroke-dasharray")}
+      </>}
+      {(effect.kind === "Outline" || effect.kind === "Border") && effectChoice("style", "Style",
+        strokeStyles, "solid")}
+      {effect.kind === "Border" && effectChoice("sides", "Sides", ["All", "Top", "Right", "Bottom", "Left"], "All")}
       {effect.kind === "Outline" && field("offset", "Outline offset", "outline-offset", [], "px")}
+      {filter && <>
+        {effectChoice("type", "Filter", Object.keys(filterDefaults), "blur", type => patch({ type, amount: filterDefaults[type] }))}
+        {filterType && field("amount", "Amount", "filter", [], filterUnit(filterType))}
+      </>}
       {(effect.kind === "Shadow" || effect.kind === "Inner shadow") && <div className="ce-grid">
         {field("x", "Shadow X", "left", [], "px")}{field("y", "Shadow Y", "top", [], "px")}
         {field("blur", "Blur", "width", [], "px")}{!vectors && field("spread", "Spread", "left", [], "px")}

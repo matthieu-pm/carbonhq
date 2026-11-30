@@ -1,5 +1,5 @@
 import { degrees, newLayer, pixels, resolve, usesFlow, type Document, type Layer } from "./document";
-import { union, type Bounds, type PageLayers } from "./graphicsScene";
+import { intersection, union, type Bounds, type PageLayers } from "./graphicsScene";
 import { sizingOf } from "./layoutModel";
 import { measureExport } from "./measureExport";
 
@@ -15,6 +15,36 @@ export function selectionRoots(layers: Layer[], tree: PageLayers) {
     }
     return true;
   });
+}
+
+export function marqueeSelection(tree: PageLayers, parent: string | null, area: Bounds, boundsOf: (id: string) => Bounds | undefined) {
+  function childArea(layer: Layer, area: Bounds, box: Bounds | undefined) {
+    return box && layer.style.overflow && layer.style.overflow !== "visible" ? intersection(area, box) : area;
+  }
+  for (let id = parent; id; ) {
+    const layer = tree.byId.get(id)!;
+    area = childArea(layer, area, boundsOf(id));
+    id = layer.parent;
+  }
+  const ids: string[] = [];
+  function visit(parent: string | null, area: Bounds) {
+    if (!area.w || !area.h) return;
+    for (const layer of tree.children.get(parent) ?? []) {
+      const box = boundsOf(layer.id);
+      if (box) {
+        const overlap = intersection(area, box);
+        const inside = box.x >= area.x && box.y >= area.y &&
+          box.x + box.w <= area.x + area.w && box.y + box.h <= area.y + area.h;
+        if (overlap.w && overlap.h && (inside || !tree.children.has(layer.id))) {
+          ids.push(layer.id);
+          continue;
+        }
+      }
+      if (tree.children.has(layer.id)) visit(layer.id, childArea(layer, area, box));
+    }
+  }
+  visit(parent, area);
+  return ids;
 }
 
 function rotatedBounds(box: Bounds, angle: number): Bounds {
@@ -42,6 +72,8 @@ export function wrapLayers(doc: Document, layers: Layer[], boxes: Map<string, Bo
     const wrapper = newLayer("Frame", set[0].page, parent, bounds.x, bounds.y);
     wrapper.name = kind;
     wrapper.effects = [];
+    // Imported text can inherit typography through several containers.
+    for (const key of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textAlign"]) delete wrapper.style[key];
     wrapper.style.width = Math.max(1, bounds.w) + "px";
     wrapper.style.height = Math.max(1, bounds.h) + "px";
     if (kind === "Group") {
@@ -103,25 +135,25 @@ export function measureSelection(doc: Document, layers: Layer[], tree: PageLayer
 }
 
 export function preservesFlow(next: Document, layers: Layer[], tree: PageLayers, board: HTMLElement, before: Map<string, Bounds>) {
-  const parents = new Set<Layer>();
+  const parents = new Map<string, Layer>();
   for (const layer of layers) {
     const parent = layer.parent && tree.byId.get(layer.parent);
-    if (parent && usesFlow(parent)) parents.add(parent);
+    if (parent && usesFlow(parent)) parents.set(parent.id, parent);
   }
   if (!parents.size) return true;
-  const after = measureSelection(next, [...parents], tree, board);
+  const after = measureSelection(next, [...parents.values()], tree, board);
   const same = (a: Bounds | undefined, b: Bounds | undefined) => a && b &&
     Math.abs(a.x - b.x) < 0.1 && Math.abs(a.y - b.y) < 0.1 &&
     Math.abs(a.w - b.w) < 0.1 && Math.abs(a.h - b.h) < 0.1;
-  for (const parent of parents) {
+  for (const parent of parents.values()) {
     if (!same(before.get(parent.id), after.get(parent.id))) return false;
-    for (const child of next.elements) {
-      if (child.parent !== parent.id) continue;
-      const expected = before.get(child.id) ?? {
-        x: child.x, y: child.y, w: pixels(child.style.width), h: pixels(child.style.height),
-      };
-      if (!same(expected, after.get(child.id))) return false;
-    }
+  }
+  for (const child of next.elements) {
+    if (!child.parent || !parents.has(child.parent)) continue;
+    const expected = before.get(child.id) ?? {
+      x: child.x, y: child.y, w: pixels(child.style.width), h: pixels(child.style.height),
+    };
+    if (!same(expected, after.get(child.id))) return false;
   }
   return true;
 }

@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { VectorOverlay, type VectorControls } from "./VectorOverlay";
 import { VectorShape } from "./VectorShape";
 import { commitPreview } from "./geometryPreview";
+import { marqueeSelection } from "./layerSelection";
 import { editLayer } from "./layerEdit";
 import {
   createContext,
@@ -310,12 +311,12 @@ export function CanvasBoard({
       : bounds && { x: view.x + bounds.x * view.zoom, y: view.y + bounds.y * view.zoom, width: bounds.w * view.zoom, height: bounds.h * view.zoom };
     return rect ? { target: { kind: "element", selector: layer.id, tag: layer.kind, text: layer.name }, rect } : null;
   }
-  function visibleBoxes() {
+  function visibleBoxes(nodes: Iterable<HTMLElement> = board.current!.querySelectorAll<HTMLElement>(".ce-world [data-layer]")) {
     const el = board.current!;
     const rect = el.getBoundingClientRect();
     const view = camera.get();
     const boxes = new Map<string, Bounds>();
-    for (const node of el.querySelectorAll<HTMLElement>(".ce-world [data-layer]")) {
+    for (const node of nodes) {
       const b = node.getBoundingClientRect();
       boxes.set(node.dataset.layer!, { x: (b.x - rect.x - view.x) / view.zoom, y: (b.y - rect.y - view.y) / view.zoom,
         w: b.width / view.zoom, h: b.height / view.zoom });
@@ -326,25 +327,14 @@ export function CanvasBoard({
     const area = { x: g.local.x + Math.min(0, g.delta.x), y: g.local.y + Math.min(0, g.delta.y),
       w: Math.abs(g.delta.x), h: Math.abs(g.delta.y) };
     const dom = visibleBoxes();
-    const ids: string[] = [];
-    function visit(l: Layer) {
-      const b = dom.get(l.id) ?? savedScene.byId.get(l.id)?.layout;
-      const kids = tree.children.get(l.id);
-      if (b && intersection(area, b).w > 0 && intersection(area, b).h > 0 &&
-        (!kids || (b.x >= area.x && b.y >= area.y && b.x + b.w <= area.x + area.w && b.y + b.h <= area.y + area.h))) {
-        ids.push(l.id);
-      } else {
-        kids?.forEach(visit);
-      }
-    }
-    tree.children.get(g.parent)?.forEach(visit);
-    return ids;
+    return marqueeSelection(tree, g.parent, area, id => dom.get(id) ?? savedScene.byId.get(id)?.layout);
   }
   const [multiBoxes, setMultiBoxes] = useState<Bounds[]>([]);
   useLayoutEffect(() => {
     if (selection.size < 2) return;
+    const nodes = Array.from(board.current!.querySelectorAll<HTMLElement>(".ce-world [data-layer]")).filter(el => selection.has(el.dataset.layer!));
     const update = () => {
-      const dom = visibleBoxes();
+      const dom = visibleBoxes(nodes);
       const boxes: Bounds[] = [];
       for (const id of selection) {
         const b = dom.get(id) ?? scene.byId.get(id)?.layout;
@@ -354,9 +344,7 @@ export function CanvasBoard({
     };
     update();
     const observer = new ResizeObserver(update);
-    for (const el of board.current!.querySelectorAll<HTMLElement>(".ce-world [data-layer]")) {
-      if (selection.has(el.dataset.layer!)) observer.observe(el);
-    }
+    for (const el of nodes) observer.observe(el);
     return () => observer.disconnect();
   }, [selection, scene, viewport, camera, graphics, size]);
   function down(e: PointerEvent<HTMLDivElement>) {
