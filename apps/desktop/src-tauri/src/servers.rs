@@ -1288,6 +1288,129 @@ async fn download_file(server: &str, path: &str) -> Result<(String, Vec<u8>), St
     Ok((kind, body.to_vec()))
 }
 
+/// One request from a Studio page on the webview's `carbonstudio://` scheme,
+/// answered by the owning server's `/studio/<video>/…` route. The host names
+/// both, `<server>--<video>`, so each video's Studio is an origin of its own
+/// and never the app's: it reaches no Tauri command and no other page's
+/// storage. The token rides a header here and never a URL the page holds.
+///
+/// Studio's buffered scheme uses revision polling for external edits.
+pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let empty = |status: StatusCode| Response::builder().status(status).body(Vec::new()).unwrap_or_default();
+    let host = request.uri().host().unwrap_or_default().to_string();
+    let Some((server, video)) = host.split_once("--") else { return empty(StatusCode::NOT_FOUND) };
+    // The preview's shadow DOM samples this image for both its static and animated logo.
+    let path = request.uri().path();
+    if path == "/carbon/logomark.svg" || (path.starts_with("/editor-assets/loading-wordmark-") && path.ends_with(".svg")) {
+        if !matches!(request.method().as_str(), "GET" | "HEAD") {
+            return empty(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        static LOGO: LazyLock<String> = LazyLock::new(|| {
+            include_str!("../../public/assets/icon.svg").replace(
+                "</svg>",
+                "<style>@media(prefers-color-scheme:dark){path{fill:white}}</style></svg>",
+            )
+        });
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "image/svg+xml")
+            .header(header::CONTENT_LENGTH, LOGO.len())
+            .body(if request.method() == "HEAD" { Vec::new() } else { LOGO.as_bytes().to_vec() })
+            .unwrap_or_default();
+    }
+    let streaming = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if streaming {
+        return empty(StatusCode::NO_CONTENT);
+    }
+    let Ok((base, token)) = http_base(server) else { return empty(StatusCode::SERVICE_UNAVAILABLE) };
+    let target = request.uri().path_and_query().map_or("/".to_string(), |p| p.as_str().to_string());
+    // Studio resolves the custom-scheme media URL as a relative clip path.
+    // Unwrap only this project's own preview origin.
+    let prefix = format!("/api/projects/{video}/preview/carbonstudio%3A//{host}/api/projects/{video}/preview/");
+    let target = match target.strip_prefix(&prefix) {
+        Some(asset) => format!("/api/projects/{video}/preview/{asset}"),
+        None => target,
+    };
+    let Ok(method) = reqwest::Method::from_bytes(request.method().as_str().as_bytes()) else {
+        return empty(StatusCode::METHOD_NOT_ALLOWED);
+    };
+    let head = method == reqwest::Method::HEAD;
+    let mut outgoing = studio_client().request(method, format!("{base}/studio/{video}{target}")).bearer_auth(token);
+    for (name, value) in request.headers() {
+        let skip = matches!(
+            name.as_str(),
+            "host" | "origin" | "referer" | "cookie" | "authorization" | "connection" | "content-length" | "accept-encoding"
+        );
+        if !skip {
+            outgoing = outgoing.header(name.as_str(), value.as_bytes());
+        }
+    }
+    let answered = match outgoing.body(request.into_body()).send().await {
+        Ok(answered) => answered,
+        Err(e) => {
+            eprintln!("[carbonstudio {server}] {target}: {e}");
+            return empty(StatusCode::BAD_GATEWAY);
+        }
+    };
+    let mut response = Response::builder().status(answered.status().as_u16());
+    for (name, value) in answered.headers() {
+        if matches!(name.as_str(), "connection" | "transfer-encoding" | "content-length" | "keep-alive") {
+            continue;
+        }
+        // The daemon names itself in an absolute redirect; the page knows it
+        // by this origin alone.
+        if name == reqwest::header::LOCATION {
+            let location = value.to_str().unwrap_or_default();
+            if location.starts_with('/') && !location.starts_with("//") {
+                response = response.header("location", location);
+            } else if let Ok(url) = reqwest::Url::parse(location) {
+                if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
+                    return empty(StatusCode::BAD_GATEWAY);
+                }
+                if url.path().starts_with("//") {
+                    return empty(StatusCode::BAD_GATEWAY);
+                }
+                let location = match url.query() {
+                    Some(query) => format!("{}?{query}", url.path()),
+                    None => url.path().to_string(),
+                };
+                response = response.header("location", location);
+            } else {
+                return empty(StatusCode::BAD_GATEWAY);
+            }
+            continue;
+        }
+        response = response.header(name.as_str(), value.as_bytes());
+    }
+    if head {
+        if let Some(length) = answered.headers().get(header::CONTENT_LENGTH) {
+            response = response.header(header::CONTENT_LENGTH, length);
+        }
+        return response.body(Vec::new()).unwrap_or_default();
+    }
+    let Ok(bytes) = answered.bytes().await else { return empty(StatusCode::BAD_GATEWAY) };
+    let mut body = bytes.to_vec();
+    if target.starts_with("/?embed") {
+        body = String::from_utf8_lossy(&body).replacen("<head>", &format!("<head>{}", include_str!("videos/embed.html")), 1).into_bytes();
+    }
+    response.header(header::CONTENT_LENGTH, body.len()).body(body).unwrap_or_default()
+}
+
+/// A client that never follows a redirect: the Studio page must see each one
+/// at its own URL, or its relative paths resolve against the wrong place.
+fn studio_client() -> &'static reqwest::Client {
+    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        // Installs the TLS provider every client here relies on.
+        let _ = crate::http();
+        reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().expect("Studio HTTP client")
+    });
+    &CLIENT
+}
+
 /// The `http(s)://` address and token of a connected server, for the routes
 /// it serves beside its socket.
 fn http_base(server: &str) -> Result<(String, String), String> {

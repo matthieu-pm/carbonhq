@@ -13,7 +13,7 @@ import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 import type { PageBodyFormat } from "@/types/events";
 import type { ServerId } from "@/lib/transport";
 
-export const SECTION_IDS = ["all", "pages", "slides", "images", "drive", "linear", "trash"] as const;
+export const SECTION_IDS = ["all", "pages", "slides", "images", "videos", "drive", "linear", "trash"] as const;
 export type Section = (typeof SECTION_IDS)[number];
 const FILTER_IDS = ["all", "favorites", "recent"] as const;
 export type Filter = (typeof FILTER_IDS)[number];
@@ -31,7 +31,11 @@ export type SpaceView = {
 /// its document has been read back; `revision` pins a cited snapshot.
 export type TabPage = { id: string; server: ServerId; revision?: number; format?: PageBodyFormat; title: string };
 
-export type SpaceTab = { id: string; view: SpaceView; page: TabPage | null };
+/// A saved video shown in a tab, open in its editor.
+export type TabVideo = { id: string; server: ServerId; title: string };
+
+/// A tab shows a Page, a video, or neither; never both.
+export type SpaceTab = { id: string; view: SpaceView; page: TabPage | null; video?: TabVideo | null };
 
 export type SpaceTabsState = { tabs: SpaceTab[]; active: string };
 
@@ -69,15 +73,27 @@ export function openPageTab(state: SpaceTabsState, page: TabPage, id: string): S
   const at = state.tabs.findIndex((t) => t.id === state.active);
   const from = state.tabs[at];
   const tabs = [...state.tabs];
-  tabs.splice(at + 1, 0, { id, view: from?.view ?? FRESH_VIEW, page });
+  tabs.splice(at + 1, 0, { id, view: from?.view ?? FRESH_VIEW, page, video: null });
   return { tabs, active: id };
 }
 
-/// Points a tab at a list, dropping any Page it showed.
+/// Opens a video in its own tab, or moves to the tab already editing it: one
+/// Studio per video, since two would save over each other.
+export function openVideoTab(state: SpaceTabsState, video: TabVideo, id: string): SpaceTabsState {
+  const open = state.tabs.find((t) => t.video && t.video.id === video.id && t.video.server === video.server);
+  if (open) return { ...state, active: open.id };
+  const at = state.tabs.findIndex((t) => t.id === state.active);
+  const from = state.tabs[at];
+  const tabs = [...state.tabs];
+  tabs.splice(at + 1, 0, { id, view: from?.view ?? FRESH_VIEW, page: null, video });
+  return { tabs, active: id };
+}
+
+/// Points a tab at a list, dropping any Page or video it showed.
 export function navigateSpaceTab(state: SpaceTabsState, id: string, patch: Partial<SpaceView>): SpaceTabsState {
   return {
     ...state,
-    tabs: state.tabs.map((t) => (t.id === id ? { ...t, view: { ...t.view, ...patch }, page: null } : t)),
+    tabs: state.tabs.map((t) => (t.id === id ? { ...t, view: { ...t.view, ...patch }, page: null, video: null } : t)),
   };
 }
 
@@ -101,6 +117,17 @@ export function setPageTabTitle(state: SpaceTabsState, page: Omit<TabPage, "titl
     if (!t.page || t.page.id !== page.id || t.page.server !== page.server || (t.page.title === title && (!format || t.page.format === format))) return t;
     changed = true;
     return { ...t, page: { ...t.page, title, ...(format ? { format } : {}) } };
+  });
+  return changed ? { ...state, tabs } : state;
+}
+
+/// Renames every tab editing this video, once its record has been read.
+export function setVideoTabTitle(state: SpaceTabsState, video: Omit<TabVideo, "title">, title: string): SpaceTabsState {
+  let changed = false;
+  const tabs = state.tabs.map((t) => {
+    if (!t.video || t.video.id !== video.id || t.video.server !== video.server || t.video.title === title) return t;
+    changed = true;
+    return { ...t, video: { ...t.video, title } };
   });
   return changed ? { ...state, tabs } : state;
 }
@@ -155,7 +182,11 @@ export function coerceSpaceTabs(raw: unknown): SpaceTabsState {
     const page: TabPage | null = p && typeof p === "object" && typeof p.id === "string" && typeof p.server === "string"
       ? { id: p.id, server: p.server, ...(p.format === "opf" ? { format: p.format } : {}), title: typeof p.title === "string" ? p.title : "Untitled", ...(typeof p.revision === "number" ? { revision: p.revision } : {}) }
       : null;
-    kept.push({ id: t.id, view: coerceView(t.view), page });
+    const v = t.video;
+    const video: TabVideo | null = !page && v && typeof v === "object" && typeof v.id === "string" && typeof v.server === "string"
+      ? { id: v.id, server: v.server, title: typeof v.title === "string" ? v.title : "Video" }
+      : null;
+    kept.push({ id: t.id, view: coerceView(t.view), page, video });
     seen.add(t.id);
   }
   if (!kept.length) return initialSpaceTabs();

@@ -1265,7 +1265,8 @@ fn screenshot_size(session: &str) -> (u32, u32) {
 
 /// Where a session's recordings go, deleted with it (`delete_recordings`).
 fn recordings_dir(session: &str) -> PathBuf {
-    browser_dir().join("recordings").join(session)
+    let browser = crate::store::home_override().map(|home| home.join("browser")).unwrap_or_else(browser_dir);
+    browser.join("recordings").join(session)
 }
 
 /// Where Ask's crops wait for their send, deleted with the session. Read by
