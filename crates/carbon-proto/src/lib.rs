@@ -1504,6 +1504,10 @@ mod tests {
         let lookup = fonts(false);
         assert_eq!(lookup.version(), 29);
         assert_eq!(fonts(true).version(), 29);
+        let styles = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Styles { ids: vec!["layer".into()] }, ..canvas.clone()
+        });
+        assert_eq!(styles.version(), 29);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
             ..canvas.clone()
@@ -1594,7 +1598,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();

@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { degrees, percent, resolve, type Layer, type Token } from "./document";
+import { degrees, percent, resolve, vectorShadowFilter, type Layer, type Token } from "./document";
 
 export function VectorShape({ layer, tokens, zoom }: { layer: Layer; tokens: Token[]; zoom: number }) {
   const id = useId();
@@ -22,13 +22,7 @@ export function VectorShape({ layer, tokens, zoom }: { layer: Layer; tokens: Tok
   const dx = Math.sin(angle),
     dy = -Math.cos(angle);
   const length = Math.abs(dx) * path.width + Math.abs(dy) * path.height;
-  const filter = layer.effects
-    .filter((e) => e.enabled && e.kind === "Shadow")
-    .map((e) => {
-      const { x, y, blur, color } = fields(e.fields);
-      return `drop-shadow(${x} ${y} ${blur} ${color})`;
-    })
-    .join(" ");
+  const filter = vectorShadowFilter(layer, tokens);
   const open =
     stroke && parseFloat(s.width) > 0 && parseFloat(s.width) * zoom < 6
       ? path.d

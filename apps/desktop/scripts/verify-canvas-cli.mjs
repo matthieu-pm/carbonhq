@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, rm, writeFile, access, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile, readFile, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -140,6 +140,11 @@ try {
   run(["layer", "nudge", frame, "3", "-2"]);
   run(["layer", "resize", frame, "375px", "812px"]);
   run(["layer", "parent", frame, frame], /hierarchy/i);
+  const component = id("layer", "add", "React", page, "--parent", frame);
+  run(["layer", "sizing", component, "height", "hug"]);
+  for (const ids of [[text, component], [component, text]])
+    run(["styles", ...ids], /only the open board can measure/);
+  run(["layer", "remove", component]);
   const token = id("token", "add", "Radius", "Card", "12");
   run(["token", "rename", token, "Corner"]);
   const copy = id("token", "duplicate", token);
@@ -147,11 +152,29 @@ try {
   run(["token", "remove", copy]);
   run(["token", "apply", token, frame, "borderRadius"]);
   run(["token", "set", token, "24"]);
+  const styles = run(["styles", frame, text]).data;
+  assert.equal(styles[frame]["border-top-left-radius"], "24px");
+  assert.equal(styles[frame].width, "375px");
+  assert.equal(styles[text]["white-space"], "pre-wrap");
+  const jsx = run(["export-jsx", frame]).data.jsx;
+  assert.match(jsx, /var\(--Corner\)/);
+  assert.ok(jsx.includes(JSON.stringify(text)) && jsx.includes('"Continue"'));
   run(["token", "remove", token]);
   const effect = id("effect", "add", frame, "Fill");
   const file = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
   await writeFile(path.join(project, "fill.png"), file);
   run(["effect", "image", frame, effect, "fill.png"]);
+  const output = path.join(home, "exported.png");
+  run(["fill-image", frame, "--effect", effect, "--out", output]);
+  assert.deepEqual(await readFile(output), file);
+  const jsxPath = path.join(home, "Frame.jsx");
+  const exported = run(["export-jsx", frame, "--no-ids", "--tailwind", "--out", jsxPath]);
+  assert.equal(await readFile(jsxPath, "utf8"), exported.data.jsx);
+  assert.match(exported.data.jsx, /className=/);
+  assert.match(exported.data.jsx, /data:image\/png/);
+  assert.doesNotMatch(exported.data.jsx, / id=/);
+  assert.match(run(["styles", frame]).data[frame].width, /px$/);
+
   assert.equal(run(["effect", "list", frame]).data[0].fields.image, "data:image/png;base64," + file.toString("base64"));
   run(["effect", "set", frame, effect, "type", "Linear"]);
   const stop = id("effect", "add-stop", frame, effect, "#abc", "50%");
@@ -268,6 +291,7 @@ try {
   assert.match(video.poster,/^data:image\/jpeg;base64,/);
   const saved = run(["read"]);
   const committed = run(["preview","save"]).revision;
+  assert.ok(run(["export-jsx",videoId]).data.jsx.includes("poster={" + JSON.stringify(video.poster) + "}"));
   assert.equal(run(["layer","measure",image]).data.width,1);
   run(["--revision",saved.revision,"layer","shape-count",star,"11"], /revision changed/i);
   run(["--revision",committed,"layer","shape-count",star,"11"]);

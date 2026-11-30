@@ -59,7 +59,10 @@ const AGENT: &str = include_str!("canvas_agent.generated.js");
 
 fn needs_renderer(command: &Cmd) -> bool {
     match command {
-        Cmd::ExportSvg(_) | Cmd::Effect(EffectAction::Opacity { .. }) => true,
+        Cmd::ExportSvg(_)
+        | Cmd::Styles { .. }
+        | Cmd::ExportJsx { .. }
+        | Cmd::Effect(EffectAction::Opacity { .. }) => true,
         Cmd::Layer(a) => {
             matches!(
                 a,
@@ -649,6 +652,9 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
                 &req.command,
                 Read | Fonts { used: true, .. } | ImportSvg(_)
                     | ExportSvg(_)
+                    | Styles { .. }
+                    | ExportJsx { .. }
+                    | FillImage { .. }
                     | Page(_)
                     | Layer(_)
                     | Effect(_)

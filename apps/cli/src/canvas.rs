@@ -103,6 +103,71 @@ fn read_source(
     }
 }
 
+/// Reserve the main filename first so the filesystem resolves aliases before any source is written.
+fn write_component_tree(
+    output: &std::path::Path,
+    markup: &str,
+    files: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    use std::fs::{self, File, OpenOptions};
+    use std::io::{self, Write};
+    use std::os::unix::fs::MetadataExt;
+
+    let parent = output.parent().unwrap_or(std::path::Path::new("."));
+    let mut created = Vec::new();
+    let mut write = || -> io::Result<()> {
+        let mut main = match File::create_new(output) {
+            Ok(file) => {
+                created.push(output.to_owned());
+                file
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => OpenOptions::new().write(true).open(output)?,
+            Err(e) => return Err(e),
+        };
+        let target = main.metadata()?;
+        let mut companions = Vec::new();
+        for (name, content) in files {
+            let valid = name.split_once('.').is_some_and(|(stem, ext)| {
+                matches!(ext, "css" | "tsx")
+                    && stem.strip_prefix("CanvasLayer").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            });
+            if !valid {
+                return Err(io::Error::other("Invalid component filename"));
+            }
+            let source = content.as_str().ok_or_else(|| io::Error::other("Missing component source"))?;
+            let path = parent.join(name);
+            match File::create_new(&path) {
+                Ok(file) => {
+                    created.push(path);
+                    companions.push((file, source));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    let existing = fs::metadata(&path)?;
+                    if existing.dev() == target.dev() && existing.ino() == target.ino() {
+                        return Err(io::Error::other("Output collides with a component filename"));
+                    }
+                    if fs::read(&path)? != source.as_bytes() {
+                        return Err(io::Error::other(format!("Component already exists: {}", path.display())));
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        for (mut file, source) in companions {
+            file.write_all(source.as_bytes())?;
+        }
+        main.write_all(markup.as_bytes())?;
+        main.set_len(markup.len() as u64)
+    };
+    if let Err(error) = write() {
+        for path in created {
+            let _ = fs::remove_file(path);
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 /// Serve the guide locally and send canvas operations to the target machine.
 pub fn run(args: CanvasArgs) -> Result<(), String> {
     use clap::ValueEnum;
@@ -131,6 +196,8 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
         }
     }
     let mut output = None;
+    let mut image_output = None;
+    let mut jsx = false;
     match &mut command {
         CanvasCommand::ImportSvg(a)
         | CanvasCommand::Preview {
@@ -159,6 +226,11 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
             if markup.len() > 5 << 20 {
                 return Err("SVG exceeds 5 MB".into());
             }
+        }
+        CanvasCommand::FillImage { out, .. } => image_output = Some(std::mem::take(out)),
+        CanvasCommand::ExportJsx { out, .. } => {
+            jsx = true;
+            output = out.take();
         }
         CanvasCommand::ExportSvg(a)
         | CanvasCommand::Preview {
@@ -217,12 +289,27 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
     };
     match super::send(Request::Canvas(request))? {
         Response::Canvas { data } => {
+            if let Some(path) = image_output {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let encoded = data
+                    .pointer("/data/base64")
+                    .and_then(|v| v.as_str())
+                    .ok_or("Missing fill image")?;
+                let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                println!("{}", serde_json::json!({"path":path}));
+                return Ok(());
+            }
             if let Some(path) = output {
                 let markup = data
-                    .pointer("/data/markup")
+                    .pointer(if jsx { "/data/jsx" } else { "/data/markup" })
                     .and_then(|v| v.as_str())
-                    .ok_or("Missing SVG markup")?;
-                std::fs::write(path, markup).map_err(|e| e.to_string())?;
+                    .ok_or("Missing exported markup")?;
+                if let Some(files) = data.pointer("/data/files").and_then(|v| v.as_object()).filter(|f| jsx && !f.is_empty()) {
+                    write_component_tree(std::path::Path::new(&path), markup, files)?;
+                } else {
+                    std::fs::write(path, markup).map_err(|e| e.to_string())?;
+                }
             }
             let json = if compact {
                 serde_json::to_string(&data)
@@ -298,6 +385,23 @@ mod tests {
         assert!(parses(&["carbon", "canvas", "fonts", "--used"]));
         assert!(!parses(&["carbon", "canvas", "fonts"]));
         assert!(!parses(&["carbon", "canvas", "fonts", "--used", "serif"]));
+    }
+
+    #[test]
+    fn component_export_rolls_back_on_output_aliases_and_conflicts() {
+        let dir = std::env::temp_dir().join(format!("canvas-export-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let output = dir.join("Design.tsx");
+        let files = serde_json::json!({"CanvasLayer1.css":"css", "CanvasLayer1.tsx":"component"});
+        let files = files.as_object().unwrap();
+        let component = dir.join("CanvasLayer1.tsx");
+        std::fs::write(&component, "existing").unwrap();
+        assert!(super::write_component_tree(&output, "main", files).is_err());
+        assert!(!output.exists() && !dir.join("CanvasLayer1.css").exists());
+        std::fs::hard_link(&component, &output).unwrap();
+        assert!(super::write_component_tree(&output, "main", files).unwrap_err().contains("collides"));
+        assert_eq!(std::fs::read_to_string(component).unwrap(), "existing");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

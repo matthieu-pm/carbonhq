@@ -339,6 +339,13 @@ Apply several edits at one revision with `layer style ID width=240px height=80px
 
 Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to import editable shapes. Use `canvas export-svg LAYER --out PATH` to save locally, or omit `--out` for JSON markup. Both commands also work under `canvas preview`.
 
+When implementing a canvas design in a codebase, use the exact exported layout, CSS and assets. Translate these values into the project's components, tokens and styling conventions. Use screenshots for visual verification. Do not estimate dimensions or colors from pixels.
+
+- `carbon canvas export-jsx LAYER [--no-ids] [--tailwind] [--out PATH]` returns JSX in `data.jsx`. Token references use CSS variables named for the canvas tokens. Tailwind mode uses arbitrary-property utilities with inline styles for complex values. A selected React layer returns its TSX source and optional `data.css`. Nested React components appear in `data.files`. With `--out`, choose an output directory with room for the companion files.
+- `carbon canvas styles ID [ID…]` returns computed CSS keyed by layer ID. Pass `--board-size`, `--viewport` and `--board-font` to match the target layout when measuring percentages and content-sized layers.
+- `carbon canvas fill-image LAYER [--effect ID] --out PATH` saves the original image bytes locally. Omit the effect ID to select the first enabled image fill.
+
+
 When editing a frame for a user, build it in view with `preview layer` and `preview effect`. Each command updates the open board. Use the returned IDs for subsequent edits. `preview read` includes your unsaved layers. Finish with `preview save` to commit the edits together or `preview cancel` to discard them. All Carbon harnesses supply the session ID. Ending the turn discards pending edits.
 
 Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands for document edits. Use `--help` on a group to discover its actions. Headless edits work on the target machine, including with `--machine`.

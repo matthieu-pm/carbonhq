@@ -79,6 +79,33 @@ pub enum CanvasCommand {
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
     ExportSvg(ExportSvg),
+    /// Export a layer subtree as React JSX.
+    ExportJsx {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        no_ids: bool,
+        #[cfg_attr(feature = "clap", arg(long))]
+        #[serde(default)]
+        tailwind: bool,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        out: Option<String>,
+    },
+    /// Read computed CSS for one or more layers.
+    Styles {
+        #[cfg_attr(feature = "clap", arg(required = true, num_args = 1..))]
+        ids: Vec<String>,
+    },
+    /// Save the original image from a fill.
+    FillImage {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        effect: Option<String>,
+        #[serde(skip)]
+        #[cfg_attr(feature = "clap", arg(long))]
+        out: String,
+    },
     /// List attached projects that can own canvases.
     Projects,
     /// Attach the selected project to Carbon.
@@ -848,6 +875,7 @@ impl CanvasCommand {
             Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
             Self::Page(PageAction::Move { .. } | PageAction::Icon { .. } | PageAction::Divider(_)) => true,
             Self::Fonts { .. } => true,
+            Self::ExportJsx { .. } | Self::Styles { .. } | Self::FillImage { .. } => true,
             _ => false,
         }
     }
