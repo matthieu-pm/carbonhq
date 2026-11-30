@@ -889,6 +889,7 @@ async fn request_line(stream: &TcpStream) -> Option<String> {
 /// An HTTP request head: its target, the bearer token if one was sent, and
 /// the body length it declared.
 struct Head {
+    range: Option<String>,
     target: String,
     bearer: Option<String>,
     length: Option<u64>,
@@ -903,7 +904,7 @@ async fn read_head(
 
     let mut reader = BufReader::new(stream.take(FILE_HEAD_LIMIT));
     let mut line = String::new();
-    let (mut bearer, mut length) = (None, None);
+    let (mut bearer, mut length, mut range) = (None, None, None);
     // The rest of the head is read too, so closing does not reset the
     // connection under a response the client has not finished reading.
     let head = async {
@@ -916,6 +917,8 @@ async fn read_head(
             if let Some((name, value)) = header.split_once(':') {
                 if name.eq_ignore_ascii_case("authorization") {
                     bearer = value.trim().strip_prefix("Bearer ").map(str::to_string);
+                } else if name.eq_ignore_ascii_case("range") {
+                    range = Some(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("content-length") {
                     length = value.trim().parse().ok();
                 }
@@ -927,7 +930,7 @@ async fn read_head(
         anyhow::bail!("request head over {FILE_HEAD_LIMIT} bytes");
     }
     let target = line.split(' ').nth(1).unwrap_or_default().to_string();
-    Ok((Head { target, bearer, length }, reader))
+    Ok((Head { target, bearer, length, range }, reader))
 }
 
 /// `POST /upload?name=…`: a file attached on another machine, written under
@@ -985,17 +988,8 @@ async fn upload(stream: TcpStream, token: &str) -> Result<()> {
     Ok(())
 }
 
-/// `GET /file?token=…&path=…`: what `convertFileSrc` serves inside the desktop
-/// app — attached images, browser recordings and screenshots — for a client
-/// elsewhere. An
-/// `<img>` cannot set a header, hence the token in the query; a client that
-/// can sends `Authorization: Bearer …` instead and leaves it out of the URL.
-///
-/// Confined to those three directories, plus videos `read_file` handed out, by
-/// **canonical** path, so neither `..` nor a symlink inside one reaches
-/// anything else.
-// ponytail: no Range support, so a long video plays but cannot seek; add it
-// when recordings are viewed remotely.
+/// Streams a permitted file or a bounded byte range. Browser media requests can
+/// seek without downloading the whole recording through the desktop webview.
 async fn file(stream: TcpStream, token: &str) -> Result<()> {
     use tokio::io::AsyncWriteExt;
 
@@ -1024,15 +1018,35 @@ async fn file(stream: TcpStream, token: &str) -> Result<()> {
     };
 
     let mut body = tokio::fs::File::open(&path).await?;
-    let len = body.metadata().await?.len();
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let size = body.metadata().await?.len();
+    let (status, range_header, len) = if let Some(range) = &head.range {
+        let Some((start, len)) = file_range(range, size) else {
+            let response = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            stream.write_all(response.as_bytes()).await?;
+            return Ok(());
+        };
+        body.seek(std::io::SeekFrom::Start(start)).await?;
+        let end = start + len - 1;
+        ("206 Partial Content", format!("Content-Range: bytes {start}-{end}/{size}\r\n"), len)
+    } else {
+        ("200 OK", String::new(), size)
+    };
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{range_header}Accept-Ranges: bytes\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
         content_type(&path)
     );
     stream.write_all(head.as_bytes()).await?;
-    tokio::io::copy(&mut body, &mut stream).await?;
+    tokio::io::copy(&mut body.take(len), &mut stream).await?;
     stream.shutdown().await.ok();
     Ok(())
+}
+
+/// WebKit asks for open-ended ranges through a custom scheme that buffers each reply.
+fn file_range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let ranges = http_range::HttpRange::parse(header, size).ok()?;
+    let range = ranges.first()?;
+    (range.length > 0).then(|| (range.start, range.length.min(2 << 20)))
 }
 
 /// The canonical path where it sits inside a servable directory, else `None`
@@ -1730,6 +1744,15 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serves_bounded_media_ranges() {
+        assert_eq!(file_range("bytes=0-1", 50), Some((0, 2)));
+        assert_eq!(file_range("bytes=8-", 9 << 20), Some((8, 2 << 20)));
+        assert_eq!(file_range("bytes=-12", 50), Some((38, 12)));
+        assert_eq!(file_range("bytes=50-", 50), None);
+        assert_eq!(file_range("bytes=-1", 0), None);
+    }
 
     #[tokio::test]
     async fn secret_broadcasts_filter_targets_by_client_capability() {

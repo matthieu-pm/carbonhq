@@ -747,6 +747,18 @@ pub async fn video_agent_config(id: String) -> Result<Value, String> {
     } } }))
 }
 
+/// Create only the export directories. A concurrent delete must never recreate the project itself.
+async fn register_export(project: &Path, job_id: &str) -> std::io::Result<()> {
+    let exports = project.join("exports");
+    for path in [&exports, &exports.join(job_id)] {
+        match tokio::fs::create_dir(path).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
 /// Renders the saved timeline to a new MP4 with OpenMotion's own renderer.
 /// Answers once the render is queued; `video_export_status` follows it.
 pub async fn export_space_video(id: String) -> Result<VideoExport, String> {
@@ -756,8 +768,7 @@ pub async fn export_space_video(id: String) -> Result<VideoExport, String> {
     let queued = tool(&editor, "openmotion_request_export", json!({ "expectedRevision": revision })).await?;
     let job = export_of(&queued["job"]);
     super::valid_id(&job.job_id)?;
-    let dir = video_dir(&id).await?.join("exports").join(&job.job_id);
-    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+    register_export(&video_dir(&id).await?, &job.job_id).await.map_err(|e| e.to_string())?;
     let pending = job.job_id.clone();
     tokio::spawn(async move {
         loop {
@@ -795,7 +806,6 @@ pub async fn video_export_status(id: String, job_id: String) -> Result<VideoExpo
         }
         let video = read_space_video(id).await?;
         let kept = dir.join("exports").join(&job_id);
-        tokio::fs::create_dir_all(&kept).await.map_err(|e| e.to_string())?;
         let name = format!("{}.mp4", export_name(&video.title));
         let partial = kept.join(format!(".{}.partial", uuid::Uuid::new_v4()));
         tokio::fs::copy(source, &partial).await.map_err(|e| e.to_string())?;
@@ -851,6 +861,13 @@ pub async fn list_video_exports(id: String) -> Result<Vec<VideoExport>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_export_cannot_recreate_a_deleted_video() {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        assert_eq!(register_export(&project, "job").await.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(!project.exists());
+    }
 
     #[test]
     fn embedded_routes_are_scoped_by_project_method_and_operation() {

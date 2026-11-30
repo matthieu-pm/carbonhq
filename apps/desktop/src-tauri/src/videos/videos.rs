@@ -226,7 +226,10 @@ async fn stage(
     if copied != sha256 {
         return Err("The recording changed while it was being saved. Try again once it is finished.".into());
     }
-    let probe = mp4::probe(&original).ok_or("That file is not a playable MP4.")?;
+    let probe = tokio::task::spawn_blocking({
+        let original = original.clone();
+        move || mp4::probe(&original)
+    }).await.map_err(|e| e.to_string())?.ok_or("That file is not a playable MP4.")?;
     let recording = source.file_name().and_then(|n| n.to_str()).unwrap_or("recording.mp4").to_string();
     let video = SpaceVideo {
         id: id.to_string(),
@@ -246,13 +249,13 @@ async fn stage(
     let json = serde_json::to_vec_pretty(&video).map_err(|e| e.to_string())?;
     tokio::fs::write(staging.join(MANIFEST), json).await.map_err(|e| e.to_string())?;
     // The original is the one thing an edit must never reach.
-    set_read_only(&original).await;
+    set_read_only(&original).await.map_err(|e| e.to_string())?;
     Ok(video)
 }
 
-async fn set_read_only(path: &Path) {
+async fn set_read_only(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).await;
+    tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).await
 }
 
 async fn read_manifest(dir: &Path) -> Option<SpaceVideo> {

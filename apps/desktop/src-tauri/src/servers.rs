@@ -1196,19 +1196,41 @@ fn live_forward(conn: &mut Conn, port: u16) -> Option<u16> {
 /// Attachments are kept in [`FILES`], since a transcript drawn again asks
 /// for every picture in it again and the webview keeps none of a custom
 /// scheme's answers.
-pub async fn fetch_file(server: &str, path: &str) -> Result<(String, Vec<u8>), String> {
+pub async fn fetch_file(server: &str, path: &str, range: Option<&str>) -> Result<tauri::http::Response<Vec<u8>>, String> {
+    use tauri::http::{header, Response, StatusCode};
     let key = (server.to_string(), path.to_string());
-    let keep = is_attachment(path);
+    let keep = range.is_none() && is_attachment(path);
+    let response = Response::builder()
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     if keep {
-        if let Some(hit) = FILES.lock().unwrap().get(&key) {
-            return Ok(hit);
+        if let Some((kind, body)) = FILES.lock().unwrap().get(&key) {
+            return response.header(header::CONTENT_TYPE, kind).body(body).map_err(|e| e.to_string());
         }
     }
-    let (kind, body) = download_file(server, path).await?;
-    if keep {
-        FILES.lock().unwrap().put(key, kind.clone(), body.clone());
+    let (base, token) = http_base(server)?;
+    let mut request = crate::http().get(format!("{base}/file")).query(&[("path", path)]).bearer_auth(token);
+    if let Some(range) = range {
+        request = request.header(header::RANGE, range);
     }
-    Ok((kind, body))
+    let upstream = request.send().await.map_err(|e| e.to_string())?;
+    let status = upstream.status();
+    if !status.is_success() && status != StatusCode::RANGE_NOT_SATISFIABLE {
+        return Err(status.to_string());
+    }
+    let kind = upstream.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream").to_string();
+    let mut response = response.status(status).header(header::CONTENT_TYPE, &kind);
+    for name in [header::ACCEPT_RANGES, header::CONTENT_RANGE] {
+        if let Some(value) = upstream.headers().get(&name) {
+            response = response.header(name, value);
+        }
+    }
+    let body = upstream.bytes().await.map_err(|e| e.to_string())?.to_vec();
+    if keep && status == StatusCode::OK && body.len() <= FILES_BUDGET / 4 {
+        FILES.lock().unwrap().put(key, kind, body.clone());
+    }
+    response.header(header::CONTENT_LENGTH, body.len()).body(body).map_err(|e| e.to_string())
 }
 
 /// Written once under a fresh uuid (`attachments/<session>/<uuid>.<ext>`)
@@ -1266,28 +1288,6 @@ impl FileCache {
     }
 }
 
-async fn download_file(server: &str, path: &str) -> Result<(String, Vec<u8>), String> {
-    let (base, token) = http_base(server)?;
-    let response = crate::http()
-        .get(format!("{base}/file"))
-        .query(&[("path", path)])
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(response.status().to_string());
-    }
-    let kind = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
-    let body = response.bytes().await.map_err(|e| e.to_string())?;
-    Ok((kind, body.to_vec()))
-}
-
 /// One request from a Studio page on the webview's `carbonstudio://` scheme,
 /// answered by the owning server's `/studio/<video>/…` route. The host names
 /// both, `<server>--<video>`, so each video's Studio is an origin of its own
@@ -1318,6 +1318,9 @@ pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::ht
             .body(if request.method() == "HEAD" { Vec::new() } else { LOGO.as_bytes().to_vec() })
             .unwrap_or_default();
     }
+    if crate::videos::valid_id(video).is_err() {
+        return empty(StatusCode::NOT_FOUND);
+    }
     let streaming = request
         .headers()
         .get(header::ACCEPT)
@@ -1339,7 +1342,14 @@ pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::ht
         return empty(StatusCode::METHOD_NOT_ALLOWED);
     };
     let head = method == reqwest::Method::HEAD;
-    let mut outgoing = studio_client().request(method, format!("{base}/studio/{video}{target}")).bearer_auth(token);
+    let Ok(scope) = reqwest::Url::parse(&format!("{}/studio/{video}/", base.trim_end_matches('/'))) else {
+        return empty(StatusCode::BAD_REQUEST);
+    };
+    let Ok(url) = scope.join(target.trim_start_matches('/')) else { return empty(StatusCode::BAD_REQUEST) };
+    if url.origin() != scope.origin() || !url.path().starts_with(scope.path()) {
+        return empty(StatusCode::FORBIDDEN);
+    }
+    let mut outgoing = studio_client().request(method, url).bearer_auth(token);
     for (name, value) in request.headers() {
         let skip = matches!(
             name.as_str(),

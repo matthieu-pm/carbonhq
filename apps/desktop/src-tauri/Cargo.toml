@@ -111,6 +111,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 # A refused Studio request answers a body of its own beside the daemon's
 # streamed ones. Already in the tree under `reqwest`.
 http-body-util = "0.1"
+http-range = "0.1"
 tauri-plugin-window-state = { version = "2", optional = true }
 # `carbon-serve`'s WebSocket. The server half alone, and no TLS: it binds localhost.
 tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }

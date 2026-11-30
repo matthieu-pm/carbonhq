@@ -49,28 +49,66 @@ export default function VideoTabBody({ video: target, onTitle, onClosed }: {
   const [exportsOpen, setExportsOpen] = useState(false);
   const [agentNote, setAgentNote] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletePending, setDeletePending] = useState(false);
   const onTitleRef = useRef(onTitle);
   onTitleRef.current = onTitle;
 
   useEffect(() => {
-    let stopped = false;
-    readVideo(target).then((read) => {
-      if (stopped) return;
-      setVideo(read);
-      onTitleRef.current(read.title);
-    }, (reason) => !stopped && setReadError(String(reason)));
-    return () => { stopped = true; };
+    let active = true;
+    let loaded = false;
+    let sequence = 0;
+    const read = () => {
+      const request = ++sequence;
+      readVideo(target).then((video) => {
+        if (!active || request !== sequence) return;
+        loaded = true;
+        setReadError(null);
+        setVideo(video);
+        onTitleRef.current(video.title);
+      }, (reason) => {
+        if (active && request === sequence) setReadError(String(reason));
+      });
+    };
+    read();
+    const reconnect = listen("live_state", ({ server }) => {
+      if (active && !loaded && server === target.server) read();
+    });
+    return () => {
+      active = false;
+      void reconnect.then((off) => off());
+    };
   }, [target]);
 
+  const statusRequest = useRef(0);
   const refreshStatus = useCallback(() => {
-    editorStatus(target.server).then(setStatus, (reason) => setStatusError(String(reason)));
+    const request = ++statusRequest.current;
+    editorStatus(target.server).then((next) => {
+      if (request !== statusRequest.current) return;
+      setStatus(next);
+      setStatusError(null);
+    }, (reason) => {
+      if (request === statusRequest.current) setStatusError(String(reason));
+    });
   }, [target.server]);
   useEffect(() => {
-    refreshStatus();
-    const off = listen<VideoEditorStatus>("video_editor_setup", ({ payload, server }) => {
-      if (server === target.server) setStatus(payload);
+    let active = true;
+    const setup = listen<VideoEditorStatus>("video_editor_setup", ({ payload, server }) => {
+      if (!active || server !== target.server) return;
+      statusRequest.current++;
+      setStatus(payload);
+      setStatusError(null);
     });
-    return () => void off.then((fn) => fn());
+    const reconnect = listen("live_state", ({ server }) => {
+      if (active && server === target.server) refreshStatus();
+    });
+    void Promise.all([setup, reconnect]).then(() => { if (active) refreshStatus(); });
+    return () => {
+      active = false;
+      statusRequest.current++;
+      void setup.then((off) => off());
+      void reconnect.then((off) => off());
+    };
   }, [refreshStatus, target.server]);
 
   if (readError) {
@@ -95,7 +133,7 @@ export default function VideoTabBody({ video: target, onTitle, onClosed }: {
         }}>Copy MCP config</Button>}
         {ready && <Button variant="ghost" size="sm" onClick={() => setFrame((n) => n + 1)} aria-label="Reload the editor"><RotateCw />Reload</Button>}
         <Button variant="ghost" size="sm" onClick={() => setExportsOpen((open) => !open)} aria-pressed={exportsOpen}><Download />Exports</Button>
-        <Button variant="ghost" size="icon-sm" onClick={() => setDeleting(true)} aria-label="Delete video"><Trash2 /></Button>
+        <Button variant="ghost" size="icon-sm" onClick={() => { setDeleteError(""); setDeleting(true); }} aria-label="Delete video"><Trash2 /></Button>
       </div>
     </div>
     <div className="flex min-h-0 flex-1">
@@ -115,7 +153,7 @@ export default function VideoTabBody({ video: target, onTitle, onClosed }: {
               allow="fullscreen"
               className="min-h-0 flex-1 border-0 bg-background"
             />
-          : <Setup status={status} server={target.server} onStatus={setStatus} />}
+          : <Setup status={status} server={target.server} onStarted={refreshStatus} />}
       </div>
       {exportsOpen && <Exports video={video} />}
     </div>
@@ -127,9 +165,18 @@ export default function VideoTabBody({ video: target, onTitle, onClosed }: {
             Deletes <span className="font-medium text-foreground">{video.title}</span>, its edits and its exports from Spaces. The chat it came from is not changed.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <AlertDialogAction destructive onClick={() => void deleteVideo(target).then(onClosed, (reason) => setReadError(String(reason)))}>Delete video</AlertDialogAction>
+          <AlertDialogAction destructive disabled={deletePending} onClick={(event) => {
+            event.preventDefault();
+            setDeleteError("");
+            setDeletePending(true);
+            void deleteVideo(target).then(onClosed, (reason) => {
+              setDeleteError(String(reason));
+              setDeletePending(false);
+            });
+          }}>Delete video</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -142,11 +189,11 @@ function Notice({ title, body, children }: { title: string; body: string; childr
 
 /// The one-time install on the owning server. It downloads, so the reader
 /// starts it; nothing installs on its own.
-function Setup({ status, server, onStatus }: { status: VideoEditorStatus; server: string; onStatus: (s: VideoEditorStatus) => void }) {
+function Setup({ status, server, onStarted }: { status: VideoEditorStatus; server: string; onStarted: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const start = () => {
     setError(null);
-    setUpEditor(server).then(onStatus, (reason) => setError(String(reason)));
+    setUpEditor(server).then(onStarted, (reason) => setError(String(reason)));
   };
   const where = server === LOCAL ? "this Mac" : "the server that owns this video";
   if (status.state === "installing") {
@@ -167,17 +214,15 @@ function Setup({ status, server, onStatus }: { status: VideoEditorStatus; server
 /// beside the video, and lists what was rendered before.
 function Exports({ video }: { video: LocatedVideo }) {
   const target = { id: video.id, server: video.server };
-  const [done, setDone] = useState<VideoExport[]>([]);
+  const [history, setHistory] = useState<VideoExport[]>([]);
   const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState<VideoExport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     listExports(target).then((jobs) => {
-      setDone(jobs.filter((job) => job.state === "completed"));
+      setHistory(jobs.filter((job) => job.state === "completed" || job.state === "failed"));
       const active = jobs.find((job) => !["completed", "failed", "cancelled"].includes(job.state));
       if (active) setRunning(active);
-      const failed = jobs.find((job) => job.state === "failed");
-      if (failed) setError(failed.error ?? "An export failed.");
     }, (reason) => setError(String(reason)));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [video.id, video.server]);
@@ -188,8 +233,7 @@ function Exports({ video }: { video: LocatedVideo }) {
     const timer = window.setTimeout(() => {
       exportStatus(target, running.jobId).then((next) => {
         setRunning(next);
-        if (next.state === "completed") load();
-        if (next.state === "failed") setError(next.error ?? "The export failed.");
+        if (next.state === "completed" || next.state === "failed") load();
       }, (reason) => { setError(String(reason)); setRunning(null); });
     }, 1500);
     return () => window.clearTimeout(timer);
@@ -208,7 +252,9 @@ function Exports({ video }: { video: LocatedVideo }) {
     </Button>
     <p className="text-xs text-muted-foreground">Renders the saved timeline to a new MP4. The original recording is never changed.</p>
     {error && <p role="alert" className="text-xs whitespace-pre-wrap text-destructive">{error}</p>}
-    {done.map((item) => item.path && <div key={item.jobId} className="min-w-0">
+    {history.map((item) => item.state === "failed" ? <p key={item.jobId} className="text-xs text-muted-foreground">
+      Export failed · {item.error ?? "The renderer could not finish this export."}
+    </p> : item.path && <div key={item.jobId} className="min-w-0">
       <VideoPlayer src={fileSrc(qualify(item.path, video.server), true)} />
       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
         <span className="truncate">{item.path.split("/").pop()}</span>
