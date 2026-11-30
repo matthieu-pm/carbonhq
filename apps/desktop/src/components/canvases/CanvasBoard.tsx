@@ -1,3 +1,4 @@
+import { segments, spanStyle } from "./textRuns.js";
 import { flushSync } from "react-dom";
 import { VectorOverlay, type VectorControls } from "./VectorOverlay";
 import { VectorShape } from "./VectorShape";
@@ -469,7 +470,7 @@ export function CanvasBoard({
   function render(l: Layer, inFlow: boolean, contents?: React.ReactNode): React.ReactNode {
     const body =
       l.kind === "Text"
-        ? l.text
+        ? l.runs?.length ? segments(l).map(s => <span key={s.start} style={spanStyle(s.style)}>{s.text}</span>) : l.text
         : (contents ?? scene.tree.children.get(l.id)?.map((c) => render(c, usesFlow(l))));
     function element(current: Drag | null) {
       const g = geometry(l, current);

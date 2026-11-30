@@ -1595,6 +1595,33 @@ mod tests {
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
     }
 
+    #[test]
+    fn styled_text_requires_its_protocol_on_every_route() {
+        use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
+        let id = String::from("layer");
+        let text = |runs| LayerAction::Text { id: id.clone(), text: "Hello".into(), runs };
+        for (action, floor, preview_floor) in [
+            (text(None), 23, 24),
+            (LayerAction::StyledText { id: id.clone(), text: "Hello".into(), runs: "[]".into() }, 29, 29),
+            (text(Some("[]".into())), 29, 29),
+            (LayerAction::TextRange { id: id.clone(), start: 0, end: 5, style: "{}".into() }, 29, 29),
+            (LayerAction::Info { id: id.clone() }, 29, 29),
+        ] {
+            for (command, version) in [
+                (CanvasCommand::Layer(action.clone()), floor),
+                (CanvasCommand::Preview { session: None, action: PreviewAction::Layer(action) }, preview_floor),
+            ] {
+                let local = Request::Canvas(CanvasRequest {
+                    session_id: None, project: ".".into(), folder: String::new(), canvas: Some("demo".into()),
+                    revision: None, viewport: None, board_size: None, board_font: None, command,
+                });
+                let remote = Request::OnMachine(OnMachine { machine: "vps".into(), request: Box::new(local.clone()) });
+                assert_eq!(Envelope::new(local).v, version);
+                assert_eq!(Envelope::new(remote).v, version);
+            }
+        }
+    }
+
     /// A unit variant inside a flattened, internally tagged enum: the one shape
     /// no other request exercises.
     #[test]

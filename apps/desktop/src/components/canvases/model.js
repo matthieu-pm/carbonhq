@@ -1,3 +1,4 @@
+import { validRuns } from "./textRuns.js";
 import { normalizePath } from "./vectorPath.js";
 
 export const tokenDefaults = {
@@ -391,6 +392,7 @@ export function readDocument(raw) {
         (l.parent === null || validId(l.parent)) &&
         typeof l.name === "string" &&
         typeof l.text === "string" &&
+        (l.runs === undefined || (l.kind === "Text" && validRuns(l.text, l.runs))) &&
         Number.isFinite(l.x) &&
         Number.isFinite(l.y) &&
         ["Frame", "Rectangle", "Text", "Vector", "Video", "React"].includes(l.kind) &&

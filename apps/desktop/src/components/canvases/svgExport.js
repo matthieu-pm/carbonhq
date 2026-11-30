@@ -1,3 +1,4 @@
+import { segments, gradientStops } from "./textRuns.js";
 import { exportBoxes } from "./svgLayout.js";
 import { resolve } from "./model.js";
 
@@ -20,6 +21,32 @@ const attrs = (fields) =>
     .join("");
 const element = (tag, fields, body) =>
   "<" + tag + attrs(fields) + (body === undefined ? "/>" : ">" + body + "</" + tag + ">");
+function textLines(layer, defs) {
+  const lines = [""];
+  for (const {text, style} of segments(layer)) {
+    const attrs = Object.fromEntries(Object.entries(style ?? {}).map(([key, value]) => [
+      key === "color" ? "fill" : key.replace(/[A-Z]/g, c => "-" + c.toLowerCase()), value,
+    ]));
+    const stroke = /^(\S+)\s+(.+)$/.exec(style?.WebkitTextStroke ?? "");
+    if (stroke) {
+      attrs["stroke-width"] = stroke[1];
+      attrs.stroke = stroke[2];
+    }
+    if (style?.backgroundImage) {
+      const id = "gradient" + defs.length;
+      const [start, end] = gradientStops(style.backgroundImage);
+      defs.push(element("linearGradient", {id}, element("stop", {offset: "0%", "stop-color": start}) +
+        element("stop", {offset: "100%", "stop-color": end})));
+      attrs.fill = "url(#" + id + ")";
+      delete attrs["background-image"];
+    }
+    text.split("\n").forEach((line, i) => {
+      if (i) lines.push("");
+      lines[lines.length-1] += style && line ? element("tspan", attrs, escape(line)) : escape(line);
+    });
+  }
+  return lines.map((line, i) => element("tspan", {x: 0, dy: i ? "1.2em" : "1em"}, line)).join("");
+}
 function degrees(s) {
   const n = parseFloat(s) || 0;
   return n * (s?.endsWith("turn") ? 360 : s?.endsWith("grad") ? 0.9 : s?.endsWith("rad") ? 180 / Math.PI : 1);
@@ -138,14 +165,12 @@ export function exportSvg(doc, layerId, measured) {
         {
           ...common,
           ...fillAttrs,
+          "xml:space": "preserve",
           "font-family": style.fontFamily,
           "font-size": style.fontSize,
           "font-weight": style.fontWeight,
         },
-        layer.text
-          .split("\n")
-          .map((line, i) => element("tspan", { x: 0, dy: i ? "1.2em" : "1em" }, escape(line)))
-          .join(""),
+        textLines(layer, defs),
       );
     let contents = (children.get(layer.id) ?? []).map(draw).join("");
     if (style.overflow === "hidden") {

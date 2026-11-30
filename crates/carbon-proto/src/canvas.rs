@@ -408,7 +408,7 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long))]
         within: Option<String>,
     },
-    /// Inspect one layer and its immediate relationships.
+    /// Inspect one layer, including its text runs, and its immediate relationships.
     Info { id: String },
     /// List layers on a page or directly under a parent.
     List {
@@ -471,7 +471,22 @@ pub enum LayerAction {
     /// Rename a layer.
     Rename { id: String, name: String },
     /// Set text content.
-    Text { id: String, text: String },
+    Text {
+        id: String,
+        text: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        runs: Option<String>,
+    },
+    /// A separate wire action, so a build without text runs refuses it rather than saving plain text.
+    #[cfg_attr(feature = "clap", command(skip))]
+    StyledText { id: String, text: String, runs: String },
+    /// Apply a JSON style object to a half-open UTF-16 range.
+    TextRange {
+        id: String,
+        start: usize,
+        end: usize,
+        style: String,
+    },
     /// Position a layer in its parent.
     Move {
         id: String,
@@ -813,7 +828,10 @@ impl CanvasCommand {
                 | LayerAction::Find { .. }
                 | LayerAction::Info { .. }
                 | LayerAction::List { parent: Some(_), .. }
-                | LayerAction::Html { .. } => true,
+                | LayerAction::Html { .. }
+                | LayerAction::Text { runs: Some(_), .. }
+                | LayerAction::StyledText { .. }
+                | LayerAction::TextRange { .. } => true,
                 LayerAction::Style { property, value, pairs, .. } =>
                     property.contains('=') || value.is_none() || !pairs.is_empty(),
                 _ => false,

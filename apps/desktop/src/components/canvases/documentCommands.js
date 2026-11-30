@@ -1,4 +1,5 @@
 import { layerStructure } from "./layerStructure.js";
+import { validRuns, styleRange } from "./textRuns.js";
 import { importSvg } from "./svgImport.js";
 import { exportSvg } from "./svgExport.js";
 import {
@@ -125,9 +126,19 @@ function layerAction(doc, a) {
     case "rename":
       l.name = a.name;
       break;
+    case "styled-text":
     case "text":
       if (l.kind !== "Text") throw Error("Choose a text layer.");
+      if (a.runs != null) {
+        const runs = JSON.parse(a.runs);
+        if (!validRuns(a.text, runs)) throw Error("Invalid inline text runs.");
+        l.runs = runs;
+      } else delete l.runs;
       l.text = a.text;
+      break;
+    case "text-range":
+      if (l.kind !== "Text") throw Error("Choose a text layer.");
+      l.runs = styleRange(l, a.start, a.end, JSON.parse(a.style));
       break;
     case "move":
       l.x = a.x;
@@ -373,7 +384,7 @@ export function execute(raw, command, input) {
     default:
       throw Error("Unknown document action.");
   }
-  if (args.op === "list" || args.op === "presets") return JSON.stringify({ data });
+  if (args.op === "list" || args.op === "presets" || args.op === "info") return JSON.stringify({ data });
   const content = JSON.stringify(doc, null, 2) + "\n";
   readDocument(content);
   return JSON.stringify({ data, content });

@@ -214,6 +214,94 @@ var CanvasAgent = (function(exports) {
 		enumerable: true
 	}) : target, mod));
 	//#endregion
+	//#region src/components/canvases/textRuns.js
+	var hex$1 = "(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8})";
+	var gradientPattern = new RegExp("^linear-gradient\\(90deg,\\s*" + hex$1 + ",\\s*" + hex$1 + "\\)$", "i");
+	function gradientStops(value) {
+		return gradientPattern.exec(value)?.slice(1);
+	}
+	function spanStyle(style) {
+		return style?.backgroundImage ? {
+			...style,
+			backgroundClip: "text",
+			color: "transparent"
+		} : style;
+	}
+	var inlineKeys = [
+		"backgroundImage",
+		"color",
+		"fontFamily",
+		"fontWeight",
+		"fontStyle",
+		"fontSize",
+		"letterSpacing",
+		"lineHeight",
+		"textTransform",
+		"textDecoration",
+		"WebkitTextStroke"
+	];
+	function validRuns(text, runs) {
+		let end = 0;
+		const boundary = (i) => Number.isInteger(i) && i >= 0 && i <= text.length && !(text.charCodeAt(i) >= 56320 && text.charCodeAt(i) <= 57343 && text.charCodeAt(i - 1) >= 55296 && text.charCodeAt(i - 1) <= 56319);
+		return Array.isArray(runs) && runs.every((run) => {
+			if (!run || !boundary(run.start) || !boundary(run.end) || run.start < end || run.end <= run.start) return false;
+			end = run.end;
+			return run.style && typeof run.style === "object" && !Array.isArray(run.style) && Object.entries(run.style).every(([key, value]) => inlineKeys.includes(key) && typeof value === "string" && localCssValue(value) && (key !== "backgroundImage" || gradientStops(value)) && !/[;{}]/.test(value));
+		});
+	}
+	function segments({ text, runs = [] }) {
+		const result = [];
+		let offset = 0;
+		for (const { start, end, style } of runs) {
+			if (offset < start) result.push({
+				start: offset,
+				end: start,
+				text: text.slice(offset, start)
+			});
+			result.push({
+				start,
+				end,
+				style,
+				text: text.slice(start, end)
+			});
+			offset = end;
+		}
+		if (offset < text.length) result.push({
+			start: offset,
+			end: text.length,
+			text: text.slice(offset)
+		});
+		return result;
+	}
+	function styleRange(layer, start, end, style) {
+		if (!validRuns(layer.text, [{
+			start,
+			end,
+			style
+		}])) throw Error("Invalid text range or inline style.");
+		const runs = [];
+		for (const part of segments(layer)) {
+			const cuts = [
+				part.start,
+				...[start, end].filter((i) => i > part.start && i < part.end),
+				part.end
+			];
+			for (let i = 1; i < cuts.length; i++) {
+				const left = cuts[i - 1], right = cuts[i];
+				const merged = left >= start && right <= end ? {
+					...part.style,
+					...style
+				} : part.style;
+				if (merged) runs.push({
+					start: left,
+					end: right,
+					style: merged
+				});
+			}
+		}
+		return runs;
+	}
+	//#endregion
 	//#region src/components/canvases/vectorPath.js
 	var numeric = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 	var arity = {
@@ -773,7 +861,7 @@ var CanvasAgent = (function(exports) {
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
-		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && Number.isFinite(l.x) && Number.isFinite(l.y) && [
+		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
 			"Rectangle",
 			"Text",
@@ -1047,11 +1135,14 @@ var CanvasAgent = (function(exports) {
 				};
 				if (!node.ignored) {
 					top.children.push(node);
+					if (top.parts) top.parts.push(node);
+					if (open === "text" || top.parts && ["tspan", "a"].includes(open)) node.parts = [];
 					if (a.id) ids.set(a.id, node);
 					if (open === "style") styles.push(node);
 				}
 				if (!attrs.trimEnd().endsWith("/")) stack.push(node);
-			} else if (top.tag === "style") top.text += cdata ?? decode(text ?? "");
+			} else if (top.parts) top.parts.push(cdata ?? decode(text ?? ""));
+			else if (top.tag === "style") top.text += cdata ?? decode(text ?? "");
 		}
 		if (stack.length !== 1 || document.children.length !== 1 || document.children[0].tag !== "svg") throw Error("Expected one complete SVG element.");
 		return {
@@ -1351,7 +1442,7 @@ var CanvasAgent = (function(exports) {
 			};
 		}
 		const paintRef = (s) => gradient(ids.get(/^url\(\s*['"]?#([^'"\s)]+)['"]?\s*\)$/.exec(s)?.[1]));
-		const unsupported = new Set("text image mask clipPath filter pattern foreignObject marker animate animateMotion animateTransform set".split(" "));
+		const unsupported = new Set("image mask clipPath filter pattern foreignObject marker animate animateMotion animateTransform set".split(" "));
 		function inspect(node) {
 			if (unsupported.has(node.tag)) dropped.add(node.tag);
 			else node.children.forEach(inspect);
@@ -1416,6 +1507,80 @@ var CanvasAgent = (function(exports) {
 				return;
 			}
 			if (["hidden", "collapse"].includes(s.visibility)) return;
+			if (tag === "text") {
+				if (layers.length > 5e3) throw Error("SVG exceeds 5 000 shapes.");
+				if (m[0] !== 1 || m[1] !== 0 || m[2] !== 0 || m[3] !== 1) dropped.add("text transform");
+				if ([a.x, a.y].some((v) => v && !Number.isFinite(length$2(v, NaN))) || [
+					a.dx,
+					a.dy,
+					a.rotate
+				].some((v) => v !== void 0)) dropped.add("text positioning");
+				const fontSize = length$2(s["font-size"], 16);
+				const x = length$2(a.x), y = length$2(a.y) - (a.y === void 0 ? 0 : fontSize);
+				const layer = newLayer("Text", page, frame.id, m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+				layer.text = "";
+				layer.style.opacity = pct(alpha);
+				layer.effects[0].fields.color = color(s.fill || "black", s["fill-opacity"]);
+				const styleOf = (fields) => {
+					const style = {};
+					for (const key of inlineKeys) {
+						if (key === "backgroundImage") continue;
+						const value = fields[key === "color" ? "fill" : key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())];
+						if (value && localCssValue(value) && !/[;{}]/.test(value)) style[key] = ["fontSize", "letterSpacing"].includes(key) && /^-?[\d.]+$/.test(value) ? value + "px" : value;
+					}
+					if (!style.WebkitTextStroke && fields.stroke && fields.stroke !== "none" && localCssValue(fields.stroke)) style.WebkitTextStroke = length$2(fields["stroke-width"], 1) + "px " + color(fields.stroke);
+					const fill = paintRef(fields.fill);
+					if (fill?.type === "Linear" && fill.stops.length === 2) {
+						const [first, last] = fill.stops;
+						if ([first, last].every((stop) => /^#[0-9a-f]{6,8}$/i.test(stop.color))) style.backgroundImage = `linear-gradient(90deg, ${first.color}, ${last.color})`;
+					}
+					return style;
+				};
+				const base = styleOf(s);
+				delete base.backgroundImage;
+				delete base.color;
+				delete base.WebkitTextStroke;
+				Object.assign(layer.style, base);
+				function append(span, inherited) {
+					for (const part of span.parts) if (typeof part === "string") {
+						const start = layer.text.length;
+						pathBytes += part.length;
+						if (pathBytes > 16777216) throw Error("Expanded SVG exceeds 16 MB.");
+						layer.text += part;
+						if (part && Object.keys(inherited).length) (layer.runs ??= []).push({
+							start,
+							end: layer.text.length,
+							style: inherited
+						});
+					} else {
+						if (!part.parts) {
+							if (![
+								"title",
+								"desc",
+								"metadata"
+							].includes(part.tag)) dropped.add(part.tag);
+							continue;
+						}
+						if (part.tag === "a" && (part.a.href || part.a["xlink:href"])) dropped.add("text link");
+						const fields = computed(part);
+						if (fields.transform) dropped.add("text transform");
+						const line = part.a.x === "0" && ["1em", "1.2em"].includes(part.a.dy);
+						if (line && part.a.dy === "1.2em") layer.text += "\n";
+						if ((part.a.x !== void 0 || part.a.dy !== void 0) && !line || [
+							part.a.y,
+							part.a.dx,
+							part.a.rotate
+						].some((v) => v !== void 0)) dropped.add("text positioning");
+						append(part, {
+							...inherited,
+							...styleOf(fields)
+						});
+					}
+				}
+				append(node, {});
+				layers.push(layer);
+				return;
+			}
 			const source = shape(tag, a);
 			if (!source) return;
 			if (layers.length > 5e3) throw Error("SVG exceeds 5 000 shapes.");
@@ -1497,7 +1662,7 @@ var CanvasAgent = (function(exports) {
 			const children = layers.slice(1);
 			const min = children.length ? Math.min(...children.map((l) => l[axis])) : 0;
 			if (!view[key]) for (const l of children) l[axis] -= min;
-			frame.style[key] = (view[key] || Math.max(1, ...children.map((l) => l[axis] + l.path[key]))) + "px";
+			frame.style[key] = (view[key] || Math.max(1, ...children.map((l) => l[axis] + (l.path?.[key] ?? (parseFloat(l.style[key]) || 16))))) + "px";
 		}
 		return {
 			layers,
@@ -2174,6 +2339,38 @@ var CanvasAgent = (function(exports) {
 	})[c]);
 	var attrs = (fields) => Object.entries(fields).filter(([, v]) => v !== void 0 && v !== "").map(([k, v]) => " " + k + "=\"" + escape(v) + "\"").join("");
 	var element = (tag, fields, body) => "<" + tag + attrs(fields) + (body === void 0 ? "/>" : ">" + body + "</" + tag + ">");
+	function textLines(layer, defs) {
+		const lines = [""];
+		for (const { text, style } of segments(layer)) {
+			const attrs = Object.fromEntries(Object.entries(style ?? {}).map(([key, value]) => [key === "color" ? "fill" : key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()), value]));
+			const stroke = /^(\S+)\s+(.+)$/.exec(style?.WebkitTextStroke ?? "");
+			if (stroke) {
+				attrs["stroke-width"] = stroke[1];
+				attrs.stroke = stroke[2];
+			}
+			if (style?.backgroundImage) {
+				const id = "gradient" + defs.length;
+				const [start, end] = gradientStops(style.backgroundImage);
+				defs.push(element("linearGradient", { id }, element("stop", {
+					offset: "0%",
+					"stop-color": start
+				}) + element("stop", {
+					offset: "100%",
+					"stop-color": end
+				})));
+				attrs.fill = "url(#" + id + ")";
+				delete attrs["background-image"];
+			}
+			text.split("\n").forEach((line, i) => {
+				if (i) lines.push("");
+				lines[lines.length - 1] += style && line ? element("tspan", attrs, escape(line)) : escape(line);
+			});
+		}
+		return lines.map((line, i) => element("tspan", {
+			x: 0,
+			dy: i ? "1.2em" : "1em"
+		}, line)).join("");
+	}
 	function degrees(s) {
 		return (parseFloat(s) || 0) * (s?.endsWith("turn") ? 360 : s?.endsWith("grad") ? .9 : s?.endsWith("rad") ? 180 / Math.PI : 1);
 	}
@@ -2292,13 +2489,11 @@ var CanvasAgent = (function(exports) {
 			if (layer.kind === "Text") return element("text", {
 				...common,
 				...fillAttrs,
+				"xml:space": "preserve",
 				"font-family": style.fontFamily,
 				"font-size": style.fontSize,
 				"font-weight": style.fontWeight
-			}, layer.text.split("\n").map((line, i) => element("tspan", {
-				x: 0,
-				dy: i ? "1.2em" : "1em"
-			}, escape(line))).join(""));
+			}, textLines(layer, defs));
 			let contents = (children.get(layer.id) ?? []).map(draw).join("");
 			if (style.overflow === "hidden") {
 				const id = "clip" + defs.length;
@@ -27710,9 +27905,19 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			case "rename":
 				l.name = a.name;
 				break;
+			case "styled-text":
 			case "text":
 				if (l.kind !== "Text") throw Error("Choose a text layer.");
+				if (a.runs != null) {
+					const runs = JSON.parse(a.runs);
+					if (!validRuns(a.text, runs)) throw Error("Invalid inline text runs.");
+					l.runs = runs;
+				} else delete l.runs;
 				l.text = a.text;
+				break;
+			case "text-range":
+				if (l.kind !== "Text") throw Error("Choose a text layer.");
+				l.runs = styleRange(l, a.start, a.end, JSON.parse(a.style));
 				break;
 			case "move":
 				l.x = a.x;
@@ -27989,7 +28194,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				break;
 			default: throw Error("Unknown document action.");
 		}
-		if (args.op === "list" || args.op === "presets") return JSON.stringify({ data });
+		if (args.op === "list" || args.op === "presets" || args.op === "info") return JSON.stringify({ data });
 		const content = JSON.stringify(doc, null, 2) + "\n";
 		readDocument(content);
 		return JSON.stringify({
@@ -28604,7 +28809,13 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				top: inFlow ? "" : layer.y + "px",
 				rotate: "none"
 			});
-			if (layer.kind === "Text") node.textContent = layer.text;
+			if (layer.kind === "Text") for (const part of segments(layer)) if (!part.style) node.append(part.text);
+			else {
+				const span = document.createElement("span");
+				Object.assign(span.style, spanStyle(part.style));
+				span.textContent = part.text;
+				node.append(span);
+			}
 			parent.append(node);
 			nodes.set(layer.id, node);
 			for (const child of children.get(layer.id) ?? []) append(child, node, usesFlow(layer));

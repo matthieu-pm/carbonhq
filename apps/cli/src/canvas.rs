@@ -185,7 +185,25 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
         }
         _ => {}
     }
-    let compact = args.command.needs_design_verbs();
+    if let CanvasCommand::Layer(action)
+    | CanvasCommand::Preview { action: PreviewAction::Layer(action), .. } = &mut command
+    {
+        if let LayerAction::Text { id, text, runs: Some(runs) } = action {
+            serde_json::from_str::<Vec<serde_json::Value>>(runs)
+                .map_err(|e| format!("Invalid --runs JSON: {e}"))?;
+            *action = LayerAction::StyledText {
+                id: std::mem::take(id),
+                text: std::mem::take(text),
+                runs: std::mem::take(runs),
+            };
+        }
+    }
+    // Structure reads print one line so an agent's context holds more of the tree.
+    let compact = matches!(
+        &command,
+        CanvasCommand::Layer(action) | CanvasCommand::Preview { action: PreviewAction::Layer(action), .. }
+            if matches!(action, LayerAction::Tree { .. } | LayerAction::Find { .. } | LayerAction::Info { .. } | LayerAction::List { parent: Some(_), .. })
+    );
     let request = CanvasRequest {
         session_id: super::parent_session_id(),
         project,

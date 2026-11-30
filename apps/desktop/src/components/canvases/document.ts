@@ -14,6 +14,7 @@ export type Effect = {
   enabled: boolean;
   fields: Record<string, string>;
 };
+export type TextRun = { start: number; end: number; style: Record<string, string> };
 export type Layer = {
   id: string;
   page: string;
@@ -21,6 +22,7 @@ export type Layer = {
   kind: LayerKind;
   name: string;
   text: string;
+  runs?: TextRun[];
   x: number;
   y: number;
   style: Record<string, string>;

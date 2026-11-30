@@ -1,4 +1,5 @@
-import { newLayer, newEffect, uid } from "./model.js";
+import { inlineKeys } from "./textRuns.js";
+import { localCssValue, newLayer, newEffect, uid } from "./model.js";
 import { normalizePath, transformPath, rebasePath } from "./vectorPath.js";
 
 const identity = [1, 0, 0, 1, 0, 0];
@@ -87,11 +88,14 @@ function xml(source) {
       };
       if (!node.ignored) {
         top.children.push(node);
+        if (top.parts) top.parts.push(node);
+        if (open === "text" || (top.parts && ["tspan", "a"].includes(open))) node.parts = [];
         if (a.id) ids.set(a.id, node);
         if (open === "style") styles.push(node);
       }
       if (!attrs.trimEnd().endsWith("/")) stack.push(node);
-    } else if (top.tag === "style") top.text += cdata ?? decode(text ?? "");
+    } else if (top.parts) top.parts.push(cdata ?? decode(text ?? ""));
+    else if (top.tag === "style") top.text += cdata ?? decode(text ?? "");
   }
   if (stack.length !== 1 || document.children.length !== 1 || document.children[0].tag !== "svg")
     throw Error("Expected one complete SVG element.");
@@ -417,7 +421,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPa
   }
   const paintRef = (s) => gradient(ids.get(/^url\(\s*['"]?#([^'"\s)]+)['"]?\s*\)$/.exec(s)?.[1]));
   const unsupported = new Set(
-    "text image mask clipPath filter pattern foreignObject marker animate animateMotion animateTransform set".split(
+    "image mask clipPath filter pattern foreignObject marker animate animateMotion animateTransform set".split(
       " ",
     ),
   );
@@ -471,6 +475,72 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPa
       return;
     }
     if (["hidden", "collapse"].includes(s.visibility)) return;
+    if (tag === "text") {
+      if (layers.length > 5000) throw Error("SVG exceeds 5 000 shapes.");
+      if (m[0] !== 1 || m[1] !== 0 || m[2] !== 0 || m[3] !== 1)
+        dropped.add("text transform");
+      if ([a.x, a.y].some(v => v && !Number.isFinite(length(v, NaN))) ||
+          [a.dx, a.dy, a.rotate].some(v => v !== undefined))
+        dropped.add("text positioning");
+      const fontSize = length(s["font-size"], 16);
+      const x = length(a.x), y = length(a.y) - (a.y === undefined ? 0 : fontSize);
+      const layer = newLayer("Text", page, frame.id, m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]);
+      layer.text = "";
+      layer.style.opacity = pct(alpha);
+      layer.effects[0].fields.color = color(s.fill || "black", s["fill-opacity"]);
+      const styleOf = fields => {
+        const style = {};
+        for (const key of inlineKeys) {
+          if (key === "backgroundImage") continue;
+          const value = fields[key === "color" ? "fill" : key.replace(/[A-Z]/g, c => "-" + c.toLowerCase())];
+          if (value && localCssValue(value) && !/[;{}]/.test(value)) style[key] =
+            ["fontSize", "letterSpacing"].includes(key) && /^-?[\d.]+$/.test(value) ? value + "px" : value;
+        }
+        if (!style.WebkitTextStroke && fields.stroke && fields.stroke !== "none" && localCssValue(fields.stroke))
+          style.WebkitTextStroke = length(fields["stroke-width"], 1) + "px " + color(fields.stroke);
+        const fill = paintRef(fields.fill);
+        if (fill?.type === "Linear" && fill.stops.length === 2) {
+          const [first, last] = fill.stops;
+          if ([first, last].every(stop => /^#[0-9a-f]{6,8}$/i.test(stop.color)))
+            style.backgroundImage = `linear-gradient(90deg, ${first.color}, ${last.color})`;
+        }
+        return style;
+      };
+      const base = styleOf(s);
+      delete base.backgroundImage;
+      delete base.color;
+      delete base.WebkitTextStroke;
+      Object.assign(layer.style, base);
+      function append(span, inherited) {
+        for (const part of span.parts) {
+          if (typeof part === "string") {
+            const start = layer.text.length;
+            pathBytes += part.length;
+            if (pathBytes > 16 * 1024 * 1024) throw Error("Expanded SVG exceeds 16 MB.");
+            layer.text += part;
+            if (part && Object.keys(inherited).length)
+              (layer.runs ??= []).push({start, end: layer.text.length, style: inherited});
+          } else {
+            if (!part.parts) {
+              if (!["title", "desc", "metadata"].includes(part.tag)) dropped.add(part.tag);
+              continue;
+            }
+            if (part.tag === "a" && (part.a.href || part.a["xlink:href"])) dropped.add("text link");
+            const fields = computed(part);
+            if (fields.transform) dropped.add("text transform");
+            const line = part.a.x === "0" && ["1em", "1.2em"].includes(part.a.dy);
+            if (line && part.a.dy === "1.2em") layer.text += "\n";
+            if ((part.a.x !== undefined || part.a.dy !== undefined) && !line ||
+                [part.a.y, part.a.dx, part.a.rotate].some(v => v !== undefined))
+              dropped.add("text positioning");
+            append(part, {...inherited, ...styleOf(fields)});
+          }
+        }
+      }
+      append(node, {});
+      layers.push(layer);
+      return;
+    }
     const source = shape(tag, a);
     if (!source) return;
     if (layers.length > 5000) throw Error("SVG exceeds 5 000 shapes.");
@@ -560,7 +630,7 @@ export function importSvg(markup, { page, parent = null, x = 0, y = 0 }, tokenPa
     const children = layers.slice(1);
     const min = children.length ? Math.min(...children.map((l) => l[axis])) : 0;
     if (!view[key]) for (const l of children) l[axis] -= min;
-    frame.style[key] = (view[key] || Math.max(1, ...children.map((l) => l[axis] + l.path[key]))) + "px";
+    frame.style[key] = (view[key] || Math.max(1, ...children.map((l) => l[axis] + (l.path?.[key] ?? (parseFloat(l.style[key]) || 16))))) + "px";
   }
   return { layers, root: frame.id, dropped: [...dropped] };
 }
