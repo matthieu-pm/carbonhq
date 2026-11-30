@@ -292,6 +292,15 @@ mod tests {
     }
 
     #[test]
+    fn fonts_accepts_names_or_used() {
+        let parses = |args: &[&str]| crate::Cli::try_parse_from(args).is_ok();
+        assert!(parses(&["carbon", "canvas", "fonts", "Helvetica Neue", "serif"]));
+        assert!(parses(&["carbon", "canvas", "fonts", "--used"]));
+        assert!(!parses(&["carbon", "canvas", "fonts"]));
+        assert!(!parses(&["carbon", "canvas", "fonts", "--used", "serif"]));
+    }
+
+    #[test]
     fn oversized_utf8_file_reports_the_source_limit() {
         let path = std::env::temp_dir().join(format!("carbon-canvas-source-{}", uuid::Uuid::new_v4()));
         std::fs::write(&path, "🌱".repeat(131_073)).unwrap();

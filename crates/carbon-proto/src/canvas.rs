@@ -68,6 +68,13 @@ pub enum CanvasCommand {
         #[cfg_attr(feature = "clap", arg(long, requires = "layer"))]
         fill: Option<String>,
     },
+    /// Check families on the owning server, or list this canvas's text families.
+    Fonts {
+        #[cfg_attr(feature = "clap", arg(required_unless_present = "used", conflicts_with = "used"))]
+        families: Vec<String>,
+        #[cfg_attr(feature = "clap", arg(long))]
+        used: bool,
+    },
     /// Import SVG artwork as editable vector layers.
     ImportSvg(ImportSvg),
     /// Export the selected layer and descendants.
@@ -840,6 +847,7 @@ impl CanvasCommand {
         match self {
             Self::Layer(action) | Self::Preview { action: PreviewAction::Layer(action), .. } => layer(action),
             Self::Page(PageAction::Move { .. } | PageAction::Icon { .. } | PageAction::Divider(_)) => true,
+            Self::Fonts { .. } => true,
             _ => false,
         }
     }

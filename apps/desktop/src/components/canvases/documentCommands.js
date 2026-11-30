@@ -13,6 +13,7 @@ import {
   newLayer,
   readDocument,
   removeToken,
+  resolve,
   validReactSource,
   tokenDefaults,
   uid,
@@ -359,6 +360,24 @@ export function execute(raw, command, input) {
       doc.elements.push(...layers);
       data = { root, layers: layers.map(l => l.id), dropped };
       break;
+    }
+    case "fonts": {
+      const families = new Set();
+      const layers = new Map(doc.elements.map(layer => [layer.id, layer]));
+      for (const layer of doc.elements.filter(layer => layer.kind === "Text")) {
+        let stack;
+        for (let current = layer; current; current = layers.get(current.parent)) {
+          stack = resolve(current.style.fontFamily, doc.tokens)?.trim();
+          if (stack && !/^(inherit|unset|revert|revert-layer)$/i.test(stack)) break;
+          stack = "";
+        }
+        if (stack?.toLowerCase() === "initial") stack = "serif";
+        for (const match of (stack ?? "").matchAll(/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,'"]+)/g)) {
+          const family = (match[1] ?? match[2] ?? match[3]).trim();
+          if (family) families.add(family);
+        }
+      }
+      return JSON.stringify({ data: { families: [...families] } });
     }
     case "read":
       return JSON.stringify({ data: doc });

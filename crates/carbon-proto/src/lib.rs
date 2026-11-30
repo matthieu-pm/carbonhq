@@ -1497,6 +1497,13 @@ mod tests {
         }
         let canvas = canvas::CanvasRequest { session_id: None, viewport: None, board_size: None, board_font: None, project: ".".into(), folder: String::new(), canvas: None, revision: None, command: canvas::CanvasCommand::Read };
         assert_eq!(Request::Canvas(canvas.clone()).version(), 23);
+        let fonts = |used| Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Fonts { families: if used { vec![] } else { vec!["serif".into()] }, used },
+            ..canvas.clone()
+        });
+        let lookup = fonts(false);
+        assert_eq!(lookup.version(), 29);
+        assert_eq!(fonts(true).version(), 29);
         let preview = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview { session: Some("agent".into()), action: canvas::PreviewAction::Save },
             ..canvas.clone()
@@ -1587,7 +1594,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
