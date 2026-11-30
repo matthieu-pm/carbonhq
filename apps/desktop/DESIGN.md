@@ -353,11 +353,11 @@ Profiles switch directly from a row of filled icons below the session list. All 
 
 ## Slides in Spaces
 
-**The OpenPresentation editor wears Carbon's tokens, and the slide wears its own.** [deck.css](src/components/spaces/deck.css) points every `--opf-ui-*` token at a Carbon variable, so the chrome follows mode and palette with no dark block of its own. The library's stylesheet sits in `@layer opf`, which is why unlayered rules there win without `!important`. Only chrome is themed. The canvas, the strip, covers and the presenter draw the deck's authored theme untouched, since a deck is judged by how it will look on someone else's screen.
+The toolbar and inspector use Carbon’s theme tokens. OpenPresentation draws each authored slide the same way on the stage, in the thumbnails and in presentation mode. The neutral charcoal stage and rail give both light and dark slides a visible edge.
 
-**One row, not two.** The editor's bar mounts inside Carbon's document tools through `slots.toolbar`, so title, Undo, Redo and the view switch share the row with status, Export and Present. Two stacked bars was the first version. The bar's counter and Design quick menu are left out: the slide row under the canvas counts slides, and the inspector is the Design panel. `more` stays, or a narrow window drops the view switch with no way back to it. The row carries `data-opf-title-row`, so renaming a deck takes the whole row, as the editor intends.
+The editor bar mounts in Carbon’s document tools through `slots.toolbar`. The deck title, history, view switch, Inspector, Export and Present share one row. Keep `more` available when controls overflow. The row carries `data-opf-title-row` so renaming can use the full width.
 
-**The slide floats on the page, with an edge in both modes.** A hairline plus `--shadow-card`, because a white slide on a light page had no edge at all. The inspector takes no fill and a hairline toward the canvas, like the Pages outline. Below about 760px of pane it folds under the slide rather than squeezing it.
+The numbered rail uses OpenPresentation’s vertical thumbnail strip. Its keyboard navigation, move commands and scrolling follow the rail’s axis. Design and Review open together through Inspector. In a pane of 760px or less, the inspector sits below the slide and scrolls independently.
 
 **Covers in cards everywhere, in rows only under Slides.** A cover is 16:9, and beside a Page's square icon it pushes the name out of line, so a mixed list keeps icons. Deck cards keep a Page card's frame for the same reason in a mixed grid. Covers draw when they scroll into view and are cached by revision, so an entry is never stale, only unreachable.
 

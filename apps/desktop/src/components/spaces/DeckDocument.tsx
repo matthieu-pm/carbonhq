@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Download, Loader2, Play, Presentation } from "lucide-react";
+import { Download, Loader2, PanelRight, Play, Presentation } from "lucide-react";
 import { gallery } from "@openpresentation/gallery";
 import { createOpfEditor, type OpfEditor } from "@openpresentation/opf-editor/workspace";
+import { createThumbnailStrip, type ThumbnailStrip } from "@openpresentation/opf-editor/thumbnail-strip";
+import { listSwitchOptions } from "@openpresentation/opf-editor/switches";
 import { loadPreviewFonts } from "@openpresentation/opf-render/preview-fonts";
 import "@openpresentation/opf-editor/styles.layered.css";
 import "./deck.css";
@@ -45,6 +47,8 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
   const title = draft?.title ?? page.title;
   const readOnly = snapshot || Boolean(draft?.base.trashed);
   const mount = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const toolbar = useRef<HTMLDivElement>(null);
   const handle = useRef<OpfEditor | null>(null);
   const suspended = useRef<Pick<OpfEditor, "session" | "slideIndex" | "view"> & { source: string } | null>(null);
@@ -94,6 +98,7 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
     setError("");
     currentSource.current = initial.current;
     let editor: OpfEditor;
+    let strip: ThumbnailStrip | undefined;
     let titleObserver: MutationObserver | undefined;
     let canvasPending = false;
     const finishPending = () => {
@@ -106,16 +111,15 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
       // Full-layout OPF binds document-wide keys. Keep its session and location
       // across tab switches while detaching those listeners from hidden editors.
       const resume = suspended.current;
+      const fonts = loadPreviewFonts("/opf-fonts");
+      const imageResolver = (src?: string) => src ? previews.current.get(src) : undefined;
       editor = createOpfEditor(mount.current, {
         ...(resume?.source === initial.current ? { session: resume.session } : { document: JSON.parse(initial.current) }),
-        view: resume?.view, slideIndex: resume?.slideIndex, catalogs: [gallery], fonts: loadPreviewFonts("/opf-fonts"),
+        view: resume?.view, slideIndex: resume?.slideIndex, catalogs: [gallery], fonts,
         layout: "full", readOnly, persistence: false,
-        panels: { source: false, design: true, present: true, export: false },
-        // The slide row under the canvas already counts slides, and the
-        // inspector is the Design panel, so neither repeats in the bar. `more`
-        // holds whatever a narrow window cannot fit.
+        panels: { thumbnails: false, source: false, design: true, present: true, export: false },
         toolbar: ["title", "history", "views", "more"], slots: { toolbar: toolbar.current },
-        imageResolver: (src) => src ? previews.current.get(src) : undefined,
+        imageResolver,
         onAddAsset: async ({ file }) => {
           if (!(file instanceof File)) throw new Error("Choose an image file.");
           const asset = await uploadSpaceAsset(page, file, () => {});
@@ -132,6 +136,9 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
           editPageDraft(page, { markdown, title });
         },
         on: {
+          sync: ({ slideIndex }) => {
+            if (strip && strip.getSlide() !== slideIndex) strip.setSlide(slideIndex);
+          },
           draft: () => { canvasPending = true; if (!readOnly) markPageDraftPending(page); },
           commit: () => { canvasPending = false; finishPending(); },
           cancel: () => { canvasPending = false; finishPending(); },
@@ -140,15 +147,26 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
         onError: (reason) => { if (!stopped) setError(reason.message); },
       });
       handle.current = editor;
-      void editor.ready.then(() => {
-        if (stopped) return;
+      void Promise.all([editor.ready, fonts]).then(([, loadedFonts]) => {
+        if (stopped || !rail.current) return;
+        strip = createThumbnailStrip(rail.current, {
+          editor: editor.session, fonts: loadedFonts, orientation: "vertical",
+          renderOptions: { catalogs: [gallery], imageResolver },
+          slideIndex: editor.slideIndex, actions: true, readOnly,
+          layoutOptions: (deck) => listSwitchOptions(deck, "layouts", { catalogs: [gallery] })
+            .map(({ id, label, record, group, origin }) => ({ id, label, record, group, origin })),
+          onSelect: (index) => {
+            if (index !== editor.slideIndex && !editor.setSlide(index)) strip?.setSlide(editor.slideIndex);
+          },
+          onError: (reason) => { if (!stopped) setError(String(reason)); },
+        });
         const field = editor.deckTitle;
         if (field && !readOnly) {
           titleObserver = new MutationObserver(finishPending);
           titleObserver.observe(field.element, { attributes: true, attributeFilter: ["data-editing"] });
         }
         setReady(true);
-      }, (reason) => { if (!stopped) setError(String(reason)); });
+      }).catch((reason) => { if (!stopped) setError(String(reason)); });
     } catch (reason) { setError(String(reason)); }
     return () => {
       if (!readOnly && pageDraft(page)?.pending && commitEditor(editor)) finishPending();
@@ -157,6 +175,7 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
       if (!readOnly) persistPageDraft(page);
       stopped = true;
       handle.current = null;
+      strip?.destroy();
       editor?.destroy();
     };
   }, [active, generation, readOnly, page.id, page.server]);
@@ -214,7 +233,7 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
   const status = snapshot ? `Revision ${page.revision}` : draft?.conflict ? "Draft kept" : draft?.saving ? "Saving…" : draft?.dirty ? "Unsaved changes" : "Saved";
   // The shared draft queue words its conflict for Pages.
   const message = error || assetError || (!snapshot && (draft?.conflict ? "This deck changed elsewhere. Your draft is kept." : draft?.error));
-  return <section className="spaces-document spaces-deck">
+  return <section className="spaces-document spaces-deck" data-inspector-open={inspectorOpen}>
     {/* The editor's own bar mounts in `toolbar`, so title, history and views
         share Carbon's one row; renaming the deck takes the whole row. */}
     <div className="spaces-document-tools" data-opf-title-row>
@@ -226,6 +245,10 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
         <span role="status" className="spaces-document-status">{status}</span>
         {snapshot && <Button size="sm" variant="ghost" onClick={onOpenCurrent}>Open current deck</Button>}
         <Tooltip><TooltipTrigger asChild>
+          <Button size="icon-sm" variant="ghost" aria-label="Inspector" aria-expanded={inspectorOpen}
+            disabled={!ready} onClick={() => setInspectorOpen((open) => !open)}><PanelRight /></Button>
+        </TooltipTrigger><TooltipContent>{inspectorOpen ? "Hide inspector" : "Show inspector"}</TooltipContent></Tooltip>
+        <Tooltip><TooltipTrigger asChild>
           <Button size="sm" variant="ghost" disabled={!ready || exporting} onClick={() => void download()}>{exporting ? <Loader2 className="animate-spin" /> : <Download />}{exporting ? "Exporting…" : "Export"}</Button>
         </TooltipTrigger><TooltipContent>Download as an editable PowerPoint file</TooltipContent></Tooltip>
         <Button size="sm" className="ml-1" disabled={!ready} onClick={() => handle.current?.present()}><Play />Present</Button>
@@ -235,7 +258,10 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
       {draft?.conflict ? <button onClick={() => { if (commitEditor(handle.current)) setComparing(true); }}>Review changes</button>
         : <button onClick={() => { if (draft?.dirty) void savePageDraft(page); setGeneration((n) => n + 1); }}>Retry</button>}
     </div>}
-    <div ref={mount} className="spaces-deck-editor" />
+    <div className="spaces-deck-studio">
+      <div ref={rail} className="spaces-deck-rail opf-ui" />
+      <div ref={mount} className="spaces-deck-editor" />
+    </div>
     <Dialog open={comparing} onOpenChange={(open) => { if (!resolving) setComparing(open); }}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>

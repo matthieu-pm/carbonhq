@@ -1,8 +1,4 @@
-/* The OpenPresentation editor in Carbon's clothes. Its stylesheet sits in
-   `@layer opf`, so these unlayered rules win at any specificity. Tokens point
-   at Carbon's own variables, which already flip with mode and palette, so the
-   chrome follows every theme with no dark block here. Only chrome is themed:
-   the slide itself is the deck's authored design and is never touched. */
+/* OpenPresentation ships its styles in @layer opf. These overrides apply to editor chrome. */
 .spaces-deck,
 .spaces-deck .opf-ui {
   --opf-ui-bg: var(--background);
@@ -36,9 +32,18 @@
   --opf-ui-title-weight: 500;
 }
 
-.spaces-deck { position: relative; }
-.spaces-deck-editor { flex: 1; min-height: 0; overflow: hidden; }
+.spaces-deck {
+  position: relative;
+  container: deck / inline-size;
+  --deck-mat: oklch(0.19 0 0);
+  --deck-rail: oklch(0.22 0 0);
+  --deck-ink: oklch(0.97 0 0);
+  --deck-muted: oklch(0.79 0 0);
+}
+.spaces-deck-studio { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.spaces-deck-editor { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .spaces-deck .opf-workspace { background: transparent; }
+.spaces-deck[data-inspector-open="false"] .opf-ws-side { display: none; }
 
 /* One row: the editor's own bar is mounted inside Carbon's document tools. */
 .spaces-deck-toolbar { flex: 1; min-width: 0; }
@@ -74,26 +79,48 @@
 .spaces-deck .opf-ws-views .opf-ws-button:hover:not(:disabled) { background: transparent; color: var(--foreground); }
 .spaces-deck .opf-ws-views .opf-ws-button[aria-pressed="true"] { background: var(--surface-thumb); box-shadow: var(--shadow-button); color: var(--foreground); }
 
-/* The slide floats on a quiet canvas, so a white slide still has an edge in light mode. */
-.spaces-deck .opf-ws-stage { padding: 28px 32px 12px; }
-.spaces-deck .opf-ws-canvas { border: 1px solid var(--hairline-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-card); }
-.spaces-deck .opf-ws-dock { gap: 8px; padding: 4px 24px 16px; }
-.spaces-deck .opf-nav-counter { min-width: 56px; font: 500 12px/1 var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
-.spaces-deck .opf-nav-button { border-radius: min(var(--radius-md), 12px); }
+.spaces-deck .opf-workspace[data-view="slide"] .opf-ws-main { background: var(--deck-mat); }
+.spaces-deck .opf-ws-stage { flex: 1; min-height: 0; padding: clamp(12px, 2cqi, 32px); }
+.spaces-deck .opf-ws-canvas { border: 0; border-radius: 2px; box-shadow: 0 0 0 1px #ffffff18, 0 4px 20px #0003; }
+.spaces-deck .opf-ws-dock { padding: 0 12px 14px; }
+.spaces-deck .opf-nav {
+  padding: 3px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--muted-foreground);
+}
+.spaces-deck .opf-nav-counter { min-width: 54px; font: 500 12px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.spaces-deck .opf-nav-button { border-radius: var(--radius-md); }
 
-/* The strip: Carbon's corners, and the current slide ringed in the palette's mark. */
-.spaces-deck .opf-thumbs-frame { border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--hairline-strong); }
-.spaces-deck .opf-thumbs-item[aria-current="true"] .opf-thumbs-frame { outline-color: var(--primary); }
-.spaces-deck .opf-thumbs-item[aria-current="true"] { color: var(--foreground); }
-.spaces-deck .opf-thumbs-index { font-family: var(--font-sans); font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
-.spaces-deck .opf-thumbs-label { font-size: 11px; }
-.spaces-deck .opf-thumbs-add { border-radius: var(--radius-sm); }
-
+.spaces-deck-rail {
+  display: flex;
+  flex: 0 0 clamp(104px, 14cqi, 176px);
+  min-width: 0;
+  background: var(--deck-rail);
+  border-inline-end: 1px solid #ffffff12;
+}
+.spaces-deck-rail .opf-thumbs { flex: 1; overscroll-behavior: contain; }
+.spaces-deck-rail .opf-thumbs-list { gap: 12px; padding: 16px 10px; }
+.spaces-deck-rail .opf-thumbs-slot { width: 100%; }
+.spaces-deck-rail .opf-thumbs-item { gap: 5px; padding: 4px; color: var(--deck-muted); }
+.spaces-deck-rail .opf-thumbs-item:hover,
+.spaces-deck-rail .opf-thumbs-item[aria-current="true"] { color: var(--deck-ink); background: #ffffff10; }
+.spaces-deck-rail .opf-thumbs-item:focus-visible { outline-color: var(--deck-ink); }
+.spaces-deck-rail .opf-thumbs-frame { border-radius: 3px; box-shadow: 0 0 0 1px #ffffff24; }
+.spaces-deck-rail .opf-thumbs-item[aria-current="true"] .opf-thumbs-frame { outline-color: var(--deck-ink); }
+.spaces-deck-rail .opf-thumbs-index { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.spaces-deck-rail .opf-thumbs-label { gap: 5px; align-items: baseline; font-size: 11px; }
+.spaces-deck-rail .opf-thumbs-add {
+  color: var(--deck-muted);
+  border-color: #ffffff40;
+  border-radius: var(--radius-sm);
+}
+.spaces-deck-rail .opf-thumbs-add:is(:hover, [aria-expanded="true"]) { color: var(--deck-ink); background: #ffffff10; }
 /* The status line repeats what the header already says; it stays for screen readers. */
 .spaces-deck .opf-ws-status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* The inspector sits in the page like Pages' outline does: no fill, a hairline toward the canvas. */
-.spaces-deck .opf-ws-side { flex-basis: 288px; border-left-color: var(--hairline); background: transparent; scrollbar-gutter: stable; }
+.spaces-deck .opf-ws-side { flex-basis: clamp(232px, 22cqi, 288px); border-left-color: var(--hairline); background: var(--background); scrollbar-gutter: stable; }
 .spaces-deck .opf-ws-tabs { gap: 4px; min-height: 44px; padding: 0 12px; align-items: stretch; border-bottom-color: var(--hairline); }
 .spaces-deck .opf-ws-tab { padding: 0 4px; font: 500 var(--text-ui) / 1 var(--font-sans); }
 .spaces-deck .opf-ws-tab[aria-selected="true"] { border-bottom-color: var(--foreground); }
@@ -111,10 +138,17 @@
 .spaces-deck .opf-ws-side :is(input, select, textarea):focus-visible { border-color: var(--ring); outline: 3px solid color-mix(in oklab, var(--ring) 50%, transparent); outline-offset: 0; }
 .spaces-deck .opf-ws-side select option { background: var(--surface-card); color: var(--foreground); }
 
-/* A narrow window gives the slide the room: the inspector folds under it. */
-@container (max-width: 760px) {
-  .spaces-deck .opf-ws-body { flex-direction: column; overflow: auto; }
-  .spaces-deck .opf-ws-main { flex: 0 0 auto; min-height: 420px; }
-  .spaces-deck .opf-ws-side { flex-basis: auto; border-left: 0; border-top: 1px solid var(--hairline); overflow: visible; }
-  .spaces-deck .opf-ws-stage { padding: 16px 16px 8px; }
+@container deck (max-width: 760px) {
+  .spaces-deck .opf-ws-body { flex-direction: column; overflow: hidden; }
+  .spaces-deck .opf-ws-main { flex: 1; min-height: 0; }
+  .spaces-deck .opf-ws-side { flex: 0 1 46%; border-left: 0; border-top: 1px solid var(--hairline); }
+  .spaces-deck .opf-ws-tabs { flex-shrink: 0; }
+  .spaces-deck-rail .opf-thumbs-list { gap: 8px; padding: 10px 6px; }
+}
+
+@container deck (max-width: 460px) {
+  .spaces-deck-rail { flex-basis: 70px; }
+  .spaces-deck-rail .opf-thumbs-index { font-size: 10px; }
+  .spaces-deck .opf-ws-stage { padding: 8px; }
+  .spaces-deck .spaces-document-tools { padding-inline: 6px; }
 }
