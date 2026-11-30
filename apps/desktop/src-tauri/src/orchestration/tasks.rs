@@ -516,7 +516,7 @@ fn apply(record: &mut Record, event: &AgentEvent, completion_events: &HashMap<St
     }
 }
 
-fn interrupted(reason: &str) -> bool {
+pub(crate) fn interrupted(reason: &str) -> bool {
     matches!(reason, "interrupted" | "cancelled" | "canceled" | "aborted" | "process_exited")
         || reason.starts_with("aborted_")
 }

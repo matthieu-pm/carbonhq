@@ -1,0 +1,897 @@
+//! The server owns the clock. A cursor and its reserved session ID reach disk in one rename.
+use crate::{
+    events::{AgentEvent, AgentEventPayload, ApprovalPolicy, TurnStatus},
+    harness::Harness,
+    models::ModelId,
+    orchestration, session,
+    sink::Sink,
+    store, Fail,
+};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::{mpsc, Mutex};
+use uuid::Uuid;
+
+type Instant = DateTime<Utc>;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Frequency {
+    Once,
+    Daily,
+    Weekdays,
+    Weekly,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Schedule {
+    frequency: Frequency,
+    timezone: String,
+    time: NaiveTime,
+    date: Option<NaiveDate>,
+    weekday: Option<u32>,
+}
+
+impl Schedule {
+    fn next(&self, after: Instant) -> Result<Option<Instant>> {
+        let tz: Tz = self
+            .timezone
+            .parse()
+            .map_err(|_| anyhow!("Choose an IANA timezone."))?;
+        let at = |date: NaiveDate| {
+            tz.from_local_datetime(&date.and_time(self.time))
+                .earliest()
+                .map(|t| t.to_utc())
+        };
+        if self.frequency == Frequency::Once {
+            let time = at(self.date.context("Choose a date.")?)
+                .context("This time does not exist in this timezone on that date.")?;
+            return Ok((time > after).then_some(time));
+        }
+        if self.frequency == Frequency::Weekly {
+            ensure!(self.weekday.is_some_and(|d| d < 7), "Choose a weekday.");
+        }
+        let mut date = after.with_timezone(&tz).date_naive();
+        // Two weeks include the next weekly occurrence even if this week's time is in a DST gap.
+        for _ in 0..15 {
+            let day = date.weekday().num_days_from_monday();
+            let matches = match self.frequency {
+                Frequency::Daily => true,
+                Frequency::Weekdays => day < 5,
+                Frequency::Weekly => Some(day) == self.weekday,
+                Frequency::Once => unreachable!(),
+            };
+            if matches {
+                if let Some(time) = at(date).filter(|time| *time > after) {
+                    return Ok(Some(time));
+                }
+            }
+            date = date.succ_opt().context("Date is out of range.")?;
+        }
+        bail!("Could not find the next occurrence.")
+    }
+
+    /// The editor and the scheduler resolve local wall time with the same rules.
+    pub(crate) fn preview(&self, after: Instant) -> Result<Instant> {
+        self.next(after)?.context("Choose a time in the future.")
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Spec {
+    name: String,
+    prompt: String,
+    project: String,
+    harness: Harness,
+    model: ModelId,
+    schedule: Schedule,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Automation {
+    id: String,
+    spec: Spec,
+    enabled: bool,
+    next_run: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Running,
+    NeedsApproval,
+    Succeeded,
+    Failed,
+    Skipped,
+    Interrupted,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    id: String,
+    automation_id: String,
+    at: Instant,
+    scheduled_for: Option<Instant>,
+    session_id: Option<String>,
+    status: Status,
+    detail: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct State {
+    automations: Vec<Automation>,
+    runs: Vec<Run>,
+}
+
+type Job = (Spec, String);
+
+enum Trigger {
+    Manual,
+    ResumeExpired,
+    Timer { available_since: Instant },
+}
+
+impl State {
+    fn automation(&mut self, id: &str) -> Result<&mut Automation> {
+        self.automations
+            .iter_mut()
+            .find(|a| a.id == id)
+            .context("Automation no longer exists.")
+    }
+
+    fn save(&mut self, id: Option<String>, spec: Spec, now: Instant) -> Result<String> {
+        ensure!(
+            !spec.name.trim().is_empty() && !spec.prompt.trim().is_empty(),
+            "Enter a name and a prompt."
+        );
+        ensure!(
+            spec.harness
+                .controls()
+                .modes
+                .contains(&ApprovalPolicy::Manual),
+            "Choose an agent that supports manual approvals."
+        );
+        if let Some(id) = id {
+            let a = self.automation(&id)?;
+            if a.spec.schedule != spec.schedule {
+                a.next_run = Some(spec.schedule.preview(now)?);
+            }
+            a.spec = spec;
+            return Ok(id);
+        }
+        let id = Uuid::now_v7().to_string();
+        let next_run = Some(spec.schedule.preview(now)?);
+        self.automations.push(Automation {
+            id: id.clone(),
+            spec,
+            enabled: true,
+            next_run,
+        });
+        Ok(id)
+    }
+
+    fn enable(&mut self, id: &str, enabled: bool, now: Instant) -> Result<()> {
+        let a = self.automation(id)?;
+        let resuming = enabled && !a.enabled;
+        a.enabled = enabled;
+        if resuming {
+            if a.spec.schedule.frequency == Frequency::Once {
+                if a.next_run.is_some_and(|due| due <= now) {
+                    self.claim(id, now, Trigger::ResumeExpired)?;
+                }
+            } else {
+                a.next_run = a.spec.schedule.next(now)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn claim(&mut self, id: &str, now: Instant, trigger: Trigger) -> Result<Option<Job>> {
+        let busy = self
+            .runs
+            .iter()
+            .any(|r| r.automation_id == id && r.status == Status::Running);
+        let a = self
+            .automations
+            .iter_mut()
+            .find(|a| a.id == id)
+            .context("Automation no longer exists.")?;
+        let mut reason = None;
+        let mut occurrence = None;
+        if !matches!(trigger, Trigger::Manual) {
+            let Some(due) = a.next_run.filter(|d| a.enabled && *d <= now) else {
+                return Ok(None);
+            };
+            occurrence = Some(due);
+            a.next_run = a.spec.schedule.next(now)?;
+            // A clock correction followed by resume or edit can point the cursor back at a consumed instant.
+            if self
+                .runs
+                .iter()
+                .any(|r| r.automation_id == id && r.scheduled_for == Some(due))
+            {
+                return Ok(None);
+            }
+            reason = match trigger {
+                Trigger::ResumeExpired => Some("The schedule was paused at this time."),
+                Trigger::Timer { available_since }
+                    if due < available_since && a.spec.schedule.frequency != Frequency::Once =>
+                {
+                    Some("Missed while the scheduler was unavailable.")
+                }
+                _ if busy => Some("The previous run was still active."),
+                _ => None,
+            };
+        } else {
+            ensure!(!busy, "This automation already has an active run.");
+        }
+        let job = reason
+            .is_none()
+            .then(|| (a.spec.clone(), Uuid::now_v7().to_string()));
+        self.runs.push(Run {
+            id: Uuid::now_v7().to_string(),
+            automation_id: id.into(),
+            at: now,
+            scheduled_for: occurrence,
+            session_id: job.as_ref().map(|(_, session)| session.clone()),
+            status: if reason.is_some() {
+                Status::Skipped
+            } else {
+                Status::Running
+            },
+            detail: reason.map(str::to_owned),
+        });
+        Ok(job)
+    }
+
+    fn active(&mut self, session: &str) -> Option<&mut Run> {
+        self.runs
+            .iter_mut()
+            .rev()
+            .find(|r| r.status == Status::Running && r.session_id.as_deref() == Some(session))
+    }
+}
+
+struct Service {
+    path: PathBuf,
+    state: Mutex<State>,
+    completions: mpsc::UnboundedSender<(String, Status, Option<String>)>,
+}
+static SERVICE: OnceLock<Service> = OnceLock::new();
+
+fn service() -> Result<&'static Service> {
+    SERVICE
+        .get()
+        .context("Automations could not start. Check the Carbon server log.")
+}
+
+impl Service {
+    /// Failure leaves both the in-memory cursor and the caller's right to dispatch unchanged.
+    async fn update<T>(&self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let mut state = self.state.lock().await;
+        let mut changed = state.clone();
+        let result = edit(&mut changed)?;
+        persist(&self.path, &changed)?;
+        *state = changed;
+        Ok(result)
+    }
+
+    async fn finish(&self, session: &str, status: Status, detail: Option<String>) -> Result<()> {
+        if self.state.lock().await.active(session).is_none() {
+            return Ok(());
+        }
+        let detail = if status == Status::Succeeded && detail.is_none() {
+            first_turn(session).await.ok().and_then(|(_, text)| text)
+        } else {
+            detail
+        };
+        self.update(|s| {
+            if let Some(run) = s.active(session) {
+                run.status = status;
+                run.detail = detail;
+            }
+            Ok(())
+        })
+        .await
+    }
+}
+
+fn persist(path: &Path, state: &State) -> Result<()> {
+    store::write_private_atomic(path, &serde_json::to_vec(state)?)?;
+    std::fs::File::open(path.parent().context("Missing automations directory")?)?.sync_all()?;
+    Ok(())
+}
+
+fn outcome(event: &AgentEvent) -> Option<(Status, Option<String>)> {
+    if event.subagent.is_some() {
+        return None;
+    }
+    let AgentEventPayload::TurnCompleted {
+        status,
+        stop_reason,
+        final_text,
+        ..
+    } = &event.payload
+    else {
+        return None;
+    };
+    let status = if stop_reason
+        .as_deref()
+        .is_some_and(orchestration::tasks::interrupted)
+    {
+        Status::Interrupted
+    } else if *status == TurnStatus::Success {
+        Status::Succeeded
+    } else {
+        Status::Failed
+    };
+    let detail = final_text
+        .as_deref()
+        .filter(|t| !t.trim().is_empty())
+        .or(match status {
+            Status::Failed => Some("Turn failed"),
+            Status::Interrupted => Some("Turn interrupted"),
+            _ => None,
+        })
+        .map(|text| text.chars().take(500).collect());
+    Some((status, detail))
+}
+
+/// Capture terminal events even with every window closed.
+pub(crate) fn observe(event: &str, payload: &serde_json::Value) {
+    if event != "agent_event" || payload["payload"]["type"] != "turn_completed" {
+        return;
+    }
+    let Some(service) = SERVICE.get() else { return };
+    if let Ok(event) = serde_json::from_value::<AgentEvent>(payload.clone()) {
+        if let Some((status, detail)) = outcome(&event) {
+            let _ = service.completions.send((event.session_id, status, detail));
+        }
+    }
+}
+
+/// A later conversation in this session must never replace the scheduled prompt's result.
+async fn first_turn(session: &str) -> Result<(Option<Status>, Option<String>)> {
+    let path = store::get_session_path(session).await?;
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(e) => return Err(e.into()),
+    };
+    let mut lines = BufReader::new(file).lines();
+    let mut last_text = None;
+    while let Some(line) = lines.next_line().await? {
+        let event: AgentEvent = serde_json::from_str(&line)?;
+        if event.subagent.is_some() {
+            continue;
+        }
+        if let Some((status, detail)) = outcome(&event) {
+            return Ok((Some(status), detail.or(last_text)));
+        }
+        if let AgentEventPayload::AssistantText { text, .. } = event.payload {
+            last_text = Some(text.chars().take(500).collect());
+        }
+    }
+    Ok((None, last_text))
+}
+
+async fn recover(state: &mut State) -> Result<bool> {
+    let mut dirty = false;
+    for run in state
+        .runs
+        .iter_mut()
+        .filter(|r| r.status == Status::Running)
+    {
+        let id = run
+            .session_id
+            .as_deref()
+            .context("Run has no reserved session")?;
+        (run.status, run.detail) = match first_turn(id).await {
+            Ok((Some(status), detail)) => (status, detail),
+            Ok((None, _)) => (
+                Status::Interrupted,
+                Some("Server stopped before the turn finished.".into()),
+            ),
+            Err(error) => (
+                Status::Interrupted,
+                Some(format!(
+                    "Could not verify the turn after restart: {error:#}"
+                )),
+            ),
+        };
+        if store::get_session_index_item(id).await?.is_none() {
+            run.session_id = None;
+        }
+        dirty = true;
+    }
+    Ok(dirty)
+}
+
+/// Recover claims before exposing commands or issuing a new scheduled run.
+pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
+    let path = home.join("automations.json");
+    let mut state: State = store::read_json(&path).await?;
+    if recover(&mut state).await? {
+        persist(&path, &state)?;
+    }
+    let (completions, mut outcomes) = mpsc::unbounded_channel();
+    SERVICE
+        .set(Service {
+            path,
+            state: Mutex::new(state),
+            completions,
+        })
+        .map_err(|_| anyhow!("Scheduler already started"))?;
+    let service = service()?;
+    tokio::spawn(async move {
+        while let Some((session, status, detail)) = outcomes.recv().await {
+            while let Err(e) = service.finish(&session, status, detail.clone()).await {
+                eprintln!("[automation completion] {e:#}");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    });
+    let started = Utc::now();
+    tokio::spawn(async move {
+        let mut previous = started;
+        let mut cutoff = started;
+        loop {
+            let now = Utc::now();
+            if now.signed_duration_since(previous).num_seconds() > 5 {
+                cutoff = now;
+            }
+            let due: Vec<_> = service
+                .state
+                .lock()
+                .await
+                .automations
+                .iter()
+                .filter(|a| a.enabled && a.next_run.is_some_and(|t| t <= now))
+                .map(|a| a.id.clone())
+                .collect();
+            for id in due {
+                let claim = service
+                    .update(|s| {
+                        s.claim(
+                            &id,
+                            now,
+                            Trigger::Timer {
+                                available_since: cutoff,
+                            },
+                        )
+                    })
+                    .await;
+                match claim {
+                    Ok(Some(job)) => launch(job, sink.clone()),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("[automation claim] {e:#}"),
+                }
+            }
+            previous = now;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
+    Ok(())
+}
+
+async fn attached(project: &str) -> Result<()> {
+    ensure!(
+        crate::projects::list_projects()
+            .await?
+            .iter()
+            .any(|p| p.path == project),
+        "Project is no longer attached."
+    );
+    ensure!(
+        Path::new(project).is_dir(),
+        "Project folder is unavailable."
+    );
+    Ok(())
+}
+
+async fn dispatch(spec: Spec, session_id: &str, sink: &Sink) -> Result<()> {
+    attached(&spec.project).await?;
+    ensure!(
+        spec.harness
+            .controls()
+            .modes
+            .contains(&ApprovalPolicy::Manual),
+        "Agent no longer supports manual approvals."
+    );
+    let model = if spec.model.is_unset() {
+        if spec.harness == Harness::Codex {
+            crate::harness::codex::models::default_model().await
+        } else {
+            crate::models::default_model_for(spec.harness).unwrap_or_default()
+        }
+    } else {
+        spec.model
+    };
+    let outcome = session::manager()
+        .send_automation(
+            session_id,
+            &spec.prompt,
+            &spec.project,
+            &spec.name,
+            spec.harness,
+            model,
+            sink,
+        )
+        .await?;
+    if let Some(snapshot) = outcome.snapshot {
+        sink.emit(orchestration::SESSION_CREATED, &snapshot.index_item)?;
+    }
+    Ok(())
+}
+
+fn launch((spec, session): Job, sink: Sink) {
+    tokio::spawn(async move {
+        if let Err(error) = dispatch(spec, &session, &sink).await {
+            let service = SERVICE.get().unwrap();
+            let item = store::get_session_index_item(&session).await;
+            if let Ok(Some(item)) = &item {
+                let _ = sink.emit(orchestration::SESSION_CREATED, item);
+            }
+            let missing = matches!(item, Ok(None));
+            while let Err(e) = service
+                .update(|s| {
+                    if let Some(run) = s.active(&session) {
+                        run.status = Status::Failed;
+                        run.detail = Some(format!("{error:#}"));
+                        if missing {
+                            run.session_id = None;
+                        }
+                    }
+                    Ok(())
+                })
+                .await
+            {
+                eprintln!("[automation dispatch record] {e:#}");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    });
+}
+
+/// Join durable run outcomes with the same live approvals the session can answer.
+pub(crate) async fn list() -> Result<State, Fail> {
+    let mut view = service()?.state.lock().await.clone();
+    if view.runs.is_empty() {
+        return Ok(view);
+    }
+    let index = store::cached_index().await?;
+    let sessions: std::collections::HashSet<_> =
+        index.iter().map(|item| item.session_id.as_str()).collect();
+    for run in &mut view.runs {
+        if run
+            .session_id
+            .as_ref()
+            .is_some_and(|id| !sessions.contains(id.as_str()))
+        {
+            run.session_id = None;
+        }
+        if run.status == Status::Running
+            && run
+                .session_id
+                .as_deref()
+                .is_some_and(|id| crate::serve::HUB.awaiting_input(id))
+        {
+            run.status = Status::NeedsApproval;
+        }
+    }
+    Ok(view)
+}
+
+async fn ensure_agent_available(harness: Harness) -> Result<()> {
+    ensure!(
+        crate::binpath::agent_available(harness).await,
+        "{} isn't installed on this machine.",
+        harness.label()
+    );
+    Ok(())
+}
+
+/// Editing the prompt or agent preserves the schedule cursor.
+pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail> {
+    attached(&spec.project).await?;
+    ensure_agent_available(spec.harness).await?;
+    Ok(service()?
+        .update(|state| state.save(id, spec, Utc::now()))
+        .await?)
+}
+
+/// Resuming a recurring schedule starts at its next future occurrence.
+pub(crate) async fn enable(id: String, enabled: bool) -> Result<(), Fail> {
+    Ok(service()?
+        .update(|s| s.enable(&id, enabled, Utc::now()))
+        .await?)
+}
+
+/// Session transcripts outlive their automation.
+pub(crate) async fn delete(id: String) -> Result<(), Fail> {
+    Ok(service()?
+        .update(|s| {
+            s.automation(&id)?;
+            s.automations.retain(|a| a.id != id);
+            s.runs.retain(|r| r.automation_id != id);
+            Ok(())
+        })
+        .await?)
+}
+
+/// Manual triggers share the active-run lock while leaving the clock alone.
+pub(crate) async fn run_now(id: String, sink: Sink) -> Result<(), Fail> {
+    if let Some(job) = service()?
+        .update(|s| s.claim(&id, Utc::now(), Trigger::Manual))
+        .await?
+    {
+        launch(job, sink);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn at(s: &str) -> Instant {
+        s.parse().unwrap()
+    }
+    fn schedule(frequency: Frequency) -> Schedule {
+        Schedule {
+            frequency,
+            timezone: "Europe/Paris".into(),
+            time: NaiveTime::from_hms_opt(2, 30, 0).unwrap(),
+            date: None,
+            weekday: Some(6),
+        }
+    }
+    fn spec(schedule: Schedule) -> Spec {
+        Spec {
+            name: "Report".into(),
+            project: "/fixture".into(),
+            prompt: "Write a report".into(),
+            harness: Harness::ClaudeCode,
+            model: ModelId::new("opus"),
+            schedule,
+        }
+    }
+
+    #[test]
+    fn recurring_wall_clock_handles_gaps_folds_and_weekends() {
+        let daily = schedule(Frequency::Daily);
+        assert_eq!(
+            daily.preview(at("2026-03-28T02:00:00Z")).unwrap(),
+            at("2026-03-30T00:30:00Z")
+        );
+        assert_eq!(
+            daily.preview(at("2026-10-24T10:00:00Z")).unwrap(),
+            at("2026-10-25T00:30:00Z")
+        );
+        assert_eq!(
+            daily.preview(at("2026-10-25T00:30:00Z")).unwrap(),
+            at("2026-10-26T01:30:00Z")
+        );
+        assert_eq!(
+            schedule(Frequency::Weekdays)
+                .preview(at("2026-03-27T10:00:00Z"))
+                .unwrap(),
+            at("2026-03-30T00:30:00Z")
+        );
+        assert_eq!(
+            schedule(Frequency::Weekly)
+                .preview(at("2026-03-28T10:00:00Z"))
+                .unwrap(),
+            at("2026-04-05T00:30:00Z")
+        );
+    }
+
+    #[test]
+    fn invalid_one_off_and_timezone_are_refused() {
+        let now = at("2026-03-01T00:00:00Z");
+        let mut once = schedule(Frequency::Once);
+        once.date = Some("2026-03-29".parse().unwrap());
+        assert!(once
+            .preview(now)
+            .unwrap_err()
+            .to_string()
+            .contains("does not exist"));
+        once.date = Some("2026-02-28".parse().unwrap());
+        assert!(once.preview(now).is_err());
+        once.timezone = "Bad/Zone".into();
+        assert!(once.next(now).is_err());
+    }
+
+    #[test]
+    fn paused_manual_runs_preserve_the_cursor_and_resume_from_now() {
+        let now = at("2026-11-26T00:00:00Z");
+        let later = at("2026-11-29T12:00:00Z");
+        let mut s = State::default();
+        let id = s
+            .save(None, spec(schedule(Frequency::Weekdays)), now)
+            .unwrap();
+        let cursor = s.automations[0].next_run;
+        s.enable(&id, false, now).unwrap();
+        assert!(s
+            .claim(
+                &id,
+                later,
+                Trigger::Timer {
+                    available_since: later
+                }
+            )
+            .unwrap()
+            .is_none());
+        let (_, session) = s.claim(&id, later, Trigger::Manual).unwrap().unwrap();
+        assert!(s.runs[0].scheduled_for.is_none());
+        assert!(!s.automations[0].enabled);
+        assert_eq!(s.automations[0].next_run, cursor);
+        assert!(s.claim(&id, later, Trigger::Manual).is_err());
+        s.active(&session).unwrap().status = Status::Succeeded;
+        assert_ne!(
+            s.claim(&id, later, Trigger::Manual).unwrap().unwrap().1,
+            session
+        );
+        s.enable(&id, true, later).unwrap();
+        assert_eq!(
+            s.automations[0].next_run.unwrap(),
+            at("2026-11-30T01:30:00Z")
+        );
+    }
+
+    #[test]
+    fn resuming_an_expired_one_off_records_one_skip_without_dispatch() {
+        let start = at("2026-03-01T00:00:00Z");
+        let later = at("2026-03-03T00:00:00Z");
+        let mut once = schedule(Frequency::Once);
+        once.date = Some("2026-03-02".parse().unwrap());
+        let mut state = State::default();
+        let id = state.save(None, spec(once), start).unwrap();
+        let due = state.automation(&id).unwrap().next_run;
+        state.enable(&id, false, start).unwrap();
+        state.enable(&id, true, later).unwrap();
+        state.enable(&id, true, later).unwrap();
+        assert!(state.automations[0].enabled);
+        assert!(state.automations[0].next_run.is_none());
+        assert_eq!(state.runs.len(), 1);
+        assert_eq!(state.runs[0].scheduled_for, due);
+        assert_eq!(state.runs[0].status, Status::Skipped);
+        assert!(state.runs[0].session_id.is_none());
+    }
+
+    #[test]
+    fn failed_turns_show_the_agent_error_or_a_readable_fallback() {
+        for (text, expected) in [
+            (Some("Sign in again"), "Sign in again"),
+            (None, "Turn failed"),
+        ] {
+            let event = AgentEvent::mint(
+                "test".into(),
+                Harness::Codex,
+                0,
+                None,
+                None,
+                AgentEventPayload::TurnCompleted {
+                    status: TurnStatus::Error,
+                    stop_reason: Some("stop_sequence".into()),
+                    final_text: text.map(str::to_owned),
+                    usage: None,
+                    duration_ms: None,
+                    head: None,
+                    auth_failed: false,
+                },
+            );
+            assert_eq!(
+                outcome(&event),
+                Some((Status::Failed, Some(expected.into())))
+            );
+        }
+    }
+
+    #[test]
+    fn downtime_coalesces_recurring_misses_and_claims_a_one_off_once() {
+        let now = at("2026-11-20T00:00:00Z");
+        let wake = at("2026-11-30T16:00:00Z");
+        let mut s = State::default();
+        let recurring = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        let mut once = schedule(Frequency::Once);
+        once.date = Some("2026-11-22".parse().unwrap());
+        let id = s.save(None, spec(once), now).unwrap();
+        assert!(s
+            .claim(
+                &recurring,
+                wake,
+                Trigger::Timer {
+                    available_since: wake
+                }
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(s.runs[0].status, Status::Skipped);
+        assert!(s
+            .claim(
+                &id,
+                wake,
+                Trigger::Timer {
+                    available_since: wake
+                }
+            )
+            .unwrap()
+            .is_some());
+        let mut restored: State = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        for key in [&id, &recurring] {
+            assert!(restored
+                .claim(
+                    key,
+                    wake,
+                    Trigger::Timer {
+                        available_since: now
+                    }
+                )
+                .unwrap()
+                .is_none());
+        }
+        restored.automation(&id).unwrap().next_run = s.runs[1].scheduled_for;
+        assert!(restored
+            .claim(
+                &id,
+                wake,
+                Trigger::Timer {
+                    available_since: now
+                }
+            )
+            .unwrap()
+            .is_none());
+        assert_eq!(restored.runs.len(), 2);
+        assert_eq!(
+            restored.automations[0].next_run.unwrap(),
+            at("2026-12-01T01:30:00Z")
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_manual_claims_and_the_timer_share_one_durable_reservation() {
+        let now = at("2026-11-20T00:00:00Z");
+        let mut state = State::default();
+        let id = state
+            .save(None, spec(schedule(Frequency::Daily)), now)
+            .unwrap();
+        let due = state.automations[0].next_run.unwrap();
+        let root = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let service = Service {
+            path: root.join("automations.json"),
+            state: Mutex::new(state),
+            completions: mpsc::unbounded_channel().0,
+        };
+        let manual = || service.update(|s| s.claim(&id, now, Trigger::Manual));
+        let (a, b) = tokio::join!(manual(), manual());
+        assert_ne!(a.is_ok(), b.is_ok());
+        assert!(service
+            .update(|s| s.claim(
+                &id,
+                due,
+                Trigger::Timer {
+                    available_since: now
+                }
+            ))
+            .await
+            .unwrap()
+            .is_none());
+        let saved: State = store::read_json(&service.path).await.unwrap();
+        assert_eq!(saved.runs.len(), 2);
+        assert_eq!(saved.runs[0].status, Status::Running);
+        assert_eq!(saved.runs[1].status, Status::Skipped);
+        assert_eq!(saved.runs[1].scheduled_for, Some(due));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

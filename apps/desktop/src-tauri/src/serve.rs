@@ -213,6 +213,9 @@ pub async fn run(port: u16) -> Result<()> {
     write_port_file(&home, listener.local_addr()?.port()).await?;
     // Remote access fronts this listener rather than binding one of its own.
     crate::remote_access::fronts(listener.local_addr()?.port());
+    if let Err(error) = crate::automations::start(&home, sink.clone()).await {
+        eprintln!("[automations startup] {error:#}");
+    }
     tokio::spawn(crate::remote_access::start(sink.clone()));
     tokio::spawn(crate::tunnel::warm(crate::tunnel::SHARE));
 
@@ -245,6 +248,9 @@ pub async fn run_mac() -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.context("could not bind a local port")?;
     let port = listener.local_addr()?.port();
     write_port_file(&home, port).await?;
+    if let Err(error) = crate::automations::start(&home, sink.clone()).await {
+        eprintln!("[automations startup] {error:#}");
+    }
     tokio::spawn(crate::remote_access::start(sink.clone()));
 
     // launchd, and Quit and stop sessions in dev, stop the server with SIGTERM.
@@ -523,6 +529,12 @@ impl Default for Hub {
 }
 
 impl Hub {
+    /// The history row follows the same outstanding requests as the session.
+    pub(crate) fn awaiting_input(&self, session: &str) -> bool {
+        let asked = self.live.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().any(|ask| ask["sessionId"] == session);
+        asked || crate::secrets::awaiting_input(session)
+    }
+
     /// Records state before publishing under the same lock a subscriber takes.
     pub fn publish(&self, event: &str, payload: &Value) {
         // Noted and sent under one lock, which is what lets a connecting
@@ -530,6 +542,7 @@ impl Hub {
         // the two or landing in both.
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         live.note(event, payload);
+        crate::automations::observe(event, payload);
         // No receivers is ordinary — nobody connected, or the app not
         // serving — and the frame would be built for nobody.
         let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
@@ -1386,10 +1399,32 @@ async fn dispatch_mac(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value
 
 type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 
+/// Session starts can descend through the full agent handshake. Keep the general command table off that stack.
+async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
+    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") {
+        return Box::pin(dispatch_core(cmd, args, sink, canvas_watch, figma_credentials)).await;
+    }
+    table! { cmd, args;
+        // `carbon --machine` from an agent on the Mac that added this machine.
+        orchestrate(
+            line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
+            sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
+        ) => ok(Box::pin(crate::orchestration::answer_forward(
+            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
+        )).await);
+        list_automations() => crate::automations::list().await;
+        preview_automation(schedule: crate::automations::Schedule) => schedule.preview(chrono::Utc::now()).map_err(crate::Fail::from);
+        save_automation(id: Option<String>, spec: crate::automations::Spec) => crate::automations::save(id, spec).await;
+        enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
+        delete_automation(id: String) => crate::automations::delete(id).await;
+        run_automation(id: String) => crate::automations::run_now(id, sink).await;
+    }
+}
+
 /// Every core command the desktop exposes, minus the ones that act on the
 /// server's own desktop: opening apps and terminals, and the pasteboard.
 /// Mac-only modules are not compiled here.
-async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
+async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
     #[cfg(feature = "desktop")]
     if matches!(
         cmd,
@@ -1469,13 +1504,6 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
             crate::fork_session(&session_id, &fork_id, worktree).await;
         link_session_canvas(session_id: String, path: String) => crate::session_canvases::link_open_file(session_id, path, &sink).await;
         session_index_item(session_id: String) => crate::session_index_item(&session_id).await;
-        // `carbon --machine` from an agent on the Mac that added this machine.
-        orchestrate(
-            line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
-            sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
-        ) => ok(Box::pin(crate::orchestration::answer_forward(
-            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
-        )).await);
         worktree_disposition(session_id: String) => crate::worktree_disposition(&session_id).await;
         remove_session_worktree(session_id: String) => crate::remove_session_worktree(&session_id).await;
         detach_session(session_id: String) => store::detach_session(&session_id).await;

@@ -64,6 +64,11 @@ pub fn snapshot(figma_credentials: bool) -> Vec<Handoff> {
         .cloned().collect()
 }
 
+/// A pending handoff blocks the session until the user supplies or denies it.
+pub(crate) fn awaiting_input(session: &str) -> bool {
+    REQUESTS.lock().unwrap().values().any(|r| r.session_id == session && r.state == "pending")
+}
+
 /// Only expose targets that this client can explain before submission.
 pub fn for_session(session: &str, figma_credentials: bool) -> Vec<Handoff> {
     let mut requests: Vec<_> = snapshot(figma_credentials)
@@ -755,8 +760,10 @@ mod tests {
 
     #[test]
     fn submission_is_session_bound_single_use_and_never_stores_values() {
-        let r = handoff();
+        let mut r = handoff();
+        r.session_id = r.id.clone();
         REQUESTS.lock().unwrap().insert(r.id.clone(), r.clone());
+        assert!(awaiting_input(&r.session_id));
         let values = Values(HashMap::from([(
             "TOKEN".into(),
             "synthetic-private-token".into(),
@@ -767,6 +774,7 @@ mod tests {
             claim(&r.session_id, &r.id, &values, false).unwrap().state,
             "running"
         );
+        assert!(!awaiting_input(&r.session_id));
         assert!(claim(&r.session_id, &r.id, &values, false).is_err());
         assert!(!serde_json::to_string(&get(&r.session_id, &r.id).unwrap())
             .unwrap()
