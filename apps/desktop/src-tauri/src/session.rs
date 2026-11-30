@@ -218,6 +218,7 @@ pub struct StatusTracker {
     /// When the usage limit that refused this turn resets. Read off the turn's
     /// end by [`Self::take_limit_reset`], which schedules the auto-continue.
     limit_reset: Option<String>,
+    skip_limit_retry: bool,
     /// Moves on every turn opening or closing. What Stop's watchdog compares,
     /// so it closes only a turn nothing has moved since the interrupt.
     epoch: u64,
@@ -252,7 +253,7 @@ impl StatusTracker {
             }
             // Overage in use means the turn carried on, billed; only a limit
             // with nothing to fall back on stops it.
-            AgentEventPayload::RateLimited { using_overage: false, resets_at: Some(at), .. } => {
+            AgentEventPayload::RateLimited { using_overage: false, resets_at: Some(at), .. } if !self.skip_limit_retry => {
                 self.limit_reset = Some(at.clone());
                 None
             }
@@ -342,11 +343,8 @@ impl StatusTracker {
         self.background_tasks.clone()
     }
 
-    /// Counts main-thread tool calls in and out. Fed separately from
-    /// [`Self::on_event`] because only the caller holds the event envelope, and
-    /// a *subagent's* tool call must not count: it runs on its own thread and
-    /// its result is not a point where the CLI injects a queued prompt.
-    pub fn note_tool_call(&mut self, payload: &AgentEventPayload) {
+    /// Only the main thread controls prompt injection and the opening automation turn's retry policy.
+    pub fn note_main_event(&mut self, payload: &AgentEventPayload) {
         match payload {
             AgentEventPayload::ToolCallStarted { .. } => self.open_tool_calls += 1,
             AgentEventPayload::ToolCallCompleted { .. } => {
@@ -355,7 +353,10 @@ impl StatusTracker {
             // A turn cannot end with a call still running, and an interrupt ends
             // one without completing its calls — so the count is reset here
             // rather than left to drift up over a session.
-            AgentEventPayload::TurnCompleted { .. } => self.open_tool_calls = 0,
+            AgentEventPayload::TurnCompleted { .. } => {
+                self.open_tool_calls = 0;
+                self.skip_limit_retry = false;
+            }
             _ => {}
         }
     }
@@ -516,7 +517,7 @@ async fn close_unanswered_stop(
             None,
             closing_turn("aborted", None),
         );
-        tracker.note_tool_call(&closed.payload);
+        tracker.note_main_event(&closed.payload);
         let next = tracker.on_event(&closed.payload);
         (closed, next)
     };
@@ -615,7 +616,7 @@ pub async fn settle_dead_child(
             if let Err(err) = app.emit("agent_event", &event) {
                 eprintln!("[emit err] {err}");
             }
-            tracker.note_tool_call(&event.payload);
+            tracker.note_main_event(&event.payload);
             next = tracker.on_event(&event.payload).or(next);
         }
         next
@@ -695,6 +696,13 @@ pub(crate) struct TaskActivity {
     _guard: tokio::sync::OwnedMutexGuard<Option<Session>>,
     pub(crate) busy: bool,
     pub(crate) alive: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PromptTarget {
+    Existing,
+    New,
+    Automation,
 }
 
 impl SessionManager {
@@ -821,8 +829,20 @@ impl SessionManager {
         self.send_msg_inner(
             session_id, prompt, canvas_target, annotations, attachment_paths, issue_ids, harness, model, effort,
             permission_mode, fast, cwd, branch, use_worktree, worktree_name, base_ref,
-            is_new_session, parent_session_id, hidden, title, from, claim_continue, app,
-            None, None,
+            if is_new_session { PromptTarget::New } else { PromptTarget::Existing },
+            parent_session_id, hidden, title, from, claim_continue, app, None, None,
+        ).await
+    }
+
+    /// Starts one scheduled prompt with normal approvals and no usage-limit follow-up.
+    pub(crate) async fn send_automation(
+        &self, id: &str, prompt: &str, project: &str, title: &str,
+        harness: Harness, model: ModelId, sink: &Sink,
+    ) -> Result<SendOutcome> {
+        self.send_msg_inner(
+            id, prompt, None, &[], &[], &[], harness, model, None,
+            ApprovalPolicy::Manual, false, project, None, false, None, None,
+            PromptTarget::Automation, None, false, Some(title), None, None, sink, None, None,
         ).await
     }
 
@@ -845,7 +865,7 @@ impl SessionManager {
         use_worktree: bool,
         worktree_name: Option<&str>,
         base_ref: Option<&str>,
-        is_new_session: bool,
+        target: PromptTarget,
         parent_session_id: Option<&str>,
         hidden: bool,
         title: Option<&str>,
@@ -855,6 +875,7 @@ impl SessionManager {
         locked: Option<tokio::sync::OwnedMutexGuard<Option<Session>>>,
         mut dispatch: Option<&mut crate::orchestration::inbox::Dispatch>,
     ) -> Result<SendOutcome> {
+        let is_new_session = target != PromptTarget::Existing;
         let _counted = Sending::enter().await;
         let model = if matches!(harness, Harness::Acp(_)) && !is_new_session && !model.is_unset()
             && get_session_index_item(session_id).await?.is_some_and(|item| item.model == model) {
@@ -1155,6 +1176,9 @@ impl SessionManager {
                 app,
             )
             .await?;
+            if target == PromptTarget::Automation {
+                session.status.lock().await.skip_limit_retry = true;
+            }
             // Persist startup refusals before a prompt or a creation receipt can observe them.
             if let Err(error) = touch_session_index_item(session_id, ModelId::default(), session.effort, session.permission_mode, session.fast).await {
                 let _ = session.kill_tree().await;
@@ -1684,7 +1708,7 @@ impl SessionManager {
         self.send_msg_inner(
             &id, &prompt, None, &[], &[], &[], target.harness, target.model, target.effort,
             target.permission_mode, target.fast, &target.cwd, None, false, None, None,
-            false, None, false, None, from, None, app, Some(locked), Some(dispatch),
+            PromptTarget::Existing, None, false, None, from, None, app, Some(locked), Some(dispatch),
         ).await?;
         Ok(true)
     }
@@ -3926,7 +3950,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     // result left to absorb one, so the prompt opens the next turn instead.
     //
     // A subagent's call counts here and deliberately does not in
-    // `note_tool_call` below, because the two ask different questions.
+    // `note_main_event` below, because the two ask different questions.
     // That one asks whether a main-thread result is close enough ahead to
     // write straight through; this asks only whether handing over now is
     // safe, and it is at any point inside a turn — a prompt written early
@@ -3987,7 +4011,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
         let mut tracker = ctx.status.lock().await;
         let before = tracker.status();
         if agent_event.subagent.is_none() {
-            tracker.note_tool_call(&agent_event.payload);
+            tracker.note_main_event(&agent_event.payload);
         }
         tracker.on_event(&agent_event.payload);
         let limit_reset = matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
@@ -4766,7 +4790,7 @@ mod tests {
             // Mirrors `read_stdout`: a subagent's call is not a boundary the CLI
             // injects a queued prompt at, so it must not count.
             if event.subagent.is_none() {
-                tracker.note_tool_call(&event.payload);
+                tracker.note_main_event(&event.payload);
             }
             ever_in_flight |= tracker.tool_in_flight();
         }
@@ -4793,7 +4817,7 @@ mod tests {
                 continue;
             };
             if event.subagent.is_none() {
-                tracker.note_tool_call(&event.payload);
+                tracker.note_main_event(&event.payload);
             }
         }
 
@@ -4955,6 +4979,13 @@ mod tests {
         tracker.on_event(&turn_completed());
         assert_eq!(tracker.take_limit_reset().as_deref(), Some("2026-10-12T20:00:00.000Z"));
         assert_eq!(tracker.take_limit_reset(), None, "taken once");
+
+        tracker.skip_limit_retry = true;
+        tracker.on_event(&limited(false));
+        tracker.note_main_event(&turn_completed());
+        assert_eq!(tracker.take_limit_reset(), None, "the scheduled turn gets no follow-up");
+        tracker.on_event(&limited(false));
+        assert!(tracker.take_limit_reset().is_some(), "a later normal turn can resume");
     }
 
     fn turn_completed_auth(auth_failed: bool) -> AgentEventPayload {

@@ -491,7 +491,7 @@ static INDEX_CACHE: std::sync::Mutex<Option<(IndexStamp, Arc<Vec<SessionIndexIte
 /// asks the file — one `stat` — and parses only when it changed, which is what
 /// a parse per `get_session_index_item` used to cost on every send and status
 /// change (~600 entries, 370KB).
-async fn cached_index() -> Result<Arc<Vec<SessionIndexItem>>> {
+pub(crate) async fn cached_index() -> Result<Arc<Vec<SessionIndexItem>>> {
     cached_index_at(&get_sessions_dir().await?.join("index.json")).await
 }
 

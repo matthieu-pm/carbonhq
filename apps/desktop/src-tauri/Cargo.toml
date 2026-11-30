@@ -37,6 +37,7 @@ anyhow = "1.0.103"
 # order (mcp_servers.rs). Already in the lock through tauri-utils.
 toml_edit = "0.25"
 chrono = "0.4"
+chrono-tz = "0.10"
 tokio = { version = "1", features = ["full"] }
 # `v7` for session ids, which want to sort by creation. `v4` for the analytics
 # install id, which wants to say nothing at all — v7 embeds the moment it was
