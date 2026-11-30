@@ -637,6 +637,7 @@ export function CanvasBoard({
       )}
       {box && selected && !vectorEditing && <Selection box={box} camera={camera} live={live === selected.id} />}
       <CanvasMarkup
+        change={change}
         reference={reference}
         capture={capture}
         key={page.id}

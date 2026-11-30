@@ -327,23 +327,50 @@ function tokenAction(doc, a, input) {
   return { id: t.id };
 }
 
-function markupAction(doc, group, a) {
+function commentAction(doc, a, author) {
+  const pages = a.page != null ? [item(doc.pages, a.page)] : doc.pages;
+  if (a.op === "list") {
+    const status = a.status ?? "open";
+    if (!["open", "resolved", "all"].includes(status)) throw Error("Unknown thread status.");
+    return pages.flatMap(page => (page.comments ?? [])
+      .filter(pin => status === "all" || pin.status === status)
+      .map(pin => ({ ...pin, page: page.id })));
+  }
+  if (a.op === "add") {
+    const pin = { id: uid(), x: a.x, y: a.y, text: a.text, author,
+      timestamp: new Date().toISOString(), status: "open", replies: [] };
+    (pages[0].comments ??= []).push(pin);
+    return { id: pin.id };
+  }
+  const matches = pages.filter(page => page.comments?.some(pin => pin.id === a.id));
+  if (matches.length > 1) throw Error("Comment ID occurs on multiple pages. Pass --page PAGE_ID.");
+  const [page] = matches;
+  if (!page) throw Error("Unknown comment: " + a.id);
+  const pin = item(page.comments, a.id);
+  switch (a.op) {
+    case "show": return { ...pin, page: page.id };
+    case "edit": pin.text = a.text; break;
+    case "remove": remove(page.comments, a.id); break;
+    case "resolve": pin.status = "resolved"; break;
+    case "reopen": pin.status = "open"; break;
+    case "reply":
+      if (!a.text.trim()) throw Error("Enter a reply.");
+      pin.replies.push({ text: a.text, author, timestamp: new Date().toISOString() });
+      break;
+    default: throw Error("Unknown comment action.");
+  }
+  return { id: pin.id };
+}
+
+function strokeAction(doc, a) {
   const p = item(doc.pages, a.page);
-  const key = group === "stroke" ? "strokes" : "comments";
-  if (a.op === "list") return p[key] ?? [];
-  const items = (p[key] ??= []);
-  if (a.op === "erase" || a.op === "remove") {
+  if (a.op === "list") return p.strokes ?? [];
+  const items = (p.strokes ??= []);
+  if (a.op === "erase") {
     remove(items, a.id);
     return { id: a.id };
   }
-  if (a.op === "edit") {
-    item(items, a.id).text = a.text;
-    return { id: a.id };
-  }
-  const entry =
-    group === "stroke"
-      ? { id: uid(), points: JSON.parse(a.points) }
-      : { id: uid(), x: a.x, y: a.y, text: a.text };
+  const entry = { id: uid(), points: JSON.parse(a.points) };
   items.push(entry);
   return { id: entry.id };
 }
@@ -397,13 +424,15 @@ export function execute(raw, command, input) {
       data = tokenAction(doc, args, input);
       break;
     case "stroke":
+      data = strokeAction(doc, args);
+      break;
     case "comment":
-      data = markupAction(doc, group, args);
+      data = commentAction(doc, args, input || "user");
       break;
     default:
       throw Error("Unknown document action.");
   }
-  if (args.op === "list" || args.op === "presets" || args.op === "info") return JSON.stringify({ data });
+  if (args.op === "list" || args.op === "presets" || (group === "comment" && args.op === "show")) return JSON.stringify({ data });
   const content = JSON.stringify(doc, null, 2) + "\n";
   readDocument(content);
   return JSON.stringify({ data, content });

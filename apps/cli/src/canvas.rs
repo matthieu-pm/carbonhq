@@ -405,6 +405,21 @@ mod tests {
     }
 
     #[test]
+    fn comment_filters_work_with_or_without_a_page() {
+        for args in [
+            vec!["carbon", "canvas", "comment", "list", "--status", "resolved"],
+            vec!["carbon", "canvas", "comment", "list", "page-1"],
+            vec!["carbon", "canvas", "comment", "show", "pin"],
+            vec!["carbon", "canvas", "comment", "reply", "pin", "Aligned", "--page", "page-2"],
+            vec!["carbon", "canvas", "comment", "resolve", "pin"],
+            vec!["carbon", "canvas", "comment", "reopen", "pin"],
+        ] {
+            crate::Cli::try_parse_from(args).unwrap();
+        }
+        assert!(crate::Cli::try_parse_from(["carbon", "canvas", "comment", "list", "--status", "closed"]).is_err());
+    }
+
+    #[test]
     fn oversized_utf8_file_reports_the_source_limit() {
         let path = std::env::temp_dir().join(format!("carbon-canvas-source-{}", uuid::Uuid::new_v4()));
         std::fs::write(&path, "🌱".repeat(131_073)).unwrap();

@@ -371,7 +371,13 @@ export function readDocument(raw) {
                 validId(c.id) &&
                 Number.isFinite(c.x) &&
                 Number.isFinite(c.y) &&
-                typeof c.text === "string",
+                typeof c.text === "string" &&
+                (c.status === undefined || ["open", "resolved"].includes(c.status)) &&
+                (c.author == null || typeof c.author === "string") &&
+                (c.timestamp == null || typeof c.timestamp === "string") &&
+                (c.replies === undefined || (Array.isArray(c.replies) && c.replies.every(r =>
+                  r && typeof r.text === "string" && typeof r.author === "string" &&
+                  typeof r.timestamp === "string"))),
             ) &&
             unique(p.comments))) &&
         (p.opacity === undefined || (typeof p.opacity === "string" && localCssValue(p.opacity))),
@@ -434,6 +440,14 @@ export function readDocument(raw) {
         throw Error("Invalid layer hierarchy.");
       visited.add(parent);
       parent = container.parent;
+    }
+  }
+  for (const page of doc.pages) {
+    for (const pin of page.comments ?? []) {
+      pin.status ??= "open";
+      pin.replies ??= [];
+      pin.author ??= null;
+      pin.timestamp ??= null;
     }
   }
   return doc;

@@ -690,8 +690,37 @@ pub enum StrokeAction {
 #[cfg_attr(feature = "clap", derive(clap::Subcommand))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum CommentAction {
-    /// List pinned comments on a page.
-    List { page: String },
+    /// List threads across the canvas, optionally scoped to a page.
+    List {
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, value_parser = ["open", "resolved", "all"]))]
+        status: Option<String>,
+    },
+    /// Read the entire thread.
+    Show {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
+    /// Append a message to a thread.
+    Reply {
+        id: String,
+        text: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
+    /// Mark the feedback as addressed.
+    Resolve {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
+    /// Return the thread to open feedback.
+    Reopen {
+        id: String,
+        #[cfg_attr(feature = "clap", arg(long))]
+        page: Option<String>,
+    },
     /// Save a pinned comment.
     Add {
         page: String,
@@ -876,6 +905,14 @@ impl CanvasCommand {
             Self::Page(PageAction::Move { .. } | PageAction::Icon { .. } | PageAction::Divider(_)) => true,
             Self::Fonts { .. } => true,
             Self::ExportJsx { .. } | Self::Styles { .. } | Self::FillImage { .. } => true,
+            Self::Comment(
+                CommentAction::Show { .. }
+                | CommentAction::Reply { .. }
+                | CommentAction::Resolve { .. }
+                | CommentAction::Reopen { .. }
+                | CommentAction::List { page: None, .. }
+                | CommentAction::List { status: Some(_), .. },
+            ) => true,
             _ => false,
         }
     }

@@ -861,7 +861,7 @@ var CanvasAgent = (function(exports) {
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
-		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
+		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string" && (c.status === void 0 || ["open", "resolved"].includes(c.status)) && (c.author == null || typeof c.author === "string") && (c.timestamp == null || typeof c.timestamp === "string") && (c.replies === void 0 || Array.isArray(c.replies) && c.replies.every((r) => r && typeof r.text === "string" && typeof r.author === "string" && typeof r.timestamp === "string"))) && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
 			"Rectangle",
 			"Text",
@@ -883,6 +883,12 @@ var CanvasAgent = (function(exports) {
 				visited.add(parent);
 				parent = container.parent;
 			}
+		}
+		for (const page of doc.pages) for (const pin of page.comments ?? []) {
+			pin.status ??= "open";
+			pin.replies ??= [];
+			pin.author ??= null;
+			pin.timestamp ??= null;
 		}
 		return doc;
 	}
@@ -28137,27 +28143,79 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		}
 		return { id: t.id };
 	}
-	function markupAction(doc, group, a) {
+	function commentAction(doc, a, author) {
+		const pages = a.page != null ? [item(doc.pages, a.page)] : doc.pages;
+		if (a.op === "list") {
+			const status = a.status ?? "open";
+			if (![
+				"open",
+				"resolved",
+				"all"
+			].includes(status)) throw Error("Unknown thread status.");
+			return pages.flatMap((page) => (page.comments ?? []).filter((pin) => status === "all" || pin.status === status).map((pin) => ({
+				...pin,
+				page: page.id
+			})));
+		}
+		if (a.op === "add") {
+			const pin = {
+				id: uid(),
+				x: a.x,
+				y: a.y,
+				text: a.text,
+				author,
+				timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+				status: "open",
+				replies: []
+			};
+			(pages[0].comments ??= []).push(pin);
+			return { id: pin.id };
+		}
+		const matches = pages.filter((page) => page.comments?.some((pin) => pin.id === a.id));
+		if (matches.length > 1) throw Error("Comment ID occurs on multiple pages. Pass --page PAGE_ID.");
+		const [page] = matches;
+		if (!page) throw Error("Unknown comment: " + a.id);
+		const pin = item(page.comments, a.id);
+		switch (a.op) {
+			case "show": return {
+				...pin,
+				page: page.id
+			};
+			case "edit":
+				pin.text = a.text;
+				break;
+			case "remove":
+				remove(page.comments, a.id);
+				break;
+			case "resolve":
+				pin.status = "resolved";
+				break;
+			case "reopen":
+				pin.status = "open";
+				break;
+			case "reply":
+				if (!a.text.trim()) throw Error("Enter a reply.");
+				pin.replies.push({
+					text: a.text,
+					author,
+					timestamp: (/* @__PURE__ */ new Date()).toISOString()
+				});
+				break;
+			default: throw Error("Unknown comment action.");
+		}
+		return { id: pin.id };
+	}
+	function strokeAction(doc, a) {
 		const p = item(doc.pages, a.page);
-		const key = group === "stroke" ? "strokes" : "comments";
-		if (a.op === "list") return p[key] ?? [];
-		const items = p[key] ??= [];
-		if (a.op === "erase" || a.op === "remove") {
+		if (a.op === "list") return p.strokes ?? [];
+		const items = p.strokes ??= [];
+		if (a.op === "erase") {
 			remove(items, a.id);
 			return { id: a.id };
 		}
-		if (a.op === "edit") {
-			item(items, a.id).text = a.text;
-			return { id: a.id };
-		}
-		const entry = group === "stroke" ? {
+		const entry = {
 			id: uid(),
 			points: JSON.parse(a.points)
-		} : {
-			id: uid(),
-			x: a.x,
-			y: a.y,
-			text: a.text
 		};
 		items.push(entry);
 		return { id: entry.id };
@@ -28215,12 +28273,14 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				data = tokenAction(doc, args, input);
 				break;
 			case "stroke":
+				data = strokeAction(doc, args);
+				break;
 			case "comment":
-				data = markupAction(doc, group, args);
+				data = commentAction(doc, args, input || "user");
 				break;
 			default: throw Error("Unknown document action.");
 		}
-		if (args.op === "list" || args.op === "presets" || args.op === "info") return JSON.stringify({ data });
+		if (args.op === "list" || args.op === "presets" || group === "comment" && args.op === "show") return JSON.stringify({ data });
 		const content = JSON.stringify(doc, null, 2) + "\n";
 		readDocument(content);
 		return JSON.stringify({

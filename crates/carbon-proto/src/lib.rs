@@ -1578,6 +1578,17 @@ mod tests {
         assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
         assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
             action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 29);
+        let comment_list = |page: Option<&str>, status: Option<&str>| Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Comment(canvas::CommentAction::List {
+                page: page.map(str::to_owned),
+                status: status.map(str::to_owned),
+            }),
+            ..canvas.clone()
+        });
+        let threads = comment_list(None, None);
+        assert_eq!(threads.version(), 29);
+        assert_eq!(comment_list(Some("page"), Some("resolved")).version(), 29);
+        assert_eq!(comment_list(Some("page"), None).version(), 23);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1598,7 +1609,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
