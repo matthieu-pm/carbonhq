@@ -22,6 +22,22 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.9 · 2026-11-30 · beta
+
+### New
+
+- **Schedule prompts with Automations.** Run a prompt once or on a recurring schedule. Each run opens a fresh session, and you can review its result in run history.
+- **Edit browser recordings in Spaces.** Save a recording from chat, trim it in the video editor, and export an MP4. You can restore an earlier edit and keep the original recording.
+
+### Improved
+
+- **Work with Canvas selections.** Drag a box or Shift-click to select multiple layers. Group them, wrap them in frames, edit shared properties, or export the selection as PNG, SVG, or PDF.
+- **Navigate slide decks.** Use the vertical thumbnail rail to move between slides while editing in Spaces.
+
+### Fixed
+
+- **Agent discovery on first launch.** Carbon now refreshes the ACP agent catalog when you open it with a fresh profile.
+
 ## 0.31.8 · 2026-11-30 · beta
 
 ### New
