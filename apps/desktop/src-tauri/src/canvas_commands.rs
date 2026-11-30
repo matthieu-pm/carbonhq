@@ -700,6 +700,7 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             {
                 ensure!(*accept_plan_usage, "Disclose the verified provider and billing source before generation. Retry with --accept-plan-usage only when the user explicitly asks.");
                 ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
+                anyhow::bail!("Image generation is unavailable: no verified image-only adapter is supported. No desktop request was dispatched. Update Carbon when a capability-gated adapter is available.");
             }
             #[cfg(any(feature = "desktop", feature = "serve"))]
             {
@@ -1084,6 +1085,8 @@ pub(crate) async fn place_generated_png(
         board_font: None,
         command,
     };
+    let media = tokio::task::spawn_blocking(move || crate::canvas_media::write_png(&root, &bytes))
+        .await??;
     #[cfg(any(feature = "desktop", feature = "serve"))]
     if needs_renderer(&req.command) {
         crate::headless::prepare_canvas_renderer()
@@ -1094,8 +1097,6 @@ pub(crate) async fn place_generated_png(
     let content = outcome
         .content
         .context("Generated image did not produce a canvas edit")?;
-    let media = tokio::task::spawn_blocking(move || crate::canvas_media::write_png(&root, &bytes))
-        .await??;
     let mut history = HISTORY.lock().await;
     commit(&mut history, &key, raw, content).await?;
     let path = media.retain();
@@ -1173,6 +1174,28 @@ async fn codex_subscription_generation(project: &str) -> Result<()> {
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn generation_is_refused_before_desktop_dispatch() {
+        let req = CanvasRequest {
+            session_id: None,
+            project: "/nonexistent-project".into(),
+            folder: String::new(),
+            canvas: None,
+            revision: None,
+            viewport: None,
+            board_size: None,
+            board_font: None,
+            command: Cmd::Generate {
+                prompt: "fixture".into(),
+                accept_plan_usage: true,
+                layer: None,
+                fill: None,
+            },
+        };
+        let error = dispatch(req, &Sink::new(|_, _| {})).await.unwrap_err();
+        assert!(error.to_string().contains("No desktop request was dispatched"));
+    }
 
     #[test]
     fn generation_rejects_stale_or_ambiguous_window_receipts() {

@@ -78,6 +78,15 @@ fn read_source(
 
 /// All commands print JSON so an agent can pass returned IDs to the next action.
 pub fn run(mut args: CanvasArgs) -> Result<(), String> {
+    if let CanvasCommand::Generate {
+        accept_plan_usage, ..
+    } = &args.command
+    {
+        if !accept_plan_usage {
+            return Err("Disclose the verified provider and billing source before generation. Generate only when explicitly asked.".into());
+        }
+        return Err("Image generation is unavailable: no verified image-only adapter is supported. No request was sent. Update Carbon when a capability-gated adapter is available.".into());
+    }
     let project = match args.project {
         Some(path) => path,
         None => {
@@ -175,6 +184,32 @@ pub fn run(mut args: CanvasArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::read_source;
+
+    #[test]
+    fn generation_is_refused_locally_before_project_or_server_access() {
+        #[derive(clap::Parser)]
+        struct Command {
+            #[command(flatten)]
+            args: super::CanvasArgs,
+        }
+        use clap::Parser;
+        for flags in [vec![], vec!["--accept-plan-usage"]] {
+            let args = Command::parse_from(
+                [
+                    "carbon",
+                    "--project",
+                    "/nonexistent-project",
+                    "generate",
+                    "fixture",
+                ]
+                .into_iter()
+                .chain(flags),
+            )
+            .args;
+            let error = super::run(args).unwrap_err();
+            assert!(error.contains("billing source") || error.contains("No request was sent"));
+        }
+    }
 
     #[test]
     fn oversized_utf8_file_reports_the_source_limit() {

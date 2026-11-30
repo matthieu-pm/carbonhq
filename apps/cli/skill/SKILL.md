@@ -834,16 +834,20 @@ carbon canvas --project /attached/project --canvas Artwork generate "Soft paper 
 
 Generation requires an adapter with verifiable image-only execution controls.
 The current native Codex protocol does not expose these controls, so Carbon
-rejects Generate before starting an agent or using plan allowance. A feature
+rejects Generate locally in the CLI without sending a request, including to
+older servers. The editor rejects it before starting an agent or using plan
+allowance. Future support needs a capability verified before dispatch. A feature
 flag or subscription login alone does not establish a restricted operation.
 Do not forward the image description to the coding conversation as a fallback,
 request keys or install another provider. Logged-out, feature-off and failed
-probe states report separate errors. A fresh conversation does not require a
-previous generated image to check availability.
+probe states report separate errors in editor preflight. A fresh conversation
+does not require a previous generated image to check availability.
 
 Carbon owns media saving and placement. Its placement operation accepts PNG
-bytes, validates the target, writes a new file under the attached project's
-`.carbon/canvas-media/` without following directory symlinks, and commits the
+bytes, decodes a complete still PNG under a 16 MiB input, 64 MiB decoded,
+8192 pixels per dimension and 16 megapixel limit, validates the target, and writes
+a new file under the attached project's `.carbon/canvas-media/` without following
+directory symlinks, and commits the
 new layer or image fill. A `saved: true` receipt means both file and canvas edit
 completed. An unsupported generation error is never a saved-image receipt.
 

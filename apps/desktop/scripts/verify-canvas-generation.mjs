@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile, access, rename, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer, createConnection } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -58,6 +59,37 @@ try {
   for (let n = 0; ; n++) {
     try { await access(env.CARBON_ENDPOINT); break; } catch (err) { if (n > 200 || child.exitCode !== null) throw err; await delay(50); }
   }
+  let legacyConnections = 0;
+  const legacyEndpoint = path.join(home, "legacy.sock");
+  const legacy = createServer(socket => { legacyConnections++; socket.destroy(); });
+  await new Promise(resolve => legacy.listen(legacyEndpoint, resolve));
+  try {
+    for (const flags of [[], ["--accept-plan-usage"]]) {
+      const result = spawnSync(cli, ["canvas", "generate", "Fixture image", ...flags], {
+        env: { ...env, CARBON_ENDPOINT: legacyEndpoint }, encoding: "utf8", timeout: 1000,
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, flags.length ? /No request was sent/ : /billing source/);
+    }
+    await delay(20);
+    assert.equal(legacyConnections, 0, "Generate must never reach an older server");
+  } finally { await new Promise(resolve => legacy.close(resolve)); }
+  const refused = await new Promise((resolve, reject) => {
+    const socket = createConnection(env.CARBON_ENDPOINT);
+    let text = "";
+    socket.setTimeout(2000, () => socket.destroy(Error("Generation dispatch timed out")));
+    socket.on("error", reject);
+    socket.on("connect", () => socket.write(JSON.stringify({
+      v: 28, cmd: "canvas", project, folder: "", canvas: null, revision: null,
+      command: { group: "generate", args: { prompt: "fixture", accept_plan_usage: true } },
+    }) + "\n"));
+    socket.on("data", data => {
+      text += data;
+      if (text.includes("\n")) { socket.destroy(); resolve(JSON.parse(text.split("\n")[0])); }
+    });
+  });
+  assert.equal(refused.status, "error");
+  assert.match(refused.message, /No desktop request was dispatched/);
   run(["attach"]);
   canvas = run(["create"]).name;
   const port = (await readFile(path.join(home, "serve-port"), "utf8")).split("\n")[0];
@@ -71,6 +103,7 @@ try {
   ws.onmessage = ({ data }) => { const frame = JSON.parse(data); const call = pending.get(frame.id); if (!call) return; pending.delete(frame.id); frame.err ? call.reject(Error(frame.err)) : call.resolve(frame.ok); };
   const args = { sessionId, project, folder: "", canvas, prompt: "Fixture image", harness: "codex", acceptPlanUsage: true, layer: null, fill: null };
   run(["generate", "Fixture image"], /billing source/);
+  run(["generate", "Fixture image", "--accept-plan-usage"], /No request was sent/);
   await assert.rejects(invoke("canvas_generation_prompt", args), /unknown command/);
   await assert.rejects(invoke("canvas_generate_image", { ...args, acceptPlanUsage: false }), /Acknowledge/);
   await assert.rejects(invoke("canvas_generate_image", args), /image-only operation/);
@@ -100,6 +133,13 @@ try {
   assert.deepEqual(await readFile(path.join(project, fillReceipt.path)), png);
   saved = run(["read"]).data.elements.find(v => v.id === placed);
   assert.equal(saved.effects[0].fields.image, "data:image/png;base64," + png.toString("base64"));
+  const mediaBefore = await readdir(path.join(project, ".carbon/canvas-media"));
+  const documentBefore = run(["read"]);
+  for (const image of [png.subarray(0, 8), png.subarray(0, png.length - 8)]) {
+    await assert.rejects(invoke("canvas_place_generated_png", { ...placement, layer: placed, fill, image: image.toString("base64") }), /PNG/);
+    assert.deepEqual(run(["read"]), documentBefore);
+    assert.deepEqual(await readdir(path.join(project, ".carbon/canvas-media")), mediaBefore);
+  }
   const outside = path.join(home, "outside");
   await mkdir(outside);
   const before = run(["read"]);
@@ -115,7 +155,7 @@ try {
   await assert.rejects(invoke("canvas_place_generated_png", placement), /media directory/);
   assert.deepEqual(await readdir(outside), []);
   assert.deepEqual(run(["read"]), before);
-  console.log("PASS: unsupported generation starts no agent; fresh-chat availability; distinct probe errors; Carbon-owned file/layer/fill placement; symlink confinement; no model calls");
+  console.log("PASS: CLI blocks legacy-server dispatch; malformed PNG preserves fill/files; unsupported generation starts no agent; fresh-chat availability; distinct probe errors; Carbon-owned file/layer/fill placement; symlink confinement; no model calls");
 } finally {
   ws?.close();
   child.kill("SIGTERM");
