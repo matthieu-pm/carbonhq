@@ -821,9 +821,11 @@ the cure is safe.
 
 ## Generate canvas images
 
-Generate only when the user explicitly asks. Disclose that a supported operation
-uses the selected installed agent's existing plan allowance before submission.
-Carbon installs nothing, requests no keys and never uses an API-key fallback.
+Generate only when the user explicitly asks. Verify and disclose the provider
+and billing source before submission. A verified native Codex operation requires
+the existing ChatGPT subscription; other agents and MCP generators can have
+separate billing and are rejected until their cost source is verified. Carbon
+installs nothing, requests no keys and never uses an API-key fallback.
 
 ```bash
 carbon canvas --project /attached/project --canvas Artwork generate "A quiet forest at dawn" --accept-plan-usage
@@ -844,3 +846,9 @@ bytes, validates the target, writes a new file under the attached project's
 `.carbon/canvas-media/` without following directory symlinks, and commits the
 new layer or image fill. A `saved: true` receipt means both file and canvas edit
 completed. An unsupported generation error is never a saved-image receipt.
+
+A host reply must contain an explicit submitted receipt (`status: "submitted"`,
+`submitted: true`, `saved: false`, plus a session or job ID) or a completed saved
+receipt. Internal `usedCanvas`/`canvasResult` wrappers are removed before the
+CLI receives the result. A stale host returning only `ok: true` is rejected with
+an update instruction; inspect the conversation before retrying.

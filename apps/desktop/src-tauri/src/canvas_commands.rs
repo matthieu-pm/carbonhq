@@ -584,6 +584,7 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         | Cmd::Archive
         | Cmd::Move { .. }
         | Cmd::Chat(_)
+        | Cmd::Generate { .. }
         | Cmd::View(_)
         | Cmd::Comment(CommentAction::Send { .. }) => None,
         _ => req.canvas.clone(),
@@ -614,6 +615,36 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         }
     }
     Ok(value)
+}
+
+/// Host envelopes are internal; generation must report a real submission or completed save.
+fn window_reply(
+    mut reply: Value,
+    generation: bool,
+) -> Result<(Value, Option<crate::session_canvases::CanvasLink>)> {
+    let used = reply.get("usedCanvas").cloned();
+    let result = reply
+        .get_mut("canvasResult")
+        .map(Value::take)
+        .unwrap_or(reply);
+    if generation {
+        let submitted = result["status"] == "submitted"
+            && result["submitted"] == true
+            && result["saved"] == false
+            && ["sessionId", "jobId"]
+                .iter()
+                .any(|key| result[*key].as_str().is_some_and(|id| !id.is_empty()));
+        let saved = result["status"] == "saved"
+            && result["saved"] == true
+            && result["submitted"] != true
+            && result["path"].as_str().is_some_and(|path| !path.is_empty());
+        ensure!(submitted || saved, "Canvas window returned no explicit generation receipt. Update the Carbon desktop app and inspect the conversation before retrying.");
+    }
+    let used = used
+        .map(serde_json::from_value)
+        .transpose()
+        .context("Canvas window returned an invalid canvas location. Update the Carbon desktop app")?;
+    Ok((result, used))
 }
 
 async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
@@ -660,21 +691,16 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             sink.emit("projects_changed", ())?;
             return Ok(serde_json::to_value(result)?);
         }
-        Generate {
-            prompt,
-            accept_plan_usage,
-            ..
-        } => {
-            ensure!(*accept_plan_usage, "Generation uses the selected agent's existing plan allowance. Retry with --accept-plan-usage after disclosing this to the user. Generate only when the user explicitly asks.");
-            ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
-            #[cfg(any(feature = "desktop", feature = "serve"))]
-            return crate::serve::host_call("canvas_view", serde_json::to_value(&req)?).await
-                .context("Open the canvas in Carbon and select an installed agent with verified image generation")?
-                .map_err(|e| anyhow!("{e}"));
-            #[cfg(not(any(feature = "desktop", feature = "serve")))]
-            anyhow::bail!("Open the canvas in Carbon for generation");
-        }
-        View(_) | Chat(_) | Comment(CommentAction::Send { .. }) => {
+        Generate { .. } | View(_) | Chat(_) | Comment(CommentAction::Send { .. }) => {
+            if let Generate {
+                prompt,
+                accept_plan_usage,
+                ..
+            } = &req.command
+            {
+                ensure!(*accept_plan_usage, "Disclose the verified provider and billing source before generation. Retry with --accept-plan-usage only when the user explicitly asks.");
+                ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
+            }
             #[cfg(any(feature = "desktop", feature = "serve"))]
             {
                 let reply = crate::serve::host_call("canvas_view", serde_json::to_value(&req)?)
@@ -685,20 +711,11 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
                     .map_err(|err| {
                         anyhow!("{}", err.as_str().unwrap_or("Canvas window request failed"))
                     })?;
-                if let (Some(id), Some(file), Some(result)) = (
-                    &req.session_id,
-                    reply.get("usedCanvas"),
-                    reply.get("canvasResult"),
-                ) {
-                    crate::session_canvases::record(
-                        id,
-                        serde_json::from_value(file.clone())?,
-                        sink,
-                    )
-                    .await;
-                    return Ok(result.clone());
+                let (result, used) = window_reply(reply, matches!(req.command, Generate { .. }))?;
+                if let (Some(id), Some(file)) = (&req.session_id, used) {
+                    crate::session_canvases::record(id, file, sink).await;
                 }
-                return Ok(reply);
+                return Ok(result);
             }
             #[cfg(not(any(feature = "desktop", feature = "serve")))]
             anyhow::bail!("Open the Carbon desktop window for this action");
@@ -980,7 +997,7 @@ pub(crate) async fn generate_image(
 ) -> Result<Value> {
     ensure!(
         accept_plan_usage,
-        "Acknowledge existing agent plan usage before requesting generation"
+        "Acknowledge the verified provider billing source before requesting generation"
     );
     ensure!(!prompt.trim().is_empty(), "Enter an image prompt");
     ensure!(
@@ -999,18 +1016,15 @@ pub(crate) async fn generate_image(
             "Select a conversation in this attached project"
         );
     }
+    ensure!(agent == crate::harness::Harness::Codex, "The selected agent's image provider and billing source are not verified. MCP generators may have separate billing. Generation was not started.");
     ensure!(
         crate::binpath::agent_available(agent).await,
         "The selected agent is not installed"
     );
     let raw = library::read(project.clone(), folder, canvas, false).await?;
     validate_generation_target(&raw, layer.as_deref(), fill.as_deref())?;
-    if agent == crate::harness::Harness::Codex {
-        codex_subscription_generation(selected.map_or(project.as_str(), |item| item.cwd.as_str()))
-            .await?;
-        anyhow::bail!("Installed Codex does not expose a verifiable image-only operation. Carbon cannot disable all coding and MCP tools through this protocol, so generation was not started. No plan allowance was used. Choose an installed adapter with supported execution restrictions; Carbon installs nothing and requests no keys.");
-    }
-    anyhow::bail!("The selected agent has no supported restricted image-generation adapter. Generation was not started and no plan allowance was used.")
+    codex_subscription_generation(selected.map_or(project.as_str(), |item| item.cwd.as_str())).await?;
+    anyhow::bail!("Installed Codex does not expose a verifiable image-only operation. Carbon cannot disable all coding and MCP tools through this protocol, so generation was not started. No plan allowance was used. Choose an installed adapter with supported execution restrictions; Carbon installs nothing and requests no keys.")
 }
 
 /// Commit generator bytes through Carbon's confined writer and normal canvas edit pipeline.
@@ -1159,6 +1173,41 @@ async fn codex_subscription_generation(project: &str) -> Result<()> {
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+
+    #[test]
+    fn generation_rejects_stale_or_ambiguous_window_receipts() {
+        for result in [
+            json!({"ok":true}),
+            json!({"submitted":true}),
+            json!({"status":"submitted","submitted":true,"saved":true,"sessionId":"agent"}),
+        ] {
+            assert!(window_reply(result.clone(), true)
+                .unwrap_err()
+                .to_string()
+                .contains("Update"));
+            assert!(window_reply(json!({"canvasResult":result}), true).is_err());
+        }
+    }
+
+    #[test]
+    fn generation_unwraps_receipts_and_keeps_the_used_canvas_for_attribution() {
+        let receipt =
+            json!({"status":"submitted","submitted":true,"saved":false,"sessionId":"agent"});
+        let file = json!({"project":"/project","folder":"nested","name":"Artwork"});
+        let (result, used) =
+            window_reply(json!({"usedCanvas":file,"canvasResult":receipt}), true).unwrap();
+        assert_eq!(result, receipt);
+        assert_eq!(used.unwrap().folder, "nested");
+        assert_eq!(window_reply(receipt.clone(), true).unwrap().0, receipt);
+        let saved = json!({"status":"saved","saved":true,"path":".carbon/canvas-media/image.png"});
+        assert_eq!(window_reply(saved.clone(), true).unwrap().0, saved);
+        assert_eq!(
+            window_reply(json!({"canvasResult":{"ok":true}}), false)
+                .unwrap()
+                .0,
+            json!({"ok":true})
+        );
+    }
 
     #[tokio::test]
     async fn empty_generation_never_reaches_an_agent() {

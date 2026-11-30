@@ -146,7 +146,7 @@ export function useCanvasDesktop(ui: Desktop) {
     if (command.group === "comment") return canvasWindowPart("markup", req);
     if (!dock) throw Error("Canvas conversation is unavailable.");
     if (command.group === "generate") {
-      if (!command.args.accept_plan_usage) throw Error("Generation uses your selected agent's plan allowance. Acknowledge usage first.");
+      if (!command.args.accept_plan_usage) throw Error("Disclose the verified provider and billing source before requesting generation.");
       return invoke("canvas_generate_image", {
         sessionId: dock.active, project: active.project, folder: active.folder, canvas: active.name,
         prompt: command.args.prompt, harness: null, acceptPlanUsage: true, layer: command.args.layer, fill: command.args.fill,

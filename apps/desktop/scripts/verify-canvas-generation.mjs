@@ -70,11 +70,12 @@ try {
   });
   ws.onmessage = ({ data }) => { const frame = JSON.parse(data); const call = pending.get(frame.id); if (!call) return; pending.delete(frame.id); frame.err ? call.reject(Error(frame.err)) : call.resolve(frame.ok); };
   const args = { sessionId, project, folder: "", canvas, prompt: "Fixture image", harness: "codex", acceptPlanUsage: true, layer: null, fill: null };
-  run(["generate", "Fixture image"], /plan allowance/);
+  run(["generate", "Fixture image"], /billing source/);
   await assert.rejects(invoke("canvas_generation_prompt", args), /unknown command/);
   await assert.rejects(invoke("canvas_generate_image", { ...args, acceptPlanUsage: false }), /Acknowledge/);
   await assert.rejects(invoke("canvas_generate_image", args), /image-only operation/);
   await assert.rejects(invoke("canvas_generate_image", { ...args, sessionId: "fresh-conversation" }), /image-only operation/);
+  await assert.rejects(invoke("canvas_generate_image", { ...args, sessionId: "fresh-other-agent", harness: "claude_code" }), /billing source are not verified/);
   for (const [mode, error] of [["feature-off", /disabled/], ["probe-error", /report its features/], ["logged-out", /logged out/], ["api-key", /subscription login/]]) {
     await writeFile(path.join(home, "probe-mode"), mode);
     await assert.rejects(invoke("canvas_generate_image", args), error);

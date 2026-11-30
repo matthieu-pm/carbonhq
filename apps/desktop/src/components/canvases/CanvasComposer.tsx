@@ -245,13 +245,15 @@ export function CanvasComposer({
   return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
     <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
       <DialogHeader><DialogTitle>Generate an image</DialogTitle>
-        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. Requires an installed adapter that can enforce image-only generation. Unsupported adapters return an error before using your allowance.</DialogDescription>
+        <DialogDescription>{harness === "codex"
+          ? "Requires a verified ChatGPT subscription and an adapter that can enforce image-only generation. Supported operations use that subscription's allowance. Unsupported adapters return an error before generation starts."
+          : "This agent's image provider and billing source are not verified. Connected MCP generators may have separate charges, so generation will not start."} Carbon installs nothing and requests no new keys.</DialogDescription>
       </DialogHeader>
       <label className="grid gap-2 text-sm">Describe your image
         <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
       </label>
       {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
-      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate using my plan"}</Button></div>
+      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Checking…" : harness === "codex" ? "Generate using my plan" : "Check availability"}</Button></div>
     </DialogContent>
   </Dialog><FloatingComposerCard
     canvas heading={heading} busy={busy} transcript={transcript} session={active.id}
