@@ -51,6 +51,11 @@ function degrees(s) {
   const n = parseFloat(s) || 0;
   return n * (s?.endsWith("turn") ? 360 : s?.endsWith("grad") ? 0.9 : s?.endsWith("rad") ? 180 / Math.PI : 1);
 }
+export function vectorStrokeOutset(layer, tokens) {
+  const stroke = layer.path && layer.effects.find(effect => effect.enabled && effect.kind === "Stroke");
+  return stroke ? (parseFloat(resolve(stroke.fields.width, tokens)) || 0) / 2 : 0;
+}
+
 export function exportSvg(doc, layerId, measured) {
   const root = doc.elements.find((l) => l.id === layerId);
   if (!root) throw Error("Unknown layer.");
@@ -183,8 +188,7 @@ export function exportSvg(doc, layerId, measured) {
   const body = draw(root);
   const { width: w, height: h } = boxes.get(root.id);
   const angle = (degrees(rootStyle.rotate) * Math.PI) / 180;
-  const stroke = root.path && root.effects.find((e) => e.enabled && e.kind === "Stroke");
-  const bleed = stroke ? parseFloat(resolve(stroke.fields.width, doc.tokens)) || 0 : 0;
+  const bleed = 2 * vectorStrokeOutset(root, doc.tokens);
   const width = Math.abs(Math.cos(angle)) * w + Math.abs(Math.sin(angle)) * h + bleed;
   const height = Math.abs(Math.sin(angle)) * w + Math.abs(Math.cos(angle)) * h + bleed;
   return element(

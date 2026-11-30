@@ -6,6 +6,8 @@ import { sizingOf } from "./layoutModel";
 import { compileReact } from "./reactCompile";
 import { ReactFrame } from "./ReactFrame";
 import { createFrameStatuses, FrameStatuses } from "./reactStatus";
+import { segments, spanStyle } from "./textRuns.js";
+import { vectorStrokeOutset } from "./svgExport.js";
 import { VectorShape } from "./VectorShape";
 
 type Selection = { id?: string; layers?: string[]; page?: string; format?: string; scale: number };
@@ -15,6 +17,12 @@ const pause = () => new Promise(resolve => setTimeout(resolve, 20));
 
 function hugs(layer: Layer) {
   return sizingOf(layer, "width", undefined) === "hug" || sizingOf(layer, "height", undefined) === "hug";
+}
+
+function styledText(layer: Layer) {
+  return layer.runs?.length
+    ? segments(layer).map(part => <span key={part.start} style={spanStyle(part.style)}>{part.text}</span>)
+    : layer.text;
 }
 
 export async function prepare(doc: Document, board: HTMLElement, group: string, args: Selection) {
@@ -94,7 +102,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
       const intrinsic = hugs(layer);
       let content: ReactNode;
       if (intrinsic && layer.kind === "React") content = reactLayer(layer, pending);
-      else if (layer.kind === "Text") content = layer.text;
+      else if (layer.kind === "Text") content = styledText(layer);
       else if (onPath || intrinsic) {
         const inFlow = usesFlow(layer);
         content = children.get(layer.id)?.filter(l => needed.has(l.id) || inFlow).map(l => layout(l, inFlow));
@@ -123,7 +131,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
       if (layer.kind === "React") body = reactLayer(layer, pending);
       else if (layer.path) body = <VectorShape layer={layer} tokens={doc.tokens} zoom={1}/>;
       else if (layer.video) body = <video src={layer.video} poster={layer.poster} muted preload="auto" style={{width:"100%",height:"100%",objectFit:"contain"}}/>;
-      else if (layer.kind === "Text") body = layer.text;
+      else if (layer.kind === "Text") body = styledText(layer);
       else body = children.get(layer.id)?.map(child => paint(child, usesFlow(layer)));
       return <div key={layer.id} data-layer={layer.id} style={{ ...boardLayerStyle(layer, doc.tokens, flow), ...fixed }}>{body}</div>;
     }
@@ -141,12 +149,13 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
     await mount(scene, tree, pending);
     const target = scene.querySelector<HTMLElement>(`[data-layer="${CSS.escape(selected.id)}"]`)!;
     const rect = target.getBoundingClientRect(), origin = page.getBoundingClientRect();
-    width = Math.ceil(rect.width * scale);
-    height = Math.ceil(rect.height * scale);
+    const outset = vectorStrokeOutset(selected, doc.tokens);
+    width = Math.ceil((rect.width + 2 * outset) * scale);
+    height = Math.ceil((rect.height + 2 * outset) * scale);
     if (!(width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 64_000_000)) throw Error("Invalid export dimensions");
     pixels += width * height;
     if (pixels > 256_000_000) throw Error("Export exceeds 256 megapixels. Reduce the scale or export fewer pages.");
-    Object.assign(scene.style, { transformOrigin: "0 0", transform: `scale(${scale}) translate(${origin.x-rect.x}px,${origin.y-rect.y}px)` });
+    Object.assign(scene.style, { transformOrigin: "0 0", transform: `scale(${scale}) translate(${origin.x - rect.x + outset}px,${origin.y - rect.y + outset}px)` });
     Object.assign(page.style, { width: width+"px", height: height+"px", page: "canvas"+index });
     sheet.sheet!.insertRule(`@page canvas${index} {size:${width}px ${height}px;margin:0}`);
   }
