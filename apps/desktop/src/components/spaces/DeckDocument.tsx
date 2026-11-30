@@ -47,7 +47,6 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
   const title = draft?.title ?? page.title;
   const readOnly = snapshot || Boolean(draft?.base.trashed);
   const mount = useRef<HTMLDivElement>(null);
-  const rail = useRef<HTMLDivElement>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const toolbar = useRef<HTMLDivElement>(null);
   const handle = useRef<OpfEditor | null>(null);
@@ -98,6 +97,8 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
     setError("");
     currentSource.current = initial.current;
     let editor: OpfEditor;
+    const rail = document.createElement("div");
+    rail.className = "spaces-deck-rail opf-ui";
     let strip: ThumbnailStrip | undefined;
     let titleObserver: MutationObserver | undefined;
     let canvasPending = false;
@@ -147,9 +148,11 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
         onError: (reason) => { if (!stopped) setError(reason.message); },
       });
       handle.current = editor;
+      // OpenPresentation scopes Undo, Redo and Save to descendants of its mount.
+      editor.root.before(rail);
       void Promise.all([editor.ready, fonts]).then(([, loadedFonts]) => {
-        if (stopped || !rail.current) return;
-        strip = createThumbnailStrip(rail.current, {
+        if (stopped) return;
+        strip = createThumbnailStrip(rail, {
           editor: editor.session, fonts: loadedFonts, orientation: "vertical",
           renderOptions: { catalogs: [gallery], imageResolver },
           slideIndex: editor.slideIndex, actions: true, readOnly,
@@ -176,6 +179,7 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
       stopped = true;
       handle.current = null;
       strip?.destroy();
+      rail.remove();
       editor?.destroy();
     };
   }, [active, generation, readOnly, page.id, page.server]);
@@ -258,10 +262,7 @@ function DeckView({ page, active, snapshot, draft, onOpenCurrent, onTitle, onFlu
       {draft?.conflict ? <button onClick={() => { if (commitEditor(handle.current)) setComparing(true); }}>Review changes</button>
         : <button onClick={() => { if (draft?.dirty) void savePageDraft(page); setGeneration((n) => n + 1); }}>Retry</button>}
     </div>}
-    <div className="spaces-deck-studio">
-      <div ref={rail} className="spaces-deck-rail opf-ui" />
-      <div ref={mount} className="spaces-deck-editor" />
-    </div>
+    <div ref={mount} className="spaces-deck-studio" />
     <Dialog open={comparing} onOpenChange={(open) => { if (!resolving) setComparing(open); }}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
