@@ -76,41 +76,53 @@ fn needs_renderer(command: &Cmd) -> bool {
     }
 }
 
-async fn execute(raw: String, req: &CanvasRequest, input: String) -> Result<(String, Outcome)> {
-    let command = req.command.clone();
-    if needs_renderer(&command) {
-        #[cfg(any(feature = "serve", feature = "desktop"))]
-        {
-            let size = req.viewport.unwrap_or([1440, 900]);
-            let board = req.board_size.unwrap_or(size);
-            ensure!(
-                size.iter()
-                    .chain(board.iter())
-                    .all(|n| (1..=16384).contains(n)),
-                "Invalid board dimensions"
-            );
-            let location = json!({"projectPath": req.project, "folder": req.folder, "name": req.canvas, "archived": false});
-            let args = json!([
-                raw,
-                serde_json::to_string(&command)?,
-                input,
-                board,
-                location,
-                req.board_font
-            ]);
-            let output = crate::headless::render_canvas(AGENT, args, size)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            return Ok((raw, serde_json::from_str(&output)?));
+async fn execute(mut raw: String, req: &CanvasRequest, mut input: String) -> Result<(String, Outcome)> {
+    let duplicate = match &req.command {
+        Cmd::Layer(LayerAction::Duplicate { count, .. }) => Some(*count as usize),
+        _ => None,
+    };
+    if !needs_renderer(&req.command)
+        && duplicate.is_none_or(|n| raw.len().saturating_mul(n + 1) < 1 << 20)
+    {
+        let command = req.command.clone();
+        let source = std::mem::take(&mut input);
+        let (original, output) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let output = evaluate(&raw, &command, &source)?;
+            Ok((raw, output))
+        })
+        .await??;
+        // Below 1 MiB even the escaped two-copy save fits a frame. Larger copies need the editor’s size check.
+        if duplicate.is_none() || output.content.as_ref().is_some_and(|s| s.len() < 1 << 20) {
+            return Ok((original, output));
         }
-        #[cfg(not(any(feature = "serve", feature = "desktop")))]
-        anyhow::bail!("Canvas measurement requires a server with headless rendering");
+        raw = original;
     }
-    tokio::task::spawn_blocking(move || {
-        let output = evaluate(&raw, &command, &input)?;
-        Ok((raw, output))
-    })
-    .await?
+    #[cfg(any(feature = "serve", feature = "desktop"))]
+    {
+        let size = req.viewport.unwrap_or([1440, 900]);
+        let board = req.board_size.unwrap_or(size);
+        ensure!(
+            size.iter()
+                .chain(board.iter())
+                .all(|n| (1..=16384).contains(n)),
+            "Invalid board dimensions"
+        );
+        let location = json!({"projectPath": req.project, "folder": req.folder, "name": req.canvas, "archived": false});
+        let args = json!([
+            raw,
+            serde_json::to_string(&req.command)?,
+            input,
+            board,
+            location,
+            req.board_font
+        ]);
+        let output = crate::headless::render_canvas(AGENT, args, size)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok((raw, serde_json::from_str(&output)?))
+    }
+    #[cfg(not(any(feature = "serve", feature = "desktop")))]
+    anyhow::bail!("Canvas command requires a server with headless rendering")
 }
 
 /// Sucrase recurses once per JSX and expression nesting level, and each JS call costs QuickJS

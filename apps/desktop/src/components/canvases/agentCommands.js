@@ -1,6 +1,6 @@
 import sansFaces from "@fontsource-variable/geist/index.css?inline";
 import monoFaces from "@fontsource-variable/geist-mono/index.css?inline";
-import { degrees, localCssValue, readDocument, usesFlow } from "./document";
+import { degrees, duplicateLayer, localCssValue, readDocument, usesFlow } from "./document";
 import { checkCanvasImportSize } from "./canvasSave";
 import { execute } from "./documentCommands";
 import { alignedOffset, columnsValue, flipVector, flowOf, gapPatch, paddingPatch, padPatch, rotated, sizingOf, switchFlow, withSizing } from "./layoutModel";
@@ -286,6 +286,13 @@ export function run(raw, command, input) {
 
 export async function render(raw, command, input, size, location, font) {
   const doc = readDocument(raw);
+  const { group, args } = JSON.parse(command);
+  if (group === "layer" && args.op === "duplicate") {
+    const { elements, copies } = duplicateLayer(doc, args);
+    doc.elements = elements;
+    await checkCanvasImportSize(doc, location, true);
+    return result(doc, { copies });
+  }
   const fonts = document.createElement("style");
   fonts.textContent = sansFaces + monoFaces;
   document.head.append(fonts);
@@ -296,7 +303,6 @@ export async function render(raw, command, input, size, location, font) {
   board.style.textRendering = "optimizeLegibility";
   Object.assign(board.style, { width: size[0]+"px", height: size[1]+"px", position: "relative" });
   document.body.append(board);
-  const { group, args } = JSON.parse(command);
   // measureExport reads synchronously, so its first layout must already have the app's webfonts.
   const geometry = group === "export-svg" || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
   if (geometry) await loadBoardFonts(doc);

@@ -163,6 +163,61 @@ export function validReactSource(source) {
   }
   return true;
 }
+export function duplicateLayer(doc, { id, count = 1, parent, x, y, offset }) {
+  const source = doc.elements.find(layer => layer.id === id);
+  if (!source) throw Error("Unknown layer: " + id);
+  const target = parent == null ? null : doc.elements.find(layer => layer.id === parent);
+  if (parent != null && target?.kind !== "Frame") throw Error("Choose a Frame parent.");
+  if (!Number.isInteger(count) || count < 1 || count > 65535) throw Error("Invalid copy count.");
+  if ((x == null) !== (y == null) || (x != null && (offset != null || !Number.isFinite(x) || !Number.isFinite(y))))
+    throw Error("Choose --x and --y together or --offset DX,DY.");
+  const parts = offset == null ? ["0", "0"] : offset.split(",");
+  const [dx, dy] = parts.map(Number);
+  if (parts.length !== 2 || parts.some(p => !p.trim()) || !Number.isFinite(dx) || !Number.isFinite(dy))
+    throw Error("Use --offset DX,DY.");
+
+  const children = new Map();
+  for (const layer of doc.elements) {
+    if (!children.has(layer.parent)) children.set(layer.parent, []);
+    children.get(layer.parent).push(layer.id);
+  }
+  const ids = new Set([id]);
+  for (const key of ids) for (const child of children.get(key) ?? []) ids.add(child);
+  const originals = doc.elements.filter(layer => ids.has(layer.id));
+  const copies = [];
+  const layers = [];
+  for (let n = 1; n <= count; n++) {
+    const idMap = Object.fromEntries(originals.map(layer => [layer.id, uid()]));
+    const effectIds = Object.create(null);
+    const stopIds = Object.create(null);
+    for (const original of originals) {
+      const layer = JSON.parse(JSON.stringify(original));
+      layer.id = idMap[original.id];
+      layer.page = target?.page ?? source.page;
+      if (original === source) {
+        layer.parent = parent ?? source.parent;
+        layer.x = x ?? source.x + n * dx;
+        layer.y = y ?? source.y + n * dy;
+        if (!Number.isFinite(layer.x) || !Number.isFinite(layer.y)) throw Error("Invalid copy position.");
+      } else layer.parent = idMap[original.parent];
+      effectIds[original.id] = Object.create(null);
+      stopIds[original.id] = Object.create(null);
+      for (const effect of layer.effects) {
+        const stops = stopIds[original.id][effect.id] = Object.create(null);
+        effect.id = effectIds[original.id][effect.id] = uid();
+        for (const stop of effect.stops ?? []) stop.id = stops[stop.id] = uid();
+      }
+      layers.push(layer);
+    }
+    // Fresh UUIDs have fixed width. Only root coordinates can shorten later copies.
+    if (n === 1 && count > 1 && (JSON.stringify(layers).length - 64) * count > 256 * 1024 * 1024)
+      throw Error("These copies exceed the 256 MiB canvas document limit.");
+    copies.push({ id: idMap[id], idMap, effectIds, stopIds });
+  }
+  const at = parent == null || parent === source.parent ? doc.elements.indexOf(source) + 1 : doc.elements.length;
+  return { elements: doc.elements.slice(0, at).concat(layers, doc.elements.slice(at)), copies };
+}
+
 export function newLayer(kind, page, parent, x, y) {
   const fill = newEffect("Fill");
   fill.fields.color =

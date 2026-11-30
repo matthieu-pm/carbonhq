@@ -183,6 +183,7 @@ export function CanvasEditor({
   const { tool } = selection;
   const [askReference, setAskReference] = useState(false);
   const [pageId, setPageId] = useState("");
+  const [duplicateError, setDuplicateError] = useState("");
   const [selectedId, select] = useState<string | null>(null);
   const [renaming, rename] = useState<string | null>(null);
   const [folded, fold] = useState(new Set<string>());
@@ -336,6 +337,13 @@ export function CanvasEditor({
     const target = e.target as HTMLElement;
     if (liveReact || !root.current?.contains(target) || target.closest("input,textarea,select,video,[contenteditable=true],.ce-composer"))
       return;
+    if (mode === "Design" && selected && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      setDuplicateError("");
+      void session.duplicate(selected.id).then(id => select(current => current === selected.id ? id : current))
+        .catch(err => setDuplicateError(String(err)));
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       session.travel(e.shiftKey);
@@ -404,8 +412,9 @@ export function CanvasEditor({
     {selected && <ToolButton label="Copy as SVG" shortcut="⌘⇧C" onClick={svg.copy}><Copy /></ToolButton>}
     {selected?.kind === "Frame" && <ToolButton label="Export SVG…" onClick={svg.save}><FileDown /></ToolButton>}
   </>;
-  const notices = (svg.notice || preview || libraryError || error) && (
+  const notices = (duplicateError || svg.notice || preview || libraryError || error) && (
     <>
+      {duplicateError && <p className="ce-notice" role="alert">{duplicateError}</p>}
       {svg.notice && <p className="ce-notice" role="status">{svg.notice}</p>}
       {preview && <p className="ce-notice" role="status">Previewing agent edits</p>}
       {libraryError && (
