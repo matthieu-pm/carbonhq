@@ -3020,6 +3020,7 @@ function App() {
       canvasDock.setOpen(true);
       await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations);
       canvasDock.sent(destination);
+      return destination;
     } finally {
       canvasSending.current.delete(id);
       canvasSending.current.delete(destination);
@@ -3078,6 +3079,7 @@ function App() {
   );
 
   useCanvasDesktop({
+    harness: canvasModel?.harness ?? harness,
     library: canvasLibrary, dock: canvasDock, controls: canvasControlsOpen, visible: canvasHome && !settingsOpen,
     sidebar: !collapsed, setSidebar: show => setCollapsed(!show), setControls: setCanvasControlsOpen,
     design: path => {
@@ -3479,7 +3481,7 @@ function App() {
         <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasComposerKey ? {
-              draftKey: canvasComposerKey, send: sendFromCanvas,
+              draftKey: canvasComposerKey, send: async (text, capture) => { await sendFromCanvas(text, capture); },
             } : null}>
               <CanvasComposerSlot.Provider value={canvasComposer}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}

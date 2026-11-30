@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ImagePlus, Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
 import { invoke } from "@/lib/transport";
+import { GENERATION_DISCLOSURE, submitCanvasGeneration } from "@/lib/canvasGeneration";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import ChatInput from "@/components/ChatInput";
 import { DEFAULT_FLOATING_SIZE, FloatingComposerCard } from "@/components/chat/FloatingComposer";
@@ -66,7 +67,7 @@ export function CanvasComposer({
   cwd: string;
   issueTrackers: Connected;
   busy: boolean;
-  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<void>;
+  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<string>;
   onStop: () => Promise<void>;
   /// Opens the active conversation in Tasks. Absent until it has been sent to.
   onOpenInTasks?: () => void;
@@ -92,7 +93,7 @@ export function CanvasComposer({
     }
   });
   const [generating, setGenerating] = useState(false);
-  const [imageRequest, setImageRequest] = useState<string | null>(null);
+  const [imageSubmittedFor, setImageSubmittedFor] = useState<string | null>(null);
   const [imagePrompt, setImagePrompt] = useState("");
   const [imageError, setImageError] = useState("");
   const [submittingImage, setSubmittingImage] = useState(false);
@@ -210,7 +211,7 @@ export function CanvasComposer({
     try {
       setSending(prev => ({ ...prev, [key]: true }));
       setError("");
-      await sendWithAttachments(key, attachments => send(message, attachments, annotations));
+      await sendWithAttachments(key, async attachments => { await send(message, attachments, annotations); });
     } catch (e) {
       const next = readDraft(key);
       writeDraft(key, [draft, next].filter(Boolean).join("\n"));
@@ -225,12 +226,11 @@ export function CanvasComposer({
     setSubmittingImage(true);
     setImageError("");
     try {
-      const text = await invoke<string>("canvas_generation_prompt", {
+      const receipt = await submitCanvasGeneration(() => invoke("canvas_generate_image", {
         sessionId: active.id, project: file.project, folder: file.folder, canvas: file.name,
-        prompt: imagePrompt, layer: null, fill: null,
-      });
-      await send(text, [], []);
-      setImageRequest(active.id);
+        prompt: imagePrompt, harness, acceptPlanUsage: true, layer: null, fill: null,
+      }), task => send(task, [], []));
+      setImageSubmittedFor(receipt.sessionId);
       dock.setOpen(true);
       setMinimized(false);
       setGenerating(false);
@@ -245,20 +245,20 @@ export function CanvasComposer({
   return <><Dialog open={generating} onOpenChange={open => { if (!submittingImage) setGenerating(open); }}>
     <DialogContent dismissible={!submittingImage} showClose={!submittingImage}>
       <DialogHeader><DialogTitle>Generate an image</DialogTitle>
-        <DialogDescription>Uses the selected agent and model in this canvas conversation and its existing plan allowance. Carbon installs nothing and requests no new keys. Submitting sends a request. Follow the conversation for a saved image or an error.</DialogDescription>
+        <DialogDescription>{GENERATION_DISCLOSURE}</DialogDescription>
       </DialogHeader>
       <label className="grid gap-2 text-sm">Describe your image
         <textarea className="min-h-28 rounded-md border bg-transparent p-3" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={submittingImage} />
       </label>
       {imageError && <p role="alert" className="text-sm text-destructive">{imageError}</p>}
-      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate using my plan"}</Button></div>
+      <div className="flex justify-end"><Button disabled={busy || submittingImage || !imagePrompt.trim()} onClick={() => void generateImage()}>{submittingImage ? "Submitting…" : "Generate image"}</Button></div>
     </DialogContent>
   </Dialog><FloatingComposerCard
     canvas heading={heading} busy={busy} transcript={transcript} session={active.id}
     hidden={!!dock.minimized} setHidden={setMinimized} expanded={dock.open} setExpanded={dock.setOpen}
     stored={size} setStored={setSize}
     composer={<div className="relative">
-      {imageRequest === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Image request sent. Follow this conversation for the saved image or an error.</p>}
+      {imageSubmittedFor === active.id && <p role="status" className="px-3 pt-3 text-sm text-muted-foreground">Image task submitted. The image is saved only after the agent reports successful placement.</p>}
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-b-2xl bg-background/80">Drop to attach</div>}
       <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
         cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}

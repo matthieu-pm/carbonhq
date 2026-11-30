@@ -51,6 +51,7 @@ mod local_servers;
 mod canvas_library;
 mod session_canvases;
 mod canvas_commands;
+mod canvas_media;
 pub mod docs;
 pub mod pages;
 pub mod pages_linear;

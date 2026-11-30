@@ -882,31 +882,44 @@ the cure is safe.
 
 ## Generate canvas images
 
-Generate only when the user explicitly asks. Use the installed agent and model
-selected in the open canvas conversation, with its existing subscription (for
-example Codex). Carbon installs nothing, requests no new keys and never falls
-back to a separately billed API. Before submitting, tell the user generation uses
-that agent's plan allowance. The editor's **Generate an image** action shows the
-same disclosure before **Generate using my plan**.
+Generate only when the user explicitly asks. Before using `--accept-plan-usage`,
+show this disclosure: This starts a normal task with the selected agent, using
+its usual tools and permissions in this project, just as if you started it
+yourself. The agent's plan usage or connected provider charges apply.
 
 ```bash
 carbon canvas --project /attached/project --canvas Artwork generate "A quiet forest at dawn" --accept-plan-usage
 carbon canvas --project /attached/project --canvas Artwork generate "Soft paper texture" --layer LAYER_ID --fill FILL_ID --accept-plan-usage
 ```
 
-The desktop canvas must be open with an existing conversation. Capability must
-be verified by an advertised image-generation tool or a successful generation
-in the selected agent conversation. For native Codex, Carbon also checks the
-installed CLI reports `image_generation` enabled and a ChatGPT subscription
-login in addition to tool evidence in the selected conversation. Flags, login,
-or image input support alone do not verify account access. An unverified agent
-returns an error without generating.
-The command returns `status: "submitted"` and `saved: false` after submission.
-This receipt does not mean an image was saved. Follow the canvas conversation
-for the saved media and placement, or an error. The agent saves the generated
-file under the attached
-project's `.carbon/canvas-media/`, then places it using `layer media` or
-`effect image`. Preserve the generated format. Do not substitute a placeholder,
-SVG or reference image, and do not generate extra variants without another
-explicit request. The editor adds a new layer; the CLI can target an existing
-image fill with both `--layer` and `--fill`.
+The image request runs in the selected agent's normal conversation. Its tools
+and permissions are unchanged; Carbon cannot enforce an image-only boundary.
+Carbon installs nothing and requests no keys. Native Codex requires enabled
+image generation and an existing ChatGPT login, with distinct feature, login
+and probe errors. Other agents must advertise an image-generation tool or have
+a successful image result in this conversation. Tool availability does not
+prove subscription billing; connected providers may charge separately.
+A fresh Codex conversation does not require a prior generated image.
+
+A successful Generate reply is `status: "submitted"`, `submitted: true`,
+`saved: false`, with the agent session ID. That means a task was submitted;
+it does not mean an image exists. Internal host envelopes are removed from the
+CLI result. An old host returning only `ok: true` is rejected with an update
+message; inspect the conversation before retrying to avoid duplicate tasks.
+
+After its image tool returns a PNG, the agent hands the bytes to Carbon:
+
+```bash
+carbon canvas --project /attached/project --canvas Artwork store-generated --file /path/to/tool-output.png --page PAGE_ID
+carbon canvas --project /attached/project --canvas Artwork store-generated --file /path/to/tool-output.png --page PAGE_ID --layer LAYER_ID --fill FILL_ID
+```
+
+Use the canvas's actual page ID. The CLI accepts up to 8 MiB per PNG to fit the
+transport frame. Carbon fully decodes the still PNG under a
+16 MiB input, 64 MiB decoded, 8192 pixels per dimension and 16 megapixel limit.
+It writes an exclusive file under `.carbon/canvas-media/` without following
+directory symlinks, then commits the layer or image fill. Failed placement
+removes the uncommitted media. Only its `status: "saved"`, `saved: true` receipt
+means both file and canvas edit completed. Do not write directly into the media
+directory or substitute another placement command. Report tool/account errors
+plainly, and generate no additional image without another explicit request.

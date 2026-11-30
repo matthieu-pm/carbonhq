@@ -4,9 +4,11 @@ import { canvasKey, type CanvasFile, type useCanvasLibrary } from "./useCanvasLi
 import { canvasWindowPart, useCanvasWindow, visibility, waitForCanvasEditor, type WindowRequest } from "@/lib/canvasWindow";
 import { isCanvasChat, type CanvasChatDock } from "@/lib/canvasChat";
 import { invoke } from "@/lib/transport";
-import type { SessionIndexItem } from "@/types/events";
+import { GENERATION_DISCLOSURE, submitCanvasGeneration } from "@/lib/canvasGeneration";
+import type { Harness, SessionIndexItem } from "@/types/events";
 
 type Desktop = {
+  harness: Harness;
   library: ReturnType<typeof useCanvasLibrary>;
   visible: boolean;
   dock: CanvasChatDock | null;
@@ -18,7 +20,7 @@ type Desktop = {
   /** Shows a canvas in a conversation's Design tab; false when that conversation is not here. */
   openBeside: (sessionId: string, file: CanvasFile) => boolean;
   navigate: (forward: boolean) => void;
-  send: (text: string) => Promise<void>;
+  send: (text: string) => Promise<string>;
 };
 
 export function useCanvasDesktop(ui: Desktop) {
@@ -146,13 +148,11 @@ export function useCanvasDesktop(ui: Desktop) {
     if (command.group === "comment") return canvasWindowPart("markup", req);
     if (!dock) throw Error("Canvas conversation is unavailable.");
     if (command.group === "generate") {
-      if (!command.args.accept_plan_usage) throw Error("Generation uses your selected agent's plan allowance. Acknowledge usage first.");
-      const text = await invoke<string>("canvas_generation_prompt", {
+      if (!command.args.accept_plan_usage) throw Error(GENERATION_DISCLOSURE);
+      return submitCanvasGeneration(() => invoke("canvas_generate_image", {
         sessionId: dock.active, project: active.project, folder: active.folder, canvas: active.name,
-        prompt: command.args.prompt, layer: command.args.layer, fill: command.args.fill,
-      });
-      await ui.send(text);
-      return { status: "submitted", submitted: true, saved: false, sessionId: dock.active, message: "Image request sent. Follow the canvas conversation for the saved image or an error." };
+        prompt: command.args.prompt, harness: ui.harness, acceptPlanUsage: true, layer: command.args.layer, fill: command.args.fill,
+      }), ui.send);
     }
     const chat = command.args;
     switch (chat.op) {

@@ -111,6 +111,7 @@ function Demo() {
         if (!dock.open) dock.setOpen(true);
         dock.sent(dock.active);
         setLog((l) => [...l, `${dock.active}: ${text} [${[...attachments.map(a => a.name), ...annotations.map(a => a.note)].join(", ")}]`]);
+        return dock.active;
       }}
       onStop={async () => setBusy(false)}
       onOpenInTasks={() => setLog((l) => [...l, `open in Tasks: ${dock.active}`])}

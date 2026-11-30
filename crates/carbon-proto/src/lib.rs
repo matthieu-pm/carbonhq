@@ -62,7 +62,7 @@ use std::path::PathBuf;
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
 /// v28 adds explicit canvas image generation through the selected agent.
-/// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import and the design guide.
+/// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
 pub const PROTOCOL_VERSION: u32 = 29;
 
 pub mod canvas;
@@ -1612,6 +1612,11 @@ mod tests {
         ] {
             assert_eq!(Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() }).version(), 29);
         }
+        let persist = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::StoreGenerated { page: "page-1".into(), file: None, image: Some("bytes".into()), layer: None, fill: None },
+            ..canvas.clone()
+        });
+        assert_eq!(persist.version(), 29);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1632,7 +1637,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
