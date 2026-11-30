@@ -218,7 +218,7 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{read_source, GuideTopic};
-    use clap::ValueEnum;
+    use clap::{Parser, ValueEnum};
 
     #[test]
     fn guide_topics_have_named_sections_in_reading_order() {
@@ -234,8 +234,6 @@ mod tests {
 
     #[test]
     fn duplicate_placement_flags_apply_to_saved_and_preview_edits() {
-        use clap::Parser;
-
         #[derive(Parser)]
         struct Cli {
             #[command(flatten)]
@@ -259,6 +257,16 @@ mod tests {
                 assert_eq!(Cli::try_parse_from([args.clone(), flags].concat()).is_ok(), valid);
             }
         }
+    }
+
+    #[test]
+    fn page_move_requires_one_destination() {
+        let parse = |flags: &[&str]| {
+            crate::Cli::try_parse_from(["carbon", "canvas", "page", "move", "p"].into_iter().chain(flags.iter().copied()))
+        };
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--before", "a", "--index", "0"]).is_err());
+        assert!(parse(&["--after", "d"]).is_ok());
     }
 
     #[test]

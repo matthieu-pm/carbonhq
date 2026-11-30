@@ -39,12 +39,13 @@ export type CommentPin = { id: string; x: number; y: number; text: string };
 export type Page = {
   id: string;
   name: string;
+  icon?: "flag" | "globe" | "pen";
   background: string;
   opacity?: string;
   strokes?: Stroke[];
   comments?: CommentPin[];
 };
-export type Document = { version: 1; pages: Page[]; elements: Layer[]; tokens: Token[] };
+export type Document = { version: 1; dividers?: { id: string; index: number }[]; pages: Page[]; elements: Layer[]; tokens: Token[] };
 
 export function degrees(value = "0deg") {
   const n = parseFloat(value) || 0;

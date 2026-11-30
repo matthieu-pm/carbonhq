@@ -324,6 +324,8 @@ Use the `page`, `layer`, `effect`, `token`, `stroke` and `comment` subcommands f
 
 Build one row inside an auto-layout frame, then run `preview layer duplicate ROW --count 3`. Copies follow the source in order. For each returned copy, use `idMap[originalTextId]` with `preview layer text` and `idMap[originalLayerId]` with `preview layer style`. Effect IDs are mapped under `effectIds[layerId]` and gradient stop IDs under `stopIds[layerId][effectId]`, keyed by original IDs. Use `--parent FRAME` to append in another frame, `--x X --y Y` to place each copy, or `--offset DX,DY` to step each copy from the source. The same flags work with saved `layer duplicate`.
 
+Read `page list` for display order, icons and divider IDs. Use `page move ID --before ID`, `--after ID` or `--index N` (zero-based, counting dividers). Set `page icon ID flag|globe|pen|none`. Append a separator with `page divider add`, place it with `--after ID`, or remove it with `page divider remove ID`. A divider can anchor a move but cannot own layers or be activated.
+
 Create a Vector with `layer add Vector PAGE --path "M10 10 L90 50"`. Replace its geometry with `layer path ID "…"` or use `layer resize ID 120px 80px` to scale its points while preserving stroke width.
 
 Use `layer shape Star PAGE --count 7` for an editable star. `layer shape-count` changes points or polygon sides. Use `layer pen`, `pencil`, `points`, `point`, `flip`, and `fill-rule` for drawing and editing paths. `layer media PAGE PATH` imports an image, video or SVG from the attached project.

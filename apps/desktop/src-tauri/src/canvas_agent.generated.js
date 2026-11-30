@@ -779,7 +779,7 @@ var CanvasAgent = (function(exports) {
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
-		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && Number.isFinite(l.x) && Number.isFinite(l.y) && [
+		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string") && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
 			"Rectangle",
 			"Text",
@@ -789,6 +789,7 @@ var CanvasAgent = (function(exports) {
 		].includes(l.kind) && (l.kind === "React" ? validReactSource(l.code) : l.code === void 0) && (l.css === void 0 || l.kind === "React" && validReactSource(l.css)) && (l.kind === "Video" ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video) : l.video === void 0) && (l.poster === void 0 || l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster)) && (l.shape === void 0 || l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind) && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024) && strings(l.style) && validPath(l) && Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) && Array.isArray(l.effects) && l.effects.every(validEffect) && unique(l.effects)) || !unique(doc.tokens)) throw Error("This canvas contains unsupported data.");
 		const layers = new Map(doc.elements.map((l) => [l.id, l]));
 		const pages = new Set(doc.pages.map((p) => p.id));
+		if (doc.dividers !== void 0 && !(Array.isArray(doc.dividers) && unique(doc.dividers) && doc.dividers.every((d, i) => d && validId(d.id) && !pages.has(d.id) && Number.isSafeInteger(d.index) && d.index >= 0 && (!i || d.index > doc.dividers[i - 1].index)))) throw Error("Invalid canvas page dividers.");
 		if (layers.size !== doc.elements.length || pages.size !== doc.pages.length) throw Error("Duplicate canvas identifiers.");
 		for (const layer of layers.values()) {
 			if (!pages.has(layer.page)) throw Error("Missing canvas page.");
@@ -802,6 +803,58 @@ var CanvasAgent = (function(exports) {
 			}
 		}
 		return doc;
+	}
+	var pageIcons = [
+		"flag",
+		"globe",
+		"pen"
+	];
+	function pageEntries(doc) {
+		const entries = doc.pages.map((page) => ({
+			id: page.id,
+			page
+		}));
+		for (const { id, index } of doc.dividers ?? []) entries.splice(index, 0, {
+			id,
+			kind: "divider"
+		});
+		return entries;
+	}
+	function arrangePages(doc, entries) {
+		const pages = [], dividers = [];
+		for (const [index, entry] of entries.entries()) if (entry.page) pages.push(entry.page);
+		else dividers.push({
+			id: entry.id,
+			index
+		});
+		return {
+			...doc,
+			pages,
+			dividers
+		};
+	}
+	function movePage(doc, id, position) {
+		const entries = pageEntries(doc);
+		const page = entries.find((entry) => entry.id === id && entry.page);
+		if (!page) throw Error("Unknown page: " + id);
+		const rest = entries.filter((entry) => entry !== page);
+		const { before, after, index } = position;
+		if ([
+			before,
+			after,
+			index
+		].filter((value) => value != null).length !== 1) throw Error("Choose one destination.");
+		let at = index;
+		if (at == null) {
+			const anchor = before ?? after;
+			if (anchor === id) return doc;
+			at = rest.findIndex((entry) => entry.id === anchor);
+			if (at < 0) throw Error("Unknown destination: " + anchor);
+			if (after != null) at++;
+		}
+		if (!Number.isInteger(at) || at < 0 || at > rest.length) throw Error("Invalid page index.");
+		rest.splice(at, 0, page);
+		return arrangePages(doc, rest);
 	}
 	function resolve(value, tokens) {
 		return value?.startsWith("@") ? tokens.find((t) => "@" + t.id === value)?.value ?? "" : value;
@@ -27377,7 +27430,34 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		return ids;
 	}
 	function pageAction(doc, a) {
-		if (a.op === "list") return doc.pages;
+		if (a.op === "list") return pageEntries(doc).map((entry) => {
+			if (!entry.page) return entry;
+			return "kind" in entry.page ? {
+				...entry.page,
+				kind: "page"
+			} : entry.page;
+		});
+		if (a.op === "move") {
+			Object.assign(doc, movePage(doc, a.id, a));
+			return { id: a.id };
+		}
+		if (a.op === "divider") {
+			const entries = pageEntries(doc);
+			if (a.action === "add") {
+				const at = a.after == null ? entries.length : entries.indexOf(item(entries, a.after)) + 1;
+				const divider = {
+					id: uid(),
+					kind: "divider"
+				};
+				entries.splice(at, 0, divider);
+				Object.assign(doc, arrangePages(doc, entries));
+				return divider;
+			}
+			if (a.action !== "remove" || item(entries, a.id).page) throw Error("Choose a divider.");
+			remove(entries, a.id);
+			Object.assign(doc, arrangePages(doc, entries));
+			return { id: a.id };
+		}
 		if (a.op === "add") {
 			const page = {
 				id: uid(),
@@ -27389,6 +27469,11 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		}
 		const page = item(doc.pages, a.id);
 		switch (a.op) {
+			case "icon":
+				if (a.icon === "none") delete page.icon;
+				else if (pageIcons.includes(a.icon)) page.icon = a.icon;
+				else throw Error("Choose " + pageIcons.join(", ") + " or none.");
+				break;
 			case "rename":
 				page.name = a.name;
 				break;
@@ -27398,7 +27483,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				break;
 			case "remove":
 				if (doc.pages.length === 1) throw Error("Keep at least one canvas page.");
-				remove(doc.pages, a.id);
+				Object.assign(doc, arrangePages(doc, pageEntries(doc).filter((entry) => entry.id !== a.id)));
 				doc.elements = doc.elements.filter((layer) => layer.page !== a.id);
 				break;
 			default: throw Error("Unknown page action.");

@@ -1,10 +1,10 @@
+import { PageList } from "./PageList";
 import { mediaAccept } from "./mediaImport";
 import { useSvgTransfer } from "./useSvgTransfer";
 import { editLayer } from "./layerEdit";
 import { EmbeddedCanvas, useCanvasWindowPart, useEditorStatus, visibility } from "@/lib/canvasWindow";
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -15,7 +15,6 @@ import {
   Circle,
   Triangle,
   Star,
-  File,
   Frame,
   Hand,
   Layers,
@@ -513,52 +512,7 @@ export function CanvasEditor({
                   </div>
                   <div className="ce-scroll ce-pages-scroll">
                     {pagesOpen && (
-                      <div className="ce-pages">
-                        {doc.pages.map((p) =>
-                          renaming === p.id ? (
-                            <input
-                              key={p.id}
-                              className="ce-search"
-                              aria-label="Page name"
-                              autoFocus
-                              defaultValue={p.name}
-                              onFocus={(e) => e.target.select()}
-                              onBlur={(e) => {
-                                const name = e.target.value.trim();
-                                if (name && name !== p.name)
-                                  session.change((d) => ({
-                                    ...d,
-                                    pages: d.pages.map((item) =>
-                                      item.id === p.id ? { ...item, name } : item,
-                                    ),
-                                  }));
-                                rename(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") e.currentTarget.blur();
-                                if (e.key === "Escape") {
-                                  e.currentTarget.value = p.name;
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                            />
-                          ) : (
-                            <button
-                              className="ce-row"
-                              key={p.id}
-                              aria-current={page.id === p.id ? "page" : undefined}
-                              onClick={() => {
-                                if (page.id !== p.id) activate(p.id);
-                              }}
-                              onDoubleClick={() => rename(p.id)}
-                            >
-                              <File size={14} />
-                              <span>{p.name}</span>
-                              {page.id === p.id && <Check size={13} />}
-                            </button>
-                          ),
-                        )}
-                      </div>
+                      <PageList doc={doc} active={page.id} change={session.change} activate={activate} renaming={renaming} rename={rename} />
                     )}
                     <LayerTree pagesOpen={pagesOpen} tree={tree} folded={folded} fold={fold} selected={selectedId} pick={pick} />
                   </div>

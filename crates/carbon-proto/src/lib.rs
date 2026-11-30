@@ -1546,6 +1546,16 @@ mod tests {
             });
             assert_eq!(list.version(), version);
         }
+        let page_list = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Page(canvas::PageAction::List),
+            ..canvas.clone()
+        });
+        assert_eq!(page_list.version(), 23);
+        let page_icon = Request::Canvas(canvas::CanvasRequest {
+            command: canvas::CanvasCommand::Page(canvas::PageAction::Icon { id: "page".into(), icon: "flag".into() }),
+            ..canvas.clone()
+        });
+        assert_eq!(page_icon.version(), 29);
         let vector = Request::Canvas(canvas::CanvasRequest {
             command: canvas::CanvasCommand::Preview {
                 session: None,
@@ -1566,7 +1576,7 @@ mod tests {
             .chain([&Request::Task(TaskRequest::Status { task_id: "task".into() })])
             .chain([&Request::Recovery(RecoveryRequest::List { session_id: None })])
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
-            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info])
+            .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .map(Request::version)
             .max();
