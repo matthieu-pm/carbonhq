@@ -696,6 +696,8 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "git2",
+ "http-body-util",
+ "http-range",
  "hyper",
  "hyper-util",
  "image",

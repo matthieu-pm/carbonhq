@@ -18,7 +18,9 @@ import {
   navigateSpaceTab,
   newSpaceTabId,
   openPageTab,
+  openVideoTab,
   setPageTabTitle,
+  setVideoTabTitle,
   updateSpaceView,
   useSpaceTabs,
   type Section,
@@ -29,17 +31,22 @@ import { projectLabel } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
 import ImagesGallery from "./ImagesGallery";
+import VideosGallery from "./VideosGallery";
+import VideoTabBody from "./VideoTabBody";
+import type { VideoTarget } from "@/lib/videos";
 import "./spaces.css";
 
 /// Spaces fills the shell's sheet beside the rail, its own sidebar included,
 /// while the task shell keeps its place hidden underneath. The body is one
 /// pane per tab (`lib/spaceTabs`); the sidebar acts on the lit one.
-export default function SpacesView({ active, projects, visibleProjects, request, createSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose }: {
+export default function SpacesView({ active, projects, visibleProjects, request, videoRequest, createSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose }: {
   onSession: (id: string) => void;
   active: boolean;
   projects: Project[];
   visibleProjects: string[] | null;
   request?: { target: PageTarget; serial: number } | null;
+  /// A video to open, asked for from the transcript; consumed once like `request`.
+  videoRequest?: { target: VideoTarget; title: string; serial: number } | null;
   /// Bumped by ⌘⇧P; each new value creates one Page.
   createSerial?: number;
   /// The task sidebar's collapse, shared: one toggle and one ⌘B for both.
@@ -67,6 +74,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   const [importOpen, setImportOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const handledRequest = useRef(0);
+  const handledVideo = useRef(0);
   const handledCreate = useRef(0);
   // Each Page tab's editor hands over its flush; a tab leaving its Page, or
   // closing, takes the last keystrokes with it rather than dropping them.
@@ -117,6 +125,8 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   };
   const openTab = (target: PageTarget, title: string) =>
     editSpaceTabs((s) => openPageTab(s, { ...target, title }, newSpaceTabId()));
+  const openVideo = (target: VideoTarget, title: string) =>
+    editSpaceTabs((s) => openVideoTab(s, { ...target, title }, newSpaceTabId()));
   const closeTab = (id: string) => {
     flush(id);
     flushers.current.delete(id);
@@ -137,7 +147,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
     navigate(current.id, { section, project, filter: "all" });
   // A search belongs to the lit tab's list, so typing over a Page goes back to it.
   const changeQuery = (query: string) => {
-    if (current.page) navigate(current.id, { query });
+    if (current.page || current.video) navigate(current.id, { query });
     else editSpaceTabs((s) => updateSpaceView(s, current.id, { query }));
   };
   const closeSearch = () => { if (view.query) changeQuery(""); setSearchOpen(false); };
@@ -157,6 +167,14 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, request]);
   useEffect(() => {
+    if (active && videoRequest && videoRequest.serial !== handledVideo.current) {
+      handledVideo.current = videoRequest.serial;
+      openVideo(videoRequest.target, videoRequest.title);
+    }
+  // Consumed once, like `request` above.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, videoRequest]);
+  useEffect(() => {
     if (active && createSerial !== handledCreate.current) {
       handledCreate.current = createSerial;
       void create();
@@ -168,11 +186,11 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   useHotkey("search", () => { onExpandSidebar?.(); setSearchOpen(true); search.current?.select(); }, { enabled: active, page: true });
   useHotkey("tab.close", () => {
     if (state.tabs.length > 1) closeTab(current.id);
-    else if (current.page) navigate(current.id, {});
+    else if (current.page || current.video) navigate(current.id, {});
     else onClose();
   }, { enabled: active, page: true });
 
-  const listCurrent = (match: boolean) => (!current.page && match ? "page" : undefined);
+  const listCurrent = (match: boolean) => (!current.page && !current.video && match ? "page" : undefined);
   const sidebar = (
       <aside className="spaces-sidebar" style={widthVar}>
         <button className="spaces-nav" onClick={nav(() => void create(undefined, view.section === "slides"))} disabled={creating}>
@@ -181,7 +199,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
         {searchOpen || view.query
           ? <div className="spaces-nav spaces-search-field group mb-3">
               <Search />
-              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && docked} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
+              <input onFocus={peek ? openSearch : undefined} ref={search} autoFocus={searchOpen && docked} value={view.query} placeholder="Search" aria-label={view.section === "images" ? "Search images" : view.section === "videos" ? "Search videos" : view.section === "linear" ? "Search Linear documents" : view.section === "slides" ? "Search slide decks" : "Search documents"}
                 onChange={(e) => changeQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key !== "Escape") return; e.preventDefault(); closeSearch(); }}
                 onBlur={() => { if (!view.query) setSearchOpen(false); }} />
@@ -211,14 +229,20 @@ export default function SpacesView({ active, projects, visibleProjects, request,
           if (!seen.current.has(tab.id)) return null;
           const shown = tab.id === state.active;
           const page = tab.page;
-          return <div key={page ? `${tab.id}:${pageKey(page)}:${page.revision ?? ""}` : `${tab.id}:list`} className={cn("min-h-0 min-w-0 flex-1 flex-col", shown ? "flex" : "hidden")}>
-            {page
+          const video = tab.video;
+          return <div key={page ? `${tab.id}:${pageKey(page)}:${page.revision ?? ""}` : video ? `${tab.id}:video:${video.server}:${video.id}` : `${tab.id}:list`} className={cn("min-h-0 min-w-0 flex-1 flex-col", shown ? "flex" : "hidden")}>
+            {video
+              ? <VideoTabBody video={video}
+                  onTitle={(title) => editSpaceTabs((s) => setVideoTabTitle(s, video, title))}
+                  onClosed={() => navigate(tab.id, { section: "videos" })} />
+              : page
               ? <PageTabBody page={page} shown={shown} active={active} projects={availableProjects} visibleProjects={visibleProjects}
                   onTitle={(title, format) => editSpaceTabs((s) => setPageTabTitle(s, page, title, format))}
                   onFlushReady={(fn) => { flushers.current.set(tab.id, fn); }}
                   onTrashed={() => closeTab(tab.id)}
                   onHidden={() => navigate(tab.id, {})}
                   onOpenCurrent={openTab} />
+              : tab.view.section === "videos" ? <VideosGallery active={active && shown} query={tab.view.query} onOpen={openVideo} />
               : tab.view.section === "images" ? <ImagesGallery active={active && shown} query={tab.view.query} visibleProjects={visibleProjects}
                   onPage={openTab} onSession={onSession} />
               : <ListTabBody tab={tab} shown={shown} active={active} projects={projects} visibleProjects={visibleProjects} creating={creating}

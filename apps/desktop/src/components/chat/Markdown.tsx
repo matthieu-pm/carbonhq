@@ -284,13 +284,17 @@ function FilePathSpan({
         {body}
       </FileLink>
     );
-    if (!RECORDING.test(path)) return link;
+    const folder = path.slice(0, path.lastIndexOf("/"));
+    const ownRecording = !!sessionId && path.endsWith(".mp4") && ["/browser", "/browser-dev"].some(
+      (browser) => folder.endsWith(`${browser}/recordings/${sessionId}`),
+    );
+    if (!ownRecording && !RECORDING.test(path)) return link;
     // A `carbon browser record` video plays where the agent names it, so
     // checking its work is watching, not finding a file.
     return (
       <>
         {link}
-        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)))} />
+        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)), ownRecording)} save={ownRecording ? { sessionId, path } : undefined} />
       </>
     );
   }

@@ -243,10 +243,10 @@ export async function invoke<T>(cmd: string, args?: Rec, server?: ServerId): Pro
 /// A URL the webview can load a server's file through: Tauri's asset protocol
 /// for a local one; `carbonserver://`, which Rust answers with the token in a
 /// header, for a remote one. A remote server serves attachments and browser
-/// recordings alone, so any other path answers 404.
-export function fileSrc(path: string): string {
+/// recordings and saved videos. For server-owned files on this Mac, pass viaServer.
+export function fileSrc(path: string, viaServer = false): string {
   const { server, path: raw } = splitPath(path);
-  if (server !== LOCAL) {
+  if (server !== LOCAL || (viaServer && !browser)) {
     return `carbonserver://localhost/?${new URLSearchParams({ server, path: raw })}`;
   }
   if (!browser) return convertFileSrc(raw);

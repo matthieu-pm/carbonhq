@@ -8,7 +8,7 @@ Spaces and Pages are available in beta.5, including on profiles saved by earlier
 
 ## Sidebar and table
 
-The sidebar lists All, Pages, Slides, Images, Google Drive and Linear, then Recents, Projects and Trash. All shows Pages and slide decks. Pages and Slides each filter by document format. Images and Google Drive are empty states. Linear reads the workspace's documents live from Linear; opening one imports it as a synced Page, which is idempotent. Favorites and Recently edited (the last seven days) are tabs above the table. ⌘⇧P creates a Page from anywhere, opening Spaces first; it took the chord from the composer's next-project step, now ⌘⌥P.
+The sidebar lists All, Pages, Slides, Images, Videos, Google Drive and Linear, then Recents, Projects and Trash. All shows Pages and slide decks. Pages and Slides each filter by document format. Videos holds saved browser recordings ([videos.md](videos.md)). Google Drive is an empty state. Linear reads the workspace's documents live from Linear; opening one imports it as a synced Page, which is idempotent. Favorites and Recently edited (the last seven days) are tabs above the table. ⌘⇧P creates a Page from anywhere, opening Spaces first; it took the chord from the composer's next-project step, now ⌘⌥P.
 
 The sidebar shares the task sidebar's width (`ade.sidebarWidth`, synced live between the two) and its collapse switch. Wherever it is not docked on screen, hovering the rail's Spaces button floats it as a card, drawn into `.app-shell` through a portal since the Spaces page itself is hidden there; a row used from the card opens Spaces.
 

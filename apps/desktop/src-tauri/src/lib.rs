@@ -56,6 +56,8 @@ mod canvas_commands;
 mod canvas_media;
 pub mod docs;
 pub mod pages;
+#[path = "videos/videos.rs"]
+pub mod videos;
 pub mod pages_linear;
 pub mod pages_sync;
 pub mod download;
@@ -1004,18 +1006,19 @@ pub fn run() {
                         _ => {}
                     }
                 }
-                let response = match servers::fetch_file(&server, &path).await {
-                    Ok((kind, body)) => tauri::http::Response::builder()
-                        .header("Content-Type", kind)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .header("X-Content-Type-Options", "nosniff")
-                        .body(body),
-                    Err(e) => {
-                        eprintln!("[carbonserver {server}] {path}: {e}");
-                        tauri::http::Response::builder().status(404).body(Vec::new())
-                    }
-                };
-                responder.respond(response.unwrap_or_default());
+                let range = request.headers().get(tauri::http::header::RANGE).and_then(|v| v.to_str().ok());
+                let response = servers::fetch_file(&server, &path, range).await.unwrap_or_else(|e| {
+                    eprintln!("[carbonserver {server}] {path}: {e}");
+                    tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_default()
+                });
+                responder.respond(response);
+            });
+        })
+        // `carbonstudio://<server>--<video>/…`: a Spaces video's OpenMotion
+        // Studio, served by the server that owns it.
+        .register_asynchronous_uri_scheme_protocol("carbonstudio", |_ctx, request, responder| {
+            tauri::async_runtime::spawn(async move {
+                responder.respond(servers::studio_request(request).await);
             });
         })
         .invoke_handler(tauri::generate_handler![
