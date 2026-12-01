@@ -483,6 +483,7 @@
   border-radius: max(var(--ce-layer-radius, 0px), calc(4 * var(--px)));
 }
 .cs-layer[data-building] > .cs-text,
+.cs-layer[data-building] > .cs-placeholder,
 .cs-layer[data-building] > .cs-vector { visibility: hidden; }
 /* A frame still filling up keeps its children visible: a faint wash under a dashed edge. */
 .cs-layer[data-building][data-kind="Frame"] {

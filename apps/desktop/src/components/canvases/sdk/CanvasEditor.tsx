@@ -56,7 +56,7 @@ export function CanvasEditor({
   const api = apiRef ?? own;
   const draft = useSteadyDraft(doc ? preview : null);
   const agent = usePreviewAgent(draft ? previewOwner : null, file.project);
-  useAgentPresence(api, doc, draft, agent);
+  useAgentPresence(api, doc, draft, previewOwner, agent);
   useViewCommands(api, root, session);
 
   const nav = (content: ReactNode) =>

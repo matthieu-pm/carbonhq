@@ -96,7 +96,7 @@ const doc: Document = {
 const file = { project: "/Users/demo/carbon", folder: "", name: "Demo" };
 // `draft` is an agent's preview, kept beside the file as the server keeps it: the document with
 // its unsaved edits, and the content it was drafted on.
-const stored = { content: JSON.stringify(doc), saves: 0, draft: null as { base: string; content: string } | null };
+const stored = { content: JSON.stringify(doc), saves: 0, draft: null as { base: string; content: string; owner: string } | null };
 const agentSession = "demo-claude";
 const told = () => openCanvasDocument(file).load(true);
 const disk: Disk = {
@@ -109,9 +109,9 @@ const disk: Disk = {
     if (seen) await told();
   },
   // `carbon canvas preview layer …`: each one edits the draft and announces `canvas_preview_changed`.
-  async draft(apply) {
-    const from = stored.draft?.base === stored.content ? stored.draft.content : stored.content;
-    stored.draft = { base: stored.content, content: JSON.stringify(apply(JSON.parse(from) as Document)) };
+  async draft(apply, owner = agentSession) {
+    const from = stored.draft?.owner === owner && stored.draft.base === stored.content ? stored.draft.content : stored.content;
+    stored.draft = { owner, base: stored.content, content: JSON.stringify(apply(JSON.parse(from) as Document)) };
     await told();
   },
   // `preview save` and `preview cancel`.
@@ -134,10 +134,10 @@ const disk: Disk = {
     const args = (wrapped ? outerArgs.args : outerArgs) as Record<string, unknown>;
     if (cmd === "read_canvas_document")
       return args.includePreview && stored.draft?.base === stored.content
-        ? { content: stored.content, preview: stored.draft.content, owner: agentSession }
+        ? { content: stored.content, preview: stored.draft.content, owner: stored.draft.owner }
         : stored.content;
     // Who owns the draft: the editor names the agent from this session's harness.
-    if (cmd === "list_session_index_items") return [{ sessionId: agentSession, harness: "claude_code", projectPath: file.project }];
+    if (cmd === "list_session_index_items") return [{ sessionId: agentSession, harness: "claude_code" }, { sessionId: "demo-codex", harness: "codex" }];
     if (cmd === "save_canvas_document") {
       if (args.previous !== stored.content) throw Error("Canvas changed on disk since it was opened.");
       stored.content = String(args.content);

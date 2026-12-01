@@ -99,7 +99,6 @@ type State = {
   layout: number;
   /** An agent working on the board, drawn as a named cursor and a selection of its own. */
   agent: Agent | null;
-  agentCursor: Point | null;
   agentTarget: string | null;
   /** Layers an agent has placed but not finished: drawn as skeletons, and locked. */
   building: string[];
@@ -178,11 +177,10 @@ export const canvasEditor = definePrimitive({
     measuring: false,
     layout: 0,
     agent: null,
-    agentCursor: null,
     agentTarget: null,
     building: [],
   }),
-  live: ["viewport", "moving", "resizing", "lasso", "hovered", "panning", "guides", "measuring", "layout", "agentCursor", "agentTarget"],
+  live: ["viewport", "moving", "resizing", "lasso", "hovered", "panning", "guides", "measuring", "layout", "agentTarget"],
   api: (context) => {
     const change = createChange(context);
     const get = () => context.store.get();
@@ -201,7 +199,7 @@ export const canvasEditor = definePrimitive({
     }
     // A document the editor did not ask for: an undo, an agent's edit, a reload. Whatever
     // pointed at a layer or page that is gone lets go of it.
-    context.onOptions(({ document: doc }) => {
+    context.onOptions(({ document: doc, locked }) => {
       const s = get();
       if (doc === s.doc) return;
       const ids = new Set(doc.elements.map((l) => l.id));
@@ -212,7 +210,8 @@ export const canvasEditor = definePrimitive({
         page,
         selected: kept(s.selected),
         building: kept(s.building),
-        editing: s.editing && ids.has(s.editing) ? s.editing : null,
+        tool: locked && s.tool !== "hand" ? "select" : s.tool,
+        editing: !locked && s.editing && ids.has(s.editing) ? s.editing : null,
         hovered: s.hovered && ids.has(s.hovered) ? s.hovered : null,
         agentTarget: s.agentTarget && ids.has(s.agentTarget) ? s.agentTarget : null,
       });
@@ -573,14 +572,17 @@ export const canvasEditor = definePrimitive({
        * skeletons, and where its cursor and selection sit.
        */
       agent: {
-        start: (agent: Agent) => context.store.set({ agent, agentCursor: null, agentTarget: null, building: [] }),
+        start: (agent: Agent) => context.store.set({ agent, agentTarget: null, building: [] }),
         /** The owner can learn who the agent is after it has started. */
         identify: (agent: Agent) => context.store.set({ agent }),
         arrive: (ids: string[]) => context.store.set({ building: [...new Set([...get().building, ...ids])] }),
-        done: (ids: string[]) => context.store.set({ building: get().building.filter((k) => !ids.includes(k)) }),
-        point: (at: Point | null) => context.store.set({ agentCursor: at }),
+        done(ids: string[]) {
+          if (!ids.length) return;
+          const ready = new Set(ids);
+          context.store.set({ building: get().building.filter((k) => !ready.has(k)) });
+        },
         target: (id: string | null) => context.store.set({ agentTarget: id }),
-        stop: () => context.store.set({ agent: null, agentCursor: null, agentTarget: null, building: [] }),
+        stop: () => context.store.set({ agent: null, agentTarget: null, building: [] }),
       },
       /** The layers still showing as skeletons. */
       building: () => get().building,
@@ -591,7 +593,9 @@ export const canvasEditor = definePrimitive({
       },
       /** Selects layers from outside a press: an agent's `view select`, or a host's own list. */
       select: (ids: string[]) => context.store.set({ selected: ids, editing: null }),
-      setTool: (tool: Tool) => context.store.set({ tool }),
+      setTool(tool: Tool) {
+        if (!frozen() || tool === "select" || tool === "hand") context.store.set({ tool });
+      },
       setPage(page: string) {
         context.store.set({ ...derive(get().doc, page), page, selected: [], editing: null });
         // The new page's layers mount on the next render; fit once they have.
@@ -629,7 +633,7 @@ export const canvasEditor = definePrimitive({
         if (matchesShortcut(event, "mod+shift+z")) this.redo();
         else if (matchesShortcut(event, "mod+z")) this.undo();
         else if (event.key === "Escape") change("selected", [], { reason: "escape-key", event });
-        else if (toolKey) context.store.set({ tool: toolKey });
+        else if (toolKey) this.setTool(toolKey);
         else if (!onLayers) return;
         else if (matchesShortcut(event, "mod+d")) this.duplicate();
         else if (matchesShortcut(event, "mod+a")) selection.toggleAll({ reason: "list-navigation", event });
@@ -764,11 +768,12 @@ export const canvasEditor = definePrimitive({
     }),
     agentCursor: slot({
       attrs: () => ({ "aria-hidden": "true" }),
-      live: live((s: State) =>
-        s.agent && s.agentCursor
-          ? { style: css({ left: s.agentCursor.x + "px", top: s.agentCursor.y + "px", "--agent": s.agent.color }), "data-name": s.agent.name }
-          : { style: "display:none", "data-name": undefined },
-      ),
+      live: live((s: State, { api }) => {
+        const f = s.agentTarget ? api.frameOf(s.agentTarget) : undefined;
+        return s.agent && f
+          ? { style: css({ left: f.left + f.width * 0.6 + "px", top: f.top + f.height * 0.6 + "px", "--agent": s.agent.color }), "data-name": s.agent.name }
+          : { style: "display:none", "data-name": undefined };
+      }),
     }),
     hover: slot({
       attrs: () => ({ "aria-hidden": "true" }),

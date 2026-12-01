@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { acpLabel, findAcpAgent, isAcp, loadAcpAgents } from "@/lib/acpAgents";
 import { invoke, serverOfPath } from "@/lib/transport";
 import type { Harness, SessionIndexItem } from "@/types/events";
 import type { Document } from "../document";
@@ -19,22 +20,29 @@ const SOMEONE: Agent = { name: "Agent", color: "#6b7280" };
 
 /** Who is drafting: the agent of the session that owns the preview, looked up once per owner. */
 export function usePreviewAgent(owner: string | null, project: string): Agent | null {
-  const [harness, setHarness] = useState<{ owner: string; harness: Harness | null } | null>(null);
+  const [identity, setIdentity] = useState<{ owner: string; agent: Agent } | null>(null);
+  const server = serverOfPath(project);
   useEffect(() => {
     if (!owner) return;
     let current = true;
-    void invoke<SessionIndexItem[]>("list_session_index_items", { archived: false }, serverOfPath(project))
+    void invoke<SessionIndexItem[]>("list_session_index_items", { archived: false }, server)
       .then((all) => all?.find((i) => i.sessionId === owner)?.harness ?? null)
-      .catch(() => null)
-      .then((found) => {
-        if (current) setHarness({ owner, harness: found });
+      .then(async (harness) => {
+        if (!harness) return SOMEONE;
+        if (!isAcp(harness)) return AGENTS[harness] ?? SOMEONE;
+        if (!findAcpAgent(harness, server)) await loadAcpAgents(false, server);
+        return { name: acpLabel(harness, server), color: SOMEONE.color };
+      })
+      .catch(() => SOMEONE)
+      .then((agent) => {
+        if (current) setIdentity({ owner, agent });
       });
     return () => {
       current = false;
     };
-  }, [owner, project]);
+  }, [owner, server]);
   if (!owner) return null;
-  return (harness?.owner === owner && harness.harness && AGENTS[harness.harness]) || SOMEONE;
+  return identity?.owner === owner ? identity.agent : SOMEONE;
 }
 
 /**
@@ -57,9 +65,9 @@ export function useSteadyDraft(preview: Document | null): Document | null {
  * added arrives as skeletons, the cursor visits what it touched in paint order, and each
  * skeleton fills in as the cursor moves on. When the draft ends, saved or dropped, the agent leaves.
  */
-export function useAgentPresence(api: MutableRefObject<CanvasSdkApi | null>, doc: Document | null, draft: Document | null, agent: Agent | null) {
-  const seen = useRef<Document | null>(null);
-  const queue = useRef<Visit[]>([]);
+export function useAgentPresence(api: MutableRefObject<CanvasSdkApi | null>, doc: Document | null, draft: Document | null, owner: string | null, agent: Agent | null) {
+  const seen = useRef<{ owner: string | null; draft: Document } | null>(null);
+  const playback = useRef<{ visits: Visit[]; index: number }>({ visits: [], index: 0 });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const frame = useRef(0);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -69,47 +77,65 @@ export function useAgentPresence(api: MutableRefObject<CanvasSdkApi | null>, doc
     const editor = api.current;
     if (!editor || !doc) return;
     const visit = () => {
-      const next = queue.current.shift();
-      if (!next) return void (timer.current = undefined);
-      const box = editor.frameOf(next.id);
-      // A layer on another page has no box here: it fills in at once, with nothing to point at.
-      if (!box) {
-        editor.agent.done(next.reveal);
-        return visit();
+      const plan = playback.current;
+      const skipped: string[] = [];
+      let target: string | null = null;
+      while (plan.index < plan.visits.length) {
+        const next = plan.visits[plan.index];
+        target = next.id;
+        if (editor.frameOf(target)) {
+          timer.current = setTimeout(() => {
+            // A newer draft may have moved this frame's reveal to a later child.
+            const current = playback.current;
+            editor.agent.done(current.visits[current.index++].reveal);
+            timer.current = undefined;
+            visit();
+          }, next.dwell);
+          break;
+        }
+        for (const id of next.reveal) skipped.push(id);
+        plan.index++;
       }
-      editor.agent.target(next.id);
-      editor.agent.point({ x: box.left + box.width * 0.6, y: box.top + box.height * 0.6 });
-      timer.current = setTimeout(() => {
-        editor.agent.done(next.reveal);
-        visit();
-      }, next.dwell);
+      editor.agent.done(skipped);
+      if (target) editor.agent.target(target);
     };
 
-    if (!draft) {
-      if (!seen.current) return;
-      seen.current = null;
-      queue.current = [];
+    if (!draft || seen.current?.owner !== owner) {
       clearTimeout(timer.current);
+      cancelAnimationFrame(frame.current);
       timer.current = undefined;
-      // The last layers fill in at once, and the cursor stays a beat so the save is seen to land.
-      editor.agent.done(editor.building());
-      leaving.current = setTimeout(() => editor.agent.stop(), 500);
-      return;
+      frame.current = 0;
+      playback.current = { visits: [], index: 0 };
+      if (!draft) {
+        if (seen.current) {
+          editor.agent.done(editor.building());
+          leaving.current = setTimeout(() => editor.agent.stop(), 500);
+        }
+        seen.current = null;
+        return;
+      }
+      seen.current = null;
     }
     clearTimeout(leaving.current);
     if (!seen.current) editor.agent.start(who);
-    const { added, changed } = draftChanges(seen.current ?? doc, draft);
-    seen.current = draft;
+    if (seen.current?.draft === draft) return;
+    const { added, changed } = draftChanges(seen.current?.draft ?? doc, draft);
+    seen.current = { draft, owner };
     editor.agent.arrive(added);
-    queue.current.push(...arrivalPlan(draft, added, changed));
-    // The new layers are in the editor's store by now but not yet in the page, and a visit
-    // measures them, so it starts on the next frame.
-    if (!timer.current && !frame.current)
+    const { visits, index } = playback.current;
+    const pending = visits.slice(index);
+    const next = arrivalPlan(draft, added, changed, pending);
+    playback.current = { visits: next, index: 0 };
+    if (timer.current && pending[0]?.id !== next[0]?.id) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    }
+    if (next.length && !timer.current && !frame.current)
       frame.current = requestAnimationFrame(() => {
         frame.current = 0;
-        if (!timer.current) visit();
+        visit();
       });
-  }, [api, doc, draft]);
+  }, [api, doc, draft, owner, who]);
 
   useLayoutEffect(() => {
     if (seen.current) api.current?.agent.identify(who);
@@ -123,7 +149,7 @@ export function useAgentPresence(api: MutableRefObject<CanvasSdkApi | null>, doc
       cancelAnimationFrame(frame.current);
       timer.current = undefined;
       frame.current = 0;
-      queue.current = [];
+      playback.current = { visits: [], index: 0 };
       seen.current = null;
       api.current?.agent.stop();
     },

@@ -426,20 +426,28 @@ pub(crate) async fn editor_document(
 ) -> Result<Value, crate::Fail> {
     let key = (project, folder, name);
     let raw = library::read(key.0.clone(), key.1.clone(), key.2.clone(), archived).await?;
-    let preview = if include_preview && !archived {
-        let slot = DRAFTS.lock().await.get(&key).cloned();
-        match slot {
-            Some(slot) => slot
-                .draft
-                .borrow()
-                .as_ref()
-                .filter(|draft| draft.base == raw)
-                .map(|draft| (draft.content.clone(), slot.owner.clone())),
-            None => None,
-        }
+    let slot = if include_preview && !archived {
+        DRAFTS.lock().await.get(&key).cloned()
     } else {
         None
     };
+    encode_editor_document(raw, slot.as_deref(), gzip).await
+}
+
+/// Only name an owner when its preview still matches the saved revision.
+#[cfg(any(feature = "desktop", feature = "serve"))]
+async fn encode_editor_document(
+    raw: String,
+    slot: Option<&PreviewSlot>,
+    gzip: bool,
+) -> Result<Value, crate::Fail> {
+    let preview = slot.and_then(|slot| {
+        slot.draft
+            .borrow()
+            .as_ref()
+            .filter(|draft| draft.base == raw)
+            .map(|draft| (draft.content.clone(), &slot.owner))
+    });
     let content = library::encode_wire(raw, gzip).await?;
     if let Some((preview, owner)) = preview {
         return Ok(json!({
@@ -931,6 +939,29 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[cfg(any(feature = "desktop", feature = "serve"))]
+    #[tokio::test]
+    async fn editor_names_the_owner_only_for_a_matching_preview() -> anyhow::Result<()> {
+        let slot = PreviewSlot {
+            sink: Sink::new(|_, _| {}),
+            owner: "session-a".into(),
+            writer: Mutex::new(()),
+            draft: watch::Sender::new(Some(Arc::new(Draft {
+                base: "saved".into(),
+                content: "draft".into(),
+            }))),
+        };
+        assert_eq!(
+            encode_editor_document("saved".into(), Some(&slot), false).await?,
+            json!({"content":"saved","preview":"draft","owner":"session-a"})
+        );
+        assert_eq!(
+            encode_editor_document("new revision".into(), Some(&slot), false).await?,
+            json!("new revision")
+        );
+        Ok(())
+    }
 
     #[test]
     fn used_fonts_resolve_tokens_and_skip_non_text_defaults() {

@@ -3131,6 +3131,8 @@ function App() {
       setDesignPlace("home");
       closePeek();
     },
+    sessionCanvas: shownSession && visibleTool("design") ? selectedCanvas ?? null : null,
+    visibleSession: sessionToolsVisible ? shownSession?.sessionId ?? null : null,
     openBeside: openCanvasBeside,
     navigate: forward => {
       if (!(forward ? canForward : canBack)) throw Error("No history in that direction.");

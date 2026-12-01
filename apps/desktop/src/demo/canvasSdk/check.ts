@@ -1,5 +1,5 @@
 import { settle } from "@ui-sdk/core/testing";
-import type { Document } from "@/components/canvases/document";
+import { newLayer, type Document } from "@/components/canvases/document";
 import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
 import { canvasWindowPart, type ViewAction } from "@/lib/canvasWindow";
 import type { CanvasFile } from "@/lib/canvasFile";
@@ -74,7 +74,7 @@ export type Disk = {
   /** `seen` tells the session, as the server's `doc_changed` does; unseen, the next save conflicts. */
   edit(apply: (doc: Document) => Document, seen: boolean): Promise<void>;
   /** An agent's preview: `draft` edits it as one `carbon canvas preview layer …` does, `commit` saves it, `drop` cancels it. */
-  draft(apply: (doc: Document) => Document): Promise<void>;
+  draft(apply: (doc: Document) => Document, owner?: string): Promise<void>;
   commit(): Promise<void>;
   drop(): Promise<void>;
 };
@@ -375,17 +375,17 @@ export async function runChecks({
   });
 
   // `carbon canvas view …`, through the same entry the app's dispatcher calls.
+  const view = (args: ViewAction) =>
+    canvasWindowPart("editor", { project: file.project, folder: file.folder, canvas: file.name, command: { group: "view", args } }) as Promise<Record<string, unknown> | undefined>;
+  const refused = async (args: ViewAction) => {
+    try {
+      await view(args);
+      return "";
+    } catch (e) {
+      return String(e);
+    }
+  };
   await step("view commands", async () => {
-    const view = (args: ViewAction) =>
-      canvasWindowPart("editor", { project: file.project, folder: file.folder, canvas: file.name, command: { group: "view", args } }) as Promise<Record<string, unknown> | undefined>;
-    const refused = async (args: ViewAction) => {
-      try {
-        await view(args);
-        return "";
-      } catch (e) {
-        return String(e);
-      }
-    };
     const state = async () => (await view({ op: "state" }))!;
     const first = await state();
     ok("view state describes the editor", first.ready === true && first.page === "page-1" && first.tool === "Select" && Array.isArray(first.boardSize), JSON.stringify({ page: first.page, tool: first.tool, layers: first.layers }));
@@ -410,24 +410,51 @@ export async function runChecks({
     ok("view page changes page", paged === "page-2" && !!row("Home"), String(paged));
     const pen = await refused({ op: "tool", tool: "Pen" });
     const theme = await refused({ op: "mode", mode: "Theme" });
-    ok("what is not rebuilt is refused in words", pen.includes("not in the new canvas editor yet") && theme.includes("not in the new canvas editor yet"), pen);
+    const fold = await refused({ op: "tree", id: layer("Card").id, visibility: "hide" });
+    ok("what is not rebuilt is refused in words", [pen, theme, fold].every((error) => error.endsWith("is not in the new canvas editor yet.")), pen);
     ok("an unknown layer is refused", (await refused({ op: "select", id: "nope" })).includes("Unknown layer"));
+
+    await view({ op: "select", id: layer("Hero").id });
+    const x = layer("Hero").x;
+    key(document.querySelector(".cs-board")!, "ArrowRight");
+    await view({ op: "save" });
+    const saved = onDisk("Hero").x === x + 1;
+    await view({ op: "undo" });
+    const undone = onDisk("Hero").x === x;
+    await view({ op: "redo" });
+    ok("view save, undo and redo write session history to disk", saved && undone && onDisk("Hero").x === x + 1);
+    await disk.edit(moved("Hero", 20), false);
+    key(document.querySelector(".cs-board")!, "ArrowRight");
+    const conflict = await refused({ op: "save" });
+    await view({ op: "keep-mine" });
+    ok("view keep-mine resolves a conflicting save", conflict.includes("Canvas changed on disk") && onDisk("Hero").x === x + 2);
+    await disk.edit(moved("Hero", 7), false);
+    await view({ op: "reload" });
+    ok("view reload reads the latest file", layer("Hero").x === x + 9);
   });
 
   // Last, since it leaves the board on the Poster page. An agent's preview, on the real session path.
   await step("agent preview", async () => {
     let finished = false;
     const saves = disk.saves();
+    const known = new Set(doc().elements.map((l) => l.id));
+    const firstAppearance = new Map<string, boolean>();
+    const board = document.querySelector(".cs-board")!;
+    const observer = new MutationObserver(() => {
+      for (const el of board.querySelectorAll<HTMLElement>(".cs-layer")) {
+        const id = el.dataset.layer!;
+        if (known.has(id) || firstAppearance.has(id)) continue;
+        const body = el.querySelector(":scope > .cs-text, :scope > .cs-vector, :scope > .cs-placeholder");
+        firstAppearance.set(id, el.hasAttribute("data-building") && (!body || getComputedStyle(body).visibility === "hidden"));
+      }
+    });
+    observer.observe(board, { childList: true, subtree: true });
     const run = agentBuildsPoster(api(), disk, { pause: 160 }).finally(() => (finished = true));
     // Sample the whole run: one moment can land between drafts, a run of them cannot.
     let skeletons = 0,
       withCursor = 0,
       boxed = 0;
-    let name = "",
-      note = "",
-      tried = false,
-      refusedEdit = false,
-      toolsOff = false;
+    let name = "", note = "";
     while (!finished) {
       await new Promise((r) => setTimeout(r, 25));
       skeletons = Math.max(skeletons, document.querySelectorAll(".cs-layer[data-building]").length);
@@ -438,42 +465,66 @@ export async function runChecks({
         if (box && box.style.display !== "none") boxed++;
       }
       note ||= document.querySelector("[data-testid=canvas-agent-notice]")?.textContent ?? "";
-      const title = row("Title");
-      if (!tried && title && !document.querySelector(".cs-layer[data-building]")) {
-        tried = true;
-        const count = api().view().doc.elements.length;
-        await click(title);
-        key(document.querySelector(".cs-board")!, "Backspace");
-        await frame();
-        refusedEdit = api().view().doc.elements.length >= count && api().view().doc.elements.some((l) => l.name === "Title");
-        toolsOff = off(button("Frame (F)")) && !off(button("Hand (H)"));
-      }
     }
     await run;
+    observer.disconnect();
+    const expected = posterLayers("page-poster").length;
+    ok("each new poster layer first appears as a skeleton", firstAppearance.size === expected && [...firstAppearance.values()].every(Boolean),
+      `${[...firstAppearance.values()].filter(Boolean).length} of ${expected} layers`);
     await new Promise((r) => setTimeout(r, 700));
     ok("a draft's layers arrive as skeletons", skeletons > 0, `up to ${skeletons} at once`);
     ok("the agent's cursor carries its name", name === "Claude", name || "no cursor seen");
     // The cursor is up a beat before its first visit, and between drafts it rests where it was.
     ok("its selection holds while it works", withCursor > 0 && boxed / withCursor > 0.8, `${boxed} of ${withCursor} samples`);
     ok("a notice says who is editing", note.startsWith("Claude is editing"), note);
-    ok("the board takes no edits during a preview", tried && refusedEdit && toolsOff, tried ? `edit refused ${refusedEdit}, drawing tools off ${toolsOff}` : "never got to try");
     ok("the preview ends clean", !document.querySelector(".cs-layer[data-building]") && !shown(".cs-agent-cursor").length && !document.querySelector("[data-testid=canvas-agent-notice]"));
     const built = (d: Document) => d.elements.filter((l) => l.page === "page-poster").length;
-    ok("saving the preview writes the file", built(disk.read()) === posterLayers("x").length && built(doc()) === posterLayers("x").length, `${built(disk.read())} layers on disk`);
+    ok("saving the preview writes the file", built(disk.read()) === expected && built(doc()) === expected, `${built(disk.read())} layers on disk`);
     ok("the preview did not go through the editor's save", disk.saves() === saves, `${disk.saves() - saves} editor saves`);
 
+    const posterLayer = (d: Document, name: string) => d.elements.find((l) => l.page === "page-poster" && l.name === name)!;
+    const title = posterLayer(doc(), "Title");
     await click(row("Title"));
-    const x = layer("Title").x;
-    key(document.querySelector(".cs-board")!, "ArrowRight");
-    await frame();
-    ok("the board takes edits again after it", layer("Title").x === x + 1, `x ${x}→${layer("Title").x}`);
+    key(board, "ArrowRight");
+    ok("the board takes edits again after save", await until(() => posterLayer(disk.read(), "Title").x === title.x + 1));
 
-    await disk.draft((d) => ({ ...d, elements: d.elements.filter((l) => l.name !== "Subtitle") }));
+    const subtitle = posterLayer(doc(), "Subtitle");
+    await view({ op: "tool", tool: "Text" });
+    await disk.draft((d) => ({ ...d, elements: d.elements.filter((l) => l.id !== subtitle.id) }));
+    if (!await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]") && !row("Subtitle")))
+      throw Error("The subtitle preview did not open.");
+    await click(row("Title"));
+    const picked = api().view().selected.includes(title.id);
+    key(board, "Backspace");
+    key(board, "f");
+    const undo = await refused({ op: "undo" });
+    const text = await refused({ op: "tool", tool: "Text" });
+    const toolsOff = off(button("Frame (F)")) && !off(button("Hand (H)")) && api().view().tool === "select";
+    ok("the board selects and refuses edits during a preview",
+      picked && api().view().doc.elements.some((l) => l.id === title.id) && toolsOff && undo.includes("locked") && text.includes("locked"));
+
+    await view({ op: "pan", x: 17, y: 29 });
+    const pan = api().view().viewport;
+    await view({ op: "zoom", factor: 0.75 });
+    ok("pan and zoom work during a preview", pan.x === 17 && pan.y === 29 && api().view().viewport.zoom === 0.75);
+    const marker = newLayer("Rectangle", "page-poster", null, 30, 30);
+    const addMarker = (d: Document) => ({ ...d, elements: [...d.elements.filter((l) => l.id !== subtitle.id), marker] });
+    await disk.draft(addMarker);
+    const markerOnBoard = () => board.querySelector(`[data-layer="${marker.id}"]`);
+    const revealed = await until(() => !!markerOnBoard() && !markerOnBoard()!.hasAttribute("data-building") && shown(".cs-agent-cursor").length > 0);
+    await view({ op: "page", id: "page-2" });
     await frame();
-    const gone = !row("Subtitle");
+    ok("switching pages hides the other page's cursor and selection", revealed && !shown(".cs-agent-cursor").length && !shown(".cs-agent-selection").length);
+    await view({ op: "page", id: "page-poster" });
+    await frame();
+    await disk.draft(addMarker, "demo-codex");
+    ok("a new owner starts its own preview even when the draft content matches", await until(() =>
+      markerOnBoard()?.hasAttribute("data-building") === true && document.querySelector("[data-testid=canvas-agent-notice]")?.textContent?.startsWith("Codex is editing") === true));
     await disk.drop();
     await frame();
-    ok("a dropped preview leaves the document as it was", gone && !!row("Subtitle") && !document.querySelector("[data-testid=canvas-agent-notice]"));
+    ok("a dropped preview restores the saved layer", !!row("Subtitle") && !document.querySelector("[data-testid=canvas-agent-notice]"));
+    await view({ op: "undo" });
+    ok("the board takes edits again after cancel", posterLayer(disk.read(), "Title").x === title.x);
   });
   return out;
 }
