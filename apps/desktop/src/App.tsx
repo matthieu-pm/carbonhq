@@ -2931,6 +2931,15 @@ function App() {
     else { setSpacesOpen(false); setIssuesOpen(true); }
   };
   useHotkey("issues.open", openIssues);
+  const openAutomations = () => {
+    closeSettings();
+    closePeek();
+    setDesignOpen(false);
+    setSpacesOpen(false);
+    setIssuesOpen(false);
+    setAutomationPlace(true);
+  };
+  useHotkey("automations.open", openAutomations);
   // Docked beside the content unless ⌘B put it away or Spaces, which brings
   // a sidebar of its own, holds the sheet.
   const sidebarMode = !collapsed && !spacesOpen ? "docked" : "hidden";
@@ -3206,14 +3215,7 @@ function App() {
       onDesign={openDesign}
       onSpaces={openSpaces}
       onIssues={openIssues}
-      onAutomations={() => {
-        closeSettings();
-        closePeek();
-        setDesignOpen(false);
-        setSpacesOpen(false);
-        setIssuesOpen(false);
-        setAutomationPlace(true);
-      }}
+      onAutomations={openAutomations}
       onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>

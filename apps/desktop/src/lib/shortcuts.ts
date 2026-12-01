@@ -101,6 +101,7 @@ export const SHORTCUTS = [
   { id: "page.new", label: "New Page", group: "Panels and views", chord: k("p", { shift: true }) },
   { id: "issues.open", label: "Open issues", group: "Panels and views", chord: k("i") },
   { id: "issues.search", label: "Search issues", group: "Panels and views", chord: k("f", { shift: true }) },
+  { id: "automations.open", label: "Open automations", group: "Panels and views", chord: k("y") },
 
   { id: "dictate", label: "Dictate", group: "Composer", chord: k("d") },
   { id: "attach", label: "Attach files", group: "Composer", chord: k("o", { alt: true }) },
@@ -153,6 +154,7 @@ export const PREVIOUS_DEFAULTS: Partial<Record<ShortcutId, Chord | null>> = {
   // A new Page took ⌘⇧P, the chord beside ⌘P that opens Spaces.
   "project.next": k("p", { shift: true }),
   "page.new": null,
+  "automations.open": null,
 };
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
