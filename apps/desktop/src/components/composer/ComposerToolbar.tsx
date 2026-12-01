@@ -187,7 +187,8 @@ export default function ComposerToolbar({
           <ShortcutKeys ids={["attach"]} />
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="start">
+      {/* The default width is the trigger's, a lone icon here, so the rows wrapped. */}
+      <DropdownMenuContent align="start" className="w-max">
         <DropdownMenuItem onSelect={onAttach}><Plus />Attach files<ShortcutKeys ids={["attach"]} className="ml-auto" /></DropdownMenuItem>
         <DropdownMenuItem onSelect={onMentionPage}><FileText />Reference a Page</DropdownMenuItem>
       </DropdownMenuContent>
