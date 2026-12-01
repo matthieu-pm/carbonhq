@@ -95,8 +95,10 @@ def target_recent(target: Path, cutoff: float) -> bool:
 def targets(worktree: Path) -> list[Path]:
     found = []
     for dirpath, dirnames, _ in os.walk(worktree):
-        if "target" in dirnames and (Path(dirpath, "target", "CACHEDIR.TAG")).is_file():
-            found.append(Path(dirpath, "target"))
+        target = Path(dirpath, "target")
+        # A symlinked target belongs to whatever it points at, not this worktree.
+        if "target" in dirnames and not target.is_symlink() and (target / "CACHEDIR.TAG").is_file():
+            found.append(target)
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         if len(Path(dirpath).relative_to(worktree).parts) >= 4:
             dirnames[:] = []
@@ -121,7 +123,7 @@ def remove(path: Path) -> None:
     # Renamed first so a build starting mid-delete gets a fresh dir, not half of one.
     doomed = path.with_name(f".{path.name}.removing-{os.getpid()}")
     path.rename(doomed)
-    shutil.rmtree(doomed, ignore_errors=True)
+    shutil.rmtree(doomed)
 
 
 def main() -> int:
@@ -143,7 +145,11 @@ def main() -> int:
         nonlocal freed
         kb = size_kb(path)
         if not args.dry_run:
-            remove(path)
+            try:
+                remove(path)
+            except OSError as error:
+                print(f"{'failed':<13} {human(kb):>7}  {path}: {error}")
+                return
         freed += kb
         print(f"{verb:<13} {human(kb):>7}  {path}")
 

@@ -49,7 +49,8 @@ function IntervalField({ minutes, onChange }: { minutes: number; onChange: (minu
         <Input
           type="number"
           required
-          min={unit === "hours" ? 1 : MIN_INTERVAL}
+          min={MIN_INTERVAL / scale}
+          step={unit === "hours" ? "any" : 1}
           max={MAX_INTERVAL / scale}
           value={text}
           onChange={(e) => {

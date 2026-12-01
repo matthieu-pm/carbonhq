@@ -25,6 +25,9 @@ type Instant = DateTime<Utc>;
 /// Every run opens a session, so a tighter interval mostly fills the sidebar.
 const MIN_INTERVAL: u32 = 5;
 const MAX_INTERVAL: u32 = 12 * 60;
+/// A 5-minute interval claims 288 runs a day, and every claim rewrites this
+/// file whole and the page draws every run.
+const KEPT_RUNS: usize = 100;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -285,7 +288,26 @@ impl State {
             },
             detail: reason.map(str::to_owned),
         });
+        self.prune(id);
         Ok(job)
+    }
+
+    /// Drops this automation's oldest finished runs past `KEPT_RUNS`. A running
+    /// one is never dropped, since its completion still has to find it.
+    fn prune(&mut self, id: &str) {
+        let finished = self
+            .runs
+            .iter()
+            .filter(|r| r.automation_id == id && r.status != Status::Running)
+            .count();
+        let mut excess = finished.saturating_sub(KEPT_RUNS);
+        self.runs.retain(|r| {
+            if excess == 0 || r.automation_id != id || r.status == Status::Running {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
     }
 
     fn active(&mut self, session: &str) -> Option<&mut Run> {
@@ -768,6 +790,26 @@ mod tests {
             hourly.every = every;
             assert!(hourly.preview(at("2026-11-30T00:00:00Z")).is_err());
         }
+    }
+
+    #[test]
+    fn run_history_keeps_the_newest_finished_runs_and_every_running_one() {
+        let now = at("2026-11-30T00:00:00Z");
+        let mut s = State::default();
+        let id = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        let other = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        s.claim(&other, now, Trigger::Manual).unwrap();
+        for _ in 0..KEPT_RUNS + 5 {
+            let (_, session) = s.claim(&id, now, Trigger::Manual).unwrap().unwrap();
+            s.active(&session).unwrap().status = Status::Succeeded;
+        }
+        let first_kept = s.runs.iter().find(|r| r.automation_id == id).unwrap().id.clone();
+        s.claim(&id, now, Trigger::Manual).unwrap();
+        let mine: Vec<_> = s.runs.iter().filter(|r| r.automation_id == id).collect();
+        assert_eq!(mine.len(), KEPT_RUNS + 1);
+        assert_eq!(mine.last().unwrap().status, Status::Running);
+        assert_ne!(mine[0].id, first_kept);
+        assert!(s.runs.iter().any(|r| r.automation_id == other));
     }
 
     #[test]
