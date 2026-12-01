@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "carbon"
-version = "0.31.9"
+version = "0.31.10"
 dependencies = [
  "anyhow",
  "async-trait",
