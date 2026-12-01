@@ -22,6 +22,22 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.10 · 2026-12-01 · beta
+
+### New
+
+- **Repeat automations through the day.** An automation can now run every 5 minutes to every 12 hours from a start time. Pick the stance it runs under, so an unattended run no longer stops at its first approval card.
+- **Manage automations from the CLI.** Agents can schedule prompts with `carbon automation new`, then list, edit, run, pause, resume and remove them.
+
+### Improved
+
+- **Open Automations with ⌘Y.** The shortcut works from anywhere and shows in the rail's tooltip.
+- **New Carbon logo.** The app now uses the orb mark.
+
+### Fixed
+
+- **Claude plan after an upgrade.** The usage card and Accounts page now show your current plan, such as Max, rather than the plan you had at login.
+
 ## 0.31.9 · 2026-11-30 · beta
 
 ### New
