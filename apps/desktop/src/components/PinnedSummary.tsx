@@ -3,7 +3,7 @@ import { Popover } from "radix-ui";
 import { ChevronDown, ChevronUp, FileDiff, FileText, GitBranch, GripVertical, Globe, Image, Link, Monitor, MoreHorizontal, Plus, Search, SlidersHorizontal } from "lucide-react";
 
 import { canvasKey, canvasPath, type CanvasFile } from "@/lib/canvasFile";
-import { DoodleOutline18 } from "@/components/icons/nucleo";
+import { PenNib2Outline18 } from "@/components/icons/nucleo";
 import BotAvatar from "@/components/BotAvatar";
 import ContextDetails from "@/components/ContextDetails";
 import ImageLightbox, { Thumb, type LightboxImage } from "@/components/chat/ImageLightbox";
@@ -239,7 +239,7 @@ export default function PinnedSummary({
     </SummarySection>,
     canvases: (at) => <SummarySection label="Design canvases" title="Design canvases" {...at}>
       {canvases.map(file => <button key={canvasKey(file)} type="button" className={row} onClick={() => onOpenCanvas?.(file)}>
-        <DoodleOutline18 className="size-4 shrink-0 text-muted-foreground" />
+        <PenNib2Outline18 className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate" title={canvasPath(file)}>{[file.folder, file.name].filter(Boolean).join("/")}</span>
       </button>)}
     </SummarySection>,
