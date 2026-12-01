@@ -49,6 +49,7 @@ const APP_WIDE: ReadonlySet<ShortcutId> = new Set([
   "spaces.open",
   "page.new",
   "issues.open",
+  "automations.open",
   "nav.back",
   "nav.forward",
   "theme.next",

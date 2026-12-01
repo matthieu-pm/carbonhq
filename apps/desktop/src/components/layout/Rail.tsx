@@ -89,7 +89,7 @@ export default function Rail({
       <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
       </RailButton>
-      {onAutomations && <RailButton label="Automations" current={place === "automations"} onClick={onAutomations}>
+      {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
         <Clock3 />
       </RailButton>}
       <div className="flex-1" />
