@@ -21,7 +21,6 @@ export function Wordmark({ className }: { className?: string }) {
         <clipPath id={clip}>
           <circle cx="320" cy="320" r="320" />
         </clipPath>
-        <circle cx="320" cy="320" r="320" fillOpacity={0.18} />
         <path clipPath={`url(#${clip})`} d={ORB} />
       </g>
       <path d={TEXT} fill="currentColor" />
