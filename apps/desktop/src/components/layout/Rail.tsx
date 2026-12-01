@@ -78,20 +78,20 @@ export default function Rail({
       >
         <House3Glyph18 />
       </RailButton>
-      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
-        <PenNib2Outline18 />
-      </RailButton>
       {spaces && (
         <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
         </RailButton>
       )}
-      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
-        <CircleDot />
-      </RailButton>
       {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
         <QuickTimerOutline18 />
       </RailButton>}
+      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
+        <PenNib2Outline18 />
+      </RailButton>
+      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
+        <CircleDot />
+      </RailButton>
       <div className="flex-1" />
       <div className="flex flex-col items-center gap-1">{footer}</div>
     </nav>
