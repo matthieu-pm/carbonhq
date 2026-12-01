@@ -22,6 +22,17 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.11 · 2026-12-01 · beta
+
+### Improved
+
+- **New app icon.** Carbon's Dock icon now uses the orb mark.
+- **Icons for custom prompts.** Pick an icon for each custom prompt button above the composer in Settings → Composer.
+
+### Fixed
+
+- **Google passkey sign-in.** Signing in with a passkey in the browser no longer crashes Carbon.
+
 ## 0.31.10 · 2026-12-01 · beta
 
 ### New
