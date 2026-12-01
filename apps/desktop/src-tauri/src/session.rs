@@ -834,14 +834,14 @@ impl SessionManager {
         ).await
     }
 
-    /// Starts one scheduled prompt with normal approvals and no usage-limit follow-up.
+    /// Starts one scheduled prompt under its stance, with no usage-limit follow-up.
     pub(crate) async fn send_automation(
         &self, id: &str, prompt: &str, project: &str, title: &str,
-        harness: Harness, model: ModelId, sink: &Sink,
+        harness: Harness, model: ModelId, stance: ApprovalPolicy, sink: &Sink,
     ) -> Result<SendOutcome> {
         self.send_msg_inner(
             id, prompt, None, &[], &[], &[], harness, model, None,
-            ApprovalPolicy::Manual, false, project, None, false, None, None,
+            stance, false, project, None, false, None, None,
             PromptTarget::Automation, None, false, Some(title), None, None, sink, None, None,
         ).await
     }

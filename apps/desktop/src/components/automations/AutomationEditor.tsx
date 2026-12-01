@@ -6,8 +6,19 @@ import { Input, inputClassName } from "@/components/ui/input";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { displayPath, invoke } from "@/lib/transport";
+import { honoursMode } from "@/lib/permission";
 import type { Harness, Model, Project } from "@/types/events";
-import { frequencies, stamp, weekdays, type Automation, type Schedule, type Spec } from "./types";
+import {
+  frequencies,
+  MAX_INTERVAL,
+  MIN_INTERVAL,
+  stamp,
+  stances,
+  weekdays,
+  type Automation,
+  type Schedule,
+  type Spec,
+} from "./types";
 
 const timezones = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])];
 
@@ -17,6 +28,52 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {label}
       {children}
     </label>
+  );
+}
+
+/// Stored in minutes; the unit is only how the reader types it.
+function IntervalField({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) {
+  const [unit, setUnit] = useState<"minutes" | "hours">(minutes % 60 ? "minutes" : "hours");
+  const scale = unit === "hours" ? 60 : 1;
+  const [text, setText] = useState(String(minutes / scale));
+  const commit = (value: string, nextScale: number) => {
+    const n = Math.round(Number(value) * nextScale);
+    if (!value.trim() || !Number.isFinite(n)) return undefined;
+    const clamped = Math.min(MAX_INTERVAL, Math.max(MIN_INTERVAL, n));
+    onChange(clamped);
+    return clamped;
+  };
+  return (
+    <Field label="Every">
+      <div className="flex gap-2">
+        <Input
+          type="number"
+          required
+          min={unit === "hours" ? 1 : MIN_INTERVAL}
+          max={MAX_INTERVAL / scale}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            commit(e.target.value, scale);
+          }}
+          onBlur={() => setText(String(minutes / scale))}
+        />
+        <select
+          className={inputClassName}
+          value={unit}
+          onChange={(e) => {
+            const next = e.target.value as "minutes" | "hours";
+            const nextScale = next === "hours" ? 60 : 1;
+            setUnit(next);
+            const clamped = commit(text, nextScale);
+            if (clamped !== undefined) setText(String(clamped / nextScale));
+          }}
+        >
+          <option value="minutes">minutes</option>
+          <option value="hours">hours</option>
+        </select>
+      </div>
+    </Field>
   );
 }
 
@@ -45,15 +102,18 @@ export default function AutomationEditor({
         project: displayPath(projects[0]?.path ?? ""),
         harness: agents.find((agent) => !missing(agent)) ?? agents[0],
         model: "",
+        stance: "manual",
         schedule: {
           frequency: "daily",
           time: "09:00:00",
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           date: null,
           weekday: null,
+          every: null,
         },
       },
   );
+  const offered = stances.filter((s) => spec.harness && honoursMode(spec.harness, s.id));
   const [models, setModels] = useState<Model[]>([]);
   const [modelError, setModelError] = useState("");
   const [preview, setPreview] = useState<{ schedule: Schedule; at?: string; error?: string }>();
@@ -165,7 +225,10 @@ export default function AutomationEditor({
                 required
                 className={inputClassName}
                 value={spec.harness ?? ""}
-                onChange={(e) => update({ harness: e.target.value as Harness, model: "" })}
+                onChange={(e) => {
+                  const harness = e.target.value as Harness;
+                  update({ harness, model: "", stance: honoursMode(harness, spec.stance) ? spec.stance : "manual" });
+                }}
               >
                 {!agents.length && <option value="">Enable an agent with manual approvals</option>}
                 {spec.harness && !agents.includes(spec.harness) && (
@@ -195,6 +258,24 @@ export default function AutomationEditor({
             </Field>
           )}
           {modelError && <p role="alert">{modelError}</p>}
+          <Field label="Permissions">
+            <select
+              className={inputClassName}
+              value={spec.stance}
+              onChange={(e) => update({ stance: e.target.value as Spec["stance"] })}
+            >
+              {offered.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {spec.stance === "bypassPermissions" && (
+            <p className="text-ui text-muted-foreground">
+              Runs every command and edit without asking. Nobody is there to stop it, so keep the prompt narrow.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3 border-t border-border pt-4">
             <Field label="Schedule">
               <select
@@ -206,6 +287,7 @@ export default function AutomationEditor({
                     frequency,
                     date: frequency === "once" ? schedule.date : null,
                     weekday: frequency === "weekly" ? (schedule.weekday ?? 0) : null,
+                    every: frequency === "interval" ? (schedule.every ?? 360) : null,
                   });
                 }}
               >
@@ -216,7 +298,10 @@ export default function AutomationEditor({
                 ))}
               </select>
             </Field>
-            <Field label="Time">
+            {schedule.frequency === "interval" && (
+              <IntervalField minutes={schedule.every ?? 360} onChange={(every) => scheduleChange({ every })} />
+            )}
+            <Field label={schedule.frequency === "interval" ? "Starting at" : "Time"}>
               <Input
                 type="time"
                 required
