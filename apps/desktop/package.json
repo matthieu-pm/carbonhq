@@ -63,6 +63,7 @@
     "img-fx": "^0.5.1",
     "katex": "0.19.1",
     "lucide-react": "^1.60.0",
+    "marked": "18.1.0",
     "open-bot-avatar": "0.2.1",
     "posthog-js": "^1.438.13",
     "radix-ui": "^1.8.1",
