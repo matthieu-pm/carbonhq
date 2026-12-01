@@ -1549,13 +1549,14 @@ async fn automation(
     Ok(Response::Automation { data })
 }
 
-/// `--permission-mode`, in the composer's words or the CLI flag's.
+/// `--permission-mode`, in the composer's words or the CLI flag's. `dontAsk`
+/// is left out: the automation editor has no row for it, so it would open
+/// showing a stance the automation does not run under.
 fn stance(text: &str) -> Result<ApprovalPolicy> {
     Ok(match text.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str() {
         "manual" | "ask" | "askeverytime" => ApprovalPolicy::Manual,
         "auto" => ApprovalPolicy::Auto,
         "plan" => ApprovalPolicy::Plan,
-        "dontask" => ApprovalPolicy::DontAsk,
         "bypass" | "bypasspermissions" => ApprovalPolicy::BypassPermissions,
         _ => bail!("unknown permission mode {text:?} — use manual, auto, plan or bypassPermissions"),
     })
@@ -2194,6 +2195,16 @@ fn summarize(item: SessionIndexItem) -> SessionSummary {
 mod tests {
     use super::*;
     use crate::models::Effort;
+
+    #[test]
+    fn automation_stances_are_the_ones_the_editor_draws() {
+        assert_eq!(stance("Bypass").unwrap(), ApprovalPolicy::BypassPermissions);
+        assert_eq!(stance("bypassPermissions").unwrap(), ApprovalPolicy::BypassPermissions);
+        assert_eq!(stance("ask-every-time").unwrap(), ApprovalPolicy::Manual);
+        assert_eq!(stance("plan").unwrap(), ApprovalPolicy::Plan);
+        assert!(stance("dontAsk").is_err());
+        assert!(stance("yolo").is_err());
+    }
 
     fn item(id: &str, parent: Option<&str>) -> SessionIndexItem {
         SessionIndexItem::new(
