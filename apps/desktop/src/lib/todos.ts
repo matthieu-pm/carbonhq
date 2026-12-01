@@ -1,3 +1,4 @@
+import { expandChecklistMessages } from "@/lib/markdownChecklist";
 import type { AgentEvent, ToolResult } from "@/types/events";
 
 export type Todo = {
@@ -128,7 +129,8 @@ export function startsNewList(previous: Todo[] | null, next: Todo[]): boolean {
 }
 
 /// Fold one agent’s events into checklists anchored at their first report.
-export function checklistHistory(events: AgentEvent[]) {
+export function checklistHistory(source: AgentEvent[]) {
+  const { events, markdownReports } = expandChecklistMessages(source);
   const results = new Map<string, ToolResult>();
   for (const { payload } of events) {
     if (payload.type === "tool_call_completed") results.set(payload.callId, payload.result);
@@ -150,6 +152,15 @@ export function checklistHistory(events: AgentEvent[]) {
     let replacement = false;
     if (p.type === "task_list_updated") {
       next = p.todos;
+      if (markdownReports.has(event)) {
+        // An unchecked box can still be in progress. Native updates also need their original IDs.
+        next = next.map((todo, index) => {
+          const previous = list[index]?.content === todo.content ? list[index] : list.find(item => item.content === todo.content);
+          if (!previous) return todo;
+          const status = previous.status === "in_progress" && todo.status === "pending" ? previous.status : todo.status;
+          return { ...previous, status };
+        });
+      }
       replacement = true;
     } else if (p.type === "tool_call_started") {
       const result = results.get(p.callId);
@@ -187,7 +198,7 @@ export function checklistHistory(events: AgentEvent[]) {
     }
 
     if (replacement) {
-      hasSnapshot = true;
+      if (!markdownReports.has(event)) hasSnapshot = true;
       const finished = list.every((todo) => todo.status === "completed");
       const laterTurn = turn !== lastWriteTurn;
       newPlan = ((finished || laterTurn) && startsNewList(list, next))

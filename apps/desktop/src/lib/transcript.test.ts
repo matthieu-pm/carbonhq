@@ -962,6 +962,53 @@ describe("conversation checklists", () => {
   const report = (seq: number, status: "in_progress" | "completed", content = "Run checks") =>
     event(seq, { type: "task_list_updated", todos: [{ content, status }] });
 
+  it("turns an assistant Markdown checklist into the same card and summary as a native report", () => {
+    const message = { ...text(1, "I’ll track two checks here.\n\n- [ ] Verify the lock.\n- [ ] Test the preview."), harness: "codex" as const };
+    const source = [prompt(0, "Fix the preview", false), message];
+    const { turns, todos } = buildTranscript(source, true);
+    expect(todos).toEqual([
+      { content: "Verify the lock.", status: "pending" }, { content: "Test the preview.", status: "pending" },
+    ]);
+    expect(turns[0].work).toMatchObject([
+      { payload: { type: "assistant_text", text: "I’ll track two checks here." } },
+      { payload: { type: "task_list_updated", todos } },
+    ]);
+    const update = "- [X] Verify the lock.\n- [ ] Test the preview.\n\nThe lock is verified.";
+    const replay = buildTranscript([...source, text(2, update), completed(3, update)]);
+    expect(replay.todos?.map(item => item.status)).toEqual(["completed", "pending"]);
+    expect(replay.turns[0].work).toMatchObject([
+      { id: "e-1" }, { id: "e-1/tasks", payload: { todos: replay.todos } },
+      { payload: { type: "assistant_text", text: "The lock is verified." } },
+    ]);
+    expect(replay.turns[0].finalText).toBe("The lock is verified.");
+  });
+
+  it("keeps a native task’s ID and running status through a Markdown update", () => {
+    const start = event(0, { type: "tool_call_started", name: "todo_write", callId: "a", toolType: "other",
+      title: null, rawInput: null, input: { todos: [{ id: "1", content: "Run tests", status: "in_progress" }] } });
+    const markdown = text(1, "- [ ] Run tests");
+    const merge = event(2, { type: "tool_call_started", name: "todo_write", callId: "b", toolType: "other",
+      title: null, rawInput: null, input: { merge: true, todos: [{ id: "1", status: "completed" }] } });
+    expect(buildTranscript([start, markdown]).todos).toEqual([{ id: "1", content: "Run tests", status: "in_progress" }]);
+    expect(buildTranscript([start, markdown, merge]).todos).toEqual([{ id: "1", content: "Run tests", status: "completed" }]);
+    expect(buildTranscript([markdown, merge]).needsEarlierTasks).toBe(true);
+  });
+
+  it("shows a checklist-only final answer once", () => {
+    const answer = "- [x] Run checks";
+    const turn = buildTranscript([text(0, "Checking"), text(1, answer), completed(2, answer)]).turns[0];
+    expect(turn.finalText).toBeFalsy();
+    expect(segmentWork(turn)[0].trailing?.payload.type).toBe("task_list_updated");
+  });
+
+  it("keeps examples, ordinary bullets, user checklists and child checklists out of session tasks", () => {
+    const example = ["```md", "- [ ] Example", "```", "", "> - [x] Quoted", "", "- An ordinary bullet"].join("\n");
+    const { todos, turns } = buildTranscript([prompt(0, "- [ ] From the user", false), text(1, example),
+      { ...text(2, "- [ ] Child only"), subagent: { id: "child", label: null } }]);
+    expect(todos).toBeNull();
+    expect(turns[0].work).toMatchObject([{ payload: { text: example } }]);
+  });
+
   it("updates the original row across turns and preserves it through collapse and replay", () => {
     const events = [prompt(0, "start", false), text(1, "Checking"), report(2, "in_progress"),
       callStarted(3, "run"), completed(4), prompt(5, "continue", false), report(6, "completed")];
