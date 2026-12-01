@@ -22,6 +22,12 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.12 · 2026-12-01 · beta
+
+### Improved
+
+- **Refined orb logo.** The app icon and the Carbon mark inside the app drop the disc behind the orb's pixels, and use the same pixel pattern in light and dark.
+
 ## 0.31.11 · 2026-12-01 · beta
 
 ### Improved
