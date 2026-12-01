@@ -16,6 +16,7 @@ export function SiteLinks() {
       </Link>
       <a href="/docs">Docs</a>
       <a href="/changelog">Changelog</a>
+      <a href="/roadmap">Roadmap</a>
     </>
   );
 }
