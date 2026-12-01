@@ -1,15 +1,15 @@
 {
-  "version": "0.31.9",
-  "notes": "### New\n\n- **Schedule prompts with Automations.** Run a prompt once or on a recurring schedule. Each run opens a fresh session, and you can review its result in run history.\n- **Edit browser recordings in Spaces.** Save a recording from chat, trim it in the video editor, and export an MP4. You can restore an earlier edit and keep the original recording.\n\n### Improved\n\n- **Work with Canvas selections.** Drag a box or Shift-click to select multiple layers. Group them, wrap them in frames, edit shared properties, or export the selection as PNG, SVG, or PDF.\n- **Navigate slide decks.** Use the vertical thumbnail rail to move between slides while editing in Spaces.\n\n### Fixed\n\n- **Agent discovery on first launch.** Carbon now refreshes the ACP agent catalog when you open it with a fresh profile.",
-  "pub_date": "2026-11-30T21:31:31.427387Z",
+  "version": "0.31.10",
+  "notes": "### New\n\n- **Repeat automations through the day.** An automation can now run every 5 minutes to every 12 hours from a start time. Pick the stance it runs under, so an unattended run no longer stops at its first approval card.\n- **Manage automations from the CLI.** Agents can schedule prompts with `carbon automation new`, then list, edit, run, pause, resume and remove them.\n\n### Improved\n\n- **Open Automations with ⌘Y.** The shortcut works from anywhere and shows in the rail's tooltip.\n- **New Carbon logo.** The app now uses the orb mark.\n\n### Fixed\n\n- **Claude plan after an upgrade.** The usage card and Accounts page now show your current plan, such as Max, rather than the plan you had at login.",
+  "pub_date": "2026-12-01T15:26:14.012Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnNHbG9lckllcTJsUDZCNHdIV1k1MkM5R0NvNy92ellPZ1YwU3BHcDRISVBzTERaNUVoYlBvdXRPb3o4aEd5dXhXZlhEaVYxMWdxbVFNVHV6R1FSc2dRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDc0MjU4CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjkKY2w2RFJYUmpuWjViNW5iaWJ5SVIxQ2dhcWlkNzdveXRWOERpcmNoZDNLZXZMTHNneG4xYyttUitDQnpMRUwwNlNoWTBiRW5ibVpoWXV6dzAzOE5FQ2c9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.9/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnIxcHE3L2JBZ3ljOHEvRzB6cWU3YW9MZ3BGaUJkbHZ1eitNeDQ0RjA0SlRwK3gxNGtCL2dxOWZ0ekE1UXNueHF6bnlPcE5KQ3ZNWDNuQzNTeDNYM1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTM4NzM1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEwCjdWZE85LzlKMElYd1lPWWlramlibnI4NHE3SHpWYUVDWEphNnU1bnpVSGM2Y1ErcWdaKzJDZkdXNTYyL2x1RlBYZkE4cXlsWjJYZVFvU1BHTXFrcUR3PT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.10/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnNHbG9lckllcTJsUDZCNHdIV1k1MkM5R0NvNy92ellPZ1YwU3BHcDRISVBzTERaNUVoYlBvdXRPb3o4aEd5dXhXZlhEaVYxMWdxbVFNVHV6R1FSc2dRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDc0MjU4CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjkKY2w2RFJYUmpuWjViNW5iaWJ5SVIxQ2dhcWlkNzdveXRWOERpcmNoZDNLZXZMTHNneG4xYyttUitDQnpMRUwwNlNoWTBiRW5ibVpoWXV6dzAzOE5FQ2c9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.9/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnIxcHE3L2JBZ3ljOHEvRzB6cWU3YW9MZ3BGaUJkbHZ1eitNeDQ0RjA0SlRwK3gxNGtCL2dxOWZ0ekE1UXNueHF6bnlPcE5KQ3ZNWDNuQzNTeDNYM1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTM4NzM1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEwCjdWZE85LzlKMElYd1lPWWlramlibnI4NHE3SHpWYUVDWEphNnU1bnpVSGM2Y1ErcWdaKzJDZkdXNTYyL2x1RlBYZkE4cXlsWjJYZVFvU1BHTXFrcUR3PT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.10/Carbon_universal.app.tar.gz"
     }
   }
 }
