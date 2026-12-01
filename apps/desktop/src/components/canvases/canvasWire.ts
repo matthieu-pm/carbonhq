@@ -12,14 +12,15 @@ export async function readCanvas(args: CanvasLocation) {
 }
 
 export async function readCanvasWithPreview(args: CanvasLocation) {
-  const result = await invoke<string | { content: string; preview: string }>("read_canvas_document", {
+  const result = await invoke<string | { content: string; preview: string; owner?: string }>("read_canvas_document", {
     ...args,
     gzip: typeof DecompressionStream !== "undefined",
     includePreview: true,
   });
-  if (typeof result === "string") return { content: await decodeCanvas(result), preview: null };
+  if (typeof result === "string") return { content: await decodeCanvas(result), preview: null, owner: null };
   const [content, preview] = await Promise.all([decodeCanvas(result.content), decodeCanvas(result.preview)]);
-  return { content, preview };
+  // `owner` is the session drafting the preview; a server from before CBN-269 sends none.
+  return { content, preview, owner: result.owner ?? null };
 }
 
 function decodeCanvas(raw: string) {

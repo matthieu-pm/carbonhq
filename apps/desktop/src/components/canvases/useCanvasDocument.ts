@@ -8,14 +8,22 @@ import { checkCanvasImportSize } from "./canvasSave";
 import { CanvasSaveClient } from "./canvasSaveClient";
 import { duplicateLayer, readDocument, type Document, type Layer } from "./document";
 
-type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
+type Snapshot = {
+  doc: Document | null;
+  preview: Document | null;
+  /** The session drafting `preview`, where the server says. */
+  previewOwner: string | null;
+  error: string;
+  saving: boolean;
+  conflict: boolean;
+};
 const open = new Map<string, CanvasSession>();
 
 const watchedCanvases = new Map<symbol, string>();
 const updateCanvasWatch = () => watchDocs("canvas", [...new Set(watchedCanvases.values())]);
 
 export class CanvasSession {
-  private snapshot: Snapshot = { doc: null, preview: null, error: "", saving: false, conflict: false };
+  private snapshot: Snapshot = { doc: null, preview: null, previewOwner: null, error: "", saving: false, conflict: false };
   private listeners = new Set<() => void>();
   private writer: CanvasSaveClient | null = null;
   private persisted: Document | null = null;
@@ -162,8 +170,9 @@ export class CanvasSession {
       )
         return;
       const preview = result.preview ? readDocument(result.preview) : null;
+      const previewOwner = preview ? result.owner : null;
       if (unchanged) {
-        this.update({ preview, error: "" });
+        this.update({ preview, previewOwner, error: "" });
         return;
       }
       const doc = readDocument(raw);
@@ -174,7 +183,7 @@ export class CanvasSession {
       this.future = [];
       this.group = null;
       this.conflictRevision = null;
-      flushSync(() => this.update({ doc, preview, error: "", conflict: false, saving: false }));
+      flushSync(() => this.update({ doc, preview, previewOwner, error: "", conflict: false, saving: false }));
     } catch (err) {
       if (key === this.key() && (!refresh || before === this.snapshot.doc)) this.update({ error: String(err) });
     } finally {
@@ -236,6 +245,10 @@ export class CanvasSession {
       return value;
     }
   }
+  /** Whether undo, or redo, has a step to take. Safe to read at render: every history change also publishes a snapshot. */
+  canTravel(redo: boolean) {
+    return !this.loading && (redo ? this.future : this.history).length > 0;
+  }
   travel(redo: boolean) {
     if (this.loading) return;
     const next = (redo ? this.future : this.history).pop();
@@ -247,7 +260,7 @@ export class CanvasSession {
   }
   private replace(doc: Document) {
     clearTimeout(this.timer);
-    this.update({ doc, preview: null, saving: !this.snapshot.conflict });
+    this.update({ doc, preview: null, previewOwner: null, saving: !this.snapshot.conflict });
     if (!this.snapshot.conflict) this.timer = setTimeout(() => void this.flush(), 250);
   }
   async keepMine() {

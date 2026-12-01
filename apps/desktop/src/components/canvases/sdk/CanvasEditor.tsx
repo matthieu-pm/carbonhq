@@ -1,0 +1,207 @@
+import { useContext, useEffect, useRef, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { Layers } from "lucide-react";
+import { SidebarFrame } from "@/components/layout/AppShell";
+import { Button } from "@/components/ui/button";
+import { CanvasComposerSlot } from "@/lib/canvasChat";
+import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
+import { EmbeddedCanvas, useEditorStatus } from "@/lib/canvasWindow";
+import type { Project } from "@/types/events";
+import { useCanvasDocument } from "../useCanvasDocument";
+import { EditorInspector, EditorNav, EditorRoot, EditorStage, useEditorPages, type CanvasSdkApi } from "./parts";
+import { useAgentPresence, usePreviewAgent, useSteadyDraft } from "./useAgentPresence";
+import { useViewCommands } from "./useViewCommands";
+
+/**
+ * The canvas editor as the app mounts it (CBN-267): a canvas file, opened and saved through its
+ * `CanvasSession`, inside the shell's sidebar, stage and inspector. The editing itself is
+ * [parts.tsx](./parts.tsx); this is the file, the chrome and the notices around it.
+ */
+export function CanvasEditor({
+  file,
+  collapsed,
+  controlsOpen = true,
+  sidebarStyle,
+  onPeekHover,
+  onPeekNavigate,
+  resizeHandle,
+  libraryError,
+  onUse,
+  apiRef,
+}: {
+  file: CanvasFile;
+  /** Unused until the theme panel returns; kept so both mount points stay as they are. */
+  projects: Project[];
+  collapsed: boolean;
+  controlsOpen?: boolean;
+  sidebarStyle?: CSSProperties;
+  onPeekHover?: (over: boolean) => void;
+  onPeekNavigate?: () => void;
+  resizeHandle?: ReactNode;
+  libraryError?: string;
+  onUse?: () => void;
+  apiRef?: MutableRefObject<CanvasSdkApi | null>;
+}) {
+  const embedded = useContext(EmbeddedCanvas);
+  const { doc, preview, previewOwner, error, saving, conflict, session } = useCanvasDocument(file);
+  const composer = useContext(CanvasComposerSlot);
+  useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!embedded) root.current?.focus({ preventScroll: true });
+  }, [!!doc, embedded]);
+
+  // An agent's draft is what the board shows while it lasts, and nothing of the reader's lands
+  // on it: the server refuses a draft whose file moved, so an edit here would end the agent's work.
+  const own = useRef<CanvasSdkApi | null>(null);
+  const api = apiRef ?? own;
+  const draft = useSteadyDraft(doc ? preview : null);
+  const agent = usePreviewAgent(draft ? previewOwner : null, file.project);
+  useAgentPresence(api, doc, draft, agent);
+  useViewCommands(api, root, session);
+
+  const nav = (content: ReactNode) =>
+    (!collapsed || onPeekHover) && (
+      <SidebarFrame onPeekHover={onPeekHover}>
+        <aside
+          className="cs-nav"
+          style={sidebarStyle}
+          aria-label="Canvas navigation"
+          onClickCapture={
+            onPeekNavigate &&
+            ((event) => {
+              if (event.target instanceof Element && event.target.closest("button, input, select, textarea, label")) onPeekNavigate();
+            })
+          }
+        >
+          {!collapsed && resizeHandle}
+          <header className="cs-title">
+            <Layers size={15} />
+            <strong>{file.name}</strong>
+          </header>
+          <div className="cs-scroll">{content}</div>
+        </aside>
+      </SidebarFrame>
+    );
+  // `ce-editor` stays on the root: composerFocus.ts reads it to leave typing in the editor alone.
+  const frame = {
+    className: "ce-editor cs-app",
+    "aria-label": "Canvas: " + file.name,
+    tabIndex: -1,
+    "data-canvas-key": canvasKey(file),
+    onPointerDownCapture: onUse,
+    onKeyDownCapture: onUse,
+  };
+  // The composer floats over the stage inside the editor's root, so its keys stop here
+  // rather than reaching the editor's shortcuts.
+  const floating = composer && <div onKeyDown={(e) => e.stopPropagation()}>{composer}</div>;
+
+  if (!doc)
+    return (
+      <section ref={root} {...frame}>
+        {nav(null)}
+        <div className="cs-stage">
+          <div className="cs-load" role={error ? "alert" : "status"}>
+            {error || "Opening canvas…"}
+            {error && (
+              <Button size="sm" onClick={() => void session.load()}>
+                Retry
+              </Button>
+            )}
+          </div>
+          {floating && <div className="cs-hud cs-hud-end">{floating}</div>}
+        </div>
+      </section>
+    );
+
+  const notices = (draft || libraryError || error) && (
+    <>
+      {draft && (
+        <p className="cs-notice" role="status" data-testid="canvas-agent-notice">
+          <span className="cs-agent-dot" style={{ background: agent?.color }} />
+          {agent?.name ?? "An agent"} is editing. The canvas unlocks when its edits are saved or dropped.
+        </p>
+      )}
+      {libraryError && (
+        <p className="cs-notice" role="alert">
+          {libraryError}
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="cs-notice">
+          {error}
+          <Button size="sm" disabled={saving} onClick={() => void (conflict ? session.keepMine() : session.flush())}>
+            {conflict ? "Keep my edits" : "Retry save"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              if (window.confirm("Discard unsaved edits and reload this canvas?")) void session.load();
+            }}
+          >
+            Reload from disk
+          </Button>
+        </div>
+      )}
+    </>
+  );
+  const inspector = !embedded && controlsOpen;
+  return (
+    <EditorRoot
+      ref={root}
+      {...frame}
+      apiRef={api}
+      document={draft ?? doc}
+      locked={!!draft}
+      // The session's document can move under the editor, on an agent's edit or another window's.
+      // An edit made from the older one is refused, and the editor then shows what the session has.
+      onDocumentChange={(next, { base, group }) => {
+        session.change((current) => (current === base ? next : current), group);
+        return session.get().doc === next;
+      }}
+      onUndo={() => void session.travel(false)}
+      onRedo={() => void session.travel(true)}
+    >
+      {nav(<EditorNav />)}
+      <div className="cs-stage">
+        <EditorStage history={{ undo: session.canTravel(false), redo: session.canTravel(true) }} />
+        <div className="cs-hud">
+          {embedded && <PageSwitch name={file.name} />}
+          {!inspector && notices && <div className="cs-stage-notices">{notices}</div>}
+          <span className="cs-hud-fill" />
+          {floating}
+        </div>
+      </div>
+      {!embedded && (
+        <aside className="cs-inspector" hidden={!controlsOpen} aria-label="Canvas inspector">
+          <header className="cs-inspector-head">
+            <span aria-live="polite">{saving ? "Saving…" : "Inspector"}</span>
+          </header>
+          {controlsOpen && notices}
+          <div className="cs-scroll">
+            <EditorInspector />
+          </div>
+        </aside>
+      )}
+    </EditorRoot>
+  );
+}
+
+/** A session's Design tab has no sidebar, so the file's name and its pages sit on the stage. */
+function PageSwitch({ name }: { name: string }) {
+  const { pages, page, setPage } = useEditorPages();
+  return (
+    <div className="cs-page-switch">
+      <span>{name}</span>
+      {pages.length > 1 && (
+        <select aria-label="Canvas page" value={page} onChange={(e) => setPage(e.target.value)}>
+          {pages.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}

@@ -414,6 +414,7 @@ pub(crate) async fn render_selection(
 }
 
 /// Return a matching saved revision and preview together, including on reconnect.
+/// A preview comes with `owner`, the session drafting it, so the editor can name the agent.
 #[cfg(any(feature = "desktop", feature = "serve"))]
 pub(crate) async fn editor_document(
     project: String,
@@ -433,17 +434,19 @@ pub(crate) async fn editor_document(
                 .borrow()
                 .as_ref()
                 .filter(|draft| draft.base == raw)
-                .map(|draft| draft.content.clone()),
+                .map(|draft| (draft.content.clone(), slot.owner.clone())),
             None => None,
         }
     } else {
         None
     };
     let content = library::encode_wire(raw, gzip).await?;
-    if let Some(preview) = preview {
-        return Ok(
-            json!({"content": content, "preview": library::encode_wire(preview, gzip).await?}),
-        );
+    if let Some((preview, owner)) = preview {
+        return Ok(json!({
+            "content": content,
+            "preview": library::encode_wire(preview, gzip).await?,
+            "owner": owner,
+        }));
     }
     Ok(Value::String(content))
 }
