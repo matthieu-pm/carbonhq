@@ -1,15 +1,15 @@
 {
-  "version": "0.31.10",
-  "notes": "### New\n\n- **Repeat automations through the day.** An automation can now run every 5 minutes to every 12 hours from a start time. Pick the stance it runs under, so an unattended run no longer stops at its first approval card.\n- **Manage automations from the CLI.** Agents can schedule prompts with `carbon automation new`, then list, edit, run, pause, resume and remove them.\n\n### Improved\n\n- **Open Automations with ⌘Y.** The shortcut works from anywhere and shows in the rail's tooltip.\n- **New Carbon logo.** The app now uses the orb mark.\n\n### Fixed\n\n- **Claude plan after an upgrade.** The usage card and Accounts page now show your current plan, such as Max, rather than the plan you had at login.",
-  "pub_date": "2026-12-01T15:26:14.012Z",
+  "version": "0.31.11",
+  "notes": "### Improved\n\n- **New app icon.** Carbon's Dock icon now uses the orb mark.\n- **Icons for custom prompts.** Pick an icon for each custom prompt button above the composer in Settings → Composer.\n\n### Fixed\n\n- **Google passkey sign-in.** Signing in with a passkey in the browser no longer crashes Carbon.",
+  "pub_date": "2026-12-01T16:53:28.005Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnIxcHE3L2JBZ3ljOHEvRzB6cWU3YW9MZ3BGaUJkbHZ1eitNeDQ0RjA0SlRwK3gxNGtCL2dxOWZ0ekE1UXNueHF6bnlPcE5KQ3ZNWDNuQzNTeDNYM1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTM4NzM1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEwCjdWZE85LzlKMElYd1lPWWlramlibnI4NHE3SHpWYUVDWEphNnU1bnpVSGM2Y1ErcWdaKzJDZkdXNTYyL2x1RlBYZkE4cXlsWjJYZVFvU1BHTXFrcUR3PT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.10/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFYZnBja3Z1N3U2UEV6Q0NVTE5UekVYYWJHZ1k1aDFvUlRlNURzTG9pWjc3am5jV2U2d2YvUWxrL3Rzbmx3WkgxSlFNMTBZNWpvbmxxNWk4eCs4YkFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQzOTgyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjExClNyUW1tM2U0RWJTblFWakxmN1FZUElMYnY2ZEpOTUY5QjhPK2hVUlNDZUZacWNicFZjMkVHZDNaMTZBTnJVQUtoZE5idFJqNGdyWkltK0FiRVN0T0FBPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.11/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnIxcHE3L2JBZ3ljOHEvRzB6cWU3YW9MZ3BGaUJkbHZ1eitNeDQ0RjA0SlRwK3gxNGtCL2dxOWZ0ekE1UXNueHF6bnlPcE5KQ3ZNWDNuQzNTeDNYM1FjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTM4NzM1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEwCjdWZE85LzlKMElYd1lPWWlramlibnI4NHE3SHpWYUVDWEphNnU1bnpVSGM2Y1ErcWdaKzJDZkdXNTYyL2x1RlBYZkE4cXlsWjJYZVFvU1BHTXFrcUR3PT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.10/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFYZnBja3Z1N3U2UEV6Q0NVTE5UekVYYWJHZ1k1aDFvUlRlNURzTG9pWjc3am5jV2U2d2YvUWxrL3Rzbmx3WkgxSlFNMTBZNWpvbmxxNWk4eCs4YkFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQzOTgyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjExClNyUW1tM2U0RWJTblFWakxmN1FZUElMYnY2ZEpOTUY5QjhPK2hVUlNDZUZacWNicFZjMkVHZDNaMTZBTnJVQUtoZE5idFJqNGdyWkltK0FiRVN0T0FBPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.11/Carbon_universal.app.tar.gz"
     }
   }
 }
