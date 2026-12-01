@@ -18,7 +18,7 @@ import { displayPath, invoke, LOCAL, serverOfPath } from "@/lib/transport";
 import type { Harness, Project } from "@/types/events";
 import { inputClassName } from "@/components/ui/input";
 import AutomationEditor from "./AutomationEditor";
-import { frequencies, stamp, weekdays, type Automation, type Inventory, type Run } from "./types";
+import { cadence, stamp, stances, weekdays, type Automation, type Inventory, type Run } from "./types";
 
 const labels = {
   running: "Running",
@@ -206,12 +206,14 @@ function AutomationList({
                       <p className="mb-1 text-ui text-muted-foreground">
                         {project} · {AGENT_NAMES[spec.harness]}
                         {spec.model && " · " + spec.model}
+                        {spec.stance !== "manual" && " · " + (stances.find((s) => s.id === spec.stance)?.label ?? spec.stance)}
                       </p>
                       <p className="whitespace-pre-wrap break-words text-sm">{spec.prompt}</p>
                       <p className="mt-2 text-ui text-muted-foreground">
-                        {frequencies[schedule.frequency]}
+                        {cadence(schedule)}
                         {schedule.frequency === "weekly" && " · " + weekdays[schedule.weekday ?? 0]}
-                        {schedule.date && " · " + schedule.date} · {schedule.time.slice(0, 5)} · {schedule.timezone}
+                        {schedule.date && " · " + schedule.date}
+                        {schedule.frequency !== "interval" && " · " + schedule.time.slice(0, 5)} · {schedule.timezone}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">

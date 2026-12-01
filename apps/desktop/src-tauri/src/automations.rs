@@ -8,7 +8,7 @@ use crate::{
     store, Fail,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,13 @@ use uuid::Uuid;
 
 type Instant = DateTime<Utc>;
 
+/// Every run opens a session, so a tighter interval mostly fills the sidebar.
+const MIN_INTERVAL: u32 = 5;
+const MAX_INTERVAL: u32 = 12 * 60;
+/// A 5-minute interval claims 288 runs a day, and every claim rewrites this
+/// file whole and the page draws every run.
+const KEPT_RUNS: usize = 100;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Frequency {
@@ -29,6 +36,7 @@ enum Frequency {
     Daily,
     Weekdays,
     Weekly,
+    Interval,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -38,6 +46,10 @@ pub(crate) struct Schedule {
     time: NaiveTime,
     date: Option<NaiveDate>,
     weekday: Option<u32>,
+    /// Minutes between runs for `Interval`. Slots restart from `time` each local
+    /// day, so a step that does not divide a day never drifts across days.
+    #[serde(default)]
+    every: Option<u32>,
 }
 
 impl Schedule {
@@ -46,11 +58,32 @@ impl Schedule {
             .timezone
             .parse()
             .map_err(|_| anyhow!("Choose an IANA timezone."))?;
-        let at = |date: NaiveDate| {
-            tz.from_local_datetime(&date.and_time(self.time))
+        let at_time = |date: NaiveDate, time: NaiveTime| {
+            tz.from_local_datetime(&date.and_time(time))
                 .earliest()
                 .map(|t| t.to_utc())
         };
+        let at = |date: NaiveDate| at_time(date, self.time);
+        if self.frequency == Frequency::Interval {
+            let every = self
+                .every
+                .filter(|m| (MIN_INTERVAL..=MAX_INTERVAL).contains(m))
+                .context("Choose an interval from 5 minutes to 12 hours.")?;
+            let step = every * 60;
+            let first = self.time.num_seconds_from_midnight() % step;
+            let mut date = after.with_timezone(&tz).date_naive();
+            for _ in 0..3 {
+                for second in (first..86_400).step_by(step as usize) {
+                    let time = NaiveTime::from_num_seconds_from_midnight_opt(second, 0)
+                        .context("Time is out of range.")?;
+                    if let Some(time) = at_time(date, time).filter(|time| *time > after) {
+                        return Ok(Some(time));
+                    }
+                }
+                date = date.succ_opt().context("Date is out of range.")?;
+            }
+            bail!("Could not find the next occurrence.");
+        }
         if self.frequency == Frequency::Once {
             let time = at(self.date.context("Choose a date.")?)
                 .context("This time does not exist in this timezone on that date.")?;
@@ -67,7 +100,7 @@ impl Schedule {
                 Frequency::Daily => true,
                 Frequency::Weekdays => day < 5,
                 Frequency::Weekly => Some(day) == self.weekday,
-                Frequency::Once => unreachable!(),
+                Frequency::Once | Frequency::Interval => unreachable!(),
             };
             if matches {
                 if let Some(time) = at(date).filter(|time| *time > after) {
@@ -93,6 +126,13 @@ pub(crate) struct Spec {
     harness: Harness,
     model: ModelId,
     schedule: Schedule,
+    /// Saved before stances existed, an automation keeps asking for every action.
+    #[serde(default = "manual")]
+    stance: ApprovalPolicy,
+}
+
+fn manual() -> ApprovalPolicy {
+    ApprovalPolicy::Manual
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -155,11 +195,8 @@ impl State {
             "Enter a name and a prompt."
         );
         ensure!(
-            spec.harness
-                .controls()
-                .modes
-                .contains(&ApprovalPolicy::Manual),
-            "Choose an agent that supports manual approvals."
+            spec.harness.controls().modes.contains(&spec.stance),
+            "This agent can't run under that stance."
         );
         if let Some(id) = id {
             let a = self.automation(&id)?;
@@ -251,7 +288,26 @@ impl State {
             },
             detail: reason.map(str::to_owned),
         });
+        self.prune(id);
         Ok(job)
+    }
+
+    /// Drops this automation's oldest finished runs past `KEPT_RUNS`. A running
+    /// one is never dropped, since its completion still has to find it.
+    fn prune(&mut self, id: &str) {
+        let finished = self
+            .runs
+            .iter()
+            .filter(|r| r.automation_id == id && r.status != Status::Running)
+            .count();
+        let mut excess = finished.saturating_sub(KEPT_RUNS);
+        self.runs.retain(|r| {
+            if excess == 0 || r.automation_id != id || r.status == Status::Running {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
     }
 
     fn active(&mut self, session: &str) -> Option<&mut Run> {
@@ -502,11 +558,8 @@ async fn attached(project: &str) -> Result<()> {
 async fn dispatch(spec: Spec, session_id: &str, sink: &Sink) -> Result<()> {
     attached(&spec.project).await?;
     ensure!(
-        spec.harness
-            .controls()
-            .modes
-            .contains(&ApprovalPolicy::Manual),
-        "Agent no longer supports manual approvals."
+        spec.harness.controls().modes.contains(&spec.stance),
+        "Agent no longer supports this automation's stance."
     );
     let model = if spec.model.is_unset() {
         if spec.harness == Harness::Codex {
@@ -525,6 +578,7 @@ async fn dispatch(spec: Spec, session_id: &str, sink: &Sink) -> Result<()> {
             &spec.name,
             spec.harness,
             model,
+            spec.stance,
             sink,
         )
         .await?;
@@ -653,6 +707,7 @@ mod tests {
             time: NaiveTime::from_hms_opt(2, 30, 0).unwrap(),
             date: None,
             weekday: Some(6),
+            every: None,
         }
     }
     fn spec(schedule: Schedule) -> Spec {
@@ -663,6 +718,7 @@ mod tests {
             harness: Harness::ClaudeCode,
             model: ModelId::new("opus"),
             schedule,
+            stance: ApprovalPolicy::Manual,
         }
     }
 
@@ -693,6 +749,82 @@ mod tests {
                 .unwrap(),
             at("2026-04-05T00:30:00Z")
         );
+    }
+
+    #[test]
+    fn interval_slots_restart_each_day_and_skip_dst_gaps() {
+        let mut hourly = schedule(Frequency::Interval);
+        hourly.time = NaiveTime::from_hms_opt(0, 0, 0).unwrap();
+        hourly.every = Some(360);
+        // Paris is UTC+1 in November: slots at 00, 06, 12, 18 local.
+        assert_eq!(
+            hourly.preview(at("2026-11-30T05:00:00Z")).unwrap(),
+            at("2026-11-30T11:00:00Z")
+        );
+        assert_eq!(
+            hourly.preview(at("2026-11-30T17:00:00Z")).unwrap(),
+            at("2026-11-30T23:00:00Z")
+        );
+        hourly.every = Some(300);
+        hourly.time = NaiveTime::from_hms_opt(7, 15, 0).unwrap();
+        // 02:15, 07:15 … 22:15, then 02:15 the next day rather than 03:15.
+        assert_eq!(
+            hourly.preview(at("2026-11-30T21:20:00Z")).unwrap(),
+            at("2026-12-01T01:15:00Z")
+        );
+        hourly.every = Some(60);
+        hourly.time = NaiveTime::from_hms_opt(0, 30, 0).unwrap();
+        // 02:30 does not exist on 29 March in Paris.
+        assert_eq!(
+            hourly.preview(at("2026-03-29T00:45:00Z")).unwrap(),
+            at("2026-03-29T01:30:00Z")
+        );
+        hourly.every = Some(45);
+        hourly.time = NaiveTime::from_hms_opt(0, 10, 0).unwrap();
+        // 00:10, 00:55, 01:40 local.
+        assert_eq!(
+            hourly.preview(at("2026-11-30T00:00:00Z")).unwrap(),
+            at("2026-11-30T00:40:00Z")
+        );
+        for every in [None, Some(4), Some(721)] {
+            hourly.every = every;
+            assert!(hourly.preview(at("2026-11-30T00:00:00Z")).is_err());
+        }
+    }
+
+    #[test]
+    fn run_history_keeps_the_newest_finished_runs_and_every_running_one() {
+        let now = at("2026-11-30T00:00:00Z");
+        let mut s = State::default();
+        let id = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        let other = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        s.claim(&other, now, Trigger::Manual).unwrap();
+        for _ in 0..KEPT_RUNS + 5 {
+            let (_, session) = s.claim(&id, now, Trigger::Manual).unwrap().unwrap();
+            s.active(&session).unwrap().status = Status::Succeeded;
+        }
+        let first_kept = s.runs.iter().find(|r| r.automation_id == id).unwrap().id.clone();
+        s.claim(&id, now, Trigger::Manual).unwrap();
+        let mine: Vec<_> = s.runs.iter().filter(|r| r.automation_id == id).collect();
+        assert_eq!(mine.len(), KEPT_RUNS + 1);
+        assert_eq!(mine.last().unwrap().status, Status::Running);
+        assert_ne!(mine[0].id, first_kept);
+        assert!(s.runs.iter().any(|r| r.automation_id == other));
+    }
+
+    #[test]
+    fn stance_defaults_to_manual_and_must_be_honoured() {
+        let mut saved = serde_json::to_value(spec(schedule(Frequency::Daily))).unwrap();
+        saved.as_object_mut().unwrap().remove("stance");
+        let old: Spec = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.stance, ApprovalPolicy::Manual);
+        let now = at("2026-11-30T00:00:00Z");
+        let mut bypass = spec(schedule(Frequency::Daily));
+        bypass.stance = ApprovalPolicy::BypassPermissions;
+        assert!(State::default().save(None, bypass, now).is_ok());
+        let mut pi = spec(schedule(Frequency::Daily));
+        pi.harness = Harness::Pi;
+        assert!(State::default().save(None, pi, now).is_err());
     }
 
     #[test]

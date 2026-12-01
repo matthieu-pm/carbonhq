@@ -264,6 +264,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [react-layer.html](apps/desktop/demo/react-layer.html) mounts the canvas editor over React layers (CBN-186): Tailwind, an npm package, a hugging layer with layer CSS, an npm stylesheet, a compile error, a render crash, hugging layers in an auto-layout frame, and a sandbox probe that prints what the frame can reach. The board culls layers outside the live pane, and `set viewport` resizes screenshots only, so a narrow session browser hides the right-hand column. The probe must read `origin null` and every row after it blocked.
 
+[automation-editor.html](apps/desktop/demo/automation-editor.html) mounts the automation editor (CBN-211) on the build-output cleanup, for the repeating interval with its minutes/hours unit and the permission stance. Saves are logged on the page; the next-run preview is faked.
+
 **Every demo's `<html>` carries `data-demo`**, or it cannot scroll: the app pins `html`, `body` and `#root` to the window with overflow hidden, since it owns every scroll container, and [App.css](apps/desktop/src/App.css) gives page scroll back only to that attribute.
 
 **A new demo mounts `<DemoThemeBar />`** ([ThemeBar.tsx](apps/desktop/src/demo/ThemeBar.tsx)): Settings' own theme swatches ([ThemeSwatches](apps/desktop/src/components/ThemeSwatches.tsx), arrow keys included) and Light/Dark on the app's theme store, since a surface is judged across every palette and both modes. No hand-rolled mode toggle, and no theme attributes hardcoded on the page's `<html>`. The recording demo has it; the three older demos predate it and are left as they were, on purpose.
