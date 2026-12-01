@@ -1,15 +1,15 @@
 {
-  "version": "0.31.11",
-  "notes": "### Improved\n\n- **New app icon.** Carbon's Dock icon now uses the orb mark.\n- **Icons for custom prompts.** Pick an icon for each custom prompt button above the composer in Settings → Composer.\n\n### Fixed\n\n- **Google passkey sign-in.** Signing in with a passkey in the browser no longer crashes Carbon.",
-  "pub_date": "2026-12-01T16:53:28.005Z",
+  "version": "0.31.12",
+  "notes": "### Improved\n\n- **Refined orb logo.** The app icon and the Carbon mark inside the app drop the disc behind the orb's pixels, and use the same pixel pattern in light and dark.",
+  "pub_date": "2026-12-01T17:28:02.009Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFYZnBja3Z1N3U2UEV6Q0NVTE5UekVYYWJHZ1k1aDFvUlRlNURzTG9pWjc3am5jV2U2d2YvUWxrL3Rzbmx3WkgxSlFNMTBZNWpvbmxxNWk4eCs4YkFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQzOTgyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjExClNyUW1tM2U0RWJTblFWakxmN1FZUElMYnY2ZEpOTUY5QjhPK2hVUlNDZUZacWNicFZjMkVHZDNaMTZBTnJVQUtoZE5idFJqNGdyWkltK0FiRVN0T0FBPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.11/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxXR3ZlRElhR3k1S3RxSDNHam45ZGVsRWE2eU9GRGhWa1p0NjRHZkI3U1ZaUGRiWUI2SGZ2OWh6cHROTFJaWHFTUXZpOUdQeExZNUMwTGtkYVU4SmdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQ2MDY3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEyCk1mL1VLZldtV1paaWRERGpyZXV0U3NCczBRcnJBMEhFNkRONi9qUFBNSVIwczFVZi95YU9Cc25iQ3I1a3ZzeHkyWVZ1MDJnZ0ZOdk9RaFlrVGxmekJnPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.12/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFYZnBja3Z1N3U2UEV6Q0NVTE5UekVYYWJHZ1k1aDFvUlRlNURzTG9pWjc3am5jV2U2d2YvUWxrL3Rzbmx3WkgxSlFNMTBZNWpvbmxxNWk4eCs4YkFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQzOTgyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjExClNyUW1tM2U0RWJTblFWakxmN1FZUElMYnY2ZEpOTUY5QjhPK2hVUlNDZUZacWNicFZjMkVHZDNaMTZBTnJVQUtoZE5idFJqNGdyWkltK0FiRVN0T0FBPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.11/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxXR3ZlRElhR3k1S3RxSDNHam45ZGVsRWE2eU9GRGhWa1p0NjRHZkI3U1ZaUGRiWUI2SGZ2OWh6cHROTFJaWHFTUXZpOUdQeExZNUMwTGtkYVU4SmdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQ2MDY3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEyCk1mL1VLZldtV1paaWRERGpyZXV0U3NCczBRcnJBMEhFNkRONi9qUFBNSVIwczFVZi95YU9Cc25iQ3I1a3ZzeHkyWVZ1MDJnZ0ZOdk9RaFlrVGxmekJnPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.12/Carbon_universal.app.tar.gz"
     }
   }
 }
