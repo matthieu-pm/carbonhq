@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-`carbon` is Carbon's command line. You and your agents can start and manage sessions, save drafts, edit Markdown Pages, work with issues, drive a session's browser, share a dev server, and connect machines. Its main use is letting one agent fan work out into several sessions, each with its own worktree and branch.
+`carbon` is Carbon's command line. You and your agents can start and manage sessions, save drafts, schedule prompts, edit Markdown Pages, work with issues, drive a session's browser, share a dev server, and connect machines. Its main use is letting one agent fan work out into several sessions, each with its own worktree and branch.
 
 Session commands talk to a Carbon server on the same machine. On a Mac, the app starts that server, which keeps running when you quit the window. Linux and headless Macs can run a server too. Use `--machine <name>` to forward supported commands to another connected machine. See [Servers](/cli/servers#work-on-another-machine).
 
@@ -87,6 +87,7 @@ Prints a completion script for `bash`, `zsh`, `fish`, `elvish` or `powershell`.
 | `carbon harness` / `carbon model` | Discover availability, capabilities and model settings | [Harnesses and models](/cli/capabilities) |
 | `carbon session` | Start, list, message, rename, stop, settle and set aside sessions | [Sessions](/cli/sessions) |
 | `carbon draft` | Save a task for later, list drafts, start or remove one | [Drafts](/cli/drafts) |
+| `carbon automation` | Schedule a prompt, then list, edit, run, pause or remove it | [Automations](/cli/automations) |
 | `carbon issue` | Tag sessions, comment on Linear issues and change their status | [Issues](/cli/issues) |
 | `carbon canvas` | Manage the Canvas library, edit documents and control the desktop editor | [Canvas](/cli/canvas) |
 | `carbon pages` | Create slide decks, search and edit Pages, manage attachments and sync Linear documents | [Pages](/cli/pages) |

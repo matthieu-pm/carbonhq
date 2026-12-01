@@ -459,6 +459,7 @@ pub async fn answer_forward(forward: Forward, app: Sink) -> Response {
                 match request {
                     Request::CreateSession(create) => create_session(create, caller, receipt.as_ref(), &app).await,
                     Request::CreateDraft(create) => create_draft(create, caller, &app).await,
+                    Request::Automation(request) => automation(request, caller, &app).await,
                     Request::StartDraft(start) => start_draft(start, caller, &app).await,
                     Request::SendMessage(send) => send_message(send, forward.sender, receipt.as_ref(), &app).await,
                     // Keep the full local dispatcher out of every forwarded session-start frame.
@@ -479,6 +480,10 @@ async fn localize(request: &mut Request, origin: Option<&str>) -> Result<()> {
     let slot = match request {
         Request::CreateSession(create) => &mut create.project_path,
         Request::CreateDraft(create) => &mut create.project_path,
+        Request::Automation(
+            carbon_proto::AutomationRequest::Create { fields, .. }
+            | carbon_proto::AutomationRequest::Edit { fields, .. },
+        ) => &mut fields.project_path,
         // `--all` names no project, whatever path rode along.
         Request::ListSessions(list) | Request::ListDrafts(list) | Request::ListShares(list)
             if list.all =>
@@ -596,6 +601,16 @@ mod elsewhere {
                 create.project_path = project_from(create.project_path.as_deref(), parent.as_ref());
                 project = create.project_path.clone();
                 create.base = branch_of(create.base.take(), project.as_deref()).await?;
+            }
+            Request::Automation(carbon_proto::AutomationRequest::Create {
+                fields,
+                parent_session_id,
+            }) => {
+                let parent = parent_of(parent_session_id.as_deref()).await?;
+                forward.caller = caller(parent.as_ref()).await?;
+                fields.project_path = project_from(fields.project_path.as_deref(), parent.as_ref());
+                project = fields.project_path.clone();
+                *parent_session_id = None;
             }
             Request::StartDraft(start) => {
                 forward.caller = caller(
@@ -803,6 +818,7 @@ async fn dispatch(request: Request, app: &Sink) -> Result<Response> {
 async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::OperationReceipt>, app: &Sink) -> Result<Response> {
     match request {
         Request::Discover(request) => discovery::request(request, app).await,
+        Request::Automation(request) => automation(request, None, app).await,
         Request::Recovery(request) => {
             use carbon_proto::RecoveryRequest;
             let value = match request {
@@ -1472,6 +1488,79 @@ async fn create_session(
 /// Saves a task for later with the picks `carbon new` would have given it, and
 /// always with a worktree: an agent that leaves work for the reader has no
 /// standing to put it in the reader's own checkout.
+/// `carbon automation`. Project, agent and model default to the calling
+/// session's, as a draft's do; the stance defaults to asking every time.
+async fn automation(
+    request: carbon_proto::AutomationRequest,
+    caller: Option<&Caller>,
+    app: &Sink,
+) -> Result<Response> {
+    use crate::automations::{self, Change, Verb};
+    use carbon_proto::{AutomationFields, AutomationRequest as A};
+    fn change(fields: AutomationFields) -> Result<Change> {
+        Ok(Change {
+            name: fields.name,
+            prompt: fields.prompt,
+            schedule: fields.schedule,
+            timezone: fields.timezone,
+            stance: fields.permission_mode.as_deref().map(stance).transpose()?,
+            ..Change::default()
+        })
+    }
+    let data = match request {
+        A::List => automations::cli_list().await?,
+        A::Create { fields, parent_session_id } => {
+            let parent = calling(parent_session_id.as_deref(), caller).await?.map(|c| c.0);
+            let project = project_from(fields.project_path.as_deref(), parent.as_ref())
+                .context("no project — run this inside a git repo or pass --project")?;
+            let harness = resolve_harness(fields.harness.as_deref(), parent.as_ref())?;
+            let model = resolve_model(fields.model.as_deref(), parent.as_ref(), harness).await?;
+            automations::create_from(Change {
+                project: Some(project),
+                harness: Some(harness),
+                model: Some(model),
+                ..change(fields)?
+            })
+            .await?
+        }
+        A::Edit { id, fields } => {
+            let (id, current) = automations::agent_of(&id).await?;
+            let harness = fields
+                .harness
+                .as_deref()
+                .map(|h| resolve_harness(Some(h), None))
+                .transpose()?;
+            let target = harness.unwrap_or(current);
+            // A new agent with no model named takes that agent's default, since
+            // the old model rarely runs on it.
+            let model = match fields.model.as_deref() {
+                Some(alias) => Some(resolve_model(Some(alias), None, target).await?),
+                None if target != current => Some(resolve_model(None, None, target).await?),
+                None => None,
+            };
+            let project = fields.project_path.as_deref().and_then(|p| project_from(Some(p), None));
+            automations::edit_from(&id, Change { project, harness, model, ..change(fields)? }).await?
+        }
+        A::Run { id } => automations::act(&id, Verb::Run, app).await?,
+        A::Pause { id } => automations::act(&id, Verb::Pause, app).await?,
+        A::Resume { id } => automations::act(&id, Verb::Resume, app).await?,
+        A::Remove { id } => automations::act(&id, Verb::Remove, app).await?,
+    };
+    Ok(Response::Automation { data })
+}
+
+/// `--permission-mode`, in the composer's words or the CLI flag's.
+fn stance(text: &str) -> Result<ApprovalPolicy> {
+    Ok(match text.to_ascii_lowercase().replace(['-', '_', ' '], "").as_str() {
+        "manual" | "ask" | "askeverytime" => ApprovalPolicy::Manual,
+        "auto" => ApprovalPolicy::Auto,
+        "plan" => ApprovalPolicy::Plan,
+        "dontask" => ApprovalPolicy::DontAsk,
+        "bypass" | "bypasspermissions" => ApprovalPolicy::BypassPermissions,
+        _ => bail!("unknown permission mode {text:?} — use manual, auto, plan or bypassPermissions"),
+    })
+}
+
 async fn create_draft(
     create: CreateDraft,
     caller: Option<&Caller>,
