@@ -80,7 +80,12 @@ async fn read(harness: Harness) -> SubscriptionUsage {
     match answer {
         Ok(value) => {
             let (plan, windows) = normalize(harness, &value);
-            row.plan = plan;
+            row.plan = match (harness, plan) {
+                (Harness::ClaudeCode, Some(token_plan)) => {
+                    Some(claude_profile_plan().await.unwrap_or(token_plan))
+                }
+                (_, plan) => plan,
+            };
             row.windows = windows;
             if row.windows.is_empty() {
                 row.unavailable_reason = Some(
@@ -191,6 +196,30 @@ fn window(label: String, used: &Value, reset: &Value) -> Option<SubscriptionWind
     })
 }
 
+/// The plan from the profile the CLI caches in `~/.claude.json`.
+///
+/// The token's own `subscriptionType` is frozen at login, so an account that
+/// upgraded to Max keeps answering `pro` from `get_usage` and `auth status`
+/// until it signs in again; the cached profile is refetched and stays right.
+pub async fn claude_profile_plan() -> Option<String> {
+    let path = std::env::home_dir()?.join(".claude.json");
+    let root: Value = serde_json::from_slice(&tokio::fs::read(path).await.ok()?).ok()?;
+    plan_from_profile(&root["oauthAccount"])
+}
+
+fn plan_from_profile(account: &Value) -> Option<String> {
+    let tier = account["organizationRateLimitTier"].as_str().unwrap_or_default();
+    match account["organizationType"].as_str()? {
+        "claude_max" if tier.ends_with("20x") => Some("max 20x".into()),
+        "claude_max" if tier.ends_with("5x") => Some("max 5x".into()),
+        "claude_max" => Some("max".into()),
+        "claude_pro" => Some("pro".into()),
+        "claude_team" => Some("team".into()),
+        "claude_enterprise" => Some("enterprise".into()),
+        _ => None,
+    }
+}
+
 /// An absent or unfamiliar percentage is unknown, never a full allowance.
 fn normalize(harness: Harness, value: &Value) -> (Option<String>, Vec<SubscriptionWindow>) {
     let mut windows = vec![];
@@ -288,6 +317,19 @@ mod tests {
                 .1
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn claude_profile_plan_names_the_max_tier() {
+        let plan = |kind: &str, tier: &str| {
+            plan_from_profile(&json!({"organizationType":kind,"organizationRateLimitTier":tier}))
+        };
+        assert_eq!(plan("claude_max", "default_claude_max_5x").as_deref(), Some("max 5x"));
+        assert_eq!(plan("claude_max", "default_claude_max_20x").as_deref(), Some("max 20x"));
+        assert_eq!(plan("claude_max", "").as_deref(), Some("max"));
+        assert_eq!(plan("claude_pro", "default_claude_ai").as_deref(), Some("pro"));
+        assert_eq!(plan("something_new", ""), None);
+        assert_eq!(plan_from_profile(&Value::Null), None);
     }
 
     #[test]
