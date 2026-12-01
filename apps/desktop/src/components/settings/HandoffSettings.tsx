@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUp, MousePointer2, Plus, Trash2 } from "lucide-react";
 
 import { handoffIcon } from "@/components/composer/handoffIcons";
+import HandoffIconPicker from "@/components/settings/HandoffIconPicker";
 import { ConfirmOrKeep } from "@/components/settings/InRowConfirm";
 import { Grip, useRowReorder } from "@/components/settings/rowReorder";
 import { Button } from "@/components/ui/button";
@@ -111,7 +112,7 @@ function RowPicture({ config }: { config: HandoffConfig }) {
         : [];
     }
     const label = entry.label.trim() || labelFromPrompt(entry.prompt);
-    return label ? [{ key: entry.id, label, Icon: handoffIcon(null) }] : [];
+    return label ? [{ key: entry.id, label, Icon: handoffIcon(null, entry.icon) }] : [];
   });
 
   return (
@@ -206,22 +207,25 @@ function CustomRow({
       <div className="mt-6 shrink-0">
         <Grip label={`Reorder ${name}`} onKeyDown={onGripKey} />
       </div>
-      <div className="flex w-40 shrink-0 flex-col gap-1.5">
+      <div className="flex w-50 shrink-0 flex-col gap-1.5">
         {/* Real labels, not placeholders alone: a placeholder is gone the
             moment something is typed, and the two fields look alike. */}
         <label htmlFor={labelId} className="flex h-6 items-center text-ui text-muted-foreground">
           Label
         </label>
-        <Input
-          ref={label}
-          id={labelId}
-          // Empty falls back to the prompt's first words, so the placeholder
-          // is what the button will be called.
-          placeholder={fallback || "Commit and push"}
-          value={button.label}
-          onChange={(e) => onChange({ label: e.target.value })}
-          className="text-ui md:text-ui"
-        />
+        <div className="flex gap-1.5">
+          <HandoffIconPicker value={button.icon} name={name} onChange={(icon) => onChange({ icon })} />
+          <Input
+            ref={label}
+            id={labelId}
+            // Empty falls back to the prompt's first words, so the placeholder
+            // is what the button will be called.
+            placeholder={fallback || "Commit and push"}
+            value={button.label}
+            onChange={(e) => onChange({ label: e.target.value })}
+            className="text-ui md:text-ui"
+          />
+        </div>
       </div>
       <div className="relative flex min-w-0 flex-1 flex-col gap-1.5">
         <label htmlFor={promptId} className="flex h-6 items-center text-ui text-muted-foreground">

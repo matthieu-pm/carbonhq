@@ -36,6 +36,9 @@ export type HandoffAction = {
   label: string;
   /// Sent verbatim as if it were typed.
   prompt: string;
+  /// The glyph the reader picked for a button of their own. Absent on a
+  /// built-in and on a custom button left on the default.
+  icon?: HandoffIconId;
 };
 
 export type BuiltinHandoffId = "commit" | "pr" | "runServer";
@@ -63,9 +66,30 @@ function isBuiltinHandoff(id: unknown): id is BuiltinHandoffId {
   return BUILTIN_HANDOFF.some((b) => b.id === id);
 }
 
+/// The glyphs a custom button can wear, in the picker's order. Ids rather than
+/// components so the stored config stays plain JSON; `handoffIcons.ts` draws them.
+export const HANDOFF_ICON_IDS = [
+  "message", "sparkle", "magicWand", "robot", "brain", "lightbulb", "rocket", "bolt",
+  "code", "terminal", "bug", "branch", "merge", "flask", "todo", "clipboardCheck",
+  "pen", "broom", "wrench", "hammer", "magnifier", "eye", "refresh", "trash",
+  "book", "file", "database", "globe", "paperPlane", "shield", "star",
+] as const;
+
+export type HandoffIconId = (typeof HANDOFF_ICON_IDS)[number];
+
+function isHandoffIcon(icon: unknown): icon is HandoffIconId {
+  return HANDOFF_ICON_IDS.includes(icon as HandoffIconId);
+}
+
 /// A button the reader added. Shown whenever there is a session, since nothing
-/// here can know what its prompt needs.
-export type CustomHandoffButton = { kind: "custom"; id: string; label: string; prompt: string };
+/// here can know what its prompt needs. No `icon` draws the shared default.
+export type CustomHandoffButton = {
+  kind: "custom";
+  id: string;
+  label: string;
+  prompt: string;
+  icon?: HandoffIconId;
+};
 
 /// One entry in the reader's row: a built-in, switched on or off, or one of
 /// their own.
@@ -92,7 +116,7 @@ export function readHandoffConfig(raw: unknown): HandoffConfig {
   const out: HandoffConfig = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
-    const { kind, id, on, label, prompt } = entry as Record<string, unknown>;
+    const { kind, id, on, label, prompt, icon } = entry as Record<string, unknown>;
     if (typeof id !== "string" || !id || seen.has(id)) continue;
     if (kind === "builtin" && isBuiltinHandoff(id)) {
       out.push({ kind, id, on: on !== false });
@@ -103,6 +127,8 @@ export function readHandoffConfig(raw: unknown): HandoffConfig {
         id,
         label: typeof label === "string" ? label : "",
         prompt: typeof prompt === "string" ? prompt : "",
+        // An icon a later build added reads as the default, not as a bad entry.
+        ...(isHandoffIcon(icon) ? { icon } : {}),
       });
     } else {
       continue;
@@ -189,6 +215,14 @@ export function handoffActions(
     // An empty prompt never goes out as a send.
     const prompt = entry.prompt.trim();
     if (!hasSession || !prompt) return [];
-    return [{ id: entry.id, builtin: null, label: entry.label.trim() || labelFromPrompt(prompt), prompt }];
+    return [
+      {
+        id: entry.id,
+        builtin: null,
+        label: entry.label.trim() || labelFromPrompt(prompt),
+        prompt,
+        icon: entry.icon,
+      },
+    ];
   });
 }
