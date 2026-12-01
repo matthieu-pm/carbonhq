@@ -634,6 +634,44 @@ starts in the project checkout, and the line `start` prints says so.
 
 Start or remove only drafts the user named. The list is theirs.
 
+## Scheduling a prompt
+
+```bash
+carbon automation new "Run the nightly link check and report broken links" --schedule "daily 09:00"
+carbon automation new "Clear stale build output with scripts/clean.py" \
+  --schedule "every 6h" --model haiku --permission-mode bypassPermissions --name "Clear build output"
+carbon automation ls                          # every automation on this server; --json
+carbon automation edit "Clear build output" --schedule "every 30m from 00:10"
+carbon automation run "Clear build output"    # a run now; prints its session id
+carbon automation pause "Clear build output"  # and resume
+carbon automation rm "Clear build output"
+```
+
+An automation sends the same prompt on a schedule. Each run starts a fresh
+session in the project checkout, with no worktree, and shows in the sidebar and
+on the Automations page. A run still going when the next one is due is skipped
+rather than doubled up.
+
+`--schedule` is one string: `every 6h`, `every 30m from 00:10`, `daily 09:00`,
+`weekdays 09:00`, `weekly mon 09:00` or `once 2026-12-02 09:00`. An interval
+runs from 5 minutes to 12 hours and restarts from its `from` time each day.
+`--timezone` takes an IANA name and defaults to the server's own zone. Name an
+automation by its id, an id prefix or its exact name.
+
+Project, harness and model default to your session's, as `draft new` does.
+`edit` changes only the flags given, and a new `--harness` with no `--model`
+takes that agent's default model.
+
+**`--permission-mode` defaults to `manual`, and a manual run stops at its first
+approval card with nobody there to answer it.** `auto`, `plan` and
+`bypassPermissions` run unattended; `bypassPermissions` runs every command and
+edit without asking. Pick the stance only when the user named it, and keep an
+unattended prompt narrow: a fixed script or a read-only report, not open-ended
+work.
+
+Create automations when the user asks for something recurring. Edit, run, pause
+or remove only the ones the user named or you created. The list is theirs.
+
 ## Driving the browser
 
 Every session has its own browser, drawn in the app beside the chat. `carbon
@@ -874,6 +912,9 @@ the cure is safe.
 - **Carbon must be running.** If it is not, `carbon` says so in those words and
   exits non-zero. Only that sentence means it — see above, and do not read any
   other connection failure as the app being down.
+- **Automations run on the server that holds them.** `--machine` creates one
+  there, and it runs while that server is up — on a Mac, whether or not the app
+  is open.
 - **Nothing updates itself.** A CLI too old for the app is refused with a line
   saying so; `carbon update` is how that gets fixed. If the refusal says the *app*
   is behind, tell the user — you cannot update it from here. Updating the app

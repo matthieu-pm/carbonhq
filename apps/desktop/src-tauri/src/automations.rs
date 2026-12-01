@@ -694,6 +694,325 @@ pub(crate) async fn run_now(id: String, sink: Sink) -> Result<(), Fail> {
     Ok(())
 }
 
+/// What `carbon automation new|edit` sets, already resolved against the caller.
+/// `None` keeps the automation's own value on an edit.
+#[derive(Default)]
+pub(crate) struct Change {
+    pub name: Option<String>,
+    pub prompt: Option<String>,
+    pub project: Option<String>,
+    pub harness: Option<Harness>,
+    pub model: Option<ModelId>,
+    pub schedule: Option<String>,
+    pub timezone: Option<String>,
+    pub stance: Option<ApprovalPolicy>,
+}
+
+pub(crate) enum Verb {
+    Run,
+    Pause,
+    Resume,
+    Remove,
+}
+
+const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+fn parse_time(text: Option<&str>) -> Result<NaiveTime> {
+    let text = text.context("Give a time as HH:MM.")?;
+    NaiveTime::parse_from_str(text, "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(text, "%H:%M:%S"))
+        .with_context(|| format!("{text:?} is not a time — write HH:MM."))
+}
+
+/// Minutes in `6h`, `30m`, `1.5h` or `90 minutes`.
+fn parse_every(amount: &str, unit: Option<&str>) -> Result<(u32, bool)> {
+    let split = amount
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(amount.len());
+    let (number, suffix) = amount.split_at(split);
+    let (suffix, took_unit) = match (suffix, unit) {
+        ("", Some(unit)) => (unit, true),
+        (suffix, _) => (suffix, false),
+    };
+    let scale = match suffix {
+        "m" | "min" | "mins" | "minute" | "minutes" => 1.0,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 60.0,
+        _ => bail!("Write the interval as minutes or hours, like `30m` or `6h`."),
+    };
+    let value: f64 = number
+        .parse()
+        .map_err(|_| anyhow!("{amount:?} is not a number of minutes or hours."))?;
+    Ok(((value * scale).round() as u32, took_unit))
+}
+
+/// The schedule text `carbon automation` takes: `every 6h from 00:00`,
+/// `every 30m`, `daily 09:00`, `weekdays 09:00`, `weekly mon 09:00` or
+/// `once 2026-12-02 09:00`. [`describe`] writes the same shapes back.
+pub(crate) fn parse_schedule(text: &str, timezone: String) -> Result<Schedule> {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().filter(|w| *w != "at").collect();
+    let mut schedule = Schedule {
+        frequency: Frequency::Daily,
+        timezone,
+        time: NaiveTime::MIN,
+        date: None,
+        weekday: None,
+        every: None,
+    };
+    match words.as_slice() {
+        ["every", amount, rest @ ..] => {
+            let (minutes, took_unit) = parse_every(amount, rest.first().copied())?;
+            let rest = if took_unit { &rest[1..] } else { rest };
+            schedule.frequency = Frequency::Interval;
+            schedule.every = Some(minutes);
+            match rest {
+                [] => {}
+                ["from", time] => schedule.time = parse_time(Some(time))?,
+                _ => bail!("After the interval, only `from HH:MM` is understood."),
+            }
+        }
+        ["daily", time] => schedule.time = parse_time(Some(time))?,
+        ["weekdays", time] => {
+            schedule.frequency = Frequency::Weekdays;
+            schedule.time = parse_time(Some(time))?;
+        }
+        ["weekly", day, time] => {
+            let index = WEEKDAYS
+                .iter()
+                .position(|d| day.len() >= 3 && d.starts_with(&day[..3]))
+                .with_context(|| format!("{day:?} is not a weekday."))?;
+            schedule.frequency = Frequency::Weekly;
+            schedule.weekday = Some(index as u32);
+            schedule.time = parse_time(Some(time))?;
+        }
+        ["once", date, time] => {
+            schedule.frequency = Frequency::Once;
+            schedule.date = Some(
+                date.parse()
+                    .with_context(|| format!("{date:?} is not a date — write YYYY-MM-DD."))?,
+            );
+            schedule.time = parse_time(Some(time))?;
+        }
+        _ => bail!(
+            "Write the schedule as `every 6h from 00:00`, `every 30m`, `daily 09:00`, \
+             `weekdays 09:00`, `weekly mon 09:00` or `once 2026-12-02 09:00`."
+        ),
+    }
+    Ok(schedule)
+}
+
+/// A schedule in the words [`parse_schedule`] reads.
+pub(crate) fn describe(schedule: &Schedule) -> String {
+    let time = schedule.time.format("%H:%M");
+    match schedule.frequency {
+        Frequency::Interval => {
+            let every = schedule.every.unwrap_or(0);
+            let amount = match every % 60 {
+                0 => format!("{}h", every / 60),
+                _ => format!("{every}m"),
+            };
+            match schedule.time == NaiveTime::MIN {
+                true => format!("every {amount}"),
+                false => format!("every {amount} from {time}"),
+            }
+        }
+        Frequency::Daily => format!("daily {time}"),
+        Frequency::Weekdays => format!("weekdays {time}"),
+        Frequency::Weekly => format!(
+            "weekly {} {time}",
+            WEEKDAYS[schedule.weekday.unwrap_or(0) as usize % 7]
+        ),
+        Frequency::Once => format!(
+            "once {} {time}",
+            schedule.date.map(|d| d.to_string()).unwrap_or_default()
+        ),
+    }
+}
+
+/// The server's own IANA zone, for a schedule given none. macOS and most Linux
+/// point `/etc/localtime` into the zoneinfo tree, which names it.
+pub(crate) fn local_timezone() -> String {
+    let named = std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|p| {
+            let p = p.to_string_lossy().into_owned();
+            p.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
+        })
+        .or_else(|| std::env::var("TZ").ok());
+    named
+        .filter(|zone| zone.parse::<Tz>().is_ok())
+        .unwrap_or_else(|| "UTC".into())
+}
+
+impl State {
+    /// An automation by id, unique id prefix or exact name, so an agent can
+    /// name one the way the reader would.
+    fn find(&self, key: &str) -> Result<&Automation> {
+        if let Some(a) = self.automations.iter().find(|a| a.id == key) {
+            return Ok(a);
+        }
+        let by_prefix: Vec<_> = self
+            .automations
+            .iter()
+            .filter(|a| key.len() >= 4 && a.id.starts_with(key))
+            .collect();
+        let by_name: Vec<_> = self
+            .automations
+            .iter()
+            .filter(|a| a.spec.name.eq_ignore_ascii_case(key.trim()))
+            .collect();
+        match (by_prefix.as_slice(), by_name.as_slice()) {
+            ([one], _) | ([], [one]) => Ok(one),
+            ([], []) => bail!("no automation {key:?} — `carbon automation ls` lists them"),
+            _ => bail!("{key:?} names several automations — use its id"),
+        }
+    }
+
+    fn view(&self, a: &Automation) -> serde_json::Value {
+        let last = self.runs.iter().rev().find(|r| r.automation_id == a.id);
+        serde_json::json!({
+            "id": a.id,
+            "name": a.spec.name,
+            "enabled": a.enabled,
+            "schedule": describe(&a.spec.schedule),
+            "timezone": a.spec.schedule.timezone,
+            "nextRun": a.next_run,
+            "harness": a.spec.harness.wire_name(),
+            "model": a.spec.model.as_str(),
+            "permissionMode": a.spec.stance.as_arg(),
+            "project": a.spec.project,
+            "prompt": a.spec.prompt,
+            "lastRun": last.map(|r| serde_json::json!({
+                "status": r.status,
+                "at": r.at,
+                "detail": r.detail,
+                "sessionId": r.session_id,
+            })),
+        })
+    }
+}
+
+impl Spec {
+    fn apply(&mut self, change: Change) -> Result<()> {
+        if let Some(timezone) = change.timezone.clone() {
+            self.schedule.timezone = timezone;
+        }
+        if let Some(text) = change.schedule {
+            self.schedule = parse_schedule(&text, self.schedule.timezone.clone())?;
+        }
+        if let Some(name) = change.name {
+            self.name = name;
+        }
+        if let Some(prompt) = change.prompt {
+            self.prompt = prompt;
+        }
+        if let Some(project) = change.project {
+            self.project = project;
+        }
+        if let Some(harness) = change.harness {
+            self.harness = harness;
+        }
+        if let Some(model) = change.model {
+            self.model = model;
+        }
+        if let Some(stance) = change.stance {
+            self.stance = stance;
+        }
+        Ok(())
+    }
+}
+
+/// The agent an automation runs, so an edit switching agents can pick a model for the new one.
+pub(crate) async fn agent_of(key: &str) -> Result<(String, Harness)> {
+    let state = service()?.state.lock().await;
+    let a = state.find(key)?;
+    Ok((a.id.clone(), a.spec.harness))
+}
+
+/// Every automation on this server, with its last run, for `carbon automation ls`.
+pub(crate) async fn cli_list() -> Result<serde_json::Value> {
+    let state = list().await.map_err(|e| anyhow!("{}", e.0))?;
+    let rows: Vec<_> = state.automations.iter().map(|a| state.view(a)).collect();
+    Ok(serde_json::json!({ "automations": rows }))
+}
+
+async fn checked_save(id: Option<String>, spec: Spec) -> Result<serde_json::Value> {
+    // The schedule is what the caller just typed, so its mistake is named first.
+    spec.schedule.preview(Utc::now())?;
+    attached(&spec.project).await?;
+    ensure_agent_available(spec.harness).await?;
+    let service = service()?;
+    let id = service
+        .update(|state| state.save(id, spec, Utc::now()))
+        .await?;
+    let state = service.state.lock().await;
+    Ok(state.view(state.find(&id)?))
+}
+
+/// `carbon automation new`. Project, agent and model arrive resolved; the
+/// name falls back to the prompt's first line and the stance to asking.
+pub(crate) async fn create_from(change: Change) -> Result<serde_json::Value> {
+    let prompt = change.prompt.clone().context("an automation needs a prompt")?;
+    let text = change
+        .schedule
+        .clone()
+        .context("an automation needs --schedule, like `every 6h` or `daily 09:00`")?;
+    let timezone = change.timezone.clone().unwrap_or_else(local_timezone);
+    let name = change.name.clone().unwrap_or_else(|| {
+        prompt.trim().lines().next().unwrap_or("").chars().take(60).collect()
+    });
+    let mut spec = Spec {
+        name,
+        prompt,
+        project: change.project.clone().context("an automation needs a project")?,
+        harness: change.harness.context("an automation needs an agent")?,
+        model: change.model.clone().unwrap_or_default(),
+        schedule: parse_schedule(&text, timezone)?,
+        stance: ApprovalPolicy::Manual,
+    };
+    spec.apply(Change {
+        schedule: None,
+        timezone: None,
+        ..change
+    })?;
+    checked_save(None, spec).await
+}
+
+/// `carbon automation edit`: only what was given changes, and the schedule's
+/// cursor moves only when the schedule did.
+pub(crate) async fn edit_from(key: &str, change: Change) -> Result<serde_json::Value> {
+    let (id, mut spec) = {
+        let state = service()?.state.lock().await;
+        let a = state.find(key)?;
+        (a.id.clone(), a.spec.clone())
+    };
+    spec.apply(change)?;
+    checked_save(Some(id), spec).await
+}
+
+/// `carbon automation run|pause|resume|rm`, answering with the automation as
+/// it stands after — or as it stood, for one removed.
+pub(crate) async fn act(key: &str, verb: Verb, sink: &Sink) -> Result<serde_json::Value> {
+    let service = service()?;
+    let (id, before) = {
+        let state = service.state.lock().await;
+        let a = state.find(key)?;
+        (a.id.clone(), state.view(a))
+    };
+    let failed = |e: Fail| anyhow!("{}", e.0);
+    match verb {
+        Verb::Run => run_now(id.clone(), sink.clone()).await.map_err(failed)?,
+        Verb::Pause => enable(id.clone(), false).await.map_err(failed)?,
+        Verb::Resume => enable(id.clone(), true).await.map_err(failed)?,
+        Verb::Remove => {
+            delete(id).await.map_err(failed)?;
+            return Ok(before);
+        }
+    }
+    let state = service.state.lock().await;
+    Ok(state.view(state.find(&id)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,6 +1109,66 @@ mod tests {
             hourly.every = every;
             assert!(hourly.preview(at("2026-11-30T00:00:00Z")).is_err());
         }
+    }
+
+    #[test]
+    fn schedule_text_round_trips_and_refuses_what_it_cannot_read() {
+        for text in [
+            "every 6h",
+            "every 30m from 00:10",
+            "every 90m from 07:15",
+            "daily 09:00",
+            "weekdays 18:30",
+            "weekly sun 08:00",
+            "once 2026-12-02 09:00",
+        ] {
+            let parsed = parse_schedule(text, "Europe/Paris".into()).unwrap();
+            assert_eq!(describe(&parsed), text);
+        }
+        let loose = parse_schedule("Every 1.5 hours from 6:00", "UTC".into()).unwrap();
+        assert_eq!(describe(&loose), "every 90m from 06:00");
+        assert_eq!(
+            describe(&parse_schedule("weekly Monday at 9:05", "UTC".into()).unwrap()),
+            "weekly mon 09:05"
+        );
+        for bad in ["hourly", "every 6", "every six hours", "daily", "weekly 09:00", "once tomorrow 09:00", "every 6h at 09:00"] {
+            assert!(parse_schedule(bad, "UTC".into()).is_err(), "{bad}");
+        }
+        assert!(local_timezone().parse::<Tz>().is_ok());
+    }
+
+    #[test]
+    fn automations_are_found_by_id_prefix_or_name() {
+        let now = at("2026-11-30T00:00:00Z");
+        let mut s = State::default();
+        let id = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        let mut other = spec(schedule(Frequency::Daily));
+        other.name = "Clear build output".into();
+        let second = s.save(None, other, now).unwrap();
+        assert_eq!(s.find(&id).unwrap().id, id);
+        assert_eq!(s.find("clear BUILD output").unwrap().id, second);
+        assert_eq!(s.find(&second[..second.len() - 4]).unwrap().id, second);
+        // Both ids share their timestamp prefix, so a short one is ambiguous.
+        assert!(s.find(&id[..6]).is_err());
+        assert!(s.find("nothing").is_err());
+    }
+
+    #[test]
+    fn an_edit_changes_only_what_it_names() {
+        let mut spec = spec(schedule(Frequency::Daily));
+        spec.apply(Change {
+            schedule: Some("every 6h".into()),
+            stance: Some(ApprovalPolicy::BypassPermissions),
+            ..Change::default()
+        })
+        .unwrap();
+        assert_eq!(spec.schedule.frequency, Frequency::Interval);
+        assert_eq!(spec.schedule.timezone, "Europe/Paris");
+        assert_eq!(spec.prompt, "Write a report");
+        assert_eq!(spec.stance, ApprovalPolicy::BypassPermissions);
+        spec.apply(Change { timezone: Some("UTC".into()), ..Change::default() }).unwrap();
+        assert_eq!(spec.schedule.every, Some(360));
+        assert_eq!(spec.schedule.timezone, "UTC");
     }
 
     #[test]

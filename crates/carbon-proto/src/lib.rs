@@ -62,8 +62,9 @@ use std::path::PathBuf;
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
 /// v28 adds explicit canvas image generation through the selected agent.
+/// v30 adds `carbon automation`: scheduled prompts created and managed from the CLI.
 /// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 pub mod canvas;
 
@@ -119,6 +120,7 @@ impl Request {
     /// as the half to update. No wildcard arm: a new variant has to say which.
     pub fn version(&self) -> u32 {
         match self {
+            Request::Automation(_) => 30,
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
             Request::Recovery(_) => 21,
@@ -175,6 +177,7 @@ impl Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
+    Automation(AutomationRequest),
     Discover(DiscoveryRequest),
     Recovery(RecoveryRequest),
     Task(TaskRequest),
@@ -207,6 +210,49 @@ pub enum Request {
     Pages(PageRequest),
     Secret(SecretRequest),
     OnMachine(OnMachine),
+}
+
+/// `carbon automation`. An automation is named by its id, an id prefix or its
+/// exact name, resolved on the server that holds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum AutomationRequest {
+    List,
+    Create {
+        fields: AutomationFields,
+        #[serde(default)]
+        parent_session_id: Option<String>,
+    },
+    /// Only the fields given change.
+    Edit { id: String, fields: AutomationFields },
+    Run { id: String },
+    Pause { id: String },
+    Resume { id: String },
+    Remove { id: String },
+}
+
+/// What `new` and `edit` set. The schedule crosses as the text the caller
+/// typed (`every 6h from 00:00`, `daily 09:00`), so the server owns its one
+/// parser and an older CLI never has to learn a new schedule shape.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationFields {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub project_path: Option<String>,
+    #[serde(default)]
+    pub harness: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub schedule: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1012,6 +1058,8 @@ pub struct TaskSummary {
 pub enum Response {
     Discovery { data: DiscoveryData },
     Recovery { value: serde_json::Value },
+    /// One automation for a verb that names one, `{ "automations": [...] }` for `list`.
+    Automation { data: serde_json::Value },
     Task { task: TaskSummary },
     Delivery {
         delivery: DeliverySummary,
@@ -1395,6 +1443,7 @@ mod tests {
         for request in &old {
             assert_eq!(Envelope::new(request.clone()).v, 6, "{request:?}");
         }
+        assert_eq!(Envelope::new(Request::Automation(AutomationRequest::List)).v, 30);
         for request in &drafts {
             assert_eq!(Envelope::new(request.clone()).v, 7, "{request:?}");
         }
@@ -1639,6 +1688,7 @@ mod tests {
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
             .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
+            .chain([&Request::Automation(AutomationRequest::List)])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
