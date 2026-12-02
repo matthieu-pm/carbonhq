@@ -1,15 +1,15 @@
 {
-  "version": "0.31.12",
-  "notes": "### Improved\n\n- **Refined orb logo.** The app icon and the Carbon mark inside the app drop the disc behind the orb's pixels, and use the same pixel pattern in light and dark.",
-  "pub_date": "2026-12-01T17:28:02.009Z",
+  "version": "0.31.13",
+  "notes": "### Improved\n\n- **An activity mark made from the orb.** The working indicator is now Carbon's orb, and its pixels move differently while the agent works, reasons, searches, waits, compacts or retries.\n- **Task lists in chat.** Markdown checklists show as checkboxes in replies and in the pinned summary.\n- **Shortcuts reach web apps in the browser.** A page open in the browser pane now gets ⌘-shortcuts such as ⌘G, ⌘D and ⌘⇧Z before Carbon does. ⌘W, ⌘T, ⌘⇧T, ⌘N and ⌘Q still belong to Carbon.\n- **A tidier rail.** The rail now runs Home, Spaces, Automations, Design, Issues, with new icons for Automations and Design.\n\n### Fixed\n\n- **Add context menu.** The composer's Add context menu is wide enough for its rows again, so they no longer wrap.",
+  "pub_date": "2026-12-02T18:04:22.008Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxXR3ZlRElhR3k1S3RxSDNHam45ZGVsRWE2eU9GRGhWa1p0NjRHZkI3U1ZaUGRiWUI2SGZ2OWh6cHROTFJaWHFTUXZpOUdQeExZNUMwTGtkYVU4SmdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQ2MDY3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEyCk1mL1VLZldtV1paaWRERGpyZXV0U3NCczBRcnJBMEhFNkRONi9qUFBNSVIwczFVZi95YU9Cc25iQ3I1a3ZzeHkyWVZ1MDJnZ0ZOdk9RaFlrVGxmekJnPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.12/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmtKSVBwbkJIcmtGbmJkM3JndU5WeDQ3ZmE3RG5FekI2WS8vc0RRQzVpNTJPSWtpdzhqTmtsR2hENFZxZVJJSCtyQlFPYUFsd0tDd0JMRW8yc1ZIZUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM0NjM2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEzCkN5eS8yWmdCU3liNEJ2RXNiKzJIaVl4Nk5LY1pqKzBwdC9mNGovUkN2Y0JscGpaaTVsckxhS3BFUERRNFRqVHNjZzRib2dWcEQ5eFc1c3hSN1lMUUFnPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.13/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxXR3ZlRElhR3k1S3RxSDNHam45ZGVsRWE2eU9GRGhWa1p0NjRHZkI3U1ZaUGRiWUI2SGZ2OWh6cHROTFJaWHFTUXZpOUdQeExZNUMwTGtkYVU4SmdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTQ2MDY3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEyCk1mL1VLZldtV1paaWRERGpyZXV0U3NCczBRcnJBMEhFNkRONi9qUFBNSVIwczFVZi95YU9Cc25iQ3I1a3ZzeHkyWVZ1MDJnZ0ZOdk9RaFlrVGxmekJnPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.12/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmtKSVBwbkJIcmtGbmJkM3JndU5WeDQ3ZmE3RG5FekI2WS8vc0RRQzVpNTJPSWtpdzhqTmtsR2hENFZxZVJJSCtyQlFPYUFsd0tDd0JMRW8yc1ZIZUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM0NjM2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEzCkN5eS8yWmdCU3liNEJ2RXNiKzJIaVl4Nk5LY1pqKzBwdC9mNGovUkN2Y0JscGpaaTVsckxhS3BFUERRNFRqVHNjZzRib2dWcEQ5eFc1c3hSN1lMUUFnPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.13/Carbon_universal.app.tar.gz"
     }
   }
 }
