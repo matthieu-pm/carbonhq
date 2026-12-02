@@ -1,13 +1,5 @@
-@font-face {
-  font-family: "Carbon Sans Variable";
-  src: url("/fonts/carbon-sans-variable/CarbonSansVariable.woff2") format("woff2");
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
 .page {
-  --carbon-font: "Carbon Sans Variable", system-ui, sans-serif;
+  --carbon-font: var(--font-carbon-sans);
   /* The homepage's own black and white, through Tailwind's tokens. */
   --specimen-ink: var(--color-black, #000);
   --specimen-paper: var(--color-white, #fff);

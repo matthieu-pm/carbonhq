@@ -15,7 +15,7 @@ export function Section({ id, className = "", children }: { id?: string; classNa
 export function Title({ lead, children, className = "" }: { lead: string; children?: ReactNode; className?: string }) {
   return (
     <h2
-      className={`max-w-[756px] font-inter text-[28px] leading-[32px] font-light tracking-[-0.03em] text-balance text-[#7C7C7C] sm:text-[36px] light:text-[#8A8A8A] sm:leading-[40px] lg:ml-[102px] ${className}`}
+      className={`max-w-[756px] font-sans text-[28px] leading-[32px] font-light tracking-[-0.03em] text-balance text-[#7C7C7C] sm:text-[36px] light:text-[#8A8A8A] sm:leading-[40px] lg:ml-[102px] ${className}`}
     >
       <span className="text-white light:text-[#0A0A0A]">{lead}</span>
       {children && <> {children}</>}

@@ -11,7 +11,7 @@
   overflow: hidden;
   background: #18212b;
   color: var(--ink);
-  font-family: var(--font-geist-sans), sans-serif;
+  font-family: var(--font-sans);
 }
 .nav, .brand, .brand a, .settings, .sound, .signal, .primary, .specs, .specs span,
 .textButton, .ruleList dt, .share, .share a, .share button, .stage span,

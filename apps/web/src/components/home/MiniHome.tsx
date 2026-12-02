@@ -27,7 +27,7 @@ export function MiniHome() {
 
   return (
     <div ref={box} aria-hidden className="absolute inset-0 overflow-hidden bg-black light:bg-white">
-      <div className="relative h-[900px] origin-top-left font-inter" style={{ width: W, transform: `scale(${scale})` }}>
+      <div className="relative h-[900px] origin-top-left font-sans" style={{ width: W, transform: `scale(${scale})` }}>
         <div className="relative mx-auto w-[960px]">
           <div className={styles.navbar}>
             <div className="flex h-10 w-[120px] items-center bg-black pl-4 light:bg-white">

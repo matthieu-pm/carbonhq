@@ -318,9 +318,9 @@ carbon canvas --canvas Demo layer info ID
 Range edits merge properties with existing styles. Runs accept color, fontFamily, fontWeight, fontStyle, fontSize, letterSpacing, lineHeight, textTransform, textDecoration and WebkitTextStroke as CSS strings. Use backgroundImage with a horizontal two-color gradient such as `linear-gradient(90deg, #123456, #abcdef)`. Both layer info and canvas read include the ranges.
 
 Before styling text, run `carbon canvas --canvas NAME fonts --used` and prefer those families.
-Check each candidate with `carbon canvas fonts "Helvetica Neue" "Geist Variable" system-ui`.
+Check each candidate with `carbon canvas fonts "Helvetica Neue" "Carbon Sans Variable" system-ui`.
 The owning server reports availability, installation status and face weight ranges/styles.
-Generic families resolve per script and machine. The renderer embeds Geist Variable and
+Generic families resolve per script and machine. The renderer embeds Carbon Sans Variable, Geist Variable, and
 Geist Mono Variable. It does not fetch Google Fonts. If server font enumeration fails,
 `inventoryError` explains the failure and `null` means the local status is unknown.
 

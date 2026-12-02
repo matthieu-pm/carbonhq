@@ -40,7 +40,7 @@ export default function Home() {
   return (
     <div
       data-home
-      className="min-h-screen overflow-x-clip bg-black font-inter text-white antialiased light:bg-white light:text-[#0A0A0A]"
+      className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-white light:text-[#0A0A0A]"
     >
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: SCHEMA }} />
       <SourceFrame>

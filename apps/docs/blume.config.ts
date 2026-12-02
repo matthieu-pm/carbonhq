@@ -3,6 +3,11 @@ import { posthog, script } from "blume/analytics";
 
 const analyticsKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
+const carbonSans = {
+  name: "Carbon Sans Variable",
+  variants: [{ src: "./fonts/CarbonSansVariable.woff2" }],
+};
+
 export default defineConfig({
   title: "Carbon Docs",
   description: "How to install and use Carbon, the desktop app for coding agents.",
@@ -15,12 +20,12 @@ export default defineConfig({
   },
   content: { root: "content" },
   // Dark first, like the site and the app. The palette is the site's: neutral
-  // ramp, near-white accent, Geist.
+  // ramp, near-white accent, Carbon Sans.
   theme: {
     mode: "dark",
     accent: { light: "oklch(0.205 0 0)", dark: "oklch(0.922 0 0)" },
     background: { dark: "oklch(0.145 0 0)" },
-    fonts: { display: "geist", body: "geist", mono: "geist-mono" },
+    fonts: { display: carbonSans, body: carbonSans, mono: "geist-mono" },
   },
   // With no analytics adapter a rating goes nowhere, so asking for one is a
   // button that does nothing.

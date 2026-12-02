@@ -95,7 +95,7 @@ struct TranscriptView: View {
     private var title: some View {
         VStack(spacing: 1) {
             Text(item?.title.isEmpty == false ? item!.title : "Untitled")
-                .font(.headline)
+                .font(Theme.Font.headline)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
             if let item {
@@ -560,7 +560,7 @@ struct MarkdownText: View {
                     Text(inlineMarkdown(s)).font(Theme.Font.body).foregroundStyle(Theme.text)
                 case .heading(let level, let s):
                     Text(inlineMarkdown(s))
-                        .font(level <= 2 ? .title3.weight(.semibold) : .headline)
+                        .font(level <= 2 ? Theme.Font.sectionTitle : Theme.Font.headline)
                         .foregroundStyle(Theme.text)
                         .padding(.top, 4)
                 case .list(let items):

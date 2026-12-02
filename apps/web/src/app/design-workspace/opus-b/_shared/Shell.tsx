@@ -10,7 +10,7 @@ import h from "@/components/home/hero.module.css";
 /// the nav, a black (white in light) hero and the dark closing band.
 export function Shell({ hero, children }: { hero: ReactNode; children: ReactNode }) {
   return (
-    <div data-home className="min-h-screen overflow-x-clip bg-black font-inter text-white antialiased light:bg-white light:text-[#0A0A0A]">
+    <div data-home className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-white light:text-[#0A0A0A]">
       <SourceFrame rulers>
         <header id="hero" className="relative overflow-clip bg-black px-5 pb-14 sm:px-8 sm:pb-10 light:bg-white">
           <div className="relative mx-auto w-full max-w-[960px]">

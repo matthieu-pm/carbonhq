@@ -279,7 +279,7 @@ export function Everywhere() {
       <PlayWhenVisible className="mt-10 sm:mt-[70px]">
         <Machines layout={WIDE} />
       </PlayWhenVisible>
-      <p className="mt-10 font-inter text-[22px] leading-[28px] font-light tracking-[-0.02em] text-balance text-[#7C7C7C] sm:hidden light:text-[#8A8A8A]">
+      <p className="mt-10 font-sans text-[22px] leading-[28px] font-light tracking-[-0.02em] text-balance text-[#7C7C7C] sm:hidden light:text-[#8A8A8A]">
         {REST}
       </p>
     </Section>

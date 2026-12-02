@@ -473,7 +473,7 @@ function Artboard({ state, onSelect }: { state: Scene; onSelect?: (id: string) =
     onSelect?.(id);
   };
   return (
-    <div data-target="layer-welcome" className={cx(sel("welcome"), "inset-0 overflow-hidden bg-white font-inter text-[#121212]")} onPointerDown={pick("welcome")}>
+    <div data-target="layer-welcome" className={cx(sel("welcome"), "inset-0 overflow-hidden bg-white font-sans text-[#121212]")} onPointerDown={pick("welcome")}>
       <div data-target="layer-headline" className={sel("headline")} style={{ left: 32, top: 104, width: 329, fontSize: 34, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em" }} onPointerDown={pick("headline")}>
         Ship the screen you sketched.
       </div>

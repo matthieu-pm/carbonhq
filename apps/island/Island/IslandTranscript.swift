@@ -29,7 +29,7 @@ struct IslandTranscript: View {
                     FailureLine(text: error)
                     Button("Retry") { Task { await store.retryLoad(key) } }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(CarbonFont.text(12).weight(.semibold))
                         .foregroundStyle(.white.opacity(0.7))
                 }
             }
@@ -78,7 +78,7 @@ struct IslandTranscript: View {
                                         withAnimation(.snappy(duration: 0.3)) { proxy.scrollTo(last, anchor: .bottom) }
                                     } label: {
                                         Image(systemName: "arrow.down")
-                                            .font(.system(size: 11, weight: .bold))
+                                            .font(CarbonFont.text(11).weight(.bold))
                                             .foregroundStyle(.white.opacity(0.8))
                                             .frame(width: 24, height: 24)
                                             .background(Color(white: 0.2), in: Circle())
@@ -110,7 +110,7 @@ struct IslandTranscript: View {
             } else if let earlier {
                 Button("Show earlier", action: earlier)
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(CarbonFont.text(12))
                     .foregroundStyle(.white.opacity(0.4))
                     .frame(maxWidth: .infinity)
             }
@@ -158,7 +158,7 @@ struct IslandTranscript: View {
             if !work.isEmpty {
                 Button(action: openInApp) {
                     Text(summaryLabel(work)).monospacedDigit()
-                    .font(.system(size: 12))
+                    .font(CarbonFont.text(12))
                     .foregroundStyle(.white.opacity(0.4))
                     .contentShape(Rectangle())
                 }
@@ -192,7 +192,7 @@ private struct LiveTurn: View {
             if let text { MessageText(text: text) }
             Group {
                 if let call { CallLine(call: call) } else {
-                    Text("Working").font(.system(size: 13)).foregroundStyle(.white.opacity(0.5)).shimmer()
+                    Text("Working").font(CarbonFont.text(13)).foregroundStyle(.white.opacity(0.5)).shimmer()
                 }
             }
             .animation(.easeOut(duration: 0.15), value: call?.id)
@@ -219,7 +219,7 @@ private struct CallLine: View {
                     .truncationMode(.middle)
             }
         }
-        .font(.system(size: 13))
+        .font(CarbonFont.text(13))
     }
 }
 
@@ -232,7 +232,7 @@ private struct PromptBubble: View {
             if !images.isEmpty { Thumbnails(images: images) }
             if !text.isEmpty {
                 Text(text)
-                    .font(.system(size: 13))
+                    .font(CarbonFont.text(13))
                     .lineLimit(2)
                     .foregroundStyle(.white.opacity(0.85))
                     .padding(.horizontal, 10)
@@ -282,7 +282,7 @@ private struct MessageText: View {
                 case .prose(let s):
                     Text(inlineMarkdown(s))
                 case .heading(let level, let s):
-                    Text(inlineMarkdown(s)).font(.system(size: level <= 2 ? 15 : 13, weight: .semibold))
+                    Text(inlineMarkdown(s)).font(CarbonFont.text(level <= 2 ? 15 : 13).weight(.semibold))
                         .foregroundStyle(.white).padding(.top, 2)
                 case .list(let items):
                     VStack(alignment: .leading, spacing: 4) {
@@ -320,7 +320,7 @@ private struct MessageText: View {
                 }
             }
         }
-        .font(.system(size: 13))
+        .font(CarbonFont.text(13))
         .foregroundStyle(.white.opacity(0.85))
         // Not selectable: a selectable text answers right-click with the text menu, over the island's own.
         .fixedSize(horizontal: false, vertical: true)
@@ -332,7 +332,7 @@ private struct FailureLine: View {
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.circle.fill")
-            .font(.system(size: 12))
+            .font(CarbonFont.text(12))
             .foregroundStyle(.red)
             .lineLimit(3)
     }

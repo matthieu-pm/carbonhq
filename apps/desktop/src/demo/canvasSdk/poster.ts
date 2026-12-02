@@ -32,7 +32,7 @@ const W = 1080,
 const CELL = SIZE + GAP;
 const GRID = COLS * CELL - GAP;
 
-const sans = "Geist Variable, system-ui, sans-serif";
+const sans = "Carbon Sans Variable, system-ui, sans-serif";
 const mono = "Geist Mono Variable, ui-monospace, monospace";
 
 /** One rounded square, as path commands at the cell's top-left. */

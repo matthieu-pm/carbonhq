@@ -192,7 +192,7 @@ struct RecordingTimer: View {
         TimelineView(.periodic(from: since ?? .now, by: 1)) { context in
             let s = since.map { max(0, Int(context.date.timeIntervalSince($0))) } ?? 0
             Text(String(format: "%d:%02d", s / 60, s % 60))
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .font(CarbonFont.text(12).weight(.medium).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .opacity(since == nil ? 0.4 : 1)
         }

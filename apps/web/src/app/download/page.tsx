@@ -18,7 +18,7 @@ export default async function Download() {
   return (
     <div
       data-home
-      className="min-h-screen overflow-x-clip bg-black font-inter text-white antialiased light:bg-[#F4F4F2] light:text-[#0A0A0A]"
+      className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-[#F4F4F2] light:text-[#0A0A0A]"
     >
       <StartDownload url={url} />
       <SourceFrame>
@@ -26,7 +26,7 @@ export default async function Download() {
           <div className="mx-auto w-full max-w-[960px]">
             <SiteNav bare />
             <div data-page-part="intro" className="lg:ml-[102px] lg:max-w-[756px]">
-              <h1 className="pt-16 font-inter text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
+              <h1 className="pt-16 font-sans text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
                 Thanks for downloading Carbon.
               </h1>
               <p className="mt-4 text-[16px] text-[#A0A0A0] light:text-[#555]">

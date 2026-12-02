@@ -101,10 +101,8 @@
   --radius-lg: 0.625rem;
   --radius-xl: calc(0.625rem * 1.4);
   --radius: 0.625rem;
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-carbon-sans);
   --font-mono: var(--font-geist-mono);
-  --font-display: var(--font-inter-sans);
-  --font-inter: var(--font-inter-sans);
 }
 
 html {
