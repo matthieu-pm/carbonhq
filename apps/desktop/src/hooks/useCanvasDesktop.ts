@@ -122,7 +122,7 @@ export function useCanvasDesktop(ui: Desktop) {
     ) {
       throw Error("Open the target canvas in the desktop window first.");
     }
-    if (embedded && (command.group !== "view" || command.args.op === "width" ||
+    if (embedded && command.group !== "comment" && (command.group !== "view" || command.args.op === "width" ||
         (command.args.op === "panel" && command.args.panel !== "pages")))
       throw Error("Open the Canvas workspace to use this command.");
     if (command.group !== "chat") markUsed(active);
@@ -149,11 +149,11 @@ export function useCanvasDesktop(ui: Desktop) {
       await waitForCanvasEditor(key, embedded);
     }
     if (command.group === "view" && (command.args.op === "token" || command.args.op === "token-search"))
-      return canvasWindowPart("theme", req);
+      return canvasWindowPart("theme", req, embedded);
     if (command.group === "view" && command.args.op === "toolbar") return canvasWindowPart("palette", req);
-    if (command.group === "view" && command.args.op === "annotate") return canvasWindowPart("ask", req);
+    if (command.group === "view" && command.args.op === "annotate") return canvasWindowPart("ask", req, embedded);
     if (command.group === "view") return canvasWindowPart("editor", req, embedded);
-    if (command.group === "comment") return canvasWindowPart("markup", req);
+    if (command.group === "comment") return canvasWindowPart("markup", req, embedded);
     if (!dock) throw Error("Canvas conversation is unavailable.");
     if (command.group === "generate") {
       if (!command.args.accept_plan_usage) throw Error(GENERATION_DISCLOSURE);

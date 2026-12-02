@@ -1,8 +1,10 @@
-import { useContext, useEffect, useRef, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent, type MutableRefObject, type ReactNode } from "react";
+import Segmented from "@/components/Segmented";
+import { CanvasTheme } from "../CanvasTheme";
 import { Layers } from "lucide-react";
 import { SidebarFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
-import { CanvasComposerSlot } from "@/lib/canvasChat";
+import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { EmbeddedCanvas, useEditorStatus } from "@/lib/canvasWindow";
 import type { Project } from "@/types/events";
@@ -18,6 +20,7 @@ import { useViewCommands } from "./useViewCommands";
  */
 export function CanvasEditor({
   file,
+  projects,
   collapsed,
   controlsOpen = true,
   sidebarStyle,
@@ -29,7 +32,6 @@ export function CanvasEditor({
   apiRef,
 }: {
   file: CanvasFile;
-  /** Unused until the theme panel returns; kept so both mount points stay as they are. */
   projects: Project[];
   collapsed: boolean;
   controlsOpen?: boolean;
@@ -43,9 +45,11 @@ export function CanvasEditor({
 }) {
   const embedded = useContext(EmbeddedCanvas);
   const { doc, preview, previewOwner, error, saving, conflict, session } = useCanvasDocument(file);
+  const target = useContext(CanvasCommentTarget);
   const composer = useContext(CanvasComposerSlot);
   useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
   const root = useRef<HTMLElement>(null);
+  const focused = useRef<Element | null>(null);
   useEffect(() => {
     if (!embedded) root.current?.focus({ preventScroll: true });
   }, [!!doc, embedded]);
@@ -57,7 +61,8 @@ export function CanvasEditor({
   const draft = useSteadyDraft(doc ? preview : null);
   const agent = usePreviewAgent(draft ? previewOwner : null, file.project);
   useAgentPresence(api, doc, draft, previewOwner, agent);
-  useViewCommands(api, root, session);
+  const [mode, setMode] = useState<"Design" | "Theme">("Design");
+  useViewCommands({ api, root, focusedField: focused, session, mode, setMode, hasNavigation: !embedded && (!collapsed || !!onPeekHover) });
 
   const nav = (content: ReactNode) =>
     (!collapsed || onPeekHover) && (
@@ -78,6 +83,8 @@ export function CanvasEditor({
             <Layers size={15} />
             <strong>{file.name}</strong>
           </header>
+          {doc && <Segmented label="Canvas navigation mode" className="ce-tabs" value={mode}
+            options={[{ value: "Design", label: "Design" }, { value: "Theme", label: "Theme" }]} onPick={setMode} />}
           <div className="cs-scroll">{content}</div>
         </aside>
       </SidebarFrame>
@@ -88,6 +95,10 @@ export function CanvasEditor({
     "aria-label": "Canvas: " + file.name,
     tabIndex: -1,
     "data-canvas-key": canvasKey(file),
+    onFocusCapture: (e: FocusEvent) => { focused.current = e.target; },
+    onInputCapture: (e: FormEvent) => {
+      if (e.target instanceof Element && e.target.matches("textarea,input[type=color]")) session.groupInput(e.target);
+    },
     onPointerDownCapture: onUse,
     onKeyDownCapture: onUse,
   };
@@ -153,6 +164,7 @@ export function CanvasEditor({
       apiRef={api}
       document={draft ?? doc}
       locked={!!draft}
+      canAsk={!!target}
       // The session's document can move under the editor, on an agent's edit or another window's.
       // An edit made from the older one is refused, and the editor then shows what the session has.
       onDocumentChange={(next, { base, group }) => {
@@ -162,9 +174,14 @@ export function CanvasEditor({
       onUndo={() => void session.travel(false)}
       onRedo={() => void session.travel(true)}
     >
-      {nav(<EditorNav />)}
+      {nav(mode === "Theme" ? (
+        <div className="cs-theme" inert={!!draft} key={draft ? "locked" : "editable"}>
+          <CanvasTheme readOnly={!!draft} doc={draft ?? doc} project={file.project} projects={projects}
+            change={apply => api.current?.write(apply)} />
+        </div>
+      ) : <EditorNav />)}
       <div className="cs-stage">
-        <EditorStage history={{ undo: session.canTravel(false), redo: session.canTravel(true) }} />
+        <EditorStage file={session.file} history={{ undo: session.canTravel(false), redo: session.canTravel(true) }} />
         <div className="cs-hud">
           {embedded && <PageSwitch name={file.name} />}
           {!inspector && notices && <div className="cs-stage-notices">{notices}</div>}

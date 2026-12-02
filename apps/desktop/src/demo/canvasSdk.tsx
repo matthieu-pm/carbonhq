@@ -7,7 +7,9 @@ import DemoThemeBar from "@/demo/ThemeBar";
 import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
 import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
 import { openCanvasDocument, useCanvasDocument } from "@/components/canvases/useCanvasDocument";
-import { CanvasComposerSlot } from "@/lib/canvasChat";
+import { useAnnotations } from "@/hooks/useAnnotations";
+import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
+import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { agentBuildsPoster } from "@/demo/canvasSdk/agentRun";
 import { posterLayers } from "@/demo/canvasSdk/poster";
@@ -77,7 +79,7 @@ const doc: Document = {
   pages: [
     { id: "page-1", name: "Screens", background: "#e4e2dd" },
     { id: "page-poster", name: "Poster", background: "#1d1d20" },
-    { id: "page-2", name: "Scratch", background: "#2a2a2a" },
+    { id: "page-2", name: "Scratch", background: "#2a2a2a", comments: [{ id: "scratch-note", x: 65, y: 65, author: "user", text: "Check this corner." }] },
   ],
   elements: [
     home, title, subtitle, card, cardText, row1, row2, blob,
@@ -86,7 +88,7 @@ const doc: Document = {
     wordmark, mark, word,
     variants, ...icons,
     ...posterLayers("page-poster"),
-    { ...newLayer("Rectangle", "page-2", null, 40, 40), name: "Lonely box" },
+    layer("Rectangle", null, 40, 40, { name: "Lonely box", page: "page-2", fill: "#2f6bff" }),
   ],
   tokens: [],
 };
@@ -94,6 +96,7 @@ const doc: Document = {
 // The file behind the editor: what `read_canvas_document` answers and `save_canvas_document`
 // writes, with the server's own refusal when the file moved since the editor last read it.
 const file = { project: "/Users/demo/carbon", folder: "", name: "Demo" };
+const projects = [{ name: "Demo", path: file.project, space: null, lastSelected: "" }];
 // `draft` is an agent's preview, kept beside the file as the server keeps it: the document with
 // its unsaved edits, and the content it was drafted on.
 const stored = { content: JSON.stringify(doc), saves: 0, draft: null as { base: string; content: string; owner: string } | null };
@@ -146,6 +149,10 @@ const disk: Disk = {
     }
     // The session falls back to the plain save on exactly this answer.
     if (cmd === "save_canvas_document_gzip") throw Error("unknown command");
+    if (cmd === "canvas_snapshot") return { name: "crop.png", mimeType: "image/png", size: String(args.png).length, isImage: true,
+      preview: "data:image/png;base64," + args.png, path: "/demo/" + crypto.randomUUID() + ".png" };
+    if (cmd === "search_files") return [{ name: "DESIGN.md", path: "DESIGN.md" }];
+    if (cmd === "read_file") return { kind: "text", text: ":root { --color-paper: #faf8f2; }" };
     if (cmd === "list_servers") return [];
     if (cmd.startsWith("plugin:event|")) return 1;
     return null;
@@ -167,9 +174,12 @@ function Demo() {
   const [alt, setAlt] = useState(false);
   const [checks, setChecks] = useState<string[] | null>(null);
   const api = useRef<CanvasSdkApi | null>(null) as MutableRefObject<CanvasSdkApi | null>;
+  const [tab, setTab] = useState(false);
+  const draftKey = tab ? "demo-session" : "demo-canvas";
+  const annotations = useAnnotations(draftKey);
+  const [sent, setSent] = useState("");
   const [building, setBuilding] = useState(false);
   const [open, setOpen] = useState(true);
-  const [tab, setTab] = useState(false);
   // Closing lets the session save and go, so reopening reads the file again, as a relaunch does.
   const reopen = async () => {
     setOpen(false);
@@ -182,7 +192,7 @@ function Demo() {
       <div className="app-shell flex h-screen flex-col bg-background">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-ui">
           <strong>Canvas on UI SDK</strong>
-          <span className="truncate text-muted-foreground">V H F R T · Space-drag pans · ⌘Z · ⌘D · Delete</span>
+          <span className="truncate text-muted-foreground">V H F R T C · Space-drag pans · ⌘Z · ⌘D · Delete</span>
           {open ? <Status /> : <span className="ml-auto text-muted-foreground">closed</span>}
           <Button size="sm" variant="outline" onClick={() => void disk.edit(moveNote, true)}>
             Edit file outside
@@ -232,6 +242,12 @@ function Demo() {
             {checks.join("\n")}
           </pre>
         )}
+        {annotations.length > 0 && <div><DraftAnnotationPill items={annotations} draftKey={draftKey} /></div>}
+        {sent && <output data-testid="sent-thread">{sent}</output>}
+        <CanvasCommentTarget.Provider value={{ draftKey, send: async (text, capture) => {
+          if (!(await capture()).startsWith("iVBOR")) throw Error("Missing thread screenshot.");
+          setSent(text);
+        } }}>
         <div className="flex min-h-0 flex-1">
           {open &&
             (tab ? (
@@ -246,13 +262,14 @@ function Demo() {
                     </div>
                   }
                 >
-                  <CanvasEditor apiRef={api} file={file} projects={[]} collapsed controlsOpen={false} />
+                  <CanvasEditor apiRef={api} file={{ ...file }} projects={projects} collapsed controlsOpen={false} />
                 </CanvasComposerSlot.Provider>
               </EmbeddedCanvas.Provider>
             ) : (
-              <CanvasEditor apiRef={api} file={file} projects={[]} collapsed={false} sidebarStyle={{ width: 240 }} />
+              <CanvasEditor apiRef={api} file={{ ...file }} projects={projects} collapsed={false} sidebarStyle={{ width: 240 }} />
             ))}
         </div>
+        </CanvasCommentTarget.Provider>
         <DemoThemeBar />
       </div>
     </TooltipProvider>

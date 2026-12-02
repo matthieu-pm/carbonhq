@@ -6,7 +6,7 @@ import type { CanvasSdkApi } from "./parts";
 import type { Tool } from "./primitive";
 
 /** The tools by the names `carbon canvas view tool` and `view state` use. */
-const toolNames: Record<Tool, string> = { select: "Select", hand: "Hand", Frame: "Frame", Rectangle: "Rectangle", Text: "Text" };
+const toolNames: Record<Tool, string> = { select: "Select", hand: "Hand", Ask: "Ask", Frame: "Frame", Rectangle: "Rectangle", Text: "Text" };
 
 /** A command for a part of the old editor that the new one has not rebuilt: said plainly, so an agent stops trying. */
 const later = (what: string) => Error(what + " is not in the new canvas editor yet.");
@@ -15,7 +15,15 @@ const later = (what: string) => Error(what + " is not in the new canvas editor y
  * Answers `carbon canvas view …` for the open canvas: what the editor shows, and the commands
  * that move it. The shapes are the old editor's, since the CLI and agents already read them.
  */
-export function useViewCommands(api: MutableRefObject<CanvasSdkApi | null>, root: RefObject<HTMLElement | null>, session: CanvasSession) {
+export function useViewCommands({ api, root, focusedField, session, mode, setMode, hasNavigation }: {
+  api: MutableRefObject<CanvasSdkApi | null>;
+  root: RefObject<HTMLElement | null>;
+  focusedField: RefObject<Element | null>;
+  session: CanvasSession;
+  mode: "Design" | "Theme";
+  setMode: (mode: "Design" | "Theme") => void;
+  hasNavigation: boolean;
+}) {
   useCanvasWindowPart("editor", async ({ command }) => {
     if (command.group !== "view") throw Error("Choose a view command.");
     const a = command.args;
@@ -29,7 +37,7 @@ export function useViewCommands(api: MutableRefObject<CanvasSdkApi | null>, root
         layer: shown?.selected.length === 1 ? shown.selected[0] : null,
         layers: shown?.selected ?? [],
         tool: toolNames[shown?.tool ?? "select"],
-        mode: "Design",
+        mode,
         renderer: "DOM",
         view: shown?.viewport ?? { x: 0, y: 0, zoom: 1 },
         pagesOpen: true,
@@ -46,7 +54,7 @@ export function useViewCommands(api: MutableRefObject<CanvasSdkApi | null>, root
     // A field still holding a typed value commits it on blur, before the command reads the document.
     const blurField = () => {
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement && root.current?.contains(focused)) focused.blur();
+      if (focused instanceof HTMLElement && (root.current?.contains(focused) || focused === focusedField.current)) focused.blur();
     };
     if (a.op === "save" || a.op === "undo" || a.op === "redo" || a.op === "keep-mine") blurField();
     const shown = editor?.view();
@@ -60,17 +68,19 @@ export function useViewCommands(api: MutableRefObject<CanvasSdkApi | null>, root
         editor!.select(a.id === null ? [] : [a.id]);
         break;
       case "mode":
-        if (a.mode === "Theme") throw later("The theme panel");
-        if (a.mode !== "Design") throw Error("Choose Design or Theme.");
+        if (a.mode !== "Design" && a.mode !== "Theme") throw Error("Choose Design or Theme.");
+        if (a.mode === "Theme" && !hasNavigation) throw Error("Open the Canvas workspace sidebar to use Theme.");
+        setMode(a.mode);
         break;
       case "renderer":
         if (a.renderer !== "DOM") throw later("The " + a.renderer + " renderer");
         break;
       case "tool": {
-        const match = (Object.keys(toolNames) as Tool[]).find((t) => toolNames[t] === a.tool);
+        const match = (Object.keys(toolNames) as Tool[]).find((t) => toolNames[t] === (a.tool === "Comment" ? "Ask" : a.tool));
         if (!match) throw later("The " + a.tool + " tool");
         if (preview && match !== "select" && match !== "hand") throw Error("The canvas is locked while an agent is editing.");
         editor!.setTool(match);
+        if (match === "Ask" && editor!.view().tool !== match) throw Error("Open a canvas conversation first.");
         break;
       }
       case "pan":

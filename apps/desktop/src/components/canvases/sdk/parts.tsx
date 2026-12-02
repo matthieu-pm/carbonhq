@@ -1,9 +1,11 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { usePart, usePrimitive } from "@ui-sdk/react/primitive";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import { NumberInput, NumberInputControl, NumberInputScrubArea } from "@ui-sdk/react/number-input";
 import { Select, SelectContent, SelectItem, SelectList, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { Kbd } from "@/components/ui/kbd";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import {
   AlignCenterHorizontal,
@@ -26,12 +28,13 @@ import {
   Rows3,
   Square,
   SquareDashed,
+  SquareDashedMousePointer,
   Type,
   Undo2,
   Video,
   type LucideIcon,
 } from "lucide-react";
-import { boardLayerStyle, degrees, pixels, type Document, type Layer } from "@/components/canvases/document";
+import { boardLayerStyle, degrees, percent, pixels, resolve, type Document, type Layer } from "@/components/canvases/document";
 import {
   columnsValue,
   flowOf,
@@ -45,7 +48,17 @@ import {
   type Sizing,
 } from "@/components/canvases/layoutModel";
 import { canvasEditor, guideSlots, handles, type CanvasEditorOptions, type Tool } from "./primitive";
+import { captureBoard } from "./captureBoard";
 import { byId, childrenOf, inFlow, sized, update } from "./doc";
+import { CanvasAsk } from "../CanvasAsk";
+import { CanvasMarkup } from "../CanvasMarkup";
+import { CanvasCommentTarget } from "@/lib/canvasChat";
+import type { CanvasFile } from "@/lib/canvasFile";
+import { InspectorAppearance, PageAppearance } from "../InspectorAppearance";
+import { SelectionColors } from "../SelectionColors";
+import { pageLayers } from "../graphicsScene";
+import { VectorShape } from "../VectorShape";
+import "../editor.css";
 import "./editor.css";
 
 const glyph = { Frame, Vector: PenTool, Rectangle: Square, Text: Type, Video, React: Atom };
@@ -55,6 +68,7 @@ const tools: { tool: Tool; label: string; key: string; Icon: LucideIcon }[] = [
   { tool: "hand", label: "Hand", key: "H", Icon: Hand },
   { tool: "Frame", label: "Frame", key: "F", Icon: Frame },
   { tool: "Rectangle", label: "Rectangle", key: "R", Icon: Square },
+  { tool: "Ask", label: "Ask", key: "C", Icon: SquareDashedMousePointer },
   { tool: "Text", label: "Text", key: "T", Icon: Type },
 ];
 
@@ -81,13 +95,14 @@ export function EditorRoot({
   onUndo,
   onRedo,
   locked = false,
+  canAsk,
   apiRef,
   children,
   ...props
 }: CanvasEditorOptions & { apiRef?: MutableRefObject<Api | null>; children: ReactNode } & Omit<ComponentProps<"section">, "children" | "className" | "style"> & {
     className?: string;
   }) {
-  const handle = usePrimitive(canvasEditor, { document, onDocumentChange, onUndo, onRedo, locked });
+  const handle = usePrimitive(canvasEditor, { document, onDocumentChange, onUndo, onRedo, locked, canAsk });
   const api = handle.api;
   if (apiRef) apiRef.current = api;
   return usePart(
@@ -111,22 +126,22 @@ export function EditorNav() {
 }
 
 /** The board under its tool bar. `history` says which of undo and redo have a step to take. */
-export function EditorStage({ history }: { history: { undo: boolean; redo: boolean } }) {
-  const { doc, page, tool, selected, editing, api, locked } = useEditor();
+export function EditorStage({ history, file }: { file: CanvasFile; history: { undo: boolean; redo: boolean } }) {
+  const { tool, api, locked } = useEditor();
   return (
     <>
-      <Tools tool={tool} history={locked ? { undo: false, redo: false } : history} locked={locked} api={api} />
-      <Board doc={doc} page={page} selected={selected} editing={editing} api={api} />
+      {tool !== "Ask" && <Tools tool={tool} history={locked ? { undo: false, redo: false } : history} locked={locked} api={api} />}
+      <Board file={file} />
     </>
   );
 }
 
 /** The inspector. While the document is locked it still shows the selection's values, and takes no input. */
 export function EditorInspector() {
-  const { doc, selected, api, locked } = useEditor();
+  const { doc, page, selected, api, locked } = useEditor();
   return (
     <div className="cs-inspector-body" inert={locked}>
-      <Inspector doc={doc} selected={selected} api={api} />
+      <Inspector key={locked ? "locked" : "editable"} doc={doc} page={page} selected={selected} api={api} />
     </div>
   );
 }
@@ -153,13 +168,17 @@ function Pages({ doc, page, api }: { doc: Document; page: string; api: Api }) {
 }
 
 function Tools({ tool, history, locked, api }: { tool: Tool; history: { undo: boolean; redo: boolean }; locked: boolean; api: Api }) {
+  const target = useContext(CanvasCommentTarget);
   return (
     <Toolbar className="cs-toolbar" aria-label="Canvas tools">
       <ToggleGroup value={[tool]} onValueChange={(v) => v[0] && api.setTool(v[0] as Tool)} className="cs-tool-group">
         {tools.map(({ tool: t, label, key, Icon }) => (
-          <Toggle key={t} value={t} aria-label={`${label} (${key})`} title={`${label} · ${key}`} className="cs-tool" disabled={locked && t !== "select" && t !== "hand"}>
-            <Icon size={16} />
-          </Toggle>
+          <Tooltip key={t}>
+            <TooltipTrigger asChild><Toggle value={t} aria-label={label} className="cs-tool" disabled={(locked && t !== "select" && t !== "hand") || (t === "Ask" && !target)}>
+              <Icon size={16} />
+            </Toggle></TooltipTrigger>
+            <TooltipContent>{label} <Kbd>{key}</Kbd></TooltipContent>
+          </Tooltip>
         ))}
       </ToggleGroup>
       <ToolbarSeparator className="cs-tool-sep" />
@@ -183,10 +202,26 @@ function Zoom() {
   return usePart(canvasEditor, "zoom", {}, { className: "cs-zoom" }, "span");
 }
 
-function Board({ doc, page, selected, editing, api }: { doc: Document; page: string; selected: string[]; editing: string | null; api: Api }) {
+function Board({ file }: { file: CanvasFile }) {
+  const { doc, page, tool, selected, editing, api, locked } = useEditor();
   const children = childrenOf(doc, page);
-  const background = doc.pages.find((p) => p.id === page)?.background;
+  const currentPage = doc.pages.find((p) => p.id === page);
+  const background = currentPage && `color-mix(in srgb, ${resolve(currentPage.background, doc.tokens)} ${percent(resolve(currentPage.opacity ?? "100%", doc.tokens))}, transparent)`;
+  const board = useRef<HTMLDivElement>(null);
+  const leaveAsk = useCallback(() => api.setTool("select"), [api]);
   const single = selected.length === 1 && !editing;
+  function hit(x: number, y: number) {
+    const root = board.current;
+    if (!root) return null;
+    const origin = root.getBoundingClientRect();
+    const el = document.elementsFromPoint(origin.left + x, origin.top + y)
+      .find(node => node.hasAttribute("data-layer") && root.contains(node));
+    const layer = el && doc.elements.find(l => l.id === el.getAttribute("data-layer"));
+    if (!el || !layer) return null;
+    const box = el.getBoundingClientRect();
+    return { target: { kind: "element" as const, selector: layer.id, tag: layer.kind, text: layer.name },
+      rect: { x: box.left - origin.left, y: box.top - origin.top, width: box.width, height: box.height } };
+  }
   // After every render the layers are where React drew them, so overlays measure again.
   useLayoutEffect(() => api.relayout());
   return usePart(
@@ -194,6 +229,7 @@ function Board({ doc, page, selected, editing, api }: { doc: Document; page: str
     "board",
     {},
     {
+      ref: board,
       className: "cs-board",
       style: { background },
       children: (
@@ -207,6 +243,11 @@ function Board({ doc, page, selected, editing, api }: { doc: Document; page: str
             <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
           </World>
           <Lasso />
+          {currentPage && <>
+            <CanvasMarkup capture={captureBoard} key={page} page={currentPage} change={api.write} camera={api.camera} reference={false} readOnly={locked} />
+            <CanvasAsk locked={locked} capture={captureBoard} board={board} primary active={tool === "Ask" && !locked} setTool={leaveAsk}
+              file={file} page={currentPage} camera={api.camera} hit={hit} />
+          </>}
         </>
       ),
     },
@@ -313,7 +354,7 @@ const LayerNode = memo(function LayerNode({
       children: (
         <>
           {layer.kind === "Text" && <TextBody layer={layer} editing={editing === layer.id} api={api} />}
-          {layer.kind === "Vector" && layer.path && <VectorBody layer={layer} />}
+          {layer.kind === "Vector" && layer.path && <VectorShape layer={layer} tokens={doc.tokens} className="cs-vector" />}
           {layer.kind === "React" && <span className="cs-placeholder">React · {layer.name}</span>}
           {layer.kind === "Video" && <span className="cs-placeholder">Video · {layer.name}</span>}
           {(childMap.get(layer.id) ?? []).map((child) => (
@@ -350,17 +391,6 @@ function TextBody({ layer, editing, api }: { layer: Layer; editing: boolean; api
     >
       {layer.text}
     </span>
-  );
-}
-
-function VectorBody({ layer }: { layer: Layer }) {
-  const path = layer.path!;
-  const fill = layer.effects.find((e) => e.kind === "Fill" && e.enabled)?.fields.color ?? "none";
-  const stroke = layer.effects.find((e) => e.kind === "Stroke" && e.enabled)?.fields;
-  return (
-    <svg viewBox={`0 0 ${path.width} ${path.height}`} preserveAspectRatio="none" className="cs-vector">
-      <path d={path.d} fill={fill} fillRule={path.fillRule} stroke={stroke?.color} strokeWidth={stroke ? pixels(stroke.width ?? "1px") : 0} />
-    </svg>
   );
 }
 
@@ -420,14 +450,18 @@ function useRendered(api: Api, id: string, doc: Document) {
   return size;
 }
 
-function Inspector({ doc, selected, api }: { doc: Document; selected: string[]; api: Api }) {
-  if (selected.length === 0) return <p className="cs-empty">Select a layer to edit it.</p>;
+function Inspector({ doc, page, selected, api }: { doc: Document; page: string; selected: string[]; api: Api }) {
+  const tree = useMemo(() => pageLayers(doc.elements, page), [doc.elements, page]);
+  if (!selected.length) {
+    const current = doc.pages.find(p => p.id === page);
+    return current && <PageAppearance page={current} doc={doc} change={api.write} />;
+  }
   const layers = byId(doc);
   const many = selected.length > 1;
   const layer = layers.get(selected[0]);
   if (!layer) return null;
   return (
-    <div className="cs-inspector">
+    <>
       <section className="cs-section cs-head">
         <h2>{many ? `${selected.length} layers` : layer.kind}</h2>
         {!many && (
@@ -441,8 +475,13 @@ function Inspector({ doc, selected, api }: { doc: Document; selected: string[]; 
       </section>
       <PositionSection doc={doc} selected={selected} api={api} />
       {!many && <LayoutSection key={layer.id} doc={doc} layer={layer} api={api} />}
-      {!many && <AppearanceSection layer={layer} api={api} />}
-    </div>
+      {many ? <SelectionColors tree={tree} doc={doc} layer={selected.map(id => layers.get(id)!)} change={api.write} />
+        : <InspectorAppearance key={"paint:" + layer.id} tree={tree} doc={doc} layer={layer} change={api.write} />}
+      {!many && layer.kind === "Text" && <Section title="Text">
+        <textarea className="cs-input" aria-label="Text" value={layer.text} rows={3}
+          onChange={e => api.write(d => update(d, layer.id, l => ({ ...l, text: e.target.value })), layer.id + ":text")} />
+      </Section>}
+    </>
   );
 }
 
@@ -671,47 +710,6 @@ function Size({
         </SelectContent>
       </Select>
     </div>
-  );
-}
-
-function AppearanceSection({ layer, api }: { layer: Layer; api: Api }) {
-  const fill = layer.effects.find((e) => e.kind === "Fill");
-  const set = (patch: (l: Layer) => Layer, field: string) => api.write((d) => update(d, layer.id, patch), `${layer.id}:${field}`);
-  return (
-    <>
-      <Section title="Appearance">
-        <div className="cs-pair">
-          <Field label="Opacity">
-            <Num label="%" value={parseFloat(layer.style.opacity) || 100} min={0} max={100} onCommit={(o) => api.setStyle(layer.id, { opacity: o + "%" })} />
-          </Field>
-          <Field label="Corner radius">
-            <Num label="◜" value={pixels(layer.style.borderRadius)} min={0} onCommit={(r) => api.setStyle(layer.id, { borderRadius: r + "px" })} />
-          </Field>
-        </div>
-      </Section>
-      {fill && (
-        <Section title="Fill">
-          <label className="cs-fill">
-            <input
-              type="color"
-              value={/^#[0-9a-f]{6}$/i.test(fill.fields.color) ? fill.fields.color : "#000000"}
-              onChange={(e) =>
-                set(
-                  (l) => ({ ...l, effects: l.effects.map((x) => (x.id === fill.id ? { ...x, fields: { ...x.fields, color: e.target.value } } : x)) }),
-                  "fill",
-                )
-              }
-            />
-            <span>{fill.fields.color}</span>
-          </label>
-        </Section>
-      )}
-      {layer.kind === "Text" && (
-        <Section title="Text">
-          <textarea className="cs-input" aria-label="Text" value={layer.text} rows={3} onChange={(e) => set((l) => ({ ...l, text: e.target.value }), "text")} />
-        </Section>
-      )}
-    </>
   );
 }
 

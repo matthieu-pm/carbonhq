@@ -9,6 +9,8 @@ import { CanvasCommentTarget } from "@/lib/canvasChat";
 import { initialView, type CanvasCamera, type View } from "./canvasCamera";
 import { commentThreadText, type CommentPin, type Page } from "./document";
 
+import "./markup.css";
+
 const ink = "#168bf0";
 
 export type Capture = (area: Bounds) => React.ReactNode;
@@ -40,6 +42,13 @@ export async function snapshot(board: HTMLElement, view: View, page: Page, captu
     backgroundColor: null,
     ignoreElements: (el) => el.matches("carbon-annotate, .ce-markup, .ce-selection, .ce-frame-label, .ce-reference-label, [data-paint-start]"),
   });
+  return drawMarkup(background, view, page, rect, pin);
+}
+
+export type Snapshot = (board: HTMLElement, view: View, page: Page, rect: AnnotationRect, pin?: CommentPin) => Promise<string>;
+
+export function drawMarkup(background: HTMLCanvasElement, view: View, page: Page, rect: AnnotationRect, pin?: CommentPin) {
+  const x = view.x - rect.x, y = view.y - rect.y;
   const image = document.createElement("canvas");
   image.width = background.width;
   image.height = background.height;
@@ -72,20 +81,23 @@ export async function snapshot(board: HTMLElement, view: View, page: Page, captu
 }
 
 export function CanvasMarkup({
-  reference, capture, change,
+  reference, capture, change, readOnly = false,
   page,
   camera,
 }: {
   change: Change;
   reference: boolean;
-  capture: Capture;
+  readOnly?: boolean;
+  capture: Snapshot;
   page: Page;
-  camera: CanvasCamera;
+  camera: Pick<CanvasCamera, "get" | "subscribe">;
 }) {
   const target = useContext(CanvasCommentTarget);
   const overlay = useRef<HTMLDivElement>(null);
   const [selection, setPin] = useState<string | null>(null);
   const locked = useRef(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
   const [showResolved, setShowResolved] = useState(false);
   const [reply, setReply] = useState("");
   const visible = (p: CommentPin) => showResolved || p.status !== "resolved";
@@ -97,9 +109,8 @@ export function CanvasMarkup({
   }));
   const hasMarkup = page.strokes?.length || page.comments?.length;
   const view = useSyncExternalStore(camera.subscribe, hasMarkup ? camera.get : () => initialView);
-  useCanvasWindowPart("markup", async ({command}) => {
-    if (command.group !== "comment") throw Error("Unknown comment action.");
-    const pin = page.comments?.find(p => p.id === command.args.id);
+  async function sendThread(id: string) {
+    const pin = page.comments?.find(p => p.id === id);
     if (!pin || !target || !overlay.current) throw Error("Open the page containing this comment.");
     if (locked.current) throw Error("A comment is already being sent.");
     if (!pin.text.trim() && !pin.replies?.length) throw Error("Enter comment text before sending.");
@@ -107,14 +118,21 @@ export function CanvasMarkup({
     const width = Math.min(800, board.clientWidth), height = Math.min(600, board.clientHeight);
     const rect = { x: view.x + pin.x * view.zoom - width / 2, y: view.y + pin.y * view.zoom - height / 2, width, height };
     locked.current = true;
+    setSendError("");
+    setSending(true);
     try {
       await target.send(
         commentThreadText(pin) + "\n\nPage: " + page.name + " (" + Math.round(pin.x) + ", " + Math.round(pin.y) + ")",
-        () => snapshot(board, view, page, capture, rect, pin),
+        () => capture(board, view, page, rect, pin),
       );
     } finally {
       locked.current = false;
+      setSending(false);
     }
+  }
+  useCanvasWindowPart("markup", ({command}) => {
+    if (command.group !== "comment") throw Error("Unknown comment action.");
+    return sendThread(command.args.id);
   }, !reference);
   const left = (x: number) => view.x + view.zoom * x;
   const top = (y: number) => view.y + view.zoom * y;
@@ -155,6 +173,7 @@ export function CanvasMarkup({
           onClick={() => {
             if (!locked.current) {
               setReply("");
+              setSendError("");
               setPin(pin?.id === p.id ? null : p.id);
             }
           }}
@@ -187,15 +206,19 @@ export function CanvasMarkup({
           </div>)}
           <form onSubmit={e => {
             e.preventDefault();
-            if (!reply.trim()) return;
+            if (readOnly || !reply.trim()) return;
             const message = { author: "user", text: reply.trim(), timestamp: new Date().toISOString() };
             update(pin.id, p => ({ ...p, replies: [...(p.replies ?? []), message] }));
             setReply("");
           }}>
-            <input aria-label="Reply to thread" placeholder="Write a reply" value={reply} onChange={e => setReply(e.target.value)} />
-            <button disabled={!reply.trim()}>Reply</button>
+            <input disabled={readOnly} aria-label="Reply to thread" placeholder="Write a reply" value={reply} onChange={e => setReply(e.target.value)} />
+            <button disabled={readOnly || !reply.trim()}>Reply</button>
           </form>
-          <button className="ce-thread-status" type="button" onClick={() => update(pin.id, p => ({
+          {target && <button type="button" disabled={sending} onClick={() => {
+            void sendThread(pin.id).catch(e => setSendError(String(e)));
+          }}>{sending ? "Sending…" : "Send thread to chat"}</button>}
+          {sendError && <p role="alert">{sendError}</p>}
+          <button className="ce-thread-status" disabled={readOnly} type="button" onClick={() => update(pin.id, p => ({
             ...p, status: p.status === "resolved" ? "open" : "resolved",
           }))}>{pin.status === "resolved" ? "Reopen" : "Resolve"}</button>
         </div>

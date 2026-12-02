@@ -118,12 +118,14 @@ function ImportTheme({
 }
 
 export function CanvasTheme({
+  readOnly = false,
   doc,
   change,
   project,
   projects,
 }: {
   doc: Document;
+  readOnly?: boolean;
   change: Change;
   project: string;
   projects: Project[];
@@ -137,6 +139,7 @@ export function CanvasTheme({
     if (command.args.op === "token-search") { setSearch(command.args.query); return; }
     if (command.args.op !== "token") throw Error("Unknown Theme action.");
     const id = command.args.id;
+    if (id && readOnly) throw Error("The canvas is locked while an agent is editing.");
     if (id && !doc.tokens.some(t => t.id === id)) throw Error("Unknown token.");
     setSearch(null);
     edit(id);

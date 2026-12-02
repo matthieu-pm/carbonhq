@@ -146,6 +146,18 @@
   font-weight: 600;
   color: var(--muted-foreground);
 }
+/* The inspector stacks these beside the paint panels it shares with the old editor, so its own
+   sections take that editor's look: one heading size and one rhythm down the whole column. */
+.cs-inspector .cs-section {
+  gap: 7px;
+  padding: 11px 12px;
+  border-bottom-color: var(--hairline);
+}
+.cs-inspector .cs-section h2 {
+  font-size: var(--text-ui, 13px);
+  font-weight: 550;
+  color: var(--foreground);
+}
 .cs-pages { display: flex; flex-direction: column; gap: 1px; }
 .cs-page {
   text-align: left;
@@ -360,8 +372,6 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
 }
-.cs-fill { display: flex; align-items: center; gap: 8px; }
-.cs-fill input { width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: none; }
 .cs-handle:not([data-resize-handle="n"], [data-resize-handle="s"], [data-resize-handle="e"], [data-resize-handle="w"]) { z-index: 1; }
 
 /* Inspector, laid out like Figma's Design panel. */
@@ -545,3 +555,5 @@
   .cs-layer[data-building] { animation: none; }
   .cs-agent-cursor { transition: none; }
 }
+
+.cs-theme > .ce-heading { padding: 6px 12px; }

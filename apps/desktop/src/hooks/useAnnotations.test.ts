@@ -15,7 +15,8 @@ it("keeps batch order and composer edits when crops arrive out of order", async 
   const [reserved] = readAnnotations(key);
   expect(reserved.preparing).toBe(true);
   editAnnotation(key, reserved.id, "Edited first");
-  await addCanvasAnnotations(key, [{ ...note, note: "Second", crop: Promise.reject(Error("Capture failed")) }]);
+  expect(await addCanvasAnnotations(key, [{ ...note, note: "Second", crop: Promise.reject(Error("Capture failed")) }])).toBe(false);
+  expect(readAnnotations(key)[1].captureFailed).toBe(true);
   finish(image);
   await first;
   expect(toInputs(readAnnotations(key), a => a.imagePath)).toEqual([

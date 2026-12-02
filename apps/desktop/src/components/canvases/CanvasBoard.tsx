@@ -41,7 +41,7 @@ import {
 import { CanvasCamera, zoomAt, type View } from "./canvasCamera";
 import type { AskHit } from "@/lib/askOverlay.js";
 import { CanvasAsk } from "./CanvasAsk";
-import { CanvasMarkup } from "./CanvasMarkup";
+import { CanvasMarkup, snapshot, type Snapshot } from "./CanvasMarkup";
 import { FrameStatuses } from "./reactStatus";
 import { ReactFrame } from "./ReactFrame";
 
@@ -629,6 +629,7 @@ export function CanvasBoard({
     [showFlat, scene, visible, graphics, viewport, doc, activeLayer],
   );
   const capture = (region: Bounds) => <FrameStatuses.Provider value={null}>{scene.visible(region).map((i) => render(i.layer, false))}</FrameStatuses.Provider>;
+  const takeSnapshot: Snapshot = (root, view, page, rect, pin) => snapshot(root, view, page, capture, rect, pin);
   const labels = useMemo(
     () => (preview ?? scene).visibleLabels(viewport.area, viewport.zoom),
     [scene, preview, viewport],
@@ -714,13 +715,13 @@ export function CanvasBoard({
       <CanvasMarkup
         change={change}
         reference={reference}
-        capture={capture}
+        capture={takeSnapshot}
         key={page.id}
         page={page}
         camera={camera}
       />
       <CanvasAsk board={board} primary={askActive} active={tool === "Ask" && askActive} setTool={setTool} file={session.file}
-        page={page} camera={camera} capture={capture} hit={askHit} />
+        page={page} camera={camera} capture={takeSnapshot} hit={askHit} />
       {drag?.mode === "draw" && isShapeTool(tool) && (
         <ShapePreview tool={tool} drag={drag} board={board.current!} />
       )}

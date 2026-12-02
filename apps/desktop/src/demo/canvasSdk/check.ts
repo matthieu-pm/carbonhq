@@ -1,3 +1,4 @@
+import { clearAnnotations, readAnnotations } from "@/hooks/useAnnotations";
 import { settle } from "@ui-sdk/core/testing";
 import { newLayer, type Document } from "@/components/canvases/document";
 import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
@@ -409,9 +410,8 @@ export async function runChecks({
     await frame();
     ok("view page changes page", paged === "page-2" && !!row("Home"), String(paged));
     const pen = await refused({ op: "tool", tool: "Pen" });
-    const theme = await refused({ op: "mode", mode: "Theme" });
     const fold = await refused({ op: "tree", id: layer("Card").id, visibility: "hide" });
-    ok("what is not rebuilt is refused in words", [pen, theme, fold].every((error) => error.endsWith("is not in the new canvas editor yet.")), pen);
+    ok("what is not rebuilt is refused in words", [pen, fold].every((error) => error.endsWith("is not in the new canvas editor yet.")), pen);
     ok("an unknown layer is refused", (await refused({ op: "select", id: "nope" })).includes("Unknown layer"));
 
     await view({ op: "select", id: layer("Hero").id });
@@ -499,7 +499,7 @@ export async function runChecks({
     key(board, "f");
     const undo = await refused({ op: "undo" });
     const text = await refused({ op: "tool", tool: "Text" });
-    const toolsOff = off(button("Frame (F)")) && !off(button("Hand (H)")) && api().view().tool === "select";
+    const toolsOff = off(button("Frame")) && !off(button("Hand")) && api().view().tool === "select";
     ok("the board selects and refuses edits during a preview",
       picked && api().view().doc.elements.some((l) => l.id === title.id) && toolsOff && undo.includes("locked") && text.includes("locked"));
 
@@ -525,6 +525,239 @@ export async function runChecks({
     ok("a dropped preview restores the saved layer", !!row("Subtitle") && !document.querySelector("[data-testid=canvas-agent-notice]"));
     await view({ op: "undo" });
     ok("the board takes edits again after cancel", posterLayer(disk.read(), "Title").x === title.x);
+  });
+  await step("Ask and comments", async () => {
+    await view({ op: "page", id: "page-2" });
+    await frame();
+    await view({ op: "zoom", factor: 1.25 });
+    await view({ op: "pan", x: 16, y: 22 });
+    await frame();
+    const board = document.querySelector<HTMLElement>(".cs-board")!;
+    const pin = () => board.querySelector<HTMLButtonElement>(".ce-comment-pin");
+    const findButton = (text: string) => [...board.querySelectorAll("button")].find(b => b.textContent === text)!;
+    const origin = board.getBoundingClientRect();
+    const savedPin = () => disk.read().pages.find(p => p.id === "page-2")!.comments![0];
+    const savedCount = savedPin().replies?.length ?? 0;
+    const at = pin()!.getBoundingClientRect();
+    ok("saved pin follows the viewport", Math.abs(at.left - origin.left - (16 + 65 * 1.25)) < 1 &&
+      Math.abs(at.bottom - origin.top - (22 + 65 * 1.25)) < 1);
+    pin()!.click();
+    await frame();
+    const reply = board.querySelector<HTMLInputElement>('[aria-label="Reply to thread"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reply, "Keep this corner.");
+    reply.dispatchEvent(new Event("input", { bubbles: true }));
+    await frame();
+    findButton("Reply").click();
+    await view({ op: "save" });
+    ok("thread reply is saved through the session", savedPin().replies?.length === savedCount + 1 &&
+      savedPin().replies?.at(-1)?.text === "Keep this corner.");
+    findButton("Resolve").click();
+    await frame();
+    ok("resolving hides the saved pin", !pin());
+    findButton("Show resolved").click();
+    await frame();
+    if (!board.querySelector(".ce-comment-box")) {
+      pin()!.click();
+      await frame();
+    }
+    findButton("Reopen").click();
+    await view({ op: "save" });
+    ok("resolved threads can be shown and reopened", savedPin().status === "open");
+    findButton("Send thread to chat").click();
+    ok("the thread can be sent from its pin", await until(() => !!document.querySelector("[data-testid=sent-thread]")));
+    await canvasWindowPart("markup", { ...file, canvas: file.name, command: { group: "comment", args: { op: "send", id: "scratch-note" } } });
+    ok("comment send carries the thread and its picture", await until(() => document.querySelector("[data-testid=sent-thread]")?.textContent?.includes("Keep this corner.") === true));
+    await disk.draft(d => ({ ...d, pages: d.pages.map(p => p.id === "page-2" ? { ...p, name: "Scratch preview" } : p) }));
+    await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]"));
+    ok("an agent preview locks replies and resolving", !!board.querySelector("input[aria-label='Reply to thread']:disabled") &&
+      !!board.querySelector(".ce-thread-status:disabled") && off(button("Ask")));
+    const lockedAnnotation = await Promise.resolve().then(() => canvasWindowPart("ask", { ...file, canvas: file.name,
+      command: { group: "view", args: { op: "annotate", x: 0, y: 0, width: 10, height: 10, note: "Locked" } } })).then(() => "", String);
+    ok("view annotate respects the preview lock", lockedAnnotation.includes("locked") && !readAnnotations("demo-canvas").length);
+    await disk.drop();
+    await frame();
+    pin()!.click();
+    await frame();
+
+    clearAnnotations("demo-canvas");
+    key(board, "c");
+    await frame();
+    const overlay = board.querySelector("carbon-annotate")!.shadowRoot!;
+    const r = board.getBoundingClientRect();
+    const pick = { x: r.left + 130, y: r.top + 140 };
+    await drag(board, pick, 30, 20);
+    const note = overlay.querySelector("textarea")!;
+    note.value = "Check this region";
+    note.dispatchEvent(new Event("input"));
+    overlay.querySelector<HTMLButtonElement>('[aria-label="Save comment"]')!.click();
+    const refresh = [...document.querySelectorAll("button")].find(b => b.textContent === "Hold ⌥")!;
+    refresh.click();
+    await frame();
+    refresh.click();
+    await frame();
+    ok("Ask retains its batch when the host refreshes the same file", board.querySelector("carbon-annotate")?.shadowRoot === overlay &&
+      overlay.querySelector(".marker")?.textContent === "1");
+    for (const type of ["mousedown", "mouseup"]) pointer(board, type, pick.x, pick.y);
+    note.value = "Check this layer";
+    note.dispatchEvent(new Event("input"));
+    overlay.querySelector<HTMLButtonElement>('[aria-label="Send annotations to the chat"]')!.click();
+    await until(() => readAnnotations("demo-canvas").length === 2 && readAnnotations("demo-canvas").every(a => !a.preparing));
+    const [region, element] = readAnnotations("demo-canvas");
+    ok("Ask adds a region and a layer to the draft in order", region?.note === "Check this region" && region.target.kind === "region" &&
+      element?.target.kind === "element" && element.target.selector === layer("Lonely box").id && element.note === "Check this layer" && api().view().tool === "select");
+    ok("the region uses page coordinates at the current zoom", !!region && Math.abs(region.rect.x - (130 - 16) / 1.25) < 1 &&
+      Math.abs(region.rect.y - (140 - 22) / 1.25) < 1 && region.rect.width === 24 && region.rect.height === 16);
+    const image = new Image();
+    image.src = region?.crop?.preview ?? "";
+    await image.decode();
+    const sample = document.createElement("canvas").getContext("2d")!;
+    sample.drawImage(image, 0, 0);
+    const pixel = [...sample.getImageData(15, 10, 1, 1).data].join(",");
+    ok("the region screenshot contains the selected pixels", image.width === 30 && image.height === 20 &&
+      pixel === "47,107,255,255", pixel);
+    ok("Ask leaves the saved pin in the file", disk.read().pages.find(p => p.id === "page-2")!.comments?.length === 1 && !!element?.crop?.path);
+
+    const switchTab = [...document.querySelectorAll("button")].find(b => b.textContent === "Session tab")!;
+    switchTab.click();
+    await frame();
+    try {
+      await canvasWindowPart("ask", { ...file, canvas: file.name, command: { group: "view",
+        args: { op: "annotate", x: 10, y: 10, width: 20, height: 20, note: "Session only" } } }, true);
+      ok("view annotate goes to the session tab's composer", readAnnotations("demo-session")[0]?.note === "Session only" &&
+        !!readAnnotations("demo-session")[0]?.crop && readAnnotations("demo-canvas").length === 2);
+    } finally {
+      clearAnnotations("demo-canvas");
+      clearAnnotations("demo-session");
+      switchTab.click();
+    }
+  });
+  await step("paint and theme", async () => {
+    const labeled = <T extends HTMLElement>(name: string, root: ParentNode = document) => {
+      const el = root.querySelector<T>(`[aria-label="${name}"]`);
+      if (!el) throw Error("Missing control: " + name);
+      return el;
+    };
+    const byText = (selector: string, text: string) => {
+      const el = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.textContent?.trim() === text);
+      if (!el) throw Error("Missing " + selector + ": " + text);
+      return el;
+    };
+    const menu = async (trigger: HTMLElement, choice: string) => {
+      await click(trigger);
+      byText('[role="menuitem"]', choice).click();
+      await frame();
+    };
+    const typeField = async (input: HTMLInputElement, text: string) => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await frame();
+      return input;
+    };
+    const theme = (args: ViewAction) => canvasWindowPart("theme", { ...file, canvas: file.name, command: { group: "view", args } });
+    const closePaint = async () => { labeled("Close", document.querySelector(".cia-pop")!).click(); await frame(); };
+    await frame();
+    await view({ op: "mode", mode: "Theme" });
+    ok("view mode opens Theme", (await view({ op: "state" }))?.mode === "Theme" && !!document.querySelector(".cs-theme"));
+    await menu(byText(".cs-theme button", "Create token"), "Color");
+    const token = doc().tokens.at(-1)!;
+    await typeField(labeled<HTMLInputElement>("Name", document.querySelector(".ce-popover")!), "Accent");
+    await view({ op: "save" });
+    await typeField(labeled<HTMLInputElement>("Value", document.querySelector(".ce-popover")!), "#123456");
+    await view({ op: "save" });
+    ok("view save commits focused token fields", disk.read().tokens.some(t => t.id === token.id && t.name === "Accent" && t.value === "#123456"));
+    await theme({ op: "token", id: null });
+    await theme({ op: "token-search", query: "does not exist" });
+    ok("token search filters the sidebar", !document.querySelector('[aria-label="Edit token Accent"]'));
+    await theme({ op: "token", id: token.id });
+    ok("view token opens its editor", !!document.querySelector('.ce-popover[aria-label="Color token"]'));
+    await theme({ op: "token", id: null });
+    await menu(labeled("Add token"), "Import from DESIGN.md");
+    const importButton = byText('[role="dialog"] button', "Import tokens") as HTMLButtonElement;
+    await until(() => !importButton.disabled);
+    importButton.click();
+    ok("Theme imports project colors", await until(() => doc().tokens.some(t => t.value === "#faf8f2")));
+    await view({ op: "mode", mode: "Design" });
+    await view({ op: "select", id: null });
+    const pageColor = labeled<HTMLSelectElement>("Bind Background to token");
+    pageColor.value = "@" + token.id;
+    pageColor.dispatchEvent(new Event("change", { bubbles: true }));
+    await frame();
+    ok("page paint follows its token", doc().pages[0].background === "@" + token.id &&
+      getComputedStyle(document.querySelector(".cs-board")!).backgroundColor !== "rgba(0, 0, 0, 0)");
+    await view({ op: "undo" });
+    await view({ op: "select", id: layer("Hero").id });
+    labeled("Edit Fill").click();
+    await frame();
+    const fillType = async (type: string) => { byText('[aria-label="Fill type"] button', type).click(); await frame(); };
+    await fillType("Linear");
+    const binding = labeled<HTMLSelectElement>("Bind Start color to token");
+    binding.value = "@" + token.id;
+    binding.dispatchEvent(new Event("change", { bubbles: true }));
+    await frame();
+    const background = () => getComputedStyle(elOf("Hero")).backgroundImage;
+    ok("linear gradient resolves the bound token on the board", background().includes("linear-gradient") && background().includes("18, 52, 86"));
+    await fillType("Radial");
+    ok("radial paint changes on the board", background().includes("radial-gradient"));
+    await fillType("Image");
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 2;
+    const blob = await new Promise<Blob>(resolve => tile.toBlob(b => resolve(b!)));
+    const upload = new DataTransfer();
+    upload.items.add(new File([blob], "tile.png", { type: "image/png" }));
+    const picker = labeled<HTMLInputElement>("Fill image");
+    picker.files = upload.files;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    ok("an image fill draws the selected file", await until(() => background().includes("data:image/png")));
+    await closePaint();
+    await menu(labeled("Add stroke"), "Border");
+    await menu(labeled("Add effect"), "Drop shadow");
+    await menu(labeled("Add effect"), "Layer filter");
+    await view({ op: "save" });
+    const css = getComputedStyle(elOf("Hero"));
+    ok("stroke, shadow and filter paint and save", css.borderTopStyle === "solid" && css.boxShadow !== "none" &&
+      css.filter.includes("blur") && ["Border", "Shadow", "Filter"].every(kind => onDisk("Hero").effects.some(e => e.kind === kind)));
+    await view({ op: "undo" });
+    ok("paint uses session undo", !onDisk("Hero").effects.some(e => e.kind === "Filter"));
+    await view({ op: "redo" });
+
+    await view({ op: "select", id: layer("Blob").id });
+    labeled("Edit Fill").click();
+    await frame();
+    await fillType("Conic");
+    (await typeField(labeled<HTMLInputElement>("Start color"), "#ec2147")).blur();
+    await frame();
+    (await typeField(labeled<HTMLInputElement>("End color"), "#ec2147")).blur();
+    await frame();
+    const area = elOf("Blob").getBoundingClientRect();
+    const surface = document.querySelector(".cs-board")!.getBoundingClientRect();
+    await canvasWindowPart("ask", { ...file, canvas: file.name, command: { group: "view",
+      args: { op: "annotate", x: area.left + area.width / 2 - surface.left, y: area.top + area.height / 2 - surface.top,
+        width: 4, height: 4, note: "Vector paint" } } });
+    const vectorCrop = new Image();
+    vectorCrop.src = readAnnotations("demo-canvas").at(-1)?.crop?.preview ?? "";
+    await vectorCrop.decode();
+    const pixel = document.createElement("canvas").getContext("2d")!;
+    pixel.drawImage(vectorCrop, 0, 0);
+    const rgba = [...pixel.getImageData(1, 1, 1, 1).data].join(",");
+    ok("Ask captures the conic vector paint", rgba === "236,33,71,255", rgba);
+    clearAnnotations("demo-canvas");
+    await fillType("Linear");
+    ok("vector gradients paint the path", !!elOf("Blob").querySelector("linearGradient stop") &&
+      elOf("Blob").querySelector("path")?.getAttribute("fill")?.startsWith("url(") === true);
+    await view({ op: "save" });
+    await disk.draft(d => ({ ...d, tokens: d.tokens.map(t => t.id === token.id ? { ...t, value: "#aa0077" } : t) }));
+    await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]"));
+    await view({ op: "mode", mode: "Theme" });
+    const refusedToken = await Promise.resolve().then(() => theme({ op: "token", id: token.id })).then(() => "", String);
+    ok("preview closes paint popovers and locks token editing", !document.querySelector(".cia-pop") &&
+      !!document.querySelector(".cs-theme[inert]") && refusedToken.includes("locked"), refusedToken);
+    await disk.drop();
+    await view({ op: "mode", mode: "Design" });
+    await reopen();
+    await frame();
+    ok("reopening restores paints and tokens", disk.read().tokens.some(t => t.id === token.id && t.value === "#123456") &&
+      background().includes("data:image/png") && !!elOf("Blob").querySelector("linearGradient"));
   });
   return out;
 }

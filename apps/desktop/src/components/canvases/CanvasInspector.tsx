@@ -8,7 +8,7 @@ import type { Change } from "./CanvasTheme";
 
 import type { PageLayers } from "./graphicsScene";
 import { InspectorLayout } from "./InspectorLayout";
-import { InspectorAppearance } from "./InspectorAppearance";
+import { InspectorAppearance, PageAppearance } from "./InspectorAppearance";
 import { InspectorReact } from "./InspectorReact";
 
 export const CanvasInspector = memo(function CanvasInspector({
@@ -29,36 +29,7 @@ export const CanvasInspector = memo(function CanvasInspector({
   const [selection, setSelection] = useState<{id: string; text: string; start: number; end: number}>();
   const update = (fn: (l: Layer) => Layer) =>
     layer && change(d => editLayer(d, layer, fn));
-  if (!layer)
-    return (
-      <section className="ce-section">
-        <h3>Page</h3>
-        <Field
-          label="Background"
-          value={page.background}
-          tokens={doc.tokens}
-          kinds={["Color"]}
-          valid={(v) => CSS.supports("color", v)}
-          onChange={(background) =>
-            change((d) => ({
-              ...d,
-              pages: d.pages.map((p) => (p.id === page.id ? { ...p, background } : p)),
-            }))
-          }
-        />
-        <Field
-          label="Background opacity"
-          unit="%"
-          kinds={["Opacity"]}
-          tokens={doc.tokens}
-          value={page.opacity ?? "100%"}
-          valid={(v) => CSS.supports("opacity", v)}
-          onChange={(opacity) =>
-            change((d) => ({ ...d, pages: d.pages.map((p) => (p.id === page.id ? { ...p, opacity } : p)) }))
-          }
-        />
-      </section>
-    );
+  if (!layer) return <PageAppearance page={page} doc={doc} change={change} />;
   const range = selection?.id === layer.id && selection.text === layer.text && selection.start < selection.end ? selection : undefined;
   const selectedStyle = range ? layer.runs?.find(r => r.start <= range.start && r.end > range.start)?.style : undefined;
   const rangeFor = (key: string) =>

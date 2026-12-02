@@ -63,7 +63,7 @@ const sessionHandlers = new Map<WindowPart, Handler>();
 export function useCanvasWindowPart(part: WindowPart, handler: Handler, enabled = true) {
   const embedded = useContext(EmbeddedCanvas);
   useLayoutEffect(() => {
-    if (!enabled || (embedded && part !== "editor")) return;
+    if (!enabled || (embedded && !["editor", "markup", "ask"].includes(part))) return;
     const registry = embedded ? sessionHandlers : handlers;
     registry.set(part, handler);
     return () => {
@@ -72,7 +72,7 @@ export function useCanvasWindowPart(part: WindowPart, handler: Handler, enabled 
   }, [part, handler, enabled, embedded]);
 }
 
-const missingFeatures: Partial<Record<WindowPart, string>> = { theme: "The theme panel", palette: "Moving the toolbar", ask: "Ask" };
+const missingFeatures: Partial<Record<WindowPart, string>> = { palette: "Moving the toolbar" };
 
 export function canvasWindowPart(part: WindowPart, req: WindowRequest, embedded = false) {
   const handler = (embedded ? sessionHandlers : handlers).get(part);
@@ -80,6 +80,7 @@ export function canvasWindowPart(part: WindowPart, req: WindowRequest, embedded 
     const feature = missingFeatures[part];
     if (feature) throw Error(feature + " is not in the new canvas editor yet.");
   }
+  if (!handler && part === "theme") throw Error("Open Theme in the Canvas workspace sidebar first.");
   if (!handler) throw Error("Open the canvas " + part + " first.");
   return flushSync(() => handler(req));
 }

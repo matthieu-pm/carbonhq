@@ -51,7 +51,7 @@ import {
 } from "./doc";
 import { alignments, distances, shift, snapEdges, snapMove, union, type Line, type Rect } from "./guides";
 
-export type Tool = "select" | "hand" | Extract<LayerKind, "Frame" | "Rectangle" | "Text">;
+export type Tool = "select" | "hand" | "Ask" | Extract<LayerKind, "Frame" | "Rectangle" | "Text">;
 
 /**
  * The document is the owner's, never the editor's: an agent or another window can change the
@@ -70,6 +70,7 @@ export type CanvasEditorOptions = {
   onRedo?: () => void;
   /** Look, do not touch: an agent is drafting on this document. Panning, zooming and selecting stay. */
   locked?: boolean;
+  canAsk?: boolean;
 };
 
 type State = {
@@ -146,7 +147,7 @@ const typing = (event: Event) => {
 const innermost = (event: Event, el: Element | null | undefined) =>
   !!el && (event.target as Element | null)?.closest("[data-layer]") === el;
 
-const toolKeys: Record<string, Tool> = { v: "select", h: "hand", f: "Frame", r: "Rectangle", t: "Text" };
+const toolKeys: Record<string, Tool> = { c: "Ask", v: "select", h: "hand", f: "Frame", r: "Rectangle", t: "Text" };
 
 export const handles: Exclude<ResizeHandle, "move">[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -159,7 +160,7 @@ export const guideSlots = 16;
  */
 export const canvasEditor = definePrimitive({
   name: "canvas-editor",
-  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean" },
+  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean", canAsk: "boolean" },
   state: (options: CanvasEditorOptions): State => ({
     ...derive(options.document, options.document.pages[0]?.id ?? ""),
     page: options.document.pages[0]?.id ?? "",
@@ -199,9 +200,10 @@ export const canvasEditor = definePrimitive({
     }
     // A document the editor did not ask for: an undo, an agent's edit, a reload. Whatever
     // pointed at a layer or page that is gone lets go of it.
-    context.onOptions(({ document: doc, locked }) => {
+    context.onOptions(({ document: doc, locked, canAsk }) => {
       const s = get();
-      if (doc === s.doc) return;
+      const tool = (locked && s.tool !== "hand") || (s.tool === "Ask" && !canAsk) ? "select" : s.tool;
+      if (doc === s.doc && tool === s.tool) return;
       const ids = new Set(doc.elements.map((l) => l.id));
       const kept = (keys: string[]) => (keys.every((k) => ids.has(k)) ? keys : keys.filter((k) => ids.has(k)));
       const page = doc.pages.some((p) => p.id === s.page) ? s.page : (doc.pages[0]?.id ?? "");
@@ -210,7 +212,7 @@ export const canvasEditor = definePrimitive({
         page,
         selected: kept(s.selected),
         building: kept(s.building),
-        tool: locked && s.tool !== "hand" ? "select" : s.tool,
+        tool,
         editing: !locked && s.editing && ids.has(s.editing) ? s.editing : null,
         hovered: s.hovered && ids.has(s.hovered) ? s.hovered : null,
         agentTarget: s.agentTarget && ids.has(s.agentTarget) ? s.agentTarget : null,
@@ -478,6 +480,12 @@ export const canvasEditor = definePrimitive({
 
     return {
       viewport,
+      camera: {
+        get: viewport.get,
+        subscribe: (notify: () => void) => context.store.subscribe((_, __, changed) => {
+          if (changed.includes("viewport")) notify();
+        }),
+      },
       selection,
       lasso,
       move,
@@ -594,6 +602,7 @@ export const canvasEditor = definePrimitive({
       /** Selects layers from outside a press: an agent's `view select`, or a host's own list. */
       select: (ids: string[]) => context.store.set({ selected: ids, editing: null }),
       setTool(tool: Tool) {
+        if (tool === "Ask" && !context.options().canAsk) return;
         if (!frozen() || tool === "select" || tool === "hand") context.store.set({ tool });
       },
       setPage(page: string) {
@@ -622,7 +631,7 @@ export const canvasEditor = definePrimitive({
       },
       keydown(event: KeyboardEvent) {
         // A handle, a tree row or a layer already took the key; see `innermost`.
-        if (typing(event) || event.defaultPrevented) return;
+        if (get().tool === "Ask" || typing(event) || event.defaultPrevented || (event.target as Element | null)?.closest(".ce-markup, carbon-annotate")) return;
         const { selected } = get();
         // Keys that change layers answer only from the board and the layers tree: the root also
         // holds the inspector and whatever the host floats over the stage, and Delete pressed on
@@ -675,15 +684,17 @@ export const canvasEditor = definePrimitive({
         return () => observer.disconnect();
       },
       on: {
-        wheel: (event, { api }) => api.viewport.wheel(event as WheelEvent),
+        wheel: (event, { api }) => {
+          if (!(event.target as Element)?.closest(".ce-comment-box")) api.viewport.wheel(event as WheelEvent);
+        },
         keydown: (event, { api }) => {
-          if (!typing(event)) api.viewport.keydown(event as KeyboardEvent);
+          if (!typing(event) && !(event.target as Element)?.closest(".ce-markup")) api.viewport.keydown(event as KeyboardEvent);
         },
         pointerdown: (e, { el, api, store }) => {
           const event = e as PointerEvent;
           const { tool, panning } = store.get();
           if (event.button === 1 || tool === "hand" || panning) return api.viewport.pointerdown(event);
-          if (event.button !== 0 || !el) return;
+          if (event.button !== 0 || !el || tool === "Ask") return;
           if (tool !== "select") return api.create(tool, api.viewport.toCanvas(event.clientX, event.clientY));
           // Presses on layers and handles bubble here too (see `innermost`); only empty board starts a lasso.
           if (event.target !== el) return;
