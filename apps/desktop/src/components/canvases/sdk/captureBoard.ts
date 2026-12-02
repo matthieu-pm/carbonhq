@@ -1,4 +1,8 @@
+import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { drawMarkup, type Snapshot } from "../CanvasMarkup";
+import type { Layer } from "../document";
 
 /** What a video shows now: its current frame once one is decoded, its poster before. */
 function still(video: HTMLVideoElement | undefined) {
@@ -13,13 +17,38 @@ function still(video: HTMLVideoElement | undefined) {
   return video.poster || undefined;
 }
 
-export const captureBoard: Snapshot = async (board, view, page, rect, pin) => {
+export async function captureBoard(
+  layers: Layer[],
+  draw: (layers: Layer[]) => ReactNode,
+  ...[board, view, page, rect, pin]: Parameters<Snapshot>
+) {
   // Freeze the layers before loading the renderer. The reader can change pages while it renders.
-  const source = board.querySelector<HTMLElement>(".cs-world .cs-layers") ?? board.querySelector<HTMLElement>(".cs-world");
+  const source = board.querySelector<HTMLElement>(".cs-world .cs-layers");
   if (!source) throw Error("Open the canvas before taking a screenshot.");
   const world = source.cloneNode(false) as HTMLElement;
-  for (const layer of source.children) {
-    if (!layer.hasAttribute("data-layer")) continue;
+  const mounted = new Map(Array.from(source.children, node => [node.getAttribute("data-layer"), node]));
+  const copies = new Map<string, Node>();
+  const missing = layers.filter(layer => !mounted.has(layer.id));
+  if (missing.length) {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      flushSync(() => root.render(draw(missing)));
+      for (const node of host.children) {
+        const id = node.getAttribute("data-layer");
+        if (id) copies.set(id, node.cloneNode(true));
+      }
+    } finally {
+      root.unmount();
+    }
+  }
+  for (const { id } of layers) {
+    const layer = mounted.get(id);
+    if (!layer) {
+      const copy = copies.get(id);
+      if (copy) world.append(copy);
+      continue;
+    }
     const copy = layer.cloneNode(true) as HTMLElement;
     // A cloned video has no frame loaded, so the renderer would draw it empty.
     const live = layer.querySelectorAll("video");
@@ -52,4 +81,4 @@ export const captureBoard: Snapshot = async (board, view, page, rect, pin) => {
   } finally {
     surface.remove();
   }
-};
+}

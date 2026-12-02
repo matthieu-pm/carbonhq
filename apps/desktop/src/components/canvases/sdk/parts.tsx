@@ -59,14 +59,15 @@ import {
 } from "@/components/canvases/layoutModel";
 import { canvasEditor, guideSlots, handles, hugePage, type CanvasEditorOptions, type Tool } from "./primitive";
 import { captureBoard } from "./captureBoard";
+import { intersects, paintBounds, type Area } from "./paintBounds";
 import { VectorTools } from "./VectorTools";
 import { changeShapeCount } from "../shapeTools";
-import { byId, childrenOf, inFlow, sized, soleLayer, update } from "./doc";
+import { ancestorsOf, byId, childrenOf, inFlow, sized, soleLayer, update } from "./doc";
 import { plainText, selectionIn, withoutFiller } from "./editableText";
 import { editText, segments, spanStyle } from "../textRuns.js";
 import { TypographySection } from "../InspectorTypography";
 import { CanvasAsk } from "../CanvasAsk";
-import { CanvasMarkup } from "../CanvasMarkup";
+import { CanvasMarkup, type Snapshot } from "../CanvasMarkup";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
 import type { CanvasFile } from "@/lib/canvasFile";
 import { InspectorAppearance, PageAppearance } from "../InspectorAppearance";
@@ -329,25 +330,30 @@ function Board({ file }: { file: CanvasFile }) {
   const { doc, page, tool, selected, editing, api, locked } = useEditor();
   // Memoized so a selection or tool change leaves every layer's props, and its memo, alone.
   const children = useMemo(() => childrenOf(doc, page), [doc, page]);
+  const roots = useMemo(() => (children.get(null) ?? []).map(layer => ({
+    layer, bounds: paintBounds(layer, children, doc.tokens),
+  })), [children, doc.tokens]);
   const board = useRef<HTMLDivElement>(null);
   const area = useDrawnArea(api, board);
   // Only the top-level layers near the screen are drawn, as Paper draws its canvas; a layer
   // being worked on stays, so its overlays and drags always have an element to measure.
   // The walk over the page runs when the view moves or the document changes; a selection only
   // adds its own layers to what is already in view.
-  const inView = useMemo(() => {
-    if (!area) return new Set<string>();
-    const shown = new Set<string>();
-    for (const l of children.get(null) ?? []) {
-      const b = api.layerBox(l.id);
-      if (b && b.x <= area.right && b.y <= area.bottom && b.x + b.width >= area.left && b.y + b.height >= area.top) shown.add(l.id);
-    }
-    return shown;
-  }, [children, area, api]);
+  const inView = useMemo(() => new Set(area
+    ? roots.filter(({ bounds }) => intersects(bounds, area)).map(({ layer }) => layer.id)
+    : []), [roots, area]);
   const drawn = useMemo(() => {
-    const kept = new Set([...selected, editing]);
+    const kept = new Set((editing ? [...selected, editing] : selected).map(id => ancestorsOf(doc, id).at(-1) ?? id));
     return (children.get(null) ?? []).filter((l) => inView.has(l.id) || kept.has(l.id));
-  }, [children, inView, selected, editing]);
+  }, [children, doc, inView, selected, editing]);
+  const capture = useCallback<Snapshot>((board, view, page, rect, pin) => {
+    const left = (rect.x - view.x) / view.zoom, top = (rect.y - view.y) / view.zoom;
+    const area = { left, top, right: left + Math.ceil(rect.width) / view.zoom, bottom: top + Math.ceil(rect.height) / view.zoom };
+    const layers = roots.filter(({ bounds }) => intersects(bounds, area)).map(({ layer }) => layer);
+    return captureBoard(layers, (missing) => missing.map(layer =>
+      <LayerNode key={layer.id} layer={layer} doc={doc} childMap={children} editing={null} />,
+    ), board, view, page, rect, pin);
+  }, [roots, children, doc]);
   const currentPage = doc.pages.find((p) => p.id === page);
   const background = currentPage && `color-mix(in srgb, ${resolve(currentPage.background, doc.tokens)} ${percent(resolve(currentPage.opacity ?? "100%", doc.tokens))}, transparent)`;
   const leaveAsk = useCallback(() => api.setTool("select"), [api]);
@@ -393,8 +399,8 @@ function Board({ file }: { file: CanvasFile }) {
           <Lasso />
           <VectorTools board={board} doc={doc} page={page} tool={tool} selected={selected} editing={editing} locked={locked} api={api} />
           {currentPage && <>
-            <CanvasMarkup capture={captureBoard} key={page} page={currentPage} change={api.write} camera={api.camera} reference={false} readOnly={locked} />
-            <CanvasAsk locked={locked} capture={captureBoard} board={board} primary active={tool === "Ask" && !locked} setTool={leaveAsk}
+            <CanvasMarkup capture={capture} key={page} page={currentPage} change={api.write} camera={api.camera} reference={false} readOnly={locked} />
+            <CanvasAsk locked={locked} capture={capture} board={board} primary active={tool === "Ask" && !locked} setTool={leaveAsk}
               file={file} page={currentPage} camera={api.camera} hit={hit} />
           </>}
         </>
@@ -403,8 +409,6 @@ function Board({ file }: { file: CanvasFile }) {
     "div",
   );
 }
-
-type Area = { left: number; top: number; right: number; bottom: number };
 
 /**
  * The part of the page worth drawing: the screen and half a screen past each edge. It moves only when
@@ -529,7 +533,7 @@ const LayerNode = memo(function LayerNode({
   doc: Document;
   childMap: Map<string | null, Layer[]>;
   editing: string | null;
-  api: Api;
+  api?: Api;
 }) {
   const flow = inFlow(doc, layer);
   const style = useMemo((): CSSProperties => {
@@ -549,7 +553,9 @@ const LayerNode = memo(function LayerNode({
         {layer.kind === "Text" && <TextBody layer={layer} editing={editing === layer.id} api={api} />}
         {layer.kind === "Vector" && layer.path && <VectorShape layer={layer} tokens={doc.tokens} className="cs-vector" />}
         {layer.kind === "React" && <span className="cs-placeholder">React · {layer.name}</span>}
-        {layer.kind === "Video" && <VideoBody key={layer.video} layer={layer} />}
+        {layer.kind === "Video" && (api
+          ? <VideoBody key={layer.video} layer={layer} />
+          : layer.poster && <img className="cs-video" src={layer.poster} alt="" />)}
         {(childMap.get(layer.id) ?? []).map((child) => (
           <LayerNode key={child.id} layer={child} doc={doc} childMap={childMap} editing={editing} api={api} />
         ))}
@@ -557,7 +563,7 @@ const LayerNode = memo(function LayerNode({
     ),
     [layer, doc, childMap, editing, api],
   );
-  const attach = useCallback((el: HTMLDivElement | null) => (el ? api.attach(el, layer.id) : undefined), [api, layer.id]);
+  const attach = useCallback((el: HTMLDivElement | null) => (el ? api?.attach(el, layer.id) : undefined), [api, layer.id]);
   return (
     <div ref={attach} className="cs-layer" style={style} tabIndex={-1} data-layer={layer.id} data-kind={layer.kind}>
       {children}
@@ -614,7 +620,7 @@ function VideoBody({ layer }: { layer: Layer }) {
  * the runs with the text through `editText`, the way the Typography box does, so a styled word
  * stays styled when the reader types around or inside it. The edit lands once, on blur.
  */
-function TextBody({ layer, editing, api }: { layer: Layer; editing: boolean; api: Api }) {
+function TextBody({ layer, editing, api }: { layer: Layer; editing: boolean; api?: Api }) {
   const ref = useRef<HTMLSpanElement>(null);
   // The layer as typed so far; the DOM is the browser's while editing, so React stays out of it.
   const typed = useRef<Layer | null>(null);
@@ -673,9 +679,9 @@ function TextBody({ layer, editing, api }: { layer: Layer; editing: boolean; api
       onBlur={() => {
         const next = typed.current;
         typed.current = null;
-        if (next && (next.text !== layer.text || next.runs !== layer.runs))
+        if (next && api && (next.text !== layer.text || next.runs !== layer.runs))
           api.write((d) => update(d, layer.id, (l) => ({ ...l, text: next.text, runs: next.runs })), layer.id + ":text");
-        api.edit(null);
+        api?.edit(null);
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") e.currentTarget.blur();

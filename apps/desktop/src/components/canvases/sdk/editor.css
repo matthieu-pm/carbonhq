@@ -233,7 +233,14 @@
 .cs-board[data-tool="Text"] { cursor: text; }
 .cs-world { transform-origin: 0 0; }
 
-.cs-layer { outline: none; border-radius: var(--ce-layer-radius, 0px); }
+.cs-layer {
+  outline: none;
+  border-radius: var(--ce-layer-radius, 0px);
+  --resize-x: initial;
+  --resize-y: initial;
+  --resize-width: initial;
+  --resize-height: initial;
+}
 .cs-layer[data-lassoed] { box-shadow: 0 0 0 calc(1px / var(--canvas-zoom)) var(--ring); }
 .cs-text { display: block; outline: none; min-width: 1ch; }
 .cs-text[contenteditable] { cursor: text; caret-color: currentColor; }

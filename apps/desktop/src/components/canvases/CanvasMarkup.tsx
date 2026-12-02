@@ -1,9 +1,6 @@
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
 import { useContext, useRef, useState, useSyncExternalStore } from "react";
-import { flushSync } from "react-dom";
-import { createRoot } from "react-dom/client";
 import type { Change } from "./CanvasTheme";
-import type { Bounds } from "./pageLayers";
 import type { AnnotationRect } from "@/types/events";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
 import { initialView, type CanvasCamera, type View } from "./canvasCamera";
@@ -12,38 +9,6 @@ import { commentThreadText, type CommentPin, type Page } from "./document";
 import "./markup.css";
 
 const ink = "#168bf0";
-
-export type Capture = (area: Bounds) => React.ReactNode;
-
-export async function snapshot(board: HTMLElement, view: View, page: Page, capture: Capture, rect: AnnotationRect, pin?: CommentPin) {
-  const { default: render } = await import("html2canvas-pro");
-  const width = Math.max(1, Math.ceil(rect.width)), height = Math.max(1, Math.ceil(rect.height));
-  const x = view.x - rect.x, y = view.y - rect.y;
-  const background = await render(board, {
-    onclone: (_, clone) => {
-      const world = clone.querySelector<HTMLElement>(".ce-world");
-      if (world) {
-        world.style.transform = `translate(${x}px, ${y}px) scale(${view.zoom})`;
-        const host = world.ownerDocument.createElement("div");
-        const preview = createRoot(host);
-        try {
-          flushSync(() => preview.render(capture({ x: -x / view.zoom, y: -y / view.zoom,
-            w: width / view.zoom, h: height / view.zoom })));
-          world.replaceChildren(...Array.from(host.children, child => child.cloneNode(true)));
-        } finally {
-          preview.unmount();
-        }
-      }
-    },
-    width,
-    height,
-    scale: 1,
-    logging: false,
-    backgroundColor: null,
-    ignoreElements: (el) => el.matches("carbon-annotate, .ce-markup, .ce-selection, .ce-frame-label, .ce-reference-label, [data-paint-start]"),
-  });
-  return drawMarkup(background, view, page, rect, pin);
-}
 
 export type Snapshot = (board: HTMLElement, view: View, page: Page, rect: AnnotationRect, pin?: CommentPin) => Promise<string>;
 

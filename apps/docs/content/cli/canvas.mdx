@@ -66,11 +66,13 @@ carbon canvas --canvas "$canvas" export-jsx "$frame" | jq -r .data.jsx > Checkou
 carbon canvas --canvas "$canvas" layer html --replace "$frame" --file Checkout.jsx
 ```
 
-An element that keeps the `id` it was exported with keeps its layer, so the edit changes only what you changed. A vector keeps its path and paint, a video its file and a React layer its code; change those with their own commands. Elements without a known id become new layers, except a root with no `id` at all: it takes the replaced layer's id, so the selection and later commands still find it, but nothing else of the old layer. JSX values must be literals: strings, numbers, and objects or arrays of them. Nothing in the file runs. HTML and JSX each accept up to 5 MB, since images travel as data URLs.
+An element that keeps its exported `id` keeps its layer. This preserves a vector's path and paint, a video's file, and a React layer's code and CSS. Width and height keep their authored values, including percentages, `auto`, and `fit-content`. Effects and gradient stops keep their IDs in order, and disabled effects stay in place. Elements without a known ID become new layers. A root with no `id` reuses the replaced layer's ID, so the selection and later commands can still find it.
 
-Styles map onto the canvas: a `background` of colors, gradients or embedded images becomes fills, and `box-shadow`, `filter`, `backdrop-filter`, `border`, `outline` and `-webkit-text-stroke` become effects. `position: absolute` with `left` and `top` in pixels places a layer in a frame without auto layout. Text takes `<br>` and styled `<span>` runs. Unsupported declarations fail the whole group.
+React layers export as component wrappers in `data.jsx` with source and CSS in `data.files`, even when you export a single React layer. Use `layer info ID` to read its source and CSS directly. For JSX you write by hand, use one element or a default-exported function that returns one directly. JSX values must be literals. Nothing in the file runs. HTML and JSX each accept up to 5 MB. JSX, `--replace`, and markup over 512 KiB require protocol v31, including in previews.
 
-When the canvas is open in Carbon, every command first saves what you changed in the editor, so reads and edits work on what is on screen. `view selection` lists the layers selected in the open editor.
+Styles map onto the canvas: a `background` of colors, gradients or embedded images becomes fills, and `box-shadow`, `filter`, `backdrop-filter`, `border`, `outline` and `-webkit-text-stroke` become effects. Reuse the token variables shown in the export. Tokens with the same name get distinct aliases, and a fill can bind its color and opacity separately. `position: absolute` with `left` and `top` in pixels places a layer in a frame without auto layout. Text takes `<br>` and styled `<span>` runs. Unsupported declarations fail the whole group.
+
+Commands that read or edit the saved document first flush pending editor saves. A save conflict, error, or timeout stops the command. A closed canvas can still be read or edited. `view selection` lists the selection on the editor's active page.
 
 ## Add a React component
 

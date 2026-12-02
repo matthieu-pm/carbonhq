@@ -197,9 +197,11 @@ export function useCanvasTransfer({
     save: (format: "png" | "svg" | "pdf") => void save(format).catch(fail),
     events: {
       onPaste: (e: React.ClipboardEvent) => {
-        const target = e.target as HTMLElement;
+        const target = e.target;
         if (
-          target.closest("input,textarea,[contenteditable=true],.ce-composer") ||
+          !(target instanceof Element) ||
+          (target instanceof HTMLElement && target.isContentEditable) ||
+          target.closest("input,textarea,.ce-composer") ||
           !(target === root.current || target.closest(surface.board + "," + surface.layers))
         )
           return;

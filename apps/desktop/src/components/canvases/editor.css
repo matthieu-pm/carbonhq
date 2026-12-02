@@ -193,63 +193,6 @@
   opacity: 0.4;
   cursor: default;
 }
-.ce-board {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  overflow: clip;
-  isolation: isolate;
-  touch-action: none;
-  user-select: none;
-  outline: none;
-}
-.ce-board[data-tool="Hand"] {
-  cursor: grab;
-}
-.ce-board[data-tool="Hand"]:active {
-  cursor: grabbing;
-}
-.ce-board:is([data-tool="Frame"], [data-tool="Rectangle"], [data-tool="Text"], [data-tool="Line"], [data-tool="Arrow"], [data-tool="Ellipse"], [data-tool="Polygon"], [data-tool="Star"]) {
-  cursor: crosshair;
-}
-.ce-world {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-}
-.ce-frame-label {
-  position: absolute;
-  transform-origin: 0 0;
-  max-width: 240px;
-  padding: 0 0 4px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11px;
-  color: #d5d5d5;
-  text-shadow: 0 1px 2px #333;
-}
-.ce-react-frame { display: block; border: 0; background: transparent; color-scheme: normal; }
-.ce-react-frame[hidden] { display: none; }
-.ce-react-frame[data-live="false"] { pointer-events: none; }
-.ce-react-error {
-  position: absolute;
-  inset: 0;
-  overflow: auto;
-  padding: 8px 10px;
-  background: #2a1414;
-  color: #ffb4ab;
-  font: 11px/1.45 var(--font-mono);
-  white-space: pre-wrap;
-}
-.ce-react-error[data-hug="true"] { position: static; width: max-content; max-width: 360px; }
-.ce-selection[data-live] { border-width: 2px; }
-.ce-selection{
-  position: absolute;
-  border: 1px solid #4b93ff;
-  pointer-events: none;
-}
 .ce-section {
   display: grid;
   gap: 7px;
@@ -391,30 +334,6 @@
   }
 }
 
-.ce-world {
-  width: 100%;
-  height: 100%;
-}
-.ce-world [data-layer] {
-  border-radius: var(--ce-layer-radius, 0px);
-}
-
-.ce-board[aria-label="DOM reference board"] {
-  border-left: 1px solid var(--hairline);
-}
-.ce-reference-label {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 3px 7px;
-  color: var(--foreground);
-  background: var(--background);
-  border-radius: var(--radius-md);
-  pointer-events: none;
-}
-
-.ce-board[data-tool="Pen"] { cursor: crosshair; }
-.ce-board[data-tool="Pencil"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='m3 21 2-6L17 3l4 4L9 19z' fill='white' stroke='black'/%3E%3C/svg%3E") 3 21, crosshair; }
 .ce-vector-anchor:hover { fill: #bad6ff; }
 .ce-vector-segment:hover { stroke: #498bff44; cursor: copy; }
 

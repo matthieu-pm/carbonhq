@@ -3,7 +3,7 @@ import { settle } from "@ui-sdk/core/testing";
 import { newEffect, newLayer, type Document, type Layer } from "@/components/canvases/document";
 import { exportCode } from "@/components/canvases/codeExport";
 import { importHtml } from "@/components/canvases/htmlImport";
-import { flushCanvasDocument } from "@/components/canvases/useCanvasDocument";
+import { flushCanvasDocument, openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
 import { canvasWindowPart, type ViewAction } from "@/lib/canvasWindow";
 import type { CanvasFile } from "@/lib/canvasFile";
@@ -11,7 +11,6 @@ import { agentBuildsPoster } from "./agentRun";
 import { posterLayers } from "./poster";
 import { editablePaths } from "@/components/canvases/vectorEdit";
 
-const frame = settle;
 type At = { x: number; y: number };
 
 function pointer(el: Element, type: string, x: number, y: number, extra: PointerEventInit = {}) {
@@ -80,12 +79,19 @@ const nextFrame = () =>
     });
   });
 
+async function frame() {
+  if (document.visibilityState === "visible") return settle();
+  await nextFrame();
+  await nextFrame();
+}
+
 const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.style.display !== "none");
 
 /** The demo's faked file, as the checks reach it: read what is saved, and edit it behind the editor's back. */
 export type Disk = {
   read(): Document;
   saves(): number;
+  threadCrop(): string;
   /** `seen` tells the session, as the server's `doc_changed` does; unseen, the next save conflicts. */
   edit(apply: (doc: Document) => Document, seen: boolean): Promise<void>;
   /** An agent's preview: `draft` edits it as one `carbon canvas preview layer …` does, `commit` saves it, `drop` cancels it. */
@@ -352,6 +358,109 @@ export async function runChecks({
     ok("the selection survives it", selectedNames().join() === "Hero", selectedNames().join(", "));
   });
 
+  await step("editor regressions", async () => {
+    const original = disk.read();
+    const title = layer("Title").id;
+    for (const [target, text] of [[elOf("Hero"), "Click another layer"], [board, "Click empty board"]] as const) {
+      elOf("Title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await frame();
+      document.execCommand("insertText", false, text);
+      await click(target);
+      ok(text + " saves the inline draft", await until(() => onDisk("Title").text === text), onDisk("Title").text);
+    }
+
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8"/></svg>';
+    elOf("Title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await frame();
+    const editor = elOf("Title").querySelector<HTMLElement>("[contenteditable]")!;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", svg);
+    const nativePaste = editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    if (nativePaste) document.execCommand("insertText", false, svg);
+    await click(board);
+    ok("SVG pasted into text remains text", nativePaste && await until(() => onDisk("Title").text === svg)
+      && doc().elements.length === original.elements.length);
+
+    api().select([layer("Home").id]);
+    await frame();
+    const se = document.querySelector('.cs-handle[data-resize-handle="se"]')!;
+    const childBox = () => {
+      const { left, top, width, height } = getComputedStyle(elOf("Card"));
+      return [left, top, width, height].join(" ");
+    };
+    const before = childBox();
+    const release = await hold(se, center(se), 50, 25);
+    ok("resizing a frame leaves its child's draft box alone", before === childBox(), before + " → " + childBox());
+    await release();
+    await flushCanvasDocument(file);
+
+    api().select([title]);
+    elOf("Title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    pointer(elOf("Title"), "pointerover", 0, 0);
+    await frame();
+    await disk.edit(d => ({ ...d, elements: d.elements.map(l => l.id === title ? { ...l, page: "page-2", parent: null } : l) }), true);
+    ok("moving a layer to another page clears its editor state", await until(() => {
+      const state = api().view();
+      const surface = document.querySelector(".cs-board")!;
+      return state.page === "page-1" && !state.selected.length && !surface.querySelector("[contenteditable]") && !shown(".cs-hover").length;
+    }));
+    await disk.edit(() => original, true);
+    await frame();
+  });
+
+  await step("culling and pending import", async () => {
+    const original = disk.read();
+    const outside = newLayer("Frame", "page-1", null, 5000, 40);
+    outside.style.overflow = "visible";
+    const inside = newLayer("Rectangle", outside.page, outside.id, -4940, 20);
+    const clipped = newLayer("Frame", "page-1", null, 5000, 440);
+    const clippedChild = newLayer("Rectangle", clipped.page, clipped.id, 0, 0);
+    await disk.edit(d => ({ ...d, elements: [...d.elements, outside, inside, clipped, clippedChild] }), true);
+    api().viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+    const node = (l: Layer) => document.querySelector<HTMLElement>(`[data-layer="${l.id}"]`);
+    ok("overflow artwork draws even when its frame is off screen", await until(() => !!node(inside) &&
+      Math.abs(node(inside)!.getBoundingClientRect().left - board.getBoundingClientRect().left - 60) < 1));
+    ok("a wholly off-screen clipped frame is culled", !node(clipped));
+    api().select([clippedChild.id]);
+    ok("a selected descendant keeps its off-screen ancestor mounted", await until(() => !!node(clipped) && !!node(clippedChild)));
+
+    const session = openCanvasDocument(file);
+    const pending = newLayer("Text", "page-1", null, 0, 0);
+    pending.text = "Pending import ".repeat(120_000);
+    const stream = Blob.prototype.stream;
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let held = false;
+    // At this size the real import validator must read the compressed document.
+    Blob.prototype.stream = function () {
+      const source = stream.call(this);
+      if (held || this.size < 1 << 20) return source;
+      held = true;
+      return source.pipeThrough(new TransformStream({ async transform(chunk, controller) {
+        await gate;
+        controller.enqueue(chunk);
+      } }));
+    };
+    const importResult = session.importLayers("page-1", null, [pending]).then(() => "", String);
+    try {
+      if (!held) throw Error("The import did not wait for size validation.");
+      await disk.draft(d => ({ ...d, pages: d.pages.map(p => ({ ...p, name: p.name + " preview" })) }));
+      if (!await until(() => !!session.get().preview)) throw Error("The preview did not open.");
+      release();
+      const refusal = await importResult;
+      ok("a preview that starts during import validation keeps both the lock and saved layers",
+        refusal.includes("preview") && !!session.get().preview && !doc().elements.some(l => l.id === pending.id) &&
+        !disk.read().elements.some(l => l.id === pending.id), refusal);
+    } finally {
+      Blob.prototype.stream = stream;
+      release();
+      await importResult;
+      await disk.drop();
+      await disk.edit(() => original, true);
+      api().fit();
+    }
+  });
+
   await step("conflict", async () => {
     await disk.edit(moved("Back", 5), false);
     const lost = onDisk("Back").x;
@@ -584,6 +693,48 @@ export async function runChecks({
     });
     ok("every top-level layer in the demo round-trips", others.length === 0, others.slice(0, 4).join("; "));
 
+    const responsive = newLayer("Frame", home.page, home.id, 12, 15);
+    Object.assign(responsive.style, { width: "50%", height: "auto" });
+    const react = newLayer("React", home.page, responsive.id, 0, 0);
+    react.code = 'export default function Message() { return <div><p>Hello</p></div>; }';
+    react.css = "p { color: red }";
+    react.style.height = "fit-content";
+    const paint = newLayer("Rectangle", home.page, responsive.id, 0, 48);
+    const shadow = newEffect("Shadow");
+    shadow.enabled = false;
+    paint.effects.unshift(shadow);
+    const gradient = paint.effects[1];
+    Object.assign(gradient.fields, { type: "Radial", color: "@brand", opacity: "@fade", end: "#fafafa", angle: "75deg" });
+    gradient.stops = [{ id: "mid", color: "@named-color", at: "40%" }];
+    paint.style.borderRadius = "@named-radius";
+    const fixtures: Document = { ...saved, elements: [...saved.elements, responsive, react, paint], tokens: [
+      { id: "brand", name: "Brand primary", kind: "Color", value: "#123456" },
+      { id: "fade", name: "Shared token", kind: "Opacity", value: "40%" },
+      { id: "named-color", name: "Shared token", kind: "Color", value: "#dd5544" },
+      { id: "named-radius", name: "Shared token", kind: "Radius", value: "6px" },
+    ] };
+    const roundTrip = (root: Layer) => {
+      const exported = exportCode(fixtures, root, {});
+      const copy = structuredClone(fixtures);
+      importHtml(copy, { markup: exported.jsx, replace: root.id });
+      return { copy, ...exported };
+    };
+    const nested = roundTrip(responsive);
+    const rootReact = roundTrip(react);
+    const reactDiff = [...differences([react], nested.copy), ...differences([react], rootReact.copy)];
+    ok("React source, CSS and layer survive nested and root exports", !reactDiff.length &&
+      nested.files["CanvasLayer1.tsx"] === react.code && rootReact.files["CanvasLayer0.tsx"] === react.code &&
+      rootReact.files["CanvasLayer0.css"] === react.css, reactDiff.join("; "));
+    const responsiveDiff = differences([responsive], nested.copy);
+    ok("authored percentage and auto sizes survive a selected child export", !responsiveDiff.length, responsiveDiff.join("; "));
+    const paintDiff = differences([paint], nested.copy);
+    ok("token-bound paint, opacity and radius round-trip with all effect and stop IDs", !paintDiff.length, paintDiff.join("; "));
+    const painted = structuredClone(fixtures);
+    importHtml(painted, { markup: nested.jsx.replace(' 40%,', ' 45%,'), replace: responsive.id });
+    const changedGradient = painted.elements.find(l => l.id === paint.id)?.effects[1];
+    ok("editing a gradient stop in CSS keeps its id and the hidden effect fields", changedGradient?.id === gradient.id &&
+      changedGradient.fields.angle === "75deg" && changedGradient.stops?.[0].id === "mid" && changedGradient.stops[0].at === "45%");
+
     const edited = jsx.replace('{"Good morning"}', '{"Good evening"}').replace('"background":"#ff7a45"', '"background":"linear-gradient(90deg, #ff7a45, #2f6bff)"');
     const next = structuredClone(saved);
     importHtml(next, { markup: edited, replace: home.id });
@@ -640,8 +791,14 @@ export async function runChecks({
     await view({ op: "select", id: layer("Hero").id });
     const x = onDisk("Hero").x;
     key(document.querySelector(".cs-board")!, "ArrowRight");
-    await flushCanvasDocument(file);
-    ok("an agent command saves the editor's pending edit first", onDisk("Hero").x === x + 1, `${x} → ${onDisk("Hero").x}`);
+    const receipt = await flushCanvasDocument(file);
+    ok("an agent command saves the editor's pending edit first", receipt.status === "saved" && onDisk("Hero").x === x + 1, `${x} → ${onDisk("Hero").x}`);
+    ok("a clean editor confirms the current revision", (await flushCanvasDocument(file)).status === "clean");
+    await disk.edit(moved("Hero", 20), false);
+    key(document.querySelector(".cs-board")!, "ArrowRight");
+    const rejected = await flushCanvasDocument(file).then(() => "", String);
+    ok("agent flush refuses a save conflict", rejected.includes("conflict") && onDisk("Hero").x === x + 21, rejected);
+    await view({ op: "reload" });
   });
 
   // Last, since it leaves the board on the Poster page. An agent's preview, on the real session path.
@@ -692,48 +849,6 @@ export async function runChecks({
     const built = (d: Document) => d.elements.filter((l) => l.page === "page-poster").length;
     ok("saving the preview writes the file", built(disk.read()) === expected && built(doc()) === expected, `${built(disk.read())} layers on disk`);
     ok("the preview did not go through the editor's save", disk.saves() === saves, `${disk.saves() - saves} editor saves`);
-
-    const responsive = newLayer("Frame", home.page, home.id, 12, 15);
-    Object.assign(responsive.style, { width: "50%", height: "auto" });
-    const react = newLayer("React", home.page, responsive.id, 0, 0);
-    react.code = 'export default function Message() { return <div><p>Hello</p></div>; }';
-    react.css = "p { color: red }";
-    react.style.height = "fit-content";
-    const paint = newLayer("Rectangle", home.page, responsive.id, 0, 48);
-    const shadow = newEffect("Shadow");
-    shadow.enabled = false;
-    paint.effects.unshift(shadow);
-    const gradient = paint.effects[1];
-    Object.assign(gradient.fields, { type: "Radial", color: "@brand", opacity: "@fade", end: "#fafafa", angle: "75deg" });
-    gradient.stops = [{ id: "mid", color: "@named-color", at: "40%" }];
-    paint.style.borderRadius = "@named-radius";
-    const fixtures: Document = { ...saved, elements: [...saved.elements, responsive, react, paint], tokens: [
-      { id: "brand", name: "Brand primary", kind: "Color", value: "#123456" },
-      { id: "fade", name: "Shared token", kind: "Opacity", value: "40%" },
-      { id: "named-color", name: "Shared token", kind: "Color", value: "#dd5544" },
-      { id: "named-radius", name: "Shared token", kind: "Radius", value: "6px" },
-    ] };
-    const roundTrip = (root: Layer) => {
-      const exported = exportCode(fixtures, root, {});
-      const copy = structuredClone(fixtures);
-      importHtml(copy, { markup: exported.jsx, replace: root.id });
-      return { copy, ...exported };
-    };
-    const nested = roundTrip(responsive);
-    const rootReact = roundTrip(react);
-    const reactDiff = [...differences([react], nested.copy), ...differences([react], rootReact.copy)];
-    ok("React source, CSS and layer survive nested and root exports", !reactDiff.length &&
-      nested.files["CanvasLayer1.tsx"] === react.code && rootReact.files["CanvasLayer0.tsx"] === react.code &&
-      rootReact.files["CanvasLayer0.css"] === react.css, reactDiff.join("; "));
-    const responsiveDiff = differences([responsive], nested.copy);
-    ok("authored percentage and auto sizes survive a selected child export", !responsiveDiff.length, responsiveDiff.join("; "));
-    const paintDiff = differences([paint], nested.copy);
-    ok("token-bound paint, opacity and radius round-trip with all effect and stop IDs", !paintDiff.length, paintDiff.join("; "));
-    const painted = structuredClone(fixtures);
-    importHtml(painted, { markup: nested.jsx.replace(' 40%,', ' 45%,'), replace: responsive.id });
-    const changedGradient = painted.elements.find(l => l.id === paint.id)?.effects[1];
-    ok("editing a gradient stop in CSS keeps its id and the hidden effect fields", changedGradient?.id === gradient.id &&
-      changedGradient.fields.angle === "75deg" && changedGradient.stops?.[0].id === "mid" && changedGradient.stops[0].at === "45%");
 
     const posterLayer = (d: Document, name: string) => d.elements.find((l) => l.page === "page-poster" && l.name === name)!;
     const title = posterLayer(doc(), "Title");
@@ -820,6 +935,24 @@ export async function runChecks({
     ok("the thread can be sent from its pin", await until(() => !!document.querySelector("[data-testid=sent-thread]")));
     await canvasWindowPart("markup", { ...file, canvas: file.name, command: { group: "comment", args: { op: "send", id: "scratch-note" } } });
     ok("comment send carries the thread and its picture", await until(() => document.querySelector("[data-testid=sent-thread]")?.textContent?.includes("Keep this corner.") === true));
+    const sampleThread = async () => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + disk.threadCrop();
+      await image.decode();
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.canvas.width = image.width;
+      ctx.canvas.height = image.height;
+      ctx.drawImage(image, 0, 0);
+      return [...ctx.getImageData(Math.floor(image.width / 2) + 12, Math.floor(image.height / 2), 1, 1).data].join(",");
+    };
+    const visiblePixel = await sampleThread();
+    await view({ op: "pan", x: 5016, y: 5022 });
+    const culled = await until(() => !board.querySelector(`[data-layer="${layer("Lonely box").id}"]`));
+    await canvasWindowPart("markup", { ...file, canvas: file.name, command: { group: "comment", args: { op: "send", id: "scratch-note" } } });
+    const offscreenPixel = await sampleThread();
+    ok("a saved comment's crop includes artwork after it leaves the viewport", culled &&
+      visiblePixel === "47,107,255,255" && offscreenPixel === visiblePixel, visiblePixel + " → " + offscreenPixel);
+    await view({ op: "pan", x: 16, y: 22 });
     await disk.draft(d => ({ ...d, pages: d.pages.map(p => p.id === "page-2" ? { ...p, name: "Scratch preview" } : p) }));
     await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]"));
     ok("an agent preview locks replies and resolving", !!board.querySelector("input[aria-label='Reply to thread']:disabled") &&

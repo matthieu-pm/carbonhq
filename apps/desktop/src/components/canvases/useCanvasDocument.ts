@@ -235,11 +235,13 @@ export class CanvasSession {
   private async checkedLayerEdit<T>(edit: (doc: Document) => { elements: Layer[]; value: T }) {
     for (;;) {
       const doc = this.snapshot.doc;
+      if (this.snapshot.preview) throw Error("Wait for the canvas preview to finish before editing layers.");
       if (this.loading || this.discardingDraft || !doc || !this.writer) throw Error("Reopen the canvas to edit its layers.");
       const { elements, value } = edit(doc);
       const next = { ...doc, elements };
       await checkCanvasImportSize(next, this.args());
       if (this.snapshot.doc !== doc) continue;
+      if (this.snapshot.preview) throw Error("Wait for the canvas preview to finish before editing layers.");
       if (this.loading || this.discardingDraft || !this.writer) throw Error("Reopen the canvas to edit its layers.");
       this.change(() => next);
       return value;
@@ -295,6 +297,16 @@ export class CanvasSession {
     });
     return this.writing;
   }
+  /** Gives the agent a receipt only after the open canvas has caught up with disk. */
+  async flushForAgent() {
+    const pending = this.snapshot.doc !== this.persisted || !!this.writing;
+    if (pending) await this.flush();
+    if (this.snapshot.conflict) throw Error("Resolve the canvas save conflict in the editor and try again.");
+    if (this.snapshot.error) throw Error(this.snapshot.error);
+    if (!this.snapshot.doc || this.loading || this.snapshot.doc !== this.persisted)
+      throw Error("The canvas is still loading or saving. Try again.");
+    return pending ? "saved" as const : "clean" as const;
+  }
   private async saveChanges() {
     this.update({ saving: true, error: "" });
     try {
@@ -337,8 +349,7 @@ export function relocateCanvasDocument(file: CanvasFile, destination: CanvasFile
 export async function flushCanvasDocument(file: CanvasFile) {
   const session = open.get(canvasKey(file));
   if (!session) return { open: false };
-  await session.flush();
-  return { open: true, conflict: session.get().conflict };
+  return { open: true, status: await session.flushForAgent() };
 }
 
 export function openCanvasDocument(file: CanvasFile) {

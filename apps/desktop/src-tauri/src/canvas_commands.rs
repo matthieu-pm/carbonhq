@@ -312,21 +312,49 @@ fn trim_history(history: &mut VecDeque<Edit>, budget: usize) {
     }
 }
 
-/// Preserve compare-and-save semantics across CLI, desktop and other servers.
-/// Saves what the reader changed in the open editor before an agent reads or edits the file,
-/// so both work on what is on screen. The editor debounces its saves, so without this an agent
-/// reads a step behind and its write later meets the reader's save as a conflict. No app, a
-/// closed canvas or a slow answer all mean there is nothing to wait for.
-async fn flush_editor(req: &CanvasRequest) {
+/// The editor must finish its debounced save before the agent reads the file.
+async fn flush_editor(req: &CanvasRequest) -> Result<()> {
     #[cfg(any(feature = "desktop", feature = "serve"))]
     if let Some(canvas) = &req.canvas {
         let args = json!({"project": req.project, "folder": req.folder, "canvas": canvas, "command": {"group": "flush"}});
-        let _ = tokio::time::timeout(Duration::from_secs(3), crate::serve::host_call("canvas_view", args)).await;
+        let reply = tokio::time::timeout(
+            Duration::from_secs(3),
+            crate::serve::host_call("canvas_view", args),
+        )
+        .await
+        .context("Timed out waiting for the open canvas to save. Try again.")?;
+        if let Some(reply) = reply {
+            let receipt = reply.map_err(|err| {
+                anyhow!(
+                    "Could not flush the open canvas: {}",
+                    err.as_str().unwrap_or("Canvas window request failed")
+                )
+            })?;
+            check_flush_receipt(&receipt)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "desktop", feature = "serve"))]
+fn check_flush_receipt(receipt: &Value) -> Result<()> {
+    if receipt["open"].as_bool() == Some(true) {
+        ensure!(
+            receipt["conflict"].as_bool() != Some(true),
+            "Resolve the canvas save conflict in the editor and try again."
+        );
+        if let Some(error) = receipt["error"].as_str() {
+            anyhow::bail!("Could not flush the open canvas: {error}");
+        }
+    }
+    match (receipt["open"].as_bool(), receipt["status"].as_str()) {
+        (Some(false), _) | (Some(true), Some("saved" | "clean")) => Ok(()),
+        _ => anyhow::bail!("The canvas editor did not confirm its changes were saved."),
     }
 }
 
 async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
-    flush_editor(&req).await;
+    flush_editor(&req).await?;
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
     let input = source(&req).await?;
     let _writer = lock_document(&key).await;
@@ -499,7 +527,7 @@ async fn preview(
     use carbon_proto::canvas::PreviewAction::*;
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
     if DRAFTS.lock().await.get(&key).is_none() {
-        flush_editor(&req).await;
+        flush_editor(&req).await?;
     }
     let slot = DRAFTS
         .lock()
@@ -820,6 +848,7 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         }
         StoreGenerated { page, image, layer, fill, .. } => {
             ensure!(req.revision.is_none(), "--revision is not supported for generated image placement");
+            flush_editor(&req).await?;
             return place_generated_png(
                 req.project.clone(), req.folder.clone(),
                 req.canvas.clone().context("Choose a canvas with --canvas")?,
@@ -955,6 +984,28 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[cfg(any(feature = "desktop", feature = "serve"))]
+    #[test]
+    fn open_editor_must_confirm_a_saved_or_clean_canvas() {
+        for receipt in [
+            json!({"open": false}),
+            json!({"open": true, "status": "saved"}),
+            json!({"open": true, "status": "clean"}),
+        ] {
+            assert!(check_flush_receipt(&receipt).is_ok(), "{receipt}");
+        }
+        for receipt in [
+            json!({"open": true, "status": "error"}),
+            json!({"ok": true}),
+        ] {
+            assert!(check_flush_receipt(&receipt).is_err(), "{receipt}");
+        }
+        let conflict = check_flush_receipt(&json!({"open": true, "conflict": true})).unwrap_err();
+        assert!(conflict.to_string().contains("save conflict"));
+        let error = check_flush_receipt(&json!({"open": true, "error": "disk full"})).unwrap_err();
+        assert!(error.to_string().contains("disk full"));
+    }
 
     #[cfg(any(feature = "desktop", feature = "serve"))]
     #[tokio::test]

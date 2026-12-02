@@ -102,6 +102,7 @@ const projects = [{ name: "Demo", path: file.project, space: null, lastSelected:
 // `draft` is an agent's preview, kept beside the file as the server keeps it: the document with
 // its unsaved edits, and the content it was drafted on.
 const stored = { content: JSON.stringify(doc), saves: 0, draft: null as { base: string; content: string; owner: string } | null };
+let threadCrop = "";
 // `?load=/abs/path.canvas.json` starts the faked file from a real canvas, to reproduce what a reader sees.
 const load = new URLSearchParams(location.search).get("load");
 if (load) stored.content = await (await fetch("/@fs" + load)).text();
@@ -122,6 +123,7 @@ if (large) {
 const agentSession = "demo-claude";
 const told = () => openCanvasDocument(file).load(true);
 const disk: Disk = {
+  threadCrop: () => threadCrop,
   read: () => JSON.parse(stored.content) as Document,
   saves: () => stored.saves,
   // An edit made behind the editor's back, as an agent's `carbon canvas layer …` would. Seen, the
@@ -264,7 +266,8 @@ function Demo() {
         {annotations.length > 0 && <div><DraftAnnotationPill items={annotations} draftKey={draftKey} /></div>}
         {sent && <output data-testid="sent-thread">{sent}</output>}
         <CanvasCommentTarget.Provider value={{ draftKey, send: async (text, capture) => {
-          if (!(await capture()).startsWith("iVBOR")) throw Error("Missing thread screenshot.");
+          threadCrop = await capture();
+          if (!threadCrop.startsWith("iVBOR")) throw Error("Missing thread screenshot.");
           setSent(text);
         } }}>
         <div className="flex min-h-0 flex-1">

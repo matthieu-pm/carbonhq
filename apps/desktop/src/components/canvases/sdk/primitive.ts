@@ -261,19 +261,20 @@ export const canvasEditor = definePrimitive({
     context.onOptions(({ document: doc, locked, canAsk }) => {
       const s = get();
       const tool = (locked && s.tool !== "hand") || (s.tool === "Ask" && !canAsk) ? "select" : s.tool;
-      if (doc === s.doc && tool === s.tool) return;
-      const ids = new Set(doc.elements.map((l) => l.id));
-      const kept = (keys: string[]) => (keys.every((k) => ids.has(k)) ? keys : keys.filter((k) => ids.has(k)));
+      if (doc === s.doc && tool === s.tool && !(locked && s.editing)) return;
       const page = doc.pages.some((p) => p.id === s.page) ? s.page : (doc.pages[0]?.id ?? "");
+      const index = byId(doc);
+      const onPage = (id: string) => index.get(id)?.page === page;
+      const kept = (keys: string[], has: (id: string) => boolean) => (keys.every(has) ? keys : keys.filter(has));
       context.store.set({
         ...derive(doc, page),
         page,
-        selected: kept(s.selected),
-        building: kept(s.building),
+        selected: kept(s.selected, onPage),
+        building: kept(s.building, (id) => index.has(id)),
         tool,
-        editing: !locked && s.editing && ids.has(s.editing) ? s.editing : null,
-        hovered: s.hovered && ids.has(s.hovered) ? s.hovered : null,
-        agentTarget: s.agentTarget && ids.has(s.agentTarget) ? s.agentTarget : null,
+        editing: !locked && s.editing && onPage(s.editing) ? s.editing : null,
+        hovered: s.hovered && onPage(s.hovered) ? s.hovered : null,
+        agentTarget: s.agentTarget && index.has(s.agentTarget) ? s.agentTarget : null,
       });
     });
     const layers = () => byId(get().doc);
@@ -700,11 +701,6 @@ export const canvasEditor = definePrimitive({
       },
       followLasso: (event: PointerEvent, done: boolean) => lassoTo(event, done),
       cancelLasso: () => context.store.set({ lasso: null }),
-      /** A layer's box on its parent, with the size the board last measured for one CSS sizes. */
-      layerBox: (key: string) => {
-        const layer = layers().get(key);
-        return layer && boxOf(layer, measured.get(key));
-      },
       /** Has the overlays measure the board again; see `State.layout`. */
       relayout: () => context.store.set({ layout: get().layout + 1 }),
       /** The rendered box of a layer inside its parent, for fields whose CSS says hug or fill. */
@@ -812,7 +808,7 @@ export const canvasEditor = definePrimitive({
         if (!frozen() || tool === "select" || tool === "hand") context.store.set({ tool });
       },
       setPage(page: string) {
-        context.store.set({ ...derive(get().doc, page), page, selected: [], editing: null });
+        context.store.set({ ...derive(get().doc, page), page, selected: [], editing: null, hovered: null });
         // The new page's layers mount on the next render; open it once they have.
         requestAnimationFrame(open);
       },
@@ -944,6 +940,11 @@ export const canvasEditor = definePrimitive({
           if (tool !== "select") return api.startDrawing(event, el);
           // The nearest layer is the one pressed, a nested one before its frame.
           const layer = (event.target as Element).closest<HTMLElement>("[data-layer]");
+          if (editing && editing !== layer?.dataset.layer && (layer || event.target === el)) {
+            const active = el.ownerDocument.activeElement;
+            if (active instanceof HTMLElement && active.isContentEditable && active.closest("[data-layer]")?.getAttribute("data-layer") === editing)
+              active.blur();
+          }
           if (layer && el.contains(layer)) {
             const key = layer.dataset.layer!;
             if (editing === key) return;
