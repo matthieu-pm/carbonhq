@@ -1,8 +1,30 @@
 # Carbon
 
-A desktop home for your coding agents. Carbon wraps coding-agent CLIs (Claude
-Code, Codex, fx, pi and Grok Build) in a native chat UI. Run many sessions at
-once, optionally in separate worktrees, with diff, PR, issue and browser views.
+Carbon is a macOS workspace for Claude Code, Codex, Grok Build, pi, and fx.
+Run coding agents side by side in a native chat UI, give sessions separate Git
+worktrees, and review files, diffs, pull requests, issues, and browser previews
+without leaving the app.
+
+[Download for macOS][download] · [Website][website] · [Docs][docs] · [Changelog][changelog] · [Releases][releases]
+
+## See Carbon in action
+
+[![Watch the Carbon product video](apps/web/public/evolution/films/product-video.jpg)](apps/web/public/evolution/films/product-video.mp4)
+
+- [Product video](apps/web/public/evolution/films/product-video.mp4) (0:59)
+- [November launch film](apps/web/public/evolution/films/launch-november.mp4) (0:45)
+- [Launch film: Crew Cut](apps/web/public/evolution/films/launch-crew-cut.mp4) (1:05)
+
+## Try Carbon
+
+1. [Download Carbon for macOS][download].
+2. Install and sign in to at least one [supported agent CLI][agents]. Carbon uses
+   the agent already installed on your machine.
+3. Open a project in Carbon and start a session.
+
+See the [installation guide][install] for setup, the [server guide][server] for
+remote and headless use, and the [design workspace][design] for Carbon’s canvas.
+Report bugs or request features in [GitHub Issues][issues].
 
 Carbon is based on [Dray](https://github.com/monorepo-labs/dray) by yogesharc,
 used under the Apache License 2.0 (see [LICENSE](LICENSE)).
@@ -102,3 +124,14 @@ Models are `handy-computer`'s GGUF conversions from Hugging Face, CC-BY-4.0
 with their base models' terms. The dictation sounds are
 [Handy](https://github.com/cjpais/Handy)'s marimba pair, by CJ Pais, MIT.
 Handy's name and brand assets are not used here.
+
+[download]: https://carbonhq.sh/download
+[website]: https://carbonhq.sh/
+[docs]: https://carbonhq.sh/docs
+[changelog]: https://carbonhq.sh/changelog
+[releases]: https://github.com/matthieu-pm/carbonhq/releases
+[agents]: https://carbonhq.sh/docs/using-carbon/agents
+[install]: https://carbonhq.sh/docs/get-started/install
+[server]: https://carbonhq.sh/docs/server
+[design]: https://carbonhq.sh/design-workspace
+[issues]: https://github.com/matthieu-pm/carbonhq/issues
