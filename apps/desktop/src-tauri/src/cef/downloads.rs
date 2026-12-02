@@ -12,8 +12,14 @@ use tempfile::TempDir;
 
 type Key = (i32, u32);
 
+#[derive(Default)]
+struct Downloads {
+    items: HashMap<Key, Download>,
+    closing: HashMap<i32, Box<dyn FnOnce()>>,
+}
+
 thread_local! {
-    static DOWNLOADS: RefCell<HashMap<Key, Download>> = RefCell::default();
+    static DOWNLOADS: RefCell<Downloads> = RefCell::default();
 }
 
 struct Download {
@@ -22,7 +28,24 @@ struct Download {
     file: Destination,
     progress: Option<i32>,
     callback: Option<DownloadItemCallback>,
-    cancelling: bool,
+    stop: Option<Stop>,
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Cancel,
+    TabClosed,
+}
+
+impl Stop {
+    fn update(self) -> Update<'static> {
+        match self {
+            Self::Cancel => Update::Canceled,
+            Self::TabClosed => Update::Failed {
+                error: "The browser tab closed before the download finished.",
+            },
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -62,6 +85,11 @@ impl Download {
     fn publish(&self, key: Key, update: Update<'_>) {
         publish(&self.session, key, &self.name, update);
     }
+
+    fn request_stop(&mut self, reason: Stop) -> Option<DownloadItemCallback> {
+        self.stop.get_or_insert(reason);
+        self.callback.take()
+    }
 }
 
 wrap_download_handler! {
@@ -89,10 +117,15 @@ wrap_download_handler! {
         ) -> i32 {
             let (Some(item), Some(callback)) = (item, callback) else { return 1 };
             let key = (self.tab, item.id());
+            if DOWNLOADS.with_borrow(|downloads| downloads.closing.contains_key(&self.tab)) {
+                return 1;
+            }
             // Chromium can restart the same download after a dropped connection.
             let retry = DOWNLOADS.with_borrow(|downloads| {
-                downloads.get(&key).map(|download| {
-                    (!download.cancelling).then(|| download.file.staged.to_str().map(CefString::from)).flatten()
+                downloads.items.get(&key).map(|download| {
+                    download.file.staged.to_str()
+                        .filter(|_| download.stop.is_none())
+                        .map(CefString::from)
                 })
             });
             if let Some(path) = retry {
@@ -129,10 +162,10 @@ wrap_download_handler! {
                 file,
                 progress: None,
                 callback: None,
-                cancelling: false,
+                stop: None,
             };
             download.publish(key, Update::Receiving { progress: None });
-            DOWNLOADS.with_borrow_mut(|downloads| downloads.insert(key, download));
+            DOWNLOADS.with_borrow_mut(|downloads| downloads.items.insert(key, download));
             callback.cont(Some(&path), 0);
             1
         }
@@ -155,11 +188,11 @@ wrap_download_handler! {
                 _ => None,
             };
             let pending_cancel = DOWNLOADS.with_borrow_mut(|downloads| {
-                let download = downloads.get_mut(&key)?;
+                let download = downloads.items.get_mut(&key)?;
                 if download.callback.is_none() {
                     download.callback = callback.cloned();
                 }
-                if download.cancelling {
+                if download.stop.is_some() {
                     return download.callback.take();
                 }
                 if download.progress != progress {
@@ -176,11 +209,11 @@ wrap_download_handler! {
 }
 
 fn finish(key: Key, item: &DownloadItem) {
-    let Some(download) = DOWNLOADS.with_borrow_mut(|downloads| downloads.remove(&key)) else {
+    let Some(download) = DOWNLOADS.with_borrow_mut(|downloads| downloads.items.remove(&key)) else {
         return;
     };
-    if download.cancelling {
-        download.publish(key, Update::Canceled);
+    if let Some(reason) = download.stop {
+        download.publish(key, reason.update());
     } else if item.is_complete() != 0 {
         let full_path = CefString::from(&item.full_path()).to_string();
         match download.file.commit(Path::new(&full_path)) {
@@ -203,6 +236,11 @@ fn finish(key: Key, item: &DownloadItem) {
                 error: "The download was interrupted. Try downloading the file again.",
             },
         );
+    }
+    drop(download);
+    let tab = key.0;
+    if DOWNLOADS.with_borrow(|downloads| downloads.closing.contains_key(&tab)) {
+        let _ = super::on_main(move || close_if_ready(tab));
     }
 }
 
@@ -238,12 +276,12 @@ impl Destination {
         }
         let from = CString::new(self.staged.as_os_str().as_bytes())?;
         let mut path = self.path.clone();
-        let stem = self
+        let mut stem = self
             .path
             .file_stem()
             .and_then(|name| name.to_str())
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let extension = self
+        let mut extension = self
             .path
             .extension()
             .and_then(|extension| extension.to_str());
@@ -254,10 +292,19 @@ impl Destination {
                 return Ok(path);
             }
             let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::AlreadyExists {
-                return Err(error);
+            match error.raw_os_error() {
+                Some(libc::EEXIST) => copy += 1,
+                Some(libc::ENAMETOOLONG) if copy > 0 => {
+                    if let Some((end, _)) = stem.char_indices().next_back() {
+                        stem = &stem[..end];
+                    } else if let Some(ext) = extension {
+                        extension = ext.char_indices().next_back().map(|(end, _)| &ext[..end]);
+                    } else {
+                        return Err(error);
+                    }
+                }
+                _ => return Err(error),
             }
-            copy += 1;
             let name = match extension {
                 Some(ext) => format!("{stem} ({copy}).{ext}"),
                 None => format!("{stem} ({copy})"),
@@ -269,7 +316,7 @@ impl Destination {
 
 /// Keeps Chromium's callbacks alive while an unseen tab has a pending download.
 pub(super) fn active(tab: i32) -> bool {
-    DOWNLOADS.with_borrow(|downloads| downloads.keys().any(|key| key.0 == tab))
+    DOWNLOADS.with_borrow(|downloads| downloads.items.keys().any(|key| key.0 == tab))
 }
 
 /// Cancels an active download that belongs to the requesting browser session.
@@ -282,10 +329,10 @@ pub(super) fn cancel(session_id: String, id: String) -> Result<(), String> {
     super::on_main(move || {
         let callback = DOWNLOADS.with_borrow_mut(|downloads| {
             let download = downloads
+                .items
                 .get_mut(&key)
                 .filter(|download| download.session == session_id)?;
-            download.cancelling = true;
-            download.callback.take()
+            download.request_stop(Stop::Cancel)
         });
         if let Some(callback) = callback {
             callback.cancel();
@@ -293,25 +340,50 @@ pub(super) fn cancel(session_id: String, id: String) -> Result<(), String> {
     })
 }
 
-/// CEF stops sending download updates when the originating browser closes.
-pub(super) fn close_tab(tab: i32) {
-    let closing = DOWNLOADS.with_borrow_mut(|downloads| {
-        downloads
-            .extract_if(|key, _| key.0 == tab)
-            .collect::<Vec<_>>()
+/// Keep the native view attached until Chromium has acknowledged cancellation.
+pub(super) fn close_after_downloads(tab: i32, close: impl FnOnce() + 'static) {
+    let (previous, callbacks) = DOWNLOADS.with_borrow_mut(|downloads| {
+        let previous = downloads.closing.insert(tab, Box::new(close));
+        let callbacks = downloads
+            .items
+            .iter_mut()
+            .filter(|(key, _)| key.0 == tab)
+            .filter_map(|(_, download)| download.request_stop(Stop::TabClosed))
+            .collect::<Vec<_>>();
+        (previous, callbacks)
     });
-    for (key, download) in closing {
-        if let Some(callback) = &download.callback {
+    drop(previous);
+    for callback in callbacks {
+        callback.cancel();
+    }
+    close_if_ready(tab);
+}
+
+fn close_if_ready(tab: i32) {
+    if !active(tab) {
+        let close = DOWNLOADS.with_borrow_mut(|downloads| downloads.closing.remove(&tab));
+        if let Some(close) = close {
+            close();
+        }
+    }
+}
+
+/// Handles a browser destroyed without waiting for its native view to close.
+pub(super) fn close_tab(tab: i32) {
+    let (close, closing) = DOWNLOADS.with_borrow_mut(|downloads| {
+        let close = downloads.closing.remove(&tab);
+        let closing = downloads
+            .items
+            .extract_if(|key, _| key.0 == tab)
+            .collect::<Vec<_>>();
+        (close, closing)
+    });
+    drop(close);
+    for (key, mut download) in closing {
+        if let Some(callback) = download.request_stop(Stop::TabClosed) {
             callback.cancel();
         }
-        let update = if download.cancelling {
-            Update::Canceled
-        } else {
-            Update::Failed {
-                error: "The browser tab closed before the download finished.",
-            }
-        };
-        download.publish(key, update);
+        download.publish(key, download.stop.unwrap_or(Stop::TabClosed).update());
     }
 }
 
@@ -360,5 +432,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
         assert_eq!(fs::read_to_string(first_path).unwrap(), "first");
         assert_eq!(fs::read_to_string(second_path).unwrap(), "second");
+    }
+    #[test]
+    fn adding_a_suffix_to_a_max_length_name_keeps_the_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let stem = "a".repeat(251);
+        let path = dir.path().join(format!("{stem}.txt"));
+        fs::write(&path, "original").unwrap();
+
+        let download = Destination::prepare(path.clone()).unwrap();
+        fs::write(&download.staged, "duplicate").unwrap();
+        let saved = download.commit(&download.staged).unwrap();
+
+        assert_eq!(saved, dir.path().join(format!("{} (1).txt", &stem[..247])));
+        assert_eq!(fs::read_to_string(path).unwrap(), "original");
+        assert_eq!(fs::read_to_string(saved).unwrap(), "duplicate");
     }
 }

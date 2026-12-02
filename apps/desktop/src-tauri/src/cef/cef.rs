@@ -1344,12 +1344,13 @@ wrap_life_span_handler! {
                 .and_then(|b| b.host())
                 .map(|h| h.window_handle() as usize)
                 .unwrap_or(0);
-            if view != 0 {
-                let view: &NSView = unsafe { &*(view as *const NSView) };
-                // A removed responder leaves the window holding focus itself,
-                // where no chord reaches the document or Chromium until a click.
-                refocus_webview(view);
-                view.removeFromSuperview();
+            if let Some(view) = unsafe { objc2::rc::Retained::retain(view as *mut NSView) } {
+                downloads::close_after_downloads(self.tab, move || {
+                    // A removed responder leaves the window holding focus itself,
+                    // where no chord reaches the document or Chromium until a click.
+                    refocus_webview(&view);
+                    view.removeFromSuperview();
+                });
             }
             1
         }

@@ -105,6 +105,7 @@ const TOOL_BTN = "hover:bg-foreground/10 aria-expanded:bg-foreground/10";
 /// A raised round fill on the URL row: the navigation group, Ask, the address
 /// and the buttons at the end all share it, so the row reads as one set.
 const GROUP = "flex h-8 items-center rounded-full bg-foreground/7";
+const END_BUTTON = cn(GROUP, "shrink-0 hover:bg-foreground/12 @max-[360px]:size-6");
 
 /// An icon button inside a group, round like the group it sits in.
 const ROUND_BTN = cn(TOOL_BTN, "rounded-full");
@@ -674,7 +675,7 @@ function Chrome({
               if (current) setDraft(null);
             }}
             className={cn(
-              "h-8 w-full truncate rounded-full bg-foreground/7 px-4 text-ui outline-none transition-colors placeholder:text-muted-foreground",
+              "h-8 w-full truncate rounded-full bg-foreground/7 px-4 text-ui outline-none transition-colors placeholder:text-muted-foreground @max-[360px]:px-2",
               // No hover wash: leaving the field downward lands on the native
               // page view, so the webview never hears the pointer go and
               // `:hover` sticks.
@@ -714,14 +715,14 @@ function Chrome({
             </ul>
           )}
         </form>
-        <div className="flex flex-1 basis-0 items-center justify-end gap-1.5">
+        <div className="flex flex-1 basis-0 items-center justify-end gap-1.5 @max-[360px]:gap-1">
           {onChat && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className={cn(GROUP, "shrink-0 hover:bg-foreground/12")}
+                  className={END_BUTTON}
                   aria-label="Chat"
                   onClick={onChat}
                 >
@@ -966,7 +967,7 @@ function DownloadsMenu({ sessionId, downloads }: { sessionId: string; downloads:
         <Button
           variant="ghost"
           size="icon"
-          className={cn(GROUP, "shrink-0 hover:bg-foreground/12", open && "bg-foreground/12", active && "text-(--accent-mention)")}
+          className={cn(END_BUTTON, open && "bg-foreground/12", active && "text-(--accent-mention)")}
           aria-label="Downloads"
           aria-haspopup="menu"
           aria-expanded={open}
@@ -1037,7 +1038,7 @@ function MoreMenu({
         <Button
           variant="ghost"
           size="icon"
-          className={cn(GROUP, "shrink-0 hover:bg-foreground/12", open && "bg-foreground/12")}
+          className={cn(END_BUTTON, open && "bg-foreground/12")}
           aria-label="More"
           aria-haspopup="menu"
           aria-expanded={open}
