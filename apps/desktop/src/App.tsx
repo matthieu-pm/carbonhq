@@ -3922,8 +3922,7 @@ function App() {
         {dock.side.includes("browser") && (
           <SessionToolBody side={dock.active === "browser" ? sideHost : null} full={false}>
             <Suspense fallback={null}><BrowserPane sessionId={browserSessionId}
-              active={sessionToolsVisible && dock.active === "browser" && !fullBrowserOpen} mode="panel"
-              onChat={openBrowserChat} /></Suspense>
+              active={sessionToolsVisible && dock.active === "browser" && !fullBrowserOpen} mode="panel" /></Suspense>
           </SessionToolBody>
         )}
         {[...dock.side, ...dock.full].map((tab) => {
@@ -3961,7 +3960,6 @@ function App() {
             sessionId={browserSessionId}
             active={fullBrowserOpen}
             mode="full"
-            onChat={openBrowserChat}
           />
         </MountOnce>
       </TabBody>

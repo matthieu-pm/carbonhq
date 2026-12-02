@@ -1070,6 +1070,10 @@ pub fn run() {
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_cancel_download,
             #[cfg(all(feature = "cef", target_os = "macos"))]
+            cef::browser_downloads,
+            #[cfg(all(feature = "cef", target_os = "macos"))]
+            cef::browser_download_action,
+            #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_move,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_nav,

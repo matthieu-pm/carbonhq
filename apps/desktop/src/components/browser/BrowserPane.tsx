@@ -1,15 +1,12 @@
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  ArrowDown,
   ArrowLeft,
   ArrowRight,
-  CircleArrowDown,
   Check,
   Copy,
   Globe,
-  MessageSquare,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -22,6 +19,7 @@ import {
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import AgentBeam from "@/components/browser/AgentBeam";
+import BrowserDownloads, { BrowserDownloadNotice } from "@/components/browser/BrowserDownloads";
 import Favicon, { hostOf } from "@/components/browser/Favicon";
 import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
 import RecordingNotice from "@/components/browser/RecordingNotice";
@@ -38,8 +36,6 @@ import {
   claimPresenter,
   releaseAfterPaint,
   closeTab,
-  cancelBrowserDownload,
-  dismissDownloadNotice,
   downloadChromium,
   listLocalServers,
   moveTab,
@@ -69,8 +65,6 @@ import {
   snapshotPainted,
   browserHistory,
   setSuggesting,
-  useBrowserDownloads,
-  useDownloadNotice,
   useBrowserSnapshot,
   useBrowserTabs,
   useChromium,
@@ -82,7 +76,6 @@ import {
   useViewport,
   VIEWPORT_PRESETS,
   type Snapshot as BrowserSnapshot,
-  type BrowserDownload,
   type BrowserTab,
   type Device,
   type LocalServer,
@@ -150,7 +143,6 @@ export default function BrowserPane({
   fullOpen = false,
   onExpand,
   onCollapse,
-  onChat,
 }: {
   sessionId: string;
   active: boolean;
@@ -159,8 +151,6 @@ export default function BrowserPane({
   fullOpen?: boolean;
   onExpand?: () => void;
   onCollapse?: () => void;
-  /// The toolbar's chat button: back to this session's conversation.
-  onChat?: () => void;
 }) {
   const tabs = useBrowserTabs(sessionId) ?? [];
   const pending = usePendingTab(sessionId);
@@ -249,7 +239,6 @@ export default function BrowserPane({
         mode={mode}
         onExpand={onExpand}
         onCollapse={onCollapse}
-        onChat={onChat}
       />
       {!empty &&
         (responsive ? (
@@ -371,7 +360,6 @@ function Chrome({
   mode,
   onExpand,
   onCollapse,
-  onChat,
 }: {
   sessionId: string;
   tabs: BrowserTab[];
@@ -380,11 +368,8 @@ function Chrome({
   mode: "panel" | "full";
   onExpand?: () => void;
   onCollapse?: () => void;
-  onChat?: () => void;
 }) {
   const openError = useOpenError(sessionId);
-  const downloads = useBrowserDownloads(sessionId);
-  const downloadNotice = useDownloadNotice(sessionId);
   const inputRef = useRef<HTMLInputElement>(null);
   const annotating = useAnnotating(sessionId);
   // The reader cannot change tabs mid-recording: the agent's next verb goes to
@@ -716,64 +701,16 @@ function Chrome({
           )}
         </form>
         <div className="flex flex-1 basis-0 items-center justify-end gap-1.5 @max-[360px]:gap-1">
-          {onChat && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={END_BUTTON}
-                  aria-label="Chat"
-                  onClick={onChat}
-                >
-                  <MessageSquare className="size-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side={TIP_SIDE}>Chat</TooltipContent>
-            </Tooltip>
-          )}
-          {(current || downloads.length > 0) && (
-            <DownloadsMenu sessionId={sessionId} downloads={downloads} />
-          )}
           <MoreMenu
             sessionId={sessionId}
             url={url}
             hasPage={!!current}
             swap={swap && { label: mode === "panel" ? "Open full view" : "Back to the panel", run: swap }}
           />
+          <BrowserDownloads className={END_BUTTON} />
         </div>
       </div>
-      <div role="status">
-        {downloadNotice?.state === "saved" && (
-          <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-1 text-ui">
-            <Check aria-hidden className="size-3.5 shrink-0 text-accent-add" />
-            <span className="min-w-0 flex-1 truncate" title={downloadNotice.path}>
-              Saved to {downloadNotice.path}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0"
-              onClick={() => void revealItemInDir(downloadNotice.path).catch(console.error)}
-            >
-              Show in Finder
-            </Button>
-            <Button variant="ghost" size="icon-xs" aria-label="Dismiss download notice" onClick={() => dismissDownloadNotice(sessionId)}>
-              <X />
-            </Button>
-          </div>
-        )}
-      </div>
-      {downloadNotice?.state === "failed" && (
-        <div role="alert" className="flex items-center gap-2 border-b border-border bg-card px-3 py-1 text-ui text-destructive">
-          <span className="min-w-0 flex-1 break-words">
-            Couldn’t download {downloadNotice.name}. {downloadNotice.error}
-          </span>
-          <Button variant="ghost" size="icon-xs" aria-label="Dismiss download error" onClick={() => dismissDownloadNotice(sessionId)}>
-            <X />
-          </Button>
-        </div>
-      )}
+      <BrowserDownloadNotice sessionId={sessionId} />
       {openError && (
         <p className={cn("px-3 pb-1.5 text-ui text-destructive", current && "bg-card")}>{openError}</p>
       )}
@@ -927,69 +864,6 @@ function moreMenuItems({
     },
     ...(swap ? [{ item: "Separator" as const }, { text: swap.label, action: swap.run }] : []),
   ];
-}
-
-function DownloadsMenu({ sessionId, downloads }: { sessionId: string; downloads: BrowserDownload[] }) {
-  const active = downloads.find((item) => item.state === "receiving");
-  const [open, setOpen] = useState(false);
-
-  const show = async (anchor: HTMLElement) => {
-    const items: NonNullable<MenuOptions["items"]> = downloads.map((item) => {
-      switch (item.state) {
-        case "receiving":
-          return {
-            text: item.progress === null ? `Cancel ${item.name}` : `Cancel ${item.name} · ${item.progress}%`,
-            action: () => void cancelBrowserDownload(sessionId, item.id).catch(console.error),
-          };
-        case "saved":
-          return { text: `Show ${item.name} in Finder`, action: () => void revealItemInDir(item.path).catch(console.error) };
-        case "failed":
-          return { text: `Failed · ${item.name}`, enabled: false };
-        case "canceled":
-          return { text: `Canceled · ${item.name}`, enabled: false };
-      }
-    });
-    const menu = await Menu.new({ items: items.length ? items : [{ text: "No downloads yet", enabled: false }] });
-    const rect = anchor.getBoundingClientRect();
-    const zoom = zoomLevel();
-    setOpen(true);
-    try {
-      await menu.popup(new LogicalPosition(rect.left * zoom, (rect.bottom + 4) * zoom));
-    } finally {
-      setOpen(false);
-      setTimeout(() => void menu.close(), 1000);
-    }
-  };
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn(END_BUTTON, open && "bg-foreground/12", active && "text-(--accent-mention)")}
-          aria-label="Downloads"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={(event) => void show(event.currentTarget).catch(console.error)}
-        >
-          {active ? (
-            <span className="relative grid size-4 place-items-center" aria-hidden>
-              <span
-                className={cn(
-                  "absolute inset-0 rounded-full [mask-image:radial-gradient(transparent_5.5px,black_6px)]",
-                  active.progress === null && "motion-safe:animate-spin",
-                )}
-                style={{ background: `conic-gradient(currentColor ${active.progress ?? 25}%, color-mix(in srgb, currentColor 22%, transparent) 0)` }}
-              />
-              <ArrowDown className="size-2.5!" />
-            </span>
-          ) : <CircleArrowDown className="size-4" />}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side={TIP_SIDE}>Downloads</TooltipContent>
-    </Tooltip>
-  );
 }
 
 /// The toolbar's overflow: device size, developer tools, the system browser.

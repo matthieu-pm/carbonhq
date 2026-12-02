@@ -1,5 +1,5 @@
 use cef::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -7,8 +7,11 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use tauri::{Emitter, Manager};
+use tauri_plugin_opener::OpenerExt;
 use tempfile::TempDir;
+use uuid::Uuid;
 
 type Key = (i32, u32);
 
@@ -23,8 +26,7 @@ thread_local! {
 }
 
 struct Download {
-    session: String,
-    name: String,
+    entry: Entry,
     file: Destination,
     progress: Option<i32>,
     callback: Option<DownloadItemCallback>,
@@ -38,54 +40,187 @@ enum Stop {
 }
 
 impl Stop {
-    fn update(self) -> Update<'static> {
+    fn update(self) -> Update {
         match self {
             Self::Cancel => Update::Canceled,
             Self::TabClosed => Update::Failed {
-                error: "The browser tab closed before the download finished.",
+                error: "The browser tab closed before the download finished.".into(),
             },
         }
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(tag = "state", rename_all = "camelCase")]
-enum Update<'a> {
-    Receiving { progress: Option<i32> },
-    Saved { path: &'a Path },
-    Failed { error: &'a str },
+enum Update {
+    Receiving {
+        progress: Option<i32>,
+    },
+    Saved {
+        path: PathBuf,
+        size: u64,
+        available: bool,
+    },
+    Failed {
+        error: String,
+    },
     Canceled,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct Event<'a> {
-    session_id: &'a str,
-    id: String,
-    name: &'a str,
+pub struct Entry {
+    session_id: String,
+    id: Uuid,
+    name: String,
+    url: String,
+    at: i64,
     #[serde(flatten)]
-    update: Update<'a>,
+    update: Update,
 }
 
-fn publish(session_id: &str, (tab, id): Key, name: &str, update: Update<'_>) {
-    if let Some(app) = super::APP.get() {
-        let _ = app.emit(
-            "browser_download",
-            Event {
-                session_id,
-                id: format!("{tab}:{id}"),
-                name,
-                update,
-            },
-        );
+#[derive(Default)]
+struct History {
+    active: HashMap<Uuid, Entry>,
+    finished: Option<Vec<Entry>>,
+}
+
+static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(|| Mutex::new(History::default()));
+
+impl History {
+    fn finished(&mut self, path: &Path) -> io::Result<&mut Vec<Entry>> {
+        if self.finished.is_none() {
+            self.finished = Some(match fs::read(path) {
+                Ok(bytes) => serde_json::from_slice(&bytes)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+                Err(error) => return Err(error),
+            });
+        }
+        Ok(self.finished.as_mut().unwrap())
     }
+
+    fn finish(&mut self, path: &Path, entry: Entry) -> io::Result<()> {
+        self.active.remove(&entry.id);
+        let finished = self.finished(path)?;
+        finished.insert(0, entry);
+        write_history(path, finished)
+    }
+
+    fn remove(&mut self, path: &Path, id: Uuid) -> io::Result<()> {
+        let finished = self.finished(path)?;
+        if let Some(index) = finished.iter().position(|entry| entry.id == id) {
+            let entry = finished.remove(index);
+            if let Err(error) = write_history(path, finished) {
+                finished.insert(index, entry);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn history_path() -> PathBuf {
+    super::browser_dir().join("carbon-downloads.json")
+}
+
+fn write_history(path: &Path, entries: &[Entry]) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    crate::store::write_private_atomic(path, &serde_json::to_vec(entries)?)
+}
+
+impl Entry {
+    fn publish(&self, update: Update) {
+        let entry = Self {
+            update,
+            ..self.clone()
+        };
+        {
+            let mut history = HISTORY.lock().unwrap();
+            if matches!(entry.update, Update::Receiving { .. }) {
+                history.active.insert(entry.id, entry.clone());
+            } else if let Err(error) = history.finish(&history_path(), entry.clone()) {
+                eprintln!("cef: could not save browser download history: {error}");
+            }
+        }
+        if let Some(app) = super::APP.get() {
+            let _ = app.emit("browser_download", entry);
+        }
+    }
+}
+
+pub(super) fn list() -> Result<Vec<Entry>, String> {
+    let mut entries = {
+        let mut history = HISTORY.lock().unwrap();
+        let mut entries: Vec<_> = history.active.values().cloned().collect();
+        entries.extend(
+            history
+                .finished(&history_path())
+                .map_err(|error| error.to_string())?
+                .iter()
+                .cloned(),
+        );
+        entries
+    };
+    for entry in &mut entries {
+        if let Update::Saved {
+            path, available, ..
+        } = &mut entry.update
+        {
+            *available = path.is_file();
+        }
+    }
+    entries.sort_unstable_by(|a, b| b.id.cmp(&a.id));
+    Ok(entries)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Action {
+    Folder,
+    Open { id: Uuid },
+    Reveal { id: Uuid },
+    Remove { id: Uuid },
+}
+
+pub(super) fn action(app: &tauri::AppHandle, action: Action) -> Result<(), String> {
+    let open = matches!(action, Action::Open { .. } | Action::Folder);
+    let path = match action {
+        Action::Folder => app
+            .path()
+            .download_dir()
+            .map_err(|error| error.to_string())?,
+        Action::Open { id } | Action::Reveal { id } => {
+            let mut history = HISTORY.lock().unwrap();
+            history
+                .finished(&history_path())
+                .map_err(|error| error.to_string())?
+                .iter()
+                .find_map(|entry| match &entry.update {
+                    Update::Saved { path, .. } if entry.id == id && path.is_file() => {
+                        Some(path.clone())
+                    }
+                    _ => None,
+                })
+                .ok_or("File moved or deleted")?
+        }
+        Action::Remove { id } => {
+            return HISTORY
+                .lock()
+                .unwrap()
+                .remove(&history_path(), id)
+                .map_err(|error| error.to_string());
+        }
+    };
+    if open {
+        app.opener().open_path(path.to_string_lossy(), None::<&str>)
+    } else {
+        app.opener().reveal_item_in_dir(path)
+    }
+    .map_err(|error| error.to_string())
 }
 
 impl Download {
-    fn publish(&self, key: Key, update: Update<'_>) {
-        publish(&self.session, key, &self.name, update);
-    }
-
     fn request_stop(&mut self, reason: Stop) -> Option<DownloadItemCallback> {
         self.stop.get_or_insert(reason);
         self.callback.take()
@@ -140,6 +275,14 @@ wrap_download_handler! {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("download");
+            let entry = Entry {
+                session_id: self.session.clone(),
+                id: Uuid::now_v7(),
+                name: name.to_owned(),
+                url: CefString::from(&item.original_url()).to_string(),
+                at: chrono::Utc::now().timestamp_millis(),
+                update: Update::Receiving { progress: None },
+            };
             let Some(app) = super::APP.get() else { return 1 };
             let file = app.path().download_dir()
                 .map_err(io::Error::other)
@@ -148,23 +291,22 @@ wrap_download_handler! {
                 Ok(file) => file,
                 Err(error) => {
                     let error = format!("Couldn’t write to your Downloads folder. {error}");
-                    publish(&self.session, key, name, Update::Failed { error: &error });
+                    entry.publish(Update::Failed { error });
                     return 1;
                 }
             };
             let Some(path) = file.staged.to_str().map(CefString::from) else {
-                publish(&self.session, key, name, Update::Failed { error: "The Downloads folder path contains an unsupported file name." });
+                entry.publish(Update::Failed { error: "The Downloads folder path contains an unsupported file name.".into() });
                 return 1;
             };
             let download = Download {
-                session: self.session.clone(),
-                name: name.to_owned(),
+                entry,
                 file,
                 progress: None,
                 callback: None,
                 stop: None,
             };
-            download.publish(key, Update::Receiving { progress: None });
+            download.entry.publish(Update::Receiving { progress: None });
             DOWNLOADS.with_borrow_mut(|downloads| downloads.items.insert(key, download));
             callback.cont(Some(&path), 0);
             1
@@ -197,7 +339,7 @@ wrap_download_handler! {
                 }
                 if download.progress != progress {
                     download.progress = progress;
-                    download.publish(key, Update::Receiving { progress });
+                    download.entry.publish(Update::Receiving { progress });
                 }
                 None
             });
@@ -209,33 +351,39 @@ wrap_download_handler! {
 }
 
 fn finish(key: Key, item: &DownloadItem) {
-    let Some(download) = DOWNLOADS.with_borrow_mut(|downloads| downloads.items.remove(&key)) else {
+    let Some(mut download) = DOWNLOADS.with_borrow_mut(|downloads| downloads.items.remove(&key))
+    else {
         return;
     };
     if let Some(reason) = download.stop {
-        download.publish(key, reason.update());
+        download.entry.publish(reason.update());
+    } else if item.is_canceled() != 0 {
+        download.entry.publish(Update::Canceled);
     } else if item.is_complete() != 0 {
         let full_path = CefString::from(&item.full_path()).to_string();
         match download.file.commit(Path::new(&full_path)) {
             Ok(path) => {
-                let name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or(&download.name);
-                publish(&download.session, key, name, Update::Saved { path: &path });
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    download.entry.name = name.to_owned();
+                }
+                let size = fs::metadata(&path)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or_else(|_| item.received_bytes().max(0) as u64);
+                download.entry.publish(Update::Saved {
+                    path,
+                    size,
+                    available: true,
+                });
             }
             Err(error) => {
                 let error = format!("Couldn’t save the file. {error}");
-                download.publish(key, Update::Failed { error: &error });
+                download.entry.publish(Update::Failed { error });
             }
         }
     } else {
-        download.publish(
-            key,
-            Update::Failed {
-                error: "The download was interrupted. Try downloading the file again.",
-            },
-        );
+        download.entry.publish(Update::Failed {
+            error: "The download was interrupted. Try downloading the file again.".into(),
+        });
     }
     drop(download);
     let tab = key.0;
@@ -320,18 +468,12 @@ pub(super) fn active(tab: i32) -> bool {
 }
 
 /// Cancels an active download that belongs to the requesting browser session.
-pub(super) fn cancel(session_id: String, id: String) -> Result<(), String> {
-    let (tab, id) = id.split_once(':').ok_or("Invalid download ID")?;
-    let key = (
-        tab.parse::<i32>().map_err(|_| "Invalid download ID")?,
-        id.parse::<u32>().map_err(|_| "Invalid download ID")?,
-    );
+pub(super) fn cancel(session_id: String, id: Uuid) -> Result<(), String> {
     super::on_main(move || {
         let callback = DOWNLOADS.with_borrow_mut(|downloads| {
-            let download = downloads
-                .items
-                .get_mut(&key)
-                .filter(|download| download.session == session_id)?;
+            let download = downloads.items.values_mut().find(|download| {
+                download.entry.id == id && download.entry.session_id == session_id
+            })?;
             download.request_stop(Stop::Cancel)
         });
         if let Some(callback) = callback {
@@ -379,22 +521,73 @@ pub(super) fn close_tab(tab: i32) {
         (close, closing)
     });
     drop(close);
-    for (key, mut download) in closing {
+    for (_, mut download) in closing {
         if let Some(callback) = download.request_stop(Stop::TabClosed) {
             callback.cancel();
         }
-        download.publish(key, download.stop.unwrap_or(Stop::TabClosed).update());
+        download
+            .entry
+            .publish(download.stop.unwrap_or(Stop::TabClosed).update());
     }
 }
 
 /// Removes in-progress files before Carbon exits without running destructors.
 pub(super) fn shutdown() {
-    drop(DOWNLOADS.with_borrow_mut(std::mem::take));
+    for (_, download) in DOWNLOADS.with_borrow_mut(std::mem::take).items {
+        download.entry.publish(
+            download
+                .stop
+                .map(Stop::update)
+                .unwrap_or_else(|| Update::Failed {
+                    error: "Carbon closed before the download finished.".into(),
+                }),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_downloads_are_shared_after_restart_and_removal_leaves_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let history_path = dir.path().join("browser/carbon-downloads.json");
+        let file_path = dir.path().join("report.txt");
+        fs::write(&file_path, "downloaded").unwrap();
+        let mut history = History::default();
+        let first = Entry {
+            session_id: "first-task".into(),
+            id: Uuid::now_v7(),
+            name: "report.txt".into(),
+            url: "https://example.test/report.txt".into(),
+            at: 1,
+            update: Update::Saved {
+                path: file_path.clone(),
+                size: 10,
+                available: true,
+            },
+        };
+        let second = Entry {
+            session_id: "another-task".into(),
+            id: Uuid::now_v7(),
+            update: Update::Canceled,
+            ..first.clone()
+        };
+        history.finish(&history_path, first.clone()).unwrap();
+        history.finish(&history_path, second.clone()).unwrap();
+
+        let mut restarted = History::default();
+        let recorded = restarted.finished(&history_path).unwrap();
+        assert_eq!(
+            recorded.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [second.id, first.id]
+        );
+        assert_eq!(recorded[1].url, first.url);
+        restarted.remove(&history_path, first.id).unwrap();
+        assert_eq!(History::default().finished(&history_path).unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(file_path).unwrap(), "downloaded");
+    }
 
     #[test]
     fn only_a_completed_transfer_creates_a_file_in_downloads() {

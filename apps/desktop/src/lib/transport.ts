@@ -183,6 +183,8 @@ export const APP_COMMANDS = new Set([
   "browser_activate",
   "browser_close",
   "browser_cancel_download",
+  "browser_downloads",
+  "browser_download_action",
   "browser_move",
   "browser_nav",
   "browser_layout",
