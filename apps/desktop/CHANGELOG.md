@@ -22,6 +22,19 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.14 · 2026-12-02 · beta
+
+### New
+
+- **A new canvas editor.** Canvases open in a rebuilt editor with rich text, pages, groups and frames, Pen and Pencil, point editing, video, and faster large pages. Ask, comments, paint and tokens work as before.
+- **Agents edit canvas layers as code.** `carbon canvas` reads a layer as JSX and writes it back in place, so an agent can change one layer without touching the rest.
+- **Download history in the browser.** Downloads save straight to your Downloads folder, can be canceled, and are listed in one history shared across tabs.
+
+### Fixed
+
+- **Canvas edits are kept.** An agent's save no longer overwrites an edit you have not saved yet, and Ask crops keep their pixels.
+- **The previewing agent shows its real name** instead of "Agent" while its session loads.
+
 ## 0.31.13 · 2026-12-02 · beta
 
 ### Improved
