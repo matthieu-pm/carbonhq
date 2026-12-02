@@ -182,6 +182,7 @@ export const APP_COMMANDS = new Set([
   "browser_history",
   "browser_activate",
   "browser_close",
+  "browser_cancel_download",
   "browser_move",
   "browser_nav",
   "browser_layout",
