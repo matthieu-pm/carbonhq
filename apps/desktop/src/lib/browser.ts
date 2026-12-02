@@ -33,36 +33,6 @@ export type BrowserTab = {
   background?: string | null;
 };
 
-export type BrowserDownload = { id: string; name: string } & (
-  | { state: "receiving"; progress: number | null }
-  | { state: "saved"; path: string }
-  | { state: "failed"; error: string }
-  | { state: "canceled" }
-);
-type DownloadResult = Extract<BrowserDownload, { state: "saved" | "failed" }>;
-
-const NO_DOWNLOADS: BrowserDownload[] = [];
-const downloadsBySession = new Map<string, BrowserDownload[]>();
-const downloadNotices = new Map<string, DownloadResult>();
-const RECENT_DOWNLOADS = 10;
-
-export function useBrowserDownloads(sessionId: string): BrowserDownload[] {
-  return useSyncExternalStore(subscribe, () => downloadsBySession.get(sessionId) ?? NO_DOWNLOADS);
-}
-
-export function useDownloadNotice(sessionId: string): DownloadResult | undefined {
-  return useSyncExternalStore(subscribe, () => downloadNotices.get(sessionId));
-}
-
-export function cancelBrowserDownload(sessionId: string, id: string): Promise<void> {
-  return invoke("browser_cancel_download", { sessionId, id });
-}
-
-export function dismissDownloadNotice(sessionId: string) {
-  downloadNotices.delete(sessionId);
-  notify();
-}
-
 const EMPTY: BrowserTab[] = [];
 const tabsBySession = new Map<string, BrowserTab[]>();
 const fetched = new Set<string>();
@@ -107,17 +77,6 @@ function start() {
     }
     tabsBySession.set(sessionId, tabs);
     fetched.add(sessionId);
-    notify();
-  });
-  void listen<{ sessionId: string } & BrowserDownload>("browser_download", (e) => {
-    const { sessionId, ...download } = e.payload;
-    const downloads = downloadsBySession.get(sessionId) ?? NO_DOWNLOADS;
-    const rest = downloads.filter((item) => item.id !== download.id);
-    if (download.state === "saved" || download.state === "failed") downloadNotices.set(sessionId, download);
-    let recent = 0;
-    downloadsBySession.set(sessionId, [download, ...rest].filter((item) =>
-      item.state === "receiving" || recent++ < RECENT_DOWNLOADS,
-    ));
     notify();
   });
   void listen<{ sessionId: string; annotations: AnnotationInput[] | null }>("browser_annotate", (e) => {

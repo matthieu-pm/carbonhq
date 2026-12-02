@@ -1976,8 +1976,24 @@ fn emit(event: &str, payload: serde_json::Value) {
 
 /// Cancels an in-progress transfer before its file is published to Downloads.
 #[tauri::command]
-pub fn browser_cancel_download(session_id: String, id: String) -> Result<(), String> {
+pub fn browser_cancel_download(session_id: String, id: uuid::Uuid) -> Result<(), String> {
     downloads::cancel(session_id, id)
+}
+
+/// Lists local downloads across all browser profiles.
+#[tauri::command]
+pub async fn browser_downloads() -> Result<Vec<downloads::Entry>, String> {
+    tauri::async_runtime::spawn_blocking(downloads::list)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Runs a Finder or history action for a local download.
+#[tauri::command]
+pub async fn browser_download_action(app: AppHandle, action: downloads::Action) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || downloads::action(&app, action))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// The pane saying it has the page covered, so the reflow the capture needs

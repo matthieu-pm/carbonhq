@@ -48,7 +48,7 @@ function mountAsk(surface) {
     .bar .ghost { width: 32px; height: 32px; border-radius: 10px; }
     .grip { width: 22px; height: 32px; cursor: grab; color: #8a8a8a; }
     .grip:active { cursor: grabbing; }
-    .label { padding: 0 8px 0 2px; font-size: 14px; font-weight: 500; white-space: nowrap; }
+    .label { padding: 0 8px 0 2px; font-size: 14px; font-weight: ${board ? 500 : 400}; white-space: nowrap; }
     .send { height: 32px; padding: 0 14px; margin: 0 2px 0 4px; border-radius: 10px; background: ${BLUE}; color: #fff; font-size: 14px; font-weight: 500; }
     .send:hover:not(:disabled) { filter: brightness(1.1); }
   `;
