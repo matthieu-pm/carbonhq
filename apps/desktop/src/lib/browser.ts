@@ -88,7 +88,8 @@ function start() {
       annotateHandler?.(sessionId, annotations);
     }
   });
-  // A ⌘-chord pressed inside the page. Chromium's view has focus, so the
+  // A ⌘-chord pressed inside the page that the page left alone, or one the
+  // app reserves (cef.rs, `APP_FIRST`). Chromium's view has focus, so the
   // document never saw the key; re-raise it as a synthetic event, which is
   // all `useHotkey` needs. Shifted letters arrive upper-cased, as a real
   // event carries them.
