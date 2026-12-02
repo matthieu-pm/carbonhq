@@ -39,7 +39,7 @@ import { projectLabel } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
 
-const CanvasEditor = lazy(() => import("./CanvasEditor").then(module => ({ default: module.CanvasEditor })));
+const CanvasEditor = lazy(() => import("./sdk/CanvasEditor").then(module => ({ default: module.CanvasEditor })));
 
 type Library = ReturnType<typeof useCanvasLibrary>;
 type Location = { project: string; folder: string };

@@ -13,9 +13,9 @@ import { EffectsSection, FillSection, StrokeSection } from "./LayerEffects";
 import { IconButton } from "./PaintRow";
 import { SelectionColors } from "./SelectionColors";
 import { editLayer } from "./layerEdit";
-import { blendModes, resolve, type Document, type Layer } from "./document";
+import { blendModes, resolve, type Document, type Page, type Layer } from "./document";
 import type { Change } from "./CanvasTheme";
-import type { PageLayers } from "./graphicsScene";
+import type { PageLayers } from "./pageLayers";
 import "./inspector-appearance.css";
 
 const blendGroups = [
@@ -170,6 +170,38 @@ export function AppearanceSection({ layer, doc, change }: { layer: Layer; doc: D
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+export function PageAppearance({ page, doc, change }: { page: Page; doc: Document; change: Change }) {
+  return (
+    <section className="ce-section">
+      <h3>Page</h3>
+      <Field
+        label="Background"
+        value={page.background}
+        tokens={doc.tokens}
+        kinds={["Color"]}
+        valid={(v) => CSS.supports("color", v)}
+        onChange={(background) =>
+          change((d) => ({
+            ...d,
+            pages: d.pages.map((p) => (p.id === page.id ? { ...p, background } : p)),
+          }))
+        }
+      />
+      <Field
+        label="Background opacity"
+        unit="%"
+        kinds={["Opacity"]}
+        tokens={doc.tokens}
+        value={page.opacity ?? "100%"}
+        valid={(v) => CSS.supports("opacity", v)}
+        onChange={(opacity) =>
+          change((d) => ({ ...d, pages: d.pages.map((p) => (p.id === page.id ? { ...p, opacity } : p)) }))
+        }
+      />
     </section>
   );
 }

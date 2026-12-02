@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { CanvasEditor } from "@/components/canvases/CanvasEditor";
+import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
 import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { exportSvg } from "@/components/canvases/svgExport.js";
 import { importSvg } from "@/components/canvases/svgImport.js";
@@ -35,7 +35,7 @@ function Demo() {
     [original, setOriginal] = useState("");
   const [check, setCheck] = useState("");
   async function checkDrop() {
-    const board = document.querySelector(".ce-board");
+    const board = document.querySelector(".cs-board");
     const session = openCanvasDocument(file);
     const before = session.get().doc;
     if (!board || !before) return;
@@ -70,7 +70,7 @@ function Demo() {
     );
   }
   function paste(source: string) {
-    const board = document.querySelector(".ce-board");
+    const board = document.querySelector(".cs-board");
     if (!board) return;
     const data = new DataTransfer();
     data.setData("image/svg+xml", source);

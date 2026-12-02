@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
-import { CanvasEditor } from "@/components/canvases/CanvasEditor";
+import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
 import { newEffect, newLayer } from "@/components/canvases/document";
 import { Button } from "@/components/ui/button";

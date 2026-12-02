@@ -64,7 +64,8 @@ use std::path::PathBuf;
 /// v28 adds explicit canvas image generation through the selected agent.
 /// v30 adds `carbon automation`: scheduled prompts created and managed from the CLI.
 /// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
-pub const PROTOCOL_VERSION: u32 = 30;
+/// v31 adds Canvas code round trips: JSX and `--replace` on `layer html`, and `view selection`.
+pub const PROTOCOL_VERSION: u32 = 31;
 
 pub mod canvas;
 
@@ -156,6 +157,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_code_round_trip() => 31,
             Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 29,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Generate { .. }, .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
@@ -1627,10 +1629,15 @@ mod tests {
             id: "layer".into(), property: property.into(), value: Some(value.into()), pairs: vec![],
         };
         let version = |command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() });
-        let html = version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
-            page: "page".into(), parent: None, markup: Some("<div/>".into()), file: None, stdin: None,
+        let html_of = |markup: &str, replace: Option<&str>| version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
+            page: Some("page".into()), parent: None, replace: replace.map(str::to_owned), markup: Some(markup.into()), file: None, stdin: None,
         }));
+        let html = html_of("<div/>", None);
         assert_eq!(html.version(), 29);
+        assert_eq!(html_of("<div style={{width: 1}} />", None).version(), 31);
+        let replace = html_of("<div/>", Some("layer"));
+        assert_eq!(replace.version(), 31);
+        assert_eq!(version(canvas::CanvasCommand::View(canvas::ViewAction::Selection)).version(), 31);
         assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
         assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
             action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 29);
@@ -1689,10 +1696,43 @@ mod tests {
             .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .chain([&Request::Automation(AutomationRequest::List)])
+            .chain([&replace])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn canvas_html_requires_v31_for_jsx_and_large_markup_on_both_routes() {
+        use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
+
+        let at_limit = format!("<p>{}</p>", "x".repeat((512 << 10) - 7));
+        let over_limit = format!("<p>{}</p>", "é".repeat(256 << 10));
+        for (markup, version) in [
+            ("<p> {\"Inbox\"}</p>", 31),
+            ("<p>\n\t{\"Inbox\"}</p>", 31),
+            ("<p id={\"title\"}>Inbox</p>", 31),
+            ("export default function App() { return <p>Inbox</p>; }", 31),
+            ("<p>Inbox</p>", 29),
+            (&at_limit, 29),
+            (&over_limit, 31),
+        ] {
+            let action = LayerAction::Html {
+                page: Some("page".into()), parent: None, markup: Some(markup.into()),
+                replace: None, file: None, stdin: None,
+            };
+            for command in [
+                CanvasCommand::Layer(action.clone()),
+                CanvasCommand::Preview { session: None, action: PreviewAction::Layer(action) },
+            ] {
+                let request = Request::Canvas(CanvasRequest {
+                    session_id: None, project: ".".into(), folder: String::new(), canvas: Some("demo".into()),
+                    revision: None, viewport: None, board_size: None, board_font: None, command,
+                });
+                assert_eq!(Envelope::new(request).v, version);
+            }
+        }
     }
 
     #[test]

@@ -56,6 +56,24 @@ Shape layers stay editable. Use `shape-count` to change a star or polygon, `poin
 
 Carbon measures layout in Chromium on the target machine, including text, percentages, grid tracks and wrapped flex children. Switching to Free keeps the measured child positions. Fixed sizing captures the rendered width or height. `--viewport 1280x800` sets the CSS viewport and `--board-size 900x600` sets the drawing area. The viewport defaults to 1440x900 and the board defaults to the viewport. To reproduce a desktop layout, copy `viewportSize`, `boardSize` and `boardFont` from `view state`. Pass the font with `--board-font "16px/1.5 sans-serif"`. The target machine needs the same fonts installed. On first use, Carbon downloads Chromium before applying the edit.
 
+## Read and write a frame as code
+
+`export-jsx` reads a layer and its children as React JSX with inline styles. `layer html` writes HTML or that same JSX back as editable layers. With `--replace ID`, the markup takes that layer's place: same parent, same position among its siblings.
+
+```bash
+carbon canvas --canvas "$canvas" export-jsx "$frame" | jq -r .data.jsx > Checkout.jsx
+# Edit the text, colors or layout in Checkout.jsx, then:
+carbon canvas --canvas "$canvas" layer html --replace "$frame" --file Checkout.jsx
+```
+
+An element that keeps its exported `id` keeps its layer. This preserves a vector's path and paint, a video's file, and a React layer's code and CSS. Width and height keep their authored values, including percentages, `auto`, and `fit-content`. Effects and gradient stops keep their IDs in order, and disabled effects stay in place. Elements without a known ID become new layers. A root with no `id` reuses the replaced layer's ID, so the selection and later commands can still find it.
+
+React layers export as component wrappers in `data.jsx` with source and CSS in `data.files`, even when you export a single React layer. Use `layer info ID` to read its source and CSS directly. For JSX you write by hand, use one element or a default-exported function that returns one directly. JSX values must be literals. Nothing in the file runs. HTML and JSX each accept up to 5 MB. JSX, `--replace`, and markup over 512 KiB require protocol v31, including in previews.
+
+Styles map onto the canvas: a `background` of colors, gradients or embedded images becomes fills, and `box-shadow`, `filter`, `backdrop-filter`, `border`, `outline` and `-webkit-text-stroke` become effects. Reuse the token variables shown in the export. Tokens with the same name get distinct aliases, and a fill can bind its color and opacity separately. `position: absolute` with `left` and `top` in pixels places a layer in a frame without auto layout. Text takes `<br>` and styled `<span>` runs. Unsupported declarations fail the whole group.
+
+Commands that read or edit the saved document first flush pending editor saves. A save conflict, error, or timeout stops the command. A closed canvas can still be read or edited. `view selection` lists the selection on the editor's active page.
+
 ## Add a React component
 
 A React layer runs one TSX module. Its default export is the component.
@@ -104,7 +122,7 @@ carbon canvas --canvas "$canvas" comment send "$pin"
 | View commands | Actions |
 | --- | --- |
 | Navigation | `library`, `all-projects`, `refresh`, `search`, `layout`, `open`, `close`, `back`, `forward` |
-| Editor | `state`, `page`, `select`, `tool`, `mode`, `pan`, `zoom`, `fit`, `tree`, `renderer`, `toolbar`, `annotate` |
+| Editor | `state`, `selection`, `page`, `select`, `tool`, `mode`, `pan`, `zoom`, `fit`, `tree`, `renderer`, `toolbar`, `annotate` |
 | Panels | `panel`, `width`, `token-search`, `token` |
 | Editor history and saves | `undo`, `redo`, `save`, `reload`, `keep-mine` |
 

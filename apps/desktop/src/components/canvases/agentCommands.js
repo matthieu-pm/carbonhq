@@ -171,8 +171,7 @@ function apply(raw, command, input, board, parsed) {
   if (group === "fill-image") return JSON.stringify({ data: fillImage(selected(readDocument(raw), a.id), a.effect) });
   if (group === "export-jsx" || group === "styles") {
     const doc = parsed ?? readDocument(raw);
-    const measure = layer => measureHeadless(doc, layer, board, "border", true);
-    if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a, measure) });
+    if (group === "export-jsx") return JSON.stringify({ data: exportCode(doc, selected(doc, a.id), a) });
     const remaining = new Set(a.ids);
     const styles = Object.create(null);
     const layers = new Map(doc.elements.map(layer => [layer.id, layer]));
@@ -348,7 +347,7 @@ export async function render(raw, command, input, size, location, font) {
     return globalThis.CanvasCapture.prepare(doc, board, group, args);
   }
   // measureExport reads synchronously, so its first layout must already have the app's webfonts.
-  const geometry = ["styles", "export-jsx", "export-svg"].includes(group) || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
+  const geometry = ["styles", "export-svg"].includes(group) || ["measure", "align", "sizing", "flow", "media"].includes(args.op);
   if (geometry) await loadBoardFonts(doc);
   if (group === "layer" && args.op === "html") {
     const ids = importHtml(doc, args);

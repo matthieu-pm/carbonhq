@@ -35,7 +35,7 @@ export const attachmentKey = (composerKey: string | null, cwd: string | null): s
 /** An SVG dropped on a canvas board is imported into the drawing. */
 export function droppedAttachmentPaths({ paths, position }: { paths: string[]; position: { x: number; y: number } }) {
   const target = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
-  return target?.closest(".ce-board") ? paths.filter(path => !/\.svg$/i.test(path)) : paths;
+  return target?.closest(".cs-board") ? paths.filter(path => !/\.svg$/i.test(path)) : paths;
 }
 
 /// What a tray holds right now, for a reader outside render.

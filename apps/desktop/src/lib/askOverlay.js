@@ -93,7 +93,7 @@ function mountAsk(surface) {
   const host = document.createElement("carbon-annotate");
   host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
   if (board) Object.assign(host.style, { position: "absolute", transform: "translateZ(0)" });
-  const root = host.attachShadow({ mode: "closed" });
+  const root = host.attachShadow({ mode: board ? "open" : "closed" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(board ? CSS + `
     .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
@@ -107,7 +107,7 @@ function mountAsk(surface) {
   root.adoptedStyleSheets = [sheet];
   const cursor = new CSSStyleSheet();
   const pin = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2 22V12a10 10 0 1 1 10 10Z" fill="${BLUE}" stroke="white" stroke-width="1.5"/></svg>`;
-  const scope = board ? '.ce-board[data-tool="Ask"]' : "html";
+  const scope = board ? '.cs-board[data-tool="Ask"]' : "html";
   cursor.replaceSync(`${scope}, ${scope} * { cursor: url("data:image/svg+xml,${encodeURIComponent(pin)}") 2 22, crosshair !important; }`);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursor];
 

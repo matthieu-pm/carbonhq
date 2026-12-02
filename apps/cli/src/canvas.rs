@@ -75,9 +75,19 @@ fn read_source(
     stdin: Option<String>,
     flags: &str,
 ) -> Result<(), String> {
+    read_source_up_to(value, file, stdin, flags, 512 * 1024)
+}
+
+/// `limit` matches the cap the server applies, so an oversized file fails here rather than over the wire.
+fn read_source_up_to(
+    value: &mut Option<String>,
+    file: Option<String>,
+    stdin: Option<String>,
+    flags: &str,
+    limit: u64,
+) -> Result<(), String> {
     use std::io::Read;
-    // Matches the document validator's cap, so an oversized file fails here rather than over the wire.
-    const LIMIT: u64 = 512 * 1024;
+    let too_large = || format!("Source exceeds {}", if limit >= 1 << 20 { format!("{} MB", limit >> 20) } else { format!("{} KiB", limit >> 10) });
     let reader: Option<Box<dyn Read>> = match (file, stdin) {
         (Some(path), _) => Some(Box::new(
             std::fs::File::open(&path).map_err(|e| format!("{path}: {e}"))?,
@@ -88,17 +98,17 @@ fn read_source(
     if let Some(reader) = reader {
         let mut bytes = Vec::new();
         reader
-            .take(LIMIT + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > LIMIT {
-            return Err("Source exceeds 512 KiB".into());
+        if bytes.len() as u64 > limit {
+            return Err(too_large());
         }
         *value = Some(String::from_utf8(bytes).map_err(|e| e.to_string())?);
     }
     match value {
         None => Err(format!("Provide {flags}")),
-        Some(text) if text.len() as u64 > LIMIT => Err("Source exceeds 512 KiB".into()),
+        Some(text) if text.len() as u64 > limit => Err(too_large()),
         Some(_) => Ok(()),
     }
 }
@@ -308,7 +318,8 @@ pub fn run(args: CanvasArgs) -> Result<(), String> {
         CanvasCommand::Layer(LayerAction::Html { markup, file, stdin, .. })
         | CanvasCommand::Preview {
             action: PreviewAction::Layer(LayerAction::Html { markup, file, stdin, .. }), ..
-        } => read_source(markup, file.take(), stdin.take(), "--file, --markup or -")?,
+        // Exported JSX carries its images as data URLs, so a round trip needs the SVG import's room.
+        } => read_source_up_to(markup, file.take(), stdin.take(), "--file, --markup or -", 5 << 20)?,
         CanvasCommand::Layer(LayerAction::Code { code, file, stdin, .. })
         | CanvasCommand::Preview {
             action: PreviewAction::Layer(LayerAction::Code { code, file, stdin, .. }),

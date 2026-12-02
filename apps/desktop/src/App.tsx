@@ -246,7 +246,7 @@ function SettingsReady({ onReady }: { onReady: (ready: boolean) => void }) {
   return null;
 }
 
-const SessionCanvasEditor = lazy(() => import("@/components/canvases/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
+const SessionCanvasEditor = lazy(() => import("@/components/canvases/sdk/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
 /// One empty set, so clearing the rail's open rows twice is one state change.
 const NO_ROWS: ReadonlySet<string> = new Set();
 
@@ -3131,6 +3131,8 @@ function App() {
       setDesignPlace("home");
       closePeek();
     },
+    sessionCanvas: shownSession && visibleTool("design") ? selectedCanvas ?? null : null,
+    visibleSession: sessionToolsVisible ? shownSession?.sessionId ?? null : null,
     openBeside: openCanvasBeside,
     navigate: forward => {
       if (!(forward ? canForward : canBack)) throw Error("No history in that direction.");
