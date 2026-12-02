@@ -410,10 +410,11 @@ export async function runChecks({
 
   await step("culling and pending import", async () => {
     const original = disk.read();
-    const outside = newLayer("Frame", "page-1", null, 5000, 40);
+    const far = Math.max(5000, window.innerWidth * 2);
+    const outside = newLayer("Frame", "page-1", null, far, 40);
     outside.style.overflow = "visible";
-    const inside = newLayer("Rectangle", outside.page, outside.id, -4940, 20);
-    const clipped = newLayer("Frame", "page-1", null, 5000, 440);
+    const inside = newLayer("Rectangle", outside.page, outside.id, 60 - far, 20);
+    const clipped = newLayer("Frame", "page-1", null, far, 440);
     const clippedChild = newLayer("Rectangle", clipped.page, clipped.id, 0, 0);
     await disk.edit(d => ({ ...d, elements: [...d.elements, outside, inside, clipped, clippedChild] }), true);
     api().viewport.setViewport({ x: 0, y: 0, zoom: 1 });
@@ -603,10 +604,11 @@ export async function runChecks({
     const hand = document.querySelector(".cs-board")!.getAttribute("data-tool");
     await view({ op: "tool", tool: "Select" });
     ok("view tool switches tools", hand === "hand" && (await state()).tool === "Select", String(hand));
-    await view({ op: "zoom", factor: 1 });
-    const one = ((await state()).view as { zoom: number }).zoom;
+    await view({ op: "zoom", factor: 2 });
+    const zoomed = ((await state()).view as { zoom: number }).zoom;
     await view({ op: "fit" });
-    ok("view zoom and fit move the view", one === 1 && ((await state()).view as { zoom: number }).zoom !== 1, `zoom ${one}`);
+    const fitted = ((await state()).view as { zoom: number }).zoom;
+    ok("view zoom and fit move the view", zoomed === 2 && fitted > 0 && fitted <= 1, `zoom ${zoomed} → ${fitted}`);
     await view({ op: "page", id: "page-2" });
     await frame();
     const paged = (await state()).page;
@@ -946,7 +948,8 @@ export async function runChecks({
       return [...ctx.getImageData(Math.floor(image.width / 2) + 12, Math.floor(image.height / 2), 1, 1).data].join(",");
     };
     const visiblePixel = await sampleThread();
-    await view({ op: "pan", x: 5016, y: 5022 });
+    const panDistance = Math.max(5000, board.clientWidth * 2);
+    await view({ op: "pan", x: 16 + panDistance, y: 22 + panDistance });
     const culled = await until(() => !board.querySelector(`[data-layer="${layer("Lonely box").id}"]`));
     await canvasWindowPart("markup", { ...file, canvas: file.name, command: { group: "comment", args: { op: "send", id: "scratch-note" } } });
     const offscreenPixel = await sampleThread();
