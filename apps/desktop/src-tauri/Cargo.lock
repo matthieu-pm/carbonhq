@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "carbon"
-version = "0.31.12"
+version = "0.31.13"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -731,6 +731,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "toml_edit 0.25.17+spec-1.1.0",

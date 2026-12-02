@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleDot, Clock3 } from "lucide-react";
+import { CircleDot } from "lucide-react";
 
-import { PenNib2Outline18, FilesGlyph18, House3Glyph18 } from "@/components/icons/nucleo";
+import { FilesGlyph18, House3Glyph18, PenNib2Outline18, QuickTimerOutline18 } from "@/components/icons/nucleo";
 
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
@@ -78,20 +78,20 @@ export default function Rail({
       >
         <House3Glyph18 />
       </RailButton>
-      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
-        <PenNib2Outline18 />
-      </RailButton>
       {spaces && (
         <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
         </RailButton>
       )}
+      {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
+        <QuickTimerOutline18 />
+      </RailButton>}
+      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
+        <PenNib2Outline18 />
+      </RailButton>
       <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
       </RailButton>
-      {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
-        <Clock3 />
-      </RailButton>}
       <div className="flex-1" />
       <div className="flex flex-col items-center gap-1">{footer}</div>
     </nav>

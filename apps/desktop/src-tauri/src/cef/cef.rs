@@ -39,6 +39,8 @@ pub mod automation;
 mod history;
 #[path = "annotate.rs"]
 mod annotate;
+#[path = "downloads.rs"]
+mod downloads;
 
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const HELPER: &str = "Carbon Helper.app/Contents/MacOS/Carbon Helper";
@@ -655,6 +657,7 @@ fn remember(session: &str) {
 /// Writes every strip and history list still waiting, for the quit.
 pub fn save_now() {
     history::flush();
+    downloads::shutdown();
 }
 
 fn tabs_of(session: &str) -> Vec<TabInfo> {
@@ -1092,7 +1095,10 @@ fn sweep() {
     let candidates: Vec<i32> = candidates
         .into_iter()
         .filter(|(id, session)| {
-            !annotate::active(*id) && automation::parked(*id).is_none() && !automation::driving(session)
+            !annotate::active(*id)
+                && !downloads::active(*id)
+                && automation::parked(*id).is_none()
+                && !automation::driving(session)
         })
         .map(|(id, _)| id)
         .collect();
@@ -1193,6 +1199,9 @@ wrap_client! {
         }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(CarbonKeyboard::new())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(downloads::CarbonDownload::new(self.session.clone(), self.tab))
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(CarbonFocus::new(self.session.clone()))
@@ -1335,12 +1344,13 @@ wrap_life_span_handler! {
                 .and_then(|b| b.host())
                 .map(|h| h.window_handle() as usize)
                 .unwrap_or(0);
-            if view != 0 {
-                let view: &NSView = unsafe { &*(view as *const NSView) };
-                // A removed responder leaves the window holding focus itself,
-                // where no chord reaches the document or Chromium until a click.
-                refocus_webview(view);
-                view.removeFromSuperview();
+            if let Some(view) = unsafe { objc2::rc::Retained::retain(view as *mut NSView) } {
+                downloads::close_after_downloads(self.tab, move || {
+                    // A removed responder leaves the window holding focus itself,
+                    // where no chord reaches the document or Chromium until a click.
+                    refocus_webview(&view);
+                    view.removeFromSuperview();
+                });
             }
             1
         }
@@ -1356,6 +1366,7 @@ wrap_life_span_handler! {
             if stored.is_same(Some(&mut closing)) == 0 {
                 return;
             }
+            downloads::close_tab(id);
             automation::forget(id);
             let session = self.session.clone();
             // A discarded tab keeps its entry; only the browser goes.
@@ -1665,12 +1676,16 @@ fn open_devtools(browser: &Browser) {
     }
 }
 
-/// ⌘-chords the page keeps: editing, find, the location bar. Zoom, reload and
-/// DevTools are the browser's and handled below, since CEF implements none
-/// of Chrome's accelerators itself. Every other ⌘-chord is the app's — ⌘1,
-/// ⌘B, ⌘E, ⌘N — and is handed back to the webview, since with Chromium's view
-/// focused a key never reaches the document `useHotkey` listens on.
+/// ⌘-chords the page keeps and the app never sees: editing, find, the
+/// location bar. Zoom, reload and DevTools are the browser's and handled
+/// below, since CEF implements none of Chrome's accelerators itself.
 const PAGE_CHORDS: &[char] = &['c', 'v', 'x', 'a', 'z', 'f', 'l'];
+
+/// ⌘-chords the app takes before the page, as Chrome reserves its own: close
+/// tab (⌘W), new tab (⌘T), reopen tab (⌘⇧T), new task (⌘N) and quit (⌘Q). A
+/// page that swallowed these could trap the reader in it. Every other ⌘-chord
+/// goes to the page first and reaches the app only if the page left it alone.
+const APP_FIRST: &[(char, bool)] = &[('w', false), ('t', false), ('t', true), ('n', false), ('q', false)];
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1682,46 +1697,59 @@ struct ForwardedKey {
     ctrl: bool,
 }
 
-wrap_keyboard_handler! {
-    struct CarbonKeyboard;
+/// A ⌘ key-down read off a CEF event; `None` for anything else.
+struct Chord {
+    ch: char,
+    windows_key_code: i32,
+    shift: bool,
+    alt: bool,
+    ctrl: bool,
+}
 
-    impl KeyboardHandler {
-        fn on_pre_key_event(
-            &self,
-            browser: Option<&mut Browser>,
-            event: Option<&KeyEvent>,
-            _os_event: *mut u8,
-            _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
-        ) -> ::std::os::raw::c_int {
-            let Some(event) = event else { return 0 };
-            let raw_down = sys::cef_key_event_type_t::from(event.type_)
-                == sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN;
-            let meta = event.modifiers & 128 != 0;
-            if !raw_down || !meta {
-                return 0;
+impl Chord {
+    fn read(event: &KeyEvent) -> Option<Chord> {
+        let raw_down = sys::cef_key_event_type_t::from(event.type_)
+            == sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN;
+        if !raw_down || event.modifiers & 128 == 0 {
+            return None;
+        }
+        let vk = event.windows_key_code;
+        let ch = match char::from_u32(event.unmodified_character as u32) {
+            Some(c) if c != '\0' => c.to_ascii_lowercase(),
+            // A key sent over CDP (`carbon browser press`) carries no
+            // character, only its virtual key code.
+            _ if (0x41..=0x5A).contains(&vk) || (0x30..=0x39).contains(&vk) => {
+                (vk as u8 as char).to_ascii_lowercase()
             }
-            let shift = event.modifiers & 2 != 0;
-            let ctrl = event.modifiers & 4 != 0;
-            let alt = event.modifiers & 8 != 0;
-            let ch = char::from_u32(event.unmodified_character as u32)
-                .unwrap_or('\0')
-                .to_ascii_lowercase();
-            if let Some(browser) = browser {
-                let plain = !shift && !alt && !ctrl;
-                match ch {
-                    '=' | '+' if plain => return { zoom(browser, "in"); 1 },
-                    '-' if plain => return { zoom(browser, "out"); 1 },
-                    '0' if plain => return { zoom(browser, "reset"); 1 },
-                    'r' if plain => return { browser.reload(); 1 },
-                    'r' if shift && !alt && !ctrl => return { browser.reload_ignore_cache(); 1 },
-                    'i' if alt && !shift && !ctrl => return { open_devtools(browser); 1 },
-                    _ => {}
-                }
-            }
-            if !shift && !alt && !ctrl && PAGE_CHORDS.contains(&ch) {
-                return 0;
-            }
-            let (key, code) = match event.windows_key_code {
+            _ => '\0',
+        };
+        Some(Chord {
+            ch,
+            windows_key_code: event.windows_key_code,
+            shift: event.modifiers & 2 != 0,
+            ctrl: event.modifiers & 4 != 0,
+            alt: event.modifiers & 8 != 0,
+        })
+    }
+
+    fn plain(&self) -> bool {
+        !self.shift && !self.alt && !self.ctrl
+    }
+
+    fn page_only(&self) -> bool {
+        self.plain() && PAGE_CHORDS.contains(&self.ch)
+    }
+
+    fn app_first(&self) -> bool {
+        !self.alt && !self.ctrl && APP_FIRST.contains(&(self.ch, self.shift))
+    }
+
+    /// Hand the chord to the webview, since with Chromium's view focused a key
+    /// never reaches the document `useHotkey` listens on. False for a key the
+    /// app has no name for, which is left to Chromium.
+    fn forward(&self) -> bool {
+        let ch = self.ch;
+        let (key, code) = match self.windows_key_code {
                 0x25 => ("ArrowLeft".into(), "ArrowLeft".into()),
                 0x26 => ("ArrowUp".into(), "ArrowUp".into()),
                 0x27 => ("ArrowRight".into(), "ArrowRight".into()),
@@ -1736,16 +1764,70 @@ wrap_keyboard_handler! {
                         ']' | '}' => "BracketRight",
                         ',' => "Comma",
                         '.' => "Period",
-                        '/' => "Slash",
-                        _ => return 0,
-                    };
-                    (ch.to_string(), code.into())
-                }
-            };
-            if let Some(app) = APP.get() {
-                let _ = app.emit("cef_key", ForwardedKey { key, code, shift, alt, ctrl });
+                    '/' => "Slash",
+                    _ => return false,
+                };
+                (ch.to_string(), code.into())
             }
-            1
+        };
+        if let Some(app) = APP.get() {
+            let (shift, alt, ctrl) = (self.shift, self.alt, self.ctrl);
+            let _ = app.emit("cef_key", ForwardedKey { key, code, shift, alt, ctrl });
+        }
+        true
+    }
+}
+
+wrap_keyboard_handler! {
+    struct CarbonKeyboard;
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: *mut u8,
+            is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let Some(chord) = event.and_then(Chord::read) else { return 0 };
+            if let Some(browser) = browser {
+                let shift_only = chord.shift && !chord.alt && !chord.ctrl;
+                let alt_only = chord.alt && !chord.shift && !chord.ctrl;
+                match chord.ch {
+                    '=' | '+' if chord.plain() => return { zoom(browser, "in"); 1 },
+                    '-' if chord.plain() => return { zoom(browser, "out"); 1 },
+                    '0' if chord.plain() => return { zoom(browser, "reset"); 1 },
+                    'r' if chord.plain() => return { browser.reload(); 1 },
+                    'r' if shift_only => return { browser.reload_ignore_cache(); 1 },
+                    'i' if alt_only => return { open_devtools(browser); 1 },
+                    _ => {}
+                }
+            }
+            if chord.page_only() {
+                return 0;
+            }
+            if chord.app_first() {
+                return chord.forward() as _;
+            }
+            // Marked a shortcut, the key goes to the page and comes back through
+            // `on_key_event` only if the page did not take it; Chromium also
+            // drops the char that follows, so the chord types nothing.
+            if let Some(flag) = is_keyboard_shortcut {
+                *flag = 1;
+            }
+            0
+        }
+
+        fn on_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: *mut u8,
+        ) -> ::std::os::raw::c_int {
+            match event.and_then(Chord::read) {
+                Some(chord) if !chord.page_only() => chord.forward() as _,
+                _ => 0,
+            }
         }
     }
 }
@@ -1890,6 +1972,28 @@ fn emit(event: &str, payload: serde_json::Value) {
     if let Some(app) = APP.get() {
         let _ = app.emit(event, payload);
     }
+}
+
+/// Cancels an in-progress transfer before its file is published to Downloads.
+#[tauri::command]
+pub fn browser_cancel_download(session_id: String, id: uuid::Uuid) -> Result<(), String> {
+    downloads::cancel(session_id, id)
+}
+
+/// Lists local downloads across all browser profiles.
+#[tauri::command]
+pub async fn browser_downloads() -> Result<Vec<downloads::Entry>, String> {
+    tauri::async_runtime::spawn_blocking(downloads::list)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Runs a Finder or history action for a local download.
+#[tauri::command]
+pub async fn browser_download_action(app: AppHandle, action: downloads::Action) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || downloads::action(&app, action))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// The pane saying it has the page covered, so the reflow the capture needs

@@ -1,8 +1,101 @@
 # Carbon
 
-A desktop home for your coding agents. Carbon wraps coding-agent CLIs (Claude
-Code, Codex, fx, pi and Grok Build) in a native chat UI. Run many sessions at
-once, optionally in separate worktrees, with diff, PR, issue and browser views.
+Carbon is a macOS workspace for Claude Code, Codex, Grok Build, pi, and fx.
+Run coding agents side by side in a native chat UI, give sessions separate Git
+worktrees, and review files, diffs, pull requests, issues, and browser previews
+without leaving the app.
+
+[Download for macOS][download] · [Website][website] · [Docs][docs] · [Changelog][changelog] · [Releases][releases]
+
+## See Carbon in action
+
+Select a preview to open the full film.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/product-video.mp4">Product Video ↗</a></h3>
+<a href="apps/web/public/evolution/films/product-video.mp4"><img src="docs/readme/films/product-video.gif" alt="Animated preview of the Carbon workspace." width="100%" /></a>
+<sub>Product &amp; site · 0:59</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/website-update.mp4">Website Update ↗</a></h3>
+<a href="apps/web/public/evolution/films/website-update.mp4"><img src="docs/readme/films/website-update.gif" alt="Animated preview of the Carbon website update." width="100%" /></a>
+<sub>Product &amp; site · 0:49</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/launch-november.mp4">Launch: November ↗</a></h3>
+<a href="apps/web/public/evolution/films/launch-november.mp4"><img src="docs/readme/films/launch-november.gif" alt="Animated preview of Carbon’s November launch film." width="100%" /></a>
+<sub>Launch · 0:45</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/launch-crew-cut.mp4">Launch: Crew Cut ↗</a></h3>
+<a href="apps/web/public/evolution/films/launch-crew-cut.mp4"><img src="docs/readme/films/launch-crew-cut.gif" alt="Animated preview of the Carbon Crew Cut." width="100%" /></a>
+<sub>Launch · 1:05</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/teaser-20.mp4">Teaser ↗</a></h3>
+<a href="apps/web/public/evolution/films/teaser-20.mp4"><img src="docs/readme/films/teaser-20.gif" alt="Animated preview of the Carbon launch teaser." width="100%" /></a>
+<sub>Launch · 0:20</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/brand-film.mp4">Brand Film ↗</a></h3>
+<a href="apps/web/public/evolution/films/brand-film.mp4"><img src="docs/readme/films/brand-film.gif" alt="Animated preview of the Carbon brand film." width="100%" /></a>
+<sub>Brand · 0:30</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/across-the-horizon.mp4">Across the Horizon ↗</a></h3>
+<a href="apps/web/public/evolution/films/across-the-horizon.mp4"><img src="docs/readme/films/across-the-horizon.gif" alt="Animated preview of Across the Horizon." width="100%" /></a>
+<sub>Brand · 0:30</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/enough-to-smell-it.mp4">Enough to Smell It ↗</a></h3>
+<a href="apps/web/public/evolution/films/enough-to-smell-it.mp4"><img src="docs/readme/films/enough-to-smell-it.gif" alt="Animated preview of Enough to Smell It." width="100%" /></a>
+<sub>Brand · 0:48</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/in-parallel.mp4">In Parallel ↗</a></h3>
+<a href="apps/web/public/evolution/films/in-parallel.mp4"><img src="docs/readme/films/in-parallel.gif" alt="Animated preview of In Parallel." width="100%" /></a>
+<sub>Brand · 0:48</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/material-studies.mp4">Material Studies ↗</a></h3>
+<a href="apps/web/public/evolution/films/material-studies.mp4"><img src="docs/readme/films/material-studies.gif" alt="Animated preview of Material Studies." width="100%" /></a>
+<sub>Material · 0:20</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/material-studies-2.mp4">Material Studies II ↗</a></h3>
+<a href="apps/web/public/evolution/films/material-studies-2.mp4"><img src="docs/readme/films/material-studies-2.gif" alt="Animated preview of Material Studies II." width="100%" /></a>
+<sub>Material · 0:20</sub>
+</td>
+<td width="50%" valign="top">
+<h3><a href="apps/web/public/evolution/films/material-orbits.mp4">Material Orbits ↗</a></h3>
+<a href="apps/web/public/evolution/films/material-orbits.mp4"><img src="docs/readme/films/material-orbits.gif" alt="Animated preview of Material Orbits." width="100%" /></a>
+<sub>Material · 0:30</sub>
+</td>
+</tr>
+</table>
+
+## Try Carbon
+
+1. [Download Carbon for macOS][download].
+2. Install and sign in to at least one [supported agent CLI][agents]. Carbon uses
+   the agent already installed on your machine.
+3. Open a project in Carbon and start a session.
+
+See the [installation guide][install] for setup, the [server guide][server] for
+remote and headless use, and the [design workspace][design] for Carbon’s canvas.
+Report bugs or request features in [GitHub Issues][issues].
 
 Carbon is based on [Dray](https://github.com/monorepo-labs/dray) by yogesharc,
 used under the Apache License 2.0 (see [LICENSE](LICENSE)).
@@ -102,3 +195,14 @@ Models are `handy-computer`'s GGUF conversions from Hugging Face, CC-BY-4.0
 with their base models' terms. The dictation sounds are
 [Handy](https://github.com/cjpais/Handy)'s marimba pair, by CJ Pais, MIT.
 Handy's name and brand assets are not used here.
+
+[download]: https://carbonhq.sh/download
+[website]: https://carbonhq.sh/
+[docs]: https://carbonhq.sh/docs
+[changelog]: https://carbonhq.sh/changelog
+[releases]: https://github.com/matthieu-pm/carbonhq/releases
+[agents]: https://carbonhq.sh/docs/using-carbon/agents
+[install]: https://carbonhq.sh/docs/get-started/install
+[server]: https://carbonhq.sh/docs/server
+[design]: https://carbonhq.sh/design-workspace
+[issues]: https://github.com/matthieu-pm/carbonhq/issues

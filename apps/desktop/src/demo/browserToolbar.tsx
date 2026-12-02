@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import BrowserPane from "@/components/browser/BrowserPane";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
+import type { BrowserDownload } from "@/lib/browserDownloads";
 import "../App.css";
 
 /// The browser's URL row at the widths it is drawn at: the right panel at its
@@ -50,6 +51,29 @@ const TABS: Record<string, Tab[]> = {
   blank: [],
 };
 
+const downloadNames = [
+  "Carbon_0.31.13_universal (1).dmg",
+  "Carbon_0.31.13_universal.dmg",
+  "english-resume-example-document (1).pdf",
+  "english-resume-example-document.pdf",
+  "earth-dither.png",
+  "safe-preview.html",
+  "Carbon_0.30.0-beta.2_universal.dmg",
+  "Carbon_0.30.0-beta.1_universal (2).dmg",
+  "Carbon_0.30.0-beta.1_universal.dmg",
+];
+let downloads: BrowserDownload[] = downloadNames.map((name, index) => ({
+  id: String(index),
+  sessionId: index % 2 ? "panel" : "full",
+  name,
+  at: new Date(2026, 11, 2 - index, 21, 28).getTime(),
+  url: `https://example.test/downloads/${encodeURIComponent(name)}`,
+  state: "saved",
+  path: `/Users/demo/Downloads/${name}`,
+  size: [127900000, 127900000, 1800000, 1800000, 1400000, 71, 60500000, 66600000, 66600000][index],
+  available: index < 5,
+}));
+
 type MenuItem = { text?: string; item?: string; checked?: boolean; enabled?: boolean; items?: MenuItem[]; handler?: { id: number } };
 
 const callbacks = new Map<number, (event: unknown) => void>();
@@ -92,6 +116,14 @@ Object.assign(window, {
           return { state: "ready", version: "demo", sizeBytes: 0 };
         case "browser_tabs":
           return TABS[args.sessionId as string] ?? [];
+        case "browser_downloads":
+          return downloads;
+        case "browser_download_action": {
+          const action = args.action as { kind: string; id?: string };
+          if (action.kind === "remove") downloads = downloads.filter((entry) => entry.id !== action.id);
+          note(`${cmd} ${JSON.stringify(action)}`);
+          return null;
+        }
         case "plugin:menu|new": {
           const rid = nextId++;
           menus.set(rid, ((args.options as { items?: MenuItem[] })?.items ?? []) as MenuItem[]);
@@ -201,7 +233,7 @@ function Frame({ id, width, mode, label }: { id: string; width?: number; mode: "
     <section className="flex flex-col gap-2" style={{ width }}>
       <h2 className="text-ui text-muted-foreground">{label}</h2>
       <div data-session={id} className="flex h-40 flex-col overflow-hidden rounded-lg border border-border bg-card">
-        <BrowserPane sessionId={id} active mode={mode} onChat={() => note(`chat ← ${id}`)} />
+        <BrowserPane sessionId={id} active mode={mode} />
       </div>
     </section>
   );

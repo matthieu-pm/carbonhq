@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, Clock3, Pencil, Play, Plus } from "lucide-react";
+import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, Pencil, Play, Plus } from "lucide-react";
+import { QuickTimerOutline18 } from "@/components/icons/nucleo";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
 import {
@@ -184,7 +185,7 @@ function AutomationList({
                   aria-expanded={open}
                   onClick={() => setSelected(open ? null : a.id)}
                 >
-                  <Clock3 className="size-4 shrink-0 text-muted-foreground" />
+                  <QuickTimerOutline18 className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{spec.name}</span>
                     <span className="block text-ui text-muted-foreground">

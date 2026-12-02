@@ -22,6 +22,19 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.13 · 2026-12-02 · beta
+
+### Improved
+
+- **An activity mark made from the orb.** The working indicator is now Carbon's orb, and its pixels move differently while the agent works, reasons, searches, waits, compacts or retries.
+- **Task lists in chat.** Markdown checklists show as checkboxes in replies and in the pinned summary.
+- **Shortcuts reach web apps in the browser.** A page open in the browser pane now gets ⌘-shortcuts such as ⌘G, ⌘D and ⌘⇧Z before Carbon does. ⌘W, ⌘T, ⌘⇧T, ⌘N and ⌘Q still belong to Carbon.
+- **A tidier rail.** The rail now runs Home, Spaces, Automations, Design, Issues, with new icons for Automations and Design.
+
+### Fixed
+
+- **Add context menu.** The composer's Add context menu is wide enough for its rows again, so they no longer wrap.
+
 ## 0.31.12 · 2026-12-01 · beta
 
 ### Improved
