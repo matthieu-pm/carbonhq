@@ -1,15 +1,15 @@
 {
-  "version": "0.31.13",
-  "notes": "### Improved\n\n- **An activity mark made from the orb.** The working indicator is now Carbon's orb, and its pixels move differently while the agent works, reasons, searches, waits, compacts or retries.\n- **Task lists in chat.** Markdown checklists show as checkboxes in replies and in the pinned summary.\n- **Shortcuts reach web apps in the browser.** A page open in the browser pane now gets ⌘-shortcuts such as ⌘G, ⌘D and ⌘⇧Z before Carbon does. ⌘W, ⌘T, ⌘⇧T, ⌘N and ⌘Q still belong to Carbon.\n- **A tidier rail.** The rail now runs Home, Spaces, Automations, Design, Issues, with new icons for Automations and Design.\n\n### Fixed\n\n- **Add context menu.** The composer's Add context menu is wide enough for its rows again, so they no longer wrap.",
-  "pub_date": "2026-12-02T18:04:22.008Z",
+  "version": "0.31.14",
+  "notes": "### New\n\n- **A new canvas editor.** Canvases open in a rebuilt editor with rich text, pages, groups and frames, Pen and Pencil, point editing, video, and faster large pages. Ask, comments, paint and tokens work as before.\n- **Agents edit canvas layers as code.** `carbon canvas` reads a layer as JSX and writes it back in place, so an agent can change one layer without touching the rest.\n- **Download history in the browser.** Downloads save straight to your Downloads folder, can be canceled, and are listed in one history shared across tabs.\n\n### Fixed\n\n- **Canvas edits are kept.** An agent's save no longer overwrites an edit you have not saved yet, and Ask crops keep their pixels.\n- **The previewing agent shows its real name** instead of \"Agent\" while its session loads.",
+  "pub_date": "2026-12-02T22:55:45.312Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmtKSVBwbkJIcmtGbmJkM3JndU5WeDQ3ZmE3RG5FekI2WS8vc0RRQzVpNTJPSWtpdzhqTmtsR2hENFZxZVJJSCtyQlFPYUFsd0tDd0JMRW8yc1ZIZUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM0NjM2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEzCkN5eS8yWmdCU3liNEJ2RXNiKzJIaVl4Nk5LY1pqKzBwdC9mNGovUkN2Y0JscGpaaTVsckxhS3BFUERRNFRqVHNjZzRib2dWcEQ5eFc1c3hSN1lMUUFnPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.13/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmduRTQ0QndwN3MyUytNOWhGMkpQRXBYUit2d2hiSVIybGJZVEtYbDVRNVlYS1VNcFIyOUkvMWE4RWdVeVFjZzd6QmI5S1pWN2oxTFNFMklFd09XaGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjUyMTIyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE0CjNMWmxMWFR3VTJqQTBIVWM5OEFwR2tiQVowbi82czV2aXVMZERjdGJ0clhIdVNOaVZ4eXNBYXBlK3FiaHRjclVIZWordis4M0ZDRWpqUzZleGFUYUFRPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.14/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmtKSVBwbkJIcmtGbmJkM3JndU5WeDQ3ZmE3RG5FekI2WS8vc0RRQzVpNTJPSWtpdzhqTmtsR2hENFZxZVJJSCtyQlFPYUFsd0tDd0JMRW8yc1ZIZUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjM0NjM2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjEzCkN5eS8yWmdCU3liNEJ2RXNiKzJIaVl4Nk5LY1pqKzBwdC9mNGovUkN2Y0JscGpaaTVsckxhS3BFUERRNFRqVHNjZzRib2dWcEQ5eFc1c3hSN1lMUUFnPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.13/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmduRTQ0QndwN3MyUytNOWhGMkpQRXBYUit2d2hiSVIybGJZVEtYbDVRNVlYS1VNcFIyOUkvMWE4RWdVeVFjZzd6QmI5S1pWN2oxTFNFMklFd09XaGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjUyMTIyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE0CjNMWmxMWFR3VTJqQTBIVWM5OEFwR2tiQVowbi82czV2aXVMZERjdGJ0clhIdVNOaVZ4eXNBYXBlK3FiaHRjclVIZWordis4M0ZDRWpqUzZleGFUYUFRPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.14/Carbon_universal.app.tar.gz"
     }
   }
 }
