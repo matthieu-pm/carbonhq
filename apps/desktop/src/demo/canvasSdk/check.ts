@@ -1,11 +1,15 @@
 import { clearAnnotations, readAnnotations } from "@/hooks/useAnnotations";
 import { settle } from "@ui-sdk/core/testing";
-import { newLayer, type Document } from "@/components/canvases/document";
+import { newLayer, type Document, type Layer } from "@/components/canvases/document";
+import { exportCode } from "@/components/canvases/codeExport";
+import { importHtml } from "@/components/canvases/htmlImport";
+import { flushCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
 import { canvasWindowPart, type ViewAction } from "@/lib/canvasWindow";
 import type { CanvasFile } from "@/lib/canvasFile";
 import { agentBuildsPoster } from "./agentRun";
 import { posterLayers } from "./poster";
+import { editablePaths } from "@/components/canvases/vectorEdit";
 
 const frame = settle;
 type At = { x: number; y: number };
@@ -66,6 +70,16 @@ const center = (el: Element) => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 };
 
+/** A frame, or 50ms where none comes: a browser pane that is not on screen runs no frames. */
+const nextFrame = () =>
+  new Promise<void>((done) => {
+    const late = setTimeout(done, 50);
+    requestAnimationFrame(() => {
+      clearTimeout(late);
+      done();
+    });
+  });
+
 const shown = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => el.style.display !== "none");
 
 /** The demo's faked file, as the checks reach it: read what is saved, and edit it behind the editor's back. */
@@ -105,7 +119,10 @@ export async function runChecks({
   const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-world")!).getPropertyValue("--canvas-zoom"));
   const board = document.querySelector(".cs-board")!;
   const button = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+  // `?only=rich` runs the steps whose name holds it, for working on one part without the whole run.
+  const only = new URLSearchParams(location.search).get("only");
   const step = async (name: string, run: () => Promise<void>) => {
+    if (only && !only.split(",").some((part) => name.includes(part))) return;
     try {
       await run();
     } catch (e) {
@@ -375,6 +392,84 @@ export async function runChecks({
     ok("a fresh file has nothing to undo", off(button("Undo")));
   });
 
+  // Styled text (CBN-273). The demo's Card label carries one run, over "2:30 pm".
+  await step("rich text", async () => {
+    const label = () => layer("Card label");
+    const styled = () => {
+      const l = label();
+      return (l.runs ?? []).map((r) => l.text.slice(r.start, r.end)).join("|");
+    };
+    const box = () => elOf("Card label").querySelector<HTMLElement>(".cs-text")!;
+    const span = [...box().querySelectorAll<HTMLElement>("span")].find((s) => s.textContent === "2:30 pm");
+    ok("the board draws a styled run", span?.textContent === "2:30 pm" && getComputedStyle(span).color === "rgb(90, 31, 6)", span ? `${span.textContent} in ${getComputedStyle(span).color}` : "no span");
+
+    let typedHtml = "";
+    // Edits the label in place: places the selection by text offsets, types, then leaves the box.
+    const type = async (pick: (text: string) => [number, number], insert: string, then?: () => void) => {
+      elOf("Card label").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      await frame();
+      const el = box();
+      const [start, end] = pick(label().text);
+      const at = (offset: number): [Node, number] => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const length = (n as Text).data.length;
+          if (offset <= length) return [n, offset];
+          offset -= length;
+        }
+        return [el, el.childNodes.length];
+      };
+      const range = document.createRange();
+      range.setStart(...at(start));
+      range.setEnd(...at(end));
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      document.execCommand("insertText", false, insert);
+      then?.();
+      typedHtml = el.innerHTML;
+      el.blur();
+      await frame();
+    };
+    await type(() => [0, 0], "New ");
+    ok("typing before a run moves it", styled() === "2:30 pm", `${JSON.stringify(label().text)} styles ${JSON.stringify(styled())}`);
+    await type((t) => [t.indexOf("2:3") + 3, t.indexOf("2:3") + 3], "X");
+    ok("typing inside a run grows it", styled() === "2:3X0 pm", `styles ${JSON.stringify(styled())}`);
+    await type((t) => [t.indexOf("review"), t.indexOf("review") + 6], "notes");
+    ok("replacing text before a run keeps it on its words", label().text === "New Design notes\n2:3X0 pm" && styled() === "2:3X0 pm", `${JSON.stringify(label().text)} styles ${JSON.stringify(styled())}`);
+    // A box hides a trailing newline, so browsers pad the last empty line with a filler: a doubled
+    // newline or a `<br>`. Neither is text. The box HTML rides in the detail for when this breaks.
+    await type((t) => [t.length, t.length], "\n");
+    ok("a line break at the end adds one line", label().text === "New Design notes\n2:3X0 pm\n", JSON.stringify(label().text) + " from " + JSON.stringify(typedHtml));
+    await type((t) => [t.length, t.length], "\n", () => document.execCommand("delete"));
+    ok("Enter then Backspace at the end leaves the text as it was", label().text === "New Design notes\n2:3X0 pm\n", JSON.stringify(label().text) + " from " + JSON.stringify(typedHtml));
+    await type((t) => [t.length, t.length], "Room 4");
+    ok("typing on a new line leaves the run where it was", label().text === "New Design notes\n2:3X0 pm\nRoom 4" && styled() === "2:3X0 pm", `${JSON.stringify(label().text)} styles ${JSON.stringify(styled())}`);
+
+    // A range picked in the Typography box styles that range alone.
+    await click(row("Card label"));
+    const text = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Text content"]')!;
+    text.focus();
+    text.setSelectionRange(0, 3);
+    // React reads a text box's selection on the key or pointer release that made it, not on the call.
+    key(text, "Shift", { shiftKey: true }, "keyup");
+    await until(() => !!document.querySelector('input[aria-label="Selection color"]'), 2000);
+    const color = document.querySelector<HTMLInputElement>('input[aria-label="Selection color"]');
+    if (color) {
+      color.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(color, "#2393f1");
+      color.dispatchEvent(new Event("input", { bubbles: true }));
+      color.blur();
+      await frame();
+    }
+    ok("a selection in the text box styles that range alone", !!color && styled() === "New|2:3X0 pm" && !label().style.color, color ? `styles ${JSON.stringify(styled())}` : "no Selection color field");
+    const runs = JSON.stringify(label().runs);
+    ok("styled runs reach the file", await until(() => JSON.stringify(disk.read().elements.find((l) => l.name === "Card label")?.runs) === runs), runs);
+    await reopen();
+    await frame();
+    const drawn = [...elOf("Card label").querySelectorAll<HTMLElement>(".cs-text span[style]")].map((span) => span.style.color).filter(Boolean);
+    ok("styled runs draw on the board after reopen", drawn.length > 0 && JSON.stringify(layer("Card label").runs) === runs, drawn.join(", ") || "no styled span");
+  });
+
   // `carbon canvas view …`, through the same entry the app's dispatcher calls.
   const view = (args: ViewAction) =>
     canvasWindowPart("editor", { project: file.project, folder: file.folder, canvas: file.name, command: { group: "view", args } }) as Promise<Record<string, unknown> | undefined>;
@@ -410,8 +505,10 @@ export async function runChecks({
     await frame();
     ok("view page changes page", paged === "page-2" && !!row("Home"), String(paged));
     const pen = await refused({ op: "tool", tool: "Pen" });
+    ok("view tool takes the vector tools", !pen && api().view().tool === "Pen", pen);
+    await view({ op: "tool", tool: "Select" });
     const fold = await refused({ op: "tree", id: layer("Card").id, visibility: "hide" });
-    ok("what is not rebuilt is refused in words", [pen, fold].every((error) => error.endsWith("is not in the new canvas editor yet.")), pen);
+    ok("what is not rebuilt is refused in words", fold.endsWith("is not in the new canvas editor yet."), fold);
     ok("an unknown layer is refused", (await refused({ op: "select", id: "nope" })).includes("Unknown layer"));
 
     await view({ op: "select", id: layer("Hero").id });
@@ -433,6 +530,126 @@ export async function runChecks({
     ok("view reload reads the latest file", layer("Hero").x === x + 9);
   });
 
+  // `export-jsx`, `layer html --replace` and `view selection`, on the modules the server runs, in a real browser.
+  await step("code round trip", async () => {
+    await view({ op: "select", id: layer("Home").id });
+    const picked = (await view({ op: "selection" })) as { page: string; layers: { id: string; name: string; kind: string; parent: string | null }[] };
+    ok("view selection names the selected layers", picked.page === "page-1" && picked.layers.length === 1 &&
+      picked.layers[0].name === "Home" && picked.layers[0].kind === "Frame" && picked.layers[0].parent === null, JSON.stringify(picked));
+
+    const saved = disk.read();
+    const home = saved.elements.find((l) => l.name === "Home")!;
+    const measure = () => new Map(saved.elements.map((l) => {
+      const el = document.querySelector<HTMLElement>(`[data-layer="${l.id}"]`);
+      return [l.id, { width: el?.offsetWidth ?? 0, height: el?.offsetHeight ?? 0 }];
+    }));
+    const { jsx } = exportCode(saved, home, {}, measure);
+    const subtree = (d: Document) => {
+      const ids = new Set([home.id]);
+      for (let size = 0; size !== ids.size; ) {
+        size = ids.size;
+        for (const l of d.elements) if (l.parent && ids.has(l.parent)) ids.add(l.id);
+      }
+      return d.elements.filter((l) => ids.has(l.id));
+    };
+    // What a layer looks like and holds; effect ids and disabled effects are not part of either.
+    const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
+      v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
+    const look = (l: Layer) => ({ ...l, effects: l.kind === "Vector" ? l.effects : l.effects.filter((e) => e.enabled).map(({ id: _, stops, ...e }) => ({ ...e, stops: stops?.map(({ id: __, ...s }) => s) })) });
+    const differences = (before: Layer[], after: Document) => {
+      const byId = new Map(after.elements.map((l) => [l.id, l]));
+      return before.flatMap((l) => {
+        const next = byId.get(l.id);
+        if (!next) return [l.name + " lost its id"];
+        const flat = (x: Layer) => {
+          const { style, ...rest } = look(x) as Layer;
+          return { ...rest, ...Object.fromEntries(Object.entries(style).map(([k, v]) => ["style." + k, v])) } as Record<string, unknown>;
+        };
+        const a = flat(l), b = flat(next);
+        return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+          .filter((k) => canonical(a[k]) !== canonical(b[k]))
+          .map((k) => `${l.name}.${k}: ${canonical(a[k]).slice(0, 80)} → ${canonical(b[k]).slice(0, 80)}`);
+      });
+    };
+    const same = structuredClone(saved);
+    importHtml(same, { markup: jsx, replace: home.id });
+    const unchanged = differences(subtree(saved), same);
+    ok("export-jsx written back with --replace changes nothing", unchanged.length === 0 && subtree(same).map((l) => l.id).join() === subtree(saved).map((l) => l.id).join(), unchanged.slice(0, 4).join("; "));
+    ok("the replaced group keeps its place among its siblings", same.elements.indexOf(same.elements.find((l) => l.id === home.id)!) === saved.elements.indexOf(home));
+    // Hugging and auto-layout frames, vectors in a flow and loose layers, each written back over itself.
+    const others = saved.elements.filter((l) => !l.parent && l !== home).flatMap((root) => {
+      const copy = structuredClone(saved);
+      try {
+        importHtml(copy, { markup: exportCode(saved, root, {}, measure).jsx, replace: root.id });
+      } catch (e) {
+        return [root.name + ": " + String(e)];
+      }
+      const ids = new Set([root.id]);
+      for (const l of saved.elements) if (l.parent && ids.has(l.parent)) ids.add(l.id);
+      return differences(saved.elements.filter((l) => ids.has(l.id)), copy);
+    });
+    ok("every top-level layer in the demo round-trips", others.length === 0, others.slice(0, 4).join("; "));
+
+    const edited = jsx.replace('{"Good morning"}', '{"Good evening"}').replace('"background":"#ff7a45"', '"background":"linear-gradient(90deg, #ff7a45, #2f6bff)"');
+    const next = structuredClone(saved);
+    importHtml(next, { markup: edited, replace: home.id });
+    const changed = differences(subtree(saved), next);
+    const fill = next.elements.find((l) => l.name === "Card")!.effects[0];
+    ok("an edit to the code changes that and nothing else", changed.length === 2 && changed.every((d) => d.startsWith("Title.text") || d.startsWith("Card.effects")) &&
+      fill.fields.type === "Linear" && fill.fields.end === "#2f6bff", changed.join("; "));
+    await disk.edit(() => next, true);
+    ok("the edited code draws on the board", await until(() => elOf("Title").textContent === "Good evening"));
+
+    const added = structuredClone(disk.read());
+    const ids = importHtml(added, { page: "page-1", parent: home.id, markup: '<div style={{display: "flex", gap: 8}}>\n  <span style={{color: "#123456"}}>{"Inbox"}</span>\n</div>' });
+    const [row, text] = ids.map((id: string) => added.elements.find((l) => l.id === id)!);
+    ok("layer html takes new JSX", ids.length === 2 && row.style.gap === "8px" && row.style.flexDirection === "row" && text.text === "Inbox" && text.effects[0].fields.color === "#123456",
+      canonical({ gap: row.style.gap, text: text.text }));
+    let refusal = "";
+    try {
+      importHtml(structuredClone(saved), { markup: "<div>{items.map(i => i)}</div>", replace: home.id });
+    } catch (e) {
+      refusal = String(e);
+    }
+    ok("JSX that would need running is refused", refusal.includes("literal"), refusal);
+
+    // A kept vector resized in code scales its path to match, as `layer style` does.
+    const vector = saved.elements.find((l) => l.kind === "Vector" && l.path);
+    if (vector?.path) {
+      const resized = structuredClone(saved);
+      const wider = vector.path.width * 2;
+      const code = exportCode(saved, vector, {}, measure).jsx.replace(/"width":"[\d.]+px"/, `"width":"${wider}px"`);
+      importHtml(resized, { markup: code, replace: vector.id });
+      const after = resized.elements.find((l) => l.id === vector.id)!;
+      ok("a vector resized in code scales its path", after.path?.width === wider && after.style.width === wider + "px" && after.path.d !== vector.path.d,
+        canonical({ width: after.style.width, path: after.path?.width }));
+    } else ok("a vector resized in code scales its path", false, "no vector in the demo");
+
+    // Hand-written markup with no id on its root keeps the replaced layer's id, and only that.
+    const fresh = structuredClone(saved);
+    const [rootId, ...rest] = importHtml(fresh, { markup: '<div style="display:flex;gap:4px"><span>New</span></div>', replace: home.id });
+    const root = fresh.elements.find((l) => l.id === rootId)!;
+    const kids = fresh.elements.filter((l) => l.parent === home.id);
+    ok("a root with no id keeps the replaced layer's id alone", rootId === home.id && root.name !== "Home" && kids.length === 1 && kids[0].id === rest[0] &&
+      !subtree(saved).some((l) => l !== home && fresh.elements.some((f) => f.id === l.id)),
+      canonical({ rootId, name: root.name, kids: kids.length }));
+    const card = saved.elements.find((l) => l.name === "Card")!;
+    const drawn = structuredClone(saved);
+    const [svgId, ...parts] = importHtml(drawn, { markup: '<svg width="20" height="20" viewBox="0 0 20 20"><path d="M0 0L20 20" stroke="red"/></svg>', replace: card.id });
+    // An imported svg is a frame of vectors, so its parts must follow the frame onto the kept id.
+    const orphans = drawn.elements.filter((l) => l.parent && !drawn.elements.some((p) => p.id === l.parent));
+    const under = parts.filter((id) => drawn.elements.find((l) => l.id === id)?.parent === card.id);
+    ok("an svg root with no id keeps it too, with its parts under it", svgId === card.id && under.length > 0 && orphans.length === 0,
+      canonical({ svgId, card: card.id, under: under.length, orphans: orphans.length }));
+
+    // An agent command saves the reader's last edit at once, before the editor's own debounce would.
+    await view({ op: "select", id: layer("Hero").id });
+    const x = onDisk("Hero").x;
+    key(document.querySelector(".cs-board")!, "ArrowRight");
+    await flushCanvasDocument(file);
+    ok("an agent command saves the editor's pending edit first", onDisk("Hero").x === x + 1, `${x} → ${onDisk("Hero").x}`);
+  });
+
   // Last, since it leaves the board on the Poster page. An agent's preview, on the real session path.
   await step("agent preview", async () => {
     let finished = false;
@@ -444,7 +661,7 @@ export async function runChecks({
       for (const el of board.querySelectorAll<HTMLElement>(".cs-layer")) {
         const id = el.dataset.layer!;
         if (known.has(id) || firstAppearance.has(id)) continue;
-        const body = el.querySelector(":scope > .cs-text, :scope > .cs-vector, :scope > .cs-placeholder");
+        const body = el.querySelector(":scope > .cs-text, :scope > .cs-vector, :scope > .cs-video, :scope > .cs-placeholder");
         firstAppearance.set(id, el.hasAttribute("data-building") && (!body || getComputedStyle(body).visibility === "hidden"));
       }
     });
@@ -759,5 +976,594 @@ export async function runChecks({
     ok("reopening restores paints and tokens", disk.read().tokens.some(t => t.id === token.id && t.value === "#123456") &&
       background().includes("data:image/png") && !!elOf("Blob").querySelector("linearGradient"));
   });
+
+  await step("structure", async () => {
+    // Earlier steps reopen the canvas, which draws a new board.
+    const board = document.querySelector(".cs-board")!;
+    const pageButton = (name: string) => [...document.querySelectorAll<HTMLElement>(".ce-page-name")].find((b) => b.textContent === name)!;
+    const setInput = (input: HTMLInputElement, text: string) => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const count = doc().pages.length;
+    button("Add page").click();
+    await frame();
+    const name = document.querySelector<HTMLInputElement>('[aria-label="Page name"]');
+    ok("Add page makes a page and opens its name", doc().pages.length === count + 1 && api().view().page === doc().pages.at(-1)!.id && !!name);
+    if (name) {
+      setInput(name, "Plans");
+      key(name, "Enter");
+      await frame();
+    }
+    ok("renaming a page lands", doc().pages.at(-1)!.name === "Plans", doc().pages.at(-1)!.name);
+    key(pageButton("Plans"), "ArrowUp", { altKey: true });
+    await frame();
+    ok("⌥↑ moves a page up", doc().pages.at(-2)?.name === "Plans", doc().pages.map((p) => p.name).join(", "));
+    await click(pageButton("Screens"));
+    ok("a page row opens its page", api().view().page === doc().pages[0].id);
+
+    const rect = (n: string) => {
+      const r = elOf(n).getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height].map((v) => Math.round(v)).join(",");
+    };
+    const before = rect("Row 1") + " " + rect("Row 2");
+    await click(row("Row 1"));
+    await click(row("Row 2"), { shiftKey: true });
+    ok("multi-layer inspector shows", !!document.querySelector('.cs-inspector [aria-label="Opacity"]'), selectedNames().join(", "));
+    const opacity = document.querySelector<HTMLInputElement>('.cs-inspector [aria-label="Opacity"]');
+    if (opacity) {
+      setInput(opacity, "50%");
+      opacity.blur();
+      await frame();
+    }
+    ok("a multi-layer edit changes every layer", layer("Row 1").style.opacity === "50%" && layer("Row 2").style.opacity === "50%",
+      [layer("Row 1").style.opacity, layer("Row 2").style.opacity].join(", "));
+    const radius = document.querySelector<HTMLInputElement>('.cs-inspector [aria-label="Corner radius"]');
+    if (radius) {
+      setInput(radius, "9px");
+      radius.blur();
+      await frame();
+    }
+    ok("a multi-layer corner radius lands on both", layer("Row 1").style.borderRadius === "9px" && layer("Row 2").style.borderRadius === "9px",
+      radius ? [layer("Row 1").style.borderRadius, layer("Row 2").style.borderRadius].join(", ") : "no Corner radius field");
+    // The app binds ⌘G to open a notification on the document; a wrap must not reach it.
+    let leaked = 0;
+    const listen = () => leaked++;
+    document.addEventListener("keydown", listen);
+    key(board, "g", { metaKey: true, code: "KeyG" });
+    document.removeEventListener("keydown", listen);
+    await frame();
+    ok("⌘G stops at the canvas", leaked === 0, `${leaked} reached the document`);
+    const group = doc().elements.find((l) => l.id === api().view().selected[0]);
+    ok("⌘G groups the selection", !!group?.group && layer("Row 1").parent === group.id && layer("Row 2").parent === group.id,
+      group ? group.name : "nothing selected");
+    ok("grouping leaves layers where they were", rect("Row 1") + " " + rect("Row 2") === before, before + " → " + rect("Row 1") + " " + rect("Row 2"));
+    key(board, "z", { metaKey: true });
+    await frame();
+    await click(row("Card"));
+    let passed = 0;
+    const pass = () => passed++;
+    document.addEventListener("keydown", pass);
+    key(board, "g", { metaKey: true, code: "KeyG" });
+    document.removeEventListener("keydown", pass);
+    ok("⌘G with one layer stays the app's", passed === 1 && layer("Card").parent === layer("Home").id, `${passed} reached the document`);
+    ok("undo unwraps", layer("Row 1").parent === layer("Home").id && !doc().elements.some((l) => l.id === group?.id));
+    await click(row("Row 1"));
+    await click(row("Row 2"), { shiftKey: true });
+    key(board, "©", { metaKey: true, altKey: true, code: "KeyG" });
+    await frame();
+    const wrapper = doc().elements.find((l) => l.id === api().view().selected[0]);
+    ok("⌥⌘G frames the selection", wrapper?.kind === "Frame" && !wrapper.group && layer("Row 1").parent === wrapper.id);
+    key(board, "z", { metaKey: true });
+    await frame();
+    // Earlier steps reorder this auto layout, so its ends are read off the document as it is now.
+    const variants = doc().elements.filter((l) => l.parent === layer("Icon variants").id);
+    await click(row(variants[0].name));
+    await click(row(variants.at(-1)!.name), { shiftKey: true });
+    const elements = doc().elements.length;
+    key(board, "g", { metaKey: true, code: "KeyG" });
+    await frame();
+    const refusal = document.querySelector(".cs-notice[role=alert]")?.textContent ?? "";
+    ok("a wrap that would move auto layout is refused", doc().elements.length === elements && refusal.includes("auto layout"),
+      `${refusal || "no notice"}, ${elements} → ${doc().elements.length}`);
+
+    const paste = (data: DataTransfer) => board.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#2393f1"/></svg>';
+    key(board, "Escape");
+    await frame();
+    const was = doc().elements.length;
+    const markup = new DataTransfer();
+    markup.setData("text/plain", svg);
+    paste(markup);
+    ok("pasted SVG lands as layers", await until(() => doc().elements.length > was), `${was} → ${doc().elements.length}`);
+    const pasted = doc().elements.find((l) => l.id === api().view().selected[0]);
+    ok("the pasted layer is selected", !!pasted && pasted.parent === null, pasted?.name ?? "nothing selected");
+
+    const png = await new Promise<Blob>((done) => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 8;
+      c.getContext("2d")!.fillRect(0, 0, 8, 8);
+      c.toBlob((b) => done(b!), "image/png");
+    });
+    const files = new DataTransfer();
+    files.items.add(new File([png], "dot.png", { type: "image/png" }));
+    const { x, y } = center(board);
+    const dropped = doc().elements.length;
+    board.dispatchEvent(new DragEvent("drop", { dataTransfer: files, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    ok("a dropped image lands as a layer", await until(() => doc().elements.length > dropped), `${dropped} → ${doc().elements.length}`);
+    const image = doc().elements.find((l) => l.id === api().view().selected[0]);
+    ok("the dropped image carries its fill", !!image && JSON.stringify(image).includes("data:image/png"), image?.name ?? "nothing selected");
+
+    await click(row("Card"));
+    ok("one layer shows Copy as SVG and Export", !!document.querySelector('.cs-inspector [aria-label="Copy as SVG"]') && !!document.querySelector('.cs-inspector [aria-label="Export selection"]'));
+
+    // A preview opens over a saved file; unsaved edits would be the reader's, not the agent's base.
+    await view({ op: "save" });
+    await disk.draft(moved("Note", 1));
+    const shown = await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]"));
+    const locked = doc().elements.length;
+    const again = new DataTransfer();
+    again.setData("text/plain", svg);
+    paste(again);
+    key(board, "g", { metaKey: true, code: "KeyG" });
+    await new Promise((r) => setTimeout(r, 300));
+    const pages = doc().pages.map((p) => p.name).join();
+    key(pageButton("Plans"), "ArrowDown", { altKey: true });
+    await click(pageButton("Poster"));
+    const switched = api().view().page === doc().pages.find((p) => p.name === "Poster")?.id;
+    await click(pageButton("Screens"));
+    ok("a preview takes no paste, wrap or page edit", shown && doc().elements.length === locked && off(button("Add page")) && doc().pages.map((p) => p.name).join() === pages,
+      `notice ${shown}, ${locked} → ${doc().elements.length}`);
+    ok("a preview still switches pages", switched);
+    await disk.drop();
+    await frame();
+
+    await click(button("Choose icon for Plans"));
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("flag"))?.click();
+    await frame();
+    ok("a page takes an icon", doc().pages.find((p) => p.name === "Plans")?.icon === "flag", String(doc().pages.find((p) => p.name === "Plans")?.icon));
+    // A closing menu keeps pointer-events off the page, and the drag finds rows by point.
+    await until(() => !document.querySelector('[role="menu"]') && document.body.style.pointerEvents !== "none");
+    const from = pageButton("Plans"),
+      onto = pageButton("Scratch").getBoundingClientRect();
+    const start = center(from);
+    pointer(from, "pointerdown", start.x, start.y);
+    pointer(from, "pointermove", start.x, onto.bottom - 3);
+    pointer(from, "pointerup", start.x, onto.bottom - 3);
+    await frame();
+    ok("dragging a page moves it", doc().pages.map((p) => p.name).join(", ") === "Screens, Poster, Scratch, Plans", doc().pages.map((p) => p.name).join(", "));
+
+    await click(row("Card"));
+    const clipboard = navigator.clipboard as Clipboard & { writeText: (text: string) => Promise<void> };
+    let copied = "";
+    clipboard.writeText = async (text: string) => void (copied = text);
+    key(board, "c", { metaKey: true, shiftKey: true, code: "KeyC" });
+    await until(() => !!copied, 1500);
+    delete (clipboard as { writeText?: unknown }).writeText;
+    ok("⌘⇧C copies the layer as SVG", copied.trimStart().startsWith("<svg"), copied.slice(0, 40) || "nothing copied");
+    const input = document.querySelector<HTMLInputElement>("[data-testid=canvas-import-input]");
+    let picking = false;
+    input?.addEventListener("click", (e) => { picking = true; e.preventDefault(); }, { once: true });
+    key(board, "k", { metaKey: true, shiftKey: true, code: "KeyK" });
+    await frame();
+    ok("⌘⇧K opens the file picker", picking);
+    const click0 = HTMLAnchorElement.prototype.click;
+    let downloaded = "";
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { downloaded = this.download; };
+    await click(button("Export selection"));
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === "SVG")?.click();
+    await until(() => !!downloaded, 1500);
+    HTMLAnchorElement.prototype.click = click0;
+    ok("Export saves the layer as SVG", downloaded === "Card.svg", downloaded || "nothing saved");
+
+    await view({ op: "save" });
+    await reopen();
+    await frame();
+    const saved = disk.read();
+    ok("pages and imports survive reopen", saved.pages.map((p) => p.name).join(", ") === "Screens, Poster, Scratch, Plans" &&
+      saved.pages.find((p) => p.name === "Plans")?.icon === "flag" && saved.elements.some((l) => JSON.stringify(l).includes("data:image/png")) &&
+      doc().pages.map((p) => p.name).join(", ") === "Screens, Poster, Scratch, Plans", saved.pages.map((p) => p.name + (p.icon ? ` (${p.icon})` : "")).join(", "));
+  });
+
+  await step("vector camera", async () => {
+    // Point handles sit on the path itself, through zoom and pan.
+    const blob = elOf("Blob");
+    await click(row("Blob"));
+    const c = center(blob);
+    blob.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y }));
+    await frame();
+    const drift = () => {
+      const svg = elOf("Blob").querySelector("svg")!;
+      const first = editablePaths(layer("Blob").path!.d)[0].points[0];
+      const want = new DOMPoint(first.x, first.y).matrixTransform(svg.getScreenCTM()!);
+      const handle = document.querySelector('[aria-label="Vector controls"] [data-vpoint="0/0"]:not([data-side])');
+      if (!handle) return Infinity;
+      const got = center(handle);
+      return Math.round(Math.hypot(got.x - want.x, got.y - want.y) * 10) / 10;
+    };
+    const opened = drift();
+    const v = api().viewport.get();
+    // Trackpad gestures: a pinch arrives as a ctrl-wheel, a two-finger scroll as a plain one.
+    const wheel = async (init: WheelEventInit) => {
+      for (let i = 0; i < 6; i++) board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y, ...init }));
+      await frame();
+      await nextFrame();
+    };
+    await wheel({ ctrlKey: true, deltaY: -20 });
+    const zoomed = drift();
+    await wheel({ deltaX: 30, deltaY: 20 });
+    const panned = drift();
+    key(board, "Escape");
+    api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.name === "Blob" ? { ...l, style: { ...l.style, rotate: "30deg" } } : l)) }));
+    await frame();
+    elOf("Blob").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: center(elOf("Blob")).x, clientY: center(elOf("Blob")).y }));
+    await frame();
+    const rotated = drift();
+    key(board, "Escape");
+    key(board, "z", { metaKey: true });
+    await frame();
+    ok("point handles follow zoom, pan and rotation", opened < 1 && zoomed < 1 && panned < 1 && rotated < 1, `opened ${opened}px, zoomed ${zoomed}px, panned ${panned}px, rotated ${rotated}px off, zoom ${v.zoom.toFixed(2)} → ${api().viewport.get().zoom.toFixed(2)}`);
+    key(board, "Escape");
+    api().viewport.setViewport(v);
+    await frame();
+  });
+
+  await step("vector tools", async () => {
+    // A page of its own at 100%, so canvas units are board pixels and nothing is in the way.
+    api().write((d) => ({ ...d, pages: [...d.pages, { id: "vectors", name: "Vectors", background: "#e4e2dd" }] }));
+    api().setPage("vectors");
+    await frame();
+    await nextFrame();
+    api().viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+    await frame();
+    const board = document.querySelector(".cs-board")!;
+    const b = board.getBoundingClientRect();
+    const at = (x: number, y: number) => ({ x: b.left + x, y: b.top + y });
+    const press = async (el: Element, x: number, y: number) => {
+      const p = at(x, y);
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) pointer(el, type, p.x, p.y);
+      await frame();
+    };
+    const newest = () => doc().elements.filter((l) => l.page === "vectors").at(-1);
+    const selectedLayer = () => doc().elements.find((l) => l.id === api().view().selected[0]);
+    const points = (name: string) => editablePaths(layer(name).path!.d).reduce((n, s) => n + s.points.length, 0);
+
+    key(board, "o");
+    await frame();
+    const release = await hold(board, at(100, 100), 120, 80);
+    const outline = document.querySelector<SVGElement>(".cs-draft");
+    ok("a drag draws its outline", !!outline && getComputedStyle(outline).display !== "none" && outline.style.width === "120px", outline?.getAttribute("style") ?? "none");
+    await release();
+    const ellipse = newest();
+    ok("O drags an ellipse to size", ellipse?.kind === "Vector" && ellipse.name === "Ellipse 1" && ellipse.x === 100 && ellipse.path?.width === 120 && ellipse.path.height === 80,
+      ellipse ? `${ellipse.name} at ${ellipse.x},${ellipse.y} ${ellipse.path?.width}×${ellipse.path?.height}` : "nothing drawn");
+    ok("the drawn layer is selected and the tool goes back to Move", selectedLayer()?.id === ellipse?.id && api().view().tool === "select");
+    const se = document.querySelector('.cs-handle[data-resize-handle="se"]');
+    if (se) await drag(se, center(se), 40, 20);
+    const grown = doc().elements.find((l) => l.id === ellipse?.id);
+    ok("resizing a vector resizes its path", !!grown?.path && grown.style.width === "160px" && grown.path.width === 160 && grown.path.height === 100,
+      grown ? `box ${grown.style.width}×${grown.style.height}, path ${grown.path?.width}×${grown.path?.height}${se ? "" : ", no se handle"}` : "gone");
+
+    key(board, "l");
+    await drag(board, at(100, 250), 150, 0);
+    ok("L drags a line", newest()?.name === "Line 1" && newest()?.path?.width === 150, newest()?.name ?? "nothing");
+    key(board, "R", { shiftKey: true });
+    ok("a shifted key with no tool of its own picks the plain one", api().view().tool === "Rectangle", api().view().tool);
+    key(board, "L", { shiftKey: true });
+    ok("⇧L picks Arrow", api().view().tool === "Arrow", api().view().tool);
+    await drag(board, at(100, 300), 150, 40);
+    ok("an arrow carries its head", newest()?.name === "Arrow 1" && (newest()?.path?.d.match(/M/g)?.length ?? 0) >= 2, newest()?.path?.d ?? "");
+
+    key(board, "r");
+    await drag(board, at(300, 160), -90, -60);
+    const rect = newest();
+    ok("a drag up and left sizes a rectangle from where it ended", rect?.kind === "Rectangle" && rect.x === 210 && rect.y === 100 && rect.style.width === "90px" && rect.style.height === "60px",
+      rect ? `${rect.x},${rect.y} ${rect.style.width}×${rect.style.height}` : "nothing");
+    key(board, "f");
+    await press(board, 450, 100);
+    ok("a click places a frame at its default size", newest()?.kind === "Frame" && newest()?.x === 450 && parseFloat(newest()!.style.width) > 1);
+
+    await click(button("Shapes tools"));
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("Polygon"))?.click();
+    await frame();
+    ok("the Shapes menu picks Polygon and the slot shows it", api().view().tool === "Polygon" && !!document.querySelector('.cs-toolbar [aria-label="Polygon"]'), api().view().tool);
+    await drag(board, at(600, 100), 100, 100);
+    const sides = document.querySelector<HTMLInputElement>('.cs-inspector input[aria-label="Sides"]');
+    if (sides) {
+      sides.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(sides, "6");
+      sides.dispatchEvent(new Event("input", { bubbles: true }));
+      key(sides, "Enter");
+      sides.blur();
+      await frame();
+    }
+    ok("Sides changes a polygon's count", newest()?.shape?.count === 6, sides ? String(newest()?.shape?.count) : "no Sides field");
+    const polygon = newest()!.id;
+    key(board, "z", { metaKey: true });
+    await frame();
+    key(board, "z", { metaKey: true });
+    await frame();
+    ok("undo takes a drawn shape back", !doc().elements.some((l) => l.id === polygon));
+    await click(button("Shapes tools"));
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("Star"))?.click();
+    await frame();
+    await drag(board, at(600, 100), 100, 100);
+    const star = newest();
+    ok("the Star tool draws a star", star?.shape?.kind === "Star" && star.name.startsWith("Star ") && !!star.path, star?.name ?? "nothing");
+    key(board, "z", { metaKey: true });
+    await frame();
+    ok("undo takes the star back", !doc().elements.some((l) => l.id === star?.id));
+
+    key(board, "p");
+    // The overlay reads the tool from its render, so the press waits for one.
+    await frame();
+    await press(board, 100, 400);
+    await press(board, 200, 460);
+    await press(board, 300, 400);
+    key(board, "Enter");
+    await frame();
+    const pen = newest();
+    ok("Pen clicks a path and Enter ends it", pen?.kind === "Vector" && !!pen.path && points(pen.name) === 3 && api().view().tool === "select",
+      pen ? `${pen.name}, ${pen.path ? points(pen.name) : 0} points` : "nothing");
+    key(board, "P", { shiftKey: true });
+    await frame();
+    const before = doc().elements.length;
+    await drag(board, at(400, 400), 200, 60);
+    ok("⇧P draws with the pencil", doc().elements.length === before + 1 && !!newest()?.path, newest()?.name ?? "nothing");
+
+    if (pen) {
+      const target = elOf(pen.name);
+      const c = center(target);
+      await click(target);
+      target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y }));
+      await frame();
+      const anchors = () => document.querySelectorAll('[aria-label="Vector controls"] [data-vpoint]:not([data-side])');
+      ok("double-click opens point editing", anchors().length === 3 && board.hasAttribute("data-vector-editing"), `${anchors().length} anchors`);
+      const d0 = layer(pen.name).path!.d;
+      const first = anchors()[0];
+      if (first) await drag(first, center(first), 0, 30);
+      ok("dragging an anchor moves the point", layer(pen.name).path!.d !== d0, layer(pen.name).path!.d);
+      const middle = anchors()[1];
+      if (middle) await click(middle);
+      key(board, "Backspace");
+      await frame();
+      ok("Backspace deletes the picked point", points(pen.name) === 2, String(points(pen.name)));
+      const segment = document.querySelector('[aria-label="Vector controls"] [data-vseg="0/0"]');
+      if (segment) await click(segment);
+      ok("a press on a segment adds a point", points(pen.name) === 3, String(points(pen.name)));
+      const added = anchors()[1];
+      if (added) added.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, ...center(added) }));
+      await frame();
+      ok("double-clicking a point makes it a curve", /C/.test(layer(pen.name).path!.d), layer(pen.name).path!.d);
+      const d1 = layer(pen.name).path!.d;
+      if (anchors()[0]) await click(anchors()[0]);
+      key(board, "ArrowRight", { shiftKey: true });
+      await frame();
+      ok("arrows nudge the picked point", layer(pen.name).path!.d !== d1, layer(pen.name).path!.d);
+      key(board, "p");
+      await frame();
+      const end = anchors()[anchors().length - 1];
+      if (end) await click(end);
+      await press(board, 420, 300);
+      key(board, "Enter");
+      await frame();
+      ok("Pen extends an open path from its end", points(pen.name) === 4, String(points(pen.name)));
+      ok("Enter leaves point editing", !anchors().length && !board.hasAttribute("data-vector-editing"));
+    }
+    const edited = pen && layer(pen.name).path!.d;
+
+    await view({ op: "save" });
+    await disk.draft(moved("Note", 1));
+    await until(() => !!document.querySelector("[data-testid=canvas-agent-notice]"));
+    key(board, "p");
+    ok("a preview keeps the drawing tools off", api().view().tool === "select" && off(button("Shapes tools")));
+    await disk.drop();
+    await reopen();
+    await frame();
+    const saved = disk.read().elements.filter((l) => l.page === "vectors").map((l) => l.name);
+    ok("point edits survive reopen", !!pen && disk.read().elements.find((l) => l.id === pen.id)?.path?.d === edited, edited ?? "no pen path");
+    ok("drawn layers survive reopen", ["Ellipse", "Line", "Arrow", "Rectangle"].every((n) => saved.some((name) => name.startsWith(n + " "))) && saved.length >= 7, saved.join(", "));
+  });
+  await step("video", async () => {
+    api().write((d) => ({ ...d, pages: [...d.pages, { id: "videos", name: "Videos", background: "#e4e2dd" }] }));
+    api().setPage("videos");
+    await frame();
+    await new Promise((r) => setTimeout(r, 50));
+    api().viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+    await frame();
+    const board = document.querySelector(".cs-board")!;
+    // A short red clip, recorded here so the check needs no file of its own.
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 90;
+    const paint = () => {
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#e0201c";
+      ctx.fillRect(0, 0, 160, 90);
+    };
+    paint();
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: "video/webm" });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    const timer = setInterval(paint, 30);
+    recorder.start();
+    await new Promise((r) => setTimeout(r, 700));
+    const stopped = new Promise((r) => (recorder.onstop = r));
+    recorder.stop();
+    await stopped;
+    clearInterval(timer);
+    const files = new DataTransfer();
+    files.items.add(new File(chunks, "clip.webm", { type: "video/webm" }));
+    const b = board.getBoundingClientRect();
+    board.dispatchEvent(new DragEvent("drop", { dataTransfer: files, clientX: b.left + 300, clientY: b.top + 200, bubbles: true, cancelable: true }));
+    const landed = await until(() => doc().elements.some((l) => l.page === "videos" && l.kind === "Video"), 8000);
+    const clip = doc().elements.find((l) => l.page === "videos" && l.kind === "Video");
+    ok("a dropped video lands as a video layer", landed && !!clip?.video?.startsWith("data:video/webm"), clip?.name ?? "nothing");
+    if (!clip) return;
+    await frame();
+    const video = () => elOf(clip.name).querySelector("video")!;
+    ok("the board draws the video, not a placeholder", !!video() && !elOf(clip.name).querySelector(".cs-placeholder"));
+    await click(row(clip.name));
+    ok("a selected video shows its controls", video().hasAttribute("controls"));
+
+    const r = video().getBoundingClientRect();
+    const x0 = layer(clip.name).x;
+    await drag(video(), { x: r.left + r.width / 2, y: r.bottom - 6 }, 40, 0);
+    ok("a press on the control bar does not drag the layer", layer(clip.name).x === x0, `x ${x0} → ${layer(clip.name).x}`);
+    // A short clip is mostly control bar, so the body press goes near its top.
+    await drag(video(), { x: r.left + r.width / 2, y: r.top + 8 }, 40, 0);
+    ok("dragging the video's body moves the layer", layer(clip.name).x !== x0, `x ${x0} → ${layer(clip.name).x}`);
+    // Turned a quarter, the control bar runs down the left side on screen.
+    api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === clip.id ? { ...l, style: { ...l.style, rotate: "90deg" } } : l)) }));
+    await frame();
+    const turned = video().getBoundingClientRect(),
+      x1 = layer(clip.name).x,
+      y1 = layer(clip.name).y,
+      zoomNow = api().viewport.get().zoom;
+    await drag(video(), { x: turned.left + turned.width / 2 - (video().offsetHeight / 2 - 6) * zoomNow, y: turned.top + turned.height / 2 }, 0, 40);
+    ok("on a turned video the control bar still works it", layer(clip.name).x === x1 && layer(clip.name).y === y1, `at ${x1},${y1} → ${layer(clip.name).x},${layer(clip.name).y}`);
+    api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === clip.id ? { ...l, style: { ...l.style, rotate: "0deg" } } : l)) }));
+    await frame();
+
+    video().muted = true;
+    await video().play().catch(() => {});
+    const playing = !video().paused;
+    key(board, "Escape");
+    await frame();
+    ok("deselecting pauses the video and hides its controls", playing && video().paused && !video().hasAttribute("controls"), `playing ${playing}, paused ${video().paused}`);
+
+    await click(row(clip.name));
+    video().focus();
+    key(video(), "Backspace");
+    await frame();
+    ok("keys on a focused video stay with it", doc().elements.some((l) => l.id === clip.id));
+
+    await until(() => video().readyState >= 2, 3000);
+    // The pane may be narrow, so the clip is brought to the board's corner before Ask looks.
+    api().viewport.setViewport({ x: 20 - layer(clip.name).x, y: 20 - layer(clip.name).y, zoom: 1 });
+    await frame();
+    const area = video().getBoundingClientRect();
+    const surface = document.querySelector(".cs-board")!.getBoundingClientRect();
+    const spot = { x: Math.round(area.left + area.width / 2 - surface.left), y: Math.round(area.top + area.height / 3 - surface.top) };
+    const asked = await (canvasWindowPart("ask", { ...file, canvas: file.name, command: { group: "view",
+      args: { op: "annotate", ...spot, width: 4, height: 4, note: "Video" } } }) as Promise<unknown>).then(() => "", (e: unknown) => `${e} at ${spot.x},${spot.y} on a ${Math.round(surface.width)}×${Math.round(surface.height)} board`);
+    if (asked) throw Error(asked);
+    const crop = new Image();
+    crop.src = readAnnotations("demo-canvas").at(-1)?.crop?.preview ?? "";
+    await crop.decode().catch(() => {});
+    const pixel = document.createElement("canvas").getContext("2d")!;
+    pixel.drawImage(crop, 0, 0);
+    const [red, green, blue] = pixel.getImageData(1, 1, 1, 1).data;
+    ok("Ask captures what the video shows", red > 180 && green < 80 && blue < 80, `${red},${green},${blue}`);
+    clearAnnotations("demo-canvas");
+
+    await view({ op: "save" });
+    await reopen();
+    await frame();
+    ok("a video survives reopen", disk.read().elements.find((l) => l.id === clip.id)?.video === clip.video);
+    // An agent's new video stays under its skeleton until the agent's cursor has reached it.
+    await disk.draft((d) => ({ ...d, elements: [...d.elements, { ...d.elements.find((l) => l.id === clip.id)!, id: "agent-clip", name: "Agent clip", x: 40 }] }));
+    api().setPage("videos");
+    await until(() => !!document.querySelector('[data-layer="agent-clip"][data-building]'), 3000);
+    const building = document.querySelector<HTMLElement>('[data-layer="agent-clip"][data-building] > .cs-video');
+    ok("a video an agent is still building stays hidden", !!building && getComputedStyle(building).visibility === "hidden", building ? getComputedStyle(building).visibility : "no skeleton");
+    await disk.drop();
+    await until(() => !document.querySelector('[data-layer="agent-clip"]'), 3000);
+
+    api().setPage("videos");
+    await frame();
+    api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === clip.id ? { ...l, video: "data:video/mp4;base64,AAAA" } : l)) }));
+    const said = await until(() => !!elOf(clip.name).querySelector(".cs-placeholder")?.textContent?.includes("can’t be played"), 3000);
+    ok("a video the browser cannot play says so", said);
+  });
+
+  // Step 9's measurement: only with `?large=N`, which puts the page this reads first. Every line
+  // passes; the numbers are the point. Read them off a production build, since React's
+  // development build spends seconds of its own on a page this size.
+  await step("large", async () => {
+    const n = doc().elements.filter((l) => l.page === "page-large").length;
+    if (!n) return;
+    const paint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const drawn = () => document.querySelectorAll(".cs-board .cs-layer").length;
+    type Script = { duration: number; forcedStyleAndLayoutDuration?: number };
+    type Frame = { duration: number; styleAndLayoutStart: number; startTime: number; scripts: Script[] };
+    // Long animation frames split a slow change into script, forced layout, and the frame's own style and layout.
+    const traced = async (action: () => void) => {
+      const frames: Frame[] = [];
+      const watch = new PerformanceObserver((list) => frames.push(...(list.getEntries() as unknown as Frame[])));
+      try {
+        watch.observe({ type: "long-animation-frame", buffered: false });
+      } catch {
+        /* not every engine has it */
+      }
+      const t0 = performance.now();
+      action();
+      await paint();
+      const total = Math.round(performance.now() - t0);
+      await new Promise((r) => setTimeout(r, 100));
+      watch.disconnect();
+      const scripts = frames.flatMap((f) => f.scripts);
+      const script = Math.round(scripts.reduce((sum, x) => sum + x.duration, 0));
+      const forced = Math.round(scripts.reduce((sum, x) => sum + (x.forcedStyleAndLayoutDuration ?? 0), 0));
+      const layout = Math.round(frames.reduce((sum, f) => sum + (f.startTime + f.duration - f.styleAndLayoutStart), 0));
+      return `${total}ms: script ${script}ms (forced layout ${forced}ms), style, layout and paint ${layout}ms`;
+    };
+    const steps = async (count: number, move: (i: number) => void) => {
+      const frames: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const t0 = performance.now();
+        move(i);
+        await paint();
+        frames.push(performance.now() - t0);
+      }
+      frames.sort((a, b) => a - b);
+      return `median ${Math.round(frames[frames.length >> 1])}ms, worst ${Math.round(frames[frames.length - 1])}ms a frame`;
+    };
+    const pan = () => api().viewport.setViewport({ ...api().viewport.get(), x: api().viewport.get().x - 12 });
+
+    const t0 = performance.now();
+    await reopen();
+    await until(() => drawn() > 0, 180000);
+    await paint();
+    const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+    const view = api().viewport.get();
+    ok("large: open", true, `${n} layers, ${drawn()} drawn at ${Math.round(view.zoom * 100)}%, ${document.querySelectorAll(".cs-board *").length} nodes, ${Math.round(performance.now() - t0)}ms${heap ? `, heap ${Math.round(heap / 1e6)}MB` : ""}`);
+    // Fitted on purpose, as Zoom to fit does once the reader agrees: the slow case, measured apart.
+    const t1 = performance.now();
+    api().fit();
+    await until(() => drawn() >= Math.min(n, 5000), 180000);
+    await paint();
+    ok("large: fit", true, `${drawn()} drawn in ${Math.round(performance.now() - t1)}ms`);
+    ok("large: pan, fitted", true, await steps(20, pan));
+
+    api().viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+    await paint();
+    await paint();
+    ok("large: at 100%", true, `${drawn()} of ${n} layers drawn, ${document.querySelectorAll(".cs-rows > .cs-row").length} rows`);
+    const v = api().viewport.get();
+    ok("large: pan, traced", true, await traced(pan));
+    ok("large: pan", true, await steps(30, pan));
+    ok("large: zoom", true, await steps(20, (i) => api().viewport.setViewport({ ...api().viewport.get(), zoom: v.zoom * (1 + (i % 2 ? -0.1 : 0.1)) })));
+    api().viewport.setViewport(v);
+    await paint();
+
+    const [first, second] = doc().elements.filter((l) => l.page === "page-large").map((l) => l.id);
+    ok("large: select", true, await traced(() => api().select([first])));
+    ok("large: switch selection", true, await traced(() => api().select([second])));
+    ok("large: deselect", true, await traced(() => api().select([])));
+    ok("large: tool change", true, await traced(() => api().setTool("hand")));
+    api().setTool("select");
+    await paint();
+    ok("large: edit", true, await traced(() => api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === first ? { ...l, x: l.x + 4 } : l)) }))));
+    const el = document.querySelector<HTMLElement>(`.cs-board [data-layer="${first}"]`);
+    if (el) {
+      const t1 = performance.now();
+      await drag(el, center(el), 30, 0);
+      await paint();
+      ok("large: drag", true, `${Math.round(performance.now() - t1)}ms for a ten-step drag`);
+    }
+  });
+
   return out;
 }

@@ -3,7 +3,7 @@ import { useContext, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Change } from "./CanvasTheme";
-import type { Bounds } from "./graphicsScene";
+import type { Bounds } from "./pageLayers";
 import type { AnnotationRect } from "@/types/events";
 import { CanvasCommentTarget } from "@/lib/canvasChat";
 import { initialView, type CanvasCamera, type View } from "./canvasCamera";

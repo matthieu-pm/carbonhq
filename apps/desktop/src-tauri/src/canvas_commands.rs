@@ -313,7 +313,20 @@ fn trim_history(history: &mut VecDeque<Edit>, budget: usize) {
 }
 
 /// Preserve compare-and-save semantics across CLI, desktop and other servers.
+/// Saves what the reader changed in the open editor before an agent reads or edits the file,
+/// so both work on what is on screen. The editor debounces its saves, so without this an agent
+/// reads a step behind and its write later meets the reader's save as a conflict. No app, a
+/// closed canvas or a slow answer all mean there is nothing to wait for.
+async fn flush_editor(req: &CanvasRequest) {
+    #[cfg(any(feature = "desktop", feature = "serve"))]
+    if let Some(canvas) = &req.canvas {
+        let args = json!({"project": req.project, "folder": req.folder, "canvas": canvas, "command": {"group": "flush"}});
+        let _ = tokio::time::timeout(Duration::from_secs(3), crate::serve::host_call("canvas_view", args)).await;
+    }
+}
+
 async fn document(req: CanvasRequest, sink: &Sink) -> Result<Value> {
+    flush_editor(&req).await;
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
     let input = source(&req).await?;
     let _writer = lock_document(&key).await;
@@ -485,6 +498,9 @@ async fn preview(
 ) -> Result<Value> {
     use carbon_proto::canvas::PreviewAction::*;
     let key = (req.project.clone(), req.folder.clone(), name(&req)?);
+    if DRAFTS.lock().await.get(&key).is_none() {
+        flush_editor(&req).await;
+    }
     let slot = DRAFTS
         .lock()
         .await

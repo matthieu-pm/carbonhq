@@ -329,6 +329,18 @@ export function relocateCanvasDocument(file: CanvasFile, destination: CanvasFile
   session.relocate(destination, archived);
 }
 
+/**
+ * Saves an open canvas's pending edits now rather than after the debounce, so an agent command
+ * about to read the file sees them. A field still being typed in stays as it is: blurring it
+ * would take the reader's focus every time an agent ran a command.
+ */
+export async function flushCanvasDocument(file: CanvasFile) {
+  const session = open.get(canvasKey(file));
+  if (!session) return { open: false };
+  await session.flush();
+  return { open: true, conflict: session.get().conflict };
+}
+
 export function openCanvasDocument(file: CanvasFile) {
   const key = canvasKey(file);
   const current = open.get(key) ?? new CanvasSession(file);

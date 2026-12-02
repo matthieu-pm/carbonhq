@@ -146,8 +146,8 @@
   font-weight: 600;
   color: var(--muted-foreground);
 }
-/* The inspector stacks these beside the paint panels it shares with the old editor, so its own
-   sections take that editor's look: one heading size and one rhythm down the whole column. */
+/* The inspector stacks these beside the shared paint panels, so its own sections take their
+   look: one heading size and one rhythm down the whole column. */
 .cs-inspector .cs-section {
   gap: 7px;
   padding: 11px 12px;
@@ -158,14 +158,6 @@
   font-weight: 550;
   color: var(--foreground);
 }
-.cs-pages { display: flex; flex-direction: column; gap: 1px; }
-.cs-page {
-  text-align: left;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-}
-.cs-page:hover { background: var(--muted); }
-.cs-page[aria-pressed="true"] { background: var(--accent); font-weight: 500; }
 
 .cs-tree { flex: 1; border-bottom: 0; }
 .cs-rows { display: flex; flex-direction: column; }
@@ -246,6 +238,9 @@
 .cs-text { display: block; outline: none; min-width: 1ch; }
 .cs-text[contenteditable] { cursor: text; caret-color: currentColor; }
 .cs-vector { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cs-video { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* Without controls a press belongs to the layer, which drags it. */
+.cs-video:not([controls]) { pointer-events: none; }
 .cs-placeholder {
   display: grid;
   place-items: center;
@@ -332,8 +327,6 @@
   border: 1px solid var(--ring);
   background: color-mix(in srgb, var(--ring) 12%, transparent);
 }
-
-.cs-empty { padding: 12px; color: var(--muted-foreground); }
 .cs-inspector { display: flex; flex-direction: column; }
 .cs-input {
   width: 100%;
@@ -494,6 +487,7 @@
 }
 .cs-layer[data-building] > .cs-text,
 .cs-layer[data-building] > .cs-placeholder,
+.cs-layer[data-building] > .cs-video,
 .cs-layer[data-building] > .cs-vector { visibility: hidden; }
 /* A frame still filling up keeps its children visible: a faint wash under a dashed edge. */
 .cs-layer[data-building][data-kind="Frame"] {
@@ -557,3 +551,53 @@
 }
 
 .cs-theme > .ce-heading { padding: 6px 12px; }
+
+.cs-stage-notices:empty { display: none; }
+/* A section's title with its icon actions at the end. */
+.cs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 22px;
+}
+.cs-actions { display: flex; gap: 2px; }
+.cs-icon-action {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+}
+.cs-icon-action:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.cs-icon-action:disabled { opacity: 0.4; }
+/* The page list keeps its own row padding. */
+.cs-pages-section { padding-inline: 0; }
+.cs-pages-section > .cs-section-head { padding-inline: 10px; }
+.cs-pages-section .ce-pages { padding: 0; margin: 0; border-bottom: 0; }
+
+.cs-board[data-vector-editing] .cs-selection,
+.cs-board[data-vector-editing] .cs-hover { visibility: hidden; }
+/* The outline of a layer being dragged out. */
+.cs-draft path {
+  fill: none;
+  stroke: var(--ce-vector-accent, #498bff);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+/* A tool slot with more than one tool: the tool, and a narrow chevron for its menu. */
+.cs-tool-slot { display: flex; align-items: center; }
+.cs-tool-more {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+}
+.cs-tool-more:hover:not(:disabled) { color: var(--foreground); background: var(--muted); }
+
+/* The layers paint apart from the overlays above them: a selection box or a handle changing
+   would otherwise repaint every layer on a large page. */
+.cs-layers { position: absolute; left: 0; top: 0; will-change: transform; }

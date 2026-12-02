@@ -1,20 +1,22 @@
 import { changeShapeCount } from "./shapeTools";
-import type { ReactNode } from "react";
 import { blendModes, filterDefaults, pixels, resolve, validDash, type Effect, type Document, type Layer, type TokenKind, usesFlow } from "./document";
 import { Choice, Field } from "./EditorControls";
 import type { Change } from "./CanvasTheme";
-import type { PageLayers } from "./graphicsScene";
+import type { PageLayers } from "./pageLayers";
 import { editLayers } from "./layerEdit";
 import { fillTypes, filterUnit, percentValue, strokeStyles } from "./effectOrder";
 import { SelectionColors } from "./SelectionColors";
+
+export const countLabel = (kind: "Polygon" | "Star") => (kind === "Star" ? "Points" : "Sides");
 
 function commonValue(layers: Layer[], read: (layer: Layer) => string) {
   const first = read(layers[0]);
   return layers.every(layer => read(layer) === first) ? first : undefined;
 }
 
-export function MultiLayerInspector({ doc, layers, ids, tree, change, actions }: {
-  doc: Document; layers: Layer[]; ids: ReadonlySet<string>; tree: PageLayers; change: Change; actions: ReactNode;
+/** Several selected layers, mixed values marked. The host draws the heading with the count and its actions. */
+export function MultiLayerInspector({ doc, layers, ids, tree, change }: {
+  doc: Document; layers: Layer[]; ids: ReadonlySet<string>; tree: PageLayers; change: Change;
 }) {
   const update = (apply: (layer: Layer) => Layer) => change(d => editLayers(d, ids, apply));
   const vectors = layers.some(l => l.path);
@@ -133,9 +135,6 @@ export function MultiLayerInspector({ doc, layers, ids, tree, change, actions }:
   const shape = layers[0].shape?.kind;
   return <>
     <section className="ce-section">
-      <div className="ce-heading ce-layer-heading"><h3>{layers.length} layers selected</h3>{actions}</div>
-    </section>
-    <section className="ce-section">
       <h3>Layout</h3>
       <div className="ce-grid">
         {layers.every(l => !l.parent || !usesFlow(tree.byId.get(l.parent))) && (["x", "y"] as const).map(axis => {
@@ -158,7 +157,7 @@ export function MultiLayerInspector({ doc, layers, ids, tree, change, actions }:
       {style("opacity", "Opacity", ["Opacity"], "%", "100%")}
       {!vectors && style("borderRadius", "Corner radius", ["Radius"], "px", "0px")}
       {choice("mixBlendMode", "Blend mode", blendModes)}
-      {shape && layers.every(l => l.shape?.kind === shape) && <Field label={shape === "Star" ? "Points" : "Sides"}
+      {shape && layers.every(l => l.shape?.kind === shape) && <Field label={countLabel(shape)}
         value={commonValue(layers, l => String(l.shape!.count)) ?? ""} placeholder="Mixed"
         valid={v => /^\d+$/.test(v) && +v >= 3 && +v <= 1024} onChange={v => update(l => changeShapeCount(l, +v))} />}
     </section>

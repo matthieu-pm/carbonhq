@@ -6,14 +6,17 @@ import type { CanvasSdkApi } from "./parts";
 import type { Tool } from "./primitive";
 
 /** The tools by the names `carbon canvas view tool` and `view state` use. */
-const toolNames: Record<Tool, string> = { select: "Select", hand: "Hand", Ask: "Ask", Frame: "Frame", Rectangle: "Rectangle", Text: "Text" };
+const toolNames: Record<Tool, string> = {
+  select: "Select", hand: "Hand", Ask: "Ask", Frame: "Frame", Rectangle: "Rectangle", Text: "Text",
+  Pen: "Pen", Pencil: "Pencil", Line: "Line", Arrow: "Arrow", Ellipse: "Ellipse", Polygon: "Polygon", Star: "Star",
+};
 
-/** A command for a part of the old editor that the new one has not rebuilt: said plainly, so an agent stops trying. */
+/** A command for a feature this editor does not have yet: said plainly, so an agent stops trying. */
 const later = (what: string) => Error(what + " is not in the new canvas editor yet.");
 
 /**
  * Answers `carbon canvas view …` for the open canvas: what the editor shows, and the commands
- * that move it. The shapes are the old editor's, since the CLI and agents already read them.
+ * that move it. The shapes predate this editor, and the CLI and agents already read them.
  */
 export function useViewCommands({ api, root, focusedField, session, mode, setMode, hasNavigation }: {
   api: MutableRefObject<CanvasSdkApi | null>;
@@ -46,6 +49,18 @@ export function useViewCommands({ api, root, focusedField, session, mode, setMod
         conflict,
         error,
         ready: !!doc,
+      };
+    }
+    if (a.op === "selection") {
+      const shown = editor?.view();
+      if (!shown) throw Error(error || "Canvas is loading.");
+      const byId = new Map(shown.doc.elements.map((l) => [l.id, l]));
+      return {
+        page: shown.page,
+        layers: shown.selected.flatMap((id) => {
+          const l = byId.get(id);
+          return l ? [{ id: l.id, name: l.name, kind: l.kind, parent: l.parent }] : [];
+        }),
       };
     }
     if (!editor && a.op !== "reload") throw Error(error || "Canvas is loading.");

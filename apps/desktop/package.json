@@ -60,7 +60,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "es-module-lexer": "^3.0.5",
-    "flatbush": "^4.7.0",
     "html2canvas-pro": "^2.6.4",
     "img-fx": "^0.5.1",
     "katex": "0.19.1",

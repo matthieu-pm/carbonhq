@@ -11,7 +11,7 @@ import {
 import { type Layer } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
-import type { Tool } from "./CanvasBoard";
+import type { ShapeTool } from "./shapeTools";
 import { serializePath, type Point, type Subpath } from "./vectorPath";
 import {
   anchor,
@@ -29,6 +29,9 @@ import {
 } from "./vectorEdit";
 import { placeAnchor, shapeAnchor } from "./penTool";
 import { pencilFit } from "./pencilFit";
+
+/** The tool names the overlay speaks; the SDK editor maps its own onto these. */
+export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Ask" | ShapeTool | "Frame" | "Rectangle" | "Text";
 
 type Event = PE<HTMLDivElement>;
 export type VectorControls = {
@@ -73,12 +76,12 @@ export function VectorOverlay({
   setEditing,
 }: {
   controls: Ref<VectorControls>;
-  camera: CanvasCamera;
+  camera: Pick<CanvasCamera, "get" | "subscribe">;
   tool: Tool;
   setTool: (tool: Tool) => void;
   selected?: Layer;
   select: (id: string | null) => void;
-  session: CanvasSession;
+  session: Pick<CanvasSession, "change">;
   page: string;
   editing: boolean;
   setEditing: (value: boolean, id?: string) => void;
@@ -102,26 +105,38 @@ export function VectorOverlay({
   const livePath = preview.current && serializePath(preview.current);
   useLayoutEffect(() => {
     if (!livePath || !selected) return;
-    const path = svg.current?.parentElement?.querySelector<SVGPathElement>(
-      `[data-layer="${CSS.escape(selected.id)}"] > svg > path`,
-    );
-    if (!path) return;
-    path.style.setProperty("d", `path("${livePath}")`);
+    // The attribute, not the CSS `d` property, which Safari does not support. Every path the
+    // layer draws follows, its fills and its strokes alike.
+    const paths = [
+      ...(svg.current?.parentElement?.querySelectorAll<SVGPathElement>(`[data-layer="${CSS.escape(selected.id)}"] > svg > path`) ?? []),
+    ];
+    const was = paths.map((p) => p.getAttribute("d"));
+    for (const p of paths) p.setAttribute("d", livePath);
     return () => {
-      path.style.removeProperty("d");
+      paths.forEach((p, i) => was[i] !== null && p.setAttribute("d", was[i]!));
     };
   }, [livePath, selected]);
   const box = () => svg.current!.parentElement!.getBoundingClientRect();
   function frame() {
-    if (editing && selected) {
-      const el = svg.current?.parentElement?.querySelector<SVGSVGElement>(
-        `[data-layer="${CSS.escape(selected.id)}"] > svg`,
-      );
-      const m = el?.getScreenCTM();
-      if (m) {
-        const r = box();
-        return new DOMMatrix([m.a, m.b, m.c, m.d, m.e - r.left, m.f - r.top]);
-      }
+    const board = svg.current?.parentElement;
+    const el = editing && selected?.path && board?.querySelector<HTMLElement>(`[data-layer="${CSS.escape(selected.id)}"]`);
+    const graphic = el && el.querySelector<SVGSVGElement>(":scope > svg");
+    if (el && graphic && selected?.path) {
+      // Built from the drawn box, not getScreenCTM: WebKit leaves CSS transforms on HTML
+      // ancestors out of that, and the board zooms with one, so handles sat at 100%.
+      let turn = 0;
+      for (let n: Element | null = el; n && n !== board; n = n.parentElement)
+        if (n.hasAttribute("data-layer")) turn += parseFloat(getComputedStyle(n).rotate) || 0;
+      const r = graphic.getBoundingClientRect(),
+        b = box();
+      // The box on screen is the rotated one; its centre is not, and the size comes from layout.
+      const sx = (z * (graphic.clientWidth || el.clientWidth)) / selected.path.width,
+        sy = (z * (graphic.clientHeight || el.clientHeight)) / selected.path.height;
+      return new DOMMatrix()
+        .translate(r.left + r.width / 2 - b.left, r.top + r.height / 2 - b.top)
+        .rotate(turn)
+        .scale(sx, sy)
+        .translate(-selected.path.width / 2, -selected.path.height / 2);
     }
     const g = draft.current;
     return new DOMMatrix()

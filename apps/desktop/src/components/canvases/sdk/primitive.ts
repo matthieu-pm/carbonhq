@@ -1,6 +1,5 @@
 import {
   createChange,
-  createLasso,
   createMove,
   createResize,
   createSelection,
@@ -10,14 +9,16 @@ import {
   definePrimitive,
   live,
   matchesShortcut,
-  type LassoDraft,
   type MoveDraft,
   type ResizeDraft,
   type ResizeHandle,
   type TreeReorderDraft,
   type Viewport,
 } from "@ui-sdk/core";
-import { degrees, type Document, type LayerKind } from "@/components/canvases/document";
+import { degrees, type Document, type Layer, type LayerKind } from "@/components/canvases/document";
+import { measureSelection, preservesFlow, selectionRoots, wrapLayers } from "@/components/canvases/layerSelection";
+import { pageLayers } from "@/components/canvases/pageLayers";
+import { isShapeTool, shapeGeometry, type ShapeTool } from "@/components/canvases/shapeTools";
 import {
   alignedOffset,
   flowOf,
@@ -36,7 +37,8 @@ import {
   byId,
   duplicate,
   inFlow,
-  place,
+  drawnLayer,
+  fitPaths,
   remove,
   reparent,
   rowsOf,
@@ -51,7 +53,14 @@ import {
 } from "./doc";
 import { alignments, distances, shift, snapEdges, snapMove, union, type Line, type Rect } from "./guides";
 
-export type Tool = "select" | "hand" | "Ask" | Extract<LayerKind, "Frame" | "Rectangle" | "Text">;
+/** What a press on the board makes: a box tool or a shape drags to size, Pen and Pencil draw paths. */
+export type DrawTool = Extract<LayerKind, "Frame" | "Rectangle" | "Text"> | ShapeTool;
+export type Tool = "select" | "hand" | "Ask" | "Pen" | "Pencil" | DrawTool;
+const isDrawTool = (tool: Tool): tool is DrawTool => isShapeTool(tool) || tool === "Frame" || tool === "Rectangle" || tool === "Text";
+/** A lasso drag, in board pixels, and the page-level layers it touches. */
+type Lasso = { left: number; top: number; right: number; bottom: number; start: Point; base: string[]; keys: string[]; moved: boolean; pointer: number };
+/** A drag making a new layer, in canvas units. */
+type Drawing = { tool: DrawTool; start: Point; end: Point; pointer: number };
 
 /**
  * The document is the owner's, never the editor's: an agent or another window can change the
@@ -71,6 +80,8 @@ export type CanvasEditorOptions = {
   /** Look, do not touch: an agent is drafting on this document. Panning, zooming and selecting stay. */
   locked?: boolean;
   canAsk?: boolean;
+  /** The view a page last had, to open it there again; none opens it fresh. */
+  view?: (page: string) => Viewport | undefined;
 };
 
 type State = {
@@ -85,7 +96,7 @@ type State = {
   rows: Row[];
   moving: MoveDraft | null;
   resizing: ResizeDraft | null;
-  lasso: LassoDraft | null;
+  lasso: Lasso | null;
   reordering: TreeReorderDraft | null;
   panning: boolean;
   /** Snap guides and the auto layout insertion line, written while a drag runs. */
@@ -103,6 +114,9 @@ type State = {
   agentTarget: string | null;
   /** Layers an agent has placed but not finished: drawn as skeletons, and locked. */
   building: string[];
+  drawing: Drawing | null;
+  /** Why the last structural edit was refused, such as a wrap that would move auto layout children. */
+  notice: string;
 };
 
 export type Agent = { name: string; color: string };
@@ -134,9 +148,10 @@ const derive = (doc: Document, page: string) => ({
   rows: rowsOf(doc, page),
 });
 
-const typing = (event: Event) => {
+/** The key went to a field, editable text or a playing video's controls, so it is theirs, not the canvas's. */
+export const typing = (event: Event) => {
   const t = event.target as HTMLElement | null;
-  return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+  return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "VIDEO"].includes(t.tagName));
 };
 
 /**
@@ -144,10 +159,40 @@ const typing = (event: Event) => {
  * stops React's own bubbling: a press on a nested layer reaches every ancestor layer's
  * handler too. Each layer handler acts only for the innermost layer under the event.
  */
-const innermost = (event: Event, el: Element | null | undefined) =>
-  !!el && (event.target as Element | null)?.closest("[data-layer]") === el;
 
-const toolKeys: Record<string, Tool> = { c: "Ask", v: "select", h: "hand", f: "Frame", r: "Rectangle", t: "Text" };
+/** How far a drawing drag went, rounded as it will land; none while it is still a click. */
+function dragged(d: Drawing, zoom: number) {
+  const delta = { x: Math.round(d.end.x - d.start.x), y: Math.round(d.end.y - d.start.y) };
+  return Math.hypot(delta.x, delta.y) * zoom > 4 ? delta : undefined;
+}
+
+/** The outline a drag draws, placed on the page. */
+function draftShape(d: Drawing, zoom: number) {
+  const delta = dragged(d, zoom);
+  if (!delta) return;
+  const { x: dx, y: dy } = delta;
+  if (isShapeTool(d.tool)) {
+    const g = shapeGeometry(d.tool, dx, dy);
+    return { ...g, x: d.start.x + g.x, y: d.start.y + g.y, width: Math.max(1, g.width), height: Math.max(1, g.height) };
+  }
+  const width = Math.abs(dx),
+    height = Math.abs(dy);
+  return { x: d.start.x + Math.min(0, dx), y: d.start.y + Math.min(0, dy), width, height, d: `M0 0H${width}V${height}H0Z` };
+}
+
+/** Past this many layers a page is huge: fitting it all on screen would draw every one. */
+export const hugePage = 2000;
+export const isHugePage = (doc: Document, page: string) => {
+  let count = 0;
+  for (const l of doc.elements) if (l.page === page && ++count > hugePage) return true;
+  return false;
+};
+
+// Keyed by the letter, with ⇧ in front for a shifted one.
+const toolKeys: Record<string, Tool> = {
+  c: "Ask", v: "select", h: "hand", f: "Frame", r: "Rectangle", t: "Text",
+  p: "Pen", "⇧p": "Pencil", l: "Line", "⇧l": "Arrow", o: "Ellipse",
+};
 
 export const handles: Exclude<ResizeHandle, "move">[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
@@ -160,7 +205,7 @@ export const guideSlots = 16;
  */
 export const canvasEditor = definePrimitive({
   name: "canvas-editor",
-  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean", canAsk: "boolean" },
+  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean", canAsk: "boolean", view: "callback" },
   state: (options: CanvasEditorOptions): State => ({
     ...derive(options.document, options.document.pages[0]?.id ?? ""),
     page: options.document.pages[0]?.id ?? "",
@@ -180,13 +225,24 @@ export const canvasEditor = definePrimitive({
     agent: null,
     agentTarget: null,
     building: [],
+    notice: "",
+    drawing: null,
   }),
-  live: ["viewport", "moving", "resizing", "lasso", "hovered", "panning", "guides", "measuring", "layout", "agentTarget"],
+  live: ["viewport", "moving", "resizing", "lasso", "hovered", "panning", "guides", "measuring", "layout", "agentTarget", "drawing"],
   api: (context) => {
     const change = createChange(context);
     const get = () => context.store.get();
     // Text layers size themselves; the board reports what it measured so handles fit them.
     const measured = new Map<string, { width: number; height: number }>();
+    const observed = new WeakMap<Element, string>();
+    const sizes = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const key = observed.get(entry.target),
+          el = entry.target as HTMLElement;
+        if (key) measured.set(key, { width: el.offsetWidth, height: el.offsetHeight });
+      }
+      context.store.set({ layout: get().layout + 1 });
+    });
 
     /**
      * Asks the owner for an edit and shows it at once, without waiting for the document to come
@@ -194,8 +250,10 @@ export const canvasEditor = definePrimitive({
      */
     function commit(doc: Document, extra: Partial<State> = {}, group?: string) {
       if (frozen()) return false;
+      doc = fitPaths(doc, get().doc);
       if (context.options().onDocumentChange?.(doc, { base: get().doc, group }) === false) return false;
-      context.store.set({ ...derive(doc, get().page), ...extra });
+      // An edit that lands answers whatever the last refusal said.
+      context.store.set({ ...derive(doc, get().page), notice: "", ...extra });
       return true;
     }
     // A document the editor did not ask for: an undo, an agent's edit, a reload. Whatever
@@ -231,7 +289,10 @@ export const canvasEditor = definePrimitive({
       return out;
     };
 
-    const element = (key: string) => context.element("layer", key) as HTMLElement | null | undefined;
+    // Layers are plain elements, registered by their ref: as SDK parts each one cost a check
+    // and a binding on every change to the editor, which a page of thousands paid per pan step.
+    const nodes = new Map<string, HTMLElement>();
+    const element = (key: string) => nodes.get(key);
     /** A layer's bounding box on the page, read off the board, so auto layout and drafts in flight count. */
     const rect = (key: string): Rect | undefined => {
       const el = element(key);
@@ -365,15 +426,44 @@ export const canvasEditor = definePrimitive({
       order: () => get().rows.map((r) => r.key),
       multiple: () => true,
     });
-    const lasso = createLasso(context, {
-      slot: "layer",
-      draft: "lasso",
-      selected: () => get().selected,
-      set: (keys, details) => change("selected", keys, details),
-      // Like the real board: a rectangle picks what sits on the page, never inside a frame.
-      selectable: (key) => layers().get(key)?.parent === null && !locked(key),
-      message: (n) => `${n} ${n === 1 ? "layer" : "layers"} selected`,
-    });
+    /** A layer's box on the page: as drawn when it is, else from the document, for culled ones. */
+    const pageBox = (l: Layer) => {
+      const r = rect(l.id);
+      if (r) return r;
+      const b = boxOf(l, measured.get(l.id));
+      return { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height };
+    };
+    /**
+     * Follows a lasso drag. Like the real board, it picks what sits on the page, never inside a
+     * frame, and a shift drag adds to the selection.
+     */
+    function lassoTo(event: PointerEvent, done: boolean) {
+      const d = get().lasso;
+      const board = context.element("board") as HTMLElement | null | undefined;
+      if (!d || d.pointer !== event.pointerId || !board) return false;
+      const r = board.getBoundingClientRect();
+      const x = event.clientX - r.left,
+        y = event.clientY - r.top;
+      const area = { left: Math.min(d.start.x, x), top: Math.min(d.start.y, y), right: Math.max(d.start.x, x), bottom: Math.max(d.start.y, y) };
+      const moved = d.moved || Math.hypot(x - d.start.x, y - d.start.y) > 3;
+      const a = viewport.toCanvas(r.left + area.left, r.top + area.top),
+        b = viewport.toCanvas(r.left + area.right, r.top + area.bottom);
+      const keys = moved
+        ? onPage()
+            .filter((l) => {
+              if (l.parent || locked(l.id)) return false;
+              const box = pageBox(l);
+              return box.left <= b.x && box.top <= b.y && box.right >= a.x && box.bottom >= a.y;
+            })
+            .map((l) => l.id)
+        : [];
+      if (!done) context.store.set({ lasso: { ...d, ...area, keys, moved } });
+      else {
+        context.store.set({ lasso: null });
+        if (moved) change("selected", [...new Set([...d.base, ...keys])], { reason: "lasso", event });
+      }
+      return true;
+    }
     const move = createMove(snapping, {
       key: "positions",
       draft: "moving",
@@ -434,10 +524,14 @@ export const canvasEditor = definePrimitive({
       else if (!get().selected.includes(key)) selection.choose(key, details);
     }
 
-    function create(kind: LayerKind, at: Point) {
-      const layer = place(get().doc, get().page, kind, at);
-      if (!commit({ ...get().doc, elements: [...get().doc.elements, layer] }, { selected: [layer.id], tool: "select" })) return;
-      if (kind === "Text") context.store.set({ editing: layer.id });
+    /** Ends a drag made with a drawing tool: a drag sizes the layer, a click places the default size. */
+    function finishDrawing(d: Drawing) {
+      const layer = drawnLayer(get().doc, get().page, d.tool, d.start, dragged(d, get().viewport.zoom));
+      if (!commit({ ...get().doc, elements: [...get().doc.elements, layer] }, { selected: [layer.id], tool: "select", drawing: null })) {
+        context.store.set({ drawing: null });
+        return;
+      }
+      if (d.tool === "Text") context.store.set({ editing: layer.id });
     }
 
     function nudge(dx: number, dy: number) {
@@ -445,19 +539,41 @@ export const canvasEditor = definePrimitive({
       if (keys.length) move.moveBy(keys, dx, dy, { reason: "move-key" });
     }
 
+    /** The page's top-level layers' bounds, walked rather than spread: Math.min(...) overflows on a big page. */
+    function pageBounds() {
+      const page = get().page;
+      let left = Infinity,
+        top = Infinity,
+        right = -Infinity,
+        bottom = -Infinity;
+      for (const l of get().doc.elements) {
+        if (l.page !== page || l.parent) continue;
+        const b = boxOf(l, measured.get(l.id));
+        left = Math.min(left, b.x);
+        top = Math.min(top, b.y);
+        right = Math.max(right, b.x + b.width);
+        bottom = Math.max(bottom, b.y + b.height);
+      }
+      return left === Infinity ? undefined : { left, top, right, bottom };
+    }
+
     function fit() {
-      const top = get().doc.elements.filter((l) => l.page === get().page && !l.parent);
-      if (!top.length) return viewport.setViewport({ x: 0, y: 0, zoom: 1 });
-      const rects = top.map((l) => boxOf(l, measured.get(l.id)));
-      viewport.fit(
-        {
-          left: Math.min(...rects.map((r) => r.x)),
-          top: Math.min(...rects.map((r) => r.y)),
-          right: Math.max(...rects.map((r) => r.x + r.width)),
-          bottom: Math.max(...rects.map((r) => r.y + r.height)),
-        },
-        { padding: 64, maxZoom: 1 },
-      );
+      const bounds = pageBounds();
+      if (!bounds) return viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+      viewport.fit(bounds, { padding: 64, maxZoom: 1 });
+    }
+
+    /**
+     * Opens the page: at the view it last had, else fitted, unless it is huge. Fitted, a huge page
+     * puts every layer on screen and the board draws them all, so it opens at 100% on its top-left.
+     */
+    function open() {
+      const page = get().page;
+      const saved = context.options().view?.(page);
+      if (saved) return viewport.setViewport(saved);
+      if (!isHugePage(get().doc, page)) return fit();
+      const bounds = pageBounds();
+      viewport.setViewport({ x: 48 - (bounds?.left ?? 0), y: 48 - (bounds?.top ?? 0), zoom: 1 });
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
@@ -472,10 +588,55 @@ export const canvasEditor = definePrimitive({
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onBlur);
+    // A drag or a lasso touches a few layers. One subscriber writes their styles, rather than a
+    // live binding on every layer, which ran on every pan step for every layer on the page.
+    const drafted = new Map<string, string[]>();
+    let lassoed: string[] = [];
+    let marked = { selected: [] as string[], building: [] as string[] };
+    const unsubscribeDrafts = context.store.subscribe((_, __, changed) => {
+      const s = get();
+      for (const attr of ["selected", "building"] as const) {
+        if (!changed.includes(attr)) continue;
+        const now = s[attr];
+        for (const key of marked[attr]) if (!now.includes(key)) element(key)?.removeAttribute("data-" + attr);
+        for (const key of now) element(key)?.setAttribute("data-" + attr, "");
+        marked = { ...marked, [attr]: now };
+      }
+      if (!changed.some((k) => k === "moving" || k === "resizing" || k === "lasso")) return;
+      const next = new Map<string, string>();
+      for (const key of s.moving?.keys ?? []) next.set(key, move.style(s, key) ?? "");
+      if (s.resizing) next.set(s.resizing.key, [next.get(s.resizing.key), resize.style(s, s.resizing.key)].filter(Boolean).join(";"));
+      for (const [key, props] of drafted) {
+        if (next.has(key)) continue;
+        const el = element(key);
+        for (const prop of props) el?.style.removeProperty(prop);
+        drafted.delete(key);
+      }
+      for (const [key, css] of next) {
+        const el = element(key);
+        if (!el) continue;
+        const props: string[] = [];
+        for (const pair of css.split(";")) {
+          const at = pair.indexOf(":");
+          if (at < 0) continue;
+          const prop = pair.slice(0, at).trim();
+          el.style.setProperty(prop, pair.slice(at + 1).trim());
+          props.push(prop);
+        }
+        for (const prop of drafted.get(key) ?? []) if (!props.includes(prop)) el.style.removeProperty(prop);
+        drafted.set(key, props);
+      }
+      const touched = s.lasso?.keys ?? [];
+      for (const key of lassoed) if (!touched.includes(key)) element(key)?.removeAttribute("data-lassoed");
+      for (const key of touched) element(key)?.setAttribute("data-lassoed", "");
+      lassoed = touched;
+    });
     context.onDestroy(() => {
+      unsubscribeDrafts();
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onBlur);
+      sizes.disconnect();
     });
 
     return {
@@ -487,17 +648,62 @@ export const canvasEditor = definePrimitive({
         }),
       },
       selection,
-      lasso,
       move,
       resize,
       tree,
       press,
-      create,
+      /** Starts a drag with a drawing tool; the board follows it until the pointer lets go. */
+      startDrawing(event: PointerEvent, el: Element) {
+        const { tool } = get();
+        if (frozen() || !isDrawTool(tool)) return;
+        const at = viewport.toCanvas(event.clientX, event.clientY);
+        el.setPointerCapture?.(event.pointerId);
+        context.store.set({ drawing: { tool, start: at, end: at, pointer: event.pointerId } });
+      },
+      followDrawing(event: PointerEvent, done: boolean) {
+        const d = get().drawing;
+        if (!d || d.pointer !== event.pointerId) return;
+        const next = { ...d, end: viewport.toCanvas(event.clientX, event.clientY) };
+        if (done) finishDrawing(next);
+        else context.store.set({ drawing: next });
+      },
+      cancelDraw: () => context.store.set({ drawing: null }),
       fit,
+      open,
       frameOf,
-      measure(key: string, size: { width: number; height: number }) {
-        measured.set(key, size);
-        this.relayout();
+      /**
+       * Registers a drawn layer: its element for every measurement, and its rendered size, for layers
+       * whose CSS hugs or fills. One observer serves every layer, and a batch of new sizes asks the
+       * overlays to measure again once: per layer, opening a page re-ran every layer's bindings n² times.
+       */
+      attach(el: HTMLElement, key: string) {
+        nodes.set(key, el);
+        observed.set(el, key);
+        sizes.observe(el);
+        const s = get();
+        el.toggleAttribute("data-selected", s.selected.includes(key));
+        el.toggleAttribute("data-building", s.building.includes(key));
+        return () => {
+          sizes.unobserve(el);
+          observed.delete(el);
+          if (nodes.get(key) === el) nodes.delete(key);
+        };
+      },
+      /** Starts a lasso on empty board. */
+      lassoFrom(event: PointerEvent, board: Element) {
+        const r = board.getBoundingClientRect();
+        const at = { x: event.clientX - r.left, y: event.clientY - r.top };
+        board.setPointerCapture?.(event.pointerId);
+        context.store.set({
+          lasso: { left: at.x, top: at.y, right: at.x, bottom: at.y, start: at, base: event.shiftKey ? get().selected : [], keys: [], moved: false, pointer: event.pointerId },
+        });
+      },
+      followLasso: (event: PointerEvent, done: boolean) => lassoTo(event, done),
+      cancelLasso: () => context.store.set({ lasso: null }),
+      /** A layer's box on its parent, with the size the board last measured for one CSS sizes. */
+      layerBox: (key: string) => {
+        const layer = layers().get(key);
+        return layer && boxOf(layer, measured.get(key));
       },
       /** Has the overlays measure the board again; see `State.layout`. */
       relayout: () => context.store.set({ layout: get().layout + 1 }),
@@ -607,8 +813,8 @@ export const canvasEditor = definePrimitive({
       },
       setPage(page: string) {
         context.store.set({ ...derive(get().doc, page), page, selected: [], editing: null });
-        // The new page's layers mount on the next render; fit once they have.
-        requestAnimationFrame(fit);
+        // The new page's layers mount on the next render; open it once they have.
+        requestAnimationFrame(open);
       },
       setHovered: (hovered: string | null) => context.store.set({ hovered }),
       edit: (editing: string | null) => context.store.set({ editing: frozen() ? null : editing }),
@@ -624,6 +830,28 @@ export const canvasEditor = definePrimitive({
       remove() {
         if (get().selected.length) commit(remove(get().doc, get().selected), { selected: [] });
       },
+      /**
+       * Wraps the selection in a new group or frame, measured off the board so layers that hug or
+       * sit in auto layout keep the size they show. A wrap that would move auto layout children is
+       * refused, with the reason left in `notice`.
+       */
+      wrap(kind: "Group" | "Frame") {
+        const { doc, page, selected } = get();
+        const board = context.element("board") as HTMLElement | null | undefined;
+        if (selected.length < 2 || !board || frozen() || selected.some(locked)) return;
+        const all = layers();
+        const tree = pageLayers(doc.elements, page);
+        try {
+          const roots = selectionRoots(selected.map((id) => all.get(id)!).filter(Boolean), tree);
+          const boxes = measureSelection(doc, roots, tree, board);
+          const wrapped = wrapLayers(doc, roots, boxes, kind);
+          if (!preservesFlow(wrapped.doc, roots, tree, board, boxes))
+            return void context.store.set({ notice: "Wrapping would move layers in this auto layout. Select adjacent layers or switch the parent to Free." });
+          commit(wrapped.doc, { selected: wrapped.ids, notice: "" });
+        } catch (error) {
+          context.store.set({ notice: error instanceof Error ? error.message : String(error) });
+        }
+      },
       duplicate() {
         if (!get().selected.length) return;
         const { doc, copies } = duplicate(get().doc, get().selected);
@@ -638,13 +866,19 @@ export const canvasEditor = definePrimitive({
         // a button there must not take the selection with it.
         const target = event.target as Node | null;
         const onLayers = !!target && [context.element("board"), context.element("tree")].some((el) => el?.contains(target));
-        const toolKey = !event.metaKey && !event.ctrlKey && !event.altKey ? toolKeys[event.key.toLowerCase()] : undefined;
+        const letter = event.key.toLowerCase();
+        // A shifted letter with no tool of its own still picks the plain one, as it did before ⇧P and ⇧L.
+        const toolKey = !event.metaKey && !event.ctrlKey && !event.altKey ? (event.shiftKey && toolKeys["⇧" + letter]) || toolKeys[letter] : undefined;
         if (matchesShortcut(event, "mod+shift+z")) this.redo();
         else if (matchesShortcut(event, "mod+z")) this.undo();
-        else if (event.key === "Escape") change("selected", [], { reason: "escape-key", event });
+        else if (event.key === "Escape" && get().drawing) this.cancelDraw();
+        else if (event.key === "Escape" && selected.length) change("selected", [], { reason: "escape-key", event });
         else if (toolKey) this.setTool(toolKey);
         else if (!onLayers) return;
         else if (matchesShortcut(event, "mod+d")) this.duplicate();
+        // By code: ⌥ turns G into another character on a Mac.
+        // Only with something to wrap: otherwise ⌘G stays the app's, which opens a notification.
+        else if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.code === "KeyG" && selected.length > 1) this.wrap(event.altKey ? "Frame" : "Group");
         else if (matchesShortcut(event, "mod+a")) selection.toggleAll({ reason: "list-navigation", event });
         else if (event.key === "Backspace" || event.key === "Delete") this.remove();
         else if (event.key === " " && !event.repeat) context.store.set({ panning: true });
@@ -655,12 +889,15 @@ export const canvasEditor = definePrimitive({
           nudge(dx, dy);
         } else return;
         event.preventDefault();
+        // The app binds some of the same chords on the document — ⌘G opens a notification, ⌘D
+        // dictates — and those listeners ignore defaultPrevented, so a key used here ends here.
+        event.stopPropagation();
       },
     };
   },
   slots: (slot) => ({
     root: slot({
-      state: (s: State) => ({ doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing }),
+      state: (s: State) => ({ doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing, notice: s.notice }),
       attrs: () => ({}),
       on: { keydown: (event, { api }) => api.keydown(event as KeyboardEvent) },
     }),
@@ -672,13 +909,18 @@ export const canvasEditor = definePrimitive({
         "data-tool": s.tool,
         style: css({ position: "relative", overflow: "clip", "touch-action": "none", "user-select": "none" }),
       }),
-      live: live((s: State) => ({ "data-panning": s.panning ? "" : undefined, "data-measuring": s.measuring ? "" : undefined })),
+      live: live((s: State) => ({
+        "data-panning": s.panning ? "" : undefined,
+        "data-measuring": s.measuring ? "" : undefined,
+        // Point editing draws its own handles, so the selection box and hover step aside.
+        "data-vector-editing": s.editing && byId(s.doc).get(s.editing)?.path ? "" : undefined,
+      })),
       // Fit once the board has a size; on mount it may have none yet.
       bind: (el, part) => {
         const observer = new ResizeObserver(() => {
           if (!el.clientWidth || !el.clientHeight) return;
           observer.disconnect();
-          part.api.fit();
+          part.api.open();
         });
         observer.observe(el);
         return () => observer.disconnect();
@@ -688,20 +930,62 @@ export const canvasEditor = definePrimitive({
           if (!(event.target as Element)?.closest(".ce-comment-box")) api.viewport.wheel(event as WheelEvent);
         },
         keydown: (event, { api }) => {
-          if (!typing(event) && !(event.target as Element)?.closest(".ce-markup")) api.viewport.keydown(event as KeyboardEvent);
+          // A focused layer's arrows move it; the board's own pan the view.
+          const layer = (event.target as Element | null)?.closest?.<HTMLElement>("[data-layer]");
+          if (layer) api.move.keydown(event as KeyboardEvent, layer.dataset.layer!);
+          if (!event.defaultPrevented && !typing(event) && !(event.target as Element)?.closest(".ce-markup")) api.viewport.keydown(event as KeyboardEvent);
         },
         pointerdown: (e, { el, api, store }) => {
           const event = e as PointerEvent;
-          const { tool, panning } = store.get();
+          const { tool, panning, editing } = store.get();
           if (event.button === 1 || tool === "hand" || panning) return api.viewport.pointerdown(event);
           if (event.button !== 0 || !el || tool === "Ask") return;
-          if (tool !== "select") return api.create(tool, api.viewport.toCanvas(event.clientX, event.clientY));
-          // Presses on layers and handles bubble here too (see `innermost`); only empty board starts a lasso.
+          // Pen and Pencil presses are taken before they reach here, by the vector tools.
+          if (tool !== "select") return api.startDrawing(event, el);
+          // The nearest layer is the one pressed, a nested one before its frame.
+          const layer = (event.target as Element).closest<HTMLElement>("[data-layer]");
+          if (layer && el.contains(layer)) {
+            const key = layer.dataset.layer!;
+            if (editing === key) return;
+            store.set({ editing: null });
+            api.press(event, key);
+            return api.move.pointerdown(event, key, layer);
+          }
+          // Handles and overlays take their own presses; only empty board starts a lasso.
           if (event.target !== el) return;
           store.set({ editing: null, ...(!event.shiftKey && { selected: [] }) });
-          api.lasso.pointerdown(event, el);
+          api.lassoFrom(event, el);
         },
+        pointermove: (e, { api }) => void (api.followLasso(e as PointerEvent, false) || api.followDrawing(e as PointerEvent, false)),
+        pointerup: (e, { api }) => void (api.followLasso(e as PointerEvent, true) || api.followDrawing(e as PointerEvent, true)),
+        pointercancel: (_e, { api }) => {
+          api.cancelDraw();
+          api.cancelLasso();
+        },
+        dblclick: (event, { api, store }) => {
+          const layer = (event.target as Element).closest<HTMLElement>("[data-layer]");
+          if (layer && byId(store.get().doc).get(layer.dataset.layer!)?.kind === "Text") api.edit(layer.dataset.layer!);
+        },
+        pointerover: (event, { api, store }) => {
+          const key = (event.target as Element).closest("[data-layer]")?.getAttribute("data-layer") ?? null;
+          if (store.get().hovered !== key) api.setHovered(key);
+        },
+        pointerleave: (_event, { api }) => api.setHovered(null),
       },
+    }),
+    // The outline of a layer being dragged out, drawn in canvas units inside the world.
+    draft: slot({
+      attrs: () => ({ "aria-hidden": "true" }),
+      live: live((s: State) => {
+        const g = s.drawing && draftShape(s.drawing, s.viewport.zoom);
+        return g
+          ? { style: `position:absolute;left:${g.x}px;top:${g.y}px;width:${g.width}px;height:${g.height}px;overflow:visible;pointer-events:none`, viewBox: `0 0 ${g.width} ${g.height}` }
+          : { style: "display:none" };
+      }),
+    }),
+    draftPath: slot({
+      attrs: () => ({}),
+      live: live((s: State) => ({ d: (s.drawing && draftShape(s.drawing, s.viewport.zoom)?.d) || "M0 0" })),
     }),
     world: slot({
       attrs: () => ({ style: css({ position: "absolute", left: "0", top: "0" }) }),
@@ -711,51 +995,13 @@ export const canvasEditor = definePrimitive({
       attrs: () => ({}),
       live: live((s: State) => ({ "data-zoom": Math.round(s.viewport.zoom * 100) + "%" })),
     }),
-    layer: slot<{ value: string }>({
-      props: { value: "string" },
-      attrs: (s: State, { key }) => ({
-        "data-layer": key,
-        "data-kind": s.doc.elements.find((l) => l.id === key)?.kind,
-        "data-building": s.building.includes(key) ? "" : undefined,
-        "data-selected": s.selected.includes(key) ? "" : undefined,
-      }),
-      live: live((s: State, { api, key }) => ({
-        style: [api.move.style(s, key), api.resize.style(s, key)].filter(Boolean).join(";") || undefined,
-        "data-lassoed": api.lasso.touches(s, key) ? "" : undefined,
-      })),
-      bind: (el, part) => {
-        const observer = new ResizeObserver(() =>
-          part.api.measure(part.key, { width: el.offsetWidth, height: el.offsetHeight }),
-        );
-        observer.observe(el);
-        return () => observer.disconnect();
-      },
-      on: {
-        pointerdown: (e, { el, api, key, store }) => {
-          const event = e as PointerEvent;
-          const { tool, panning, editing } = store.get();
-          if (tool !== "select" || panning || event.button !== 0 || !innermost(event, el) || editing === key) return;
-          store.set({ editing: null });
-          api.press(event, key);
-          api.move.pointerdown(event, key, el!);
-        },
-        dblclick: (event, { el, api, key, store }) => {
-          if (innermost(event, el) && byId(store.get().doc).get(key)?.kind === "Text") api.edit(key);
-        },
-        pointerover: (event, { el, api, key }) => {
-          if (innermost(event, el)) api.setHovered(key);
-        },
-        pointerleave: (_event, { api, key, store }) => {
-          if (store.get().hovered === key) api.setHovered(null);
-        },
-        keydown: (event, { el, api, key }) => {
-          if (innermost(event, el)) api.move.keydown(event as KeyboardEvent, key);
-        },
-      },
-    }),
     lasso: slot({
       attrs: () => ({ "aria-hidden": "true" }),
-      live: live((s: State, { api }) => ({ style: api.lasso.style(s) })),
+      live: live((s: State) => ({
+        style: s.lasso?.moved
+          ? `position:absolute;pointer-events:none;left:${s.lasso.left}px;top:${s.lasso.top}px;width:${s.lasso.right - s.lasso.left}px;height:${s.lasso.bottom - s.lasso.top}px`
+          : "display:none",
+      })),
     }),
     // Overlays read the board rather than the document, so auto layout, hug sizes and drafts
     // in flight all show as drawn. Layers bind before overlays, so their live styles land first.

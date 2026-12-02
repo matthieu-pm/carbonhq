@@ -32,6 +32,8 @@ const subtitle = layer("Text", home, 24, 104, { name: "Subtitle", text: "Three t
 const card = layer("Rectangle", home, 24, 156, { name: "Card", look: { width: "342px", height: "180px", borderRadius: "18px" }, fill: "#ff7a45" });
 card.effects.push({ ...newEffect("Shadow"), fields: { ...newEffect("Shadow").fields, y: "8px", blur: "24px", color: "#ff7a4555" } });
 const cardText = layer("Text", home, 48, 180, { name: "Card label", text: "Design review\n2:30 pm", look: { fontSize: "20px", fontWeight: "600" }, fill: "#ffffff" });
+// A styled run, so the board and the checks have rich text to draw and edit: the time, darker and lighter.
+cardText.runs = [{ start: 14, end: 21, style: { color: "#5a1f06", fontWeight: "400" } }];
 const row1 = layer("Rectangle", home, 24, 360, { name: "Row 1", look: { width: "342px", height: "64px", borderRadius: "14px" }, fill: "#ffffff" });
 const row2 = layer("Rectangle", home, 24, 436, { name: "Row 2", look: { width: "342px", height: "64px", borderRadius: "14px" }, fill: "#ffffff" });
 const blob = layer("Vector", home, 270, 600, {
@@ -100,6 +102,23 @@ const projects = [{ name: "Demo", path: file.project, space: null, lastSelected:
 // `draft` is an agent's preview, kept beside the file as the server keeps it: the document with
 // its unsaved edits, and the content it was drafted on.
 const stored = { content: JSON.stringify(doc), saves: 0, draft: null as { base: string; content: string; owner: string } | null };
+// `?load=/abs/path.canvas.json` starts the faked file from a real canvas, to reproduce what a reader sees.
+const load = new URLSearchParams(location.search).get("load");
+if (load) stored.content = await (await fetch("/@fs" + load)).text();
+// `?large=N` opens on a page of N small vectors, for measuring the board at size (step 9).
+const large = Number(new URLSearchParams(location.search).get("large")) || 0;
+if (large) {
+  const big = JSON.parse(stored.content) as Document;
+  const columns = Math.ceil(Math.sqrt(large));
+  const triangle = { d: normalizePath("M8 0L16 16L0 16Z"), width: 16, height: 16, fillRule: "nonzero" as const };
+  big.pages.unshift({ id: "page-large", name: `${large} vectors`, background: "#e4e2dd" });
+  for (let i = 0; i < large; i++) {
+    const v = layer("Vector", null, (i % columns) * 24, Math.floor(i / columns) * 24, { name: "v" + i, page: "page-large", path: triangle, look: { width: "16px", height: "16px" }, fill: "#7c5cff" });
+    v.effects[1].enabled = false;
+    big.elements.push(v);
+  }
+  stored.content = JSON.stringify(big);
+}
 const agentSession = "demo-claude";
 const told = () => openCanvasDocument(file).load(true);
 const disk: Disk = {
@@ -262,11 +281,11 @@ function Demo() {
                     </div>
                   }
                 >
-                  <CanvasEditor apiRef={api} file={{ ...file }} projects={projects} collapsed controlsOpen={false} />
+                  <CanvasEditor rememberView={false} apiRef={api} file={{ ...file }} projects={projects} collapsed controlsOpen={false} />
                 </CanvasComposerSlot.Provider>
               </EmbeddedCanvas.Provider>
             ) : (
-              <CanvasEditor apiRef={api} file={{ ...file }} projects={projects} collapsed={false} sidebarStyle={{ width: 240 }} />
+              <CanvasEditor rememberView={false} apiRef={api} file={{ ...file }} projects={projects} collapsed={false} sidebarStyle={{ width: 240 }} />
             ))}
         </div>
         </CanvasCommentTarget.Provider>

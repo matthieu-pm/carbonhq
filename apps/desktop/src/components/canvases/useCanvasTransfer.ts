@@ -24,16 +24,30 @@ async function readMedia(path: string) {
   checkMediaBytes(Number(response.headers.get("content-length")));
   return new File([await response.blob()], name);
 }
-export function useCanvasTransfer(
-  root: RefObject<HTMLElement | null>,
-  session: CanvasSession,
-  doc: Document | null | undefined,
-  page: string | undefined,
-  selected: Layer | undefined,
-  camera: CanvasCamera,
-  tool: string,
-  select: (id: string) => void,
-) {
+/** Files in and layers out of an open canvas: paste, drop and pick to import, copy as SVG, export. */
+export function useCanvasTransfer({
+  root,
+  session,
+  doc,
+  page,
+  selected,
+  camera,
+  tool,
+  select,
+  surface,
+}: {
+  root: RefObject<HTMLElement | null>;
+  session: CanvasSession;
+  doc: Document | null | undefined;
+  page: string | undefined;
+  selected: Layer | undefined;
+  camera: Pick<CanvasCamera, "latest">;
+  tool: string;
+  select: (id: string) => void;
+  // Which elements are the board and the layers list, since each editor draws its own. A locked
+  // surface takes nothing in, so an agent's preview never gets a layer written under it.
+  surface: { board: string; layers: string; locked?: boolean };
+}) {
   const [notice, setNotice] = useState("");
   const [exporting, setExporting] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -45,8 +59,8 @@ export function useCanvasTransfer(
   }, [context]);
   const fail = (e: unknown) => setNotice(String(e));
   async function insert(sources: (string | File)[], point?: DropPoint) {
-    const board = (point?.board ?? root.current?.querySelector(".ce-board"))?.getBoundingClientRect();
-    if (!page || !board || !sources.length) return;
+    const board = (point?.board ?? root.current?.querySelector(surface.board))?.getBoundingClientRect();
+    if (!page || !board || !sources.length || surface.locked) return;
     const view = camera.latest(),
       parent = !point && selected?.kind === "Frame" ? selected : undefined;
     const parentElement =
@@ -93,6 +107,7 @@ export function useCanvasTransfer(
     );
   }
   async function pick() {
+    if (surface.locked) return;
     if (!isNative()) {
       input.current?.click();
       return;
@@ -105,7 +120,7 @@ export function useCanvasTransfer(
   }
   function svgMarkup() {
     if (!doc || !selected) throw Error("Select a layer to export.");
-    const board = root.current?.querySelector<HTMLElement>(".ce-board");
+    const board = root.current?.querySelector<HTMLElement>(surface.board);
     return exportSvg(doc, selected.id, board ? measureExport(doc, selected, board) : undefined);
   }
   async function copy() {
@@ -126,7 +141,7 @@ export function useCanvasTransfer(
         }
         blob = new Blob([markup], { type: "image/svg+xml" });
       } else {
-        const board = root.current?.querySelector<HTMLElement>(".ce-board");
+        const board = root.current?.querySelector<HTMLElement>(surface.board);
         if (!board) throw Error("Open the canvas to export a layer.");
         const { viewportSize: viewport, boardSize, boardFont } = canvasBoardMetrics(board);
         const payload = await prepareCanvasSave("", JSON.stringify(doc));
@@ -158,7 +173,7 @@ export function useCanvasTransfer(
       if (payload.type !== "drop") return;
       const x = payload.position.x / devicePixelRatio,
         y = payload.position.y / devicePixelRatio;
-      const board = document.elementFromPoint(x, y)?.closest(".ce-board");
+      const board = document.elementFromPoint(x, y)?.closest(surface.board);
       if (!board || !root.current?.contains(board)) return;
       try {
         await latest.current(await Promise.all(payload.paths.filter(p => mediaType(p)).map(readMedia)), {
@@ -171,7 +186,7 @@ export function useCanvasTransfer(
     return () => {
       void subscription.then((off) => off());
     };
-  }, [root]);
+  }, [root, surface.board]);
   return {
     notice,
     input,
@@ -185,7 +200,7 @@ export function useCanvasTransfer(
         const target = e.target as HTMLElement;
         if (
           target.closest("input,textarea,[contenteditable=true],.ce-composer") ||
-          !(target === root.current || target.closest('.ce-board,nav[aria-label="Layers"]'))
+          !(target === root.current || target.closest(surface.board + "," + surface.layers))
         )
           return;
         const data = e.clipboardData,
@@ -206,11 +221,11 @@ export function useCanvasTransfer(
         }
       },
       onDragOver: (e: React.DragEvent) => {
-        if ((e.target as HTMLElement).closest(".ce-board") && e.dataTransfer.types.includes("Files"))
+        if ((e.target as HTMLElement).closest(surface.board) && e.dataTransfer.types.includes("Files"))
           e.preventDefault();
       },
       onDrop: (e: React.DragEvent) => {
-        const board = (e.target as Element).closest(".ce-board");
+        const board = (e.target as Element).closest(surface.board);
         if (!board || !e.dataTransfer.files.length) return;
         e.preventDefault();
         void insert(Array.from(e.dataTransfer.files), {

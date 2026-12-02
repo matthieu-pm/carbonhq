@@ -638,6 +638,18 @@ var CanvasAgent = (function(exports) {
 		return !/[\\]|\/\*|(?:url|src|image|image-set|paint|element|var|attr)\s*\(/i.test(value);
 	}
 	var uid = () => crypto.randomUUID();
+	var filterDefaults = {
+		blur: "4px",
+		brightness: "120%",
+		contrast: "120%",
+		grayscale: "100%",
+		"hue-rotate": "90deg",
+		invert: "100%",
+		opacity: "50%",
+		saturate: "150%",
+		sepia: "100%",
+		"drop-shadow": "0px 4px 8px #0006"
+	};
 	function newEffect(kind) {
 		let fields;
 		switch (kind) {
@@ -1221,7 +1233,7 @@ var CanvasAgent = (function(exports) {
 			}
 		}
 	}
-	function declarations(text = "") {
+	function declarations$1(text = "") {
 		return Object.fromEntries([...text.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+)/g)].map(([, k, v]) => [k, v.trim()]));
 	}
 	function stylesheet(styles) {
@@ -1230,7 +1242,7 @@ var CanvasAgent = (function(exports) {
 			if (!/^[.#]?[\w-]+$/.test(selector)) continue;
 			rules.push({
 				selector,
-				fields: declarations(body),
+				fields: declarations$1(body),
 				weight: selector[0] === "#" ? 2 : selector[0] === "." ? 1 : 0
 			});
 		}
@@ -1423,7 +1435,7 @@ var CanvasAgent = (function(exports) {
 		function computed(node) {
 			const { a, tag } = node, fields = { ...a };
 			for (const { selector, fields: rule } of rules) if (selector === tag || selector === "#" + a.id || selector[0] === "." && a.class?.split(/\s+/).includes(selector.slice(1))) Object.assign(fields, rule);
-			return Object.assign(fields, declarations(a.style));
+			return Object.assign(fields, declarations$1(a.style));
 		}
 		function gradient(node, seen = /* @__PURE__ */ new Set()) {
 			if (!node || !["linearGradient", "radialGradient"].includes(node.tag) || seen.has(node) || seen.size >= 64) return;
@@ -1677,6 +1689,648 @@ var CanvasAgent = (function(exports) {
 		};
 	}
 	//#endregion
+	//#region src/components/canvases/jsxMarkup.js
+	var unitless = /* @__PURE__ */ new Set([
+		"animationIterationCount",
+		"aspectRatio",
+		"columnCount",
+		"columns",
+		"flex",
+		"flexGrow",
+		"flexShrink",
+		"flexOrder",
+		"fontWeight",
+		"gridArea",
+		"gridColumn",
+		"gridColumnEnd",
+		"gridColumnStart",
+		"gridRow",
+		"gridRowEnd",
+		"gridRowStart",
+		"lineClamp",
+		"lineHeight",
+		"opacity",
+		"order",
+		"orphans",
+		"scale",
+		"tabSize",
+		"widows",
+		"zIndex",
+		"zoom",
+		"fillOpacity",
+		"floodOpacity",
+		"stopOpacity",
+		"strokeDasharray",
+		"strokeDashoffset",
+		"strokeMiterlimit",
+		"strokeOpacity",
+		"strokeWidth"
+	]);
+	var svgNames = {
+		strokeWidth: "stroke-width",
+		strokeLinecap: "stroke-linecap",
+		strokeLinejoin: "stroke-linejoin",
+		strokeDasharray: "stroke-dasharray",
+		strokeDashoffset: "stroke-dashoffset",
+		strokeOpacity: "stroke-opacity",
+		strokeMiterlimit: "stroke-miterlimit",
+		fillOpacity: "fill-opacity",
+		fillRule: "fill-rule",
+		clipRule: "clip-rule",
+		stopColor: "stop-color",
+		stopOpacity: "stop-opacity",
+		xlinkHref: "xlink:href",
+		xmlnsXlink: "xmlns:xlink",
+		className: "class",
+		htmlFor: "for"
+	};
+	/** Whether markup handed to `layer html` is JSX rather than HTML. */
+	function isJsx(markup) {
+		return /^\s*(?:import|export|function|const)\b/.test(markup) || /\s[\w:-]+=\{/.test(markup) || />\s*\{/.test(markup);
+	}
+	/** Converts one JSX element, or a module whose default export returns one, into HTML. */
+	function jsxToHtml(source) {
+		let i = 0;
+		const fail = (message) => {
+			const line = source.slice(0, i).split("\n").length;
+			throw Error("JSX line " + line + ": " + message);
+		};
+		const peek = (s) => source.startsWith(s, i);
+		function space() {
+			for (;;) {
+				const before = i;
+				while (i < source.length && /\s/.test(source[i])) i++;
+				if (peek("//")) i = source.indexOf("\n", i) < 0 ? source.length : source.indexOf("\n", i);
+				else if (peek("/*")) {
+					const end = source.indexOf("*/", i + 2);
+					if (end < 0) fail("Unclosed comment.");
+					i = end + 2;
+				}
+				if (i === before) return;
+			}
+		}
+		function expect(s) {
+			space();
+			if (!peek(s)) fail("Expected " + s);
+			i += s.length;
+		}
+		function string(quote) {
+			let out = "";
+			i++;
+			while (i < source.length && source[i] !== quote) {
+				let c = source[i++];
+				if (quote === "`" && c === "$" && source[i] === "{") fail("Template expressions are not allowed.");
+				if (c === "\\") {
+					c = source[i++];
+					const simple = {
+						n: "\n",
+						t: "	",
+						r: "\r",
+						b: "\b",
+						f: "\f",
+						v: "\v",
+						0: "\0"
+					};
+					const hex = (digits) => {
+						const code = /^[\da-f]+$/i.test(digits) ? parseInt(digits, 16) : NaN;
+						if (!(code <= 1114111)) fail("Invalid escape: \\" + c + digits);
+						return String.fromCodePoint(code);
+					};
+					if (c in simple) out += simple[c];
+					else if (c === "x") {
+						out += hex(source.slice(i, i + 2));
+						i += 2;
+					} else if (c === "u" && source[i] === "{") {
+						const end = source.indexOf("}", i);
+						if (end < 0) fail("Invalid escape: \\u{");
+						out += hex(source.slice(i + 1, end));
+						i = end + 1;
+					} else if (c === "u") {
+						out += hex(source.slice(i, i + 4));
+						i += 4;
+					} else if (c === "\n") continue;
+					else out += c;
+				} else {
+					if (c === "\n" && quote !== "`") fail("Unterminated string.");
+					out += c;
+				}
+			}
+			if (source[i] !== quote) fail("Unterminated string.");
+			i++;
+			return out;
+		}
+		/** A JavaScript literal: string, number, boolean, null, or an object or array of literals. */
+		function literal(depth = 0) {
+			if (depth > 32) fail("Values nest too deeply.");
+			space();
+			const c = source[i];
+			if (c === "\"" || c === "'" || c === "`") return string(c);
+			if (c === "{" || c === "[") {
+				const object = c === "{";
+				const value = object ? {} : [];
+				i++;
+				for (;;) {
+					space();
+					if (source[i] === (object ? "}" : "]")) {
+						i++;
+						return value;
+					}
+					if (object) {
+						let key;
+						if (source[i] === "\"" || source[i] === "'") key = string(source[i]);
+						else {
+							const match = /^[A-Za-z_$][\w$]*|^\d+/.exec(source.slice(i, i + 256));
+							if (!match) fail("Expected a property name.");
+							key = match[0];
+							i += key.length;
+						}
+						expect(":");
+						value[key] = literal(depth + 1);
+					} else value.push(literal(depth + 1));
+					space();
+					if (source[i] === ",") i++;
+					else if (source[i] !== (object ? "}" : "]")) fail("Expected , in a literal.");
+				}
+			}
+			const match = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|^(?:true|false|null|undefined)\b/.exec(source.slice(i, i + 64));
+			if (!match) fail("Only literal values are allowed: " + JSON.stringify(source.slice(i, i + 24)));
+			i += match[0].length;
+			const word = match[0];
+			return word === "true" ? true : word === "false" ? false : word === "null" || word === "undefined" ? null : Number(word);
+		}
+		/** Braced child: a string or number literal, or a comment alone. */
+		function braced() {
+			i++;
+			space();
+			if (source[i] === "}") {
+				i++;
+				return null;
+			}
+			const value = literal();
+			expect("}");
+			if (value === null || value === true || value === false) return null;
+			if (typeof value !== "string" && typeof value !== "number") fail("A child expression must be a string.");
+			return {
+				text: String(value),
+				literal: true
+			};
+		}
+		function jsxText(raw) {
+			const lines = raw.split(/\r\n|\n|\r/);
+			if (lines.length === 1) return raw;
+			return lines.map((line, n) => {
+				let s = line;
+				if (n) s = s.replace(/^[ \t]+/, "");
+				if (n < lines.length - 1) s = s.replace(/[ \t]+$/, "");
+				return s;
+			}).filter((s) => s).join(" ");
+		}
+		function element(depth) {
+			if (depth > 64) fail("Elements nest too deeply.");
+			expect("<");
+			if (source[i] === ">") fail("Fragments are not supported. Wrap sibling elements in one div.");
+			const match = /^[A-Za-z][\w.:-]*/.exec(source.slice(i, i + 256));
+			if (!match) fail("Expected a tag name.");
+			const name = match[0];
+			i += name.length;
+			const attrs = [];
+			for (;;) {
+				space();
+				if (peek("/>")) {
+					i += 2;
+					return {
+						name,
+						attrs,
+						children: []
+					};
+				}
+				if (source[i] === ">") {
+					i++;
+					break;
+				}
+				if (source[i] === "{") fail("Spread attributes are not supported.");
+				const attr = /^[A-Za-z_:][\w:.-]*/.exec(source.slice(i, i + 256));
+				if (!attr) fail("Expected an attribute.");
+				i += attr[0].length;
+				space();
+				let value = true, quoted = null;
+				if (source[i] === "=") {
+					i++;
+					space();
+					if (source[i] === "\"" || source[i] === "'") {
+						const quote = source[i];
+						const end = source.indexOf(quote, i + 1);
+						if (end < 0) fail("Unterminated attribute.");
+						quoted = source.slice(i + 1, end);
+						i = end + 1;
+					} else if (source[i] === "{") {
+						i++;
+						value = literal();
+						expect("}");
+					} else fail("Expected an attribute value.");
+				}
+				attrs.push({
+					name: attr[0],
+					value,
+					quoted
+				});
+			}
+			const children = [];
+			for (;;) {
+				if (i >= source.length) fail("Unclosed <" + name + ">.");
+				if (peek("</")) {
+					i += 2;
+					space();
+					if (!peek(name)) fail("Expected </" + name + ">.");
+					i += name.length;
+					expect(">");
+					return {
+						name,
+						attrs,
+						children
+					};
+				}
+				if (source[i] === "<") children.push(element(depth + 1));
+				else if (source[i] === "{") {
+					const child = braced();
+					if (child) children.push(child);
+				} else {
+					const end = source.slice(i).search(/[<{]/);
+					const raw = source.slice(i, end < 0 ? source.length : i + end);
+					i += raw.length;
+					const text = jsxText(raw);
+					if (text.trim() || !/[\n\r]/.test(raw)) children.push({
+						text,
+						literal: false
+					});
+				}
+			}
+		}
+		const ret = /\breturn\s*\(?\s*</.exec(source);
+		i = ret ? ret.index + ret[0].length - 1 : 0;
+		space();
+		if (source[i] !== "<") fail("Expected one JSX element.");
+		const root = element(0);
+		if (!ret) {
+			space();
+			if (i < source.length) fail("Provide one JSX element per call. Wrap sibling elements in a div.");
+		}
+		return html(root);
+	}
+	var voids = /* @__PURE__ */ new Set([
+		"br",
+		"img",
+		"hr",
+		"wbr",
+		"source",
+		"track"
+	]);
+	var escapeText = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	var escapeAttr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+	var kebab$1 = (key) => key.startsWith("--") ? key : key.replace(/^(Webkit|Moz|ms)(?=[A-Z])/, (prefix) => "-" + prefix.toLowerCase()).replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()).toLowerCase();
+	function css(style) {
+		if (!style || typeof style !== "object" || Array.isArray(style)) throw Error("style takes an object of CSS properties.");
+		return Object.entries(style).filter(([, v]) => v !== null && v !== "" && v !== false).map(([k, v]) => {
+			if (typeof v === "object") throw Error("Style " + k + " must be a string or number.");
+			const value = typeof v === "number" && v !== 0 && !unitless.has(k) && !k.startsWith("--") ? v + "px" : String(v);
+			return kebab$1(k) + ": " + value;
+		}).join("; ");
+	}
+	function html(node) {
+		if ("text" in node) return node.literal ? node.text.split("\n").map(escapeText).join("<br>") : node.text;
+		if (/^[A-Z]/.test(node.name) || node.name.includes(".")) return "<canvas-component data-component=\"" + escapeAttr(node.name) + "\"></canvas-component>";
+		const attrs = node.attrs.map(({ name, value, quoted }) => {
+			const key = svgNames[name] ?? name;
+			if (quoted !== null) return " " + key + "=\"" + quoted.replace(/"/g, "&quot;").replace(/</g, "&lt;") + "\"";
+			if (value === null || value === false) return "";
+			if (name === "style" && typeof value === "object") return " style=\"" + escapeAttr(css(value)) + "\"";
+			if (value === true) return " " + key;
+			if (typeof value === "object") throw Error("Attribute " + name + " must be a string or number.");
+			return " " + key + "=\"" + escapeAttr(String(value)) + "\"";
+		}).join("");
+		if (voids.has(node.name)) return "<" + node.name + attrs + ">";
+		return "<" + node.name + attrs + ">" + node.children.map(html).join("") + "</" + node.name + ">";
+	}
+	//#endregion
+	//#region src/components/canvases/layerCss.js
+	/** Splits on `separator` outside parentheses and quotes; a space separator splits on any whitespace. */
+	function splitTop(value, separator = ",") {
+		const parts = [];
+		let depth = 0, quote = null, start = 0;
+		for (let i = 0; i < value.length; i++) {
+			const c = value[i];
+			if (quote) {
+				if (c === quote) quote = null;
+				continue;
+			}
+			if (c === "\"" || c === "'") quote = c;
+			else if (c === "(") depth++;
+			else if (c === ")") depth--;
+			else if (!depth && (separator === " " ? /\s/.test(c) : c === separator)) {
+				parts.push(value.slice(start, i));
+				start = i + 1;
+			}
+		}
+		parts.push(value.slice(start));
+		return parts.map((p) => p.trim()).filter(Boolean);
+	}
+	/** The one solid paint a layer's fills reduce to, or null when they need a gradient or an image. */
+	function solidPaint(layer, tokens) {
+		const fills = layer.effects.filter((e) => e.enabled && e.kind === "Fill");
+		if (fills.length !== 1 || [
+			"Linear",
+			"Radial",
+			"Conic",
+			"Image"
+		].includes(fills[0].fields.type)) return null;
+		const color = resolve(fills[0].fields.color, tokens);
+		const opacity = percent(resolve(fills[0].fields.opacity || "100%", tokens));
+		return opacity === "100%" ? color : `color-mix(in srgb, ${color} ${opacity}, transparent)`;
+	}
+	/** Tidies a board style into code: a single solid fill as a color, no empty values, one border shorthand. */
+	function codeStyle(layer, tokens, boardStyle) {
+		const style = { ...boardStyle };
+		const solid = solidPaint(layer, tokens);
+		if (solid !== null && layer.kind === "Text") {
+			delete style.background;
+			delete style.backgroundClip;
+			delete style.WebkitBackgroundClip;
+			style.color = solid;
+		} else if (solid !== null && layer.kind !== "Vector") style.background = solid;
+		if (style.WebkitBackdropFilter === style.backdropFilter) delete style.WebkitBackdropFilter;
+		const sides = [
+			"borderTop",
+			"borderRight",
+			"borderBottom",
+			"borderLeft"
+		].map((k) => style[k]);
+		if (sides[0] && sides.every((s) => s === sides[0])) {
+			for (const k of [
+				"borderTop",
+				"borderRight",
+				"borderBottom",
+				"borderLeft"
+			]) delete style[k];
+			style.border = sides[0];
+		}
+		for (const [k, v] of Object.entries(style)) if (v === "" || v === void 0 || v === null) delete style[k];
+		const defaults = newLayer(layer.kind, "", null, 0, 0).style;
+		const flows = [
+			"flex",
+			"inline-flex",
+			"grid",
+			"inline-grid"
+		].includes(style.display);
+		for (const k of Object.keys(style)) {
+			if (style[k] !== defaults[k]) continue;
+			if (initial.has(k) || k === "overflow" && style[k] === "visible" || layer.kind !== "Frame" && !flows && flowOnly.has(k)) delete style[k];
+		}
+		return style;
+	}
+	var initial = /* @__PURE__ */ new Set([
+		"rotate",
+		"opacity",
+		"mixBlendMode",
+		"borderRadius",
+		"gap",
+		"padding"
+	]);
+	var flowOnly = /* @__PURE__ */ new Set([
+		"flexDirection",
+		"alignItems",
+		"justifyContent",
+		"flexWrap",
+		"gridTemplateColumns",
+		"justifyItems"
+	]);
+	var lengthPattern = /^-?(?:\d*\.)?\d+(?:px|em|rem|%|pt|vw|vh)?$/i;
+	var borderStyles = /* @__PURE__ */ new Set([
+		"none",
+		"hidden",
+		"dotted",
+		"dashed",
+		"solid",
+		"double",
+		"groove",
+		"ridge",
+		"inset",
+		"outset"
+	]);
+	var sideNames = {
+		borderTop: "Top",
+		borderRight: "Right",
+		borderBottom: "Bottom",
+		borderLeft: "Left"
+	};
+	var boardOnly = /* @__PURE__ */ new Set([
+		"flexShrink",
+		"boxSizing",
+		"whiteSpace",
+		"alignContent",
+		"pointerEvents",
+		"backgroundClip",
+		"WebkitBackgroundClip",
+		"WebkitBackdropFilter"
+	]);
+	/**
+	* Reads CSS declarations into a layer's position and effects, returning the declarations left
+	* for plain style. `field` turns a value into a stored field: `var(--name)` becomes a token reference.
+	*/
+	function readEffects(layer, declarations, { field, supports = () => true, tokenKind = () => null }) {
+		const rest = [];
+		const fills = [], shadows = [], filters = [], backdrops = [], borders = [];
+		let outline = null, outlineOffset = null, stroke = null, color = null, background = null;
+		const paint = (value) => {
+			const mixed = /^color-mix\(\s*in srgb\s*,\s*(.+?)\s+([\d.]+%)\s*,\s*transparent\s*\)$/i.exec(value);
+			const color = mixed ? mixed[1] : value;
+			if (!supports("color", resolveVar(color))) throw Error("Unsupported color: " + value);
+			return {
+				color: field(color),
+				opacity: mixed?.[2] ?? "100%"
+			};
+		};
+		const resolveVar = (value) => /^var\(/.test(value) ? "red" : value;
+		const isLength = (token) => lengthPattern.test(token) || /^var\(/.test(token) && tokenKind(token) !== "Color";
+		function stopsOf(args) {
+			const stops = args.map((arg) => {
+				const parts = splitTop(arg, " ");
+				const at = parts.length > 1 && lengthPattern.test(parts.at(-1)) ? parts.pop() : null;
+				return {
+					...paint(parts.join(" ")),
+					at,
+					placed: at !== null
+				};
+			});
+			if (stops.length < 2) throw Error("A gradient needs at least two color stops.");
+			stops.forEach((s, n) => s.at ??= Math.round(n / (stops.length - 1) * 1e4) / 100 + "%");
+			return stops;
+		}
+		function gradient(type, stops, angle) {
+			const fill = newEffect("Fill");
+			const first = stops[0], last = stops.at(-1);
+			Object.assign(fill.fields, {
+				type,
+				angle,
+				color: first.color,
+				startAt: first.at,
+				end: last.color,
+				endAt: last.at,
+				opacity: first.opacity
+			});
+			fill.stops = stops.slice(1, -1).map((s) => ({
+				id: uid(),
+				color: s.color,
+				at: s.at
+			}));
+			return fill;
+		}
+		const sideAngles = {
+			"to top": "0deg",
+			"to right": "90deg",
+			"to bottom": "180deg",
+			"to left": "270deg"
+		};
+		function backgroundLayer(source) {
+			const fade = /^-webkit-cross-fade\(\s*linear-gradient\(\s*transparent\s*,\s*transparent\s*\)\s*,\s*(url\([\s\S]+\))\s*,\s*([\d.]+%)\s*\)([\s\S]*)$/i.exec(source);
+			const image = /^url\(\s*(["']?)([^"')\s]+)\1\s*\)([\s\S]*)$/i.exec(fade ? fade[1] + fade[3] : source);
+			if (image) {
+				if (!embeddedImage.test(image[2])) throw Error("Background images must be embedded PNG, JPEG, GIF or WebP data URLs.");
+				const placement = image[3].trim();
+				const fit = /^center\s*\/\s*(.+?)\s+no-repeat$/i.exec(placement)?.[1] ?? (placement ? null : "cover");
+				if (!fit || !localCssValue(fit)) throw Error("Place a background image with center / cover no-repeat.");
+				const fill = newEffect("Fill");
+				Object.assign(fill.fields, {
+					type: "Image",
+					image: image[2],
+					fit,
+					opacity: fade?.[2] ?? "100%"
+				});
+				return fill;
+			}
+			const fn = /^(linear|radial|conic)-gradient\(([\s\S]*)\)$/i.exec(source);
+			if (!fn) {
+				const fill = newEffect("Fill");
+				Object.assign(fill.fields, {
+					type: "Solid",
+					...paint(source)
+				});
+				return fill;
+			}
+			const args = splitTop(fn[2]);
+			const kind = fn[1].toLowerCase();
+			if (kind === "linear") {
+				let angle = null;
+				if (/^-?[\d.]+(?:deg|turn|rad|grad)$/i.test(args[0])) angle = args.shift();
+				else if (/^to\s/i.test(args[0])) {
+					angle = sideAngles[args.shift().toLowerCase().replace(/\s+/g, " ")];
+					if (!angle) throw Error("Use an angle in degrees for a diagonal gradient.");
+				}
+				const stops = stopsOf(args);
+				const [a, b] = stops;
+				if (angle === null && stops.length === 2 && !a.placed && !b.placed && a.color === b.color && a.opacity === b.opacity) {
+					const fill = newEffect("Fill");
+					Object.assign(fill.fields, {
+						type: "Solid",
+						color: stops[0].color,
+						opacity: stops[0].opacity
+					});
+					return fill;
+				}
+				return gradient("Linear", stops, angle ?? "180deg");
+			}
+			if (kind === "conic") {
+				const from = /^from\s+(\S+)$/i.exec(args[0] ?? "");
+				if (from) args.shift();
+				return gradient("Conic", stopsOf(args), from?.[1] ?? "0deg");
+			}
+			if (/^(?:circle|ellipse|closest|farthest|at\s)/i.test(args[0] ?? "")) throw Error("Use radial-gradient with color stops alone.");
+			return gradient("Radial", stopsOf(args), "90deg");
+		}
+		function line(value, kind, extra = {}) {
+			const effect = newEffect(kind);
+			const parts = splitTop(value, " ");
+			const width = parts.find((p) => isLength(p)), style = parts.find((p) => borderStyles.has(p.toLowerCase()));
+			const rest = parts.filter((p) => p !== width && p !== style);
+			Object.assign(effect.fields, {
+				width: field(width ?? "1px"),
+				style: style ?? "solid",
+				...extra
+			});
+			if (rest.length) effect.fields.color = paint(rest.join(" ")).color;
+			return effect;
+		}
+		for (const { key, css, value } of declarations) {
+			if (boardOnly.has(key)) continue;
+			if (key === "position") {
+				if (!["absolute", "relative"].includes(value)) throw Error("Use position absolute or relative.");
+			} else if (key === "left" || key === "top") {
+				const n = /^(-?(?:\d*\.)?\d+)(?:px)?$/.exec(value);
+				if (!n) throw Error("Place a layer with left and top in pixels.");
+				layer[key === "left" ? "x" : "y"] = Number(n[1]);
+			} else if (key === "background" || key === "backgroundColor" || key === "backgroundImage") background = value;
+			else if (key === "color") color = value;
+			else if (key === "boxShadow") for (const shadow of value === "none" ? [] : splitTop(value)) {
+				const parts = splitTop(shadow, " ");
+				const inset = parts.includes("inset");
+				const lengths = parts.filter((p) => p !== "inset" && isLength(p));
+				const paintParts = parts.filter((p) => p !== "inset" && !lengths.includes(p));
+				if (lengths.length < 2 || lengths.length > 4) throw Error("Unsupported box-shadow: " + shadow);
+				const effect = newEffect(inset ? "Inner shadow" : "Shadow");
+				const [x, y, blur = "0px", spread = "0px"] = lengths.map(field);
+				Object.assign(effect.fields, {
+					x,
+					y,
+					blur,
+					spread,
+					color: paintParts.length ? paint(paintParts.join(" ")).color : "currentColor"
+				});
+				shadows.push(effect);
+			}
+			else if (key === "filter" || key === "backdropFilter") for (const part of value === "none" ? [] : splitTop(value, " ")) {
+				const fn = /^([a-z-]+)\(([\s\S]*)\)$/i.exec(part);
+				if (!fn || !(fn[1] in filterDefaults)) throw Error("Unsupported filter: " + part);
+				const effect = newEffect(key === "filter" ? "Filter" : "Backdrop filter");
+				Object.assign(effect.fields, {
+					type: fn[1],
+					amount: field(fn[2].trim())
+				});
+				(key === "filter" ? filters : backdrops).push(effect);
+			}
+			else if (key === "border" || key in sideNames) {
+				if (value !== "none") borders.push(line(value, "Border", { sides: key === "border" ? "All" : sideNames[key] }));
+			} else if (key === "outline") outline = value === "none" ? null : value;
+			else if (key === "outlineOffset") outlineOffset = value;
+			else if (key === "WebkitTextStroke") stroke = value;
+			else rest.push({
+				key,
+				css,
+				value
+			});
+		}
+		const textFill = layer.kind === "Text";
+		if (background !== null && (!textFill || color === "transparent")) for (const source of background === "none" ? [] : splitTop(background)) fills.push(backgroundLayer(source));
+		if (textFill && color !== null && color !== "transparent") fills.push(backgroundLayer(color));
+		if (textFill && background !== null && color !== "transparent") throw Error("Give text a color, or a background with color: transparent for a gradient.");
+		const effects = [...fills, ...borders];
+		if (outline) effects.push(line(outline, "Outline", { offset: field(outlineOffset ?? "0px") }));
+		if (stroke) {
+			const parts = splitTop(stroke, " ");
+			const effect = newEffect("Text stroke");
+			Object.assign(effect.fields, {
+				width: field(parts[0]),
+				color: paint(parts.slice(1).join(" ") || "currentColor").color
+			});
+			effects.push(effect);
+		}
+		effects.push(...shadows, ...filters, ...backdrops);
+		return {
+			effects,
+			fills: fills.length > 0 || background !== null || textFill && color !== null,
+			color: textFill ? null : color,
+			rest
+		};
+	}
+	//#endregion
 	//#region src/components/canvases/htmlImport.js
 	var typography = /* @__PURE__ */ new Set([
 		"fontFamily",
@@ -1723,7 +2377,7 @@ var CanvasAgent = (function(exports) {
 		"stop-opacity"
 	]);
 	var svgTags = new Set("svg g defs symbol use path line polygon polyline circle ellipse rect linearGradient radialGradient stop title desc".split(" "));
-	var svgAttrs = new Set("id aria-label xmlns xmlns:xlink viewBox preserveAspectRatio width height transform x y x1 x2 y1 y2 cx cy r rx ry points d href xlink:href gradientUnits gradientTransform offset".split(" "));
+	var svgAttrs = new Set("id aria-label xmlns xmlns:xlink viewBox preserveAspectRatio overflow width height transform x y x1 x2 y1 y2 cx cy r rx ry points d href xlink:href gradientUnits gradientTransform offset".split(" "));
 	function prepareSvg(root) {
 		for (const node of [root, ...root.querySelectorAll("*")]) {
 			if (!svgTags.has(node.localName)) throw Error("Unsupported SVG element: " + node.localName);
@@ -1749,49 +2403,208 @@ var CanvasAgent = (function(exports) {
 			}
 		}
 	}
-	function applyStyles(node, layer, textStyle, tokens) {
-		for (const declaration of (node.getAttribute("style") ?? "").split(";")) {
+	/** Inline declarations with camelCase keys. Semicolons inside parentheses, as in a data URL, stay in their value. */
+	function declarations(node) {
+		const out = [];
+		for (const declaration of (node.getAttribute("style") ?? "").split(/;(?![^(]*\))/)) {
 			if (!declaration.trim()) continue;
 			const colon = declaration.indexOf(":");
+			if (colon < 1) throw Error("Unsupported inline declaration: " + declaration);
 			const css = declaration.slice(0, colon).trim().toLowerCase();
-			const key = css.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-			const literal = declaration.slice(colon + 1).trim();
+			const key = css.replace(/^-webkit-/, "webkit-").replace(/-([a-z])/g, (_, c) => c.toUpperCase()).replace(/^webkit/, "Webkit");
+			out.push({
+				key,
+				css,
+				value: declaration.slice(colon + 1).trim()
+			});
+		}
+		return out;
+	}
+	function applyStyles(node, layer, textStyle, tokens) {
+		const field = (value) => {
+			const token = tokenFor(value, tokens);
+			if (token) return "@" + token.id;
+			if (!localCssValue(value)) throw Error("Unsupported value: " + value);
+			return value;
+		};
+		const { effects, fills, color, rest } = readEffects(layer, declarations(node), {
+			field,
+			supports: (property, value) => CSS.supports(property, value),
+			tokenKind: (value) => tokenFor(value, tokens)?.kind ?? null
+		});
+		if (fills && layer.kind === "Rectangle" && node.localName === "img") throw Error("An img takes its image from src. Use a div for other fills.");
+		layer.effects = [...fills ? [] : layer.effects.filter((e) => e.kind === "Fill"), ...effects];
+		if (color !== null) textStyle.color = field(color);
+		const defaults = newLayer(layer.kind, "", null, 0, 0).style;
+		for (const { key, css, value: literal } of rest) {
 			const token = tokenFor(literal, tokens);
 			const cssValue = token?.value ?? literal;
 			const value = token ? "@" + token.id : literal;
-			if (colon < 1 || !localCssValue(cssValue) || !CSS.supports(css, cssValue)) throw Error("Unsupported inline declaration: " + declaration);
-			if ((key === "color" || typography.has(key)) && layer.kind === "Rectangle") throw Error("Text style on img: " + css);
-			if (key === "color") textStyle.color = value;
-			else if (typography.has(key)) textStyle[key] = value;
-			else if (key === "background" || key === "backgroundColor") {
-				if (layer.kind !== "Frame" || !CSS.supports("color", cssValue)) throw Error("Only solid backgrounds on div are supported.");
-				layer.effects[0].fields.color = value;
-			} else {
-				if (!styleKeys.has(key) || layout.has(key) && layer.kind !== "Frame") throw Error("Unsupported property on <" + node.localName + ">: " + css);
+			if (!localCssValue(cssValue) || !CSS.supports(css, cssValue)) throw Error("Unsupported inline declaration: " + css + ": " + literal);
+			if (typography.has(key) && node.localName === "img") throw Error("Text style on img: " + css);
+			if (typography.has(key)) textStyle[key] = value;
+			else {
+				if (!styleKeys.has(key) || layout.has(key) && layer.kind !== "Frame" && defaults[key] !== value) throw Error("Unsupported property on <" + node.localName + ">: " + css);
 				if (key === "display" && ![
 					"flex",
 					"grid",
 					"inline-grid",
-					"inline-flex"
-				].includes(value)) throw Error("Use flex or grid for frame display.");
+					"inline-flex",
+					"block"
+				].includes(value)) throw Error("Use flex, grid or block for frame display.");
 				layer.style[key] = value;
 			}
 		}
+		return fills;
 	}
-	function importHtml(doc, { page, parent = null, markup }) {
-		if (typeof markup !== "string" || markup.length > 524288) throw Error("Provide HTML of at most 512 KiB.");
+	var vectorBox = /* @__PURE__ */ new Set([
+		"width",
+		"height",
+		"rotate",
+		"opacity",
+		"mixBlendMode",
+		"display",
+		"overflow"
+	]);
+	function placeVector(node, layer) {
+		for (const { key, css, value } of declarations(node)) if (key === "left" || key === "top") {
+			const n = /^(-?(?:\d*\.)?\d+)(?:px)?$/.exec(value);
+			if (n) layer[key === "left" ? "x" : "y"] = Number(n[1]);
+		} else if (vectorBox.has(key) && localCssValue(value) && CSS.supports(css, value)) layer.style[key] = value;
+		const [width, height] = [pixels(layer.style.width), pixels(layer.style.height)];
+		if (layer.path && (width !== layer.path.width || height !== layer.path.height)) {
+			if (!(width > 0 && height > 0)) throw Error("Size an svg with width and height in pixels.");
+			layer.path = resizePath(layer.path, width, height);
+		}
+	}
+	/** Reads one text element's children into its text and styled runs. */
+	function textContent(node, preserve) {
+		let text = "";
+		const runs = [];
+		const collapse = (s) => preserve ? s : s.replace(/[\t\n\r ]+/g, " ");
+		for (const child of node.childNodes) if (child.nodeType === 3) text += collapse(child.data);
+		else if (child.localName === "br") text += "\n";
+		else if (child.localName === "span") {
+			if ([...child.children].some((c) => c.localName !== "br")) throw Error("A styled span inside text holds text alone.");
+			for (const attr of child.attributes) if (attr.name !== "style") throw Error("Unsupported attribute on a text span: " + attr.name);
+			const style = {};
+			for (const { key, value } of declarations(child)) {
+				if (key === "backgroundClip" || key === "WebkitBackgroundClip" || key === "color" && value === "transparent") continue;
+				if (!inlineKeys.includes(key)) throw Error("Unsupported style on a text span: " + key);
+				style[key] = value;
+			}
+			const start = text.length;
+			for (const inner of child.childNodes) text += inner.nodeType === 3 ? collapse(inner.data) : "\n";
+			if (Object.keys(style).length && text.length > start) runs.push({
+				start,
+				end: text.length,
+				style
+			});
+		} else if (child.nodeType === 1) throw Error("Text holds plain text, <br> and styled spans only.");
+		if (!validRuns(text, runs)) throw Error("Unsupported inline style in text.");
+		return {
+			text,
+			runs
+		};
+	}
+	var compatible = {
+		div: [
+			"Frame",
+			"Rectangle",
+			"React"
+		],
+		span: ["Text"],
+		p: ["Text"],
+		img: ["Rectangle"],
+		svg: ["Vector"],
+		video: ["Video"]
+	};
+	/**
+	* Writes one group of HTML or JSX as canvas layers. With `replace`, the group takes that layer's
+	* place: same parent, same slot among its siblings. An element whose id names a layer in the
+	* replaced subtree keeps that id, its name, and what CSS cannot carry (a vector's path, a video,
+	* React code), so `export-jsx` output edited and written back changes only what was edited.
+	* A root with no id of its own takes the replaced layer's id alone.
+	*/
+	function importHtml(doc, { page, parent = null, markup, replace = null }) {
+		if (typeof markup !== "string" || markup.length > 5 << 20) throw Error("Provide HTML or JSX of at most 5 MB.");
+		const jsx = isJsx(markup);
+		const html = jsx ? jsxToHtml(markup) : markup;
+		const previous = /* @__PURE__ */ new Map();
+		let target = null;
+		if (replace != null) {
+			target = doc.elements.find((l) => l.id === replace);
+			if (!target) throw Error("Unknown layer: " + replace);
+			if (page && page !== target.page) throw Error("That layer is on another page.");
+			page = target.page;
+			parent = target.parent;
+			const ids = /* @__PURE__ */ new Set([target.id]);
+			for (let size = 0; size !== ids.size;) {
+				size = ids.size;
+				for (const layer of doc.elements) if (ids.has(layer.parent)) ids.add(layer.id);
+			}
+			for (const layer of doc.elements) if (ids.has(layer.id)) previous.set(layer.id, layer);
+		}
+		const existing = new Set(doc.elements.map((l) => l.id));
+		const used = /* @__PURE__ */ new Set();
 		const template = document.createElement("template");
-		template.innerHTML = markup;
+		template.innerHTML = html;
 		const layers = [];
+		const claim = (node, tag) => {
+			const id = node.getAttribute("id");
+			const old = id && previous.get(id);
+			if (!old || used.has(id) || !compatible[tag]?.includes(old.kind)) return null;
+			used.add(id);
+			return old;
+		};
+		const nameOf = (node, old, fallback) => node.getAttribute("data-name") || node.getAttribute("aria-label") || (node.id && !existing.has(node.id) ? node.id : "") || node.getAttribute("alt") || old?.name || fallback;
 		function walk(node, owner, inherited, depth) {
 			if (node.nodeType === 8 || node.nodeType === 3 && !node.data.trim()) return;
 			if (layers.length >= 2e3 || depth > 48) throw Error("HTML exceeds the layer or nesting limit.");
 			const tag = node.localName;
+			const old = tag ? claim(node, tag) : null;
+			if (tag === "svg" && old) {
+				const layer = {
+					...JSON.parse(JSON.stringify(old)),
+					parent: owner,
+					page
+				};
+				layer.name = nameOf(node, old, layer.name);
+				placeVector(node, layer);
+				layers.push(layer);
+				return;
+			}
 			if (tag === "svg") {
+				const name = node.getAttribute("data-name");
+				node.removeAttribute("data-name");
+				if (existing.has(node.id)) node.removeAttribute("id");
+				const box = {
+					x: 0,
+					y: 0
+				};
+				let rotate = null;
+				const kept = declarations(node).filter(({ key, value }) => {
+					if (key === "left" || key === "top") box[key === "left" ? "x" : "y"] = parseFloat(value) || 0;
+					if (key === "rotate") rotate = value;
+					return ![
+						"position",
+						"left",
+						"top",
+						"rotate",
+						"display",
+						"flexShrink",
+						"boxSizing",
+						"pointerEvents",
+						"overflow",
+						"mixBlendMode"
+					].includes(key);
+				});
+				node.setAttribute("style", kept.map((d) => d.css + ":" + d.value).join(";"));
 				prepareSvg(node);
 				const svg = importSvg(node.outerHTML, {
 					page,
-					parent: owner
+					parent: owner,
+					...box
 				}, (paint, opacity) => {
 					const token = paint?.startsWith("@") ? doc.tokens.find((t) => "@" + t.id === paint) : tokenFor(paint, doc.tokens);
 					if (!token) return;
@@ -1799,15 +2612,30 @@ var CanvasAgent = (function(exports) {
 					return "@" + token.id;
 				}, { color: inherited.color ?? "black" });
 				if (svg.dropped.length) throw Error("Unsupported SVG content: " + svg.dropped.join(", "));
+				if (name) svg.layers[0].name = name;
+				if (rotate && localCssValue(rotate) && CSS.supports("rotate", rotate)) svg.layers[0].style.rotate = rotate;
 				layers.push(...svg.layers);
 				return;
 			}
-			const kind = node.nodeType === 3 || ["span", "p"].includes(tag) ? "Text" : tag === "div" ? "Frame" : tag === "img" ? "Rectangle" : null;
+			if (tag === "canvas-component") throw Error("A component stands for a React layer. Keep that layer's id on the div around it, or add one with layer add React.");
+			if (tag === "video" && !old) throw Error("Add a video with layer media. A <video> keeps an existing video layer by its id.");
+			const kind = old?.kind ?? (node.nodeType === 3 || ["span", "p"].includes(tag) ? "Text" : tag === "div" ? "Frame" : tag === "img" ? "Rectangle" : null);
 			if (!kind) throw Error("Unsupported HTML element: <" + tag + ">");
-			const layer = newLayer(kind, page, owner, 0, 0);
+			const layer = newLayer(kind, page, owner, old?.x ?? 0, old?.y ?? 0);
+			if (old) {
+				layer.id = old.id;
+				for (const key of [
+					"group",
+					"video",
+					"poster",
+					"code",
+					"css"
+				]) if (old[key] !== void 0) layer[key] = old[key];
+			}
 			layers.push(layer);
+			const defaultFill = layer.effects.find((e) => e.kind === "Fill");
 			const textStyle = { ...inherited };
-			if (kind !== "Rectangle") Object.assign(layer.style, {
+			if (kind !== "Rectangle" && kind !== "Video") Object.assign(layer.style, {
 				width: "fit-content",
 				height: "fit-content"
 			});
@@ -1817,42 +2645,64 @@ var CanvasAgent = (function(exports) {
 					flexDirection: "column",
 					alignItems: "stretch"
 				});
-				layer.effects[0].fields.color = "transparent";
+				defaultFill.fields.color = "transparent";
 			}
 			if (tag) {
-				for (const attr of node.attributes) if (![
+				const allowed = [
 					"style",
 					"id",
-					"aria-label"
-				].includes(attr.name) && !(tag === "img" && ["alt", "src"].includes(attr.name))) throw Error("Unsupported attribute on <" + tag + ">: " + attr.name);
-				layer.name = node.getAttribute("aria-label") || node.id || node.getAttribute("alt") || layer.name;
+					"aria-label",
+					"data-name",
+					...tag === "img" ? ["alt", "src"] : tag === "video" ? ["src", "poster"] : []
+				];
+				for (const attr of node.attributes) if (!allowed.includes(attr.name)) throw Error("Unsupported attribute on <" + tag + ">: " + attr.name);
+				layer.name = nameOf(node, old, layer.name);
 				if (["flex", "inline-flex"].includes(node.style.display)) layer.style.flexDirection = "row";
-				applyStyles(node, layer, textStyle, doc.tokens);
+				const filled = applyStyles(node, layer, textStyle, doc.tokens);
+				if (old && !filled && kind !== "Text" && tag !== "img") layer.effects = layer.effects.filter((e) => e !== defaultFill);
 			}
 			const { color, ...font } = textStyle;
 			Object.assign(layer.style, font);
 			if (kind === "Text") {
-				if (node.childElementCount) throw Error("Nested markup in text requires separate text layers.");
-				layer.text = node.textContent.replace(/[\t\n\r ]+/g, " ");
-				if (color) layer.effects[0].fields.color = color;
-			} else if (kind === "Rectangle") {
+				if (node.nodeType === 3) layer.text = jsx ? node.data : node.data.replace(/[\t\n\r ]+/g, " ");
+				else {
+					const { text, runs } = textContent(node, jsx);
+					layer.text = text;
+					if (runs.length) layer.runs = runs;
+				}
+				if (color && layer.effects.includes(defaultFill)) defaultFill.fields.color = color;
+			} else if (tag === "img") {
 				const image = node.getAttribute("src") || "";
 				if (!embeddedImage.test(image)) throw Error("img requires an embedded PNG, JPEG, GIF or WebP data URL.");
-				Object.assign(layer.effects[0].fields, {
+				Object.assign(defaultFill.fields, {
 					type: "Image",
 					image
 				});
-			} else {
+			} else if (kind === "Frame") {
 				const childStyle = { color };
 				for (const key of Object.keys(font)) childStyle[key] = "inherit";
 				for (const child of node.childNodes) walk(child, layer.id, childStyle, depth + 1);
-			}
+			} else if ([...node.children].some((c) => c.localName !== "canvas-component")) throw Error("A " + kind + " layer has no children.");
 		}
 		const roots = [...template.content.childNodes].filter((node) => node.nodeType !== 8 && (node.nodeType !== 3 || node.data.trim()));
 		if (roots.length !== 1) throw Error("Provide one HTML group per call. Wrap sibling elements in a div.");
+		const placed = roots[0].nodeType === 1 ? declarations(roots[0]).map((d) => d.key) : [];
+		const unnamed = !(roots[0].nodeType === 1 && roots[0].hasAttribute("id"));
 		walk(roots[0], parent, {}, 0);
 		if (!layers.length || layers.length > 2e3) throw Error("Provide between 1 and 2,000 canvas layers.");
-		doc.elements.push(...layers);
+		if (target && unnamed && !used.has(target.id)) {
+			const fresh = layers[0].id;
+			layers[0].id = target.id;
+			for (const layer of layers) if (layer.parent === fresh) layer.parent = target.id;
+		}
+		if (target) {
+			if (!placed.includes("left")) layers[0].x = target.x;
+			if (!placed.includes("top")) layers[0].y = target.y;
+			const next = [];
+			for (const layer of doc.elements) if (layer === target) next.push(...layers);
+			else if (!previous.has(layer.id)) next.push(layer);
+			doc.elements = next;
+		} else doc.elements.push(...layers);
 		return layers.map((l) => l.id);
 	}
 	//#endregion
@@ -29222,7 +30072,7 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 		}
 		return (classes.length ? " className=" + prop(classes.join(" ")) : "") + " style=" + prop(style);
 	}
-	function vector(layer, tokens, index) {
+	function vector(layer, tokens, index, attrs, style) {
 		const { width, height } = layer.path;
 		const markup = exportSvg({
 			elements: [{
@@ -29242,8 +30092,8 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			y: 0
 		}]]));
 		const svg = new DOMParser().parseFromString(markup, "image/svg+xml").documentElement;
-		svg.setAttribute("width", "100%");
-		svg.setAttribute("height", "100%");
+		svg.removeAttribute("width");
+		svg.removeAttribute("height");
 		svg.setAttribute("viewBox", "0 0 " + width + " " + height);
 		svg.setAttribute("preserveAspectRatio", "none");
 		svg.setAttribute("overflow", "visible");
@@ -29253,12 +30103,13 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				value = value.replace(/url\(#(\w+)\)/g, "url(#paint" + index + "-$1)");
 				return " " + name.replace(/-(\w)/g, (_, c) => c.toUpperCase()) + "=" + prop(value);
 			}).join("");
-			const style = node === svg ? " style=" + prop({
-				display: "block",
-				filter: vectorShadowFilter(layer, tokens)
-			}) : "";
-			return "<" + node.tagName + attrs + style + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
+			return "<" + node.tagName + (node === svg ? root : "") + attrs + ">" + Array.from(node.children, serialize).join("") + "</" + node.tagName + ">";
 		}
+		const filter = [vectorShadowFilter(layer, tokens), style.filter].filter(Boolean).join(" ");
+		const root = attrs({
+			...style,
+			filter: filter || void 0
+		});
 		return serialize(svg);
 	}
 	function exportCode(doc, root, options, measure) {
@@ -29295,18 +30146,24 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 					left: void 0,
 					top: void 0
 				});
-				for (const axis of ["width", "height"]) if (/%|fit-content|auto/.test(style[axis])) style[axis] = boxes.get(layer.id)[axis] + "px";
+				for (const axis of ["width", "height"]) if (/%|^auto$/.test(style[axis])) style[axis] = boxes.get(layer.id)[axis] + "px";
 			}
-			const attrs = (options.no_ids ? "" : " id=" + prop(layer.id)) + attributes(style, options.tailwind);
+			style = codeStyle(layer, tokens, style);
+			const named = options.no_ids ? "" : " id=" + prop(layer.id) + (layer.name && layer.name !== layer.kind ? " data-name=" + prop(layer.name) : "");
+			const attrsFor = (s) => named + attributes(s, options.tailwind);
+			const attrs = attrsFor(style);
 			const indent = "  ".repeat(depth);
 			let body;
-			if (layer.kind === "Text") return indent + "<span" + attrs + ">" + prop(layer.text) + "</span>";
+			if (layer.kind === "Text") {
+				const parts = segments(layer).map((part) => part.style ? "<span style=" + prop(spanStyle(part.style)) + ">" + prop(part.text) + "</span>" : prop(part.text));
+				return indent + "<span" + attrs + ">" + parts.join("") + "</span>";
+			}
 			if (layer.kind === "Video") {
 				const poster = layer.poster ? " poster=" + prop(layer.poster) : "";
 				return indent + "<video" + attrs + " src=" + prop(layer.video) + poster + " />";
 			}
-			if (layer.kind === "Vector") body = vector(layer, tokens, index);
-			else if (layer.kind === "React") {
+			if (layer.kind === "Vector") return indent + vector(layer, tokens, index, attrsFor, style);
+			if (layer.kind === "React") {
 				const name = "CanvasLayer" + index;
 				files[name + ".tsx"] = (layer.css ? "import \"./" + name + ".css\";\n" : "") + layer.code;
 				if (layer.css) files[name + ".css"] = layer.css;

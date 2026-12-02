@@ -1,4 +1,6 @@
 import { newLayer, pixels, uid, usesFlow, type Document, type Layer, type LayerKind } from "@/components/canvases/document";
+import { isShapeTool, newShape, type ShapeTool } from "@/components/canvases/shapeTools";
+import { resizePath } from "@/components/canvases/vectorPath.js";
 
 export type Point = { x: number; y: number };
 export type Box = Point & { width: number; height: number };
@@ -30,8 +32,16 @@ export function rowsOf(doc: Document, page: string): Row[] {
   return rows;
 }
 
-export function byId(doc: Document) {
-  return new Map(doc.elements.map((l) => [l.id, l]));
+const indexes = new WeakMap<Layer[], Map<string, Layer>>();
+
+/**
+ * The document's layers by id, built once per document. Every layer asks for its parent and
+ * every store change asks for a layer's kind, so a fresh map each time cost n² on a big page.
+ */
+export function byId(doc: Document): ReadonlyMap<string, Layer> {
+  let index = indexes.get(doc.elements);
+  if (!index) indexes.set(doc.elements, (index = new Map(doc.elements.map((l) => [l.id, l]))));
+  return index;
 }
 
 /** Where a layer's parent puts its origin, in page coordinates. Flow children are skipped: the browser places them. */
@@ -108,6 +118,31 @@ export function withBoxes(doc: Document, boxes: Record<string, Box>): Document {
   };
 }
 
+/** The one layer selected, or none when there are several or none. */
+export function soleLayer(doc: Document, selected: string[]): Layer | undefined {
+  return selected.length === 1 ? byId(doc).get(selected[0]) : undefined;
+}
+
+/**
+ * Resizes the path of every vector whose box an edit changed, so the drawing scales with the
+ * box. The loader refuses a vector whose path disagrees with its layer's size, so a resize that
+ * left the path alone saved a file that would not open again. Layers `base` already held are skipped.
+ */
+export function fitPaths(next: Document, base: Document): Document {
+  let changed = false;
+  // By position, not a set of the old layers: building one cost a walk of the page per edit.
+  // A layer that moved position is only re-measured, which leaves it alone when it fits.
+  const elements = next.elements.map((l, i) => {
+    if (!l.path || l === base.elements[i]) return l;
+    const width = pixels(l.style.width),
+      height = pixels(l.style.height);
+    if (!(width > 0) || !(height > 0) || (width === l.path.width && height === l.path.height)) return l;
+    changed = true;
+    return { ...l, path: resizePath(l.path, width, height) };
+  });
+  return changed ? { ...next, elements } : next;
+}
+
 export function subtree(doc: Document, ids: string[]) {
   const out = new Set(ids);
   for (let grew = true; grew; ) {
@@ -172,13 +207,39 @@ export function reparent(doc: Document, id: string, parent: string | null, index
   return { ...doc, elements: [...rest.slice(0, at), ...moving, ...rest.slice(at)] };
 }
 
-/** A new layer at a page point, inside the topmost frame under it. */
-export function place(doc: Document, page: string, kind: LayerKind, at: Point): Layer {
+/** The topmost frame on the page holding a point, which a new layer made there goes into. */
+function hostAt(doc: Document, page: string, at: Point) {
   const frames = doc.elements.filter((l) => l.page === page && l.kind === "Frame" && !l.parent);
-  const host = [...frames].reverse().find((f) => {
+  return [...frames].reverse().find((f) => {
     const b = boxOf(f);
     return at.x >= b.x && at.y >= b.y && at.x <= b.x + b.width && at.y <= b.y + b.height;
   });
+}
+
+/**
+ * A layer made by a drawing tool pressed at `at`: the default size on a click, or `size` when
+ * dragged, which may point any way. Shapes are vectors, named after the tool.
+ */
+export function drawnLayer(doc: Document, page: string, tool: "Frame" | "Rectangle" | "Text" | ShapeTool, at: Point, size?: Point): Layer {
+  if (!isShapeTool(tool)) {
+    const layer = place(doc, page, tool, at, size);
+    if (size) {
+      layer.style.width = Math.max(1, Math.abs(size.x)) + "px";
+      layer.style.height = Math.max(1, Math.abs(size.y)) + "px";
+    }
+    return layer;
+  }
+  const host = hostAt(doc, page, at);
+  const layer = newShape(tool, page, host?.id ?? null, { x: at.x - (host?.x ?? 0), y: at.y - (host?.y ?? 0) }, size);
+  layer.name = `${tool} ${doc.elements.filter((l) => l.name.startsWith(tool + " ")).length + 1}`;
+  return layer;
+}
+
+/** A new layer at a page point, inside the topmost frame under it; `size` is a drag, which may point up or left. */
+export function place(doc: Document, page: string, kind: LayerKind, at: Point, size?: Point): Layer {
+  const host = hostAt(doc, page, at);
+  // A drag up or left starts the layer where it ended.
+  if (size) at = { x: at.x + Math.min(0, size.x), y: at.y + Math.min(0, size.y) };
   const layer = newLayer(kind, page, host?.id ?? null, Math.round(at.x - (host?.x ?? 0)), Math.round(at.y - (host?.y ?? 0)));
   const count = doc.elements.filter((l) => l.kind === kind).length + 1;
   layer.name = `${kind} ${count}`;

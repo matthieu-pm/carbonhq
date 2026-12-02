@@ -10,6 +10,7 @@ export type ViewAction =
   | {
       op:
         | "state"
+        | "selection"
         | "open"
         | "close"
         | "back"
@@ -43,6 +44,8 @@ export type WindowRequest = {
   command:
     | { group: "generate"; args: { prompt: string; accept_plan_usage: boolean; layer: string | null; fill: string | null } }
     | { group: "view"; args: ViewAction }
+    // Sent by the server before an agent command, never by the CLI: save the open editor first.
+    | { group: "flush" }
     | { group: "comment"; args: { op: "send"; id: string } }
     | {
         group: "chat";

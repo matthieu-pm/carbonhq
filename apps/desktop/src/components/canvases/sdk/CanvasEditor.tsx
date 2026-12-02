@@ -1,5 +1,6 @@
-import { useContext, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent, type MutableRefObject, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import Segmented from "@/components/Segmented";
+import type { Viewport } from "@ui-sdk/core";
 import { CanvasTheme } from "../CanvasTheme";
 import { Layers } from "lucide-react";
 import { SidebarFrame } from "@/components/layout/AppShell";
@@ -9,7 +10,8 @@ import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { EmbeddedCanvas, useEditorStatus } from "@/lib/canvasWindow";
 import type { Project } from "@/types/events";
 import { useCanvasDocument } from "../useCanvasDocument";
-import { EditorInspector, EditorNav, EditorRoot, EditorStage, useEditorPages, type CanvasSdkApi } from "./parts";
+import { EditorInspector, EditorNav, EditorNotice, EditorRoot, EditorStage, useEditorPages, type CanvasSdkApi } from "./parts";
+import { EditorTransfer, ImportTool, TransferActions, TransferNotice } from "./Transfer";
 import { useAgentPresence, usePreviewAgent, useSteadyDraft } from "./useAgentPresence";
 import { useViewCommands } from "./useViewCommands";
 
@@ -30,6 +32,7 @@ export function CanvasEditor({
   libraryError,
   onUse,
   apiRef,
+  rememberView = true,
 }: {
   file: CanvasFile;
   projects: Project[];
@@ -42,6 +45,8 @@ export function CanvasEditor({
   libraryError?: string;
   onUse?: () => void;
   apiRef?: MutableRefObject<CanvasSdkApi | null>;
+  /** Reopens each page at the view it last had. The demo turns it off, so its checks start alike. */
+  rememberView?: boolean;
 }) {
   const embedded = useContext(EmbeddedCanvas);
   const { doc, preview, previewOwner, error, saving, conflict, session } = useCanvasDocument(file);
@@ -62,6 +67,38 @@ export function CanvasEditor({
   const agent = usePreviewAgent(draft ? previewOwner : null, file.project);
   useAgentPresence(api, doc, draft, previewOwner, agent);
   const [mode, setMode] = useState<"Design" | "Theme">("Design");
+  // Each page's last view, kept on this machine: a huge page must not open fitted, which draws
+  // every layer, so it reopens where the reader left it.
+  const viewKey = "canvas-view:" + canvasKey(file);
+  const views = useMemo<Record<string, Viewport>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(viewKey) ?? "{}");
+    } catch {
+      return {};
+    }
+  }, [viewKey]);
+  useEffect(() => {
+    const editor = api.current;
+    if (!rememberView || !doc || !editor) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = editor.camera.subscribe(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const { page, viewport } = editor.view();
+        views[page] = viewport;
+        try {
+          localStorage.setItem(viewKey, JSON.stringify(views));
+        } catch {
+          /* a full store only loses the reopen view */
+        }
+      }, 400);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!doc, rememberView, viewKey, views]);
   useViewCommands({ api, root, focusedField: focused, session, mode, setMode, hasNavigation: !embedded && (!collapsed || !!onPeekHover) });
 
   const nav = (content: ReactNode) =>
@@ -124,8 +161,10 @@ export function CanvasEditor({
       </section>
     );
 
-  const notices = (draft || libraryError || error) && (
+  const notices = (
     <>
+      <EditorNotice />
+      <TransferNotice />
       {draft && (
         <p className="cs-notice" role="status" data-testid="canvas-agent-notice">
           <span className="cs-agent-dot" style={{ background: agent?.color }} />
@@ -165,6 +204,7 @@ export function CanvasEditor({
       document={draft ?? doc}
       locked={!!draft}
       canAsk={!!target}
+      view={rememberView ? (page) => views[page] : undefined}
       // The session's document can move under the editor, on an agent's edit or another window's.
       // An edit made from the older one is refused, and the editor then shows what the session has.
       onDocumentChange={(next, { base, group }) => {
@@ -174,6 +214,7 @@ export function CanvasEditor({
       onUndo={() => void session.travel(false)}
       onRedo={() => void session.travel(true)}
     >
+      <EditorTransfer root={root} session={session}>
       {nav(mode === "Theme" ? (
         <div className="cs-theme" inert={!!draft} key={draft ? "locked" : "editable"}>
           <CanvasTheme readOnly={!!draft} doc={draft ?? doc} project={file.project} projects={projects}
@@ -181,10 +222,10 @@ export function CanvasEditor({
         </div>
       ) : <EditorNav />)}
       <div className="cs-stage">
-        <EditorStage file={session.file} history={{ undo: session.canTravel(false), redo: session.canTravel(true) }} />
+        <EditorStage file={session.file} history={{ undo: session.canTravel(false), redo: session.canTravel(true) }} extra={<ImportTool />} />
         <div className="cs-hud">
           {embedded && <PageSwitch name={file.name} />}
-          {!inspector && notices && <div className="cs-stage-notices">{notices}</div>}
+          {!inspector && <div className="cs-stage-notices">{notices}</div>}
           <span className="cs-hud-fill" />
           {floating}
         </div>
@@ -196,10 +237,11 @@ export function CanvasEditor({
           </header>
           {controlsOpen && notices}
           <div className="cs-scroll">
-            <EditorInspector />
+            <EditorInspector actions={<TransferActions />} />
           </div>
         </aside>
       )}
+      </EditorTransfer>
     </EditorRoot>
   );
 }

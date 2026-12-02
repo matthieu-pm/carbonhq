@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { newLayer, readDocument, type Document } from "./document";
-import { pageLayers } from "./graphicsScene";
+import { pageLayers } from "./pageLayers";
 import { editLayers } from "./layerEdit";
-import { marqueeSelection, selectionRoots, wrapLayers } from "./layerSelection";
+import { selectionRoots, wrapLayers } from "./layerSelection";
 
 it("wraps each sibling set in document order and keeps a selected descendant in its original subtree", () => {
   const frame = newLayer("Frame", "p", null, 30, 50);
@@ -30,23 +30,6 @@ it("resizes each selected vector's path without touching unselected layers", () 
   const result = editLayers(doc, new Set([a.id, b.id]), l => ({ ...l, style: { ...l.style, width: "50px" } }));
   expect(result.elements.slice(0, 2).map(l => l.path!.width)).toEqual([50, 50]);
   expect(result.elements[2]).toBe(c);
-});
-
-it("clips marquee hits at every ancestor, including a drag that starts inside a nested frame", () => {
-  const outer = newLayer("Frame", "p", null, 0, 0);
-  const inner = newLayer("Frame", "p", outer.id, 50, 0);
-  const leaf = newLayer("Rectangle", "p", inner.id, 30, 0);
-  const tree = pageLayers([outer, inner, leaf], "p");
-  const boxes = new Map([[outer.id, { x: 0, y: 0, w: 100, h: 100 }],
-    [inner.id, { x: 50, y: 0, w: 100, h: 80 }], [leaf.id, { x: 80, y: 0, w: 100, h: 50 }]]);
-  const select = (x: number, parent: string | null) =>
-    marqueeSelection(tree, parent, { x, y: 10, w: 10, h: 10 }, id => boxes.get(id));
-  expect(select(105, null)).toEqual([]);
-  expect(select(105, inner.id)).toEqual([]);
-  expect(select(85, inner.id)).toEqual([leaf.id]);
-  outer.style.overflow = "visible";
-  expect(select(105, null)).toEqual([leaf.id]);
-  expect(select(155, null)).toEqual([]);
 });
 
 it.each(["Group", "Frame"] as const)("preserves inherited text styles through a new %s", kind => {

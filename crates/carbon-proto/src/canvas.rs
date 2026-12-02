@@ -311,11 +311,18 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long, value_name = "DX,DY", allow_hyphen_values = true))]
         offset: Option<String>,
     },
-    /// Import a styled HTML group as editable layers.
+    /// Import a styled HTML or JSX group as editable layers, or replace a layer with one.
     Html {
-        page: String,
-        #[cfg_attr(feature = "clap", arg(long))]
+        /// The page to add to. With --replace, the replaced layer's page.
+        #[cfg_attr(feature = "clap", arg(required_unless_present = "replace"))]
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "replace"))]
         parent: Option<String>,
+        /// Replace this layer and its children, in the same place among its siblings. Elements
+        /// carrying the id of a layer in that subtree keep the layer.
+        #[cfg_attr(feature = "clap", arg(long, value_name = "ID"))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
         #[cfg_attr(feature = "clap", arg(long))]
         markup: Option<String>,
         #[serde(skip)]
@@ -829,6 +836,8 @@ pub enum ViewAction {
     Refresh,
     /// Inspect the visible workspace, open tabs and current editor state.
     State,
+    /// List the layers selected in the open editor, with their names, kinds and parents.
+    Selection,
     /// Open the library at the selected project and folder.
     Library {
         #[cfg_attr(feature = "clap", arg(long))]
@@ -934,6 +943,25 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Whether the command replaces a layer, writes JSX or reads the editor's selection, which a server before
+    /// protocol v31 would get wrong: an older one ignores `replace` and appends, and reads JSX as HTML.
+    pub fn needs_code_round_trip(&self) -> bool {
+        // The same test the importer makes, close enough for a version gate.
+        fn jsx(markup: &str) -> bool {
+            let start = markup.trim_start();
+            ["import", "export", "function", "const"].iter().any(|w| start.starts_with(w))
+                || markup.contains("={")
+                || markup.contains(">{")
+        }
+        match self {
+            Self::View(ViewAction::Selection) => true,
+            Self::Layer(LayerAction::Html { replace, markup, .. })
+            | Self::Preview { action: PreviewAction::Layer(LayerAction::Html { replace, markup, .. }), .. } =>
+                replace.is_some() || markup.as_deref().is_some_and(jsx),
+            _ => false,
+        }
+    }
+
     /// Whether the command uses a v29 design-agent verb, which an app before protocol v29 cannot parse.
     pub fn needs_design_verbs(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {

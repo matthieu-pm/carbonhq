@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
+import { flushCanvasDocument, openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { canvasKey, type CanvasFile, type useCanvasLibrary } from "./useCanvasLibrary";
 import { canvasWindowPart, useCanvasWindow, visibility, waitForCanvasEditor, type WindowRequest } from "@/lib/canvasWindow";
 import { isCanvasChat, type CanvasChatDock } from "@/lib/canvasChat";
@@ -28,6 +28,7 @@ type Desktop = {
 export function useCanvasDesktop(ui: Desktop) {
   async function runWindowCommand(req: WindowRequest, markUsed: (file: CanvasFile) => void) {
     const { command, project, folder, canvas } = req;
+    if (command.group === "flush") return;
     const { library, dock } = ui;
     const embedded = !ui.visible && !!ui.sessionCanvas;
     const active = embedded ? ui.sessionCanvas : library.active;
@@ -204,6 +205,8 @@ export function useCanvasDesktop(ui: Desktop) {
   }
 
   useCanvasWindow(async req => {
+    if (req.command.group === "flush")
+      return req.canvas ? flushCanvasDocument({ project: req.project, folder: req.folder, name: req.canvas }) : { open: false };
     let used: CanvasFile | undefined;
     const result = await runWindowCommand(req, file => { used = file; });
     return used && req.session_id ? { usedCanvas: used, canvasResult: result ?? { ok: true } } : result;

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Field } from "./EditorControls";
 import { PaintRow, alphaOf, withAlpha } from "./PaintRow";
 import type { Change } from "./CanvasTheme";
-import type { PageLayers } from "./graphicsScene";
+import type { PageLayers } from "./pageLayers";
 import type { Document, Layer } from "./document";
 
 import { selectionPaint, replacePaint } from "./selectionPaint";

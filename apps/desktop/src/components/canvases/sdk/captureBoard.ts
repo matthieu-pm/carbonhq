@@ -1,12 +1,37 @@
 import { drawMarkup, type Snapshot } from "../CanvasMarkup";
 
+/** What a video shows now: its current frame once one is decoded, its poster before. */
+function still(video: HTMLVideoElement | undefined) {
+  if (!video) return;
+  if (video.readyState >= 2 && video.videoWidth) {
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d")?.drawImage(video, 0, 0);
+    return canvas.toDataURL("image/png");
+  }
+  return video.poster || undefined;
+}
+
 export const captureBoard: Snapshot = async (board, view, page, rect, pin) => {
   // Freeze the layers before loading the renderer. The reader can change pages while it renders.
-  const source = board.querySelector<HTMLElement>(".cs-world");
+  const source = board.querySelector<HTMLElement>(".cs-world .cs-layers") ?? board.querySelector<HTMLElement>(".cs-world");
   if (!source) throw Error("Open the canvas before taking a screenshot.");
   const world = source.cloneNode(false) as HTMLElement;
   for (const layer of source.children) {
-    if (layer.hasAttribute("data-layer")) world.append(layer.cloneNode(true));
+    if (!layer.hasAttribute("data-layer")) continue;
+    const copy = layer.cloneNode(true) as HTMLElement;
+    // A cloned video has no frame loaded, so the renderer would draw it empty.
+    const live = layer.querySelectorAll("video");
+    copy.querySelectorAll("video").forEach((video, i) => {
+      const src = still(live[i]);
+      if (!src) return;
+      const image = document.createElement("img");
+      image.src = src;
+      image.style.cssText = "display:block;width:100%;height:100%;object-fit:contain";
+      video.replaceWith(image);
+    });
+    world.append(copy);
   }
   world.style.transform = `translate(${view.x - rect.x}px, ${view.y - rect.y}px) scale(${view.zoom})`;
   const width = Math.max(1, Math.ceil(rect.width)), height = Math.max(1, Math.ceil(rect.height));

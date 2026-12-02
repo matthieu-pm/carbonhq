@@ -15,7 +15,7 @@ import { SelectionColors } from "./SelectionColors";
 import { editLayer } from "./layerEdit";
 import { blendModes, resolve, type Document, type Page, type Layer } from "./document";
 import type { Change } from "./CanvasTheme";
-import type { PageLayers } from "./graphicsScene";
+import type { PageLayers } from "./pageLayers";
 import "./inspector-appearance.css";
 
 const blendGroups = [

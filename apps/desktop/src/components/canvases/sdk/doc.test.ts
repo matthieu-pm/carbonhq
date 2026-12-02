@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { newLayer, type Document, type Layer } from "../document";
-import { boxOf, duplicate, originOf, place, remove, reparent, rowsOf, topmost, withBoxes, withPositions } from "./doc";
+import { boxOf, drawnLayer, duplicate, originOf, place, remove, reparent, rowsOf, topmost, withBoxes, withPositions } from "./doc";
 
 const named = (layer: Layer, name: string) => ({ ...layer, name });
 const frame = named(newLayer("Frame", "p", null, 100, 50), "frame");
@@ -73,4 +73,13 @@ it("places a new layer inside the frame under the point, in that frame's coordin
   const within = place(doc, "p", "Rectangle", { x: 130, y: 70 });
   expect(within).toMatchObject({ parent: frame.id, x: 30, y: 20 });
   expect(place(doc, "p", "Rectangle", { x: 900, y: 900 })).toMatchObject({ parent: null, x: 900, y: 900 });
+});
+
+it("draws a dragged box from whichever corner the drag ended at, and a shape as a sized vector", () => {
+  expect(drawnLayer(doc, "p", "Rectangle", { x: 900, y: 900 }, { x: -90, y: -60 })).toMatchObject({
+    parent: null, x: 810, y: 840, style: expect.objectContaining({ width: "90px", height: "60px" }),
+  });
+  const ellipse = drawnLayer(doc, "p", "Ellipse", { x: 130, y: 70 }, { x: 40, y: 20 });
+  expect(ellipse).toMatchObject({ kind: "Vector", parent: frame.id, x: 30, y: 20, name: "Ellipse 1" });
+  expect(ellipse.path).toMatchObject({ width: 40, height: 20 });
 });
