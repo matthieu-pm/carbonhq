@@ -208,15 +208,38 @@ export function jsxToHtml(source) {
     }
   }
 
-  const ret = /\breturn\s*\(?\s*</.exec(source);
-  i = ret ? ret.index + ret[0].length - 1 : 0;
   space();
-  if (source[i] !== "<") fail("Expected one JSX element.");
-  const root = element(0);
-  if (!ret) {
+  if (peek("<")) {
+    const root = element(0);
     space();
     if (i < source.length) fail("Provide one JSX element per call. Wrap sibling elements in a div.");
+    return html(root);
   }
+  function take(pattern) {
+    space();
+    const match = pattern.exec(source.slice(i));
+    if (!match) return false;
+    i += match[0].length;
+    return true;
+  }
+  while (take(/^import\b/)) {
+    take(/^[a-z_$][\w$]*\s+from\b/i);
+    space();
+    if (!peek('"') && !peek("'")) fail("Expected an import path.");
+    string(source[i]);
+    take(/^;/);
+  }
+  if (!take(/^export\s+default\s+function(?:\s+[a-z_$][\w$]*)?\s*\(\s*\)\s*\{/i) || !take(/^return\b/))
+    fail("Use one JSX element or an export default function that returns it directly.");
+  const wrapped = take(/^\(/);
+  space();
+  const root = element(0);
+  if (wrapped) expect(")");
+  take(/^;/);
+  expect("}");
+  take(/^;/);
+  space();
+  if (i < source.length) fail("Use one JSX element or an export default function that returns it directly.");
   return html(root);
 }
 

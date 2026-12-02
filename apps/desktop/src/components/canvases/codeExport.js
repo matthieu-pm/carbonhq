@@ -1,6 +1,6 @@
 import { boardLayerStyle, usesFlow, vectorShadowFilter } from "./document";
 import { exportSvg } from "./svgExport";
-import { codeStyle } from "./layerCss.js";
+import { codeStyle, tokenVariables } from "./layerCss.js";
 import { segments, spanStyle } from "./textRuns.js";
 
 export function fillImage(layer, effectId) {
@@ -53,10 +53,9 @@ function vector(layer, tokens, index, attrs, style) {
   return serialize(svg);
 }
 
-export function exportCode(doc, root, options, measure) {
-  if (root.kind === "React") return { jsx: root.code, css: root.css };
-  const boxes = measure(root);
-  const tokens = doc.tokens.map(t => ({ ...t, value: "var(--" + CSS.escape(t.name.replace(/^--/, "")) + ")" }));
+export function exportCode(doc, root, options) {
+  const variables = tokenVariables(doc.tokens);
+  const tokens = doc.tokens.map(t => ({ ...t, value: "var(" + variables.get(t.id) + ")" }));
   const children = new Map();
   for (const layer of doc.elements) {
     if (!children.has(layer.parent)) children.set(layer.parent, []);
@@ -73,11 +72,7 @@ export function exportCode(doc, root, options, measure) {
       // Apply corner overrides after the base radius.
       style = { borderRadius: radius, ...style };
     }
-    if (layer === root) {
-      Object.assign(style, { position: "relative", left: undefined, top: undefined });
-      for (const axis of ["width", "height"])
-        if (/%|^auto$/.test(style[axis])) style[axis] = boxes.get(layer.id)[axis] + "px";
-    }
+    if (layer === root) Object.assign(style, { position: "relative", left: undefined, top: undefined });
     style = codeStyle(layer, tokens, style);
     const named = options.no_ids ? "" : " id=" + prop(layer.id) + (layer.name && layer.name !== layer.kind ? " data-name=" + prop(layer.name) : "");
     const attrsFor = (s) => named + attributes(s, options.tailwind);
@@ -97,7 +92,7 @@ export function exportCode(doc, root, options, measure) {
     if (layer.kind === "Vector") return indent + vector(layer, tokens, index, attrsFor, style);
     if (layer.kind === "React") {
       const name = "CanvasLayer" + index;
-      files[name + ".tsx"] = (layer.css ? 'import "./' + name + '.css";\n' : "") + layer.code;
+      files[name + ".tsx"] = layer.code;
       if (layer.css) files[name + ".css"] = layer.css;
       body = "<" + name + " />";
     } else {
@@ -107,7 +102,8 @@ export function exportCode(doc, root, options, measure) {
     return indent + "<div" + attrs + ">" + body + "</div>";
   }
   const tree = draw(root, false, 1);
-  const imports = Object.keys(files).filter(f => f.endsWith(".tsx")).map(f => {
+  const imports = Object.keys(files).map(f => {
+    if (f.endsWith(".css")) return 'import "./' + f + '";\n';
     const name = f.slice(0, -4);
     return 'import ' + name + ' from "./' + name + '";\n';
   }).join("");

@@ -1704,6 +1704,38 @@ mod tests {
     }
 
     #[test]
+    fn canvas_html_requires_v31_for_jsx_and_large_markup_on_both_routes() {
+        use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
+
+        let at_limit = format!("<p>{}</p>", "x".repeat((512 << 10) - 7));
+        let over_limit = format!("<p>{}</p>", "é".repeat(256 << 10));
+        for (markup, version) in [
+            ("<p> {\"Inbox\"}</p>", 31),
+            ("<p>\n\t{\"Inbox\"}</p>", 31),
+            ("<p id={\"title\"}>Inbox</p>", 31),
+            ("export default function App() { return <p>Inbox</p>; }", 31),
+            ("<p>Inbox</p>", 29),
+            (&at_limit, 29),
+            (&over_limit, 31),
+        ] {
+            let action = LayerAction::Html {
+                page: Some("page".into()), parent: None, markup: Some(markup.into()),
+                replace: None, file: None, stdin: None,
+            };
+            for command in [
+                CanvasCommand::Layer(action.clone()),
+                CanvasCommand::Preview { session: None, action: PreviewAction::Layer(action) },
+            ] {
+                let request = Request::Canvas(CanvasRequest {
+                    session_id: None, project: ".".into(), folder: String::new(), canvas: Some("demo".into()),
+                    revision: None, viewport: None, board_size: None, board_font: None, command,
+                });
+                assert_eq!(Envelope::new(request).v, version);
+            }
+        }
+    }
+
+    #[test]
     fn styled_text_requires_its_protocol_on_every_route() {
         use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
         let id = String::from("layer");

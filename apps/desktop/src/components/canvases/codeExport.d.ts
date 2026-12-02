@@ -5,5 +5,4 @@ export function exportCode(
   doc: Document,
   root: Layer,
   options: { no_ids?: boolean; tailwind?: boolean },
-  measure: (root: Layer) => Map<string, { width: number; height: number }>,
-): { jsx: string; css?: string; files?: Record<string, string> };
+): { jsx: string; files: Record<string, string> };

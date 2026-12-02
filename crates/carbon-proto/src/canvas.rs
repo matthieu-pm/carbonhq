@@ -943,21 +943,13 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
-    /// Whether the command replaces a layer, writes JSX or reads the editor's selection, which a server before
-    /// protocol v31 would get wrong: an older one ignores `replace` and appends, and reads JSX as HTML.
+    /// Older servers append replacements, read JSX as HTML and cap HTML at 512 KiB.
     pub fn needs_code_round_trip(&self) -> bool {
-        // The same test the importer makes, close enough for a version gate.
-        fn jsx(markup: &str) -> bool {
-            let start = markup.trim_start();
-            ["import", "export", "function", "const"].iter().any(|w| start.starts_with(w))
-                || markup.contains("={")
-                || markup.contains(">{")
-        }
         match self {
             Self::View(ViewAction::Selection) => true,
             Self::Layer(LayerAction::Html { replace, markup, .. })
             | Self::Preview { action: PreviewAction::Layer(LayerAction::Html { replace, markup, .. }), .. } =>
-                replace.is_some() || markup.as_deref().is_some_and(jsx),
+                replace.is_some() || markup.as_deref().is_some_and(|s| s.len() > 512 << 10 || is_jsx(s)),
             _ => false,
         }
     }
@@ -1071,4 +1063,19 @@ impl CanvasCommand {
             _ => false,
         }
     }
+}
+
+/// Keep the protocol gate in step with isJsx in jsxMarkup.js.
+fn is_jsx(markup: &str) -> bool {
+    let whitespace = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let start = markup.trim_start_matches(whitespace);
+    ["import", "export", "function", "const"].iter().any(|keyword| {
+        start.strip_prefix(keyword).is_some_and(|rest| !rest.starts_with(word))
+    }) || markup.match_indices("={").any(|(i, _)| {
+        let attr = markup[..i].trim_end_matches(|c| word(c) || matches!(c, ':' | '-'));
+        attr.len() < i && attr.ends_with(whitespace)
+    }) || markup.match_indices('>').any(|(i, _)| {
+        markup[i + 1..].trim_start_matches(whitespace).starts_with('{')
+    })
 }

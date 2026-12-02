@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isJsx, jsxToHtml } from "./jsxMarkup.js";
-import { codeStyle, readEffects, splitTop } from "./layerCss.js";
+import { codeStyle, readEffects, splitTop, tokenVariables } from "./layerCss.js";
 import { newEffect } from "./model.js";
 
 describe("jsxToHtml", () => {
@@ -29,6 +29,17 @@ export default function CanvasDesign() {
     expect(jsxToHtml('<p>{"a  <b>\\nc"}</p>')).toBe("<p>a  &lt;b&gt;<br>c</p>");
     expect(jsxToHtml("<p>\n  Two\n  lines\n</p>")).toBe("<p>Two lines</p>");
     expect(jsxToHtml('<div>\n  <span>x</span>{" "}\n</div>')).toBe("<div><span>x</span> </div>");
+  });
+
+  it("reads a direct element from its opening tag even if its text contains a return", () => {
+    expect(jsxToHtml('<span>{"return <p>Hi</p>"}</span>')).toBe("<span>return &lt;p&gt;Hi&lt;/p&gt;</span>");
+  });
+
+  it("rejects statements outside the default wrapper", () => {
+    expect(() => jsxToHtml("function Helper() { return <p>Wrong</p>; } export default function App() { return <p>Right</p>; }"))
+      .toThrow(/export default function/);
+    expect(() => jsxToHtml("export default function App() { return <p>Right</p>; } function Helper() {}"))
+      .toThrow(/export default function/);
   });
 
   it("writes vendor prefixes and keeps custom properties", () => {
@@ -137,4 +148,13 @@ describe("codeStyle", () => {
 it("splits on top-level separators alone", () => {
   expect(splitTop("a(b, c), d")).toEqual(["a(b, c)", "d"]);
   expect(splitTop("0 1px rgb(0 0 0)", " ")).toEqual(["0", "1px", "rgb(0 0 0)"]);
+});
+
+it("uses stable variables for tokens with colliding names", () => {
+  const tokens = [{ id: "a", name: "Brand primary" }, { id: "b", name: "Shared" }, { id: "c", name: "--Shared" }];
+  const variables = tokenVariables(tokens);
+  expect(variables.get("a")).toBe("--Brand\\20 primary");
+  expect(variables.get("b")).toBe("--carbon-token-b");
+  expect(variables.get("c")).toBe("--carbon-token-c");
+  expect(tokenVariables([...tokens].reverse()).get("c")).toBe(variables.get("c"));
 });

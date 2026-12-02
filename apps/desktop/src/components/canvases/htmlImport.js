@@ -2,18 +2,22 @@ import { embeddedImage, localCssValue, newLayer, pixels, styleKeys } from "./mod
 import { resizePath } from "./vectorPath.js";
 import { importSvg } from "./svgImport.js";
 import { isJsx, jsxToHtml } from "./jsxMarkup.js";
-import { readEffects } from "./layerCss.js";
+import { boardLayerStyle } from "./document";
+import { codeStyle, readEffects, reconcileEffects, splitTop, tokenVariables } from "./layerCss.js";
 import { inlineKeys, validRuns } from "./textRuns.js";
 
 const typography = new Set(["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textTransform", "textDecoration"]);
 const layout = new Set(["display", "gap", "padding", "flexDirection", "flexWrap", "alignItems", "justifyContent", "justifyItems", "gridTemplateColumns"]);
 
-function tokenFor(value, tokens) {
-  const variable = /^var\(\s*--([\w-]+)\s*\)$/.exec(value);
-  if (!variable) return null;
-  const matches = tokens.filter(t => t.name === variable[1] || t.name === "--" + variable[1]);
-  if (matches.length !== 1) throw Error("Expected one canvas token named " + variable[1]);
-  return matches[0];
+function tokenReader(tokens, variables) {
+  const byVariable = new Map(tokens.map((token) => [variables.get(token.id).trimEnd(), token]));
+  return (value) => {
+    const variable = /^var\(\s*(--[\s\S]+?)\s*\)$/.exec(value);
+    if (!variable) return null;
+    const token = byVariable.get(variable[1]);
+    if (!token) throw Error("Unknown canvas token " + variable[1] + ". Use the variable from export-jsx.");
+    return token;
+  };
 }
 
 const svgPaintStyles = new Set([
@@ -53,7 +57,7 @@ function prepareSvg(root) {
 /** Inline declarations with camelCase keys. Semicolons inside parentheses, as in a data URL, stay in their value. */
 function declarations(node) {
   const out = [];
-  for (const declaration of (node.getAttribute("style") ?? "").split(/;(?![^(]*\))/)) {
+  for (const declaration of splitTop(node.getAttribute("style") ?? "", ";")) {
     if (!declaration.trim()) continue;
     const colon = declaration.indexOf(":");
     if (colon < 1) throw Error("Unsupported inline declaration: " + declaration);
@@ -64,25 +68,25 @@ function declarations(node) {
   return out;
 }
 
-function applyStyles(node, layer, textStyle, tokens) {
-  const field = (value) => {
-    const token = tokenFor(value, tokens);
+function paintReader(tokenFor, supports) {
+  return { supports, tokenKind: (value) => tokenFor(value)?.kind ?? null, field: (value) => {
+    const token = tokenFor(value);
     if (token) return "@" + token.id;
     if (!localCssValue(value)) throw Error("Unsupported value: " + value);
     return value;
-  };
-  const { effects, fills, color, rest } = readEffects(layer, declarations(node), {
-    field,
-    supports: (property, value) => CSS.supports(property, value),
-    tokenKind: (value) => tokenFor(value, tokens)?.kind ?? null,
-  });
+  } };
+}
+
+function applyStyles(node, layer, textStyle, tokenFor) {
+  const reader = paintReader(tokenFor, (property, value) => CSS.supports(property, value));
+  const { effects, fills, color, rest } = readEffects(layer, declarations(node), reader);
   if (fills && layer.kind === "Rectangle" && node.localName === "img") throw Error("An img takes its image from src. Use a div for other fills.");
   layer.effects = [...(fills ? [] : layer.effects.filter((e) => e.kind === "Fill")), ...effects];
-  if (color !== null) textStyle.color = field(color);
+  if (color !== null) textStyle.color = reader.field(color);
   // Every layer stores the layout keys, so exported code writes them on text and shapes too.
   const defaults = newLayer(layer.kind, "", null, 0, 0).style;
   for (const { key, css, value: literal } of rest) {
-    const token = tokenFor(literal, tokens);
+    const token = tokenFor(literal);
     const cssValue = token?.value ?? literal;
     const value = token ? "@" + token.id : literal;
     if (!localCssValue(cssValue) || !CSS.supports(css, cssValue))
@@ -157,6 +161,9 @@ export function importHtml(doc, { page, parent = null, markup, replace = null })
   if (typeof markup !== "string" || markup.length > 5 << 20) throw Error("Provide HTML or JSX of at most 5 MB.");
   const jsx = isJsx(markup);
   const html = jsx ? jsxToHtml(markup) : markup;
+  const variables = tokenVariables(doc.tokens);
+  const tokenFor = tokenReader(doc.tokens, variables);
+  const exportTokens = doc.tokens.map((t) => ({ ...t, value: "var(" + variables.get(t.id) + ")" }));
   const previous = new Map();
   let target = null;
   if (replace != null) {
@@ -218,7 +225,7 @@ export function importHtml(doc, { page, parent = null, markup, replace = null })
       const svg = importSvg(node.outerHTML, { page, parent: owner, ...box }, (paint, opacity) => {
         const token = paint?.startsWith("@")
           ? doc.tokens.find(t => "@" + t.id === paint)
-          : tokenFor(paint, doc.tokens);
+          : tokenFor(paint);
         if (!token) return;
         if (token.kind !== "Color" || (opacity != null && Number(opacity) !== 1))
           throw Error("SVG token paint requires a Color token at full paint opacity.");
@@ -239,7 +246,7 @@ export function importHtml(doc, { page, parent = null, markup, replace = null })
     const layer = newLayer(kind, page, owner, old?.x ?? 0, old?.y ?? 0);
     if (old) {
       layer.id = old.id;
-      for (const key of ["group", "video", "poster", "code", "css"]) if (old[key] !== undefined) layer[key] = old[key];
+      for (const key of ["group", "shape", "video", "poster", "code", "css"]) if (old[key] !== undefined) layer[key] = old[key];
     }
     layers.push(layer);
     const defaultFill = layer.effects.find((e) => e.kind === "Fill");
@@ -255,9 +262,9 @@ export function importHtml(doc, { page, parent = null, markup, replace = null })
         if (!allowed.includes(attr.name)) throw Error("Unsupported attribute on <" + tag + ">: " + attr.name);
       layer.name = nameOf(node, old, layer.name);
       if (["flex", "inline-flex"].includes(node.style.display)) layer.style.flexDirection = "row";
-      const filled = applyStyles(node, layer, textStyle, doc.tokens);
+      const filled = applyStyles(node, layer, textStyle, tokenFor);
       // Exported code names every fill, so a kept layer written with none has none.
-      if (old && !filled && kind !== "Text" && tag !== "img") layer.effects = layer.effects.filter((e) => e !== defaultFill);
+      if (old && !filled && tag !== "img") layer.effects = layer.effects.filter((e) => e !== defaultFill);
     }
     const { color, ...font } = textStyle;
     Object.assign(layer.style, font);
@@ -280,6 +287,12 @@ export function importHtml(doc, { page, parent = null, markup, replace = null })
       for (const child of node.childNodes) walk(child, layer.id, childStyle, depth + 1);
     } else if ([...node.children].some((c) => c.localName !== "canvas-component"))
       throw Error("A " + kind + " layer has no children.");
+    if (old) {
+      const style = codeStyle(old, exportTokens, boardLayerStyle(old, exportTokens, true));
+      const exported = Object.entries(style).map(([key, value]) => ({ key, value: String(value) }));
+      const before = readEffects({ kind }, exported, paintReader(tokenFor)).effects;
+      layer.effects = reconcileEffects(old.effects, before, layer.effects);
+    }
   }
   const roots = [...template.content.childNodes].filter(node =>
     node.nodeType !== 8 && (node.nodeType !== 3 || node.data.trim()));

@@ -1,6 +1,6 @@
 import { clearAnnotations, readAnnotations } from "@/hooks/useAnnotations";
 import { settle } from "@ui-sdk/core/testing";
-import { newLayer, type Document, type Layer } from "@/components/canvases/document";
+import { newEffect, newLayer, type Document, type Layer } from "@/components/canvases/document";
 import { exportCode } from "@/components/canvases/codeExport";
 import { importHtml } from "@/components/canvases/htmlImport";
 import { flushCanvasDocument } from "@/components/canvases/useCanvasDocument";
@@ -539,11 +539,7 @@ export async function runChecks({
 
     const saved = disk.read();
     const home = saved.elements.find((l) => l.name === "Home")!;
-    const measure = () => new Map(saved.elements.map((l) => {
-      const el = document.querySelector<HTMLElement>(`[data-layer="${l.id}"]`);
-      return [l.id, { width: el?.offsetWidth ?? 0, height: el?.offsetHeight ?? 0 }];
-    }));
-    const { jsx } = exportCode(saved, home, {}, measure);
+    const { jsx } = exportCode(saved, home, {});
     const subtree = (d: Document) => {
       const ids = new Set([home.id]);
       for (let size = 0; size !== ids.size; ) {
@@ -552,17 +548,15 @@ export async function runChecks({
       }
       return d.elements.filter((l) => ids.has(l.id));
     };
-    // What a layer looks like and holds; effect ids and disabled effects are not part of either.
     const canonical = (value: unknown): string => JSON.stringify(value, (_, v) =>
-      v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
-    const look = (l: Layer) => ({ ...l, effects: l.kind === "Vector" ? l.effects : l.effects.filter((e) => e.enabled).map(({ id: _, stops, ...e }) => ({ ...e, stops: stops?.map(({ id: __, ...s }) => s) })) });
+      v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v) ?? "undefined";
     const differences = (before: Layer[], after: Document) => {
       const byId = new Map(after.elements.map((l) => [l.id, l]));
       return before.flatMap((l) => {
         const next = byId.get(l.id);
         if (!next) return [l.name + " lost its id"];
         const flat = (x: Layer) => {
-          const { style, ...rest } = look(x) as Layer;
+          const { style, ...rest } = x;
           return { ...rest, ...Object.fromEntries(Object.entries(style).map(([k, v]) => ["style." + k, v])) } as Record<string, unknown>;
         };
         const a = flat(l), b = flat(next);
@@ -580,7 +574,7 @@ export async function runChecks({
     const others = saved.elements.filter((l) => !l.parent && l !== home).flatMap((root) => {
       const copy = structuredClone(saved);
       try {
-        importHtml(copy, { markup: exportCode(saved, root, {}, measure).jsx, replace: root.id });
+        importHtml(copy, { markup: exportCode(saved, root, {}).jsx, replace: root.id });
       } catch (e) {
         return [root.name + ": " + String(e)];
       }
@@ -618,7 +612,7 @@ export async function runChecks({
     if (vector?.path) {
       const resized = structuredClone(saved);
       const wider = vector.path.width * 2;
-      const code = exportCode(saved, vector, {}, measure).jsx.replace(/"width":"[\d.]+px"/, `"width":"${wider}px"`);
+      const code = exportCode(saved, vector, {}).jsx.replace(/"width":"[\d.]+px"/, `"width":"${wider}px"`);
       importHtml(resized, { markup: code, replace: vector.id });
       const after = resized.elements.find((l) => l.id === vector.id)!;
       ok("a vector resized in code scales its path", after.path?.width === wider && after.style.width === wider + "px" && after.path.d !== vector.path.d,
@@ -698,6 +692,48 @@ export async function runChecks({
     const built = (d: Document) => d.elements.filter((l) => l.page === "page-poster").length;
     ok("saving the preview writes the file", built(disk.read()) === expected && built(doc()) === expected, `${built(disk.read())} layers on disk`);
     ok("the preview did not go through the editor's save", disk.saves() === saves, `${disk.saves() - saves} editor saves`);
+
+    const responsive = newLayer("Frame", home.page, home.id, 12, 15);
+    Object.assign(responsive.style, { width: "50%", height: "auto" });
+    const react = newLayer("React", home.page, responsive.id, 0, 0);
+    react.code = 'export default function Message() { return <div><p>Hello</p></div>; }';
+    react.css = "p { color: red }";
+    react.style.height = "fit-content";
+    const paint = newLayer("Rectangle", home.page, responsive.id, 0, 48);
+    const shadow = newEffect("Shadow");
+    shadow.enabled = false;
+    paint.effects.unshift(shadow);
+    const gradient = paint.effects[1];
+    Object.assign(gradient.fields, { type: "Radial", color: "@brand", opacity: "@fade", end: "#fafafa", angle: "75deg" });
+    gradient.stops = [{ id: "mid", color: "@named-color", at: "40%" }];
+    paint.style.borderRadius = "@named-radius";
+    const fixtures: Document = { ...saved, elements: [...saved.elements, responsive, react, paint], tokens: [
+      { id: "brand", name: "Brand primary", kind: "Color", value: "#123456" },
+      { id: "fade", name: "Shared token", kind: "Opacity", value: "40%" },
+      { id: "named-color", name: "Shared token", kind: "Color", value: "#dd5544" },
+      { id: "named-radius", name: "Shared token", kind: "Radius", value: "6px" },
+    ] };
+    const roundTrip = (root: Layer) => {
+      const exported = exportCode(fixtures, root, {});
+      const copy = structuredClone(fixtures);
+      importHtml(copy, { markup: exported.jsx, replace: root.id });
+      return { copy, ...exported };
+    };
+    const nested = roundTrip(responsive);
+    const rootReact = roundTrip(react);
+    const reactDiff = [...differences([react], nested.copy), ...differences([react], rootReact.copy)];
+    ok("React source, CSS and layer survive nested and root exports", !reactDiff.length &&
+      nested.files["CanvasLayer1.tsx"] === react.code && rootReact.files["CanvasLayer0.tsx"] === react.code &&
+      rootReact.files["CanvasLayer0.css"] === react.css, reactDiff.join("; "));
+    const responsiveDiff = differences([responsive], nested.copy);
+    ok("authored percentage and auto sizes survive a selected child export", !responsiveDiff.length, responsiveDiff.join("; "));
+    const paintDiff = differences([paint], nested.copy);
+    ok("token-bound paint, opacity and radius round-trip with all effect and stop IDs", !paintDiff.length, paintDiff.join("; "));
+    const painted = structuredClone(fixtures);
+    importHtml(painted, { markup: nested.jsx.replace(' 40%,', ' 45%,'), replace: responsive.id });
+    const changedGradient = painted.elements.find(l => l.id === paint.id)?.effects[1];
+    ok("editing a gradient stop in CSS keeps its id and the hidden effect fields", changedGradient?.id === gradient.id &&
+      changedGradient.fields.angle === "75deg" && changedGradient.stops?.[0].id === "mid" && changedGradient.stops[0].at === "45%");
 
     const posterLayer = (d: Document, name: string) => d.elements.find((l) => l.page === "page-poster" && l.name === name)!;
     const title = posterLayer(doc(), "Title");
