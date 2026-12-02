@@ -17,6 +17,8 @@ const AGENTS: Record<Harness, Agent> = {
 };
 /** A draft whose owner is not a session this server lists, like one made with `preview --session`. */
 const SOMEONE: Agent = { name: "Agent", color: "#6b7280" };
+/** Before the lookup answers: no name, so nothing claims the draft is someone it may not be. */
+const LOOKING: Agent = { name: "", color: SOMEONE.color };
 
 /** Who is drafting: the agent of the session that owns the preview, looked up once per owner. */
 export function usePreviewAgent(owner: string | null, project: string): Agent | null {
@@ -42,7 +44,7 @@ export function usePreviewAgent(owner: string | null, project: string): Agent | 
     };
   }, [owner, server]);
   if (!owner) return null;
-  return identity?.owner === owner ? identity.agent : SOMEONE;
+  return identity?.owner === owner ? identity.agent : LOOKING;
 }
 
 /**

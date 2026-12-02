@@ -168,7 +168,7 @@ export function CanvasEditor({
       {draft && (
         <p className="cs-notice" role="status" data-testid="canvas-agent-notice">
           <span className="cs-agent-dot" style={{ background: agent?.color }} />
-          {agent?.name ?? "An agent"} is editing. The canvas unlocks when its edits are saved or dropped.
+          {agent?.name || "An agent"} is editing. The canvas unlocks when its edits are saved or dropped.
         </p>
       )}
       {libraryError && (

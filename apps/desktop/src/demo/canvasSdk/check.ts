@@ -834,7 +834,8 @@ export async function runChecks({
         const box = document.querySelector<HTMLElement>(".cs-agent-selection");
         if (box && box.style.display !== "none") boxed++;
       }
-      note ||= document.querySelector("[data-testid=canvas-agent-notice]")?.textContent ?? "";
+      // The name arrives with the session lookup, so the notice is read once it has settled.
+      note = document.querySelector("[data-testid=canvas-agent-notice]")?.textContent || note;
     }
     await run;
     observer.disconnect();

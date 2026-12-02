@@ -615,10 +615,6 @@ head: string, files: Array<ChangedFile>, added: number, removed: number, };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
 
-export type ChecklistItem = { content: string, status: ChecklistStatus, };
-
-export type ChecklistStatus = "in_progress" | "completed" | "pending";
-
 /**
  * How one path differs between two snapshots. `added`/`removed` are git's own
  * numstat figures, so the row and the diff it opens cannot disagree.
@@ -644,6 +640,10 @@ binary: boolean, };
  * reports one in. Callers branch on this and never on the wire's own strings.
  */
 export type CheckState = "success" | "failure" | "pending" | "skipped" | "cancelled" | "neutral";
+
+export type ChecklistItem = { content: string, status: ChecklistStatus, };
+
+export type ChecklistStatus = "in_progress" | "completed" | "pending";
 
 /**
  * Where the download stands, for the settings row and the browser pane.
