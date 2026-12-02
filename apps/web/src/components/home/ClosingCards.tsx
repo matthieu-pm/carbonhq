@@ -4,7 +4,7 @@ import { Newsletter } from "@/components/home/Newsletter";
 
 export function ClosingCards() {
   return (
-    <div className="relative min-w-0 font-inter text-left antialiased">
+    <div className="relative min-w-0 font-sans text-left antialiased">
       <div className="grid divide-y divide-white/30 border-y border-white/30 bg-white/10 sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:border-x">
         <Way label="On your Mac" title="Download the app.">
           <DownloadButton from="cta" className="inline-flex h-10 items-center gap-2 self-start rounded-[6px] bg-white px-4 text-[14px] leading-5 font-medium text-[#0B0B0F] shadow-[inset_0_-1px_0_#4D4C4C,0_1px_2px_#00000040] transition-opacity hover:opacity-90 [&>svg]:-mt-0.5" />

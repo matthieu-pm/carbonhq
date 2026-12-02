@@ -14,7 +14,7 @@ export { Title as Heading } from "@/components/home/Section";
 /// the light scheme, the source frame round everything above the footer.
 export function Page({ children }: { children: ReactNode }) {
   return (
-    <div data-home className="min-h-screen overflow-x-clip bg-black font-inter text-white antialiased light:bg-white light:text-[#0A0A0A]">
+    <div data-home className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-white light:text-[#0A0A0A]">
       <SourceFrame rulers>{children}</SourceFrame>
       <Closing />
     </div>
@@ -107,7 +107,7 @@ export function Actions({ className, secondary = "github" }: { className?: strin
 export function Faq({ items, group, title = "Questions" }: { items: [string, string][]; group: string; title?: string }) {
   return (
     <div className="flex flex-col gap-10 lg:flex-row lg:gap-24">
-      <h2 className="shrink-0 font-inter text-[28px] leading-[32px] font-light tracking-[-0.03em] sm:text-[36px] sm:leading-[40px] lg:w-72">{title}</h2>
+      <h2 className="shrink-0 font-sans text-[28px] leading-[32px] font-light tracking-[-0.03em] sm:text-[36px] sm:leading-[40px] lg:w-72">{title}</h2>
       <div className="flex min-w-0 flex-1 flex-col gap-px">
         {items.map(([q, a]) => (
           <details

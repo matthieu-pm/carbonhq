@@ -69,7 +69,7 @@ export default function Roadmap() {
   return (
     <div
       data-home
-      className="min-h-screen overflow-x-clip bg-black font-inter text-white antialiased light:bg-white light:text-[#0A0A0A]"
+      className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-white light:text-[#0A0A0A]"
     >
       <SourceFrame>
         <main className="px-5 pb-[120px] sm:px-8">
@@ -77,7 +77,7 @@ export default function Roadmap() {
             <SiteNav bare />
 
             <div data-page-part="intro" className="lg:ml-[102px] lg:max-w-[756px]">
-              <h1 className="pt-16 font-inter text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
+              <h1 className="pt-16 font-sans text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
                 Roadmap
               </h1>
               <p className="mt-4 text-[16px] leading-6 tracking-[-0.01em] text-[#7C7C7C] light:text-[#8A8A8A]">
@@ -122,7 +122,7 @@ export default function Roadmap() {
               className="mt-[120px] flex flex-col gap-6 rounded-[8px] border border-white/15 bg-white/[0.03] p-8 sm:flex-row sm:items-center sm:justify-between light:border-black/10 light:bg-black/[0.02]"
             >
               <div className="max-w-[480px] space-y-2">
-                <h2 id="ideas-title" className="font-inter text-[22px] leading-7 tracking-[-0.02em] text-white light:text-[#0A0A0A]">
+                <h2 id="ideas-title" className="font-sans text-[22px] leading-7 tracking-[-0.02em] text-white light:text-[#0A0A0A]">
                   What should we build next?
                 </h2>
                 <p className="text-[15px] leading-6 tracking-[-0.01em] text-pretty text-[#A1A1A1] light:text-[#5C5C5C]">

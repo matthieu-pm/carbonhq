@@ -1,5 +1,6 @@
 import { importHtml } from "./htmlImport.js";
-import sansFaces from "@fontsource-variable/geist/index.css?inline";
+import sansFaces from "../../assets/fonts/carbon-sans.css?inline";
+import legacySansFaces from "@fontsource-variable/geist/index.css?inline";
 import monoFaces from "@fontsource-variable/geist-mono/index.css?inline";
 import { boardLayerStyle, degrees, duplicateLayer, localCssValue, readDocument, usesFlow } from "./document";
 import { checkCanvasImportSize } from "./canvasSave";
@@ -333,10 +334,10 @@ export async function render(raw, command, input, size, location, font) {
     return result(doc, { copies });
   }
   const fonts = document.createElement("style");
-  fonts.textContent = sansFaces + monoFaces;
+  fonts.textContent = sansFaces + legacySansFaces + monoFaces;
   document.head.append(fonts);
   const board = document.createElement("div");
-  board.style.font = font ?? '13px/1.5 "Geist Variable", sans-serif';
+  board.style.font = font ?? '13px/1.5 "Carbon Sans Variable", sans-serif';
   requireValue(board.style.font, "Invalid board font shorthand.");
   board.style.fontSynthesis = "none";
   board.style.textRendering = "optimizeLegibility";
@@ -378,5 +379,5 @@ async function loadBoardFonts(doc) {
     if (layer.kind === "Text") for (const char of layer.text) text.add(char);
   }
   const sample = Array.from(text).join("");
-  await Promise.all(["Geist Variable", "Geist Mono Variable"].map(family => document.fonts.load('16px "' + family + '"', sample)));
+  await Promise.all(["Carbon Sans Variable", "Geist Variable", "Geist Mono Variable"].map(family => document.fonts.load('16px "' + family + '"', sample)));
 }

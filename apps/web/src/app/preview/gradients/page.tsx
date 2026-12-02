@@ -51,7 +51,7 @@ const PAIRS: Foot[] = [
 export default function Gradients() {
   return (
     <div className="min-h-screen bg-[oklch(0.115_0_0)] px-4 py-12 sm:px-8">
-      <h1 className="font-display text-2xl font-medium">Backdrop colours</h1>
+      <h1 className="font-sans text-2xl font-medium">Backdrop colours</h1>
       <Group title="One colour" line="Black at the top, the colour at the foot." foots={SINGLES} />
       <Group title="Two colours" line="Black at the top, the first colour halfway, the second at the foot." foots={PAIRS} />
     </div>
@@ -72,7 +72,7 @@ function Group({ title, line, foots }: { title: string; line: string; foots: Foo
               backgroundImage: `linear-gradient(180deg, oklch(0.115 0 0), ${f.via ? `${f.via} 55%, ` : ""}${f.hex})`,
             }}
           >
-            <p className="font-display text-3xl font-medium tracking-[-0.03em] sm:text-4xl">
+            <p className="font-sans text-3xl font-medium tracking-[-0.03em] sm:text-4xl">
               Every coding agent, one window.
             </p>
             <div className="mt-5 flex gap-3">

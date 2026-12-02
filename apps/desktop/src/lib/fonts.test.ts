@@ -29,7 +29,7 @@ describe("main font", () => {
     invoke.mockResolvedValue(["Arial", "Times New Roman"]);
     await fonts.refreshFonts();
     fonts.setMainFont("Times New Roman");
-    expect(styles.get("--app-font")).toBe('"Times New Roman", \'Geist Variable\', sans-serif');
+    expect(styles.get("--app-font")).toBe('"Times New Roman", \'Carbon Sans Variable\', sans-serif');
     expect(storage.get(fonts.MAIN_FONT_KEY)).toBe('"Times New Roman"');
 
     vi.resetModules();
@@ -43,7 +43,7 @@ describe("main font", () => {
     expect(storage.get(fonts.MAIN_FONT_KEY)).toBe("null");
   });
 
-  it("uses Geist when a font is removed and restores it if reinstalled", async () => {
+  it("uses Carbon Sans when a font is removed and restores it if reinstalled", async () => {
     storage.set("ade.mainFont", '"Arial"');
     const fonts = await import("./fonts");
     invoke.mockResolvedValue([]);
@@ -96,7 +96,7 @@ describe("main font", () => {
     for (const value of [null, 7, {}, [], "", "  ", "Bad\nfont", "Bad\u0000font"]) {
       expect(coerceFont(value)).toBe(null);
     }
-    expect(fontStack('A "font", serif')).toBe('"A \\"font\\", serif", \'Geist Variable\', sans-serif');
+    expect(fontStack('A "font", serif')).toBe('"A \\"font\\", serif", \'Carbon Sans Variable\', sans-serif');
     storage.set("ade.mainFont", "{");
     const fonts = await import("./fonts");
     fonts.applyStoredFont();

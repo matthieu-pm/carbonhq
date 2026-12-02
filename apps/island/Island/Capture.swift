@@ -414,7 +414,7 @@ private struct MarkingView: View {
         Group {
             if let r = picking {
                 Text("\(Int(r.width)) × \(Int(r.height))")
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .font(CarbonFont.text(13).weight(.medium).monospacedDigit())
                     .foregroundStyle(.black)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -452,7 +452,7 @@ private struct MarkingView: View {
             }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 13))
+        .font(CarbonFont.text(13))
         .foregroundStyle(.white)
     }
 }

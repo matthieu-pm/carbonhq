@@ -77,7 +77,7 @@ struct TitleRow: View {
                     let lead = LeadMark(marks: marks, orb: false)
                     if lead.shown { lead }
                     Text(title).lineLimit(1)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(CarbonFont.text(13).weight(.semibold))
                         .foregroundStyle(.white.opacity(hovered ? 1 : 0.7))
                         .shimmer(marks.busy, period: 1.4)
                     Spacer(minLength: 0)
@@ -89,7 +89,7 @@ struct TitleRow: View {
             .animation(.easeOut(duration: 0.12), value: hovered)
             .help("Tasks, ⌘-click to open in Carbon")
             if let hint {
-                Text(hint).font(.system(size: 12)).foregroundStyle(.white.opacity(0.3)).fixedSize()
+                Text(hint).font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.3)).fixedSize()
                     .transition(.opacity)
             }
             KeyHints(new: true, close: close)
@@ -109,7 +109,7 @@ struct KeyHints: View {
             Text("↑↓ Tasks")
             Text(close)
         }
-        .font(.system(size: 12))
+        .font(CarbonFont.text(12))
         .foregroundStyle(.white.opacity(0.3))
         .fixedSize()
     }
@@ -132,7 +132,7 @@ struct SessionRow: View {
             Spacer(minLength: 8)
             Text(project).lineLimit(1).foregroundStyle(.secondary)
         }
-        .font(.system(size: 13))
+        .font(CarbonFont.text(13))
         .padding(.horizontal, 8)
         // In the padding at the row's edge, the sidebar's place, so the slot costs the title nothing.
         .overlay(alignment: .leading) { StatusDot(marks: marks) }
@@ -176,7 +176,7 @@ struct AskTab: View {
     var body: some View {
         Button(action: pick) {
             Text(title).lineLimit(1)
-                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .font(CarbonFont.text(12).weight(active ? .semibold : .regular))
                 .foregroundStyle(.white.opacity(active || hovered ? 0.9 : 0.5))
                 .padding(.horizontal, 8)
             .frame(maxWidth: active ? 200 : 72, alignment: .leading)
@@ -210,7 +210,7 @@ struct AttentionPill: View {
                 HStack(spacing: 8) {
                     Circle().fill(StatusDot.waiting).frame(width: 6, height: 6)
                     Text("\(count) \(count == 1 ? "task needs" : "tasks need") attention")
-                        .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        .font(CarbonFont.text(13).weight(.semibold)).lineLimit(1)
                 }
             }
         }
@@ -247,7 +247,7 @@ struct DonePill: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Circle().fill(StatusDot.unread).frame(width: 6, height: 6)
-                    Text(items.count == 1 ? "Done" : "\(items.count) tasks done").font(.system(size: 13, weight: .semibold))
+                    Text(items.count == 1 ? "Done" : "\(items.count) tasks done").font(CarbonFont.text(13).weight(.semibold))
                     // Several are a count alone; their titles wait for the pointer.
                     if items.count == 1, let first = items.first {
                         DoneTitle(title: first.title, cap: 240)
@@ -303,7 +303,7 @@ private struct DoneTitle: View {
     var body: some View {
         // Brightens under the pointer, since a click opens the island on it.
         Text(title.isEmpty ? "Untitled" : title).lineLimit(1)
-            .font(.system(size: 13))
+            .font(CarbonFont.text(13))
             .foregroundStyle(.white.opacity(hover ? 0.95 : 0.55))
             // A cap, not a fill: its own width up to the cap, then truncated.
             .frame(maxWidth: cap, alignment: .leading)
@@ -325,7 +325,7 @@ private struct OpenInAppButton: View {
                 Text("Open in app")
                 if chord { Text("⌘⏎").foregroundStyle(.white.opacity(0.45)) }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(CarbonFont.text(12).weight(.medium))
             .padding(.horizontal, 10)
             .frame(height: 22)
             .background(.white.opacity(hover ? 0.22 : 0.12), in: Capsule())

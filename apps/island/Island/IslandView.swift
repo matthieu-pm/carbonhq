@@ -71,6 +71,7 @@ struct IslandView: View {
         .overlayPreferenceValue(MenuAnchors.self) { anchors in
             DropMenus(composer: composer, anchors: anchors, upward: composer.placement == .bottom)
         }
+        .font(CarbonFont.text(13))
         .environment(\.colorScheme, .dark)
         .environment(\.motionPaused, !composer.onScreen)
         .onChange(of: composer.placement) { composer.reposition() }
@@ -112,7 +113,7 @@ struct IslandView: View {
             if recording, composer.mode == .compact {
                 recordingBar
             } else if composer.sent {
-                Label(composer.sentLabel, systemImage: denied ? "xmark" : "checkmark").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 4)
+                Label(composer.sentLabel, systemImage: denied ? "xmark" : "checkmark").font(CarbonFont.text(13).weight(.semibold)).padding(.horizontal, 4)
             } else if !recording, let ask = composer.ask {
                 AskCard(composer: composer, key: ask.key, event: ask.event)
                     .onAppear { composer.cardShown() }
@@ -269,22 +270,22 @@ struct IslandView: View {
         input
         if let notice = composer.notice {
             HStack(spacing: 8) {
-                Text(notice).font(.caption).foregroundStyle(.secondary)
+                Text(notice).font(CarbonFont.text(11)).foregroundStyle(.secondary)
                 if composer.retryPath != nil {
                     Button("Retry") { Task { await composer.retryDictation() } }
                         .buttonStyle(.plain)
-                        .font(.caption.weight(.semibold))
+                        .font(CarbonFont.text(11).weight(.semibold))
                 }
             }
             .gone(recording)
         }
         if composer.lostCut != nil {
             HStack(spacing: 8) {
-                Text("Speech before a screenshot didn't transcribe.").font(.caption).foregroundStyle(.secondary)
+                Text("Speech before a screenshot didn't transcribe.").font(CarbonFont.text(11)).foregroundStyle(.secondary)
                 Button("Retry") { Task { await composer.retryCut() } }
                     .disabled(composer.retryingCut)
                     .buttonStyle(.plain)
-                    .font(.caption.weight(.semibold))
+                    .font(CarbonFont.text(11).weight(.semibold))
             }
             .gone(recording)
         }
@@ -419,7 +420,7 @@ struct IslandView: View {
     /// How to draw on the screen, until the reader has, and the screenshot on hover.
     @ViewBuilder private var tools: some View {
         if composer.drawHint {
-            Text("Hold Shift to draw").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+            Text("Hold Shift to draw").font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.5))
                 .transition(.opacity)
         }
         if composer.mode == .expanded ? orbHovered || pillHovered : cardHovered {
@@ -432,7 +433,7 @@ struct IslandView: View {
     private var capture: some View {
         HStack(spacing: 6) {
             if captureHovered, !recording {
-                Text("⌘ Shift 2").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                Text("⌘ Shift 2").font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.5))
                     .fixedSize()
                     .transition(.opacity)
             }
@@ -545,7 +546,7 @@ private struct SessionList: View {
                 TextField("", text: $composer.search, prompt: Text("Search tasks  ⌘F").foregroundStyle(.white.opacity(0.3)))
                     .textFieldStyle(.plain)
                     .focused(focus, equals: .search)
-                Text("↑↓ navigate  ⏎ select").font(.system(size: 12)).foregroundStyle(.white.opacity(0.3))
+                Text("↑↓ navigate  ⏎ select").font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.3))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -627,7 +628,7 @@ private struct FileTile: View {
             } else {
                 VStack(spacing: 4) {
                     Image(systemName: "doc").font(.title3)
-                    Text(label).font(.caption).lineLimit(1).truncationMode(.middle)
+                    Text(label).font(CarbonFont.text(11)).lineLimit(1).truncationMode(.middle)
                 }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)

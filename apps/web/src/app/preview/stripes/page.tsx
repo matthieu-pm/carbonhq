@@ -12,7 +12,7 @@ export default function StripesPreview() {
   return (
     <div
       data-home
-      className="min-h-screen bg-black px-5 pb-24 font-inter text-white antialiased sm:px-8 light:bg-[#F4F4F2] light:text-[#0A0A0A]"
+      className="min-h-screen bg-black px-5 pb-24 font-sans text-white antialiased sm:px-8 light:bg-[#F4F4F2] light:text-[#0A0A0A]"
     >
       <div className="mx-auto w-full max-w-[960px]">
         <SiteNav bare />

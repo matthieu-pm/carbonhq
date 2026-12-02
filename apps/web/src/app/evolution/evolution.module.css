@@ -16,7 +16,7 @@
   overflow: hidden;
   color: var(--ink);
   background: var(--paper);
-  font-family: var(--font-inter-sans), sans-serif;
+  font-family: var(--font-sans);
   transition: background-color 400ms ease, color 400ms ease;
 }
 
@@ -96,7 +96,7 @@
 
 .stamp span {
   color: var(--ink);
-  font: 300 clamp(44px, 6vw, 88px)/0.9 var(--font-inter-sans), sans-serif;
+  font: 300 clamp(44px, 6vw, 88px)/0.9 var(--font-sans);
   letter-spacing: -0.06em;
   opacity: .14;
 }

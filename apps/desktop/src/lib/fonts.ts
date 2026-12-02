@@ -4,6 +4,8 @@ import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
 import { invoke } from "@/lib/transport";
 
+export const DEFAULT_FONT_STACK = "'Carbon Sans Variable', sans-serif";
+
 export const MAIN_FONT_KEY = "ade.mainFont";
 
 type FontState = {
@@ -24,7 +26,7 @@ export function coerceFont(value: unknown): string | null {
 
 /// A quoted family cannot turn a font named like a CSS keyword into a generic font.
 export function fontStack(family: string): string {
-  return `${JSON.stringify(family)}, 'Geist Variable', sans-serif`;
+  return `${JSON.stringify(family)}, ${DEFAULT_FONT_STACK}`;
 }
 
 function store(): FontState {
@@ -43,7 +45,7 @@ function apply() {
   else document.documentElement.style.removeProperty("--app-font");
 }
 
-/// Applies the saved family before React draws, with Geist behind it if it was removed.
+/// Applies the saved family before React draws, with Carbon Sans as a fallback if it was removed.
 export function applyStoredFont(): void {
   apply();
 }
@@ -55,7 +57,7 @@ export function refreshFonts(): Promise<void> {
       state = { ...store(), families, error: null };
     })
     .catch(() => {
-      state = { ...store(), error: "Couldn’t load installed fonts. Carbon is using Geist." };
+      state = { ...store(), error: "Couldn’t load installed fonts. Carbon is using Carbon Sans." };
     })
     .finally(() => {
       pending = null;

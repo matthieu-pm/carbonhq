@@ -12,7 +12,7 @@ struct NewSessionBar: View {
             row(hints: true)
             row(hints: false)
         }
-        .font(.system(size: 13, weight: .medium))
+        .font(CarbonFont.text(13).weight(.medium))
         .task(id: composer.harness) { await composer.loadModels() }
     }
 
@@ -146,7 +146,7 @@ private struct MenuCard<Content: View>: View {
         .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.1)))
         .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
-        .font(.system(size: 13))
+        .font(CarbonFont.text(13))
     }
 }
 
@@ -252,7 +252,7 @@ private struct AgentTrack: View {
                     ForEach(agents, id: \.harness) { a in
                         Button { composer.harness = a.harness } label: {
                             AgentGlyph(harness: a.harness)
-                                .font(.system(size: 12))
+                                .font(CarbonFont.text(12))
                                 .frame(width: 24, height: 24)
                                 .opacity(a.harness == composer.harness ? 1 : 0.55)
                                 .contentShape(Rectangle())
