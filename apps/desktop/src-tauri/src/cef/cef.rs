@@ -39,6 +39,8 @@ pub mod automation;
 mod history;
 #[path = "annotate.rs"]
 mod annotate;
+#[path = "downloads.rs"]
+mod downloads;
 
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 const HELPER: &str = "Carbon Helper.app/Contents/MacOS/Carbon Helper";
@@ -655,6 +657,7 @@ fn remember(session: &str) {
 /// Writes every strip and history list still waiting, for the quit.
 pub fn save_now() {
     history::flush();
+    downloads::shutdown();
 }
 
 fn tabs_of(session: &str) -> Vec<TabInfo> {
@@ -1092,7 +1095,10 @@ fn sweep() {
     let candidates: Vec<i32> = candidates
         .into_iter()
         .filter(|(id, session)| {
-            !annotate::active(*id) && automation::parked(*id).is_none() && !automation::driving(session)
+            !annotate::active(*id)
+                && !downloads::active(*id)
+                && automation::parked(*id).is_none()
+                && !automation::driving(session)
         })
         .map(|(id, _)| id)
         .collect();
@@ -1193,6 +1199,9 @@ wrap_client! {
         }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(CarbonKeyboard::new())
+        }
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(downloads::CarbonDownload::new(self.session.clone(), self.tab))
         }
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(CarbonFocus::new(self.session.clone()))
@@ -1335,12 +1344,13 @@ wrap_life_span_handler! {
                 .and_then(|b| b.host())
                 .map(|h| h.window_handle() as usize)
                 .unwrap_or(0);
-            if view != 0 {
-                let view: &NSView = unsafe { &*(view as *const NSView) };
-                // A removed responder leaves the window holding focus itself,
-                // where no chord reaches the document or Chromium until a click.
-                refocus_webview(view);
-                view.removeFromSuperview();
+            if let Some(view) = unsafe { objc2::rc::Retained::retain(view as *mut NSView) } {
+                downloads::close_after_downloads(self.tab, move || {
+                    // A removed responder leaves the window holding focus itself,
+                    // where no chord reaches the document or Chromium until a click.
+                    refocus_webview(&view);
+                    view.removeFromSuperview();
+                });
             }
             1
         }
@@ -1356,6 +1366,7 @@ wrap_life_span_handler! {
             if stored.is_same(Some(&mut closing)) == 0 {
                 return;
             }
+            downloads::close_tab(id);
             automation::forget(id);
             let session = self.session.clone();
             // A discarded tab keeps its entry; only the browser goes.
@@ -1961,6 +1972,12 @@ fn emit(event: &str, payload: serde_json::Value) {
     if let Some(app) = APP.get() {
         let _ = app.emit(event, payload);
     }
+}
+
+/// Cancels an in-progress transfer before its file is published to Downloads.
+#[tauri::command]
+pub fn browser_cancel_download(session_id: String, id: String) -> Result<(), String> {
+    downloads::cancel(session_id, id)
 }
 
 /// The pane saying it has the page covered, so the reflow the capture needs

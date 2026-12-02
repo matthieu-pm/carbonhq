@@ -1,9 +1,11 @@
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  CircleArrowDown,
   Check,
   Copy,
   Globe,
@@ -36,6 +38,8 @@ import {
   claimPresenter,
   releaseAfterPaint,
   closeTab,
+  cancelBrowserDownload,
+  dismissDownloadNotice,
   downloadChromium,
   listLocalServers,
   moveTab,
@@ -65,6 +69,8 @@ import {
   snapshotPainted,
   browserHistory,
   setSuggesting,
+  useBrowserDownloads,
+  useDownloadNotice,
   useBrowserSnapshot,
   useBrowserTabs,
   useChromium,
@@ -76,6 +82,7 @@ import {
   useViewport,
   VIEWPORT_PRESETS,
   type Snapshot as BrowserSnapshot,
+  type BrowserDownload,
   type BrowserTab,
   type Device,
   type LocalServer,
@@ -98,6 +105,7 @@ const TOOL_BTN = "hover:bg-foreground/10 aria-expanded:bg-foreground/10";
 /// A raised round fill on the URL row: the navigation group, Ask, the address
 /// and the buttons at the end all share it, so the row reads as one set.
 const GROUP = "flex h-8 items-center rounded-full bg-foreground/7";
+const END_BUTTON = cn(GROUP, "shrink-0 hover:bg-foreground/12 @max-[360px]:size-6");
 
 /// An icon button inside a group, round like the group it sits in.
 const ROUND_BTN = cn(TOOL_BTN, "rounded-full");
@@ -375,6 +383,8 @@ function Chrome({
   onChat?: () => void;
 }) {
   const openError = useOpenError(sessionId);
+  const downloads = useBrowserDownloads(sessionId);
+  const downloadNotice = useDownloadNotice(sessionId);
   const inputRef = useRef<HTMLInputElement>(null);
   const annotating = useAnnotating(sessionId);
   // The reader cannot change tabs mid-recording: the agent's next verb goes to
@@ -665,7 +675,7 @@ function Chrome({
               if (current) setDraft(null);
             }}
             className={cn(
-              "h-8 w-full truncate rounded-full bg-foreground/7 px-4 text-ui outline-none transition-colors placeholder:text-muted-foreground",
+              "h-8 w-full truncate rounded-full bg-foreground/7 px-4 text-ui outline-none transition-colors placeholder:text-muted-foreground @max-[360px]:px-2",
               // No hover wash: leaving the field downward lands on the native
               // page view, so the webview never hears the pointer go and
               // `:hover` sticks.
@@ -705,14 +715,14 @@ function Chrome({
             </ul>
           )}
         </form>
-        <div className="flex flex-1 basis-0 items-center justify-end gap-1.5">
+        <div className="flex flex-1 basis-0 items-center justify-end gap-1.5 @max-[360px]:gap-1">
           {onChat && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className={cn(GROUP, "shrink-0 hover:bg-foreground/12")}
+                  className={END_BUTTON}
                   aria-label="Chat"
                   onClick={onChat}
                 >
@@ -722,6 +732,9 @@ function Chrome({
               <TooltipContent side={TIP_SIDE}>Chat</TooltipContent>
             </Tooltip>
           )}
+          {(current || downloads.length > 0) && (
+            <DownloadsMenu sessionId={sessionId} downloads={downloads} />
+          )}
           <MoreMenu
             sessionId={sessionId}
             url={url}
@@ -730,6 +743,37 @@ function Chrome({
           />
         </div>
       </div>
+      <div role="status">
+        {downloadNotice?.state === "saved" && (
+          <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-1 text-ui">
+            <Check aria-hidden className="size-3.5 shrink-0 text-accent-add" />
+            <span className="min-w-0 flex-1 truncate" title={downloadNotice.path}>
+              Saved to {downloadNotice.path}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="shrink-0"
+              onClick={() => void revealItemInDir(downloadNotice.path).catch(console.error)}
+            >
+              Show in Finder
+            </Button>
+            <Button variant="ghost" size="icon-xs" aria-label="Dismiss download notice" onClick={() => dismissDownloadNotice(sessionId)}>
+              <X />
+            </Button>
+          </div>
+        )}
+      </div>
+      {downloadNotice?.state === "failed" && (
+        <div role="alert" className="flex items-center gap-2 border-b border-border bg-card px-3 py-1 text-ui text-destructive">
+          <span className="min-w-0 flex-1 break-words">
+            Couldn’t download {downloadNotice.name}. {downloadNotice.error}
+          </span>
+          <Button variant="ghost" size="icon-xs" aria-label="Dismiss download error" onClick={() => dismissDownloadNotice(sessionId)}>
+            <X />
+          </Button>
+        </div>
+      )}
       {openError && (
         <p className={cn("px-3 pb-1.5 text-ui text-destructive", current && "bg-card")}>{openError}</p>
       )}
@@ -885,6 +929,69 @@ function moreMenuItems({
   ];
 }
 
+function DownloadsMenu({ sessionId, downloads }: { sessionId: string; downloads: BrowserDownload[] }) {
+  const active = downloads.find((item) => item.state === "receiving");
+  const [open, setOpen] = useState(false);
+
+  const show = async (anchor: HTMLElement) => {
+    const items: NonNullable<MenuOptions["items"]> = downloads.map((item) => {
+      switch (item.state) {
+        case "receiving":
+          return {
+            text: item.progress === null ? `Cancel ${item.name}` : `Cancel ${item.name} · ${item.progress}%`,
+            action: () => void cancelBrowserDownload(sessionId, item.id).catch(console.error),
+          };
+        case "saved":
+          return { text: `Show ${item.name} in Finder`, action: () => void revealItemInDir(item.path).catch(console.error) };
+        case "failed":
+          return { text: `Failed · ${item.name}`, enabled: false };
+        case "canceled":
+          return { text: `Canceled · ${item.name}`, enabled: false };
+      }
+    });
+    const menu = await Menu.new({ items: items.length ? items : [{ text: "No downloads yet", enabled: false }] });
+    const rect = anchor.getBoundingClientRect();
+    const zoom = zoomLevel();
+    setOpen(true);
+    try {
+      await menu.popup(new LogicalPosition(rect.left * zoom, (rect.bottom + 4) * zoom));
+    } finally {
+      setOpen(false);
+      setTimeout(() => void menu.close(), 1000);
+    }
+  };
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn(END_BUTTON, open && "bg-foreground/12", active && "text-(--accent-mention)")}
+          aria-label="Downloads"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={(event) => void show(event.currentTarget).catch(console.error)}
+        >
+          {active ? (
+            <span className="relative grid size-4 place-items-center" aria-hidden>
+              <span
+                className={cn(
+                  "absolute inset-0 rounded-full [mask-image:radial-gradient(transparent_5.5px,black_6px)]",
+                  active.progress === null && "motion-safe:animate-spin",
+                )}
+                style={{ background: `conic-gradient(currentColor ${active.progress ?? 25}%, color-mix(in srgb, currentColor 22%, transparent) 0)` }}
+              />
+              <ArrowDown className="size-2.5!" />
+            </span>
+          ) : <CircleArrowDown className="size-4" />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side={TIP_SIDE}>Downloads</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /// The toolbar's overflow: device size, developer tools, the system browser.
 ///
 /// A native menu, for the reason device size was a native `<select>` before it
@@ -931,7 +1038,7 @@ function MoreMenu({
         <Button
           variant="ghost"
           size="icon"
-          className={cn(GROUP, "shrink-0 hover:bg-foreground/12", open && "bg-foreground/12")}
+          className={cn(END_BUTTON, open && "bg-foreground/12")}
           aria-label="More"
           aria-haspopup="menu"
           aria-expanded={open}
