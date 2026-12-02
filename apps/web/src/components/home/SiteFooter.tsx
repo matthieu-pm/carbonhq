@@ -10,6 +10,7 @@ const LINKS = [
   { label: "Docs", href: "/docs" },
   { label: "Changelog", href: "/changelog" },
   { label: "Roadmap", href: "/roadmap" },
+  { label: "Font", href: "/font" },
   { label: "llms.txt", href: "/llms.txt" },
   { label: "GitHub", href: REPO, out: true },
   { label: "X", href: X_PROFILE, out: true },
