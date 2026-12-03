@@ -191,26 +191,27 @@ export default function FontPage() {
             <div className={s.notes}>
               <p>
                 We&rsquo;ve developed Carbon, a typeface specifically designed for{" "}
-                <strong>designers and developers</strong>. We wanted a monospace version that
-                prioritized readability and seamlessly integrated into design and coding
-                environments.
+                <strong>designers</strong> and <strong>developers</strong>. We wanted a monospace
+                version that prioritized <strong>readability</strong> and{" "}
+                <strong>seamlessly integrated</strong> into design and coding environments.
               </p>
               <p>
                 That brief carries through <strong>nine named weights</strong>, from Thin to Black.
                 The same letterforms can stay quiet in a toolbar or take up more room in a headline,
-                all from one variable font.
+                all from <strong>one variable font</strong>.
               </p>
             </div>
             <div className={s.notes}>
               <p>
-                Carbon embodies our design principles of{" "}
-                <strong>simplicity, minimalism, and speed</strong>, drawing inspiration from the
-                renowned Swiss design movement.
+                Carbon follows the principles behind everything we make:{" "}
+                <strong>simplicity</strong>, <strong>minimalism</strong>, and{" "}
+                <strong>speed</strong>. It takes its cue from the <strong>Bauhaus</strong>, where
+                form follows function and nothing is there for show.
               </p>
               <p>
-                With <strong>precision, clarity, and functionality</strong> at its core, Carbon
-                enhances the visual experience of designers and developers, empowering them to
-                effectively communicate their ideas.
+                With <strong>precision</strong>, <strong>clarity</strong>, and{" "}
+                <strong>functionality</strong> at its core, Carbon enhances the visual experience of
+                designers and developers, empowering them to effectively communicate their ideas.
               </p>
             </div>
             <p className={s.statement}>
