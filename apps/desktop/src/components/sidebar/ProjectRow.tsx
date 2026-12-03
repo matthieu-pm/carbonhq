@@ -153,7 +153,10 @@ export default function ProjectRow({
       openDelay={0}
       closeDelay={150}
     >
-      <HoverCard.Trigger asChild>{row}</HoverCard.Trigger>
+      {/* Hover only: a click focuses the row, and Radix opens on focus too. */}
+      <HoverCard.Trigger asChild onFocus={(e) => e.preventDefault()}>
+        {row}
+      </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content
           side="right"

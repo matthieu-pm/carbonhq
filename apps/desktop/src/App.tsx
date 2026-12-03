@@ -211,7 +211,6 @@ import { draftKey, useDrafts } from "@/hooks/useDrafts";
 import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
-import { basename } from "@/lib/format";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
@@ -237,6 +236,7 @@ import { useHandoffConfig } from "@/hooks/useHandoffConfig";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 import { draftRuns } from "@/lib/sessionGroups";
+import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
 /// settings page is drawn, before paint.
@@ -979,9 +979,9 @@ function App() {
   // title alone could belong to either.
   const splitTarget = (() => {
     if (!activeGroup || !selectedSession) return null;
-    const projects = new Set(paneColumns.flat().map((i) => i.projectPath));
-    return projects.size > 1
-      ? `${basename(selectedSession.projectPath)} / ${selectedSession.title}`
+    const paths = new Set(paneColumns.flat().map((i) => i.projectPath));
+    return paths.size > 1
+      ? `${projectNameOf(projects, selectedSession.projectPath)} / ${selectedSession.title}`
       : selectedSession.title;
   })();
 
@@ -1868,9 +1868,13 @@ function App() {
   // selects one. On `window` in the capture phase, ahead of every `useHotkey`:
   // those accept ⌃ as ⌘, so ⌃1 would also flip to the Chat view, and ⌥1 would
   // type "¡" into the composer. Not `useDigitHotkey`, which has no hold.
+  const sidebarRows = useRef<string[] | null>(null);
   const jumpRef = useRef({ rows: (): string[] => [], go: (_id: string) => {} });
   jumpRef.current = {
-    rows: () => (draftsShown ? [] : ordered.slice(0, 10).map((i) => i.sessionId)),
+    // What the sidebar shows while it is up, since a closed project hides rows
+    // the order holds; the order itself while it is shut.
+    rows: () =>
+      draftsShown ? [] : (sidebarRows.current ?? ordered.map((i) => i.sessionId)).slice(0, 10),
     go: (id) =>
       goToSession(() => {
         if (id !== selectedSessionId) void handleSelectSessionIndexItem(id);
@@ -2982,13 +2986,13 @@ function App() {
   const viewTitle = shownSession
     ? mainGroup
       ? groupName(mainGroup)
-      : `${basename(shownSession.projectPath)} / ${shownSession.title}`
+      : `${projectNameOf(projects, shownSession.projectPath)} / ${shownSession.title}`
     : "New Task";
   const summaryCard = shownSession && (
     <PinnedSummary
       key={summaryId}
       sessionId={shownSession.sessionId}
-      project={basename(shownSession.projectPath)}
+      project={projectNameOf(projects, shownSession.projectPath)}
       cwd={shownSession.cwd}
       environment={serverName(serverOfPath(shownSession.cwd))}
       branch={prBranch || null}
@@ -3246,6 +3250,7 @@ function App() {
       onSetProjectPinned={(path, pinned) => void setProjectPinned(path, pinned)}
       onRemoveProject={(path) => void handleRemoveProject(path)}
       onArchiveChats={(ids) => void archiveChats(ids)}
+      onVisibleRows={(ids) => (sidebarRows.current = ids)}
       statusBySession={statusBySession}
       askingSessions={sidebarAsking}
       prFor={prMarks.prFor}

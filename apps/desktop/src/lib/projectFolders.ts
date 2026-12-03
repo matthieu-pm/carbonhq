@@ -1,3 +1,4 @@
+import { basename } from "@/lib/format";
 import type { Project } from "@/types/events";
 
 /// The primary folder first, then the extra ones. `folders` is absent on a
@@ -36,4 +37,10 @@ export function projectOf(projects: Project[], path: string): Project | undefine
     }
   }
   return best;
+}
+
+/// What to call the project a path sits in: its name, renamed or not, or the
+/// folder's own name where no attached project holds it.
+export function projectNameOf(projects: Project[], path: string): string {
+  return projectOf(projects, path)?.name ?? basename(path);
 }

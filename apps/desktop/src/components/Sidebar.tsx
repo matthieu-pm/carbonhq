@@ -190,6 +190,10 @@ type SidebarProps = {
   onRemoveProject: (path: string) => void;
   /// Settles every chat named, from a project's menu.
   onArchiveChats: (sessionIds: string[]) => void;
+  /// The chats on screen, in order, whenever they change; `null` once the
+  /// sidebar unmounts. Closed projects and Show more hide rows the full order
+  /// still holds, and the jump digits must number only what can be seen.
+  onVisibleRows?: (sessionIds: string[] | null) => void;
   updateStatus: UpdateStatus | null;
   updateManual: ManualCheck;
 };
@@ -328,6 +332,7 @@ export default function Sidebar({
   onSetProjectPinned,
   onRemoveProject,
   onArchiveChats,
+  onVisibleRows,
   updateStatus,
   updateManual,
   drafts,
@@ -429,10 +434,23 @@ export default function Sidebar({
           ? "Nothing settled yet."
           : "No tasks yet.";
 
+  // Filled by `sessionRow` as this render draws rows, read after it commits.
+  const visible = useRef<string[]>([]);
+  const reported = useRef<string | null>(null);
+  useEffect(() => {
+    const key = visible.current.join(" ");
+    if (key === reported.current) return;
+    reported.current = key;
+    onVisibleRows?.(visible.current);
+  });
+  useEffect(() => () => onVisibleRows?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const sessionRow = (
     { item, depth, guides, opens }: SessionListRow,
     aside: boolean,
-  ) => (
+  ) => {
+    visible.current.push(item.sessionId);
+    return (
     <SessionRow
       key={item.sessionId}
       item={item}
@@ -470,7 +488,8 @@ export default function Sidebar({
       project={projectOf(projects, item.projectPath) ?? null}
       server={serverLabel(item.cwd)}
     />
-  );
+    );
+  };
 
   const list = (): React.ReactNode[] => {
     if (draftsShown) {
@@ -579,6 +598,7 @@ export default function Sidebar({
 
   // Collapsed is nothing at all, not a rail. The toggle moves to the app header
   // in that state, which is the one row present either way.
+  visible.current = [];
   if (collapsed) return null;
 
   const rows = list();
@@ -1326,7 +1346,9 @@ function SessionRow({
     >
       {/* A button can't nest a button, so the row is a div with a click handler
           and the pin/settle controls are the only real buttons inside it. */}
-      <HoverCard.Trigger asChild>
+      {/* Hover only: Radix also opens on focus, and a click focuses the row,
+          which brought the card straight back under the pointerdown closing it. */}
+      <HoverCard.Trigger asChild onFocus={(e) => e.preventDefault()}>
       <div
         ref={ref}
         role="button"
