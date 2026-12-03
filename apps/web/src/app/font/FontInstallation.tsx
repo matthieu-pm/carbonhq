@@ -29,7 +29,15 @@ function InstallItem({ title, children, open }: { title: string; children: React
   );
 }
 
-export function FontInstallation({ assetDirectory, zip }: { assetDirectory: string; zip: string }) {
+export function FontInstallation({
+  assetDirectory,
+  zip,
+  cjkZip,
+}: {
+  assetDirectory: string;
+  zip: string;
+  cjkZip: string;
+}) {
   const tarball = `${assetDirectory}/${PACKAGE_FILE}`;
 
   return (
@@ -64,6 +72,11 @@ export function FontInstallation({ assetDirectory, zip }: { assetDirectory: stri
             <p>
               Extract the ZIP, open <code>CarbonSansVariable.ttf</code> in your system’s font
               installer, and install it. In your app, look for <strong>Carbon Sans Variable</strong>.
+            </p>
+            <p>
+              For Japanese and Chinese, <a href={cjkZip} download>download the CJK ZIP</a> (25 MB) and
+              install <strong>Carbon Sans JP</strong>, <strong>SC</strong> or <strong>TC</strong> the
+              same way.
             </p>
           </InstallItem>
         </div>

@@ -4,7 +4,11 @@ import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
 import { invoke } from "@/lib/transport";
 
-export const DEFAULT_FONT_STACK = "'Carbon Sans Variable', sans-serif";
+export const DEFAULT_FONT_STACK = "'Carbon Sans Variable', var(--carbon-sans-cjk), sans-serif";
+
+const JP = '"Carbon Sans JP", "Carbon Sans SC", "Carbon Sans TC"';
+const SC = '"Carbon Sans SC", "Carbon Sans TC", "Carbon Sans JP"';
+const TC = '"Carbon Sans TC", "Carbon Sans SC", "Carbon Sans JP"';
 
 export const MAIN_FONT_KEY = "ade.mainFont";
 
@@ -29,6 +33,17 @@ export function fontStack(family: string): string {
   return `${JSON.stringify(family)}, ${DEFAULT_FONT_STACK}`;
 }
 
+/// Japanese and Chinese share code points but not shapes, so text with no
+/// language tag takes the shapes of the reader's first CJK language.
+export function cjkFonts(languages: readonly string[]): string {
+  for (const language of languages) {
+    const tag = language.toLowerCase();
+    if (tag === "ja" || tag.startsWith("ja-")) return JP;
+    if (tag === "zh" || tag.startsWith("zh-")) return /^zh-(hant|tw|hk|mo)\b/.test(tag) ? TC : SC;
+  }
+  return SC;
+}
+
 function store(): FontState {
   state ??= {
     selected: coerceFont(readLocalStorage<unknown>(MAIN_FONT_KEY, null)),
@@ -41,12 +56,15 @@ function store(): FontState {
 function apply() {
   const { selected, families, error } = store();
   const available = selected && !error && (families === null || families.includes(selected));
-  if (available) document.documentElement.style.setProperty("--app-font", fontStack(selected));
+  // App.css adds the CJK families and the generic after this, where :lang() can reorder them.
+  if (available) document.documentElement.style.setProperty("--app-font", `${JSON.stringify(selected)}, 'Carbon Sans Variable'`);
   else document.documentElement.style.removeProperty("--app-font");
 }
 
 /// Applies the saved family before React draws, with Carbon Sans as a fallback if it was removed.
 export function applyStoredFont(): void {
+  const languages = typeof navigator === "undefined" ? [] : (navigator.languages ?? []);
+  document.documentElement.style.setProperty("--carbon-sans-cjk", cjkFonts(languages));
   apply();
 }
 
