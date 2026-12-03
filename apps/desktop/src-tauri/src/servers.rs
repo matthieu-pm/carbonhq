@@ -1294,9 +1294,10 @@ async fn download_file(server: &str, path: &str) -> Result<(String, Vec<u8>), St
 /// and never the app's: it reaches no Tauri command and no other page's
 /// storage. The token rides a header here and never a URL the page holds.
 ///
-/// Tauri buffers a scheme's answer whole, so a stream cannot cross it: an
-/// `EventSource` is told `204`, which per spec stops it reconnecting, and the
-/// app reloads the Studio itself when it knows the project changed.
+/// Tauri buffers a scheme's answer whole, so a stream cannot cross it. The
+/// Studio page's own `EventSource` is replaced with long polls the server
+/// answers (`videos/page.rs`); any stream request that still arrives is told
+/// `204`, which per spec stops an `EventSource` reconnecting.
 pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{header, Response, StatusCode};
     let empty = |status: StatusCode| Response::builder().status(status).body(Vec::new()).unwrap_or_default();

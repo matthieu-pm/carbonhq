@@ -28,7 +28,7 @@ The webview loads `carbonstudio://<server>--<video>/?embed=1&hostChrome=1#projec
 - **Each server and video is its own origin**, never the app's: no Tauri command (the capability names the main window's own origin alone), no app storage, no parent DOM. The frame is also `sandbox`ed without popups or top navigation.
 - **The route refuses what a Studio page never needs** (`REFUSED`): the private API, account and MCP connection setup, its local browser and its telemetry. The page's own tool bridge, `/motion-api/phase1/call`, carries files, assets, captions and comments, so it stays open and is filtered per call (`bridge_call_allowed`): importing from any path on the server and `manage_project`'s `reveal` are refused. Refusing the whole bridge was tried first and broke the editor. HTML answers carry a CSP limiting the page to its own origin, so nothing in it can send a recording elsewhere; its one casualty is OpenMotion's GitHub star count.
 - **OpenMotion takes only `http(s):` for an absolute URL** (`resolveMediaPreviewUrl`), so a clip at `carbonstudio://<host>/api/…` comes back joined under the preview path, `…/preview/carbonstudio%3A//<host>/api/…`, and its thumbnail and probe range reads 404. `unnest_studio_path` maps that back, for the page's own origin alone. The `<video>` element itself never needed it.
-- **A custom scheme's answer is buffered whole**, so SSE cannot cross it. `studio_request` answers `Accept: text/event-stream` with `204`, which stops an `EventSource` reconnecting. Cost: an edit made outside the open Studio (an agent's) shows after **Reload**, not live. Redirects are passed to the page, never followed in Rust, or its relative URLs resolve against the wrong place.
+- **A custom scheme's answer is buffered whole**, so SSE cannot cross it, and without it the Studio never hears of an edit made outside it (an agent's). So the route adds one inline script to the index page ([page.rs](../src-tauri/src/videos/page.rs)): it replaces `EventSource` with long polls of `/__carbon/events`, which the server answers from a stream it holds open to the daemon, one per page stream, buffered until acknowledged by `cursor` and dropped after 90s unpolled. The Studio's own listeners run unchanged: an agent's write reached the open timeline in about a second, measured in the app and in WebKit, and its render progress streams too. A stream request that still arrives is told `204` by `studio_request`, which stops an `EventSource` reconnecting. The index is always read whole and marked `no-store`, since a cached copy would be one without the script. Redirects are passed to the page, never followed in Rust, or its relative URLs resolve against the wrong place.
 
 ## Agent edits
 
@@ -36,13 +36,12 @@ Optional. **Ask agent** in a video's tab puts a brief in the composer (`video_ag
 
 ## What OpenMotion decides
 
-- **Trim left keeps the clip's place.** Trimming the first two seconds with the playhead at 2s gives `data-start="2" data-media-start="2"`: the clip still starts at 2s and the composition keeps its length, so the export opens on two seconds of black until the clip is dragged back to 0. Upstream behaviour, left alone.
+- **Whether trimming a start closes the gap is OpenMotion's "Main track magnet"** (`rippleEditEnabled`), off by default. Off, Trim left with the playhead at 2s gives `data-start="2" data-media-start="2"` and the export opens on two seconds of black; on, both Trim left and Split then Delete move the clip to 0 and shorten the composition. The same page script turns it on the first time a video's Studio opens (the preference is `localStorage` `hf-studio-ui-preferences`, one per video since each video is its own origin), and only where nothing is saved yet, so a reader who turns it off keeps it off.
 - **Studio's own Export button** renders into the workspace's `exports/` and offers a download the frame cannot save. Carbon's **Export MP4** (the panel beside the Studio) is the path that keeps a file.
 - **Carbon's CEF has no H.264 decoder**, so the Studio in the session browser shows a black preview. The app's WebKit and the renderer's Chrome for Testing both decode it.
 
 ## Not done
 
-- No live update across Studio and agent edits, for the SSE reason above: **Reload**.
 - Ask agent does not pick a session on the owning server; it fills whichever composer is open.
 - No rename or Trash; delete is immediate after a confirmation.
-- Setup on a Linux server is untested. OpenMotion's daemon launcher is `/usr/bin/perl`.
+- **No Linux server, and no Intel Mac.** OpenMotion 0.2.1's `runtime-lock.json` pins FFmpeg, FFprobe and Chrome for `darwin-arm64` and `win32-x64` alone, and asserts at start where it has none, so setup refuses those machines right after the fetch, before `npm ci` (`pinned_here`). The way in is to skip its fetcher there and hand it system `ffmpeg`/`ffprobe` and Carbon's own headless Chromium through `HYPERFRAMES_*_PATH`; its daemon launcher is portable Perl.

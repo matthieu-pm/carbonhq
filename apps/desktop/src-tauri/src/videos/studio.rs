@@ -208,6 +208,20 @@ async fn install(report: &(dyn Fn(VideoEditorStatus) + Send + Sync)) -> Result<(
         return Err("The OpenMotion download is not the pinned commit.".into());
     }
 
+    // Checked before the gigabyte: OpenMotion pins its FFmpeg, FFprobe and
+    // Chrome per platform, and asserts at start where it has no pin.
+    let lock: Value = serde_json::from_slice(
+        &tokio::fs::read(partial.join("scripts/runtime-lock.json")).await.map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if !pinned_here(&lock) {
+        return Err(format!(
+            "OpenMotion {OPENMOTION_VERSION} ships its render tools for Apple Silicon Macs and Windows only, so the video editor cannot be set up on this server ({}-{}).",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+    }
+
     let npm = node.dir.join("npm");
     step("Installing its dependencies");
     run(&log, &partial, &node, &npm, &["ci", "--no-audit", "--no-fund"], minutes(20)).await?;
@@ -216,10 +230,6 @@ async fn install(report: &(dyn Fn(VideoEditorStatus) + Send + Sync)) -> Result<(
 
     // OpenMotion's own npm-install manifest: it names the pinned native
     // runtime and where to keep it, and OpenMotion reads it back at start.
-    let lock: Value = serde_json::from_slice(
-        &tokio::fs::read(partial.join("scripts/runtime-lock.json")).await.map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
     let manifest = json!({ "schemaVersion": 1, "runtime": lock, "cacheDirectory": root.join("native") });
     tokio::fs::write(partial.join(".npm-install.json"), manifest.to_string()).await.map_err(|e| e.to_string())?;
     write_adapters(&partial).await?;
@@ -235,6 +245,24 @@ async fn install(report: &(dyn Fn(VideoEditorStatus) + Send + Sync)) -> Result<(
     tokio::fs::rename(&partial, &src).await.map_err(|e| e.to_string())?;
     tokio::fs::write(root.join("ready"), OPENMOTION_REV).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Whether OpenMotion's runtime lock names a target for this machine, in
+/// Node's spelling of platform and arch.
+fn pinned_here(lock: &Value) -> bool {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => other,
+    };
+    lock["targets"].as_object().is_some_and(|targets| {
+        targets.values().any(|t| t["platform"] == platform && t["arch"] == arch)
+    })
 }
 
 /// The adapter's one line of JavaScript: OpenMotion's own `ensureEditor`,
@@ -579,7 +607,7 @@ the original recording is never edited, so change only the project.\n\n\
 The recording is the `<video class=\"clip\">` in index.html. `data-start` is where it sits on the timeline, `data-media-start` where it starts \
 in the recording, `data-duration` how long it plays; the composition's `data-duration` is the whole video, all in seconds. To trim the first N \
 seconds, add N to `data-media-start`, take N off both durations and keep `data-start` at 0. A write against an old revision is refused: read again \
-and retry. Afterwards, tell me to press Reload in the video's tab; its Version history can restore the previous timeline.",
+and retry. The editor open in Spaces shows the change as it lands, and its Undo or Version history can take it back.",
         title = video.title,
     ))
 }
@@ -619,7 +647,7 @@ fn bridge_call_allowed(body: &[u8]) -> bool {
     }
 }
 
-fn allowed(path: &str) -> bool {
+pub(super) fn allowed(path: &str) -> bool {
     !path.split('/').any(|segment| segment == ".." || segment.contains('\\'))
         && !path.to_ascii_lowercase().contains("%2e%2e")
         && !REFUSED.iter().any(|prefix| path.starts_with(prefix))
@@ -632,9 +660,9 @@ style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' b
 font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; \
 object-src 'none'; form-action 'self'; base-uri 'self'";
 
-type Body = BoxBody<Bytes, hyper::Error>;
+pub(super) type Body = BoxBody<Bytes, hyper::Error>;
 
-fn plain(status: StatusCode, text: &str) -> Response<Body> {
+pub(super) fn plain(status: StatusCode, text: &str) -> Response<Body> {
     let body = Full::new(Bytes::from(text.to_string())).map_err(|never| match never {}).boxed();
     let mut res = Response::new(body);
     *res.status_mut() = status;
@@ -682,6 +710,11 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
         Ok(editor) => editor,
         Err(e) => return plain(StatusCode::SERVICE_UNAVAILABLE, &e),
     };
+    let (bare, query) = path.split_once('?').unwrap_or((path, ""));
+    if bare == super::page::EVENTS {
+        return super::page::poll(id, editor.port, query).await;
+    }
+    let index = bare == "/";
     let Ok(uri) = path.parse() else { return plain(StatusCode::BAD_REQUEST, "") };
     *req.uri_mut() = uri;
     let bridged = path.split('?').next() == Some(BRIDGE);
@@ -696,6 +729,12 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
         headers.remove(name);
     }
     headers.insert(HOST, HeaderValue::from_str(&loopback).expect("ascii"));
+    // The index is always read whole and given Carbon's script; a cached copy
+    // would be one from before it.
+    if index {
+        headers.remove(hyper::header::IF_NONE_MATCH);
+        headers.remove(hyper::header::IF_MODIFIED_SINCE);
+    }
     // OpenMotion accepts a write only from its own page's origin, which is
     // what this request is once Carbon has checked the token.
     if writes {
@@ -728,7 +767,20 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
         Err(e) => return plain(StatusCode::BAD_GATEWAY, &e.to_string()),
     };
     let html = res.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
-    let mut res = res.map(|body| body.boxed());
+    let mut res = if index && html && res.status().is_success() {
+        let (mut parts, body) = res.into_parts();
+        let Ok(bytes) = http_body_util::Limited::new(body, 4 << 20).collect().await.map(|c| c.to_bytes()) else {
+            return plain(StatusCode::BAD_GATEWAY, "");
+        };
+        let page = super::page::inject(&String::from_utf8_lossy(&bytes));
+        for name in [hyper::header::CONTENT_LENGTH, hyper::header::ETAG, hyper::header::LAST_MODIFIED] {
+            parts.headers.remove(name);
+        }
+        parts.headers.insert(hyper::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Response::from_parts(parts, Full::new(Bytes::from(page)).map_err(|never| match never {}).boxed())
+    } else {
+        res.map(|body| body.boxed())
+    };
     if html {
         res.headers_mut().insert("content-security-policy", HeaderValue::from_static(CSP));
     }
@@ -870,6 +922,15 @@ mod tests {
         assert!(!call(json!({ "name": "openmotion_manage_project", "arguments": { "action": "reveal" } })));
         assert!(!call(json!({ "name": "openmotion_import_assets", "arguments": { "items": [{ "path": "/etc/passwd" }] } })));
         assert!(!bridge_call_allowed(b"not json"));
+    }
+
+    #[test]
+    fn setup_refuses_a_machine_openmotion_has_no_tools_for() {
+        let mac = json!({ "targets": { "mac-arm64": { "platform": "darwin", "arch": "arm64" } } });
+        let none = json!({ "targets": { "linux-riscv": { "platform": "linux", "arch": "riscv64" } } });
+        assert_eq!(pinned_here(&mac), cfg!(all(target_os = "macos", target_arch = "aarch64")));
+        assert!(!pinned_here(&none));
+        assert!(!pinned_here(&json!({})));
     }
 
     #[test]

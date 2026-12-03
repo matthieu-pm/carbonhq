@@ -22,6 +22,8 @@ use crate::{events::now_rfc3339, sink::Sink, store};
 pub mod mp4;
 #[path = "studio.rs"]
 pub mod studio;
+#[path = "page.rs"]
+mod page;
 
 pub const VIDEOS_CHANGED: &str = "videos_changed";
 const MANIFEST: &str = "video.json";
