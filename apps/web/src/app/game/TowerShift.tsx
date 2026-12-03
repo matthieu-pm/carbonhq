@@ -3,6 +3,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Copy, Maximize, Minimize, Flag, Gamepad2, Heart, Mail, Play, RadioTower, RotateCcw, Skull, Trophy, UsersRound, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ClosingCards } from "@/components/home/ClosingCards";
+import { Wordmark } from "@/components/Wordmark";
 import { SITE } from "@/lib/links";
 import { playCue, type Cue } from "./audio";
 import { AGENT_NAMES, CREW_SIZE, formatTime, HARDCORE_REWARD_LIMIT_LABEL, STAGES, type AgentId, type GameMode } from "./engine";
@@ -178,7 +179,7 @@ export function TowerShift() {
           <VictorySequence playing={screen === "victory"} onFinish={finishCinematic} cue={cue} /> :
           <img className={s.keyArt} src="/game/tower-shift.webp" alt="" fetchPriority="high" width={1942} height={809} />}
         {screen !== "victory" && <header className={s.nav}>
-          <div className={s.brand}><a href="/" aria-label="Carbon home"><img src="/icon-dark.svg" alt="" width="32" height="32" />Carbon</a><span className={s.slash}>/</span><span className={s.arcade}>Arcade</span></div>
+          <div className={s.brand}><a href="/" aria-label="Carbon home"><Wordmark className={s.mark} /></a><span className={s.slash}>/</span><span className={s.arcade}>Arcade</span></div>
           {settings}
         </header>}
         {screen === "title" ? <>

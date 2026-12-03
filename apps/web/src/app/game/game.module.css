@@ -24,8 +24,8 @@
   background: linear-gradient(#10182070, transparent);
 }
 .brand { gap: 13px; text-shadow: 0 1px 6px #0008; }
-.brand a { gap: 7px; color: #fff8eb; font-weight: 650; font-size: 22px; letter-spacing: -.07em; }
-.brand img { width: 28px; height: 28px; }
+.brand a { color: #fff8eb; }
+.mark { display: block; width: auto; height: 24px; filter: drop-shadow(0 1px 6px #0008); }
 .slash { color: #f1e7d38c; font-size: 21px; font-weight: 300; }
 .arcade { font: 600 11px/1 var(--mono); letter-spacing: .11em; text-transform: uppercase; }
 .settings { gap: 7px; }
@@ -189,7 +189,7 @@
 }
 @media (max-width: 740px) {
   .brand { gap: 8px; }
-  .brand a { font-size: 19px; gap: 4px; }
+  .mark { height: 20px; }
   .arcade { font-size: 10px; }
   .sound { padding-inline: 8px; }
   .manual { grid-template-columns: 1fr; gap: 36px; }
