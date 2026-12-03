@@ -1,4 +1,5 @@
 import { canvasPath } from "@/lib/canvasFile";
+import { useCanvasActivity } from "@/lib/canvasActivity";
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -17,6 +18,7 @@ import ShortcutKeys from "@/components/ShortcutKeys";
 import { SidebarFrame } from "@/components/layout/AppShell";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { ChevronDownOutline12, PenNib2Outline18 } from "@/components/icons/nucleo";
+import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
 import { ItemTab } from "@/components/layout/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -95,6 +97,26 @@ function editedAt(time: number) {
   return /^\d+[mhd]$/.test(age) ? `Edited ${age} ago` : `Edited ${age}`;
 }
 
+function CanvasTab({ file, active, onPick, onClose }: {
+  file: CanvasFile;
+  active: boolean;
+  onPick: () => void;
+  onClose: () => void;
+}) {
+  const working = useCanvasActivity(file);
+  return (
+    <ItemTab
+      icon={working ? <TabActivityOrb description="Agent is using this design" /> : <PenNib2Outline18 className="size-3.5" />}
+      overlay={<TabActivityBeam active={working} />}
+      label={file.name}
+      hint={canvasPath(file)}
+      active={active}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
+
 export function CanvasTabs({ library, alignX }: { library: Library; alignX: number }) {
   const keys = [null, ...library.tabs.map(canvasKey)];
   const current = library.active ? canvasKey(library.active) : null;
@@ -132,11 +154,9 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
       {library.tabs.map((tab) => {
         const key = canvasKey(tab);
         return (
-          <ItemTab
+          <CanvasTab
             key={key}
-            icon={<PenNib2Outline18 className="size-3.5" />}
-            label={tab.name}
-            hint={canvasPath(tab)}
+            file={tab}
             active={key === current}
             onPick={() => library.select(key)}
             onClose={() => library.close(key)}

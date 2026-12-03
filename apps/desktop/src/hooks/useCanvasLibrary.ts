@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
+import { listenForCanvasActivity } from "@/lib/canvasActivity";
 import { relocateCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { moveCanvasChat } from "@/lib/canvasChat";
 import { projectLabel } from "@/lib/servers";
@@ -31,6 +32,11 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
   const refresh = useCallback(() => setSerial((n) => n + 1), []);
   const writing = useRef(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const off = listenForCanvasActivity();
+    return () => { void off.then(remove => remove()); };
+  }, []);
 
   useEffect(() => {
     const off = listen<{project: string; folder: string; canvas: string | null; command?: {group: string; args?: {destination: string}}}>("canvas_changed", ({payload, server}) => {

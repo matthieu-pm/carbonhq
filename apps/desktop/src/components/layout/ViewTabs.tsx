@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
 
 import AgentBeam from "@/components/browser/AgentBeam";
 import Favicon, { hostOf } from "@/components/browser/Favicon";
+import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
 import FileIcon from "@/components/FileIcon";
 import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
 import Orb from "@/components/Orb";
@@ -45,6 +46,8 @@ import {
   usePendingTab,
   useRecording,
 } from "@/lib/browser";
+import { useCanvasActivity } from "@/lib/canvasActivity";
+import type { CanvasFile } from "@/lib/canvasFile";
 import { tabLabels } from "@/lib/fileTree";
 import {
   markClosedSlot,
@@ -127,6 +130,7 @@ export default function ViewTabs({
   rename,
   working = false,
   repoTabs = true,
+  designCanvas,
   fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal, addTerminal,
 }: {
   active?: boolean;
@@ -136,6 +140,7 @@ export default function ViewTabs({
   sessionId: string;
   /// Diff and Files become available once the task has a working directory.
   repoTabs?: boolean;
+  designCanvas?: CanvasFile;
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
   closeTerminal: (id: string) => void;
@@ -155,6 +160,7 @@ export default function ViewTabs({
   onChange: (tab: ViewTab) => void;
 }) {
   const loadedPages = useBrowserTabs(sessionId);
+  const designWorking = useCanvasActivity(designCanvas);
   const fullBrowser = fullTools.includes("browser");
   const showPages = !repoTabs || fullBrowser || tab === "browser";
   const pages = showPages ? loadedPages ?? [] : [];
@@ -210,7 +216,10 @@ export default function ViewTabs({
     },
     ...fullTools.filter((view) => view !== "browser").map((view) => ({
       key: view,
-      icon: <SessionToolIcon tab={view} />,
+      icon: view === "design" && designWorking
+        ? <TabActivityOrb description="Agent is using this design" />
+        : <SessionToolIcon tab={view} />,
+      overlay: view === "design" ? <TabActivityBeam active={designWorking} /> : undefined,
       label: PANEL_LABELS[view],
       active: tab === view,
       pick: () => onChange(view),

@@ -4005,30 +4005,31 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     //
     // Order is status→queued, matching every other holder of both, so no
     // deadlock: nothing holds `queued` while awaiting `status`.
-    let (next_status, reserved, limit_reset, canvas_paths) = if !tracked {
-        (None, false, None, Vec::new())
-    } else {
+    let (next_status, reserved, limit_reset, canvas_use) = {
         let mut tracker = ctx.status.lock().await;
-        let before = tracker.status();
-        if agent_event.subagent.is_none() {
-            tracker.note_main_event(&agent_event.payload);
+        let canvas_use = tracker.canvases.observe(&agent_event);
+        if !tracked {
+            (None, false, None, canvas_use)
+        } else {
+            let before = tracker.status();
+            if agent_event.subagent.is_none() {
+                tracker.note_main_event(&agent_event.payload);
+            }
+            tracker.on_event(&agent_event.payload);
+            let limit_reset = matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
+                .then(|| tracker.take_limit_reset())
+                .flatten();
+            let reserve = ctx.flush_transport.one_prompt_per_turn()
+                && matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
+                && !ctx.queued.lock().await.is_empty();
+            if reserve {
+                tracker.on_send();
+            }
+            let after = tracker.status();
+            ((after != before).then_some(after), reserve, limit_reset, canvas_use)
         }
-        tracker.on_event(&agent_event.payload);
-        let limit_reset = matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
-            .then(|| tracker.take_limit_reset())
-            .flatten();
-        let reserve = ctx.flush_transport.one_prompt_per_turn()
-            && matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
-            && !ctx.queued.lock().await.is_empty();
-        if reserve {
-            tracker.on_send();
-        }
-        let after = tracker.status();
-        ((after != before).then_some(after), reserve, limit_reset, tracker.canvases.observe(&agent_event))
     };
-    if !canvas_paths.is_empty() {
-        crate::session_canvases::record_paths(ctx.session_id, ctx.session_cwd, canvas_paths, app).await;
-    }
+    canvas_use.publish(ctx.session_id, ctx.session_cwd, app).await;
     if let Some(next) = next_status {
         publish_status(ctx.session_id, next, app).await;
     }
