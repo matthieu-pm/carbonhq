@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { DownloadButton } from "@/components/DownloadButton";
 import { Newsletter } from "@/components/home/Newsletter";
 import { Wordmark } from "@/components/Wordmark";
-import { chapters, dayOf, DAYS, films, formatDay, livePages, marks, START, website } from "./data";
-import { ChapterSlide, Compare, FilmGallery, ScaledFrame, Timeline } from "./Parts";
+import { carbonSans, chapters, dayOf, DAYS, films, formatDay, livePages, marks, START, website } from "./data";
+import { ChapterSlide, Compare, FilmGallery, FontSpecimen, ScaledFrame, Timeline } from "./Parts";
 import styles from "./evolution.module.css";
 
 export type ReleaseCard = { version: string; date: string; highlights: string[] };
@@ -19,8 +19,9 @@ type Stop = {
   render: (state: { near: boolean; active: boolean }) => ReactNode;
 };
 
-const COMMITS = 192;
-const LINES_ADDED = "121k";
+// Counted on 3 December: commits on main since 13 November, and lines added since beta.5.
+const COMMITS = 224;
+const LINES_ADDED = "135k";
 
 export function Evolution({ emails, releases }: { emails: Email[]; releases: ReleaseCard[] }) {
   const track = useRef<HTMLDivElement>(null);
@@ -41,10 +42,11 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       id: "friday-13th", name: "Friday 13th", date: "2026-11-13",
       render: () => (
         <div className={styles.cover}>
-          <p className={styles.eyebrow}>Friday 13 November → Tuesday 1 December 2026</p>
-          <h1>Nineteen days of Carbon.</h1>
+          <p className={styles.eyebrow}>Friday 13 November → Thursday 3 December 2026</p>
+          <h1>Three weeks of Carbon.</h1>
           <p className={styles.lede}>
-            What changed since Friday the 13th: the app, the website, a newsletter and twelve films.
+            What changed since Friday the 13th: the app, the website, a newsletter, a typeface
+            and {films.length} films.
           </p>
           <dl className={styles.stats}>
             <div><dt>Commits</dt><dd>{COMMITS}</dd></div>
@@ -163,8 +165,8 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       render: ({ active }) => (
         <div className={styles.filmSlide}>
           <div className={styles.filmHead}>
-            <p className={styles.eyebrow}>Films · 19–29 November</p>
-            <h2>Twelve films.</h2>
+            <p className={styles.eyebrow}>Films · 19 November – 3 December</p>
+            <h2>{films.length} films.</h2>
           </div>
           <FilmGallery active={active} />
         </div>
@@ -187,12 +189,58 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
               </li>
             ))}
           </ol>
-          <p className={styles.lede}>The orb now sits on the Dock icon, the site, the docs, the emails and the iPhone app.</p>
+          <p className={styles.lede}>
+            The orb sits on the Dock icon, the site, the docs, the emails and the iPhone app. Since 1 December
+            it is the activity mark too, its pixels moving while the agent works.
+          </p>
         </div>
       ),
     },
     {
-      id: "releases", name: "Releases", date: "2026-12-01",
+      id: "carbon-sans", name: "Carbon Sans", date: "2026-12-02",
+      render: () => (
+        <div className={styles.split}>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Type · Carbon Sans</p>
+            <h2>A typeface of its own.</h2>
+            <p className={styles.lede}>
+              Carbon Sans is one variable upright sans, Thin to Black. Every word in this deck is set in it.
+            </p>
+            <Timeline items={carbonSans.items} />
+          </div>
+          <FontSpecimen stats={carbonSans.stats} />
+        </div>
+      ),
+    },
+    {
+      id: "font-page", name: "Font page", date: "2026-12-02",
+      render: ({ near }) => (
+        <div className={styles.split} data-wide-media>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Website · Font page</p>
+            <h2>A home for the font.</h2>
+            <p className={styles.lede}>
+              The font page shows every weight in motion, a playground to type in, a glyph inspector with
+              its outlines, and how to install it.
+            </p>
+            <p className={styles.note}>The page is live. Scroll inside it.</p>
+          </div>
+          <div className={styles.browser}>
+            <div className={styles.addressBar}>
+              <span className={styles.address}>carbonhq.sh/font</span>
+              <a href="/font" target="_blank" rel="noreferrer">Open <ArrowUpRight aria-hidden="true" /></a>
+            </div>
+            {near && (
+              <ScaledFrame width={1440} label="Carbon Sans font page">
+                <iframe title="Carbon Sans font page" src="/font" />
+              </ScaledFrame>
+            )}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "releases", name: "Releases", date: "2026-12-02",
       render: () => (
         <div className={styles.releases}>
           <div>
@@ -214,10 +262,10 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       ),
     },
     {
-      id: "today", name: "Today", date: "2026-12-01",
+      id: "today", name: "Today", date: "2026-12-03",
       render: () => (
         <div className={styles.cover} data-variant="outro">
-          <p className={styles.eyebrow}>Tuesday 1 December</p>
+          <p className={styles.eyebrow}>Thursday 3 December</p>
           <h1>Friday the 13th turned out fine.</h1>
           <p className={styles.lede}>Carbon v{releases.at(-1)?.version} is out now.</p>
           <div className={styles.actions}>
@@ -407,7 +455,7 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       <footer className={styles.footer}>
         <button type="button" className={styles.icon} aria-label="Previous stop" aria-disabled={index === 0}
           onClick={() => go(heading.current - 1)}><ArrowLeft aria-hidden="true" /></button>
-        <div ref={ruler} className={styles.ruler} role="group" aria-label="Days from 13 November to 1 December">
+        <div ref={ruler} className={styles.ruler} role="group" aria-label="Days from 13 November to 3 December">
           <span className={styles.rail} aria-hidden />
           <span className={styles.marker} aria-hidden />
           {Array.from({ length: DAYS }, (_, day) => {
