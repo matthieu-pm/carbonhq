@@ -2,6 +2,7 @@
 
 import { Play } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FONT_WEIGHT_NAMES } from "../font/fontWeights";
 import { films, formatDay, dayOf, type Chapter } from "./data";
 import styles from "./evolution.module.css";
 
@@ -37,11 +38,11 @@ export function Compare({ before, after }: { before: string; after: string }) {
   return (
     <div className={styles.compare} style={{ "--reveal": `${reveal}%` } as React.CSSProperties}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={after} alt="The homepage on 1 December: Your agents. One place to build." />
+      <img src={after} alt="The homepage on 3 December: Your agents. One place to build." />
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={before} alt="The homepage on 13 November: Run every agent harness in one app." className={styles.before} />
       <span className={styles.compareTag} data-side="before">13 Nov</span>
-      <span className={styles.compareTag} data-side="after">1 Dec</span>
+      <span className={styles.compareTag} data-side="after">3 Dec</span>
       <span className={styles.compareLine} aria-hidden />
       <input type="range" min={0} max={100} value={reveal} onChange={(event) => setReveal(Number(event.target.value))}
         aria-label="Show more of the 13 November homepage" />
@@ -76,6 +77,27 @@ export function Timeline({ items }: { items: { date: string; text: string }[] })
         </li>
       ))}
     </ol>
+  );
+}
+
+/// Carbon Sans at one weight, picked on a slider across its whole axis. The
+/// site loads the variable file with a 100–900 range, so any step renders.
+export function FontSpecimen({ stats }: { stats: { name: string; value: string }[] }) {
+  const [weight, setWeight] = useState(400);
+  const named = FONT_WEIGHT_NAMES[Math.round(weight / 100) * 100 as keyof typeof FONT_WEIGHT_NAMES];
+  return (
+    <div className={styles.specimen} style={{ "--weight": weight } as React.CSSProperties}>
+      <p className={styles.specimenGlyphs} aria-hidden>Aa</p>
+      <p className={styles.specimenLine}>Your agents. One place to build.</p>
+      <label className={styles.weight}>
+        <span>{named} · {weight}</span>
+        <input type="range" min={100} max={900} step={10} value={weight}
+          onChange={(event) => setWeight(Number(event.target.value))} aria-label="Carbon Sans weight" />
+      </label>
+      <dl>
+        {stats.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+      </dl>
+    </div>
   );
 }
 
