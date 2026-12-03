@@ -3,6 +3,7 @@ import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, q
 import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { flushSync } from "react-dom";
+import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { appendStreamingText, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
@@ -594,7 +595,7 @@ const handleRemoveProject = async (path: string) => {
 // device's order and the composer's pick follow it.
 const updateProject = async (
   path: string,
-  edit: { name: string; icon: string | null; color: string | null; folders: string[] },
+  edit: ProjectEdit,
 ) => {
   const server = serverOfPath(path);
   const before = projects.filter((p) => serverOfPath(p.path) === server).findIndex((p) => p.path === path);
@@ -608,7 +609,15 @@ const updateProject = async (
 };
 
 const setProjectAppearance = async (path: string, mark: ProjectMark) => {
-  await invoke<void>("set_project_appearance", { path, ...mark });
+  try {
+    await invoke<void>("set_project_appearance", { path, ...mark });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "unknown command set_project_appearance") {
+      throw new Error("Update the Carbon server to change this project’s icon.");
+    }
+    throw error;
+  }
   setProjects((prev) => prev.map((project) => project.path === path ? { ...project, ...mark } : project));
 };
 

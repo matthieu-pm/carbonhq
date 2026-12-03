@@ -1,5 +1,6 @@
 import ProfileAppearancePicker from "@/components/settings/ProfileAppearancePicker";
 import ProjectAppearancePicker from "@/components/settings/ProjectAppearancePicker";
+import ProfileIcon from "@/components/ProfileIcon";
 import { DEFAULT_PROFILE_APPEARANCE, newProfileAppearance, profileAppearance, type ProfileAppearance, type ProfileAppearances } from "@/lib/profileAppearance";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
@@ -15,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import type { ProjectMark } from "@/lib/projectAppearance";
+import { projectAppearance, type ProjectMark } from "@/lib/projectAppearance";
 import { displayPath } from "@/lib/space";
 import type { Project } from "@/types/events";
 
@@ -229,7 +230,11 @@ export default function SpacesSettings({
                   label={`Reorder ${project.name}`}
                   onKeyDown={(e) => projectDrag.onGripKey(e, i)}
                 />
-                <ProjectAppearancePicker project={project} onSave={onProjectAppearanceChange} />
+                {detaching === project.path ? (
+                  <span className="grid size-7 shrink-0 place-items-center">
+                    <ProfileIcon appearance={projectAppearance(project)} className="size-4" />
+                  </span>
+                ) : <ProjectAppearancePicker project={project} onSave={onProjectAppearanceChange} />}
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate text-ui font-medium">{project.name}</span>
                   {/* Two projects can share a folder name, so the path is drawn

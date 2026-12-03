@@ -7,16 +7,15 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
-import { projectAppearance, projectMark, type ProjectAppearance } from "@/lib/projectAppearance";
+import { projectAppearance, projectMark, type ProjectAppearance, type ProjectMark } from "@/lib/projectAppearance";
 import { projectFolders, shortFolder } from "@/lib/projectFolders";
 import { LOCAL, qualify, serverOfPath, splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
 
-export type ProjectEdit = {
+export type ProjectEdit = ProjectMark & {
   name: string;
-  icon: string | null;
-  color: string | null;
+  replaceAppearance: boolean;
   /// Primary first.
   folders: string[];
 };
@@ -84,7 +83,10 @@ export default function EditProjectDialog({
     setSaving(true);
     setError(null);
     try {
-      await onSave(project.path, { name: name.trim(), ...projectMark(appearance), folders });
+      const mark = projectMark(appearance);
+      const original = projectMark(projectAppearance(project));
+      const replaceAppearance = mark.icon !== original.icon || mark.color !== original.color;
+      await onSave(project.path, { name: name.trim(), ...mark, folders, replaceAppearance });
       onOpenChange(false);
     } catch (e) {
       setError(String(e));
