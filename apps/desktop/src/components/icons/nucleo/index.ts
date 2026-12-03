@@ -69,3 +69,5 @@ export { PaperPlaneGlyph18 } from "./PaperPlaneGlyph18";
 export { ShieldGlyph18 } from "./ShieldGlyph18";
 export { StarGlyph18 } from "./StarGlyph18";
 export { QuickTimerOutline18 } from "./QuickTimerOutline18";
+export { QuickTimerGlyph18 } from "./QuickTimerGlyph18";
+export { PenNib2Glyph18 } from "./PenNib2Glyph18";
