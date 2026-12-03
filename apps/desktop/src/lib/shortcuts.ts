@@ -68,8 +68,6 @@ export const SHORTCUTS = [
   { id: "session.next", label: "Next session", group: "Sessions", chord: k("ArrowDown", { shift: true }) },
   { id: "group.prev", label: "Previous project", group: "Sessions", chord: k("ArrowUp", { alt: true }) },
   { id: "group.next", label: "Next project", group: "Sessions", chord: k("ArrowDown", { alt: true }) },
-  { id: "filter.prev", label: "Previous project filter", group: "Sessions", chord: k("ArrowLeft", { alt: true }) },
-  { id: "filter.next", label: "Next project filter", group: "Sessions", chord: k("ArrowRight", { alt: true }) },
   { id: "search", label: "Search sessions", group: "Sessions", chord: k("f") },
   { id: "nav.back", label: "Back", group: "Sessions", chord: k("[", { code: "BracketLeft" }) },
   { id: "nav.forward", label: "Forward", group: "Sessions", chord: k("]", { code: "BracketRight" }) },

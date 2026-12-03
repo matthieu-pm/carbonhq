@@ -1,0 +1,39 @@
+import type { Project } from "@/types/events";
+
+/// The primary folder first, then the extra ones. `folders` is absent on a
+/// project from a server older than multi-folder projects.
+export function projectFolders(project: Project): string[] {
+  return [project.path, ...(project.folders ?? [])];
+}
+
+/// Whether `path` is `folder` or inside it, on whole path segments, so
+/// `/x/app` never claims `/x/app2`. Mirrors `extra_folders_in` in Rust.
+export function within(path: string, folder: string): boolean {
+  if (path === folder) return true;
+  const base = folder.endsWith("/") ? folder : `${folder}/`;
+  return path.startsWith(base);
+}
+
+/// A folder as the hover card draws it: the home directory as `~`. Read off the
+/// path's shape rather than asked of the OS, since a remote project's home is
+/// the server's.
+export function shortFolder(path: string): string {
+  return path.replace(/^(\/Users|\/home)\/[^/]+(?=\/|$)/, "~");
+}
+
+/// The project a session's path belongs to: the one holding the deepest
+/// folder that contains it. Matching any folder, not only the primary, is what
+/// keeps a session listed under its project after the primary changes.
+export function projectOf(projects: Project[], path: string): Project | undefined {
+  let best: Project | undefined;
+  let depth = -1;
+  for (const project of projects) {
+    for (const folder of projectFolders(project)) {
+      if (folder.length > depth && within(path, folder)) {
+        best = project;
+        depth = folder.length;
+      }
+    }
+  }
+  return best;
+}

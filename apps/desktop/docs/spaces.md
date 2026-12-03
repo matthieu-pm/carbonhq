@@ -22,7 +22,7 @@ Formerly called Spaces. The UI now says Profiles; the `space` project field and 
 
 **The active space is read at the event, never held.** `announce` runs from a listener registered once, so a captured copy would be the space the app launched in for the rest of the run — hence `SPACE_KEY` and `readLocalStorage`, the same bargain `cycledModels` makes with the starred list.
 
-**Switching takes the screen with it**: the project filter resets, the composer moves to a project the new space holds, and a transcript from outside it is closed. Each only where it actually falls outside — a space holding both changes nothing but the list.
+**Switching takes the screen with it**: the composer moves to a project the new space holds, and a transcript from outside it is closed. Each only where it actually falls outside — a space holding both changes nothing but the list.
 
 **The switcher is a row of filled icons below the session list**, outside its scroll area and above the dev badge. It appears once a profile exists; Settings → Profiles is where profiles are discovered and created. All Profiles leads, followed by profiles in their saved order. The icons form a horizontal carousel between two chevron buttons. Each button switches to the previous or next profile, wrapping through All Profiles. The strip keeps the selected icon visible after switching or resizing. Faded edges show where more icons are hidden. Wraparound jumps to the other end without sweeping through every icon. Keyboard arrow keys move focus through the controls; Enter or Space activates the focused control, so passing over a profile never clears its notices.
 

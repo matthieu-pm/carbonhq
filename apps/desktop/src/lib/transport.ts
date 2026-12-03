@@ -75,6 +75,8 @@ function qualifyRecord(value: unknown, server: ServerId): unknown {
   for (const key of ["cwd", "projectPath", "path"]) {
     if (typeof out[key] === "string") out[key] = qualify(out[key] as string, server);
   }
+  // A project's extra folders.
+  if (Array.isArray(out.folders)) out.folders = out.folders.map((f) => (typeof f === "string" ? qualify(f, server) : f));
   if (Array.isArray(out.canvases)) out.canvases = out.canvases.map(file => ({ ...file, project: qualify(file.project, server) }));
   if (out.snapshot) out.snapshot = qualifyRecord(out.snapshot, server);
   if (typeof out.sessionId === "string") noteSession(out.sessionId, server);
@@ -91,6 +93,8 @@ const QUALIFIED = new Set([
   "remove_project",
   "set_project_space",
   "move_project",
+  "update_project",
+  "set_project_pinned",
   "retag_space",
   "list_session_index_items",
   "session_index_item",

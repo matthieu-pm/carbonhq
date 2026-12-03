@@ -6,9 +6,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { PROFILE_COLORS, PROFILE_ICONS, PROFILE_ICON_LABELS, type ProfileAppearance } from "@/lib/profileAppearance";
 import { cn } from "@/lib/utils";
 
-export default function ProfileAppearancePicker({ value, label, onChange }: {
+export default function ProfileAppearancePicker({ value, label, onChange, subject = "Profile" }: {
   value: ProfileAppearance;
   label: string;
+  /// What the mark belongs to, for the popover's own labels.
+  subject?: string;
   onChange: (value: ProfileAppearance) => void;
 }) {
   const colorIndex = PROFILE_COLORS.findIndex((color) => color.id === value.color);
@@ -28,10 +30,10 @@ export default function ProfileAppearancePicker({ value, label, onChange }: {
         <TooltipContent>Change icon and color</TooltipContent>
       </Tooltip>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={6} collisionPadding={12} aria-label="Profile icon and color"
+        <Popover.Content align="start" sideOffset={6} collisionPadding={12} aria-label={`${subject} icon and color`}
           onOpenAutoFocus={(event) => { event.preventDefault(); colors.refs.current[colorIndex]?.focus(); }}
           className="z-50 max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-md outline-none backdrop-blur-xl">
-          <div role="radiogroup" aria-label="Profile color" onKeyDown={colors.onKeyDown} className="grid grid-cols-8 gap-1">
+          <div role="radiogroup" aria-label={`${subject} color`} onKeyDown={colors.onKeyDown} className="grid grid-cols-8 gap-1">
             {PROFILE_COLORS.map((color, index) => (
               <button key={color.id} ref={(node) => { colors.refs.current[index] = node; }} type="button" role="radio" aria-label={color.label}
                 aria-checked={value.color === color.id} tabIndex={index === colorIndex ? 0 : -1}
@@ -43,7 +45,7 @@ export default function ProfileAppearancePicker({ value, label, onChange }: {
             ))}
           </div>
           <div className="my-3 h-px bg-hairline" />
-          <div role="radiogroup" aria-label="Profile icon" className="grid grid-cols-8 gap-1" onKeyDown={(event) => {
+          <div role="radiogroup" aria-label={`${subject} icon`} className="grid grid-cols-8 gap-1" onKeyDown={(event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const next = (iconIndex + (event.key === "ArrowDown" ? 8 : -8) + PROFILE_ICONS.length) % PROFILE_ICONS.length;

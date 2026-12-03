@@ -1,4 +1,5 @@
 import { Cog6ToothIcon } from "@heroicons/react/16/solid";
+import { HoverCard } from "radix-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
@@ -16,6 +17,22 @@ import {
   Undo2,
 } from "lucide-react";
 import ProfileSwitcher from "@/components/ProfileSwitcher";
+import EditProjectDialog from "@/components/sidebar/EditProjectDialog";
+import ProjectRow from "@/components/sidebar/ProjectRow";
+import { ScrollingTitle, SessionCard } from "@/components/sidebar/SessionHover";
+import { useWarmHoverCard } from "@/hooks/useWarmHoverCard";
+import { projectOf } from "@/lib/projectFolders";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import {
+  draftRuns,
+  isNested,
+  MORE_STEP,
+  PROJECT_ROWS,
+  projectMark,
+  sessionGroups,
+  shownRows,
+  type SessionListRow,
+} from "@/lib/sessionGroups";
 import type { ProfileAppearances } from "@/lib/profileAppearance";
 import Orb from "@/components/Orb";
 import CrewAvatar from "@/components/CrewAvatar";
@@ -33,17 +50,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import ShortcutKeys, { DigitKeys } from "@/components/ShortcutKeys";
-import { useSwipe } from "@/lib/swipe";
-import { playSwipeTick } from "@/lib/tick";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { Kbd } from "@/components/ui/kbd";
 import {
@@ -56,10 +63,10 @@ import { burstConfetti } from "@/lib/confetti";
 import { crewAvatarState } from "@/lib/crewAvatars";
 import type { ManualCheck } from "@/hooks/useUpdater";
 import { startSessionDrag, type DropTarget } from "@/lib/dragSession";
-import { basename, isToday, relativeTime } from "@/lib/format";
-import { groupName, members, type SplitGroup } from "@/lib/groups";
+import { isToday, relativeTime } from "@/lib/format";
+import { groupName, type SplitGroup } from "@/lib/groups";
 import { sessionBranch } from "@/lib/pr";
-import { projectLabel, serverConnected, serverName, useServers } from "@/lib/servers";
+import { serverConnected, serverName, useServers } from "@/lib/servers";
 import { LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
@@ -77,9 +84,12 @@ import type {
 /// only covers the field being *mounted* by that same press.
 export const SEARCH_INPUT_ID = "sidebar-search";
 
+/// Which projects the sidebar has open, by primary path.
+const CLOSED_PROJECTS_KEY = "ade.closedProjects";
+
 type SidebarProps = {
-  // Already scoped to `projectFilter` and to `search` by the caller, so the list
-  // and the ⌘⇧↑/↓ walk step through exactly the same rows.
+  // Already scoped to the space and to `search` by the caller, so the list and
+  // the ⌘⇧↑/↓ walk step through exactly the same rows.
   items: SessionIndexItem[];
   // The live search query. Owned by the caller, because the list it narrows is
   // the caller's — the ⌘⇧↑/↓ walk reads the same array, and a query kept in here
@@ -168,573 +178,23 @@ type SidebarProps = {
   profiles: string[];
   profileAppearances: ProfileAppearances;
   onProfileChange: (name: string | null) => void;
-  // `null` is every project, and it is the entry the filter opens on.
-  projectFilter: string | null;
-  onProjectFilterChange: (path: string | null) => void;
-  /// Steps the filter one entry, wrapping; a horizontal swipe over the sidebar
-  /// calls it once per swipe.
-  onStepProjectFilter: (delta: -1 | 1) => void;
   /// Starts a new task with the composer's project picker already on this
-  /// project — the only thing a project heading can offer, since the picker is
-  /// hidden once a session exists.
+  /// project, from the project row's pencil.
   onNewSessionInProject: (projectPath: string) => void;
+  /// The Edit project dialog's save. Throws, so the dialog can say why.
+  onUpdateProject: (
+    path: string,
+    edit: { name: string; icon: string | null; color: string | null; folders: string[] },
+  ) => Promise<void>;
+  onSetProjectPinned: (path: string, pinned: boolean) => void;
+  onRemoveProject: (path: string) => void;
+  /// Settles every chat named, from a project's menu.
+  onArchiveChats: (sessionIds: string[]) => void;
   updateStatus: UpdateStatus | null;
   updateManual: ManualCheck;
 };
 
-/// One drawn row: the session, how deep it sits, and the flags its connector
-/// rails are drawn from.
-type SessionListRow = {
-  item: SessionIndexItem;
-  /// Levels below the top. 0 is a root and draws no connector at all.
-  depth: number;
-  /// One entry per level *above* this row, saying whether that level's rail
-  /// carries on below it. The last entry is this row's own parent — false there
-  /// closes the line at the elbow, so a rail never runs on into an unrelated
-  /// session.
-  guides: boolean[];
-  /// This row opens a rail of its own for the rows under it.
-  opens: boolean;
-};
-
-/// The order the list is drawn in, with a session spawned by an agent sitting
-/// directly under the one that spawned it — and the depth and guide flags each
-/// row's rails are drawn from.
-///
-/// Order and rails come out of this one walk on purpose. Computing the rails
-/// separately would let the shape drawn down the left edge disagree with the
-/// order the rows are actually in, and a rail pointing at the wrong row says
-/// something false about who spawned what.
-///
-/// A child whose parent is not in `items` is drawn at the top level rather than
-/// hidden. That is the ordinary case, not an edge one: the parent may be
-/// archived, filtered to another project, or deleted outright, and a row that
-/// vanished with it would be unreachable — so it draws as a root, with no rail
-/// reaching for a parent that isn't there.
-///
-/// Depth is drawn rather than flattened: the cap allows a spawned session to
-/// spawn, so a grandchild exists, and it hangs off its own parent's rail while
-/// that parent still hangs off the root's.
-export function sessionRows(items: SessionIndexItem[]): SessionListRow[] {
-  const byRecency = (a: SessionIndexItem, b: SessionIndexItem) =>
-    Date.parse(b.modified) - Date.parse(a.modified);
-
-  const present = new Set(items.map((i) => i.sessionId));
-  const parentOf = (i: SessionIndexItem) =>
-    i.parentSessionId && present.has(i.parentSessionId) ? i.parentSessionId : null;
-
-  const children = new Map<string, SessionIndexItem[]>();
-  for (const item of items) {
-    const parent = parentOf(item);
-    if (!parent) continue;
-    const group = children.get(parent);
-    if (group) group.push(item);
-    else children.set(parent, [item]);
-  }
-
-  // Depth-first rather than one pass over roots and their direct children: the
-  // depth cap allows a spawned session to spawn, so a grandchild exists, and a
-  // single pass emitted neither it nor anything below it — the row simply
-  // vanished from the sidebar. Pinned by a test.
-  const rows: SessionListRow[] = [];
-  const seen = new Set<string>();
-
-  const walk = (item: SessionIndexItem, depth: number, guides: boolean[]) => {
-    if (seen.has(item.sessionId)) return;
-    seen.add(item.sessionId);
-    const row: SessionListRow = { item, depth, guides, opens: false };
-    rows.push(row);
-
-    // Filtered before the walk, not during it: the last *drawn* child is what
-    // closes the rail, and a cycle can leave a listed child already emitted
-    // elsewhere — counting it would run the rail on past the row it ends at.
-    const kids = (children.get(item.sessionId) ?? [])
-      .filter((child) => !seen.has(child.sessionId))
-      .sort(byRecency);
-    const before = rows.length;
-    kids.forEach((child, i) => {
-      walk(child, depth + 1, [...guides, i < kids.length - 1]);
-    });
-    row.opens = rows.length > before;
-  };
-
-  for (const root of [...items].filter((i) => !parentOf(i)).sort(byRecency)) {
-    walk(root, 0, []);
-  }
-
-  // A cycle in the index reaches no root, so its rows are still unemitted here.
-  // Appended rather than dropped: the sidebar losing a session is worse than
-  // drawing a strange order, and `seen` is what stops the walk itself hanging.
-  for (const stranded of [...items].sort(byRecency)) {
-    walk(stranded, 0, []);
-  }
-
-  return rows;
-}
-
-/// One run of rows drawn under a single heading, in the order the sidebar draws
-/// them.
-///
-/// Pinned is a kind of its own rather than another path, because it is the one
-/// group that spans projects — a path on it could only be a lie or a null, and
-/// either leaves the render guessing which sort of group it is holding.
-type SessionGroup =
-  | { kind: "pinned"; rows: SessionListRow[] }
-  | { kind: "group"; id: number; rows: SessionListRow[] }
-  | { kind: "project"; projectPath: string; rows: SessionListRow[] }
-  | { kind: "stage"; state: SessionState; rows: SessionListRow[] };
-
-/// What a run of rows is waiting on, strongest first.
-///
-/// Read off the same pair the sidebar rail and the dock badge already draw from
-/// — a session held behind a permission card or a question is `asking` even
-/// though the backend still reports it `in_progress`, and it is right to: the
-/// turn is open, it is only the agent that has stopped.
-/// A session mid-turn is deliberately not a state of its own. It is already
-/// saying so on its own row — the working indicator sits where the timestamp
-/// would be — and a run of its own moved a row twice for one piece of work,
-/// out on send and back on the turn ending.
-/// The PR stages read the sidebar's own marks, so they cost no `gh` call. An
-/// An open PR — ready to merge or not — is one stage, whether a turn is running
-/// or idle; one whose checks are still running sits near the bottom: nothing is
-/// asked of the reader until CI answers, and a merged one under that, its work
-/// landed, unread or working alike. `aside` is the reader's own "not now",
-/// and it sits under everything else.
-type SessionState =
-  | "asking"
-  | "unreadPr"
-  | "completed"
-  | "pr"
-  | "idle"
-  | "checks"
-  | "merged"
-  | "aside";
-
-/// Strongest first, which is also the order the runs are drawn in.
-const SESSION_STATES: SessionState[] = [
-  "asking",
-  "completed",
-  "idle",
-  "unreadPr",
-  "pr",
-  "checks",
-  "merged",
-  "aside",
-];
-
-/// Stages whose single-row runs may share a break, each in drawn order.
-const SHARED_BREAKS: SessionState[][] = [
-  ["asking", "completed"],
-  ["unreadPr", "pr", "checks", "merged"],
-];
-
-/// Three untouched days set a session aside without being asked.
-const ASIDE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
-
-/// Untouched long enough to count as set aside. Unsetting restamps
-/// `modified`, which is what lets an old one come back.
-// ponytail: read against the clock at render, so a row crosses the line on
-// the next re-render rather than on the minute; a timer if that ever shows.
-const stale = (item: SessionIndexItem) =>
-  Date.now() - Date.parse(item.modified) > ASIDE_AFTER_MS;
-
-/// The rows drawn in their project's aside run, and everything else.
-///
-/// Judged per row, so a child can go on its own. A row the reader set aside
-/// goes whatever its children are doing — the settle rule, where a parent
-/// leaves and its children stay. A stale row stays while anything below it is
-/// still moving, since that work hangs off it.
-function splitAside(
-  items: SessionIndexItem[],
-): [aside: SessionIndexItem[], rest: SessionIndexItem[]] {
-  const kids = new Map<string, SessionIndexItem[]>();
-  for (const item of items) {
-    if (!item.parentSessionId) continue;
-    const held = kids.get(item.parentSessionId);
-    if (held) held.push(item);
-    else kids.set(item.parentSessionId, [item]);
-  }
-
-  // Whether anything in this subtree is fresh and not set aside. Asked past a
-  // set-aside child, so a grandchild still working keeps its grandparent up.
-  // Seeded false before the children are asked, so a cycle in the index
-  // answers rather than recursing forever.
-  const memo = new Map<string, boolean>();
-  const moving = (item: SessionIndexItem): boolean => {
-    const known = memo.get(item.sessionId);
-    if (known !== undefined) return known;
-    memo.set(item.sessionId, false);
-    const v =
-      (!item.aside && !stale(item)) ||
-      (kids.get(item.sessionId) ?? []).some(moving);
-    memo.set(item.sessionId, v);
-    return v;
-  };
-
-  const aside: SessionIndexItem[] = [];
-  const rest: SessionIndexItem[] = [];
-  for (const item of items) (!item.aside && moving(item) ? rest : aside).push(item);
-  return [aside, rest];
-}
-
-/// How many rows a project needs before it is split at all.
-const STATE_SPLIT_MIN = 3;
-
-/// How many settled rows the window opens by, and opens by again at each edge.
-const SETTLED_STEP = 40;
-
-/// What the app has heard about every session this run.
-///
-/// Optional throughout, and its absence is not a default so much as a different
-/// question: the settled list asks "what did I finish", where these runs answer
-/// "what is happening now". So it passes none, every row comes back `idle`, and
-/// the grouping collapses to the one run per project it replaced.
-export type LiveSessions = {
-  statusBySession: Record<string, SessionStatus>;
-  asking: Set<string>;
-  prFor?: (repoPath: string, branch: string | null) => PrMark | undefined;
-};
-
-/// Live status wins over the item's own field, which is only as fresh as the
-/// last list fetch — but that field is what carries a `completed` across a
-/// restart, where the live map is empty.
-function sessionState(
-  item: SessionIndexItem,
-  live?: LiveSessions,
-): SessionState {
-  if (!live) return "idle";
-  if (live.asking.has(item.sessionId)) return "asking";
-  const mark = live.prFor?.(item.projectPath, sessionBranch(item));
-  const open = mark?.state === "OPEN" ? mark : undefined;
-  // A merged PR holds its session whatever the turn says: an unread answer or
-  // follow-up work there is minor work on something already landed.
-  if (!open && mark?.state === "MERGED") return "merged";
-  const status = live.statusBySession[item.sessionId] ?? item.status;
-  if (status === "completed") return open ? "unreadPr" : "completed";
-  if (!open) return "idle";
-  return open.checksState === "RUNNING" ? "checks" : "pr";
-}
-
-/// The items that draw in the Pinned group, and everything else.
-///
-/// A session is pinned-side when it *or an ancestor* is pinned, so a pinned
-/// session's children follow it out of its project's run — leaving them behind
-/// would split one nest across two headings and draw children under a parent
-/// that isn't there.
-///
-/// What falls out of that rule: the rest is closed under parentage, since
-/// nothing with a pinned ancestor can stay in it. So both halves hold whole
-/// nests, and [`sessionRows`] draws each half's own roots at depth 0 — a pinned
-/// child whose parent stayed behind reaches the Pinned group as a root, with no
-/// rail reaching for a row drawn somewhere else entirely.
-function splitPinned(
-  items: SessionIndexItem[],
-): [pinned: SessionIndexItem[], rest: SessionIndexItem[]] {
-  const byId = new Map(items.map((i) => [i.sessionId, i]));
-
-  const underPin = (item: SessionIndexItem) => {
-    // The reader's own "not now" outranks a pin it only inherits.
-    if (item.aside) return false;
-    // Guarded like the walk itself: a cycle in the index has to cost a strange
-    // grouping, never a hung sidebar.
-    const seen = new Set<string>();
-    let at: SessionIndexItem | undefined = item;
-    while (at && !seen.has(at.sessionId)) {
-      if (at.pinned) return true;
-      seen.add(at.sessionId);
-      at = at.parentSessionId ? byId.get(at.parentSessionId) : undefined;
-    }
-    return false;
-  };
-
-  const pinned: SessionIndexItem[] = [];
-  const rest: SessionIndexItem[] = [];
-  for (const item of items) (underPin(item) ? pinned : rest).push(item);
-  return [pinned, rest];
-}
-
-/// [`sessionRows`] gathered into stages — or, in the settled list, under each
-/// project — with the reader's own pins led out into a group of their own.
-///
-/// **Pinned leads, whatever the project order says.** It is the one group built
-/// by hand, and a pick that sorted in with the rest would be no easier to find
-/// than the rows it was made out of. It spans projects besides, so there is no
-/// place in that order for it to take. A pinned session draws there and nowhere
-/// else — drawn twice, the reader has to work out which copy is the one they
-/// pinned.
-///
-/// A project filter needs nothing here: the caller narrows `items` before this
-/// sees them, so the Pinned group holds that project's pins alone and opens no
-/// group at all when it holds none.
-///
-/// **The live list is one run per [`SessionState`], in that order, across every
-/// project and under no heading** — the break between runs is the whole signal.
-/// Rows inside a run stay newest-first, and a nest stays whole under its root.
-export function sessionGroups(
-  items: SessionIndexItem[],
-  projects: Project[] = [],
-  live?: LiveSessions,
-  settled = false,
-  splits: SplitGroup[] = [],
-): SessionGroup[] {
-  // A split group is drawn as its own run, in grid order, and its members
-  // nowhere else — not under their project, not under Pinned. Rows only, no
-  // rails: a member's children stay under the project, since dragging a parent
-  // into a grid did not open its children there. Pulled out first, so a pinned
-  // member draws in its group rather than twice.
-  const byId = new Map(items.map((i) => [i.sessionId, i]));
-  const inSplit = new Set(splits.flatMap((g) => members(g)));
-  const splitRuns: SessionGroup[] = splits.flatMap((g) => {
-    const rows = members(g)
-      .map((id) => byId.get(id))
-      .filter((i): i is SessionIndexItem => Boolean(i))
-      .map((item) => ({ item, depth: 0, guides: [], opens: false }));
-    return rows.length ? [{ kind: "group" as const, id: g.id, rows }] : [];
-  });
-  const ungrouped = items.filter((i) => !inSplit.has(i.sessionId));
-
-  // A pin is what the reader keeps in reach while they work, so it says nothing
-  // in a history — every row there is already done with. Settled draws its pins
-  // under their own projects like any other row.
-  const [pinned, rest] = settled ? [[], ungrouped] : splitPinned(ungrouped);
-
-  // The settled list is a history, so nothing in it is set aside. Split
-  // before the walk, so an aside child whose parent stayed is drawn as a root
-  // in its own run rather than reaching for a rail that isn't there.
-  const [asideItems, activeItems] = live ? splitAside(rest) : [[], rest];
-
-  // Every subtree the walk emits opens with its own root, so a depth-0 row is
-  // where one nest ends and the next begins.
-  const nestsOf = (list: SessionIndexItem[]) => {
-    const nests: SessionListRow[][] = [];
-    for (const row of sessionRows(list)) {
-      if (row.depth === 0 || nests.length === 0) nests.push([]);
-      nests[nests.length - 1].push(row);
-    }
-    return nests;
-  };
-
-  // A nest takes the strongest state anything in it holds, so a child blocked on
-  // a question carries its parent up with it. Ranking on the root alone would
-  // leave the run that says "these want you" silent about the only session in it
-  // that does.
-  const nestState = (nest: SessionListRow[]) =>
-    SESSION_STATES[
-      Math.min(
-        ...nest.map((row) => SESSION_STATES.indexOf(sessionState(row.item, live))),
-      )
-    ];
-
-  const pinnedRows = sessionRows(pinned);
-  const lead: SessionGroup[] = [
-    ...splitRuns,
-    ...(pinnedRows.length ? [{ kind: "pinned" as const, rows: pinnedRows }] : []),
-  ];
-
-  // The settled list is a history, so it keeps one run per project under its
-  // heading — the question asked of it is "what did I finish in this repo".
-  if (!live) return [...lead, ...projectRuns(nestsOf(rest), projects)];
-
-  // The live list is stages on top, workspace-wide. Split per project, the
-  // answer to "what wants me" was scattered under every heading, and past three
-  // rows nobody could read it. Rows inside a stage stay newest-first.
-  const byState = new Map<SessionState, SessionListRow[]>();
-  const file = (state: SessionState, rows: SessionListRow[]) =>
-    byState.set(state, [...(byState.get(state) ?? []), ...rows]);
-  const held = nestsOf(activeItems);
-  // A short list draws as one run. The split earns its break by making a long
-  // list quicker to scan, and there is nothing to scan in two rows.
-  const flat = held.flat();
-  if (flat.length < STATE_SPLIT_MIN) {
-    if (flat.length) file(nestState(flat), flat);
-  } else {
-    for (const nest of held) file(nestState(nest), nest);
-    // A run of one row between two breaks reads as a heading rather than as a
-    // row. So neighbouring single-row stages in one family share a break: the
-    // row's own mark — yellow, green, the PR glyph, the checks spinner — tells
-    // them apart. A stage with nothing in it is skipped, since on screen its
-    // neighbours touch.
-    for (const family of SHARED_BREAKS) {
-      let into: SessionListRow[] | undefined;
-      for (const state of family) {
-        const rows = byState.get(state);
-        if (!rows) continue;
-        if (rows.length > 1) into = undefined;
-        else if (into) {
-          into.push(...rows);
-          byState.delete(state);
-        } else into = rows;
-      }
-    }
-  }
-  const aside = nestsOf(asideItems).flat();
-  if (aside.length) file("aside", aside);
-
-  return [
-    ...lead,
-    ...SESSION_STATES.flatMap((state) => {
-      const rows = byState.get(state);
-      return rows ? [{ kind: "stage" as const, state, rows }] : [];
-    }),
-  ];
-}
-
-/// The settled list's runs: one per project, under its heading.
-///
-/// **Order is the project list's own**, not the recency of the sessions inside
-/// it, so headings the eye has learned the position of hold still. A project no
-/// longer attached goes after the attached ones in first-appearance order —
-/// not one shared sentinel, which would let two unattached projects interleave.
-///
-/// Grouped on the root rather than on the row: a spawned session hangs off its
-/// parent wherever its own `projectPath` points, and splitting one nest across
-/// two headings would draw a child under a parent that isn't there.
-function projectRuns(nests: SessionListRow[][], projects: Project[]): SessionGroup[] {
-  const byPath = new Map<string, SessionListRow[]>();
-  for (const nest of nests) {
-    const path = nest[0].item.projectPath;
-    byPath.set(path, [...(byPath.get(path) ?? []), ...nest]);
-  }
-  const seen = new Map([...byPath.keys()].map((path, i) => [path, i]));
-  const rank = new Map(projects.map((p, i) => [p.path, i]));
-  const place = (path: string) => rank.get(path) ?? projects.length + seen.get(path)!;
-  return [...byPath]
-    .sort(([a], [b]) => place(a) - place(b))
-    .map(([projectPath, rows]) => ({ kind: "project" as const, projectPath, rows }));
-}
-
-/// The order alone, for callers that only step through it.
-///
-/// Exported because the ⌘⇧↑/↓ shortcut walks the same sequence, and a second
-/// comparator would let the two disagree about which row is "next" — worse when
-/// the sidebar is collapsed and nothing on screen shows the order being walked.
-/// Grouped for the same reason: the shortcut has to step past a heading the way
-/// the eye does, so it takes the same project list the headings are ordered by —
-/// and it steps the pins first, because that is where the eye starts too. Live
-/// status rides along for the same reason: a session that just finished moves
-/// into its own run on screen, and a walk reading it where it used to be would
-/// step past the row the reader is looking at.
-export function sortSessions(
-  items: SessionIndexItem[],
-  projects: Project[] = [],
-  live?: LiveSessions,
-  settled = false,
-  splits: SplitGroup[] = [],
-): SessionIndexItem[] {
-  return sessionGroups(items, projects, live, settled, splits).flatMap((group) =>
-    group.rows.map((row) => row.item),
-  );
-}
-
-/// A project's drafts, drawn as one run of their own.
-type DraftRun = { kind: "drafts"; projectPath: string; drafts: Draft[] };
-
-/// The session runs with each project's drafts placed as the first run under
-/// it — where the session will sit once it starts. A project holding drafts
-/// and no sessions gets a run of its own at its place in the project order,
-/// and an unattached one goes last.
-///
-/// Apart from [`sessionGroups`] so the ⌘⇧↑/↓ walk, which reads that, steps
-/// sessions alone: a draft opens the composer, not a transcript.
-export function placeDrafts(
-  groups: SessionGroup[],
-  drafts: Draft[],
-  projects: Project[] = [],
-): (SessionGroup | DraftRun)[] {
-  const byPath = new Map<string, Draft[]>();
-  for (const draft of [...drafts].sort((a, b) => b.created.localeCompare(a.created))) {
-    byPath.set(draft.projectPath, [...(byPath.get(draft.projectPath) ?? []), draft]);
-  }
-  const rank = (path: string) => {
-    const i = projects.findIndex((p) => p.path === path);
-    return i < 0 ? Infinity : i;
-  };
-  const run = (projectPath: string): DraftRun => ({
-    kind: "drafts",
-    projectPath,
-    drafts: byPath.get(projectPath)!,
-  });
-
-  const withSessions = new Set(
-    groups.flatMap((g) => (g.kind === "project" ? [g.projectPath] : [])),
-  );
-  const alone = [...byPath.keys()]
-    .filter((path) => !withSessions.has(path))
-    .sort((a, b) => rank(a) - rank(b));
-  const placed = new Set<string>();
-  const out: (SessionGroup | DraftRun)[] = [];
-  for (const group of groups) {
-    if (group.kind === "project") {
-      while (alone.length && rank(alone[0]) < rank(group.projectPath)) {
-        out.push(run(alone.shift()!));
-      }
-      if (byPath.has(group.projectPath) && !placed.has(group.projectPath)) {
-        placed.add(group.projectPath);
-        out.push(run(group.projectPath));
-      }
-    }
-    out.push(group);
-  }
-  return [...out, ...alone.map(run)];
-}
-
-/// That same order one run per step, for the chord that walks runs rather than
-/// rows: a split group, Pinned, a stage, or a settled project.
-export function sessionUnits(
-  items: SessionIndexItem[],
-  projects: Project[] = [],
-  live?: LiveSessions,
-  settled = false,
-  splits: SplitGroup[] = [],
-): SessionIndexItem[][] {
-  return sessionGroups(items, projects, live, settled, splits).map((group) =>
-    group.rows.map((row) => row.item),
-  );
-}
-
-/// The rows a query leaves on screen, matched on `title` alone.
-///
-/// Applied *before* grouping, so a heading only draws where a group still holds
-/// a row, and before `sortSessions` flattens the result, so ⌘⇧↑/↓ steps exactly
-/// the rows drawn.
-///
-/// That ordering is what settles the pins too, and it needs no code of its own:
-/// [`splitPinned`] sees the narrowed list, so a pin that matches stays in the
-/// Pinned group and one that doesn't goes with every other row that didn't
-/// match. Moving a matching pin down into its project's run would say the pin
-/// had been dropped, and which rows the reader chose is the one thing that
-/// group exists to say.
-///
-/// Substring and case-insensitive, deliberately no more than that. Fuzzy
-/// matching ranks, and a ranked list cannot stay in the recency order the rails
-/// are drawn from — a child would sit under whatever scored above it rather
-/// than under its parent. The titles here are one line of the reader's own
-/// words, so a substring finds them.
-///
-/// A blank query hands the same array back, identity included, so the memo over
-/// this holds while nothing is being searched for.
-///
-/// Narrows what is already on screen: the caller passes the list `projectFilter`
-/// and the active/settled split have already scoped, and search never reaches
-/// past either.
-export function filterSessions(
-  items: SessionIndexItem[],
-  query: string,
-): SessionIndexItem[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return items;
-  return items.filter((item) => item.title.toLowerCase().includes(needle));
-}
-
-/// Whether a row has a parent to detach from, judged the same way
-/// [`sessionRows`] places it — a parent that isn't on screen means the row is
-/// drawn at the top level, so the menu item can never offer to cut a link the
-/// list doesn't draw.
-export function isNested(item: SessionIndexItem, items: SessionIndexItem[]): boolean {
-  return Boolean(
-    item.parentSessionId && items.some((i) => i.sessionId === item.parentSessionId),
-  );
-}
+export { filterSessions, isNested, sessionUnits, sortSessions } from "@/lib/sessionGroups";
 
 /// Sidebar toggle. Lives outside `Sidebar` because a collapsed sidebar renders
 /// nothing at all — the button has to survive its own pane disappearing, so the
@@ -862,11 +322,12 @@ export default function Sidebar({
   profiles,
   profileAppearances,
   onProfileChange,
-  projectFilter,
   onDetach,
-  onProjectFilterChange,
-  onStepProjectFilter,
   onNewSessionInProject,
+  onUpdateProject,
+  onSetProjectPinned,
+  onRemoveProject,
+  onArchiveChats,
   updateStatus,
   updateManual,
   drafts,
@@ -878,36 +339,55 @@ export default function Sidebar({
 }: SidebarProps) {
   const { style, handle } = useSidebarResize({ reserveChatSpace: !collapsed && !floating });
 
-  // Recency-ordered, with agent-spawned sessions nested under the one that
-  // spawned them, and each row carrying the flags its connector rails are drawn
-  // from — then gathered under the project it belongs to, in the project list's
-  // own order, so the all-projects view reads as one list per repo and the
-  // headings hold still while its sessions work.
-  // The settled list is a history, not a worklist, so it asks for no live
-  // reading and comes back as one run per project — see [`LiveSessions`].
+  // The settled list is a history, so it asks for no live reading: nothing
+  // there leads as pinned or sinks as set aside. See [`LiveSessions`].
   const live = useMemo(
-    () =>
-      archivedShown
-        ? undefined
-        : { statusBySession, asking: askingSessions, prFor },
-    [archivedShown, statusBySession, askingSessions, prFor],
+    () => (archivedShown ? undefined : { statusBySession, asking: askingSessions }),
+    [archivedShown, statusBySession, askingSessions],
   );
-  // No split runs in the settled list, for the reason it draws no Pinned group.
+  const searching = search.trim() !== "";
+  // No split runs in the settled list. A project with no chats is drawn only in
+  // the live list, where it is a way in to a new chat.
   const groups = useMemo(
-    () => sessionGroups(items, projects, live, archivedShown, archivedShown ? [] : splits),
-    [items, projects, live, archivedShown, splits],
+    () => sessionGroups(items, projects, live, archivedShown ? [] : splits, !archivedShown && !searching),
+    [items, projects, live, archivedShown, splits, searching],
   );
   const rowCount = useMemo(
     () => groups.reduce((n, group) => n + group.rows.length, 0),
     [groups],
   );
 
-  // The settled list only ever grows, and every row in it mounts a context
-  // menu, a PR mark and an orb — so it draws a window that opens as the reader
-  // scrolls rather than mounting a whole history at once. The active list is a
-  // worklist and stays whole. Paging the read itself would buy nothing: the
-  // index is one file parsed whole however few entries are asked for.
-  const [settledLimit, setSettledLimit] = useState(SETTLED_STEP);
+  // Which projects are closed, by primary path, `""` being Other. Closed is
+  // what gets stored so a project starts open, and the first launch on this
+  // sidebar shows chats rather than a column of folded names. Remembered
+  // across launches, and shared by the live and settled lists.
+  const [closedList, setClosedList] = useLocalStorage<string[]>(CLOSED_PROJECTS_KEY, []);
+  const closedSet = useMemo(() => new Set(closedList), [closedList]);
+  const setOpen = (key: string, open: boolean) =>
+    setClosedList((list) => (open ? list.filter((k) => k !== key) : list.includes(key) ? list : [...list, key]));
+  // How many rows each open project shows. In memory: closing a project resets
+  // it, and a launch starts every project short.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const toggle = (key: string) => {
+    const open = closedSet.has(key);
+    setOpen(key, open);
+    if (!open) setLimits(({ [key]: _, ...rest }) => rest);
+  };
+
+  // Selecting a chat in a closed project opens it, so ⌘⇧↑/↓ or a notice never
+  // lands on a row nobody can see. Once per selection: the reader closing that
+  // project again is a choice that has to stick. Keyed on the rows too, since a
+  // new session is selected before its row reaches the index.
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedSessionId || revealed.current === selectedSessionId) return;
+    const group = groups.find((g) => g.kind !== "group" && g.rows.some((r) => r.item.sessionId === selectedSessionId));
+    if (!group || group.kind === "group") return;
+    revealed.current = selectedSessionId;
+    setOpen(group.kind === "project" ? group.project.path : "", true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSessionId, groups]);
+
   const listRef = useRef<HTMLDivElement>(null);
   // Overlay scrollbars (macOS "Automatic") reserve no gutter, so the list
   // needs right padding of its own. Measured when the list mounts, which a
@@ -917,118 +397,30 @@ export default function Sidebar({
     const el = listRef.current;
     if (el) setNoGutter(el.offsetWidth === el.clientWidth);
   }, [collapsed]);
-  // Reset on the press, not on the rows landing: the request moves first, so
-  // the window is already at its first step by the time the settled rows
-  // arrive, and the read's commit draws one step rather than wherever the
-  // reader last scrolled to and then a second commit at the step. The scroll
-  // offset goes with it, or a shorter list opens clamped to its bottom edge
-  // and the observer there opens the next step at once.
   useEffect(() => {
-    setSettledLimit(SETTLED_STEP);
     listRef.current?.scrollTo({ top: 0 });
-  }, [archivedRequested, search, projectFilter, space]);
+  }, [archivedRequested, space, draftsShown]);
 
-  // ⌘⇧↑/↓ steps every row the walk knows about, drawn or not, so a step past
-  // the window opens it far enough to draw what it landed on — otherwise the
-  // selection moves with nothing in the sidebar saying where to.
-  useEffect(() => {
-    if (!archivedShown || !selectedSessionId) return;
-    let n = 0;
-    for (const group of groups) {
-      for (const row of group.rows) {
-        if (row.item.sessionId === selectedSessionId) {
-          if (n >= settledLimit)
-            setSettledLimit(Math.ceil((n + 1) / SETTLED_STEP) * SETTLED_STEP);
-          return;
-        }
-        n += 1;
-      }
-    }
-  }, [archivedShown, selectedSessionId, groups, settledLimit]);
-
-  // A prefix of `groups`, so a run keeps its key as the window opens.
-  const drawn = useMemo(() => {
-    if (!archivedShown || rowCount <= settledLimit) return groups;
-    let left = settledLimit;
-    const out: SessionGroup[] = [];
-    for (const group of groups) {
-      if (left <= 0) break;
-      out.push(group.rows.length <= left ? group : { ...group, rows: group.rows.slice(0, left) });
-      left -= group.rows.length;
-    }
-    return out;
-  }, [groups, archivedShown, settledLimit, rowCount]);
-  const more = archivedShown && rowCount > settledLimit;
-  const runs = useMemo(
-    () => (draftsShown ? placeDrafts([], drafts, projects) : drawn),
-    [draftsShown, drawn, drafts, projects],
-  );
-
-  // A window the list does not overflow fires no scroll event, so scrolling
-  // alone strands every row past the first step on a tall screen — and on a
-  // sidebar dragged wider, where the rows the reader can see stay the same but
-  // the question is asked again. The observer asks it at every size the list is
-  // drawn at, and `settledLimit` in the deps is what lets one step follow
-  // another until the list overflows or runs out.
-  const openMore = () => {
-    const el = listRef.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 240)
-      setSettledLimit((n) => n + SETTLED_STEP);
-  };
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el || !more) return;
-    openMore();
-    const observer = new ResizeObserver(openMore);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [more, settledLimit]);
-
-  // Keys for a run's own break and heading. Rows are keyed by session id
-  // alone, as siblings across every run, so these may change freely.
-  const groupKeys = useMemo(
-    () =>
-      runs.map((group) => {
-        if (group.kind === "pinned") return "pinned";
-        if (group.kind === "group") return `group ${group.id}`;
-        if (group.kind === "stage") return `stage ${group.state}`;
-        return `${group.kind} ${group.projectPath}`;
-      }),
-    [runs],
-  );
-
-  // A session under a repo nobody attached still has a project, so the folder
-  // name stands in rather than the heading being dropped — the row has to sit
-  // under something.
   // Read for the re-render alone: a server dropping or coming back moves the
-  // dimming on its rows and headings.
+  // dimming on its rows and projects.
   useServers();
   const offline = (path: string) => !serverConnected(serverOfPath(path));
+  const serverLabel = (path: string) =>
+    serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;
 
-  const projectName = useMemo(() => {
-    const named = new Map(projects.map((p) => [p.path, p.name]));
-    return (path: string) =>
-      named.get(path) ?? basename(path);
-  }, [projects]);
+  const [editing, setEditing] = useState<Project | null>(null);
+  const statusOf = (item: SessionIndexItem) => statusBySession[item.sessionId] ?? item.status;
 
   // A filtered list that comes up empty is a different fact from an empty app,
-  // and saying "No tasks yet" over a filter reads as data loss. The query leads
-  // where there is one: it is the filter the reader is holding in their hands,
-  // where the project and the settled split were already on screen.
+  // and saying "No tasks yet" over a search reads as data loss.
   const emptyText = draftsShown
-    ? search.trim()
+    ? searching
       ? `No drafts matching "${search.trim()}".`
-      : projectFilter
-        ? "No drafts in this project."
-        : space
-          ? `No drafts in ${space}.`
-          : "No drafts yet."
-    : search.trim()
-    ? `No tasks matching "${search.trim()}".`
-    : projectFilter
-      ? archivedShown
-        ? "Nothing settled in this project."
-        : "No tasks in this project."
+      : space
+        ? `No drafts in ${space}.`
+        : "No drafts yet."
+    : searching
+      ? `No tasks matching "${search.trim()}".`
       : space
         ? archivedShown
           ? `Nothing settled in ${space}.`
@@ -1037,33 +429,166 @@ export default function Sidebar({
           ? "Nothing settled yet."
           : "No tasks yet.";
 
-  const asideRef = useRef<HTMLElement>(null);
-  // The step ticks for itself, in `App`, where the chords land too.
-  useSwipe(asideRef, onStepProjectFilter);
+  const sessionRow = (
+    { item, depth, guides, opens }: SessionListRow,
+    aside: boolean,
+  ) => (
+    <SessionRow
+      key={item.sessionId}
+      item={item}
+      depth={depth}
+      guides={guides}
+      opens={opens}
+      status={statusOf(item)}
+      asking={askingSessions.has(item.sessionId)}
+      pr={prFor(item.projectPath, sessionBranch(item))}
+      active={item.sessionId === selectedSessionId}
+      // The settled list is a history, and the question asked of it is "what
+      // did I finish today" — so everything older is held back rather than
+      // filtered out. A row on a server that dropped stays listed — its agent
+      // is still running there — and fades with its project.
+      faded={(archivedShown && !isToday(item.modified)) || offline(item.cwd)}
+      aside={!archivedShown && (aside || Boolean(item.aside))}
+      // Nothing refreshes marks over here: the archived view asks for no
+      // repos, so its rows draw from a cache nothing will update.
+      marksLive={!archivedShown}
+      nested={isNested(item, items)}
+      // A pin only places a nest's root, so on a child it would move nothing.
+      inheritsPin={depth > 0 && !item.pinned}
+      onSelect={onSelect}
+      onPrefetch={onPrefetch}
+      onDragStart={
+        !archivedShown
+          ? (e) => startSessionDrag(e, item.sessionId, item.title, onDropSession)
+          : undefined
+      }
+      onSetFlags={onSetFlags}
+      onFork={onFork}
+      onDelete={onDelete}
+      onDetach={onDetach}
+      onMarkUnread={onMarkUnread}
+      project={projectOf(projects, item.projectPath) ?? null}
+      server={serverLabel(item.cwd)}
+    />
+  );
+
+  const list = (): React.ReactNode[] => {
+    if (draftsShown) {
+      return draftRuns(drafts, projects).flatMap((run, index) => {
+        const key = run.project?.path ?? "";
+        return [
+          index > 0 && <div key={`gap ${key}`} aria-hidden className="h-4 shrink-0" />,
+          <HeadingRow
+            key={`heading ${key}`}
+            label={run.project ? run.project.name : "Other"}
+            onClick={run.project ? () => onNewSessionInProject(run.project!.path) : undefined}
+            server={run.project ? serverLabel(run.project.path) : null}
+            offline={run.project ? offline(run.project.path) : false}
+          />,
+          ...run.drafts.map((draft) => (
+            <DraftRow
+              key={draft.id}
+              draft={draft}
+              active={draft.id === openDraftId}
+              onOpen={onOpenDraft}
+              onDelete={onDeleteDraft}
+            />
+          )),
+        ];
+      });
+    }
+
+    // One flat list of siblings rather than a fragment per run, so a row keeps
+    // its key when it moves between runs: under a fragment it remounted,
+    // closing an open menu and re-running the active row's `scrollIntoView`.
+    return groups.flatMap((group, index) => {
+      if (group.kind === "group") {
+        return [
+          index > 0 && <div key={`gap group ${group.id}`} aria-hidden className="h-4 shrink-0" />,
+          <HeadingRow key={`heading group ${group.id}`} label={groupName(group)} />,
+          ...group.rows.map((row) => sessionRow(row, false)),
+          <div key={`after group ${group.id}`} aria-hidden className="h-4 shrink-0" />,
+        ];
+      }
+
+      const project = group.kind === "project" ? group.project : null;
+      const key = project?.path ?? "";
+      // A search opens every project holding a match, all of it.
+      const open = searching || !closedSet.has(key);
+      const shown = !open
+        ? []
+        : searching
+          ? group.rows
+          : shownRows(group.rows, limits[key] ?? PROJECT_ROWS, selectedSessionId);
+      const hidden = group.rows.length - shown.length;
+      const settleable = group.rows.filter(
+        ({ item }) => !item.archived && statusOf(item) !== "in_progress",
+      );
+
+      return [
+        <ProjectRow
+          key={`project ${key}`}
+          project={project}
+          label={project ? project.name : "Other"}
+          server={project ? serverLabel(project.path) : null}
+          offline={project ? offline(project.path) : false}
+          open={open}
+          onToggle={() => toggle(key)}
+          mark={archivedShown ? null : projectMark(group.rows, statusOf, askingSessions)}
+          chats={group.rows.length}
+          actions={
+            project
+              ? {
+                  onNewChat: () => onNewSessionInProject(project.path),
+                  onEdit: () => setEditing(project),
+                  onTogglePin: () => onSetProjectPinned(project.path, !project.pinned),
+                  onArchiveChats:
+                    !archivedShown && settleable.length
+                      ? () => onArchiveChats(settleable.map(({ item }) => item.sessionId))
+                      : undefined,
+                  onRemove: () => onRemoveProject(project.path),
+                }
+              : undefined
+          }
+        />,
+        // Indented under the project's name, so the chats read as inside it.
+        ...shown.map((row) => (
+          <div key={row.item.sessionId} className="pl-6">
+            {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom)}
+          </div>
+        )),
+        open && group.rows.length === 0 && (
+          <p key={`empty ${key}`} className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">
+            No chats yet
+          </p>
+        ),
+        open && hidden > 0 && (
+          <button
+            key={`more ${key}`}
+            type="button"
+            onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
+            className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
+          >
+            Show more
+          </button>
+        ),
+        open && <div key={`after ${key}`} aria-hidden className="h-2 shrink-0" />,
+      ];
+    });
+  };
 
   // Collapsed is nothing at all, not a rail. The toggle moves to the app header
   // in that state, which is the one row present either way.
   if (collapsed) return null;
 
+  const rows = list();
+
   return (
-    <aside
-      className="relative flex shrink-0 flex-col"
-      style={style}
-      ref={asideRef}
-    >
+    <aside className="relative flex shrink-0 flex-col" style={style}>
       {!floating && handle}
       {/* `px-1.5` on the buttons rather than `size="sm"`'s `px-2.5`, so their
-          icons land on the same 12px inset as the toggle above.
-
-          All three are drawn as session rows: `/80` text and `--sidebar-accent`
-          at half strength under the cursor, which is exactly what an unselected
-          row in the list below carries. They were `/70` with `ghost`'s own
-          `hover:bg-muted` and `hover:text-foreground`, which made them a second
-          kind of control in a pane that is otherwise one list — the fill was a
-          different colour from the row directly beneath them and the label
-          brightened where a row's does not. The dark hover is named too, since
-          `dark:hover:bg-muted/50` on the variant out-specifies an unprefixed
-          `hover:` and `tailwind-merge` cannot fold the two together. */}
+          icons land on the same 12px inset as the toggle above. Drawn as
+          session rows, so the pane reads as one list. */}
       <div className="flex flex-col gap-px px-2 pt-3">
         <Button
           variant="ghost"
@@ -1080,19 +605,16 @@ export default function Sidebar({
           onChange={onSearchChange} id={SEARCH_INPUT_ID} label="Search tasks" />
       </div>
 
-      {/* The filter is where project grouping went. */}
-      <div className="mt-4 flex items-start justify-between py-1 pr-2 pl-3">
-        <ProjectFilter
-          projects={projects}
-          value={projectFilter}
-          onChange={onProjectFilterChange}
-        />
+      <div className="mt-4 flex items-center justify-between py-1 pr-2 pl-3">
+        <span className="text-ui text-muted-foreground">
+          {draftsShown ? "Drafts" : archivedShown ? "Settled" : "Projects"}
+        </span>
 
         <div className="flex items-center gap-0.5">
-          {/* Same bargain as settled beside it: the glyph names where the press
-              goes, so it swaps to `Undo2` while the drafts are what is shown.
-              A dashed circle, Linear's backlog shape in lucide's stroke: not yet on
-              anybody's list is what a draft is. */}
+          {/* The glyph names where the press goes, so it swaps to `Undo2`
+              while the drafts are what is shown. A dashed circle, Linear's
+              backlog shape in lucide's stroke: not yet on anybody's list is
+              what a draft is. */}
           <Tooltip delayDuration={700}>
             <TooltipTrigger asChild>
               <Button
@@ -1110,10 +632,8 @@ export default function Sidebar({
             </TooltipContent>
           </Tooltip>
 
-          {/* The icon names the destination, not the current view: `CheckCheck`
-              (the row control's single `Check`, doubled — every settled one) goes
-              to the settled list, `Undo2` comes back. A pressed state on one icon
-              can't say that on its own, so the glyph swaps instead. */}
+          {/* `CheckCheck` (the row control's single `Check`, doubled — every
+              settled one) goes to the settled list, `Undo2` comes back. */}
           <Tooltip delayDuration={700}>
             <TooltipTrigger asChild>
               <Button
@@ -1142,142 +662,17 @@ export default function Sidebar({
           "scrollbar-overlay flex min-h-0 flex-1 flex-col gap-px overflow-y-auto pb-3 pl-2",
           noGutter ? "pr-2" : "pr-0",
         )}
-        // Nearing the bottom opens the settled window further. Bound to the
-        // container that already scrolls rather than to a sentinel row and an
-        // observer, which is one more thing to mount per step.
-        onScroll={more ? openMore : undefined}
       >
-        {runs.length === 0 ? (
+        {rows.every((r) => !r) ? (
           <p className="px-2 py-6 text-ui text-muted-foreground">{emptyText}</p>
         ) : (
-          runs.flatMap((group, index) => {
-            // A project heading is drawn only where the list spans projects:
-            // under a filter the label above already names the one project
-            // every row belongs to, and a heading repeating it would be a
-            // second copy of the same fact. Pinned is never dropped — it names
-            // a set the reader made themselves, which nothing else on screen
-            // says. Word only, no icon and no count, like the project headings
-            // it sits above. A stage names nothing: the break is the signal.
-            const underProject = group.kind === "project" || group.kind === "drafts";
-
-            const heading =
-              group.kind === "pinned"
-                ? "Pinned"
-                : group.kind === "group"
-                  ? groupName(group)
-                  : underProject && projectFilter === null
-                  ? projectName(group.projectPath)
-                  : null;
-
-            // One flat list of siblings rather than a fragment per run, so a
-            // row keeps its key across runs: a session changing stage moves,
-            // where under a fragment it — and every row whose run was rekeyed —
-            // remounted, closing an open menu and re-running the active row's
-            // `scrollIntoView`.
-            const key = groupKeys[index];
-            return [
-              // The first run sits under the filter's own row, which already
-              // carries the gap. `shrink-0` is load-bearing: a bare height in a
-              // flex column shrinks to nothing the moment the list overflows,
-              // so the break between runs vanished on exactly the long sidebar
-              // it exists for. Every row beside it is held up by its own `min-h`.
-              index > 0 && <div key={`gap ${key}`} aria-hidden className="h-4 shrink-0" />,
-
-              heading !== null && (
-                  // A project heading is a way in to that project: clicking it
-                  // opens the empty composer already pointed there. Pinned is
-                  // not — it spans projects, so there is nothing to point at.
-                  <HeadingRow
-                    key={`heading ${key}`}
-                    onClick={
-                      underProject
-                        ? () => onNewSessionInProject(group.projectPath)
-                        : undefined
-                    }
-                    label={heading}
-                    server={
-                      underProject && serverOfPath(group.projectPath) !== LOCAL
-                        ? serverName(serverOfPath(group.projectPath))
-                        : null
-                    }
-                    offline={underProject && offline(group.projectPath)}
-                  />
-                ),
-
-                ...(group.kind === "drafts" ? group.drafts.map((draft) => (
-                  <DraftRow
-                    key={draft.id}
-                    draft={draft}
-                    active={draft.id === openDraftId}
-                    onOpen={onOpenDraft}
-                    onDelete={onDeleteDraft}
-                  />
-                )) : []),
-
-                ...(group.kind !== "drafts" ? group.rows.map(({ item, depth, guides, opens }) => (
-                  <SessionRow
-                    key={item.sessionId}
-                    item={item}
-                    depth={depth}
-                    guides={guides}
-                    opens={opens}
-                    status={statusBySession[item.sessionId] ?? item.status}
-                    asking={askingSessions.has(item.sessionId)}
-                    pr={prFor(item.projectPath, sessionBranch(item))}
-                    active={item.sessionId === selectedSessionId}
-                    // The settled list is a history, and the question asked of it is
-                    // "what did I finish today" — so everything older is held back
-                    // rather than filtered out. Only there: the active list is a
-                    // worklist, where an older row is still open work.
-                    // A row on a server that dropped stays listed — its agent
-                    // is still running there — and fades with its heading.
-                    faded={(archivedShown && !isToday(item.modified)) || offline(item.cwd)}
-                    // The flag too, for a row drawn in a split group or under a
-                    // pinned ancestor, where no aside run holds it.
-                    aside={
-                      !archivedShown &&
-                      ((group.kind === "stage" && group.state === "aside") || item.aside)
-                    }
-                    // Nothing refreshes marks over here: the archived view asks for
-                    // no repos, so its rows draw from a cache nothing will update.
-                    // A stale glyph is the accepted trade; a stale *spinner* is not,
-                    // since it animates a claim that something is happening now.
-                    marksLive={!archivedShown}
-                    nested={isNested(item, items)}
-                    // A row drawn under Pinned below the top is there because
-                    // its parent is — `splitPinned` only carries a nest whole.
-                    // Unless it holds a pin of its own as well: that flag is
-                    // real and outlives the ancestor's, so hiding the action
-                    // there would strand it, and the row would come back pinned
-                    // for no reason the reader could see once the ancestor was
-                    // unpinned.
-                    inheritsPin={
-                      group.kind === "pinned" && depth > 0 && !item.pinned
-                    }
-                    onSelect={onSelect}
-                    onPrefetch={onPrefetch}
-                    onDragStart={
-                      !archivedShown
-                        ? (e) => startSessionDrag(e, item.sessionId, item.title, onDropSession)
-                        : undefined
-                    }
-                    onSetFlags={onSetFlags}
-                    onFork={onFork}
-                    onDelete={onDelete}
-                    onDetach={onDetach}
-                    onMarkUnread={onMarkUnread}
-                  />
-                )) : []),
-            ];
-          })
+          rows
         )}
 
         {/* Sits in the list as its last row, so it scrolls away once there are
             enough sessions to push it off — by then the shortcut has been read.
-            Pinning it to the sidebar's bottom edge would keep it on screen
-            forever, which is a permanent line of chrome for a one-time hint.
             Hidden with only one row: there's nothing to jump or switch to. */}
-        {!draftsShown && rowCount > 1 && !more && (
+        {!draftsShown && rowCount > 1 && (
           <ShortcutHint
             selected={selectedSessionId !== null}
             grouped={!archivedShown && splits.length > 0}
@@ -1299,6 +694,13 @@ export default function Sidebar({
       {/* Under the update row, and last in the column: both are standing
           information, and this is the half nobody is waiting on. */}
       {import.meta.env.DEV && <DevBadge />}
+
+      <EditProjectDialog
+        project={editing}
+        onOpenChange={(open) => !open && setEditing(null)}
+        onSave={onUpdateProject}
+        onRemove={onRemoveProject}
+      />
     </aside>
   );
 }
@@ -1383,81 +785,6 @@ function HintRow({
 /// is looking at.
 export const HINT_KEYS = "[&_kbd]:bg-muted/40 [&_kbd]:text-muted-foreground/60";
 
-/// From this many projects a hover opens a menu beside the tap's step. Tapping
-/// through a long list is a scrub rather than a pick, and the dots stop being
-/// countable.
-const PROJECT_MENU_FROM = 3;
-
-// Dot geometry, in px, kept here because the track's offset is computed from it
-// rather than measured: `size-1` plus `gap-1`.
-const DOT = 4;
-const DOT_GAP = 4;
-const DOT_PITCH = DOT + DOT_GAP;
-// Five slots. Odd, so there is a real middle for the active dot to sit in.
-const DOT_TRACK_W = DOT_PITCH * 5 - DOT_GAP;
-
-/// The map under a switcher's label: one dot per entry, **the active one always
-/// in the middle**, so the row slides under a fixed centre rather than a marker
-/// travelling along a fixed row. That is what keeps the indicator readable once
-/// there are more entries than dots that fit.
-///
-/// The track holds its width whatever the count, and the row always slides.
-/// Hugging the dots to centre the *group* while they fit was tried and is why
-/// this comment exists: with the group centred there is nothing left to move,
-/// so a switch became a colour change and the whole control stopped feeling
-/// like anything. The sliding row **is** the smoothness.
-///
-/// Shared by the two controls that scope the session list, since a reader
-/// meeting the same shape twice should not have to learn it twice.
-function DotTrack({
-  count,
-  activeIndex,
-  className,
-}: {
-  count: number;
-  activeIndex: number;
-  className?: string;
-}) {
-  // Reserved height, so revealing the track never shifts what is under it. One
-  // entry is the whole story already — a lone dot would offer a step that
-  // can't go anywhere.
-  return (
-    <div className="h-1.5">
-      {count > 1 && (
-        <div
-          className={cn("flex h-full items-center overflow-hidden", className)}
-          style={{
-            width: DOT_TRACK_W,
-            // Faded at both ends, so a dot leaving the track reads as sliding
-            // out rather than as being cut off.
-            maskImage:
-              "linear-gradient(to right, transparent, black 30%, black 70%, transparent)",
-          }}
-        >
-          <div
-            className="flex items-center transition-transform duration-200 ease-out"
-            style={{
-              gap: DOT_GAP,
-              // Puts the active dot's centre on the track's centre.
-              transform: `translateX(${DOT_TRACK_W / 2 - DOT / 2 - activeIndex * DOT_PITCH}px)`,
-            }}
-          >
-            {Array.from({ length: count }, (_, i) => (
-              <span
-                key={i}
-                className={cn(
-                  "size-1 shrink-0 rounded-full transition-colors",
-                  i === activeIndex ? "bg-foreground/80" : "bg-muted-foreground/30",
-                )}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 /// A group heading, and where the group is a project, the button that starts a
 /// task in it. The plus only appears under the cursor: the row is a label first
 /// and every heading carrying one at rest would draw more chrome than the
@@ -1514,249 +841,6 @@ function HeadingRow({
       {mark}
       <Plus className="ml-auto size-3.5 shrink-0 opacity-0 transition-opacity duration-150 group-hover/heading:opacity-100" />
     </button>
-  );
-}
-
-/// The project filter. The label names the current scope and the dots under it
-/// are the map: one per entry, **the active one always in the middle**, so the
-/// row slides under a fixed centre rather than a marker travelling along a fixed
-/// row. That is what keeps the indicator readable once there are more projects
-/// than dots that fit.
-///
-/// Switching is a tap anywhere over the band, which becomes a menu once there
-/// are enough projects to pick from.
-function ProjectFilter({
-  projects,
-  value,
-  onChange,
-}: {
-  projects: Project[];
-  value: string | null;
-  onChange: (path: string | null) => void;
-}) {
-  // "All" is an entry rather than a special case, so the tap, the dots and
-  // the menu all walk one list and can't disagree about what's next.
-  const entries = useMemo(
-    () => [
-      { path: null as string | null, name: "All Projects" },
-      ...projects.map((p) => ({ path: p.path as string | null, name: projectLabel(p) })),
-    ],
-    [projects],
-  );
-
-  // A detached project leaves its path behind in the stored filter. Falling back
-  // to All is the only honest answer, and the dot track needs a real index.
-  const found = entries.findIndex((e) => e.path === value);
-  const activeIndex = found === -1 ? 0 : found;
-  const active = entries[activeIndex];
-
-  const menuMode = projects.length >= PROJECT_MENU_FROM;
-
-  // Wraps, since a tap has no direction and no dot to slide — a dead end at the
-  // last entry would just look broken. Counted from the last entry asked for,
-  // not the last one drawn: a switch loads that project's session, and a quick
-  // second tap landing before the render read the old index and asked for the
-  // same entry again, so it was lost.
-  // Expires a second after the last tap, so a move made some other way
-  // meanwhile (a chord, a swipe) cannot leave a stale count behind.
-  const pending = useRef<number | null>(null);
-  const pendingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => {
-    if (pending.current === activeIndex) pending.current = null;
-  }, [activeIndex]);
-  useEffect(() => () => clearTimeout(pendingTimer.current), []);
-  const cycle = () => {
-    playSwipeTick();
-    const next = ((pending.current ?? activeIndex) + 1) % entries.length;
-    pending.current = next;
-    clearTimeout(pendingTimer.current);
-    pendingTimer.current = setTimeout(() => (pending.current = null), 1000);
-    onChange(entries[next].path);
-  };
-
-  // The dots are the one thing on screen that says which entry of how many,
-  // which is exactly what a switch raises — so a switch shows them for a beat
-  // whether or not the cursor is anywhere near. ⌘⌥←/→ moves this control with
-  // the pointer nowhere near it, and hover-only left that step invisible.
-  // Skipped on mount, since arriving is not switching — and held as the index
-  // last flashed for rather than as a "have we mounted" flag, or StrictMode
-  // replaying the mount effect over a ref that survives it reads the replay as
-  // a switch and flashes the dots on every open.
-  const [flashing, setFlashing] = useState(false);
-  const flashed = useRef(activeIndex);
-  useEffect(() => {
-    if (flashed.current === activeIndex) return;
-    flashed.current = activeIndex;
-    setFlashing(true);
-    const done = setTimeout(() => setFlashing(false), 1200);
-    return () => clearTimeout(done);
-  }, [activeIndex]);
-
-  // The band is the control, not the label: aiming at 20 characters of text
-  // is what read as the tap working only sometimes. Nothing inside is a button
-  // — one click target, so there is no inner element to swallow a tap or fire
-  // twice.
-  const band = (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={tap}
-      onKeyDown={
-        menuMode
-          ? undefined
-          : (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                cycle();
-              }
-            }
-      }
-      // The negative margin gives the band height without moving anything:
-      // `items-center` keeps the column itself where it was. No focus ring: the
-      // band is a strip of empty space, so a box drawn around it reads as a
-      // stray frame rather than as the label being focused. Unselectable
-      // because the label is the target's face, not prose — a double-click
-      // aimed at the band highlighting it is only ever an accident.
-      className="group/projects -my-1 flex min-w-0 flex-1 cursor-pointer flex-col items-start py-1 pl-1 select-none focus-visible:outline-none"
-    >
-      {/* Hugs its own contents, so the dots stay centred under the label rather
-          than under the band. */}
-      <div className="flex max-w-full flex-col items-center gap-1">
-        {/* Lit from the band's hover rather than its own, so reaching anywhere
-            on the strip says the strip is what answers. */}
-        <span className="flex items-center gap-1 text-ui text-muted-foreground transition-colors group-hover/projects:text-foreground">
-          <span className="max-w-40 truncate">{active.name}</span>
-        </span>
-
-        <DotTrack
-          count={entries.length}
-          activeIndex={activeIndex}
-          className={cn(
-            "transition-opacity duration-150 group-hover/projects:opacity-100",
-            flashing ? "opacity-100" : "opacity-0",
-          )}
-        />
-      </div>
-    </div>
-  );
-
-  // The chord rides a real tooltip rather than sitting in the band, which is
-  // where the rest of the app's chrome keeps one — inline it took width from a
-  // project name already truncating at 40 characters, and appearing on hover
-  // slid the dots sideways as it arrived.
-  //
-  // Its own delay, against the provider's zero: everywhere else a tooltip is
-  // the only thing a bare icon has to say for itself, where this control names
-  // itself on its face. Passing over it on the way to the list below should not
-  // put a chip on screen.
-  const withHint = (trigger: React.ReactNode) =>
-    entries.length < 2 ? (
-      trigger
-    ) : (
-      <Tooltip delayDuration={400}>
-        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <TooltipContent side="bottom" align="start" className="flex items-center gap-1.5 px-1.5">
-          <ShortcutKeys ids={["filter.prev", "filter.next"]} />
-          or swipe anywhere on the sidebar
-        </TooltipContent>
-      </Tooltip>
-    );
-
-  // Hover-open state lives here rather than in the menu: Radix only opens on a
-  // press, and a pass-by must not open it, so both edges wait a beat.
-  const [menuOpen, setMenuOpen] = useState(false);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // Somebody clicking through projects is not asking for the list, so a click
-  // holds hover-open off until the pointer leaves and comes back.
-  const clicked = useRef(false);
-  // A hover-opened list leaves focus where it was: taking it would pull the
-  // caret out of a draft the reader is mid-sentence in.
-  const byHover = useRef(false);
-  useEffect(() => () => clearTimeout(hoverTimer.current), []);
-  const hover = (open: boolean) => {
-    clearTimeout(hoverTimer.current);
-    if (open && clicked.current) return;
-    hoverTimer.current = setTimeout(() => {
-      if (open) byHover.current = true;
-      setMenuOpen(open);
-    }, open ? 600 : 200);
-  };
-
-  // Below the threshold there is no menu, and closing one does nothing.
-  function tap() {
-    clicked.current = true;
-    clearTimeout(hoverTimer.current);
-    setMenuOpen(false);
-    cycle();
-  }
-
-  if (!menuMode) return withHint(band);
-
-  // A tap steps, as below the threshold, and a hover opens the list; the
-  // keyboard still opens it through the trigger. Not modal: a modal menu locks
-  // pointer events on everything else, so leaving it could never close it.
-  return (
-    <DropdownMenu
-      open={menuOpen}
-      onOpenChange={(open) => {
-        // Radix only opens it from the keyboard here, the press being ours.
-        if (open) byHover.current = false;
-        setMenuOpen(open);
-      }}
-      modal={false}
-    >
-      <DropdownMenuTrigger
-        asChild
-        onPointerEnter={() => hover(true)}
-        onPointerLeave={() => {
-          clicked.current = false;
-          hover(false);
-        }}
-        // Skips Radix's own toggle on press, so the click is the tap's alone.
-        onPointerDown={(e) => e.preventDefault()}
-      >
-        {band}
-      </DropdownMenuTrigger>
-      {/* Focus handed back to the band on close opened its tooltip, which then
-          sat there until the pointer left and came back. */}
-      <DropdownMenuContent
-        align="start"
-        className="min-w-52"
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        // Untyped on purpose: Radix keeps `onOpenAutoFocus` off the public
-        // props but spreads it through to the focus scope all the same.
-        {...{ onOpenAutoFocus: (e: Event) => byHover.current && e.preventDefault() }}
-        onPointerEnter={() => clearTimeout(hoverTimer.current)}
-        onPointerLeave={() => hover(false)}
-      >
-        <DropdownMenuRadioGroup
-          // Radix radio values are strings, so All rides on the empty one — no
-          // path is ever empty, so the two can't collide.
-          value={value ?? ""}
-          onValueChange={(next) => onChange(next === "" ? null : next)}
-        >
-          {entries.map((entry) => (
-            // Two projects can share a folder name, so the full path is the
-            // tooltip rather than the label.
-            <DropdownMenuRadioItem
-              key={entry.path ?? ""}
-              value={entry.path ?? ""}
-              title={entry.path ?? undefined}
-              className="text-ui"
-            >
-              <span className="truncate">{entry.name}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {/* The tooltip's hint, moved in here: the menu opens where the tooltip
-            would, so the two drawn together covered each other. */}
-        <DropdownMenuSeparator />
-        <div className="flex flex-col items-start gap-1 px-2 py-1 text-xs text-muted-foreground">
-          <ShortcutKeys ids={["filter.prev", "filter.next"]} />
-          <span>or swipe the sidebar</span>
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 
@@ -2119,8 +1203,14 @@ function SessionRow({
   onDelete,
   onDetach,
   onMarkUnread,
+  project,
+  server,
 }: {
   item: SessionIndexItem;
+  /// The project the hover card names; `null` under Other.
+  project: Project | null;
+  /// The remote server the row runs on, for the hover card; `null` is this Mac.
+  server: string | null;
   /// Levels below the top; 0 draws no connector at all. See [`sessionRows`] —
   /// these three come out of the same walk that ordered the list.
   depth: number;
@@ -2175,6 +1265,8 @@ function SessionRow({
 
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(hover.current), []);
+  const [hovered, setHovered] = useState(false);
+  const [cardOpen, setCardOpen] = useWarmHoverCard();
 
   // The rail this row elbows onto is its parent's, one step to the left of the
   // one it opens for its own children.
@@ -2186,6 +1278,7 @@ function SessionRow({
   const digit = useJumpDigit(item.sessionId);
 
   return (
+    <HoverCard.Root open={cardOpen} onOpenChange={setCardOpen} openDelay={0} closeDelay={100}>
     <RowMenu
       onFork={(worktree) => void onFork(item.sessionId, worktree)}
       forkDisabled={status === "in_progress"}
@@ -2233,17 +1326,27 @@ function SessionRow({
     >
       {/* A button can't nest a button, so the row is a div with a click handler
           and the pin/settle controls are the only real buttons inside it. */}
+      <HoverCard.Trigger asChild>
       <div
         ref={ref}
         role="button"
         tabIndex={0}
         onClick={() => void onSelect(item.sessionId)}
         onPointerEnter={() => {
+          setHovered(true);
           clearTimeout(hover.current);
           hover.current = setTimeout(() => onPrefetch?.(item.sessionId), PREFETCH_HOVER_MS);
         }}
-        onPointerLeave={() => clearTimeout(hover.current)}
-        onPointerDown={onDragStart}
+        onPointerLeave={() => {
+          setHovered(false);
+          clearTimeout(hover.current);
+        }}
+        onPointerDown={(e) => {
+          // A click, a drag or a right-click is the row being used, and the
+          // card would sit over the menu or follow the drag.
+          setCardOpen(false);
+          onDragStart?.(e);
+        }}
         onKeyDown={(e) => {
           // Keys bubbling up from the hover buttons are theirs: taking Enter
           // here would cancel the button's own click and select the row.
@@ -2418,16 +1521,16 @@ function SessionRow({
             the text out under them. A mask rather than a filled backdrop: the
             sidebar is glass, so no fill matches what is behind it. A live row's
             buttons sit left of the orb and cover more. */}
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate text-ui",
+        <ScrollingTitle
+          title={item.title}
+          hovered={hovered}
+          reserve={live ? 64 : 40}
+          className={
             live
               ? "row-reached:[mask-image:linear-gradient(to_left,transparent_48px,black_64px)]"
-              : "row-reached:[mask-image:linear-gradient(to_left,transparent_24px,black_40px)]",
-          )}
-        >
-          {item.title}
-        </span>
+              : "row-reached:[mask-image:linear-gradient(to_left,transparent_24px,black_40px)]"
+          }
+        />
 
         {/* The slot is the timestamp's alone; the hover buttons float over it
             and the title's tail. Sharing a cell sized it to the buttons on
@@ -2535,6 +1638,19 @@ function SessionRow({
           </div>
         </div>
       </div>
+      </HoverCard.Trigger>
     </RowMenu>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          side="right"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          className="z-50 w-max max-w-96 min-w-64 rounded-xl bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 backdrop-blur-xl data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+        >
+          <SessionCard item={item} project={project} server={server} />
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
   );
 }
