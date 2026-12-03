@@ -615,10 +615,6 @@ head: string, files: Array<ChangedFile>, added: number, removed: number, };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
 
-export type ChecklistItem = { content: string, status: ChecklistStatus, };
-
-export type ChecklistStatus = "in_progress" | "completed" | "pending";
-
 /**
  * How one path differs between two snapshots. `added`/`removed` are git's own
  * numstat figures, so the row and the diff it opens cannot disagree.
@@ -644,6 +640,10 @@ binary: boolean, };
  * reports one in. Callers branch on this and never on the wire's own strings.
  */
 export type CheckState = "success" | "failure" | "pending" | "skipped" | "cancelled" | "neutral";
+
+export type ChecklistItem = { content: string, status: ChecklistStatus, };
+
+export type ChecklistStatus = "in_progress" | "completed" | "pending";
 
 /**
  * Where the download stands, for the settings row and the browser pane.
@@ -763,6 +763,8 @@ error: string | null,
  * task that was already gone.
  */
 cancelled: boolean, };
+
+export type EditorState = "missing" | "installing" | "ready" | "failed";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
@@ -1889,6 +1891,12 @@ error: string | null, };
  */
 export type SaveOutcome = "saved" | "stale";
 
+export type SavedVideo = { video: SpaceVideo, 
+/**
+ * False where the recording was already saved, which is what a retry gets.
+ */
+created: boolean, };
+
 /**
  * What a send did. The two fields are mutually exclusive in practice — a
  * session being created cannot already be running a turn — but they answer
@@ -2408,6 +2416,28 @@ aliases: Array<string>, };
 
 export type SpaceImage = { name: string, path: string, modified: number, projectPaths: Array<string>, sourceTitle: string, pageId: string | null, sessionId: string | null, };
 
+/**
+ * What `video.json` records. The original's hash is what makes a video's id,
+ * so saving the same recording again lands on the same video.
+ */
+export type SpaceVideo = { id: string, title: string, created: string, durationMs: number, width: number, height: number, size: number, sha256: string, 
+/**
+ * The session it was recorded in, which may since have been deleted.
+ */
+sourceSessionId: string | null, sourceTitle: string, 
+/**
+ * The recording's own file name, for the reader to recognise it by.
+ */
+recording: string, 
+/**
+ * Absolute on the owning server; never a session's path.
+ */
+original: string, 
+/**
+ * When the editor last saved the timeline, absent until it first has.
+ */
+edited: string | null, };
+
 export type Stage = "connecting" | "finding" | "starting";
 
 /**
@@ -2664,6 +2694,22 @@ reasoningTokens: number | null, totalTokens: number | null, costUsd: number | nu
  * and every event that doesn't report one. See [`ModelUsage`].
  */
 perModel: Array<ModelUsage>, };
+
+export type VideoEditorStatus = { state: EditorState, 
+/**
+ * What setup is doing now, in words the reader sees.
+ */
+stage: string | null, error: string | null, version: string, };
+
+export type VideoExport = { jobId: string, 
+/**
+ * OpenMotion's own: pending, running, cancelling, cancelled, completed, failed.
+ */
+state: string, stage: string | null, error: string | null, 
+/**
+ * The finished MP4, kept beside the video and never in place of the original.
+ */
+path: string | null, created: string | null, };
 
 /**
  * What the composer's action row needs to decide which buttons it has, in one

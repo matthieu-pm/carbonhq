@@ -598,6 +598,10 @@ pub async fn listen(
             let served = match request_line(&stream).await {
                 Some(line) if line.starts_with("GET /file?") => file(stream, &token).await,
                 Some(line) if line.starts_with("POST /upload?") => upload(stream, &token).await,
+                Some(line) if crate::videos::studio::is_route(&line) => {
+                    crate::videos::studio::serve_route(stream, token.clone()).await;
+                    Ok(())
+                }
                 Some(_) => connection(stream, sink, hub, &token, &tunnel_file, hosts).await,
                 None => Ok(()),
             };
@@ -669,7 +673,7 @@ fn tunnel_origin(origin: &str, tunnel_file: &Path) -> bool {
 
 /// Equal-time compare, so the token cannot be read back a byte at a time off
 /// how quickly a wrong one is refused.
-fn same_token(given: &str, token: &str) -> bool {
+pub(crate) fn same_token(given: &str, token: &str) -> bool {
     given.len() == token.len()
         && given
             .bytes()
@@ -1057,6 +1061,11 @@ async fn servable_under(home: &std::path::Path, path: &str) -> Option<PathBuf> {
             if real.starts_with(&root) && real.is_file() {
                 return Some(real);
             }
+        }
+    }
+    if let Ok(videos) = tokio::fs::canonicalize(home.join("videos")).await {
+        if real.is_file() && crate::videos::servable(&videos, &real) {
+            return Some(real);
         }
     }
     None
@@ -1618,6 +1627,16 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         page_backlinks(id: String, owner: Option<String>, source_owner: Option<String>) => crate::pages::page_backlinks(id, owner, source_owner).await;
         write_space_image(name: String, asset_id: String, offset: u64, data: String, complete: bool) => crate::pages::images::write_space_image(sink.clone(), name, asset_id, offset, data, complete).await;
         list_space_images() => crate::pages::images::list_space_images().await;
+        save_recording_video(session_id: String, path: String) => crate::videos::save_recording_video(sink.clone(), session_id, path).await;
+        list_space_videos() => crate::videos::list_space_videos().await;
+        read_space_video(id: String) => crate::videos::read_space_video(id).await;
+        delete_space_video(id: String) => crate::videos::delete_space_video(sink.clone(), id).await;
+        video_editor_status() => crate::videos::studio::video_editor_status().await;
+        setup_video_editor() => crate::videos::studio::setup_video_editor(sink.clone()).await;
+        export_space_video(id: String) => crate::videos::studio::export_space_video(id).await;
+        video_export_status(id: String, job_id: String) => crate::videos::studio::video_export_status(id, job_id).await;
+        list_video_exports(id: String) => crate::videos::studio::list_video_exports(id).await;
+        video_agent_brief(id: String) => crate::videos::studio::video_agent_brief(id).await;
         list_page_assets(id: String) => crate::pages::list_page_assets(id).await;
         write_page_asset(id: String, name: String, asset_id: String, offset: u64, data: String, complete: bool) => crate::pages::write_page_asset(sink.clone(), id, name, asset_id, offset, data, complete).await;
         page_history(id: String) => crate::pages::page_history(id).await;

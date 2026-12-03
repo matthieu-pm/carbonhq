@@ -1,11 +1,11 @@
 ---
 title: Spaces and Pages
-description: Write and organize Markdown Pages, use tabs and revision history, reference Pages in tasks, and sync linked Linear documents.
+description: Write and organize Markdown Pages, keep and edit browser recordings as videos, use tabs and revision history, reference Pages in tasks, and sync linked Linear documents.
 sidebar:
   order: 7
 ---
 
-Spaces is Carbon's document workspace. It holds Markdown Pages and slide decks. Open **Spaces** from the app's navigation rail or press `⌘P`. Pages are enabled by default.
+Spaces is Carbon's document workspace. It holds Markdown Pages, slide decks and videos. Open **Spaces** from the app's navigation rail or press `⌘P`. Pages are enabled by default.
 
 To group projects and sessions, use [Profiles](/using-carbon/profiles).
 
@@ -54,6 +54,18 @@ Open **Spaces → Images** to browse generated session images and images attache
 ## Attachments and previews
 
 Choose **Document options → Attach files…**. Images can appear inline; file links open a preview where the file type supports it. Preview renders formulas and Mermaid diagrams. Attachments can be up to 20 MiB and stay available independently of sessions and worktrees.
+
+## Videos
+
+When an agent records the browser with `carbon browser record`, the recording plays in chat. Choose **Save to Spaces** under it to keep it as a video. Carbon copies the MP4 on the server that recorded it and gives the video its own ID, so it stays after the session is deleted. Saving the same recording again opens the video already saved; it does not make a copy. If a save fails, nothing is added and **Try again** is safe. After saving, choose **Open in Spaces**.
+
+**Spaces → Videos** lists saved videos from this Mac and connected servers. Click a card to open the video in its own tab, in [OpenMotion](https://github.com/nexu-io/openmotion) Studio. The first time, the timeline holds the original recording as one clip. After that, it opens where you left off: edits save automatically and survive restarts. Undo, redo and **Version history** are OpenMotion's own. Trimming the start of a clip leaves it where it was on the timeline; drag it back to the start to close the gap. Editing needs no AI account. Browser recordings have no sound, so nothing is transcribed.
+
+The original recording never changes. Open **Exports** and choose **Export MP4** to render the saved timeline to a new file. Exports play in the panel; on this Mac, **Show in Finder** reveals the file.
+
+The editor runs on the server that owns the video. The first video you open on a server asks you to **Set up** the editor. Setup needs Node.js 22.18 or later on that server and downloads about 1 GB once: OpenMotion 0.2.1, its dependencies, and the FFmpeg and Chrome it renders with. Recordings stay on that server. The Studio page can reach only that server, and Carbon switches off OpenMotion's telemetry, account sign-in, agent connections and file import from arbitrary paths.
+
+To have an agent edit the timeline, choose **Ask agent**. The composer gets a short brief with the commands that read and change this video's project through OpenMotion's own tools. Add what you want, such as "trim the first two seconds", and send it in a session on the same server. The edit lands in the same timeline: choose **Reload** to see it, and **Undo** or **Version history** to take it back. Agents never change the original recording. Deleting a video removes its edits and exports.
 
 ## Agent access
 

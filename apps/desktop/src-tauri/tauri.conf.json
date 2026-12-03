@@ -39,7 +39,13 @@
           "$HOME/.carbon-dev/attachments/**",
           "$HOME/.carbon-dev/browser/recordings/**",
           "$HOME/.carbon-worktrees/*/attachments/**",
-          "$HOME/.carbon-worktrees/*/browser/recordings/**"
+          "$HOME/.carbon-worktrees/*/browser/recordings/**",
+          "$HOME/.carbon/videos/*/original.mp4",
+          "$HOME/.carbon/videos/*/exports/*/*.mp4",
+          "$HOME/.carbon-dev/videos/*/original.mp4",
+          "$HOME/.carbon-dev/videos/*/exports/*/*.mp4",
+          "$HOME/.carbon-worktrees/*/videos/*/original.mp4",
+          "$HOME/.carbon-worktrees/*/videos/*/exports/*/*.mp4"
         ]
       }
     }

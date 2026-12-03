@@ -1288,6 +1288,101 @@ async fn download_file(server: &str, path: &str) -> Result<(String, Vec<u8>), St
     Ok((kind, body.to_vec()))
 }
 
+/// One request from a Studio page on the webview's `carbonstudio://` scheme,
+/// answered by the owning server's `/studio/<video>/…` route. The host names
+/// both, `<server>--<video>`, so each video's Studio is an origin of its own
+/// and never the app's: it reaches no Tauri command and no other page's
+/// storage. The token rides a header here and never a URL the page holds.
+///
+/// Tauri buffers a scheme's answer whole, so a stream cannot cross it: an
+/// `EventSource` is told `204`, which per spec stops it reconnecting, and the
+/// app reloads the Studio itself when it knows the project changed.
+pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    let empty = |status: StatusCode| Response::builder().status(status).body(Vec::new()).unwrap_or_default();
+    let host = request.uri().host().unwrap_or_default().to_string();
+    let Some((server, video)) = host.split_once("--") else { return empty(StatusCode::NOT_FOUND) };
+    let streaming = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if streaming {
+        return empty(StatusCode::NO_CONTENT);
+    }
+    let Ok((base, token)) = http_base(server) else { return empty(StatusCode::SERVICE_UNAVAILABLE) };
+    let target = unnest_studio_path(&request.uri().path_and_query().map_or("/".to_string(), |p| p.as_str().to_string()), &host);
+    let method_label = request.method().to_string();
+    let Ok(method) = reqwest::Method::from_bytes(request.method().as_str().as_bytes()) else {
+        return empty(StatusCode::METHOD_NOT_ALLOWED);
+    };
+    let mut outgoing = studio_client().request(method, format!("{base}/studio/{video}{target}")).bearer_auth(token);
+    for (name, value) in request.headers() {
+        let skip = matches!(
+            name.as_str(),
+            "host" | "origin" | "referer" | "cookie" | "authorization" | "connection" | "content-length" | "accept-encoding"
+        );
+        if !skip {
+            outgoing = outgoing.header(name.as_str(), value.as_bytes());
+        }
+    }
+    let answered = match outgoing.body(request.into_body()).send().await {
+        Ok(answered) => answered,
+        Err(e) => {
+            eprintln!("[carbonstudio {server}] {target}: {e}");
+            return empty(StatusCode::BAD_GATEWAY);
+        }
+    };
+    if answered.status().is_client_error() || answered.status().is_server_error() {
+        eprintln!("[carbonstudio {server}] {method_label} {target}: {}", answered.status());
+    }
+    let mut response = Response::builder().status(answered.status().as_u16());
+    for (name, value) in answered.headers() {
+        if matches!(name.as_str(), "connection" | "transfer-encoding" | "content-length" | "keep-alive") {
+            continue;
+        }
+        // The daemon names itself in an absolute redirect; the page knows it
+        // by this origin alone.
+        if name == reqwest::header::LOCATION {
+            let location = value.to_str().unwrap_or_default();
+            let relative = location.strip_prefix("http://127.0.0.1").map(|r| &r[r.find('/').unwrap_or(r.len())..]);
+            response = response.header("location", relative.unwrap_or(location));
+            continue;
+        }
+        response = response.header(name.as_str(), value.as_bytes());
+    }
+    let body = answered.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+    response.body(body).unwrap_or_default()
+}
+
+/// The path inside a Studio URL that OpenMotion took for a relative one.
+/// Its media resolver treats only `http(s):` as absolute, so a clip at
+/// `carbonstudio://<host>/api/…` comes back joined under the preview path,
+/// `/api/projects/<id>/preview/carbonstudio%3A//<host>/api/…`. Only this
+/// page's own origin is unnested; anything else is left to fail.
+fn unnest_studio_path(target: &str, host: &str) -> String {
+    for marker in ["carbonstudio%3A//", "carbonstudio%3a//", "carbonstudio://", "carbonstudio:/"] {
+        if let Some(at) = target.find(marker) {
+            let inner = &target[at + marker.len()..];
+            if let Some(rest) = inner.strip_prefix(host).filter(|rest| rest.starts_with('/')) {
+                return rest.to_string();
+            }
+        }
+    }
+    target.to_string()
+}
+
+/// A client that never follows a redirect: the Studio page must see each one
+/// at its own URL, or its relative paths resolve against the wrong place.
+fn studio_client() -> &'static reqwest::Client {
+    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+        // Installs the TLS provider every client here relies on.
+        let _ = crate::http();
+        reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default()
+    });
+    &CLIENT
+}
+
 /// The `http(s)://` address and token of a connected server, for the routes
 /// it serves beside its socket.
 fn http_base(server: &str) -> Result<(String, String), String> {
@@ -1367,6 +1462,17 @@ pub async fn upload_attachment(server: String, path: String, id: String) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_studio_url_taken_for_relative_is_unnested() {
+        let host = "local--901d646a-3a0b-87cf-ab8a-5f02a4b62bec";
+        let joined = format!("/api/projects/p/preview/carbonstudio%3A//{host}/api/projects/p/preview/assets/recording.mp4");
+        assert_eq!(unnest_studio_path(&joined, host), "/api/projects/p/preview/assets/recording.mp4");
+        assert_eq!(unnest_studio_path("/api/projects/p/preview/assets/a.mp4", host), "/api/projects/p/preview/assets/a.mp4");
+        // Another video's origin is never reached through this one.
+        let other = "/api/projects/p/preview/carbonstudio%3A//local--other/api/x";
+        assert_eq!(unnest_studio_path(other, host), other);
+    }
 
     #[test]
     fn keeps_attachments_alone_within_budget() {

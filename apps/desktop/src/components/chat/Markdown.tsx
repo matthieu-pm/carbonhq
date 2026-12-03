@@ -290,7 +290,7 @@ function FilePathSpan({
     return (
       <>
         {link}
-        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)))} />
+        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)))} save={sessionId ? { sessionId, path } : undefined} />
       </>
     );
   }

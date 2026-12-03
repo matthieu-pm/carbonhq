@@ -12,6 +12,7 @@ import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
 
 import "./App.css";
 import { pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
+import { setVideoOpener, setVideoTaskHandler, type VideoTarget } from "@/lib/videos";
 import Chat from "@/components/Chat";
 import ChatInput from "@/components/ChatInput";
 import DiffWorkerPool from "@/components/DiffWorkerPool";
@@ -629,6 +630,7 @@ function App() {
   const preview = collapsed ? peek : null;
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [pageRequest, setPageRequest] = useState<{ target: PageTarget; serial: number } | null>(null);
+  const [videoRequest, setVideoRequest] = useState<{ target: VideoTarget; title: string; serial: number } | null>(null);
 
   /// The issues page's own refresh, so ⌘R can reach it. A ref rather than
   /// state: the page owns the read and hands its handle up, and re-rendering
@@ -2121,11 +2123,26 @@ function App() {
       else setSpacesOpen(true);
       setSettingsOpen(false);
     });
-    return () => setPageOpener(null);
+    setVideoOpener((target, title) => {
+      setVideoRequest((previous) => ({ target, title, serial: (previous?.serial ?? 0) + 1 }));
+      if (designOpen) setDesignPlace("spaces");
+      else setSpacesOpen(true);
+      setSettingsOpen(false);
+    });
+    return () => { setPageOpener(null); setVideoOpener(null); };
   }, [pagesEnabled, designOpen]);
   useEffect(() => {
     setPageTaskHandler(pagesEnabled ? referencePage : null);
-    return () => setPageTaskHandler(null);
+    setVideoTaskHandler((brief) => {
+      setDesignOpen(false);
+      appendToDraft(composerKey, brief);
+      setSpacesOpen(false);
+      setIssuesOpen(false);
+      closeSettings();
+      setViewTab("chat");
+      focusComposerEnd();
+    });
+    return () => { setPageTaskHandler(null); setVideoTaskHandler(null); };
   // The current composer's identity selects the prompt that receives the reference.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerKey, activeServer, pagesEnabled]);
@@ -3500,7 +3517,7 @@ function App() {
         </MountOnce>
         {pagesEnabled && (
         <MountOnce when={spacesOpen || preview === "spaces"}>
-          <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} createSerial={pageCreateSerial}
+          <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} videoRequest={videoRequest} createSerial={pageCreateSerial}
             sidebarCollapsed={collapsed} onExpandSidebar={() => setCollapsed(false)}
             peek={preview === "spaces"} onPeekHover={over => hoverPeek("spaces", over)}
             onNavigate={openSpaces}

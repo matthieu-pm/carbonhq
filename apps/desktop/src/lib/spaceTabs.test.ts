@@ -8,7 +8,9 @@ import {
   initialSpaceTabs,
   navigateSpaceTab,
   openPageTab,
+  openVideoTab,
   setPageTabTitle,
+  setVideoTabTitle,
   updateSpaceView,
 } from "./spaceTabs";
 
@@ -70,5 +72,36 @@ describe("space tabs", () => {
     expect(s.tabs[1].page).toEqual({ id: "p1", server: "local", title: "Untitled" });
     expect(s.active).toBe("a");
     expect(coerceSpaceTabs(null)).toEqual(initialSpaceTabs());
+  });
+
+  it("a video opens once, in its own tab, and a list click leaves it", () => {
+    const video = { id: "v1", server: "local", title: "Recording" };
+    const opened = openVideoTab(initialSpaceTabs(), video, "t2");
+    expect(opened.tabs.map((t) => [t.id, t.video?.id ?? null, t.page])).toEqual([["tab:main", null, null], ["t2", "v1", null]]);
+    expect(opened.active).toBe("t2");
+    const again = openVideoTab({ ...opened, active: "tab:main" }, video, "t3");
+    expect(again.tabs).toHaveLength(2);
+    expect(again.active).toBe("t2");
+    const elsewhere = openVideoTab(opened, { ...video, server: "vps1" }, "t4");
+    expect(elsewhere.tabs).toHaveLength(3);
+    const renamed = setVideoTabTitle(opened, video, "Checkout flow");
+    expect(renamed.tabs[1].video?.title).toBe("Checkout flow");
+    expect(setVideoTabTitle(renamed, video, "Checkout flow")).toBe(renamed);
+    const listed = navigateSpaceTab(opened, "t2", { section: "videos" });
+    expect(listed.tabs[1].video).toBeNull();
+    expect(listed.tabs[1].view.section).toBe("videos");
+  });
+
+  it("a restored video tab keeps its video and drops a bad one", () => {
+    const s = coerceSpaceTabs({
+      tabs: [
+        { id: "a", view: { section: "videos" }, page: null, video: { id: "v1", server: "local", title: "Flow" } },
+        { id: "b", view: {}, page: null, video: { id: 3 } },
+      ],
+      active: "a",
+    });
+    expect(s.tabs[0].view.section).toBe("videos");
+    expect(s.tabs[0].video).toEqual({ id: "v1", server: "local", title: "Flow" });
+    expect(s.tabs[1].video).toBeNull();
   });
 });

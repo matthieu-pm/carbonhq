@@ -54,6 +54,8 @@ mod canvas_commands;
 mod canvas_media;
 pub mod docs;
 pub mod pages;
+#[path = "videos/videos.rs"]
+pub mod videos;
 pub mod pages_linear;
 pub mod pages_sync;
 pub mod download;
@@ -1014,6 +1016,13 @@ pub fn run() {
                     }
                 };
                 responder.respond(response.unwrap_or_default());
+            });
+        })
+        // `carbonstudio://<server>--<video>/…`: a Spaces video's OpenMotion
+        // Studio, served by the server that owns it.
+        .register_asynchronous_uri_scheme_protocol("carbonstudio", |_ctx, request, responder| {
+            tauri::async_runtime::spawn(async move {
+                responder.respond(servers::studio_request(request).await);
             });
         })
         .invoke_handler(tauri::generate_handler![

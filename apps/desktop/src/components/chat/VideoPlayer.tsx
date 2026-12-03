@@ -1,13 +1,21 @@
-import { Maximize, Pause, Play } from "lucide-react";
+import { Check, Clapperboard, Loader2, Maximize, Pause, Play } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { serverOfSession } from "@/lib/transport";
 import { cn } from "@/lib/utils";
+import { openVideo, saveRecording, type VideoTarget } from "@/lib/videos";
 
 /// A recording, played inline. Its own controls rather than the native ones:
 /// WebKit's washes the whole frame grey on hover, from a shadow root nothing
 /// here can style, and a video being checked for what changed on screen is
 /// the last thing to draw over. Controls carry their own backing instead.
-export default function VideoPlayer({ src, className }: { src: string; className?: string }) {
+export default function VideoPlayer({ src, className, save }: {
+  src: string;
+  className?: string;
+  /// A browser recording that can be kept in Spaces: its session, and its
+  /// path on the server that owns the session.
+  save?: { sessionId: string; path: string };
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -29,7 +37,7 @@ export default function VideoPlayer({ src, className }: { src: string; className
 
   if (failed === src) return null;
 
-  return (
+  const player = (
     // A span, since it sits inside the paragraph that names the path.
     // `isolate`, or WebKit composites the video on a layer the radius does
     // not clip.
@@ -87,6 +95,56 @@ export default function VideoPlayer({ src, className }: { src: string; className
           <Maximize className="size-4" />
         </button>
       </span>
+    </span>
+  );
+  if (!save) return player;
+  return (
+    <>
+      {player}
+      <SaveToSpaces {...save} />
+    </>
+  );
+}
+
+type Saving =
+  | { state: "idle" }
+  | { state: "saving" }
+  | { state: "saved"; target: VideoTarget; title: string; existed: boolean }
+  | { state: "failed"; error: string };
+
+/// Keeps a recording as a video of its own in Spaces → Videos, on the server
+/// that recorded it. Retrying is safe: the same recording answers the video it
+/// already made, so a lost reply never makes a second one.
+function SaveToSpaces({ sessionId, path }: { sessionId: string; path: string }) {
+  const [saving, setSaving] = useState<Saving>({ state: "idle" });
+  const save = () => {
+    setSaving({ state: "saving" });
+    const server = serverOfSession(sessionId);
+    saveRecording(sessionId, path, server).then(
+      (saved) => setSaving({ state: "saved", target: { id: saved.video.id, server }, title: saved.video.title, existed: !saved.created }),
+      (reason) => setSaving({ state: "failed", error: String(reason) }),
+    );
+  };
+  const link = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none";
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1" aria-live="polite">
+      {saving.state === "saved" ? (
+        <>
+          <span className="inline-flex items-center gap-1 px-1.5 text-xs text-muted-foreground">
+            <Check className="size-3.5" />
+            {saving.existed ? "Already in Spaces" : "Saved to Spaces"}
+          </span>
+          <button type="button" className={cn(link, "text-foreground")} onClick={() => openVideo(saving.target, saving.title)}>
+            Open in Spaces
+          </button>
+        </>
+      ) : (
+        <button type="button" className={link} disabled={saving.state === "saving"} onClick={save}>
+          {saving.state === "saving" ? <Loader2 className="size-3.5 animate-spin" /> : <Clapperboard className="size-3.5" />}
+          {saving.state === "saving" ? "Saving to Spaces…" : saving.state === "failed" ? "Try again" : "Save to Spaces"}
+        </button>
+      )}
+      {saving.state === "failed" && <span role="alert" className="text-xs text-destructive">{saving.error}</span>}
     </span>
   );
 }
