@@ -1286,7 +1286,7 @@ function SessionRow({
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(hover.current), []);
   const [hovered, setHovered] = useState(false);
-  const [cardOpen, setCardOpen] = useWarmHoverCard();
+  const card = useWarmHoverCard();
 
   // The rail this row elbows onto is its parent's, one step to the left of the
   // one it opens for its own children.
@@ -1298,7 +1298,7 @@ function SessionRow({
   const digit = useJumpDigit(item.sessionId);
 
   return (
-    <HoverCard.Root open={cardOpen} onOpenChange={setCardOpen} openDelay={0} closeDelay={100}>
+    <HoverCard.Root open={card.open} onOpenChange={card.onOpenChange} openDelay={0} closeDelay={100}>
     <RowMenu
       onFork={(worktree) => void onFork(item.sessionId, worktree)}
       forkDisabled={status === "in_progress"}
@@ -1359,14 +1359,15 @@ function SessionRow({
           clearTimeout(hover.current);
           hover.current = setTimeout(() => onPrefetch?.(item.sessionId), PREFETCH_HOVER_MS);
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(e) => {
           setHovered(false);
           clearTimeout(hover.current);
+          card.onTriggerLeave(e);
         }}
         onPointerDown={(e) => {
           // A click, a drag or a right-click is the row being used, and the
           // card would sit over the menu or follow the drag.
-          setCardOpen(false);
+          card.onOpenChange(false);
           onDragStart?.(e);
         }}
         onKeyDown={(e) => {
@@ -1664,6 +1665,7 @@ function SessionRow({
     </RowMenu>
       <HoverCard.Portal>
         <HoverCard.Content
+          ref={card.cardRef}
           side="right"
           align="start"
           sideOffset={8}
