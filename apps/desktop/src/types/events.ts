@@ -615,10 +615,6 @@ head: string, files: Array<ChangedFile>, added: number, removed: number, };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
 
-export type ChecklistItem = { content: string, status: ChecklistStatus, };
-
-export type ChecklistStatus = "in_progress" | "completed" | "pending";
-
 /**
  * How one path differs between two snapshots. `added`/`removed` are git's own
  * numstat figures, so the row and the diff it opens cannot disagree.
@@ -644,6 +640,10 @@ binary: boolean, };
  * reports one in. Callers branch on this and never on the wire's own strings.
  */
 export type CheckState = "success" | "failure" | "pending" | "skipped" | "cancelled" | "neutral";
+
+export type ChecklistItem = { content: string, status: ChecklistStatus, };
+
+export type ChecklistStatus = "in_progress" | "completed" | "pending";
 
 /**
  * Where the download stands, for the settings row and the browser pane.
@@ -1684,15 +1684,32 @@ export type PrUnavailable = { "kind": "no_cli" } | { "kind": "not_authenticated"
  */
 export type Project = { 
 /**
+ * The primary folder: where a new session runs, and the project's key.
  * Canonicalized at attach time, so this is the only spelling of the path
- * that ever reaches the index or the sidebar's grouping key.
+ * that ever reaches the index.
  */
 path: string, 
 /**
- * Folder name as of attaching. Cached so a project whose directory was
- * since renamed or removed still has a label.
+ * Folder name as of attaching, or what the reader renamed it to. Cached so
+ * a project whose directory was since renamed or removed still has a label.
  */
 name: string, 
+/**
+ * Further source folders, never holding `path`. The agent may work in
+ * them beside the primary, and a session that ran in one lists under
+ * this project.
+ */
+folders: Array<string>, 
+/**
+ * The sidebar's mark, spelled as the frontend's profile icons and colours
+ * are. Strings rather than enums: a name this build cannot spell must
+ * cost the mark, never the file.
+ */
+icon: string | null, color: string | null, 
+/**
+ * Pinned projects lead the sidebar.
+ */
+pinned: boolean, 
 /**
  * Which space the project belongs to, or `None` for one nobody filed.
  * The tag is the whole record of a space — there is no spaces file — so a

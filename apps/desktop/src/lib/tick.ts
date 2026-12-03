@@ -1,4 +1,5 @@
-/// The click a sidebar swipe makes as it steps past each project, made in code
+/// The click the sidebar's project swipe made, kept for `demo/swipe-tick.html`
+/// since the sidebar lost its project filter (CBN-295). Made in code
 /// rather than shipped as a file: a click is a few milliseconds of shaped
 /// noise, cheap to synthesize, and nothing to license. The candidates it was
 /// picked from live on `demo/swipe-tick.html`, built from these same parts.
@@ -8,8 +9,6 @@
 /// press, and a trackpad swipe is neither, so most ticks were silent and the
 /// odd one came through after the reader happened to click something. Media
 /// elements are what `sound.ts` plays through, and the webview lets them play.
-
-import { soundsOn } from "@/lib/soundPref";
 
 export type Voice = (ctx: BaseAudioContext, out: AudioNode, at: number) => void;
 
@@ -137,10 +136,3 @@ export function playVoice(voice: Voice, volume = 0.5) {
     .catch(() => {});
 }
 
-/// Gated here, not in `playVoice`, so the audition demo still plays with Sounds off.
-export const playSwipeTick = () => {
-  if (soundsOn()) playVoice(easedWheel, 0.2);
-};
-
-// Rendered at load, so the first swipe's first tick is not a render behind.
-if (typeof OfflineAudioContext !== "undefined") void pool(easedWheel).catch(() => {});

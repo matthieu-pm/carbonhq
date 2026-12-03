@@ -141,6 +141,13 @@ pub async fn init(
         args.extend(["-w", name]);
     }
 
+    // The project's other source folders. Read at every spawn, so a folder
+    // added in Edit project reaches a session on its next respawn.
+    let extra = crate::projects::extra_folders(session_cwd).await;
+    for folder in &extra {
+        args.extend(["--add-dir", folder]);
+    }
+
     // Resolved rather than spawned by bare name: a bundled `.app` launched from
     // Finder inherits launchd's `PATH`, which holds no `claude`.
     let bin = crate::binpath::claude().await;

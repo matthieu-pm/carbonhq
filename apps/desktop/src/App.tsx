@@ -96,7 +96,6 @@ import Sidebar, {
   SettingsButton,
   SidebarToggle,
   filterSessions,
-  placeDrafts,
   sessionUnits,
   sortSessions,
 } from "@/components/Sidebar";
@@ -214,7 +213,6 @@ import { draftKey, useDrafts } from "@/hooks/useDrafts";
 import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
-import { basename } from "@/lib/format";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
@@ -239,7 +237,8 @@ import { useEnabledAgents } from "@/hooks/useEnabledAgents";
 import { useHandoffConfig } from "@/hooks/useHandoffConfig";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
-import { playSwipeTick } from "@/lib/tick";
+import { draftRuns } from "@/lib/sessionGroups";
+import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
 /// settings page is drawn, before paint.
@@ -294,6 +293,8 @@ function App() {
     handleAttachProject,
     handleSelectProject,
     handleRemoveProject,
+    updateProject,
+    setProjectPinned,
     setProjectSpace,
     moveProject,
     retagSpace,
@@ -401,20 +402,6 @@ function App() {
   /// and that clear would otherwise be saved as the draft's prompt. It goes
   /// once a session exists, and comes back open if none was made.
   const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = []) => {
-    // A new task in a project other than the filtered one would land outside
-    // the list it was started from, so the filter follows it. All Projects
-    // already shows it and stays.
-    if (
-      !selectedSessionId &&
-      projectFilter &&
-      projectPath &&
-      projectPath !== projectFilter &&
-      spaceProjects.some((p) => p.path === projectPath)
-    ) {
-      filterSelection.current[projectFilter] = null;
-      filterGen.current++;
-      setProjectFilter(projectPath);
-    }
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
@@ -553,14 +540,7 @@ function App() {
   // Owned here for the same reason: `RightPanel`, the shell and the settings
   // row all read it.
   const [panelSide, setPanelSide] = useLocalStorage<PanelSide>("ade.panelSide", "right");
-  // The sidebar's scope, not the composer's: `projectPath` decides where a new
-  // session runs, and switching what you're *looking at* must not quietly move
-  // where the next prompt would land.
-  const [projectFilter, setProjectFilter] = useLocalStorage<string | null>(
-    "ade.projectFilter",
-    null,
-  );
-  // The wider scope the filter sits inside: a space is a tag on a project, so
+  // The sidebar's scope: a space is a tag on a project, so
   // this narrows the project list itself and everything reading it follows.
   // Stored under the key `announce` reads, since notifications answer to the
   // same scope and there is only one right answer to which space is up.
@@ -929,31 +909,20 @@ function App() {
   // Filtered here rather than inside the sidebar, so the list and the ⌘⇧↑/↓ walk
   // read one array. `projectPath` on the item is the repo root, so a worktree
   // session stays under the project it forked from.
-  // The space is the outer scope and the filter the inner one, both applied
-  // here: this list is what the sidebar draws, what the chords walk and what
-  // the PR marks and the ready notice are read from, so narrowing it once is
-  // the whole of "another space is running, out of sight".
+  // The space is applied here: this list is what the sidebar draws, what the
+  // chords walk and what the PR marks and the ready notice are read from, so
+  // narrowing it once is the whole of "another space is running, out of sight".
   const visibleSessions = useMemo(
-    () =>
-      sessionIndexItems.filter(
-        (i) =>
-          sessionInSpace(projects, space, i.projectPath) &&
-          (!projectFilter || i.projectPath === projectFilter),
-      ),
-    [sessionIndexItems, projects, space, projectFilter],
+    () => sessionIndexItems.filter((i) => sessionInSpace(projects, space, i.projectPath)),
+    [sessionIndexItems, projects, space],
   );
 
-  // The home cards count both sides of the index, under the same two scopes;
-  // read only with no session selected, the one state that draws them.
+  // The home cards count both sides of the index, under the same scope; read
+  // only with no session selected, the one state that draws them.
   const allSessions = useAllSessions(sessionIndexItems, indexSide, selectedSessionId === null);
   const homeSessions = useMemo(
-    () =>
-      allSessions.filter(
-        (i) =>
-          sessionInSpace(projects, space, i.projectPath) &&
-          (!projectFilter || i.projectPath === projectFilter),
-      ),
-    [allSessions, projects, space, projectFilter],
+    () => allSessions.filter((i) => sessionInSpace(projects, space, i.projectPath)),
+    [allSessions, projects, space],
   );
 
   // Split groups: frontend-only, filed under the space they were made in. A
@@ -1013,9 +982,9 @@ function App() {
   // title alone could belong to either.
   const splitTarget = (() => {
     if (!activeGroup || !selectedSession) return null;
-    const projects = new Set(paneColumns.flat().map((i) => i.projectPath));
-    return projects.size > 1
-      ? `${basename(selectedSession.projectPath)} / ${selectedSession.title}`
+    const paths = new Set(paneColumns.flat().map((i) => i.projectPath));
+    return paths.size > 1
+      ? `${projectNameOf(projects, selectedSession.projectPath)} / ${selectedSession.title}`
       : selectedSession.title;
   })();
 
@@ -1306,10 +1275,9 @@ function App() {
     return drafts.filter(
       (d) =>
         sessionInSpace(projects, space, d.projectPath) &&
-        (!projectFilter || d.projectPath === projectFilter) &&
         d.prompt.toLowerCase().includes(needle),
     );
-  }, [drafts, projects, space, projectFilter, search]);
+  }, [drafts, projects, space, search]);
   // A hidden session's card lights its parent's row, the only row it has.
   const sidebarAsking = useMemo(
     () => withHiddenAsks(sessionIndexItems, askingSessions),
@@ -1762,11 +1730,10 @@ function App() {
         projects,
         // The same reading the sidebar groups by, and withheld on the same list
         // — the walk has to step the runs the eye is looking at.
-        archivedShown ? undefined : { statusBySession, asking: sidebarAsking, prFor: prMarks.prFor },
-        archivedShown,
+        archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, prMarks.prFor, spaceGroups],
+    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
 
   // Wraps downward only. Falling off the bottom returns to the newest session,
@@ -1793,9 +1760,7 @@ function App() {
   // The drafts view's rows, in the order it draws them.
   const draftRows = useMemo(
     () =>
-      placeDrafts([], sidebarDrafts, projects).flatMap((run) =>
-        run.kind === "drafts" ? run.drafts : [],
-      ),
+      draftRuns(sidebarDrafts, projects).flatMap((run) => run.drafts),
     [sidebarDrafts, projects],
   );
   const stepThrough = (units: SessionIndexItem[][], delta: number) => {
@@ -1906,9 +1871,13 @@ function App() {
   // selects one. On `window` in the capture phase, ahead of every `useHotkey`:
   // those accept ⌃ as ⌘, so ⌃1 would also flip to the Chat view, and ⌥1 would
   // type "¡" into the composer. Not `useDigitHotkey`, which has no hold.
+  const sidebarRows = useRef<string[] | null>(null);
   const jumpRef = useRef({ rows: (): string[] => [], go: (_id: string) => {} });
   jumpRef.current = {
-    rows: () => (draftsShown ? [] : ordered.slice(0, 10).map((i) => i.sessionId)),
+    // What the sidebar shows while it is up, since a closed project hides rows
+    // the order holds; the order itself while it is shut.
+    rows: () =>
+      draftsShown ? [] : (sidebarRows.current ?? ordered.map((i) => i.sessionId)).slice(0, 10),
     go: (id) =>
       goToSession(() => {
         if (id !== selectedSessionId) void handleSelectSessionIndexItem(id);
@@ -1963,11 +1932,10 @@ function App() {
       sessionUnits(
         searchedSessions,
         projects,
-        archivedShown ? undefined : { statusBySession, asking: sidebarAsking, prFor: prMarks.prFor },
-        archivedShown,
+        archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, prMarks.prFor, spaceGroups],
+    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
   const stepGroup = (delta: number) => stepThrough(units, delta);
 
@@ -2269,14 +2237,6 @@ function App() {
   /// could account for.
   const changeSpace = (next: string | null) => {
     setStoredSpace(next);
-    // Resetting the filter is leaving it, so its pick is recorded here too —
-    // without this a space switch is the one way out of a filter that forgets
-    // what was open in it. Nothing is restored: the effect below closes a
-    // transcript that falls outside the space being entered.
-    filterSelection.current[projectFilter ?? ""] = selectedSessionId;
-    filterGen.current++;
-    setProjectFilter(null);
-
     for (const notice of getNotices()) {
       const path =
         sessionIndexItems.find((i) => i.sessionId === notice.sessionId)?.projectPath ??
@@ -2288,117 +2248,11 @@ function App() {
     }
   };
 
-  /// What was selected the last time each project filter was up, keyed by the
-  /// filter's own value (`""` for All Projects).
-  ///
-  /// A filter is a place the reader works in, not a view of one list: a session
-  /// picked while looking at everything is not the session they left open in a
-  /// project, so coming back to a filter has to come back to its own pick.
-  ///
-  /// In memory only, where the filter itself is persisted — a remembered id
-  /// from a previous run would open a transcript nobody asked for on the first
-  /// switch after launch, so the entry is written on the way out of a filter
-  /// and nowhere else.
-  const filterSelection = useRef<Record<string, string | null>>({});
-  /// Bumped at every filter move, at call time, so a read across an await can
-  /// tell the filter moved under it. Rendered state is a render behind.
-  const filterGen = useRef(0);
-  /// The session open a run of filter steps is holding back, and the selection
-  /// generation it was set under.
-  const filterNav = useRef<{ timer: ReturnType<typeof setTimeout>; nav: number } | null>(null);
-
-  /// Drops a session from every filter's memory, so a filter cannot reopen a
-  /// transcript the reader has just put away.
-  ///
-  /// Settling alone calls it. A deleted session is gone from the index, which
-  /// is what `changeProjectFilter` judges a remembered id against — so delete
-  /// needs nothing here, and calling it there would only lose the memory on a
-  /// delete that *failed*.
-  const forgetFilterSelection = (sessionId: string) => {
-    for (const key of Object.keys(filterSelection.current)) {
-      if (filterSelection.current[key] === sessionId) filterSelection.current[key] = null;
-    }
-  };
-
-  /// Moves the sidebar's scope, and takes the selection and the composer with it.
-  ///
-  /// The composer follows because a new task started while looking at one
-  /// project belongs to that project — All Projects names none, so it leaves
-  /// the pick where it is rather than clearing it.
-  ///
-  /// A remembered session is only restored where the list still holds it under
-  /// the new filter: it can have been settled, deleted, or moved out of the
-  /// space since, and the empty composer is the right answer for all three.
-  ///
-  /// The list moves at once but the session waits for the clicks to stop:
-  /// opening one per step is what lagged a quick run through the projects.
-  /// Mid-run the selection still belongs to the filter the run left, so only
-  /// the first step records it.
-  const changeProjectFilter = (next: string | null) => {
-    if (next === projectFilter) return;
-    // A selection made since the last step ends the run, so it is kept.
-    const run = filterNav.current;
-    if (!run || run.nav !== navGen.current) {
-      filterSelection.current[projectFilter ?? ""] = selectedSessionId;
-    }
-    const gen = ++filterGen.current;
-    setProjectFilter(next);
-    if (next) handleSelectProject(next);
-
-    clearTimeout(run?.timer);
-    const nav = navGen.current;
-    const timer = setTimeout(() => {
-      filterNav.current = null;
-      // Something else moved the filter or the selection meanwhile.
-      if (gen !== filterGen.current || nav !== navGen.current) return;
-      // Through the ref: this render's index and handlers are 150ms stale, and
-      // a stale `handleNewSession` puts the previous project's branch back.
-      openFilterSessionRef.current(next);
-    }, 150);
-    filterNav.current = { timer, nav };
-  };
-
-  const openFilterSession = (next: string | null) => {
-    const remembered = filterSelection.current[next ?? ""] ?? null;
-    const restorable =
-      remembered &&
-      sessionIndexItems.some(
-        (i) => i.sessionId === remembered && (!next || i.projectPath === next),
-      );
-    goToSession(() => {
-      if (restorable) void handleSelectSessionIndexItem(remembered);
-      else handleNewSession();
-    });
-  };
-  const openFilterSessionRef = useRef(openFilterSession);
-  openFilterSessionRef.current = openFilterSession;
-
-  /// Opens a session named by a notice or a banner, which can be in any project,
-  /// and takes the filter to it — or the sidebar shows no row selected.
-  ///
-  /// Only once the select has landed: a rollback puts the old session back, and
-  /// following that would undo a filter switch the reader just made. A detached
-  /// project has no filter entry, so its session widens to All Projects. And
-  /// only where no filter or space switch landed during the read — everything
-  /// below is the click-time render's, and would undo that switch.
+  /// Opens a session named by a notice or a banner, which can be in any project.
+  /// Outside the space, the space effect below closes it instead.
   const openFromNotice = async (sessionId: string) => {
     setDesignOpen(false);
-    const previous = selectedSessionId;
-    const gen = filterGen.current;
-    const selecting = handleSelectSessionIndexItem(sessionId);
-    // Past this select's own move, so any later one is somebody else's.
-    const nav = navGen.current;
-    if (!(await selecting) || !projectFilter) return;
-    if (gen !== filterGen.current) return;
-    const path = (await indexItem(sessionId))?.projectPath;
-    if (gen !== filterGen.current || nav !== navGen.current) return;
-    // Outside the space, the space effect below closes it instead.
-    if (!path || path === projectFilter || !sessionInSpace(projects, space, path)) return;
-    const next = spaceProjects.some((p) => p.path === path) ? path : null;
-    filterSelection.current[projectFilter] = previous;
-    filterGen.current++;
-    setProjectFilter(next);
-    if (next) handleSelectProject(next);
+    await handleSelectSessionIndexItem(sessionId);
   };
 
   /// A session's index entry from the loaded side, else from the backend: the
@@ -2428,12 +2282,11 @@ function App() {
   /// so it opens the parent — where the parent still exists.
   const openNotice = async (id: string) => {
     // Claimed by bumping before the lookups, so any move landing during them —
-    // a click, a filter switch, a second notice — wins and this gives up.
+    // a click, a second notice — wins and this gives up.
     const nav = ++navGen.current;
-    const gen = filterGen.current;
     const item = await indexItem(id);
     const parent = item?.hidden && item.parentSessionId ? await indexItem(item.parentSessionId) : null;
-    if (nav !== navGen.current || gen !== filterGen.current) return;
+    if (nav !== navGen.current) return;
     await openFromNotice(parent?.sessionId ?? id);
   };
 
@@ -2571,6 +2424,16 @@ function App() {
     focusComposerEnd();
   };
 
+  /// Settles every chat a project's menu named, with one celebration for the
+  /// lot. No worktree offers: asking once per chat would bury the screen, and
+  /// each tree is still offered from its own row's Settle.
+  const archiveChats = async (ids: string[]) => {
+    const settled = await Promise.all(ids.map((id) => setSessionFlags(id, { archived: true })));
+    if (!settled.some(Boolean)) return;
+    playCelebration();
+    if (selectedSessionId && ids.includes(selectedSessionId)) goToSession(handleNewSession);
+  };
+
   /// Writes a session's settled or pinned flag and takes the sidebar wherever
   /// that write left the row.
   ///
@@ -2592,7 +2455,6 @@ function App() {
     if (!(await setSessionFlags(sessionId, flags))) return;
 
     if (flags.archived === true) {
-      forgetFilterSelection(sessionId);
       playCelebration();
 
       // Settling is the reader saying this work is done, which is the
@@ -2672,25 +2534,6 @@ function App() {
       enabled: !selectedSessionId && !issuesOpen && spaceProjects.length > 1,
     },
   );
-  // Steps the sidebar's project filter, All Projects included, in the order the
-  // filter itself draws. Wraps, for the same reason the picker's own tap does:
-  // one key with a clamp dead-ends with no way back. Bound only where there is
-  // more than one entry to step between.
-  const stepProjectFilter = (delta: number) => {
-    const entries: (string | null)[] = [null, ...spaceProjects.map((p) => p.path)];
-    const from = entries.indexOf(projectFilter);
-    const at = from === -1 ? 0 : from;
-    // The chords and the swipe both step through here, so both tick.
-    if (entries.length > 1) playSwipeTick();
-    changeProjectFilter(entries[(at + delta + entries.length) % entries.length]);
-  };
-  useHotkey("filter.prev", () => stepProjectFilter(-1), {
-    enabled: spaceProjects.length > 0,
-  });
-  useHotkey("filter.next", () => stepProjectFilter(1), {
-    enabled: spaceProjects.length > 0,
-  });
-
   // ⌘⇧ rather than plain ⌘: the composer is focused most of the time, where
   // ⌘↑/↓ is the webview's own jump-to-start/end of the input.
   useHotkey("session.prev", () => goToSession(() => stepRow(-1)));
@@ -3156,15 +2999,13 @@ function App() {
   const viewTitle = shownSession
     ? mainGroup
       ? groupName(mainGroup)
-      : projectFilter
-        ? shownSession.title
-        : `${basename(shownSession.projectPath)} / ${shownSession.title}`
+      : `${projectNameOf(projects, shownSession.projectPath)} / ${shownSession.title}`
     : "New Task";
   const summaryCard = shownSession && (
     <PinnedSummary
       key={summaryId}
       sessionId={shownSession.sessionId}
-      project={basename(shownSession.projectPath)}
+      project={projectNameOf(projects, shownSession.projectPath)}
       cwd={shownSession.cwd}
       environment={serverName(serverOfPath(shownSession.cwd))}
       branch={prBranch || null}
@@ -3418,9 +3259,11 @@ function App() {
       profiles={spaces}
       profileAppearances={profileAppearances}
       onProfileChange={changeSpace}
-      projectFilter={projectFilter}
-      onProjectFilterChange={changeProjectFilter}
-      onStepProjectFilter={stepProjectFilter}
+      onUpdateProject={updateProject}
+      onSetProjectPinned={(path, pinned) => void setProjectPinned(path, pinned)}
+      onRemoveProject={(path) => void handleRemoveProject(path)}
+      onArchiveChats={(ids) => void archiveChats(ids)}
+      onVisibleRows={(ids) => (sidebarRows.current = ids)}
       statusBySession={statusBySession}
       askingSessions={sidebarAsking}
       prFor={prMarks.prFor}

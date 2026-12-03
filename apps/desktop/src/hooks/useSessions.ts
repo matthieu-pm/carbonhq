@@ -588,6 +588,34 @@ const handleRemoveProject = async (path: string) => {
   }
 };
 
+// The Edit project dialog's save. Throws, so the dialog keeps the reader's
+// edits and shows why. A changed primary changes the project's key, so this
+// device's order and the composer's pick follow it.
+const updateProject = async (
+  path: string,
+  edit: { name: string; icon: string | null; color: string | null; folders: string[] },
+) => {
+  const server = serverOfPath(path);
+  const before = projects.filter((p) => serverOfPath(p.path) === server).findIndex((p) => p.path === path);
+  const list = await invoke<Project[]>("update_project", { path, ...edit });
+  setProjects((prev) => mergeFrom(prev, server, list, pathOfProject));
+  // `update_project` never reorders, so the project sits where it was.
+  const moved = list[before]?.path;
+  if (!moved || moved === path) return;
+  setProjectOrder((order) => order.map((p) => (p === path ? moved : p)));
+  if (projectPath === path) setProjectPath(moved);
+};
+
+// Pins a project to the top of the sidebar, or unpins it.
+const setProjectPinned = async (path: string, pinned: boolean) => {
+  try {
+    const list = await invoke<Project[]>("set_project_pinned", { path, pinned });
+    setProjects((prev) => mergeFrom(prev, serverOfPath(path), list, pathOfProject));
+  } catch (e) {
+    setError(String(e));
+  }
+};
+
 // Files a project under a space, or clears it with `null`. Settings is the only
 // caller: the sidebar's switcher moves the reader between spaces, never a
 // project between them.
@@ -3386,6 +3414,6 @@ const fastNote = fastNotice(selectedSession?.events ?? []);
 
 const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, paneState, indexSide, navGen, activeServer};
 
 }
