@@ -1,4 +1,5 @@
 import ProfileAppearancePicker from "@/components/settings/ProfileAppearancePicker";
+import ProjectAppearancePicker from "@/components/settings/ProjectAppearancePicker";
 import { DEFAULT_PROFILE_APPEARANCE, newProfileAppearance, profileAppearance, type ProfileAppearance, type ProfileAppearances } from "@/lib/profileAppearance";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import type { ProjectMark } from "@/lib/projectAppearance";
 import { displayPath } from "@/lib/space";
 import type { Project } from "@/types/events";
 
@@ -32,6 +34,7 @@ export default function SpacesSettings({
   spaces,
   appearances,
   onAppearanceChange,
+  onProjectAppearanceChange,
   onSetProjectSpace,
   onRemoveProject,
   onCreateSpace,
@@ -44,6 +47,7 @@ export default function SpacesSettings({
   spaces: string[];
   appearances: ProfileAppearances;
   onAppearanceChange: (name: string, appearance: ProfileAppearance) => void;
+  onProjectAppearanceChange: (path: string, mark: ProjectMark) => Promise<void> | void;
   onSetProjectSpace: (path: string, space: string | null) => void;
   onRemoveProject: (path: string) => void;
   onCreateSpace: (name: string, appearance: ProfileAppearance) => void;
@@ -225,6 +229,7 @@ export default function SpacesSettings({
                   label={`Reorder ${project.name}`}
                   onKeyDown={(e) => projectDrag.onGripKey(e, i)}
                 />
+                <ProjectAppearancePicker project={project} onSave={onProjectAppearanceChange} />
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate text-ui font-medium">{project.name}</span>
                   {/* Two projects can share a folder name, so the path is drawn

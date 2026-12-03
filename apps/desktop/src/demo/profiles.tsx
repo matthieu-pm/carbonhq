@@ -41,6 +41,7 @@ function Demo() {
           <div className="mb-6 flex items-center justify-between gap-4"><h1 className="text-lg font-medium">Profiles</h1>
             <label className="text-ui text-muted-foreground">Sidebar width <input aria-label="Sidebar width" type="range" min="240" max="600" value={width} onChange={(event) => setWidth(Number(event.target.value))} /></label></div>
           <SpacesSettings projects={projects} spaces={profiles} appearances={looks} onAppearanceChange={setLook}
+            onProjectAppearanceChange={(path, mark) => setProjects((prev) => prev.map((p) => p.path === path ? { ...p, ...mark } : p))}
             onCreateSpace={(name, appearance) => { if (!profiles.includes(name)) { setProfiles([...profiles, name]); setLook(name, appearance); } }}
             onRenameSpace={(from, to) => { setProfiles((prev) => [...new Set(prev.map((name) => name === from ? to : name))]); setLooks((prev) => moveProfileAppearance(prev, from, to)); setProjects((prev) => prev.map((p) => p.space === from ? { ...p, space: to } : p)); if (active === from) setActive(to); }}
             onRemoveSpace={(name) => { setProfiles((prev) => prev.filter((p) => p !== name)); setLooks((prev) => moveProfileAppearance(prev, name, null)); setProjects((prev) => prev.map((p) => p.space === name ? { ...p, space: null } : p)); if (active === name) setActive(null); }}

@@ -7,9 +7,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
-import { projectAppearance } from "@/lib/projectAppearance";
+import { projectAppearance, projectMark, type ProjectAppearance } from "@/lib/projectAppearance";
 import { projectFolders, shortFolder } from "@/lib/projectFolders";
-import type { ProfileAppearance } from "@/lib/profileAppearance";
 import { LOCAL, qualify, serverOfPath, splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
@@ -41,7 +40,7 @@ export default function EditProjectDialog({
   onRemove: (path: string) => void;
 }) {
   const [name, setName] = useState("");
-  const [appearance, setAppearance] = useState<ProfileAppearance>(projectAppearance({ icon: null, color: null }));
+  const [appearance, setAppearance] = useState<ProjectAppearance>(projectAppearance({ icon: null, color: null }));
   const [folders, setFolders] = useState<string[]>([]);
   const [typing, setTyping] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +84,7 @@ export default function EditProjectDialog({
     setSaving(true);
     setError(null);
     try {
-      await onSave(project.path, { name: name.trim(), icon: appearance.icon, color: appearance.color, folders });
+      await onSave(project.path, { name: name.trim(), ...projectMark(appearance), folders });
       onOpenChange(false);
     } catch (e) {
       setError(String(e));

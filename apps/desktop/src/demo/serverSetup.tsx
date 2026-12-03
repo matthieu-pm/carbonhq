@@ -955,6 +955,7 @@ function Demo() {
             spaces={[]}
             profileAppearances={{}}
             onProfileAppearanceChange={() => {}}
+            onProjectAppearanceChange={() => {}}
             onSetProjectSpace={() => {}}
             onRemoveProject={() => {}}
             onCreateSpace={() => {}}

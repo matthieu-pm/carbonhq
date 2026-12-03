@@ -113,6 +113,7 @@ export default function SettingsPage({
   spaces,
   profileAppearances,
   onProfileAppearanceChange,
+  onProjectAppearanceChange,
   onSetProjectSpace,
   onRemoveProject,
   onCreateSpace,
@@ -149,6 +150,7 @@ export default function SettingsPage({
   spaces: string[];
   profileAppearances: ProfileAppearances;
   onProfileAppearanceChange: (name: string, appearance: ProfileAppearance) => void;
+  onProjectAppearanceChange: Parameters<typeof SpacesSettings>[0]["onProjectAppearanceChange"];
   onSetProjectSpace: (path: string, space: string | null) => void;
   onRemoveProject: (path: string) => void;
   onCreateSpace: (name: string, appearance: ProfileAppearance) => void;
@@ -224,6 +226,7 @@ export default function SettingsPage({
             spaces={spaces}
             appearances={profileAppearances}
             onAppearanceChange={onProfileAppearanceChange}
+            onProjectAppearanceChange={onProjectAppearanceChange}
             onSetProjectSpace={onSetProjectSpace}
             onRemoveProject={onRemoveProject}
             onCreateSpace={onCreateSpace}
