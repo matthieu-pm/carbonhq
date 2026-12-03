@@ -162,7 +162,10 @@ function Demo() {
               setProjects((list) =>
                 list.map((p) =>
                   p.path === path
-                    ? { ...p, name: edit.name || p.name, icon: edit.icon, color: edit.color, path: edit.folders[0], folders: edit.folders.slice(1) }
+                    ? {
+                      ...p, name: edit.name || p.name, path: edit.folders[0], folders: edit.folders.slice(1),
+                      ...(edit.replaceAppearance ? { icon: edit.icon, color: edit.color } : {}),
+                    }
                     : p,
                 ),
               );

@@ -294,6 +294,7 @@ function App() {
     handleSelectProject,
     handleRemoveProject,
     updateProject,
+    setProjectAppearance,
     setProjectPinned,
     setProjectSpace,
     moveProject,
@@ -3908,6 +3909,7 @@ function App() {
       spaces={spaces}
       profileAppearances={profileAppearances}
       onProfileAppearanceChange={setProfileAppearance}
+      onProjectAppearanceChange={setProjectAppearance}
       onSetProjectSpace={setProjectSpace}
       onRemoveProject={handleRemoveProject}
       onCreateSpace={createSpace}

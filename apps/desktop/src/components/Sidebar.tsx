@@ -17,7 +17,7 @@ import {
   Undo2,
 } from "lucide-react";
 import ProfileSwitcher from "@/components/ProfileSwitcher";
-import EditProjectDialog from "@/components/sidebar/EditProjectDialog";
+import EditProjectDialog, { type ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import ProjectRow from "@/components/sidebar/ProjectRow";
 import { ScrollingTitle, SessionCard } from "@/components/sidebar/SessionHover";
 import { useWarmHoverCard } from "@/hooks/useWarmHoverCard";
@@ -182,10 +182,7 @@ type SidebarProps = {
   /// project, from the project row's pencil.
   onNewSessionInProject: (projectPath: string) => void;
   /// The Edit project dialog's save. Throws, so the dialog can say why.
-  onUpdateProject: (
-    path: string,
-    edit: { name: string; icon: string | null; color: string | null; folders: string[] },
-  ) => Promise<void>;
+  onUpdateProject: (path: string, edit: ProjectEdit) => Promise<void>;
   onSetProjectPinned: (path: string, pinned: boolean) => void;
   onRemoveProject: (path: string) => void;
   /// Settles every chat named, from a project's menu.

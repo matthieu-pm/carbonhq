@@ -1592,7 +1592,8 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         set_last_selected_project(path: String) => crate::projects::set_last_selected_project(&path).await;
         set_project_space(path: String, space: Option<String>) => crate::projects::set_project_space(&path, space).await;
         move_project(path: String, delta: isize) => crate::projects::move_project(&path, delta).await;
-        update_project(path: String, name: String, icon: Option<String>, color: Option<String>, folders: Vec<String>) => crate::projects::update_project(&path, name, icon, color, folders).await;
+        update_project(path: String, name: String, icon: Option<String>, color: Option<String>, folders: Vec<String>, replace_appearance: Option<bool>) => crate::projects::update_project(&path, name, icon, color, folders, replace_appearance).await;
+        set_project_appearance(path: String, icon: Option<String>, color: Option<String>) => crate::projects::set_project_appearance(&path, icon, color).await;
         set_project_pinned(path: String, pinned: bool) => crate::projects::set_project_pinned(&path, pinned).await;
         retag_space(from: String, to: Option<String>) => crate::projects::retag_space(&from, to).await;
         analytics_identity() => ok(crate::analytics::analytics_identity().await);

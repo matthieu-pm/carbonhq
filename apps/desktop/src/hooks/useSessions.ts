@@ -3,6 +3,7 @@ import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, q
 import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { flushSync } from "react-dom";
+import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { appendStreamingText, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
@@ -36,6 +37,7 @@ import { islandOn } from "@/lib/island";
 import { notifyOS } from "@/lib/notify";
 import { setOlderLoader } from "@/lib/olderPages";
 import { stanceFor } from "@/lib/permission";
+import type { ProjectMark } from "@/lib/projectAppearance";
 import { isProvisional, nextMainSeq, provisionalId, retireOldestProvisional } from "@/lib/provisional";
 import { questionDrafts } from "@/lib/questionDrafts";
 import { usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
@@ -593,7 +595,7 @@ const handleRemoveProject = async (path: string) => {
 // device's order and the composer's pick follow it.
 const updateProject = async (
   path: string,
-  edit: { name: string; icon: string | null; color: string | null; folders: string[] },
+  edit: ProjectEdit,
 ) => {
   const server = serverOfPath(path);
   const before = projects.filter((p) => serverOfPath(p.path) === server).findIndex((p) => p.path === path);
@@ -604,6 +606,19 @@ const updateProject = async (
   if (!moved || moved === path) return;
   setProjectOrder((order) => order.map((p) => (p === path ? moved : p)));
   if (projectPath === path) setProjectPath(moved);
+};
+
+const setProjectAppearance = async (path: string, mark: ProjectMark) => {
+  try {
+    await invoke<void>("set_project_appearance", { path, ...mark });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "unknown command set_project_appearance") {
+      throw new Error("Update the Carbon server to change this project’s icon.");
+    }
+    throw error;
+  }
+  setProjects((prev) => prev.map((project) => project.path === path ? { ...project, ...mark } : project));
 };
 
 // Pins a project to the top of the sidebar, or unpins it.
@@ -3414,6 +3429,6 @@ const fastNote = fastNotice(selectedSession?.events ?? []);
 
 const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, paneState, indexSide, navGen, activeServer};
 
 }

@@ -4,7 +4,8 @@ use std::{
     process::Stdio,
 };
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use tokio::{fs, io::AsyncReadExt, process::Command, sync::Mutex};
 use ts_rs::TS;
@@ -38,9 +39,8 @@ pub struct Project {
     /// this project.
     #[serde(default)]
     pub folders: Vec<String>,
-    /// The sidebar's mark, spelled as the frontend's profile icons and colours
-    /// are. Strings rather than enums: a name this build cannot spell must
-    /// cost the mark, never the file.
+    /// A preset icon name or a small PNG data URL. Older clients fall back to
+    /// their default icon while keeping the project record readable.
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
@@ -61,6 +61,7 @@ pub struct Project {
 }
 
 static PROJECTS_LOCK: Mutex<()> = Mutex::const_new(());
+const PROJECT_ICON_DATA_URL: &str = "data:image/png;base64,";
 
 /// Resolves symlinks and drops any trailing slash, so `/x/proj` and `/x/proj/`
 /// can't become two projects and split the sidebar's grouping. A leading `~/`
@@ -163,6 +164,7 @@ pub async fn update_project(
     icon: Option<String>,
     color: Option<String>,
     folders: Vec<String>,
+    replace_appearance: Option<bool>,
 ) -> Result<Vec<Project>, Fail> {
     let mut wanted: Vec<String> = Vec::new();
     for folder in &folders {
@@ -195,13 +197,72 @@ pub async fn update_project(
     let primary = wanted.remove(0);
     let name = name.trim();
     project.name = if name.is_empty() { basename(&primary) } else { name.to_string() };
-    project.icon = icon.filter(|s| !s.is_empty());
-    project.color = color.filter(|s| !s.is_empty());
+    apply_project_appearance(project, icon, color, replace_appearance)?;
     project.path = primary;
     project.folders = rest;
     write_projects(&projects).await?;
 
     Ok(projects)
+}
+
+/// Updates the mark without touching the project's name or source folders.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn set_project_appearance(
+    path: &str,
+    icon: Option<String>,
+    color: Option<String>,
+) -> Result<(), Fail> {
+    let _guard = PROJECTS_LOCK.lock().await;
+    let _across = crate::store::lock_across_processes("projects.json").await;
+    let mut projects = list_projects().await?;
+    let project = projects
+        .iter_mut()
+        .find(|p| p.path == path)
+        .ok_or_else(|| anyhow!("no such project: {path}"))?;
+    apply_project_appearance(project, icon, color, Some(true))?;
+    Ok(write_projects(&projects).await?)
+}
+
+/// Older clients submit a folder fallback on every edit, so only an explicit replacement can overwrite an upload.
+fn apply_project_appearance(
+    project: &mut Project,
+    icon: Option<String>,
+    color: Option<String>,
+    replace: Option<bool>,
+) -> Result<()> {
+    let uploaded = project
+        .icon
+        .as_deref()
+        .is_some_and(|icon| icon.starts_with(PROJECT_ICON_DATA_URL));
+    if replace.unwrap_or(!uploaded) {
+        validate_project_icon(icon.as_deref())?;
+        project.icon = icon.filter(|value| !value.is_empty());
+        project.color = color.filter(|value| !value.is_empty());
+    }
+    Ok(())
+}
+
+/// Decode and bound saved PNGs because every client receives them inline in the project list.
+fn validate_project_icon(icon: Option<&str>) -> Result<()> {
+    let Some(icon) = icon else { return Ok(()) };
+    if !icon.starts_with("data:") {
+        return Ok(());
+    }
+    let png = icon
+        .strip_prefix(PROJECT_ICON_DATA_URL)
+        .filter(|data| data.len() <= 32 * 1024)
+        .and_then(|data| STANDARD.decode(data).ok())
+        .context("The project image must be a PNG no larger than 64 × 64 pixels.")?;
+    let mut reader = png::Decoder::new_with_limits(std::io::Cursor::new(png), png::Limits { bytes: 128 << 10 })
+        .read_info()
+        .context("The project image could not be opened.")?;
+    let info = reader.info();
+    ensure!(info.width <= 64 && info.height <= 64, "The project image must fit within 64 × 64 pixels.");
+    ensure!(info.animation_control.is_none(), "The project image must be a still image.");
+    let size = reader.output_buffer_size().context("The project image is too large.")?;
+    reader.next_frame(&mut vec![0; size]).context("The project image could not be opened.")?;
+    reader.finish().context("The project image is incomplete.")?;
+    Ok(())
 }
 
 /// Pins a project to the top of the sidebar, or unpins it.
@@ -676,6 +737,26 @@ mod tests {
         assert!(project.folders.is_empty());
         assert!(!project.pinned);
         assert_eq!(project.icon, None);
+    }
+
+    #[test]
+    fn project_details_edits_keep_an_upload_until_explicitly_replaced() -> Result<()> {
+        let mut project = filed("/a", None);
+        let uploaded = format!("{PROJECT_ICON_DATA_URL}iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        project.icon = Some(uploaded.clone());
+        project.color = Some("blue".into());
+
+        for replace in [None, Some(false)] {
+            apply_project_appearance(&mut project, Some("folder".into()), Some("gray".into()), replace)?;
+            assert_eq!(project.icon.as_deref(), Some(uploaded.as_str()));
+            assert_eq!(project.color.as_deref(), Some("blue"));
+        }
+
+        apply_project_appearance(&mut project, Some("rocket".into()), Some("red".into()), Some(true))?;
+        assert_eq!(project.icon.as_deref(), Some("rocket"));
+        apply_project_appearance(&mut project, Some("star".into()), Some("blue".into()), None)?;
+        assert_eq!(project.icon.as_deref(), Some("star"));
+        Ok(())
     }
 
     #[test]

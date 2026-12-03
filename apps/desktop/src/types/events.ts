@@ -1701,9 +1701,8 @@ name: string,
  */
 folders: Array<string>, 
 /**
- * The sidebar's mark, spelled as the frontend's profile icons and colours
- * are. Strings rather than enums: a name this build cannot spell must
- * cost the mark, never the file.
+ * A preset icon name or a small PNG data URL. Older clients fall back to
+ * their default icon while keeping the project record readable.
  */
 icon: string | null, color: string | null, 
 /**
