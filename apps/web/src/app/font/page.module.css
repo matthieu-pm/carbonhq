@@ -1,5 +1,5 @@
 .page {
-  --carbon-font: var(--font-carbon-sans);
+  --carbon-font: var(--font-carbon-sans), var(--carbon-sans-cjk), sans-serif;
   /* The homepage's own black and white, through Tailwind's tokens. */
   --specimen-ink: var(--color-black, #000);
   --specimen-paper: var(--color-white, #fff);
@@ -322,7 +322,7 @@
 .statGrid {
   display: grid;
   width: min(900px, 100%);
-  grid-template-columns: 1.6em minmax(0, 1fr) 4ch;
+  grid-template-columns: 1.6em minmax(0, 1fr) 6ch;
   margin: 0 auto;
   font-size: clamp(22px, 3.4vw, 40px);
   font-weight: 400;
@@ -366,11 +366,11 @@
 }
 
 /* Wide screens give the marks their own column: 128px from icon to name,
-   and a 3ch value column near the block's right edge. */
+   and a value column as wide as "28,103" near the block's right edge. */
 @media (min-width: 1200px) {
   .statGrid {
     width: min(960px, 100%);
-    grid-template-columns: 128px minmax(0, 1fr) 3ch;
+    grid-template-columns: 128px minmax(0, 1fr) 6ch;
     padding-left: 40px;
   }
 }
@@ -609,7 +609,95 @@
   }
 }
 
+/* Follows the header's weight picker, like the four tiles above. */
+.cjk {
+  display: grid;
+  justify-items: center;
+  gap: clamp(32px, 5vw, 56px);
+  padding: 0 var(--gutter) clamp(96px, 16vh, 200px);
+}
+
+.cjkIntro,
+.cjkGrid { width: min(1200px, 100%); }
+
+.cjkIntro {
+  display: grid;
+  gap: 14px;
+}
+.cjkIntro p { max-width: 52ch; }
+.cjkIntro h2 {
+  margin: 0;
+  font-size: clamp(30px, 3.2vw, 46px);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.04;
+}
+.cjkIntro p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.cjkIntro strong {
+  color: var(--specimen-paper);
+  font-weight: 500;
+}
+
+.cjkGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--hairline);
+}
+
+.cjkTile {
+  display: grid;
+  gap: 20px;
+  margin: 0;
+  padding: 28px 0 32px;
+  border-bottom: 1px solid var(--hairline);
+  font-weight: var(--w);
+  transition: font-weight var(--weight-transition);
+}
+
+.cjkGlyphs {
+  font-size: clamp(64px, 7vw, 104px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.cjkSample {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.6;
+}
+
+.cjkLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.cjkLabel span { color: var(--muted); font-weight: 400; }
+
+@media (min-width: 900px) {
+  .cjkGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 1px solid var(--hairline);
+  }
+  .cjkTile {
+    padding: 32px clamp(16px, 2vw, 28px) 36px;
+    border-bottom: 0;
+  }
+  .cjkTile:first-child { padding-left: 0; }
+  .cjkTile:last-child { padding-right: 0; }
+  .cjkTile + .cjkTile { border-left: 1px solid var(--hairline); }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .cjkTile { transition: none; }
   .word,
   .guide,
   .weight,

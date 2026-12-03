@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./assets/fonts/carbon-sans.css";
+/* Not inside carbon-sans.css: the Canvas agent bundle inlines that file's fonts
+   as base64, and these are 40 MB. */
+@import "./assets/fonts/cjk/carbon-sans-cjk.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
@@ -41,6 +44,8 @@
    stamping it, so there is no unstamped case for `:root` to have to cover. */
 :root {
   --radius: 0.625rem;
+  /* fonts.ts reorders these by the reader's languages before first paint. */
+  --carbon-sans-cjk: "Carbon Sans SC", "Carbon Sans TC", "Carbon Sans JP";
 
   --profile-gray: var(--muted-foreground);
   --profile-red: #ef4d4d;
@@ -942,7 +947,7 @@
 }
 
 @theme inline {
-  --font-sans: var(--app-font, 'Carbon Sans Variable', sans-serif);
+  --font-sans: var(--app-font, 'Carbon Sans Variable'), var(--carbon-sans-cjk), sans-serif;
   --font-heading: var(--font-sans);
   --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
 
@@ -1171,6 +1176,12 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+
+  /* `font-family` inherits as computed, with html's CJK order already baked in,
+     so text tagged ja or zh restates it to pick up its own order. */
+  :where(:lang(ja), :lang(zh)) {
+    @apply font-sans;
   }
 
   html {

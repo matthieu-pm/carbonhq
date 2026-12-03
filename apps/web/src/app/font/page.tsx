@@ -56,14 +56,43 @@ const SETS_MARK = (
 );
 
 /// Counted from the font file: fvar instances, glyph order, GSUB ss01–ss11,
-/// and encoded characters whose Unicode Script is Latin or Cyrillic.
+/// and encoded characters whose Unicode Script is Latin or Cyrillic. The CJK
+/// rows count the ideographs and kana in Carbon Sans JP, SC and TC, as
+/// scripts/carbon-sans-cjk.py prints them.
 const STATS: { name: string; value: number; icon: ReactNode }[] = [
   { name: "Weights", value: 9, icon: WEIGHTS_MARK },
   { name: "Glyphs", value: 975, icon: GLYPHS_MARK },
   { name: "Stylistic sets", value: 11, icon: SETS_MARK },
   { name: "Latin characters", value: 356, icon: <span className={s.letterMark}>A</span> },
   { name: "Cyrillic characters", value: 134, icon: <span className={s.letterMark}>Б</span> },
+  { name: "Japanese", value: 13945, icon: <span lang="ja" className={s.letterMark}>あ</span> },
+  { name: "Simplified Chinese", value: 28103, icon: <span lang="zh-Hans" className={s.letterMark}>汉</span> },
+  { name: "Traditional Chinese", value: 17958, icon: <span lang="zh-Hant" className={s.letterMark}>漢</span> },
 ];
+
+/// Han unification gives these one code point each and three shapes, which is
+/// why the CJK families are three.
+const CJK = [
+  {
+    family: "Carbon Sans JP",
+    lang: "ja",
+    name: "Japanese",
+    sample: "いろはにほへと ちりぬるを わかよたれそ つねならむ",
+  },
+  {
+    family: "Carbon Sans SC",
+    lang: "zh-Hans",
+    name: "Simplified Chinese",
+    sample: "天地玄黄，宇宙洪荒。日月盈昃，辰宿列张。",
+  },
+  {
+    family: "Carbon Sans TC",
+    lang: "zh-Hant",
+    name: "Traditional Chinese",
+    sample: "天地玄黃，宇宙洪荒。日月盈昃，辰宿列張。",
+  },
+];
+const CJK_ZIP = `${DIR}/CarbonSansCJK.zip`;
 
 const SPECIMENS = [
   { name: "Thin", weight: 100 },
@@ -149,7 +178,7 @@ export default function FontPage() {
               {STATS.map((stat) => <span key={stat.name}>{stat.name}</span>)}
             </div>
             <div className={s.statValues}>
-              {STATS.map((stat) => <span key={stat.name}>{stat.value}</span>)}
+              {STATS.map((stat) => <span key={stat.name}>{stat.value.toLocaleString("en-US")}</span>)}
             </div>
           </div>
         </section>
@@ -220,9 +249,32 @@ export default function FontPage() {
           </div>
         </section>
 
+        <section aria-labelledby="cjk-title" className={s.cjk}>
+          <div className={s.cjkIntro}>
+            <h2 id="cjk-title">Japanese and Chinese</h2>
+            <p>
+              Carbon Sans JP, SC and TC carry Japanese, Simplified Chinese and Traditional Chinese
+              at the same <strong>nine weights</strong>, from Noto Sans CJK. Each keeps its own
+              shapes, so <strong>直骨角</strong> is drawn three ways.
+            </p>
+          </div>
+          <div className={s.cjkGrid}>
+            {CJK.map((c) => (
+              <figure key={c.family} lang={c.lang} className={s.cjkTile} style={{ fontFamily: `"${c.family}", var(--carbon-font)` }}>
+                <span aria-hidden="true" className={s.cjkGlyphs}>直骨角</span>
+                <p className={s.cjkSample}>{c.sample}</p>
+                <figcaption lang="en" className={s.cjkLabel}>
+                  {c.family}
+                  <span>{c.name}</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+
         <GlyphInspector />
         <FontPlayground />
-        <FontInstallation assetDirectory={DIR} zip={ZIP} />
+        <FontInstallation assetDirectory={DIR} zip={ZIP} cjkZip={CJK_ZIP} />
       </main>
       <div data-scheme="dark" className="relative overflow-clip bg-[#141414] pt-16 lg:pt-24">
         <Stripes />

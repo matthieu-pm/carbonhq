@@ -29,7 +29,7 @@ describe("main font", () => {
     invoke.mockResolvedValue(["Arial", "Times New Roman"]);
     await fonts.refreshFonts();
     fonts.setMainFont("Times New Roman");
-    expect(styles.get("--app-font")).toBe('"Times New Roman", \'Carbon Sans Variable\', sans-serif');
+    expect(styles.get("--app-font")).toBe('"Times New Roman", \'Carbon Sans Variable\'');
     expect(storage.get(fonts.MAIN_FONT_KEY)).toBe('"Times New Roman"');
 
     vi.resetModules();
@@ -96,10 +96,33 @@ describe("main font", () => {
     for (const value of [null, 7, {}, [], "", "  ", "Bad\nfont", "Bad\u0000font"]) {
       expect(coerceFont(value)).toBe(null);
     }
-    expect(fontStack('A "font", serif')).toBe('"A \\"font\\", serif", \'Carbon Sans Variable\', sans-serif');
+    expect(fontStack('A "font", serif')).toBe(
+      '"A \\"font\\", serif", \'Carbon Sans Variable\', var(--carbon-sans-cjk), sans-serif',
+    );
     storage.set("ade.mainFont", "{");
     const fonts = await import("./fonts");
     fonts.applyStoredFont();
     expect(styles.has("--app-font")).toBe(false);
+  });
+});
+
+describe("CJK order", () => {
+  it("puts the reader's first CJK language first", async () => {
+    const { cjkFonts } = await import("./fonts");
+    const first = (languages: string[]) => cjkFonts(languages).split(", ")[0];
+    expect(first(["en-US", "ja-JP", "zh-TW"])).toBe('"Carbon Sans JP"');
+    expect(first(["fr", "zh-Hant-HK"])).toBe('"Carbon Sans TC"');
+    expect(first(["zh-HK"])).toBe('"Carbon Sans TC"');
+    expect(first(["zh-Hans-HK"])).toBe('"Carbon Sans SC"');
+    expect(first(["zh"])).toBe('"Carbon Sans SC"');
+    expect(first(["en-US", "ko"])).toBe('"Carbon Sans SC"');
+    expect(first(["jam"])).toBe('"Carbon Sans SC"');
+  });
+
+  it("sets the order with the stored font", async () => {
+    vi.stubGlobal("navigator", { languages: ["ja"] });
+    const fonts = await import("./fonts");
+    fonts.applyStoredFont();
+    expect(styles.get("--carbon-sans-cjk")).toMatch(/^"Carbon Sans JP"/);
   });
 });

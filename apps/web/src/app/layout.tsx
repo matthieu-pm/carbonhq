@@ -11,7 +11,9 @@ const carbonSans = localFont({
   src: "../../public/fonts/carbon-sans-variable/CarbonSansVariable.woff2",
   variable: "--font-carbon-sans",
   weight: "100 900",
-  fallback: ["system-ui", "sans-serif"],
+  // No system-ui: Safari's carries PingFang, which would draw CJK before Carbon
+  // Sans JP, SC or TC got the chance. globals.css ends the stack instead.
+  fallback: [],
 });
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
@@ -72,6 +74,11 @@ export default function RootLayout({
       data-scroll-behavior="smooth"
       className={`${carbonSans.variable} ${geistMono.variable}`}
     >
+      <head>
+        {/* Carbon Sans JP, SC and TC: 120 KB of faces no English page needs
+            before it paints, so they load beside it. */}
+        <script async src="/fonts/carbon-sans-cjk/load.js" />
+      </head>
       {/* Nothing analytics-shaped mounts here: PostHog starts from
           `src/instrumentation-client.ts`, which Next runs before hydration. */}
       <body className="font-sans">
