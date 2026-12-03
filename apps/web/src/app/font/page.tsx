@@ -254,7 +254,7 @@ export default function FontPage() {
             <h2 id="cjk-title">Japanese and Chinese</h2>
             <p>
               Carbon Sans JP, SC and TC carry Japanese, Simplified Chinese and Traditional Chinese
-              at the same <strong>nine weights</strong>, from Noto Sans CJK. Each keeps its own
+              at the same <strong>nine weights</strong>. Each keeps its own
               shapes, so <strong>直骨角</strong> is drawn three ways.
             </p>
           </div>
