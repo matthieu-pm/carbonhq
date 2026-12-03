@@ -16,6 +16,7 @@ use tokio::sync::{watch, Mutex, OwnedMutexGuard};
 
 use crate::{
     canvas_library::{self as library, revision, Action},
+    session_canvases::{self, CanvasActivity, CanvasLink},
     sink::Sink,
 };
 
@@ -706,24 +707,34 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         | Cmd::Generate { .. }
         | Cmd::View(_)
         | Cmd::Comment(CommentAction::Send { .. }) => None,
-        _ => req.canvas.clone(),
+        _ => req.canvas.as_ref().map(|name| CanvasLink {
+            project: project.clone(),
+            folder: folder.clone(),
+            name: name.clone(),
+            archived: false,
+        }),
     };
     let create = matches!(req.command, Cmd::Create);
-    let value = dispatch(req, sink).await?;
+    let value = {
+        let _activity = owner
+            .as_ref()
+            .and(target.as_ref())
+            .map(|file| CanvasActivity::start(file, sink));
+        dispatch(req, sink).await?
+    };
     if let Some(owner) = owner {
-        let name = if create {
-            value["name"].as_str()
-        } else {
-            target.as_deref()
-        };
-        if let Some(name) = name {
-            let link = crate::session_canvases::CanvasLink {
+        let link = if create {
+            value["name"].as_str().map(|name| CanvasLink {
                 project,
                 folder,
                 name: name.to_owned(),
                 archived: false,
-            };
-            crate::session_canvases::record(&owner, link.clone(), sink).await;
+            })
+        } else {
+            target
+        };
+        if let Some(link) = link {
+            session_canvases::record(&owner, link.clone(), sink).await;
             // A new board opens beside the conversation that made it, never in Design.
             if create {
                 let _ = sink.emit(
@@ -984,6 +995,38 @@ pub(crate) async fn window_request(request: Value) -> Result<Value, String> {
 mod preview_tests {
     use super::*;
     use std::sync::{Arc, Mutex as StdMutex};
+
+    #[tokio::test]
+    async fn failed_agent_command_releases_its_canvas_activity() {
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let seen = events.clone();
+        let sink = Sink::new(move |event, payload| {
+            if event == "canvas_activity" {
+                seen.lock().unwrap().push(payload);
+            }
+        });
+        let mut req = CanvasRequest {
+            session_id: Some("canvas-activity-test".into()),
+            project: "missing-project".into(),
+            folder: "Mobile".into(),
+            canvas: Some("Checkout".into()),
+            revision: None,
+            viewport: None,
+            board_size: None,
+            board_font: None,
+            command: Cmd::Read,
+        };
+        assert!(request(req.clone(), &sink).await.is_err());
+        req.session_id = None;
+        assert!(request(req, &sink).await.is_err());
+        let events = events.lock().unwrap();
+        let [start, finish] = events.as_slice() else { panic!("Expected two events: {events:?}") };
+        assert_eq!(start["kind"], "started");
+        assert_eq!(start["file"]["folder"], "Mobile");
+        assert_eq!(start["file"]["name"], "Checkout");
+        assert_eq!(finish["kind"], "finished");
+        assert_eq!(start["run"], finish["run"]);
+    }
 
     #[cfg(any(feature = "desktop", feature = "serve"))]
     #[test]

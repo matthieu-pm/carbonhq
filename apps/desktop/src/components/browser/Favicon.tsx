@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 
 import CarbonIcon from "@/components/CarbonIcon";
-import Orb from "@/components/Orb";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TabActivityOrb } from "@/components/layout/TabActivity";
 import { useDriven } from "@/lib/browser";
 
 /// The page's icon, or Carbon's mark until one arrives or where the site has
@@ -22,17 +21,7 @@ export default function Favicon({
   // stays fixed, since the orb remounts whenever it changes; what the agent
   // is doing goes in the tooltip.
   if (driven) {
-    return (
-      <Tooltip delayDuration={700}>
-        <TooltipTrigger asChild>
-          {/* Stopped here, or the tab's own tooltip opens over this one. */}
-          <span className="-m-0.5 flex shrink-0" onPointerMove={(e) => e.stopPropagation()}>
-            <Orb state="searching" size={18} label="Agent is using this tab" />
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{driven}</TooltipContent>
-      </Tooltip>
-    );
+    return <TabActivityOrb description={driven} />;
   }
   // `data:,` is how a page says it has no icon (example.com does), and WebKit
   // draws its broken-image box for it with neither `load` nor `error` firing.

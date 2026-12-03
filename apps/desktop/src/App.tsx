@@ -3617,6 +3617,7 @@ function App() {
             sessionId={browserSessionId}
             title={viewTitle}
             repoTabs={!!shownSession}
+            designCanvas={selectedCanvas}
             fullTools={dock.full}
             fullTerminals={dock.fullTerminals}
             addTerminal={() => terminalControls.current?.addFull()}
