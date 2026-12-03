@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { FileText, Plus } from "lucide-react";
 
 import BranchSelector from "@/components/composer/BranchSelector";
@@ -98,6 +99,10 @@ type ComposerToolbarProps = {
   /// as two groups: where the task runs on the left, what runs it and the
   /// button that starts it on the right.
   modelLast?: boolean;
+
+  /// Extra controls after the attach button, for a surface with an action of
+  /// its own — the canvas composer's image generation.
+  extra?: ReactNode;
 };
 
 /// The composer's control row. Model and permission change a running session in
@@ -142,6 +147,7 @@ export default function ComposerToolbar({
   busy,
   sessionId = null,
   modelLast = false,
+  extra,
 }: ComposerToolbarProps) {
   const model = (
     <ModelSelector
@@ -193,6 +199,8 @@ export default function ComposerToolbar({
         <DropdownMenuItem onSelect={onMentionPage}><FileText />Reference a Page</DropdownMenuItem>
       </DropdownMenuContent>
       </DropdownMenu> : <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-sm" aria-label="Attach files" className="text-muted-foreground" onClick={onAttach}><Plus /></Button></TooltipTrigger><TooltipContent side="top">Attach files<ShortcutKeys ids={["attach"]} /></TooltipContent></Tooltip>}
+
+      {extra}
 
       {!modelLast && model}
 
