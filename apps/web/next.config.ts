@@ -30,6 +30,8 @@ const config: NextConfig = {
   // is two strings here and a redeploy either way.
   async rewrites() {
     return [
+      { source: "/apple-style", destination: "/design-proposals/carbon-for-designers/apple-style.html" },
+      { source: "/figma-style", destination: "/design-proposals/carbon-for-designers/figma-style.html" },
       {
         source: "/ingest/static/:path*",
         destination: "https://us-assets.i.posthog.com/static/:path*",
