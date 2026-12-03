@@ -14,6 +14,8 @@ Carbon installs [OpenMotion 0.2.1 at its pinned revision](https://github.com/nex
 
 The desktop opens a sandboxed iframe on `carbonstudio://<server>--<video>/`. Its custom protocol sends authenticated requests to the owning server. The server forwards only the project, asset, history and timeline operations the embedded editor needs. The server token stays outside the frame. Studio and composition documents receive a same-origin content security policy. The frame has no Tauri capability. Cloud generators, account setup and filesystem import have no proxy route.
 
+**Main track magnet starts on.** OpenMotion leaves it off, and with it off, trimming the start of a clip keeps the clip where it was, so the export opens on black. With it on, both a trim and Split then Delete move the clip to 0 and shorten the composition, measured in WebKit. `embed.html` writes `rippleEditEnabled: true` to the Studio's `hf-studio-ui-preferences` only where nothing is saved, so a reader who turns it off keeps it off; each video is its own origin, so each starts on once.
+
 ## Agent edits and exports
 
 **Copy MCP config** supplies a stdio configuration for an agent on the owning server. The adapter exposes OpenMotion's project read, edit, list versions and restore version tools, scoped to this video. The agent reads the current revision, version and composition before editing. The open Studio checks the version file and delivers changes through its own conflict-aware file-change handler. **Version history** can restore the previous edit.

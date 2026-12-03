@@ -51,6 +51,16 @@
   }
 </style>
 <script>
+// Main track magnet on until the reader turns it off: with it off, trimming a
+// clip's start leaves a gap the export opens on. Only where nothing is saved,
+// so the reader's own choice in this video's Studio stands.
+try {
+  if (localStorage.getItem("hf-studio-ui-preferences") === null) {
+    localStorage.setItem("hf-studio-ui-preferences", JSON.stringify({ rippleEditEnabled: true }));
+  }
+} catch {}
+</script>
+<script>
 (() => {
   // Studio replaces its loading screen several times. Keep one bar through those mounts.
   let opening;
