@@ -192,8 +192,11 @@ export function FloatingComposerCard({
               <span className="flex size-full items-center justify-center rounded-full transition-colors group-hover:bg-foreground/12">
                 <MessageCircle className="size-4" />
               </span>
-              {/* The browser view masks everything outside this button's circle. */}
-              {busy && <Orb state="working" label="Working" size={12} className="absolute top-[3px] right-[3px]" />}
+              {busy && (
+                <span data-composer-orb className="absolute -top-0.5 -right-0.5 flex rounded-full bg-background">
+                  <Orb state="working" label="Working" size={12} />
+                </span>
+              )}
             </button>
           </TooltipTrigger>
           <TooltipContent side="left">Show composer</TooltipContent>
@@ -319,7 +322,11 @@ function useBrowserHole(ref: React.RefObject<HTMLElement | null>, hidden: boolea
         bottom = Math.max(bottom, m.bottom);
       }
       const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-      setBrowserHole({ x: left, y: top, width: right - left, height: bottom - top, radius });
+      const orb = el.querySelector("[data-composer-orb]")?.getBoundingClientRect();
+      setBrowserHole({
+        x: left, y: top, width: right - left, height: bottom - top, radius,
+        orb: orb ? { x: orb.x, y: orb.y, diameter: orb.width } : null,
+      });
     };
     const soon = () => {
       cancelAnimationFrame(frame);
@@ -329,13 +336,13 @@ function useBrowserHole(ref: React.RefObject<HTMLElement | null>, hidden: boolea
     const resize = new ResizeObserver(soon);
     resize.observe(el);
     if (el.parentElement) resize.observe(el.parentElement);
-    const menus = new MutationObserver(soon);
-    menus.observe(el, { childList: true, subtree: true });
+    const children = new MutationObserver(soon);
+    children.observe(el, { childList: true, subtree: true });
     window.addEventListener("resize", soon);
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
-      menus.disconnect();
+      children.disconnect();
       window.removeEventListener("resize", soon);
       setBrowserHole(null);
     };

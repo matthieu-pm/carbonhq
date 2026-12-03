@@ -140,6 +140,14 @@ pub struct Hole {
     width: f64,
     height: f64,
     radius: f64,
+    orb: Option<OrbHole>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct OrbHole {
+    x: f64,
+    y: f64,
+    diameter: f64,
 }
 
 /// One tab as the frontend sees it.
@@ -878,22 +886,27 @@ fn round_foot(view: &NSView) {
     }
 }
 
-/// The shown view and the hole in it, in its superview's coordinates, for
-/// `hole_hit_test`. One at a time: only the shown tab is ever cut.
-static HOLE: Mutex<Option<(usize, NSRect)>> = Mutex::new(None);
+struct ComposerHitArea {
+    view: usize,
+    card: NSRect,
+    orb: Option<NSRect>,
+}
 
-/// Cuts the composer's card out of the page, and lets clicks there reach the
-/// webview under it. The mask is the whole bounds with the card's rounded
-/// rect taken out (even-odd), so the page's own corner rounding still applies.
+/// Only the shown tab is cut. These bounds are in its superview's coordinates.
+static HOLE: Mutex<Option<ComposerHitArea>> = Mutex::new(None);
+
+/// Cuts the composer and its orb out of the page, letting clicks reach the
+/// webview under them while retaining the page's own corner rounding.
 fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
     let view_ptr = view as *const NSView as usize;
-    let cut = layout.hole.and_then(|h| {
+    let cut = layout.hole.filter(|h| {
         // Clipped to the page, so a card beside it cuts nothing.
-        let left = h.x.max(layout.x);
-        let right = (h.x + h.width).min(layout.x + layout.width);
-        let top = h.y.max(layout.y);
-        let bottom = (h.y + h.height).min(layout.y + layout.height);
-        (right > left && bottom > top).then_some(h)
+        let intersects = |x: f64, y: f64, width: f64, height: f64| {
+            x.max(layout.x) < (x + width).min(layout.x + layout.width)
+                && y.max(layout.y) < (y + height).min(layout.y + layout.height)
+        };
+        intersects(h.x, h.y, h.width, h.height)
+            || h.orb.is_some_and(|orb| intersects(orb.x, orb.y, orb.diameter, orb.diameter))
     });
     view.setWantsLayer(true);
     let Some(h) = cut else {
@@ -909,33 +922,43 @@ fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
     };
     adopt_hole_class(view);
     // AppKit's origin is the bottom left; the layout's is the top left.
-    let in_parent = NSRect::new(
-        NSPoint::new(h.x, parent_height - h.y - h.height),
-        NSSize::new(h.width, h.height),
-    );
-    *HOLE.lock().unwrap() = Some((view_ptr, in_parent));
+    let in_parent = |x, y, width, height| {
+        NSRect::new(NSPoint::new(x, parent_height - y - height), NSSize::new(width, height))
+    };
+    let card = in_parent(h.x, h.y, h.width, h.height);
+    let orb = h.orb.map(|orb| in_parent(orb.x, orb.y, orb.diameter, orb.diameter));
+    *HOLE.lock().unwrap() = Some(ComposerHitArea { view: view_ptr, card, orb });
     let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(layout.width, layout.height));
-    let in_view = NSRect::new(
-        NSPoint::new(h.x - layout.x, layout.y + layout.height - h.y - h.height),
-        NSSize::new(h.width, h.height),
-    );
+    let view_y = parent_height - layout.y - layout.height;
+    let in_view = |rect: NSRect| {
+        NSRect::new(NSPoint::new(rect.origin.x - layout.x, rect.origin.y - view_y), rect.size)
+    };
     unsafe {
         let layer: *mut AnyObject = msg_send![view, layer];
         let Some(shape) = AnyClass::get(c"CAShapeLayer") else { return };
         if layer.is_null() {
             return;
         }
-        let path = CGPathCreateMutable();
-        CGPathAddRect(path, std::ptr::null(), bounds);
-        let r = h.radius.min(h.width / 2.0).min(h.height / 2.0);
-        CGPathAddRoundedRect(path, std::ptr::null(), in_view, r, r);
-        let mask: *mut AnyObject = msg_send![shape, layer];
-        let _: () = msg_send![mask, setFrame: bounds];
-        let _: () = msg_send![mask, setPath: CgPath(path)];
         let rule = objc2_foundation::NSString::from_str("even-odd");
-        let _: () = msg_send![mask, setFillRule: &*rule];
+        let make_mask = |rect: NSRect, radius: f64| {
+            let path = CGPathCreateMutable();
+            CGPathAddRect(path, std::ptr::null(), bounds);
+            let r = radius.min(rect.size.width / 2.0).min(rect.size.height / 2.0);
+            CGPathAddRoundedRect(path, std::ptr::null(), in_view(rect), r, r);
+            let mask: *mut AnyObject = msg_send![shape, layer];
+            let _: () = msg_send![mask, setFrame: bounds];
+            let _: () = msg_send![mask, setPath: CgPath(path)];
+            let _: () = msg_send![mask, setFillRule: &*rule];
+            CGPathRelease(path);
+            mask
+        };
+        let mask = make_mask(card, h.radius);
+        if let Some(orb) = orb {
+            // A second even-odd path in the same mask would fill the overlap.
+            let orb_mask = make_mask(orb, orb.size.width / 2.0);
+            let _: () = msg_send![mask, setMask: orb_mask];
+        }
         let _: () = msg_send![layer, setMask: mask];
-        CGPathRelease(path);
     }
 }
 
@@ -997,12 +1020,17 @@ fn adopt_hole_class(view: &NSView) {
 /// `nil` inside the hole, so the window looks under this view and finds the
 /// webview with the card in it; anything else is the page's own answer.
 extern "C-unwind" fn hole_hit_test(this: &AnyObject, _sel: Sel, point: NSPoint) -> *mut AnyObject {
-    let inside = HOLE.lock().unwrap().is_some_and(|(view, r)| {
-        view == this as *const AnyObject as usize
-            && point.x >= r.origin.x
-            && point.x < r.origin.x + r.size.width
-            && point.y >= r.origin.y
-            && point.y < r.origin.y + r.size.height
+    let inside = HOLE.lock().unwrap().as_ref().is_some_and(|area| {
+        let card = area.card;
+        let inside_card = point.x >= card.origin.x
+            && point.x < card.origin.x + card.size.width
+            && point.y >= card.origin.y
+            && point.y < card.origin.y + card.size.height;
+        let inside_orb = area.orb.is_some_and(|orb| {
+            let radius = orb.size.width / 2.0;
+            (point.x - orb.origin.x - radius).hypot(point.y - orb.origin.y - radius) < radius
+        });
+        area.view == this as *const AnyObject as usize && (inside_card || inside_orb)
     });
     if inside {
         return std::ptr::null_mut();

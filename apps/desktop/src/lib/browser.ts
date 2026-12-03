@@ -774,7 +774,14 @@ export function browserHistory(sessionId: string): Promise<BrowserVisit[]> {
   return invoke<BrowserVisit[]>("browser_history", { sessionId }).catch(() => []);
 }
 
-type Hole = { x: number; y: number; width: number; height: number; radius: number };
+type Hole = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  orb: { x: number; y: number; diameter: number } | null;
+};
 let hole: Hole | null = null;
 let holeFrame = 0;
 
@@ -783,10 +790,14 @@ let holeFrame = 0;
 /// is cut away there instead. One layout a frame, since a resize drag moves
 /// it on every pointer event.
 export function setBrowserHole(next: Hole | null) {
+  const nextOrb = next?.orb;
+  const currentOrb = hole?.orb;
+  const sameOrb = nextOrb === currentOrb || (!!nextOrb && !!currentOrb &&
+    nextOrb.x === currentOrb.x && nextOrb.y === currentOrb.y && nextOrb.diameter === currentOrb.diameter);
   const same =
     next === hole ||
     (!!next && !!hole && next.x === hole.x && next.y === hole.y && next.width === hole.width &&
-      next.height === hole.height && next.radius === hole.radius);
+      next.height === hole.height && next.radius === hole.radius && sameOrb);
   if (same) return;
   hole = next;
   cancelAnimationFrame(holeFrame);
@@ -900,6 +911,7 @@ function present() {
         width: hole.width * z,
         height: hole.height * z,
         radius: hole.radius * z,
+        orb: hole.orb && { x: hole.orb.x * z, y: hole.orb.y * z, diameter: hole.orb.diameter * z },
       },
     })
       .catch(() => undefined)
