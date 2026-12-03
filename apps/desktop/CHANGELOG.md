@@ -22,6 +22,20 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.15 · 2026-12-03 · beta
+
+### New
+
+- **Projects in the sidebar.** Chats sit inside their projects, newest first. A project can hold several folders, and gets an icon, a pin, a hover card and an Edit project dialog.
+- **Videos in Spaces.** Browser recordings save to Spaces → Videos, where you can edit them in OpenMotion Studio and watch an agent's edits land live.
+- **Carbon Sans.** Carbon has its own typeface across the app, canvas and island, with Japanese and Chinese included. Your font preferences are kept.
+
+### Improved
+
+- **Design tabs light up while an agent uses them**, and fade a few seconds after it stops.
+- **The canvas composer matches the browser's**, with the same model, effort, stance and context controls.
+- **Filled rail icons** for Automations and Design.
+
 ## 0.31.14 · 2026-12-02 · beta
 
 ### New
