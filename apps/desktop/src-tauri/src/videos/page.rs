@@ -155,7 +155,7 @@ pub(crate) async fn poll(video: &str, port: u16, query: &str) -> Response<Body> 
         return plain(StatusCode::BAD_REQUEST, "");
     }
     let key = format!("{video}\n{client}");
-    let path = stream.split('?').next().unwrap_or_default().to_string();
+    let path = super::studio::canonical_stream(&stream);
     // Scoped, not dropped: the guard must be gone before the wait below.
     let (buffer, wake) = {
         let mut relays = RELAYS.lock().unwrap();
@@ -164,7 +164,10 @@ pub(crate) async fn poll(video: &str, port: u16, query: &str) -> Response<Body> 
             relays.remove(&key);
             return plain(StatusCode::NO_CONTENT, "");
         }
-        if !(path.starts_with("/api/") || path.starts_with("/motion-api/")) || !super::studio::allowed(&path) {
+        let Some(path) = path.filter(|p| p.starts_with("/api/") || p.starts_with("/motion-api/")) else {
+            return plain(StatusCode::FORBIDDEN, "");
+        };
+        if !super::studio::allowed(&path) {
             return plain(StatusCode::FORBIDDEN, "");
         }
         let relay = relays.entry(key).or_insert_with(|| open(port, stream));

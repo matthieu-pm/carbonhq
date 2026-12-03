@@ -184,12 +184,9 @@ pub(crate) async fn save_file(
     if let Some(video) = read_manifest(&target).await {
         return Ok(SavedVideo { video, created: false });
     }
-    // A directory with no readable manifest is a save that died between
-    // rename and nothing — impossible by construction — or one a person
-    // broke by hand. Either way it is not a video, and it is in the way.
-    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
-        tokio::fs::remove_dir_all(&target).await.map_err(|e| e.to_string())?;
-    }
+    // A folder whose manifest or original is gone or unreadable is repaired
+    // in place below, never removed: its edits and exports are the reader's.
+    let damaged = tokio::fs::try_exists(&target).await.unwrap_or(false);
 
     let staging = videos.join(format!(".staging-{}", uuid::Uuid::new_v4()));
     let result = stage(&staging, &source, &id, &sha256, size, session_id, source_title).await;
@@ -200,6 +197,19 @@ pub(crate) async fn save_file(
             return Err(e);
         }
     };
+    if damaged {
+        // Manifest last, so a repair cut short is still unlisted and the next
+        // save repairs it again.
+        let moved = async {
+            tokio::fs::rename(staging.join(ORIGINAL), target.join(ORIGINAL)).await?;
+            tokio::fs::rename(staging.join(MANIFEST), target.join(MANIFEST)).await
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        moved.map_err(|e| format!("Could not save the video: {e}"))?;
+        let video = read_manifest(&target).await.ok_or("Could not save the video.")?;
+        return Ok(SavedVideo { video, created: true });
+    }
     if let Err(e) = tokio::fs::rename(&staging, &target).await {
         let _ = tokio::fs::remove_dir_all(&staging).await;
         // Another process saving the same bytes got there first.
@@ -255,13 +265,14 @@ async fn stage(
     let json = serde_json::to_vec_pretty(&video).map_err(|e| e.to_string())?;
     tokio::fs::write(staging.join(MANIFEST), json).await.map_err(|e| e.to_string())?;
     // The original is the one thing an edit must never reach.
-    set_read_only(&original).await;
+    set_mode(&original, 0o444).await;
     Ok(video)
 }
 
-async fn set_read_only(path: &Path) {
+/// Best effort: a mode that cannot be set leaves the file as it was.
+pub(crate) async fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
-    let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).await;
+    let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await;
 }
 
 async fn read_manifest(dir: &Path) -> Option<SpaceVideo> {
@@ -321,6 +332,7 @@ pub fn servable(videos: &Path, real: &Path) -> bool {
     }
 }
 
+/// One saved video's record, read fresh from its manifest.
 pub async fn read_space_video(id: String) -> Result<SpaceVideo, String> {
     read_manifest(&video_dir(&id).await?).await.ok_or_else(|| "That video is gone.".into())
 }
@@ -337,17 +349,12 @@ pub async fn delete_space_video(sink: Sink, id: String) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     }
-    make_writable(&doomed).await;
+    set_mode(&doomed.join(ORIGINAL), 0o644).await;
     tokio::fs::remove_dir_all(&doomed).await.map_err(|e| e.to_string())?;
     let _ = sink.emit(VIDEOS_CHANGED, ());
     Ok(())
 }
 
-async fn make_writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let original = dir.join(ORIGINAL);
-    let _ = tokio::fs::set_permissions(&original, std::fs::Permissions::from_mode(0o644)).await;
-}
 
 #[cfg(test)]
 mod tests {
@@ -381,6 +388,27 @@ mod tests {
         let listed = list_in(&videos).await.unwrap();
         assert_eq!(listed[0].id, first.video.id);
         assert_eq!(std::fs::read(&listed[0].original).unwrap(), mp4::tests::tiny_mp4(4_000, 1280, 720));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn saving_over_a_damaged_video_keeps_its_edits() {
+        let root = scratch();
+        let videos = root.join("videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        let recording = root.join("flow.mp4");
+        std::fs::write(&recording, mp4::tests::tiny_mp4(2_000, 640, 360)).unwrap();
+        let first = save_file(&videos, &recording, None, String::new()).await.unwrap();
+        let dir = videos.join(&first.video.id);
+        std::fs::create_dir_all(dir.join("studio")).unwrap();
+        std::fs::write(dir.join("studio/projects.json"), "edits").unwrap();
+        std::fs::write(dir.join(MANIFEST), "{ not json").unwrap();
+        assert!(list_in(&videos).await.unwrap().is_empty());
+
+        let again = save_file(&videos, &recording, None, String::new()).await.unwrap();
+        assert_eq!(again.video.id, first.video.id);
+        assert_eq!(std::fs::read_to_string(dir.join("studio/projects.json")).unwrap(), "edits");
+        assert_eq!(list_in(&videos).await.unwrap().len(), 1);
         std::fs::remove_dir_all(root).ok();
     }
 

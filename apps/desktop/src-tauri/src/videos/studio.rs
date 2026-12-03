@@ -317,7 +317,6 @@ async fn write_adapters(src: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// ── One workspace per video ───────────────────────────────────────────────
 
 fn studio_dir(video_dir: &Path) -> PathBuf {
     video_dir.join("studio")
@@ -365,8 +364,7 @@ async fn ensure_project(dir: &Path, video: &SpaceVideo, src: &Path) -> Result<Pa
         tokio::fs::copy(src.join("node_modules/gsap/dist/gsap.min.js"), project.join("assets/gsap.min.js")).await?;
         let clip = project.join(CLIP);
         tokio::fs::copy(dir.join(ORIGINAL), &clip).await?;
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o644)).await?;
+        super::set_mode(&clip, 0o644).await;
         let config = json!({
             "$schema": "https://hyperframes.heygen.com/schema/hyperframes.json",
             "paths": { "blocks": "compositions", "components": "compositions/components", "assets": "assets" },
@@ -375,7 +373,7 @@ async fn ensure_project(dir: &Path, video: &SpaceVideo, src: &Path) -> Result<Pa
         let html = seed_html(video);
         tokio::fs::write(project.join("index.html"), &html).await?;
         tokio::fs::write(staging.join(SEEDED), &html).await?;
-        let now = chrono_millis();
+        let now = unix_millis();
         let entry = json!({ "id": video.id, "title": video.title, "createdAt": now });
         let catalog = json!({
             "activeId": video.id,
@@ -405,7 +403,7 @@ fn stamp(time: std::time::SystemTime) -> String {
     chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-fn chrono_millis() -> u64 {
+fn unix_millis() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -435,7 +433,6 @@ pub(crate) async fn edited_at(dir: &Path, id: &str) -> Option<String> {
     Some(stamp(modified))
 }
 
-// ── The editor daemon ─────────────────────────────────────────────────────
 
 #[derive(Clone)]
 struct Editor {
@@ -450,6 +447,8 @@ static LAST_USED: LazyLock<std::sync::Mutex<HashMap<String, Instant>>> = LazyLoc
 static SWEEPER: std::sync::Once = std::sync::Once::new();
 
 const NOT_SET_UP: &str = "The video editor is not set up on this server yet.";
+/// Where OpenMotion's daemon names its port and token, inside a workspace.
+const REGISTRY: &str = ".editor-runtime/runtime.json";
 
 async fn healthy(editor: &Editor) -> bool {
     crate::http()
@@ -491,7 +490,7 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
             return Ok(editor.clone());
         }
     }
-    let registry = studio.join(".editor-runtime/runtime.json");
+    let registry = studio.join(REGISTRY);
     if let Some(editor) = tokio::fs::read(&registry).await.ok().as_deref().and_then(parse_editor) {
         if healthy(&editor).await {
             *slot = Some(editor.clone());
@@ -518,12 +517,13 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
         format!("The video editor did not start: {}", err.lines().last().unwrap_or("no output"))
     })?;
     // Opens the native Studio on this project before the page asks for it.
-    private(&editor, "/editor-api/preview", json!({ "projectId": id }), Duration::from_secs(120)).await?;
+    daemon_call(&editor, "/editor-api/preview", json!({ "projectId": id }), Duration::from_secs(120)).await?;
     *slot = Some(editor.clone());
     Ok(editor)
 }
 
-async fn private(editor: &Editor, route: &str, body: Value, limit: Duration) -> Result<Value, String> {
+/// A call on the daemon's private API, which wants its token and no `Origin`.
+async fn daemon_call(editor: &Editor, route: &str, body: Value, limit: Duration) -> Result<Value, String> {
     let response = crate::http()
         .post(format!("{}{}", editor.endpoint, route.trim_start_matches('/')))
         .bearer_auth(&editor.token)
@@ -544,15 +544,14 @@ async fn private(editor: &Editor, route: &str, body: Value, limit: Duration) -> 
 /// One of OpenMotion's own project tools, run by its daemon under the same
 /// revision checks and history the Studio's saves go through.
 async fn tool(editor: &Editor, name: &str, arguments: Value) -> Result<Value, String> {
-    let reply = private(editor, "/editor-api/tools/call", json!({ "name": name, "arguments": arguments }), Duration::from_secs(300)).await?;
+    let reply = daemon_call(editor, "/editor-api/tools/call", json!({ "name": name, "arguments": arguments }), Duration::from_secs(300)).await?;
     Ok(reply["result"].clone())
 }
 
-/// Asks a video's daemon to stop. It refuses while it has work, which is
-/// fine: deleting waits for nothing, and a sweep asks again later.
-pub(crate) async fn stop_editor(id: &str) {
+/// Asks a video's daemon to stop, answering whether it agreed. It refuses
+/// while it has work; deleting waits for nothing, and a sweep asks again.
+pub(crate) async fn stop_editor(id: &str) -> bool {
     let slot = EDITORS.lock().unwrap().remove(id);
-    LAST_USED.lock().unwrap().remove(id);
     let editor = match slot {
         Some(slot) => slot.lock().await.take(),
         None => None,
@@ -560,13 +559,12 @@ pub(crate) async fn stop_editor(id: &str) {
     let editor = match editor {
         Some(editor) => Some(editor),
         None => match video_dir(id).await {
-            Ok(dir) => tokio::fs::read(studio_dir(&dir).join(".editor-runtime/runtime.json")).await.ok().as_deref().and_then(parse_editor),
+            Ok(dir) => tokio::fs::read(studio_dir(&dir).join(REGISTRY)).await.ok().as_deref().and_then(parse_editor),
             Err(_) => None,
         },
     };
-    if let Some(editor) = editor {
-        let _ = private(&editor, "/editor-api/shutdown", json!({}), Duration::from_secs(10)).await;
-    }
+    let Some(editor) = editor else { return true };
+    daemon_call(&editor, "/editor-api/shutdown", json!({}), Duration::from_secs(10)).await.is_ok_and(|v| v["stopping"] == true)
 }
 
 async fn sweep() {
@@ -580,7 +578,9 @@ async fn sweep() {
             .map(|(id, _)| id.clone())
             .collect();
         for id in idle {
-            stop_editor(&id).await;
+            if stop_editor(&id).await {
+                LAST_USED.lock().unwrap().remove(&id);
+            }
         }
     }
 }
@@ -612,7 +612,6 @@ and retry. The editor open in Spaces shows the change as it lands, and its Undo 
     ))
 }
 
-// ── The proxy route ───────────────────────────────────────────────────────
 
 /// Whether a request line is for the Studio route.
 pub fn is_route(line: &str) -> bool {
@@ -621,7 +620,7 @@ pub fn is_route(line: &str) -> bool {
 
 /// Paths a Studio page never needs, refused here whatever OpenMotion would
 /// do with them: its private API, account and MCP connection setup, its
-/// local browser and its telemetry.
+/// local browser and its telemetry. Checked on the [`canonical`] path.
 const REFUSED: &[&str] = &[
     "/editor-api/",
     "/motion-api/integration",
@@ -633,24 +632,85 @@ const REFUSED: &[&str] = &[
 
 /// The Studio's own bridge to OpenMotion's project tools. The page uses it for
 /// files, assets, captions and comments, so it stays open, minus the calls
-/// that reach outside the video: importing from any path on the server, and
-/// opening the server's file manager.
+/// that reach outside the video: reading a file from any path on the server,
+/// and opening the server's file manager.
 const BRIDGE: &str = "/motion-api/phase1/call";
+
+/// Argument keys that name a file on the server in some OpenMotion tool.
+const PATH_KEYS: &[&str] = &["path", "sourcePath", "filePath", "licensePath", "archivePath", "outputPath", "directory", "candidate", "reference"];
 
 fn bridge_call_allowed(body: &[u8]) -> bool {
     let Ok(call) = serde_json::from_slice::<Value>(body) else { return false };
+    // Upstream answers `openmotion_x`, `motion_x` and `design_x` as one tool.
     let name = call["name"].as_str().unwrap_or_default();
-    match name {
-        "" | "openmotion_import_assets" | "openmotion_import_asset" | "openmotion_compare_video" => false,
-        "openmotion_manage_project" => call["arguments"]["action"] != "reveal",
-        _ => true,
+    let tool = ["openmotion_", "motion_", "design_"].iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
+    let arguments = &call["arguments"];
+    let refused = match tool {
+        "" | "import_assets" | "import_asset" | "compare_video" => true,
+        "manage_project" => arguments["action"] == "reveal",
+        "project_archive" => arguments["action"] == "import" || !arguments["sourcePath"].is_null(),
+        _ => false,
+    };
+    !refused && !names_a_server_path(arguments)
+}
+
+/// Whether any path-like argument, however deep, is absolute: a tool unknown
+/// to the list above still cannot be pointed outside the project.
+fn names_a_server_path(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            let absolute = value.as_str().is_some_and(|v| v.starts_with('/') || v.starts_with('~') || v.starts_with('\\') || v.get(1..3) == Some(":\\") || v.get(1..3) == Some(":/"));
+            (PATH_KEYS.contains(&key.as_str()) && absolute) || names_a_server_path(value)
+        }),
+        Value::Array(items) => items.iter().any(names_a_server_path),
+        _ => false,
     }
 }
 
+/// The path as OpenMotion will route it: percent-decoded once, with
+/// `/design-api/` read as the `/motion-api/` it is upstream. `None` for any
+/// path that could mean two things to two parsers — an encoded dot, slash or
+/// backslash, an empty, `.` or `..` segment — which no Studio page sends.
+fn canonical(path: &str) -> Option<String> {
+    let lower = path.to_ascii_lowercase();
+    if ["%2e", "%2f", "%5c", "\\"].iter().any(|bad| lower.contains(bad)) || path.contains("//") {
+        return None;
+    }
+    let decoded = percent_decode(path)?;
+    if decoded.split('/').skip(1).any(|segment| segment == "." || segment == "..") {
+        return None;
+    }
+    Some(match decoded.strip_prefix("/design-api/") {
+        Some(rest) => format!("/motion-api/{rest}"),
+        None => decoded,
+    })
+}
+
+fn percent_decode(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The [`canonical`] path of a stream the page asks the relay to follow.
+pub(super) fn canonical_stream(stream: &str) -> Option<String> {
+    canonical(stream.split('?').next().unwrap_or_default())
+}
+
+/// Whether the route forwards `path` (a canonical one) at all.
 pub(super) fn allowed(path: &str) -> bool {
-    !path.split('/').any(|segment| segment == ".." || segment.contains('\\'))
-        && !path.to_ascii_lowercase().contains("%2e%2e")
-        && !REFUSED.iter().any(|prefix| path.starts_with(prefix))
+    !REFUSED.iter().any(|prefix| path.starts_with(prefix))
 }
 
 /// What a Studio document may reach: its own origin and nothing else, so
@@ -662,9 +722,13 @@ object-src 'none'; form-action 'self'; base-uri 'self'";
 
 pub(super) type Body = BoxBody<Bytes, hyper::Error>;
 
+/// A body held whole, in the type the route answers with.
+pub(super) fn full(bytes: impl Into<Bytes>) -> Body {
+    Full::new(bytes.into()).map_err(|never| match never {}).boxed()
+}
+
 pub(super) fn plain(status: StatusCode, text: &str) -> Response<Body> {
-    let body = Full::new(Bytes::from(text.to_string())).map_err(|never| match never {}).boxed();
-    let mut res = Response::new(body);
+    let mut res = Response::new(full(text.to_string()));
     *res.status_mut() = status;
     res.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
     res
@@ -703,21 +767,24 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
     if super::valid_id(id).is_err() {
         return plain(StatusCode::NOT_FOUND, "");
     }
-    if !allowed(path.split('?').next().unwrap_or_default()) {
+    let Some(checked) = canonical(path.split('?').next().unwrap_or_default()) else {
+        return plain(StatusCode::BAD_REQUEST, "");
+    };
+    if !allowed(&checked) {
         return plain(StatusCode::FORBIDDEN, "Carbon keeps this part of OpenMotion switched off.");
     }
     let editor = match ensure_editor(id).await {
         Ok(editor) => editor,
         Err(e) => return plain(StatusCode::SERVICE_UNAVAILABLE, &e),
     };
-    let (bare, query) = path.split_once('?').unwrap_or((path, ""));
-    if bare == super::page::EVENTS {
+    let query = path.split_once('?').map_or("", |(_, q)| q);
+    if checked == super::page::EVENTS {
         return super::page::poll(id, editor.port, query).await;
     }
-    let index = bare == "/";
+    let index = checked == "/";
     let Ok(uri) = path.parse() else { return plain(StatusCode::BAD_REQUEST, "") };
     *req.uri_mut() = uri;
-    let bridged = path.split('?').next() == Some(BRIDGE);
+    let bridged = checked == BRIDGE;
     let loopback = format!("127.0.0.1:{}", editor.port);
     let writes = !matches!(*req.method(), hyper::Method::GET | hyper::Method::HEAD);
     let headers = req.headers_mut();
@@ -750,7 +817,7 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
         if !bridge_call_allowed(&bytes) {
             return plain(StatusCode::FORBIDDEN, "Carbon keeps this OpenMotion tool switched off.");
         }
-        Request::from_parts(parts, Full::new(bytes).map_err(|never| match never {}).boxed())
+        Request::from_parts(parts, full(bytes))
     } else {
         req.map(|body| body.boxed())
     };
@@ -777,18 +844,15 @@ async fn route(mut req: Request<Incoming>, token: &str) -> Response<Body> {
             parts.headers.remove(name);
         }
         parts.headers.insert(hyper::header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        Response::from_parts(parts, Full::new(Bytes::from(page)).map_err(|never| match never {}).boxed())
+        Response::from_parts(parts, full(page))
     } else {
         res.map(|body| body.boxed())
     };
-    if html {
-        res.headers_mut().insert("content-security-policy", HeaderValue::from_static(CSP));
-    }
+    res.headers_mut().insert("content-security-policy", HeaderValue::from_static(CSP));
     res.headers_mut().insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     res
 }
 
-// ── Export ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -846,7 +910,7 @@ pub async fn video_export_status(id: String, job_id: String) -> Result<VideoExpo
         let kept = dir.join("exports").join(&job_id);
         tokio::fs::create_dir_all(&kept).await.map_err(|e| e.to_string())?;
         let name = format!("{}.mp4", export_name(&video.title));
-        let partial = kept.join(format!(".{name}.partial"));
+        let partial = kept.join(format!(".{}.partial", uuid::Uuid::new_v4()));
         tokio::fs::copy(rendered, &partial).await.map_err(|e| e.to_string())?;
         tokio::fs::rename(&partial, kept.join(&name)).await.map_err(|e| e.to_string())?;
         return kept_export(&dir, &job_id).await.ok_or_else(|| "The export could not be kept.".into());
@@ -902,15 +966,27 @@ mod tests {
 
     #[test]
     fn refuses_what_a_studio_page_never_needs() {
-        assert!(allowed("/"));
-        assert!(allowed("/editor-assets/index-abc.js"));
-        assert!(allowed("/api/projects/x/preview/assets/recording.mp4"));
-        assert!(allowed("/motion-api/project/status"));
-        assert!(!allowed("/editor-api/tools/call"));
-        assert!(allowed("/motion-api/phase1/call"));
-        assert!(!allowed("/motion-api/integration"));
-        assert!(!allowed("/api/projects/x/../../etc/passwd"));
-        assert!(!allowed("/api/projects/x/%2E%2E/secret"));
+        let ok = |p: &str| canonical(p).is_some_and(|c| allowed(&c));
+        assert!(ok("/"));
+        assert!(ok("/editor-assets/index-abc.js"));
+        assert!(ok("/api/projects/x/preview/assets/recording.mp4"));
+        assert!(ok("/motion-api/project/status"));
+        assert!(ok("/motion-api/phase1/call"));
+        assert!(!ok("/editor-api/tools/call"));
+        assert!(!ok("/motion-api/integration"));
+        // The same routes by upstream's other prefix, and by spellings two
+        // parsers could read differently.
+        assert!(!ok("/design-api/integration"));
+        assert!(!ok("/design-api/account/login"));
+        assert_eq!(canonical("/design-api/phase1/call").as_deref(), Some(BRIDGE));
+        assert!(!ok("/%65ditor-api/tools/call"));
+        assert!(!ok("//editor-api/tools/call"));
+        assert!(!ok("/api/projects/x/../../etc/passwd"));
+        assert!(!ok("/api/projects/x/%2E%2E/secret"));
+        assert!(!ok("/api/projects/x/.%2e/secret"));
+        assert!(!ok("/api/projects/x/%2e./secret"));
+        assert!(!ok("/api/projects/x/./y"));
+        assert!(!ok("/api/x%2fy"));
     }
 
     #[test]
@@ -921,6 +997,14 @@ mod tests {
         assert!(call(json!({ "name": "openmotion_manage_project", "arguments": { "action": "rename" } })));
         assert!(!call(json!({ "name": "openmotion_manage_project", "arguments": { "action": "reveal" } })));
         assert!(!call(json!({ "name": "openmotion_import_assets", "arguments": { "items": [{ "path": "/etc/passwd" }] } })));
+        // Upstream's legacy spellings of the same tools.
+        assert!(!call(json!({ "name": "motion_import_assets", "arguments": { "items": [] } })));
+        assert!(!call(json!({ "name": "design_manage_project", "arguments": { "action": "reveal" } })));
+        assert!(!call(json!({ "name": "openmotion_project_archive", "arguments": { "action": "import", "sourcePath": "/tmp/a.zip" } })));
+        assert!(call(json!({ "name": "openmotion_project_archive", "arguments": { "action": "export", "all": true } })));
+        // Any tool, however unknown, pointed at an absolute path.
+        assert!(!call(json!({ "name": "openmotion_future_tool", "arguments": { "nested": [{ "sourcePath": "/Users/me/secret.mov" }] } })));
+        assert!(call(json!({ "name": "openmotion_edit_project", "arguments": { "files": [{ "path": "index.html" }] } })));
         assert!(!bridge_call_allowed(b"not json"));
     }
 
