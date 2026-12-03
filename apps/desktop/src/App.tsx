@@ -141,6 +141,7 @@ import {
   isCanvasChat,
   replaceDeletedCanvasChat,
   useCanvasChat,
+  type CanvasPick,
 } from "@/lib/canvasChat";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
@@ -151,7 +152,8 @@ import WindowToolbar from "@/components/layout/WindowToolbar";
 import { placeKey, step as stepHistory, visit as visitPlace, type NavHistory, type PagePlace, type Place } from "@/lib/navHistory";
 import { addListTab, closeIssueTab, editIssueTabs, newListTabId, openIssueTab, updateListTab, useIssueTabs } from "@/lib/issueTabs";
 import { CaretMaximizeDiagonalOutline12 } from "@/components/icons/nucleo";
-import { offersFast } from "@/lib/fastMode";
+import { fastNotice, offersFast } from "@/lib/fastMode";
+import { contextUsageOf } from "@/lib/contextUsage";
 import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
@@ -735,6 +737,7 @@ function App() {
   const canvasTab = canvasDock?.tabs.find(tab => tab.id === canvasDock.active);
   const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
+  const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
   const toggleCanvasControls = () => setCanvasControlsOpen(open => !open);
   useHotkey("panel.toggle", toggleCanvasControls, { enabled: canvasEditorOpen, page: true });
   const openCanvasHome = () => {
@@ -3058,7 +3061,9 @@ function App() {
       const server = serverOfPath(canvasFile.project);
       const attachments = capture ? [await invoke<Attachment>("canvas_snapshot", { png: await capture() }, server), ...pinned] : pinned;
       canvasDock.setOpen(true);
-      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations);
+      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id]);
+      // The session's own record carries the picks from here.
+      setCanvasChatPicks(({ [id]: _, [destination]: __, ...rest }) => rest);
       canvasDock.sent(destination);
       return destination;
     } finally {
@@ -3088,7 +3093,8 @@ function App() {
     return true;
   };
   const canvasItem = canvasItems.find(item => item.sessionId === canvasTab?.id);
-  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem) : null;
+  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem, canvasChatPicks[canvasTab?.id ?? ""]) : null;
+  const canvasEvents = canvasTab ? paneState(canvasTab.id).session?.events ?? [] : [];
   const canvasComposer = canvasModel && canvasFile && canvasDock && canvasTab && (
     <CanvasComposer
       key={canvasKey(canvasFile)}
@@ -3115,6 +3121,13 @@ function App() {
       onCancelRecording={cancelRecording}
       appError={error}
       onDismissAppError={() => setError(null)}
+      picker={{
+        models: canvasModel.models, modelId: canvasModel.modelId, effort: canvasModel.effort,
+        fast: canvasModel.fast, fastNote: fastNotice(canvasEvents), permissionMode: canvasModel.permissionMode,
+        contextUsage: contextUsageOf(canvasEvents), loadingModels,
+        onPick: pick => setCanvasChatPicks(prev => ({ ...prev, [canvasTab.id]: { ...prev[canvasTab.id], ...pick } })),
+        onRefreshModels: refreshModels, onReloadModels: reloadModels, onSeedProvider: seedFxModels,
+      }}
     />
   );
 

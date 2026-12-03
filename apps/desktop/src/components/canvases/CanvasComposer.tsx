@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ImagePlus, Check, ChevronDown, ExternalLink, MessageSquare, Plus, X } from "lucide-react";
-import { invoke } from "@/lib/transport";
+import ComposerToolbar from "@/components/composer/ComposerToolbar";
+import { invoke, serverOfPath } from "@/lib/transport";
 import { GENERATION_DISCLOSURE, submitCanvasGeneration } from "@/lib/canvasGeneration";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import ChatInput from "@/components/ChatInput";
@@ -37,8 +38,33 @@ import {
   tabTitle,
   useCanvasConversationChoices,
   type CanvasChatDock,
+  type CanvasPick,
 } from "@/lib/canvasChat";
-import type { Attachment, Harness, SessionIndexItem } from "@/types/events";
+import type { ApprovalPolicy, Attachment, Effort, Harness, Model, ModelId, SessionIndexItem } from "@/types/events";
+
+/// A conversation's place is fixed once it exists, and a canvas has no branch to
+/// pick, so the row's project, branch and worktree controls never render. Their
+/// props are required all the same.
+const NO_PLACE = {
+  projects: [], branches: null, branch: null, pendingBranch: null, useWorktree: false,
+  onSelectProject: () => {}, onAttachProject: () => {}, onSelectBranch: () => {}, onOpenBranches: () => {},
+  onConfirmBranchSwitch: () => {}, onCancelBranchSwitch: () => {}, onToggleWorktree: () => {},
+};
+
+export type CanvasPicker = {
+  models: Model[];
+  modelId: ModelId;
+  effort: Effort | null;
+  fast: boolean;
+  fastNote: string | null;
+  permissionMode: ApprovalPolicy;
+  contextUsage: { used: number; max: number } | null;
+  loadingModels: boolean;
+  onPick: (pick: CanvasPick) => void;
+  onRefreshModels: () => void;
+  onReloadModels: () => void;
+  onSeedProvider: (provider: string) => void;
+};
 
 export function CanvasComposer({
   file,
@@ -58,6 +84,7 @@ export function CanvasComposer({
   onCancelRecording,
   appError,
   onDismissAppError,
+  picker,
 }: {
   file: CanvasFile;
   dock: CanvasChatDock;
@@ -79,6 +106,8 @@ export function CanvasComposer({
   /// session composer that normally shows it is hidden.
   appError: string | null;
   onDismissAppError: () => void;
+  /// The model, effort and stance this conversation will send with.
+  picker: CanvasPicker;
 }) {
   const active = dock.tabs.find((t) => t.id === dock.active) ?? dock.tabs[0];
   const title = tabTitle(active, dock, items);
@@ -269,7 +298,20 @@ export function CanvasComposer({
         onSend={(text, _pins, annotations) => void sendMessage(text, annotations)} onStop={() => void onStop().catch(e => setError(String(e)))}
         dictating={dictating} dictation={dictation} onCancelRecording={onCancelRecording}
         error={errors[key] || appError} onDismissError={() => errors[key] ? setError("") : onDismissAppError()}
-        toolbar={<><HeaderIconButton label="Generate an image" onClick={() => setGenerating(true)}><ImagePlus className="size-4" /></HeaderIconButton><HeaderIconButton label="Attach files" shortcut="attach" onClick={attachFiles}><Plus className="size-4" /></HeaderIconButton></>}
+        toolbar={<ComposerToolbar
+          {...NO_PLACE}
+          server={serverOfPath(file.project)} projectPath={file.project} harness={harness} onHarnessChange={() => {}}
+          models={picker.models} modelId={picker.modelId} effort={picker.effort}
+          fast={picker.fast} fastNote={picker.fastNote}
+          onFastChange={fast => picker.onPick({ fast })}
+          onModelChange={(modelId, effort) => picker.onPick({ modelId, effort })}
+          onRefreshModels={picker.onRefreshModels} onReloadModels={picker.onReloadModels}
+          onSeedProvider={picker.onSeedProvider} loadingModels={picker.loadingModels}
+          permissionMode={picker.permissionMode} onPermissionModeChange={permissionMode => picker.onPick({ permissionMode })}
+          onAttach={attachFiles} contextUsage={picker.contextUsage}
+          isNewSession={false} busy={busy} sessionId={active.id}
+          extra={<HeaderIconButton label="Generate an image" onClick={() => setGenerating(true)}><ImagePlus className="size-4" /></HeaderIconButton>}
+        />}
       />
     </div>}
   /></>;

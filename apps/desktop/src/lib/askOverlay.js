@@ -96,12 +96,14 @@ function mountAsk(surface) {
   const root = host.attachShadow({ mode: board ? "open" : "closed" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(board ? CSS + `
-    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
+    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); box-shadow: var(--shadow-surface); }
+    .bar { border-radius: var(--radius-xl); }
     .layer, textarea, button { color: var(--foreground); }
-    .round, .bar .ghost, .send { border-radius: var(--radius-md); }
+    .bar .ghost, .send { border-radius: var(--radius-md); }
     .grip, textarea::placeholder { color: var(--muted-foreground); }
     .ghost:hover:not(:disabled), .submit:disabled { background: var(--veil-strong); color: var(--foreground); }
-    .send, .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    .send { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
     button:focus-visible { outline: 2px solid var(--ring); }
   ` : CSS);
   root.adoptedStyleSheets = [sheet];

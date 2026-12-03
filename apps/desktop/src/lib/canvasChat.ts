@@ -1,9 +1,13 @@
-import type { SessionIndexItem } from "@/types/events";
+import type { ApprovalPolicy, Effort, ModelId, SessionIndexItem } from "@/types/events";
 import { createContext, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { channel } from "./channel";
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 import { invoke, serverOfPath } from "./transport";
 import { canvasKey, type CanvasFile } from "./canvasFile";
+
+/// What the composer's pickers changed on a conversation and the next send has
+/// not yet carried. A field left out falls back to the session's own record.
+export type CanvasPick = { modelId?: ModelId; effort?: Effort | null; permissionMode?: ApprovalPolicy; fast?: boolean };
 
 export type CanvasChatTab = { id: string; draft: boolean };
 type Dock = { minimized?: boolean; open: boolean; active: string; tabs: CanvasChatTab[] };
