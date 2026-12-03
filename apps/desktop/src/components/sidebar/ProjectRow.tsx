@@ -62,7 +62,7 @@ export default function ProjectRow({
   actions?: ProjectActions;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [cardOpen, setCardOpen] = useWarmHoverCard();
+  const card = useWarmHoverCard();
 
   const row = (
     <div
@@ -119,7 +119,7 @@ export default function ProjectRow({
             open={menuOpen}
             onOpenChange={(next) => {
               setMenuOpen(next);
-              if (next) setCardOpen(false);
+              if (next) card.onOpenChange(false);
             }}
           />
           <Tooltip delayDuration={600}>
@@ -148,17 +148,18 @@ export default function ProjectRow({
 
   return (
     <HoverCard.Root
-      open={cardOpen && !menuOpen}
-      onOpenChange={setCardOpen}
+      open={card.open && !menuOpen}
+      onOpenChange={card.onOpenChange}
       openDelay={0}
       closeDelay={150}
     >
       {/* Hover only: a click focuses the row, and Radix opens on focus too. */}
-      <HoverCard.Trigger asChild onFocus={(e) => e.preventDefault()}>
+      <HoverCard.Trigger asChild onFocus={(e) => e.preventDefault()} onPointerLeave={card.onTriggerLeave}>
         {row}
       </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content
+          ref={card.cardRef}
           side="right"
           align="start"
           sideOffset={8}
