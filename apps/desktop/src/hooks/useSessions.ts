@@ -2,7 +2,6 @@ import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, qualify, serverOfPath, serverOfSession, type ServerId } from "@/lib/transport";
 import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
 import { useState, useEffect, useMemo, useRef } from "react";
-import { activeMessageEvents } from "@/lib/messageEdit";
 import { flushSync } from "react-dom";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
@@ -26,6 +25,8 @@ import { hiddenChildren } from "@/lib/crew";
 import { repoChanged } from "@/lib/prSync";
 import { dropHeld, dropHeldAsks, heldFor, holdEarlyEvent, isAsk } from "@/lib/earlyEvents";
 import { fastFor, fastNotice } from "@/lib/fastMode";
+import { contextUsageOf } from "@/lib/contextUsage";
+import type { CanvasPick } from "@/lib/canvasChat";
 import { isWindowFocused, onFocusChange } from "@/lib/focus";
 import { isAcp } from "@/lib/acpAgents";
 import { pendingAgentOptions, reconcileAgentOptions, rememberAgentOptions, isAgentOptionExplicit } from "@/lib/agentOptions";
@@ -1202,18 +1203,26 @@ const handleSendMsg = async (
   }
 };
 
-const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null) => {
+/// What a canvas conversation runs on: the picks made in its composer, else the
+/// session's own record, else the reader's defaults. A conversation with no
+/// session yet reads the defaults, as a new task does.
+const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null, override: CanvasPick = {}) => {
   const harness = item?.harness ?? prefs.harness;
   const models = modelsByHarness[modelsKey(server, harness)] ?? [];
   const remembered = rememberedModel(prefs.modelByHarness, harness);
-  const modelId = item?.model ?? (harness === "fx" ? repairFxModel(models, remembered) : usableModel(models, remembered, harness));
+  const modelId = override.modelId ?? item?.model ?? (harness === "fx" ? repairFxModel(models, remembered) : usableModel(models, remembered, harness));
   const model = models.find(m => m.id === modelId);
-  return { harness, models, modelId, model };
+  const savedEffort = prefs.effortByModel[modelId] ?? null;
+  const defaultEffort = model ? usableEffort(model, savedEffort, DEFAULT_EFFORT) : savedEffort;
+  const effort = override.effort !== undefined ? override.effort : item ? item.effort : defaultEffort;
+  const permissionMode = override.permissionMode ?? item?.permissionMode ?? prefs.permissionMode;
+  const fast = override.fast ?? item?.fast ?? fastFor(prefs.fast, harness, models, modelId);
+  return { harness, models, modelId, model, effort, permissionMode, fast };
 };
 
 const sendCanvasMessage = async (
   file: CanvasFile, id: string, draft: boolean, message: string, attachments: Attachment[],
-  replaceDeleted?: () => string, annotations: PendingAnnotation[] = [],
+  replaceDeleted?: () => string, annotations: PendingAnnotation[] = [], override: CanvasPick = {},
 ) => {
   const project = file.project;
   const server = serverOfPath(project);
@@ -1226,13 +1235,9 @@ const sendCanvasMessage = async (
   }
   if (item && item.projectPath !== project) throw Error("This conversation belongs to another project.");
   if (item) await ensureLoaded(id);
-  const { harness, models, modelId, model } = canvasModelFor(server, item);
-  const savedEffort = prefs.effortByModel[modelId] ?? null;
-  const defaultEffort = model ? usableEffort(model, savedEffort, DEFAULT_EFFORT) : savedEffort;
+  const { harness, modelId, effort, permissionMode, fast } = canvasModelFor(server, item, override);
   const pick = {
-    harness, modelId, effort: item ? item.effort : defaultEffort,
-    permissionMode: item?.permissionMode ?? prefs.permissionMode,
-    fast: item?.fast ?? fastFor(prefs.fast, harness, models, modelId),
+    harness, modelId, effort, permissionMode, fast,
     projectPath: project, useWorktree: !item && prefs.useWorktree, branch: item?.branch ?? null,
   };
   if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations)) {
@@ -3379,46 +3384,7 @@ const paneState = (sessionId: string): PaneState => {
 // point of drawing it.
 const fastNote = fastNotice(selectedSession?.events ?? []);
 
-// How full the model's context is. Derived from the log rather than tracked,
-// because both things that move it are already persisted there — a turn's own
-// occupancy, and what a compaction left behind.
-//
-// The two counts are collected independently because they arrive on different
-// events: a compaction reports what it kept but not how large the window is,
-// and the turn before it does the reverse. Not gated on `busy` like the two
-// above — occupancy is a fact about the conversation, not about a live run, so
-// a settled session's last reading is still the right one.
-const contextUsage: { used: number; max: number } | null = (() => {
-  if (!selectedSession) return null;
-
-  let used: number | null = null;
-  let usedSettled = false;
-  let max: number | null = null;
-  const events = activeMessageEvents(selectedSession.events);
-
-  for (let i = events.length - 1; i >= 0 && !(usedSettled && max !== null); i--) {
-    const p = events[i].payload;
-
-    if (p.type === "context_compacted") {
-      // Settles `used` whether or not it carried a count. Everything before it
-      // left the window, so an earlier turn's figure isn't a fallback here —
-      // it's the wrong answer, and a high one.
-      if (!usedSettled) {
-        used = p.postTokens;
-        usedSettled = true;
-      }
-    } else if (p.type === "turn_completed" && p.usage?.contextWindow) {
-      const w = p.usage.contextWindow;
-      if (!usedSettled) {
-        used = w.usedTokens;
-        usedSettled = true;
-      }
-      max ??= w.maxTokens;
-    }
-  }
-
-  return used !== null && max !== null ? { used, max } : null;
-})();
+const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
 return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, paneState, indexSide, navGen, activeServer};
 
