@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
-import { CanvasEditor } from "@/components/canvases/CanvasEditor";
+import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
 import { newEffect, newLayer } from "@/components/canvases/document";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { CanvasCommentTarget, canvasDraftKey, CanvasComposerSlot, useCanvasChat } from "@/lib/canvasChat";
 import { canvasKey } from "@/lib/canvasFile";
 import DemoThemeBar from "@/demo/ThemeBar";
-import type { Attachment, SessionIndexItem } from "@/types/events";
+import type { ApprovalPolicy, Attachment, Effort, Model, SessionIndexItem } from "@/types/events";
 import "../App.css";
 
 const file = { project: "/Users/demo/carbon", folder: "", name: "Home" };
@@ -80,6 +80,11 @@ const attachment = (path: string): Attachment => ({
   },
 };
 
+const demoModels: Model[] = [
+  { id: "gpt56_sol", label: "GPT-5.6 Sol", efforts: ["low", "medium", "high"], defaultEffort: "medium", arg: "gpt-5.6-sol", provider: "", acceptsImages: true, secondary: false, supportsFast: false },
+  { id: "gpt56_luna", label: "GPT-5.6 Luna", efforts: [], defaultEffort: null, arg: "gpt-5.6-luna", provider: "", acceptsImages: true, secondary: false, supportsFast: false },
+];
+
 const widths = { Wide: "100%", Medium: "1100px", Narrow: "760px", Tight: "380px" } as const;
 
 function Demo() {
@@ -88,6 +93,9 @@ function Demo() {
   const [busy, setBusy] = useState(false);
   const [inspector, setInspector] = useState(true);
   const [fail, setFail] = useState(false);
+  const [modelId, setModelId] = useState(demoModels[0].id);
+  const [effort, setEffort] = useState<Effort | null>("medium");
+  const [permissionMode, setPermissionMode] = useState<ApprovalPolicy>("auto");
   const [log, setLog] = useState<string[]>([]);
   const composer = (
     <CanvasComposer
@@ -123,6 +131,16 @@ function Demo() {
       onCancelRecording={() => false}
       appError={null}
       onDismissAppError={() => {}}
+      picker={{
+        models: demoModels, modelId, effort, fast: false, fastNote: null, permissionMode,
+        contextUsage: { used: 42000, max: 200000 }, loadingModels: false,
+        onPick: pick => {
+          if (pick.modelId) setModelId(pick.modelId);
+          if (pick.effort !== undefined) setEffort(pick.effort);
+          if (pick.permissionMode) setPermissionMode(pick.permissionMode);
+        },
+        onRefreshModels: () => {}, onReloadModels: () => {}, onSeedProvider: () => {},
+      }}
     />
   );
   return (

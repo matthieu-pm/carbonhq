@@ -5,11 +5,11 @@ import { Popover } from "radix-ui";
 import SettingRow from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { fontStack, refreshFonts, setMainFont, useMainFont } from "@/lib/fonts";
+import { DEFAULT_FONT_STACK, fontStack, refreshFonts, setMainFont, useMainFont } from "@/lib/fonts";
 import { IS_MAC } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_FONT_LABEL = "Carbon default (Geist)";
+const DEFAULT_FONT_LABEL = "Carbon default (Carbon Sans)";
 
 /// Keeps the catalog on this device and leaves code typography independent.
 export default function MainFontRow() {
@@ -51,7 +51,7 @@ export default function MainFontRow() {
         !IS_MAC
           ? "Installed fonts are available in the macOS app."
           : error ?? (unavailable
-              ? `${selected} is unavailable. Carbon is using Geist.`
+              ? `${selected} is unavailable. Carbon is using Carbon Sans.`
               : undefined)
       }
     >
@@ -122,7 +122,7 @@ export default function MainFontRow() {
                   onClick={() => pick(font)}
                   className={cn("flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-ui", activeIndex === index && "bg-accent text-accent-foreground")}
                 >
-                  <span className="min-w-0 flex-1 truncate" style={{ fontFamily: font ? fontStack(font) : "'Geist Variable', sans-serif" }}>
+                  <span className="min-w-0 flex-1 truncate" style={{ fontFamily: font ? fontStack(font) : DEFAULT_FONT_STACK }}>
                     {font ?? DEFAULT_FONT_LABEL}
                   </span>
                   {effective === font && <Check className="size-3.5 shrink-0" />}

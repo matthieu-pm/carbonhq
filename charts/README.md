@@ -6,7 +6,7 @@ exported at 2x. Start a new one by copying the page closest to it.
 - `dictation-speed.html` — one before/after pair.
 - `dictation-lengths.html` — before/after per row, one shared scale.
 
-The look: black, grid hairlines with hollow squares at the corners, Geist at
+The look: black, grid hairlines with hollow squares at the corners, Carbon Sans at
 regular weight for titles and numbers, Paper Mono for labels and the footer.
 Before is 70% white, after is the cyan-to-blue gradient. Bars share one scale
 — a chart that rescales per row hides the very difference it exists to show.

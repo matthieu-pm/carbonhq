@@ -1,11 +1,7 @@
 import { degrees, newLayer, pixels, resolve, usesFlow, type Document, type Layer } from "./document";
-import { intersection, union, type Bounds, type PageLayers } from "./graphicsScene";
+import { union, type Bounds, type PageLayers } from "./pageLayers";
 import { sizingOf } from "./layoutModel";
 import { measureExport } from "./measureExport";
-
-export function toggleLayer(ids: readonly string[], id: string) {
-  return ids.includes(id) ? ids.filter(selected => selected !== id) : [...ids, id];
-}
 
 export function selectionRoots(layers: Layer[], tree: PageLayers) {
   const ids = new Set(layers.map(layer => layer.id));
@@ -15,36 +11,6 @@ export function selectionRoots(layers: Layer[], tree: PageLayers) {
     }
     return true;
   });
-}
-
-export function marqueeSelection(tree: PageLayers, parent: string | null, area: Bounds, boundsOf: (id: string) => Bounds | undefined) {
-  function childArea(layer: Layer, area: Bounds, box: Bounds | undefined) {
-    return box && layer.style.overflow && layer.style.overflow !== "visible" ? intersection(area, box) : area;
-  }
-  for (let id = parent; id; ) {
-    const layer = tree.byId.get(id)!;
-    area = childArea(layer, area, boundsOf(id));
-    id = layer.parent;
-  }
-  const ids: string[] = [];
-  function visit(parent: string | null, area: Bounds) {
-    if (!area.w || !area.h) return;
-    for (const layer of tree.children.get(parent) ?? []) {
-      const box = boundsOf(layer.id);
-      if (box) {
-        const overlap = intersection(area, box);
-        const inside = box.x >= area.x && box.y >= area.y &&
-          box.x + box.w <= area.x + area.w && box.y + box.h <= area.y + area.h;
-        if (overlap.w && overlap.h && (inside || !tree.children.has(layer.id))) {
-          ids.push(layer.id);
-          continue;
-        }
-      }
-      if (tree.children.has(layer.id)) visit(layer.id, childArea(layer, area, box));
-    }
-  }
-  visit(parent, area);
-  return ids;
 }
 
 function rotatedBounds(box: Bounds, angle: number): Bounds {

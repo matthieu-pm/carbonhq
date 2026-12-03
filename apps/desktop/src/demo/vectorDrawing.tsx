@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState, type MutableRefObject } from "react";
 import { createRoot } from "react-dom/client";
-import { CanvasEditor } from "@/components/canvases/CanvasEditor";
+import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
+import type { CanvasSdkApi } from "@/components/canvases/sdk/parts";
 import { newLayer } from "@/components/canvases/document";
 import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { parsePath, type Point } from "@/components/canvases/vectorPath";
@@ -41,8 +42,11 @@ Object.assign(window, {
 });
 const session = openCanvasDocument(file);
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
-async function run(report: (line: string) => void) {
-  const board = document.querySelector<HTMLElement>(".ce-board")!;
+async function run(report: (line: string) => void, api: CanvasSdkApi) {
+  // At 100% from the board's corner, canvas units are board pixels.
+  api.viewport.setViewport({ x: 0, y: 0, zoom: 1 });
+  await tick();
+  const board = document.querySelector<HTMLElement>(".cs-board")!;
   const rect = board.getBoundingClientRect();
   const xy = (x: number, y: number) => ({ x: rect.left + x, y: rect.top + y });
   const key = async (key: string) => {
@@ -52,21 +56,22 @@ async function run(report: (line: string) => void) {
   await key("Escape");
   session.change((d) => ({ ...d, elements: seed }));
   await tick();
-  const pointer = (type: string, p: Point, target: Element = board) =>
-    target.dispatchEvent(
-      new PointerEvent(type, {
-        pointerId: 55,
-        button: 0,
-        clientX: p.x,
-        clientY: p.y,
-        bubbles: true,
-      }),
-    );
+  // The board listens for mouse events beside pointer ones, so each press sends both.
+  const pointer = (type: string, p: Point, target: Element = board) => {
+    for (const kind of [type, type.replace("pointer", "mouse")]) {
+      const Kind = kind.startsWith("pointer") ? PointerEvent : MouseEvent;
+      target.dispatchEvent(new Kind(kind, {
+        pointerId: 55, pointerType: "mouse", isPrimary: true, button: 0, buttons: kind.endsWith("up") ? 0 : 1,
+        clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, composed: true,
+      }));
+    }
+  };
   const drag = async (a: Point, b = a, target: Element = board) => {
     pointer("pointerdown", a, target);
     await tick();
-    pointer("pointermove", b);
-    pointer("pointerup", b);
+    pointer("pointermove", b, target);
+    pointer("pointerup", b, target);
+    target.dispatchEvent(new MouseEvent("click", { clientX: b.x, clientY: b.y, bubbles: true, cancelable: true }));
     await tick();
   };
   const shapeAtEnd = () => session.get().doc!.elements.at(-1)!;
@@ -98,7 +103,7 @@ async function run(report: (line: string) => void) {
     originalD = shapeAtEnd().path!.d;
   await key("Enter");
   await key("p");
-  const endpoint = board.querySelector<SVGRectElement>('rect[data-vpoint="0/1"]')!;
+  const endpoint = document.querySelector<SVGRectElement>('rect[data-vpoint="0/1"]')!;
   const r = endpoint.getBoundingClientRect(),
     endPoint = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   await drag(endPoint, endPoint, endpoint);
@@ -108,7 +113,7 @@ async function run(report: (line: string) => void) {
     shapeAtEnd().id === openId && parsePath(shapeAtEnd().path!.d)[0].points.length === 3,
     "Continue open endpoint",
   );
-  board.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+  board.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }));
   await tick();
   check(shapeAtEnd().id === openId && shapeAtEnd().path!.d === originalD, "Undo continuation in one step");
   board.dispatchEvent(new KeyboardEvent("keydown", { key: "P", shiftKey: true, bubbles: true }));
@@ -130,9 +135,9 @@ async function run(report: (line: string) => void) {
   const pts = () => parsePath(layer().path!.d)[0].points;
   const screen = (p: Point) =>
     new DOMPoint(p.x, p.y).matrixTransform(
-      board.querySelector<SVGSVGElement>(`[data-layer="${rotated.id}"] svg`)!.getScreenCTM()!,
+      document.querySelector<SVGSVGElement>(`[data-layer="${rotated.id}"] svg`)!.getScreenCTM()!,
     );
-  const elem = (selector: string) => board.querySelector<SVGGraphicsElement>(selector)!;
+  const elem = (selector: string) => document.querySelector<SVGGraphicsElement>(selector)!;
   const at = (i: number) => elem(`rect[data-vpoint="0/${i}"]`);
   const dbl = async (target: Element, p: Point) => {
     target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: p.x, clientY: p.y }));
@@ -169,6 +174,7 @@ async function run(report: (line: string) => void) {
 function Demo() {
   const [lines, setLines] = useState<string[]>([]),
     [busy, setBusy] = useState(false);
+  const api = useRef<CanvasSdkApi | null>(null) as MutableRefObject<CanvasSdkApi | null>;
   return (
     <TooltipProvider>
       <div className="app-shell flex h-screen flex-col bg-background">
@@ -179,7 +185,7 @@ function Demo() {
               setBusy(true);
               setLines([]);
               try {
-                await run((s) => setLines((l) => [...l, s]));
+                await run((s) => setLines((l) => [...l, s]), api.current!);
               } catch (e) {
                 setLines((l) => [...l, String(e)]);
               } finally {
@@ -194,7 +200,7 @@ function Demo() {
           </div>
         </div>
         <div className="min-h-0 flex flex-1">
-          <CanvasEditor file={file} projects={[]} collapsed controlsOpen={false} />
+          <CanvasEditor rememberView={false} apiRef={api} file={file} projects={[]} collapsed controlsOpen={false} />
         </div>
         <output className="flex flex-wrap gap-x-4 p-2 text-xs">
           {lines.map((l, i) => (

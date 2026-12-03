@@ -26,6 +26,8 @@ pub mod analytics;
 pub mod apps;
 pub mod attachments;
 pub mod auto_continue;
+#[cfg(any(feature = "serve", feature = "desktop"))]
+mod automations;
 pub mod binpath;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 #[path = "cef/cef.rs"]
@@ -1004,18 +1006,12 @@ pub fn run() {
                         _ => {}
                     }
                 }
-                let response = match servers::fetch_file(&server, &path).await {
-                    Ok((kind, body)) => tauri::http::Response::builder()
-                        .header("Content-Type", kind)
-                        .header("Access-Control-Allow-Origin", "*")
-                        .header("X-Content-Type-Options", "nosniff")
-                        .body(body),
-                    Err(e) => {
-                        eprintln!("[carbonserver {server}] {path}: {e}");
-                        tauri::http::Response::builder().status(404).body(Vec::new())
-                    }
-                };
-                responder.respond(response.unwrap_or_default());
+                let range = request.headers().get(tauri::http::header::RANGE).and_then(|v| v.to_str().ok());
+                let response = servers::fetch_file(&server, &path, range).await.unwrap_or_else(|e| {
+                    eprintln!("[carbonserver {server}] {path}: {e}");
+                    tauri::http::Response::builder().status(404).body(Vec::new()).unwrap_or_default()
+                });
+                responder.respond(response);
             });
         })
         // `carbonstudio://<server>--<video>/…`: a Spaces video's OpenMotion
@@ -1071,6 +1067,12 @@ pub fn run() {
             cef::browser_activate,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_close,
+            #[cfg(all(feature = "cef", target_os = "macos"))]
+            cef::browser_cancel_download,
+            #[cfg(all(feature = "cef", target_os = "macos"))]
+            cef::browser_downloads,
+            #[cfg(all(feature = "cef", target_os = "macos"))]
+            cef::browser_download_action,
             #[cfg(all(feature = "cef", target_os = "macos"))]
             cef::browser_move,
             #[cfg(all(feature = "cef", target_os = "macos"))]

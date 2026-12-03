@@ -26,12 +26,28 @@ use crate::{
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
+    /// The primary folder: where a new session runs, and the project's key.
     /// Canonicalized at attach time, so this is the only spelling of the path
-    /// that ever reaches the index or the sidebar's grouping key.
+    /// that ever reaches the index.
     pub path: String,
-    /// Folder name as of attaching. Cached so a project whose directory was
-    /// since renamed or removed still has a label.
+    /// Folder name as of attaching, or what the reader renamed it to. Cached so
+    /// a project whose directory was since renamed or removed still has a label.
     pub name: String,
+    /// Further source folders, never holding `path`. The agent may work in
+    /// them beside the primary, and a session that ran in one lists under
+    /// this project.
+    #[serde(default)]
+    pub folders: Vec<String>,
+    /// The sidebar's mark, spelled as the frontend's profile icons and colours
+    /// are. Strings rather than enums: a name this build cannot spell must
+    /// cost the mark, never the file.
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Pinned projects lead the sidebar.
+    #[serde(default)]
+    pub pinned: bool,
     /// Which space the project belongs to, or `None` for one nobody filed.
     /// The tag is the whole record of a space — there is no spaces file — so a
     /// space exists exactly while some project names it, and the last project
@@ -106,6 +122,10 @@ pub async fn add_project(path: &str) -> Result<Vec<Project>, Fail> {
         None => projects.push(Project {
             name: basename(&path),
             path,
+            folders: Vec::new(),
+            icon: None,
+            color: None,
+            pinned: false,
             space: None,
             last_selected: now,
         }),
@@ -128,6 +148,107 @@ pub async fn remove_project(path: &str) -> Result<Vec<Project>, Fail> {
     write_projects(&projects).await?;
 
     Ok(projects)
+}
+
+/// What the Edit project dialog saves: name, mark and folders, the first of
+/// `folders` becoming the primary. A changed primary changes the project's key;
+/// sessions that ran in the old one still list under it while that folder stays.
+///
+/// A folder already in another project is refused rather than moved, since
+/// taking it would quietly move that project's sessions too.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn update_project(
+    path: &str,
+    name: String,
+    icon: Option<String>,
+    color: Option<String>,
+    folders: Vec<String>,
+) -> Result<Vec<Project>, Fail> {
+    let mut wanted: Vec<String> = Vec::new();
+    for folder in &folders {
+        let folder = canonical(folder).await?;
+        if !wanted.contains(&folder) {
+            wanted.push(folder);
+        }
+    }
+    if wanted.is_empty() {
+        return Err(anyhow!("a project needs at least one folder").into());
+    }
+
+    let _guard = PROJECTS_LOCK.lock().await;
+    let _across = crate::store::lock_across_processes("projects.json").await;
+    let mut projects = list_projects().await?;
+    let Some(i) = projects.iter().position(|p| p.path == path) else {
+        return Err(anyhow!("no such project: {path}").into());
+    };
+    for (j, other) in projects.iter().enumerate() {
+        if j == i {
+            continue;
+        }
+        if let Some(taken) = wanted.iter().find(|f| other.holds(f)) {
+            return Err(anyhow!("{taken} is already in {}. Remove it there first.", other.name).into());
+        }
+    }
+
+    let project = &mut projects[i];
+    let rest = wanted.split_off(1);
+    let primary = wanted.remove(0);
+    let name = name.trim();
+    project.name = if name.is_empty() { basename(&primary) } else { name.to_string() };
+    project.icon = icon.filter(|s| !s.is_empty());
+    project.color = color.filter(|s| !s.is_empty());
+    project.path = primary;
+    project.folders = rest;
+    write_projects(&projects).await?;
+
+    Ok(projects)
+}
+
+/// Pins a project to the top of the sidebar, or unpins it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn set_project_pinned(path: &str, pinned: bool) -> Result<Vec<Project>, Fail> {
+    let _guard = PROJECTS_LOCK.lock().await;
+    let _across = crate::store::lock_across_processes("projects.json").await;
+    let mut projects = list_projects().await?;
+    let Some(project) = projects.iter_mut().find(|p| p.path == path) else {
+        return Ok(projects);
+    };
+    if project.pinned != pinned {
+        project.pinned = pinned;
+        write_projects(&projects).await?;
+    }
+
+    Ok(projects)
+}
+
+impl Project {
+    /// The primary first, then the rest.
+    pub fn all_folders(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.path.as_str()).chain(self.folders.iter().map(String::as_str))
+    }
+
+    fn holds(&self, folder: &str) -> bool {
+        self.all_folders().any(|f| f == folder)
+    }
+}
+
+/// Every folder of the project holding `cwd` except the one the agent runs
+/// in. Matched on path components, so a worktree inside a folder counts as it
+/// and `/x/app` never claims `/x/app2`; the deepest folder wins where they nest.
+pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
+    let found = projects
+        .iter()
+        .flat_map(|p| p.all_folders().map(move |f| (p, f)))
+        .filter(|(_, f)| Path::new(cwd).starts_with(f))
+        .max_by_key(|(_, f)| f.len());
+    let Some((project, home)) = found else { return Vec::new() };
+    project.all_folders().filter(|f| *f != home).map(str::to_string).collect()
+}
+
+/// [`extra_folders_in`] over the projects file. An unreadable file is no extra
+/// folders, never a refused spawn.
+pub async fn extra_folders(cwd: &str) -> Vec<String> {
+    list_projects().await.map(|projects| extra_folders_in(&projects, cwd)).unwrap_or_default()
 }
 
 /// Stamps a project as the most recently selected, which is what launch
@@ -520,9 +641,41 @@ mod tests {
         Project {
             path: path.into(),
             name: path.into(),
+            folders: Vec::new(),
+            icon: None,
+            color: None,
+            pinned: false,
             space: space.map(Into::into),
             last_selected: "2026-08-01T00:00:00Z".into(),
         }
+    }
+
+    #[test]
+    fn extra_folders_are_the_project_s_others() {
+        let mut carbon = filed("/x/carbon", None);
+        carbon.folders = vec!["/x/t3code".into(), "/x/carbon/sub".into()];
+        let projects = vec![carbon, filed("/x/carbon2", None)];
+
+        assert_eq!(extra_folders_in(&projects, "/x/carbon"), ["/x/t3code", "/x/carbon/sub"]);
+        assert_eq!(
+            extra_folders_in(&projects, "/x/carbon/.claude/worktrees/a"),
+            ["/x/t3code", "/x/carbon/sub"]
+        );
+        assert_eq!(extra_folders_in(&projects, "/x/carbon/sub"), ["/x/carbon", "/x/t3code"]);
+        assert!(extra_folders_in(&projects, "/x/carbon2").is_empty());
+        assert!(extra_folders_in(&projects, "/elsewhere").is_empty());
+    }
+
+    #[test]
+    fn a_project_written_before_folders_existed_still_reads() {
+        let project: Project = serde_json::from_str(
+            r#"{"path":"/a","name":"a","space":null,"lastSelected":"2026-08-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+
+        assert!(project.folders.is_empty());
+        assert!(!project.pinned);
+        assert_eq!(project.icon, None);
     }
 
     #[test]

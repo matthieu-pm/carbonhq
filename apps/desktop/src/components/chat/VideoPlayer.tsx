@@ -35,7 +35,7 @@ export default function VideoPlayer({ src, className, save }: {
     v?.requestFullscreen().catch(() => v.webkitEnterFullscreen?.());
   };
 
-  if (failed === src) return null;
+  if (failed === src) return save ? <SaveToSpaces key={src} {...save} /> : null;
 
   const player = (
     // A span, since it sits inside the paragraph that names the path.
@@ -101,7 +101,7 @@ export default function VideoPlayer({ src, className, save }: {
   return (
     <>
       {player}
-      <SaveToSpaces {...save} />
+      <SaveToSpaces key={src} {...save} />
     </>
   );
 }

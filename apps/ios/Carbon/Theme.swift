@@ -66,19 +66,20 @@ enum Theme {
         static let xxl: CGFloat = 32
     }
 
-    /// SF Pro through Dynamic Type, so the reader's text size moves all of it.
+    /// Scale each Carbon Sans role against its matching Dynamic Type style.
     enum Font {
-        static let title = SwiftUI.Font.title2.weight(.semibold)
-        static let headline = SwiftUI.Font.headline
+        static let title = CarbonFont.text(22, relativeTo: .title2).weight(.semibold)
+        static let sectionTitle = CarbonFont.text(20, relativeTo: .title3).weight(.semibold)
+        static let headline = CarbonFont.text(17, relativeTo: .headline).weight(.semibold)
         /// Prose: answers, prompts.
-        static let body = SwiftUI.Font.body
+        static let body = CarbonFont.text(17)
         /// A list row's title.
-        static let row = SwiftUI.Font.body.weight(.medium)
+        static let row = body.weight(.medium)
         /// Tool rows, labels beside a control.
-        static let callout = SwiftUI.Font.subheadline
+        static let callout = CarbonFont.text(15, relativeTo: .subheadline)
         /// What sits under a title: project, server, time.
-        static let meta = SwiftUI.Font.footnote
-        static let micro = SwiftUI.Font.caption
+        static let meta = CarbonFont.text(13, relativeTo: .footnote)
+        static let micro = CarbonFont.text(12, relativeTo: .caption)
         /// A path or a command inside a sentence.
         static let mono = SwiftUI.Font.system(.subheadline, design: .monospaced)
         /// A block of code or output.
@@ -120,7 +121,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(Theme.Font.body.weight(.semibold))
             .foregroundStyle(enabled ? ink : Theme.tertiary)
             .padding(.horizontal, Theme.Space.l)
             .frame(minHeight: height)
@@ -137,7 +138,7 @@ struct SecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.medium))
+            .font(Theme.Font.row)
             .foregroundStyle(enabled ? ink : Theme.tertiary)
             .padding(.horizontal, Theme.Space.l)
             .frame(minHeight: 44)

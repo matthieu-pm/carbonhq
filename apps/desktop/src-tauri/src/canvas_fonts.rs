@@ -118,7 +118,10 @@ fn report(family: &str, inventory: Option<&[Value]>) -> Value {
             | "ui-monospace"
             | "ui-rounded"
     );
-    let bundled = matches!(name.as_str(), "geist variable" | "geist mono variable");
+    let bundled = matches!(
+        name.as_str(),
+        "carbon sans variable" | "geist variable" | "geist mono variable"
+    );
     if bundled {
         faces.insert(0, json!({"family":family,"source":"bundled","minWeight":100,"maxWeight":900,"style":"normal"}));
     }
@@ -161,7 +164,7 @@ mod tests {
     #[test]
     fn registry_failure_preserves_known_renderer_fonts() {
         assert_eq!(report("serif", None)["available"], true);
-        assert_eq!(report("Geist Variable", None)["available"], true);
+        assert_eq!(report("Carbon Sans Variable", None)["available"], true);
         let local = report("Helvetica", None);
         assert!(local["installed"].is_null() && local["available"].is_null());
     }
@@ -171,6 +174,7 @@ mod tests {
         for (name, available) in [
             ("system-ui", true),
             ("serif", true),
+            ("Carbon Sans Variable", true),
             ("Geist Variable", true),
             ("Missing", false),
         ] {

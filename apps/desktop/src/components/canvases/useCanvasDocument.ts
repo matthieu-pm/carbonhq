@@ -8,14 +8,22 @@ import { checkCanvasImportSize } from "./canvasSave";
 import { CanvasSaveClient } from "./canvasSaveClient";
 import { duplicateLayer, readDocument, type Document, type Layer } from "./document";
 
-type Snapshot = { doc: Document | null; preview: Document | null; error: string; saving: boolean; conflict: boolean };
+type Snapshot = {
+  doc: Document | null;
+  preview: Document | null;
+  /** The session drafting `preview`, where the server says. */
+  previewOwner: string | null;
+  error: string;
+  saving: boolean;
+  conflict: boolean;
+};
 const open = new Map<string, CanvasSession>();
 
 const watchedCanvases = new Map<symbol, string>();
 const updateCanvasWatch = () => watchDocs("canvas", [...new Set(watchedCanvases.values())]);
 
 export class CanvasSession {
-  private snapshot: Snapshot = { doc: null, preview: null, error: "", saving: false, conflict: false };
+  private snapshot: Snapshot = { doc: null, preview: null, previewOwner: null, error: "", saving: false, conflict: false };
   private listeners = new Set<() => void>();
   private writer: CanvasSaveClient | null = null;
   private persisted: Document | null = null;
@@ -162,8 +170,9 @@ export class CanvasSession {
       )
         return;
       const preview = result.preview ? readDocument(result.preview) : null;
+      const previewOwner = preview ? result.owner : null;
       if (unchanged) {
-        this.update({ preview, error: "" });
+        this.update({ preview, previewOwner, error: "" });
         return;
       }
       const doc = readDocument(raw);
@@ -174,7 +183,7 @@ export class CanvasSession {
       this.future = [];
       this.group = null;
       this.conflictRevision = null;
-      flushSync(() => this.update({ doc, preview, error: "", conflict: false, saving: false }));
+      flushSync(() => this.update({ doc, preview, previewOwner, error: "", conflict: false, saving: false }));
     } catch (err) {
       if (key === this.key() && (!refresh || before === this.snapshot.doc)) this.update({ error: String(err) });
     } finally {
@@ -226,15 +235,21 @@ export class CanvasSession {
   private async checkedLayerEdit<T>(edit: (doc: Document) => { elements: Layer[]; value: T }) {
     for (;;) {
       const doc = this.snapshot.doc;
+      if (this.snapshot.preview) throw Error("Wait for the canvas preview to finish before editing layers.");
       if (this.loading || this.discardingDraft || !doc || !this.writer) throw Error("Reopen the canvas to edit its layers.");
       const { elements, value } = edit(doc);
       const next = { ...doc, elements };
       await checkCanvasImportSize(next, this.args());
       if (this.snapshot.doc !== doc) continue;
+      if (this.snapshot.preview) throw Error("Wait for the canvas preview to finish before editing layers.");
       if (this.loading || this.discardingDraft || !this.writer) throw Error("Reopen the canvas to edit its layers.");
       this.change(() => next);
       return value;
     }
+  }
+  /** Whether undo, or redo, has a step to take. Safe to read at render: every history change also publishes a snapshot. */
+  canTravel(redo: boolean) {
+    return !this.loading && (redo ? this.future : this.history).length > 0;
   }
   travel(redo: boolean) {
     if (this.loading) return;
@@ -247,7 +262,7 @@ export class CanvasSession {
   }
   private replace(doc: Document) {
     clearTimeout(this.timer);
-    this.update({ doc, preview: null, saving: !this.snapshot.conflict });
+    this.update({ doc, preview: null, previewOwner: null, saving: !this.snapshot.conflict });
     if (!this.snapshot.conflict) this.timer = setTimeout(() => void this.flush(), 250);
   }
   async keepMine() {
@@ -282,6 +297,16 @@ export class CanvasSession {
     });
     return this.writing;
   }
+  /** Gives the agent a receipt only after the open canvas has caught up with disk. */
+  async flushForAgent() {
+    const pending = this.snapshot.doc !== this.persisted || !!this.writing;
+    if (pending) await this.flush();
+    if (this.snapshot.conflict) throw Error("Resolve the canvas save conflict in the editor and try again.");
+    if (this.snapshot.error) throw Error(this.snapshot.error);
+    if (!this.snapshot.doc || this.loading || this.snapshot.doc !== this.persisted)
+      throw Error("The canvas is still loading or saving. Try again.");
+    return pending ? "saved" as const : "clean" as const;
+  }
   private async saveChanges() {
     this.update({ saving: true, error: "" });
     try {
@@ -314,6 +339,17 @@ export function relocateCanvasDocument(file: CanvasFile, destination: CanvasFile
   if (focused && focused instanceof HTMLElement && focused.closest<HTMLElement>("[data-canvas-key]")?.dataset.canvasKey === canvasKey(file))
     focused.blur();
   session.relocate(destination, archived);
+}
+
+/**
+ * Saves an open canvas's pending edits now rather than after the debounce, so an agent command
+ * about to read the file sees them. A field still being typed in stays as it is: blurring it
+ * would take the reader's focus every time an agent ran a command.
+ */
+export async function flushCanvasDocument(file: CanvasFile) {
+  const session = open.get(canvasKey(file));
+  if (!session) return { open: false };
+  return { open: true, status: await session.flushForAgent() };
 }
 
 export function openCanvasDocument(file: CanvasFile) {

@@ -98,7 +98,7 @@ export const LOOK: Look = {
   accent: "#16140F",
   accentInk: "#FFFFFF",
   radius: 12,
-  font: "var(--font-inter), sans-serif",
+  font: "var(--font-sans)",
   thumbs: ["#E9D8B8", "#C9D7CF", "#D9CFE6"],
 };
 

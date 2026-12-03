@@ -318,9 +318,9 @@ carbon canvas --canvas Demo layer info ID
 Range edits merge properties with existing styles. Runs accept color, fontFamily, fontWeight, fontStyle, fontSize, letterSpacing, lineHeight, textTransform, textDecoration and WebkitTextStroke as CSS strings. Use backgroundImage with a horizontal two-color gradient such as `linear-gradient(90deg, #123456, #abcdef)`. Both layer info and canvas read include the ranges.
 
 Before styling text, run `carbon canvas --canvas NAME fonts --used` and prefer those families.
-Check each candidate with `carbon canvas fonts "Helvetica Neue" "Geist Variable" system-ui`.
+Check each candidate with `carbon canvas fonts "Helvetica Neue" "Carbon Sans Variable" system-ui`.
 The owning server reports availability, installation status and face weight ranges/styles.
-Generic families resolve per script and machine. The renderer embeds Geist Variable and
+Generic families resolve per script and machine. The renderer embeds Carbon Sans Variable, Geist Variable, and
 Geist Mono Variable. It does not fetch Google Fonts. If server font enumeration fails,
 `inventoryError` explains the failure and `null` means the local status is unknown.
 
@@ -347,7 +347,9 @@ On large canvases, prefer compact layer queries over `read`. All four work under
 - `layer info ID` returns the full layer, including effects, token references, parent ID and child IDs.
 - `layer list --parent ID` returns summaries of direct children.
 
-Wrap sibling elements in one div and write one visual group per call with `canvas layer html PAGE [--parent ID] --file card.html`. Use `--markup STRING` or `-` for stdin. For example, `canvas preview layer html PAGE --markup '<div style="display:flex;gap:12px;padding:8px"><span>Inbox</span><span>3</span></div>'` adds an editable row and returns its layer IDs in document order. Use divs for flex or grid frames, plain text, span or p for text, img with an embedded raster data URL for an image fill, and inline SVG for editable vectors. Use inline styles and bind a whole property to a named canvas token with `var(--name)`. Unsupported declarations fail the group.
+Wrap sibling elements in one div and write one visual group per call with `canvas layer html PAGE [--parent ID] --file card.html`. It takes HTML or the JSX `export-jsx` writes. Use `--markup STRING` or `-` for stdin. For example, `canvas preview layer html PAGE --markup '<div style="display:flex;gap:12px;padding:8px"><span>Inbox</span><span>3</span></div>'` adds an editable row and returns its layer IDs in document order. Use divs for flex, grid or block frames, plain text, span or p for text, img with an embedded raster data URL for an image fill, and inline SVG for editable vectors. Text takes `<br>` and styled inner spans as runs. Use inline styles and bind a whole property to a named canvas token with `var(--name)`. A background of colors, gradients or embedded images becomes fills; box-shadow, filter, backdrop-filter, border, outline and -webkit-text-stroke become effects; `position: absolute` with pixel `left` and `top` places a layer in a free frame. Unsupported declarations fail the group.
+
+To change an existing group, run `canvas export-jsx ID`, edit `data.jsx`, then use `canvas layer html --replace ID --file card.jsx`. The group keeps its parent and position among its siblings. Elements that keep their exported `id` retain the layer and its authored sizing. Effects and gradient stops keep their IDs in order, and disabled effects stay in place. A vector keeps its path and paint, a video its file, and a React layer its code and CSS. A hand-written root with no `id` reuses the replaced layer's ID. Use one JSX element or a default-exported function that returns one directly. JSX values must be literals. JSX, `--replace`, and markup over 512 KiB require v31, including under `canvas preview`.
 
 Apply several edits at one revision with `layer style ID width=240px height=80px borderRadius=12px`. Quote a pair with spaces. The single-property form `layer style ID width 240px` still works. Both forms also work under `canvas preview`.
 
@@ -355,7 +357,10 @@ Use `canvas import-svg PAGE --file PATH`, `--markup STRING`, or `-` for stdin to
 
 When implementing a canvas design in a codebase, use the exact exported layout, CSS and assets. Translate these values into the project's components, tokens and styling conventions. Use screenshots for visual verification. Do not estimate dimensions or colors from pixels.
 
-- `carbon canvas export-jsx LAYER [--no-ids] [--tailwind] [--out PATH]` returns JSX in `data.jsx`. Token references use CSS variables named for the canvas tokens. Tailwind mode uses arbitrary-property utilities with inline styles for complex values. A selected React layer returns its TSX source and optional `data.css`. Nested React components appear in `data.files`. With `--out`, choose an output directory with room for the companion files.
+- `carbon canvas export-jsx LAYER [--no-ids] [--tailwind] [--out PATH]` returns JSX in `data.jsx`. Reuse the exported CSS variables, including distinct aliases for same-name tokens. A fill can reference its Color and Opacity tokens separately. Tailwind mode uses arbitrary-property utilities with inline styles for complex values. Root and nested React layers are wrapped in `data.jsx`, with raw TSX and CSS in `data.files`. Read a React layer directly with `layer info ID`. With `--out`, choose an output directory with room for the companion files.
+- Commands that read or edit the saved document wait for the open editor's pending saves. A save conflict, error, or timeout stops the command. A closed canvas can still be read or edited. `view selection` lists layers selected on the active page.
+- `carbon canvas view selection` lists the layers the user has selected in the open editor: page, and each layer's id, name, kind and parent. Read it when the user says "this" or "the selected frame".
+- Reads and edits include what the user changed in the open editor a moment ago: each command saves the editor first.
 - `carbon canvas styles ID [ID…]` returns computed CSS keyed by layer ID. Pass `--board-size`, `--viewport` and `--board-font` to match the target layout when measuring percentages and content-sized layers.
 - `carbon canvas fill-image LAYER [--effect ID] --out PATH` saves the original image bytes locally. Omit the effect ID to select the first enabled image fill.
 
@@ -634,6 +639,44 @@ starts in the project checkout, and the line `start` prints says so.
 
 Start or remove only drafts the user named. The list is theirs.
 
+## Scheduling a prompt
+
+```bash
+carbon automation new "Run the nightly link check and report broken links" --schedule "daily 09:00"
+carbon automation new "Clear stale build output with scripts/clean.py" \
+  --schedule "every 6h" --model haiku --permission-mode bypassPermissions --name "Clear build output"
+carbon automation ls                          # every automation on this server; --json
+carbon automation edit "Clear build output" --schedule "every 30m from 00:10"
+carbon automation run "Clear build output"    # a run now; prints its session id
+carbon automation pause "Clear build output"  # and resume
+carbon automation rm "Clear build output"
+```
+
+An automation sends the same prompt on a schedule. Each run starts a fresh
+session in the project checkout, with no worktree, and shows in the sidebar and
+on the Automations page. A run still going when the next one is due is skipped
+rather than doubled up.
+
+`--schedule` is one string: `every 6h`, `every 30m from 00:10`, `daily 09:00`,
+`weekdays 09:00`, `weekly mon 09:00` or `once 2026-12-02 09:00`. An interval
+runs from 5 minutes to 12 hours and restarts from its `from` time each day.
+`--timezone` takes an IANA name and defaults to the server's own zone. Name an
+automation by its id, an id prefix or its exact name.
+
+Project, harness and model default to your session's, as `draft new` does.
+`edit` changes only the flags given, and a new `--harness` with no `--model`
+takes that agent's default model.
+
+**`--permission-mode` defaults to `manual`, and a manual run stops at its first
+approval card with nobody there to answer it.** `auto`, `plan` and
+`bypassPermissions` run unattended; `bypassPermissions` runs every command and
+edit without asking. Pick the stance only when the user named it, and keep an
+unattended prompt narrow: a fixed script or a read-only report, not open-ended
+work.
+
+Create automations when the user asks for something recurring. Edit, run, pause
+or remove only the ones the user named or you created. The list is theirs.
+
 ## Driving the browser
 
 Every session has its own browser, drawn in the app beside the chat. `carbon
@@ -874,6 +917,9 @@ the cure is safe.
 - **Carbon must be running.** If it is not, `carbon` says so in those words and
   exits non-zero. Only that sentence means it — see above, and do not read any
   other connection failure as the app being down.
+- **Automations run on the server that holds them.** `--machine` creates one
+  there, and it runs while that server is up — on a Mac, whether or not the app
+  is open.
 - **Nothing updates itself.** A CLI too old for the app is refused with a line
   saying so; `carbon update` is how that gets fixed. If the refusal says the *app*
   is behind, tell the user — you cannot update it from here. Updating the app

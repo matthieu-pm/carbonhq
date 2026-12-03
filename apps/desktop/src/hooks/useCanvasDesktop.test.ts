@@ -1,12 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { useCanvasWindow, type WindowRequest } from "@/lib/canvasWindow";
+import { canvasWindowPart, useCanvasWindow, type WindowRequest } from "@/lib/canvasWindow";
+import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { invoke } from "@/lib/transport";
 import { useCanvasDesktop } from "./useCanvasDesktop";
 
 vi.mock("@/lib/canvasWindow", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/canvasWindow")>(),
   useCanvasWindow: vi.fn(),
-  canvasWindowPart: () => "selected",
+  waitForCanvasEditor: vi.fn(),
+  canvasWindowPart: vi.fn(() => "selected"),
 }));
 
 vi.mock("@/lib/transport", () => ({ invoke: vi.fn() }));
@@ -63,4 +65,41 @@ it("does not preflight or send an unacknowledged generation request", async () =
   })).rejects.toThrow("normal task");
   expect(invoke).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+it("routes commands to the visible session board and ignores a hidden library editor", async () => {
+  const file = { ...active, name: "session board" };
+  const ui = { visible: false, library: { active }, sessionCanvas: file } as unknown as Parameters<typeof useCanvasDesktop>[0];
+  const command = { group: "view", args: { op: "tool", tool: "Hand" } } as const;
+  const req = { project: file.project, canvas: file.name, folder: file.folder, command };
+  useCanvasDesktop(ui);
+  const handle = vi.mocked(useCanvasWindow).mock.calls.at(-1)![0];
+  await expect(handle({ ...req, command: { group: "view", args: { op: "state" } } })).resolves.toMatchObject({
+    active: file, editor: "selected", visible: true, library: null,
+  });
+  await expect(handle(req)).resolves.toBe("selected");
+  expect(canvasWindowPart).toHaveBeenLastCalledWith("editor", req, true);
+  await expect(handle({ ...req, canvas: active.name })).rejects.toThrow("Open the target canvas");
+  useCanvasDesktop({ ...ui, sessionCanvas: null });
+  const hidden = vi.mocked(useCanvasWindow).mock.calls.at(-1)![0];
+  await expect(hidden(req)).rejects.toThrow("Open the target canvas");
+});
+
+
+it.each([
+  ["ask", { group: "view", args: { op: "annotate", note: "Move this", x: 0, y: 0, width: 10, height: 10 } }],
+  ["markup", { group: "comment", args: { op: "send", id: "pin" } }],
+] as const)("routes %s to the visible editor after synchronizing its file", async (part, command) => {
+  const file = { ...active, name: "session board" };
+  const sync = vi.spyOn(openCanvasDocument(file), "synchronize").mockResolvedValue(undefined);
+  try {
+    useCanvasDesktop({ visible: false, library: { active }, sessionCanvas: file } as Parameters<typeof useCanvasDesktop>[0]);
+    const req = { ...file, canvas: file.name, command };
+    const handle = vi.mocked(useCanvasWindow).mock.calls.at(-1)![0];
+    await expect(handle(req)).resolves.toBe("selected");
+    expect(sync).toHaveBeenCalledOnce();
+    expect(canvasWindowPart).toHaveBeenLastCalledWith(part, req, true);
+  } finally {
+    sync.mockRestore();
+  }
 });

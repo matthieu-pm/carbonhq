@@ -1,7 +1,8 @@
 import { Orb as ThinkingOrb } from "@yogesharc/thinking-orbs";
-import React, { useState } from "react";
+import React, { useState, type CSSProperties } from "react";
 import ReactDOM from "react-dom/client";
 
+import { Orb as LatticeOrb, type LatticeVariant } from "@/components/aicss/Orb";
 import Orb, { type MarkState } from "@/components/Orb";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import AtomMark from "@/demo/marks/AtomMark";
@@ -11,18 +12,38 @@ import PixelMark from "@/demo/marks/PixelMark";
 import DemoThemeBar from "@/demo/ThemeBar";
 import "../App.css";
 
-/// The activity mark (CBN-173) beside the dotted orb it replaces, per state:
-/// the AICSS orb the app ships and the explorations that lost to it, at 20px (most sites), 16px
-/// (tabs) and 56px to judge the motion itself.
+/// The activity mark beside the dotted orb it replaced, per state: the logo orb
+/// the app ships (CBN-222), the AICSS orb before it (CBN-173) and the
+/// explorations that lost to that, at 20px (most sites), 16px (tabs) and 56px to
+/// judge the motion itself.
 type MarkProps = { state: MarkState; size: number; speed: number; paused: boolean };
 
+/// What the app drew for each state while the AICSS lattice was the mark.
+const LATTICE: Record<MarkState, LatticeVariant> = {
+  working: "S3",
+  reasoning: "S1",
+  searching: "S4",
+  compacting: "S2",
+  background: "S5",
+  waiting: "S1",
+  retrying: "S2",
+  idle: "S1",
+};
+
 const MARKS: { id: string; name: string; Mark: (p: MarkProps) => React.ReactNode }[] = [
+  { id: "logo", name: "G · Logo orb (in the app)", Mark: (p) => <Orb {...p} /> },
   { id: "ring", name: "A · Ring", Mark: (p) => <RingMark {...p} /> },
   { id: "lattice", name: "B · Lattice", Mark: (p) => <GridMark {...p} /> },
   { id: "atom", name: "C · Atom", Mark: (p) => <AtomMark {...p} /> },
   { id: "pixel", name: "D · Pixel", Mark: (p) => <PixelMark family="pixel" {...p} /> },
   { id: "bars", name: "E · Bars", Mark: (p) => <PixelMark family="bars" {...p} /> },
-  { id: "aicss", name: "F · AICSS (in the app)", Mark: (p) => <Orb {...p} /> },
+  {
+    id: "aicss",
+    name: "F · AICSS",
+    Mark: ({ state, size }) => (
+      <LatticeOrb variant={LATTICE[state]} size={size} style={{ "--orb-fg": "currentColor" } as CSSProperties} />
+    ),
+  },
 ];
 
 const STATES: { state: MarkState; where: string }[] = [
@@ -46,7 +67,7 @@ function Demo() {
       <div>
         <h1 className="text-lg font-semibold">Activity mark</h1>
         <p className="text-muted-foreground">
-          One motion per state. F, AICSS's lattice orbs, is what the app draws; A to E are explorations, D and E after loaders.wtf.
+          One motion per state. G, the logo's own pixels, is what the app draws; F is the AICSS lattice it replaced; A to E are explorations, D and E after loaders.wtf.
         </p>
       </div>
 
@@ -63,7 +84,7 @@ function Demo() {
       </div>
 
       <div className="overflow-x-auto"><div className="w-max">
-      <div className="grid grid-cols-[10rem_3rem_repeat(6,11rem)] items-center gap-x-4 text-muted-foreground text-xs">
+      <div className="grid grid-cols-[10rem_3rem_repeat(7,11rem)] items-center gap-x-4 text-muted-foreground text-xs">
         <span>State</span>
         <span>Old</span>
         {MARKS.map((m) => (
@@ -75,7 +96,7 @@ function Demo() {
         {STATES.map(({ state, where }) => (
           <li
             key={state}
-            className="grid grid-cols-[10rem_3rem_repeat(6,11rem)] items-center gap-x-4 py-4"
+            className="grid grid-cols-[10rem_3rem_repeat(7,11rem)] items-center gap-x-4 py-4"
             data-state={state}
           >
             <div className="min-w-0">

@@ -192,7 +192,8 @@ export function FloatingComposerCard({
               <span className="flex size-full items-center justify-center rounded-full transition-colors group-hover:bg-foreground/12">
                 <MessageCircle className="size-4" />
               </span>
-              {busy && <Orb state="working" label="Working" size={12} className="absolute -top-0.5 -right-0.5" />}
+              {/* The browser view masks everything outside this button's circle. */}
+              {busy && <Orb state="working" label="Working" size={12} className="absolute top-[3px] right-[3px]" />}
             </button>
           </TooltipTrigger>
           <TooltipContent side="left">Show composer</TooltipContent>

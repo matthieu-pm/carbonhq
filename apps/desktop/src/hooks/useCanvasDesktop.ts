@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { openCanvasDocument } from "@/components/canvases/useCanvasDocument";
+import { flushCanvasDocument, openCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { canvasKey, type CanvasFile, type useCanvasLibrary } from "./useCanvasLibrary";
 import { canvasWindowPart, useCanvasWindow, visibility, waitForCanvasEditor, type WindowRequest } from "@/lib/canvasWindow";
 import { isCanvasChat, type CanvasChatDock } from "@/lib/canvasChat";
@@ -11,6 +11,8 @@ type Desktop = {
   harness: Harness;
   library: ReturnType<typeof useCanvasLibrary>;
   visible: boolean;
+  sessionCanvas: CanvasFile | null;
+  visibleSession: string | null;
   dock: CanvasChatDock | null;
   controls: boolean;
   sidebar: boolean;
@@ -26,20 +28,23 @@ type Desktop = {
 export function useCanvasDesktop(ui: Desktop) {
   async function runWindowCommand(req: WindowRequest, markUsed: (file: CanvasFile) => void) {
     const { command, project, folder, canvas } = req;
+    if (command.group === "flush") return;
     const { library, dock } = ui;
-    const active = library.active;
+    const embedded = !ui.visible && !!ui.sessionCanvas;
+    const active = embedded ? ui.sessionCanvas : library.active;
+    const boardVisible = ui.visible || embedded;
     if (command.group === "view") {
       switch (command.args.op) {
         case "state":
           return {
-            visible: ui.visible,
-            tabs: library.tabs,
+            visible: boardVisible,
+            tabs: embedded ? [active] : library.tabs,
             active: active ?? null,
             inspector: !!active && ui.visible && ui.controls,
             sidebar: ui.sidebar,
             chat: ui.visible && !!dock?.open && !dock.minimized,
             library: ui.visible ? canvasWindowPart("library", req) : null,
-            editor: ui.visible && active ? await canvasWindowPart("editor", req) : null,
+            editor: boardVisible && active ? await canvasWindowPart("editor", req, embedded) : null,
           };
         case "all-projects":
           ui.design("");
@@ -80,6 +85,7 @@ export function useCanvasDesktop(ui: Desktop) {
           const owner = req.session_id;
           if (action.op === "open" && file && owner && !isCanvasChat(owner) &&
               flushSync(() => ui.openBeside(owner, file))) {
+            if (owner === ui.visibleSession) await waitForCanvasEditor(canvasKey(file), true);
             markUsed(file);
             return;
           }
@@ -96,7 +102,7 @@ export function useCanvasDesktop(ui: Desktop) {
           return;
         }
         case "close": {
-          const file = canvas ? { project, folder, name: canvas } : active;
+          const file = canvas ? { project, folder, name: canvas } : library.active;
           if (!file || file.project !== project || !library.tabs.some((t) => canvasKey(t) === canvasKey(file)))
             throw Error("Canvas tab is not open.");
           library.close(canvasKey(file));
@@ -110,13 +116,16 @@ export function useCanvasDesktop(ui: Desktop) {
       }
     }
     if (
-      !ui.visible ||
+      !boardVisible ||
       !active ||
       active.project !== project ||
       (canvas && (active.name !== canvas || active.folder !== folder))
     ) {
       throw Error("Open the target canvas in the desktop window first.");
     }
+    if (embedded && command.group !== "comment" && (command.group !== "view" || command.args.op === "width" ||
+        (command.args.op === "panel" && command.args.panel !== "pages")))
+      throw Error("Open the Canvas workspace to use this command.");
     if (command.group !== "chat") markUsed(active);
     if (command.group === "view" && command.args.op === "width") {
       if (command.args.panel === "chat" && dock?.open && !dock.minimized) return canvasWindowPart("chat", req);
@@ -138,14 +147,14 @@ export function useCanvasDesktop(ui: Desktop) {
         ["select", "page", "tree", "fit", "token", "annotate"].includes(command.args.op))) {
       const key = canvasKey(active);
       await openCanvasDocument(active).synchronize();
-      await waitForCanvasEditor(key);
+      await waitForCanvasEditor(key, embedded);
     }
     if (command.group === "view" && (command.args.op === "token" || command.args.op === "token-search"))
-      return canvasWindowPart("theme", req);
+      return canvasWindowPart("theme", req, embedded);
     if (command.group === "view" && command.args.op === "toolbar") return canvasWindowPart("palette", req);
-    if (command.group === "view" && command.args.op === "annotate") return canvasWindowPart("ask", req);
-    if (command.group === "view") return canvasWindowPart("editor", req);
-    if (command.group === "comment") return canvasWindowPart("markup", req);
+    if (command.group === "view" && command.args.op === "annotate") return canvasWindowPart("ask", req, embedded);
+    if (command.group === "view") return canvasWindowPart("editor", req, embedded);
+    if (command.group === "comment") return canvasWindowPart("markup", req, embedded);
     if (!dock) throw Error("Canvas conversation is unavailable.");
     if (command.group === "generate") {
       if (!command.args.accept_plan_usage) throw Error(GENERATION_DISCLOSURE);
@@ -196,6 +205,8 @@ export function useCanvasDesktop(ui: Desktop) {
   }
 
   useCanvasWindow(async req => {
+    if (req.command.group === "flush")
+      return req.canvas ? flushCanvasDocument({ project: req.project, folder: req.folder, name: req.canvas }) : { open: false };
     let used: CanvasFile | undefined;
     const result = await runWindowCommand(req, file => { used = file; });
     return used && req.session_id ? { usedCanvas: used, canvasResult: result ?? { ok: true } } : result;

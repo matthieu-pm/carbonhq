@@ -22,6 +22,81 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.14 · 2026-12-02 · beta
+
+### New
+
+- **A new canvas editor.** Canvases open in a rebuilt editor with rich text, pages, groups and frames, Pen and Pencil, point editing, video, and faster large pages. Ask, comments, paint and tokens work as before.
+- **Agents edit canvas layers as code.** `carbon canvas` reads a layer as JSX and writes it back in place, so an agent can change one layer without touching the rest.
+- **Download history in the browser.** Downloads save straight to your Downloads folder, can be canceled, and are listed in one history shared across tabs.
+
+### Fixed
+
+- **Canvas edits are kept.** An agent's save no longer overwrites an edit you have not saved yet, and Ask crops keep their pixels.
+- **The previewing agent shows its real name** instead of "Agent" while its session loads.
+
+## 0.31.13 · 2026-12-02 · beta
+
+### Improved
+
+- **An activity mark made from the orb.** The working indicator is now Carbon's orb, and its pixels move differently while the agent works, reasons, searches, waits, compacts or retries.
+- **Task lists in chat.** Markdown checklists show as checkboxes in replies and in the pinned summary.
+- **Shortcuts reach web apps in the browser.** A page open in the browser pane now gets ⌘-shortcuts such as ⌘G, ⌘D and ⌘⇧Z before Carbon does. ⌘W, ⌘T, ⌘⇧T, ⌘N and ⌘Q still belong to Carbon.
+- **A tidier rail.** The rail now runs Home, Spaces, Automations, Design, Issues, with new icons for Automations and Design.
+
+### Fixed
+
+- **Add context menu.** The composer's Add context menu is wide enough for its rows again, so they no longer wrap.
+
+## 0.31.12 · 2026-12-01 · beta
+
+### Improved
+
+- **Refined orb logo.** The app icon and the Carbon mark inside the app drop the disc behind the orb's pixels, and use the same pixel pattern in light and dark.
+
+## 0.31.11 · 2026-12-01 · beta
+
+### Improved
+
+- **New app icon.** Carbon's Dock icon now uses the orb mark.
+- **Icons for custom prompts.** Pick an icon for each custom prompt button above the composer in Settings → Composer.
+
+### Fixed
+
+- **Google passkey sign-in.** Signing in with a passkey in the browser no longer crashes Carbon.
+
+## 0.31.10 · 2026-12-01 · beta
+
+### New
+
+- **Repeat automations through the day.** An automation can now run every 5 minutes to every 12 hours from a start time. Pick the stance it runs under, so an unattended run no longer stops at its first approval card.
+- **Manage automations from the CLI.** Agents can schedule prompts with `carbon automation new`, then list, edit, run, pause, resume and remove them.
+
+### Improved
+
+- **Open Automations with ⌘Y.** The shortcut works from anywhere and shows in the rail's tooltip.
+- **New Carbon logo.** The app now uses the orb mark.
+
+### Fixed
+
+- **Claude plan after an upgrade.** The usage card and Accounts page now show your current plan, such as Max, rather than the plan you had at login.
+
+## 0.31.9 · 2026-11-30 · beta
+
+### New
+
+- **Schedule prompts with Automations.** Run a prompt once or on a recurring schedule. Each run opens a fresh session, and you can review its result in run history.
+- **Edit browser recordings in Spaces.** Save a recording from chat, trim it in the video editor, and export an MP4. You can restore an earlier edit and keep the original recording.
+
+### Improved
+
+- **Work with Canvas selections.** Drag a box or Shift-click to select multiple layers. Group them, wrap them in frames, edit shared properties, or export the selection as PNG, SVG, or PDF.
+- **Navigate slide decks.** Use the vertical thumbnail rail to move between slides while editing in Spaces.
+
+### Fixed
+
+- **Agent discovery on first launch.** Carbon now refreshes the ACP agent catalog when you open it with a fresh profile.
+
 ## 0.31.8 · 2026-11-30 · beta
 
 ### New

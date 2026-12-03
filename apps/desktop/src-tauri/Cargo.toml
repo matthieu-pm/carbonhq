@@ -1,6 +1,6 @@
 [package]
 name = "carbon"
-version = "0.31.8"
+version = "0.31.14"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -37,6 +37,7 @@ anyhow = "1.0.103"
 # order (mcp_servers.rs). Already in the lock through tauri-utils.
 toml_edit = "0.25"
 chrono = "0.4"
+chrono-tz = "0.10"
 tokio = { version = "1", features = ["full"] }
 # `v7` for session ids, which want to sort by creation. `v4` for the analytics
 # install id, which wants to say nothing at all — v7 embeds the moment it was
@@ -110,6 +111,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 # A refused Studio request answers a body of its own beside the daemon's
 # streamed ones. Already in the tree under `reqwest`.
 http-body-util = "0.1"
+http-range = "0.1"
 tauri-plugin-window-state = { version = "2", optional = true }
 # `carbon-serve`'s WebSocket. The server half alone, and no TLS: it binds localhost.
 tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
@@ -136,6 +138,7 @@ rustix = { version = "1", features = ["fs"] }
 # so it cannot be switched per model or per machine. Split across two tables
 # rather than one entry, since the `metal` feature does not compile elsewhere.
 [target.'cfg(target_os = "macos")'.dependencies]
+tempfile = { version = "3", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 transcribe-cpp = { version = "0.4", default-features = false, features = [
   "metal",
@@ -181,7 +184,7 @@ desktop = [
   "dep:zip",
   "dep:flate2",
 ]
-cef = ["desktop", "dep:cef", "dep:image"]
+cef = ["desktop", "dep:cef", "dep:image", "dep:tempfile"]
 # `connect` and TLS: a server reaches other machines too (machines.rs).
 serve = [
   "dep:tokio-tungstenite",

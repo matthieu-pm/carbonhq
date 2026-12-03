@@ -603,13 +603,13 @@ struct AttachProjectView: View {
                     HStack {
                         Text(r.slug).foregroundStyle(.primary)
                         Spacer()
-                        if let mark { Text(mark).font(.caption).foregroundStyle(.secondary) }
+                        if let mark { Text(mark).font(Theme.Font.micro).foregroundStyle(.secondary) }
                     }
                     if cloning == r.slug {
                         Text(store.cloneProgress[server]?[r.slug] ?? "Cloning…")
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .font(Theme.Font.micro).foregroundStyle(.secondary).lineLimit(1)
                     } else if let d = r.description {
-                        Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(d).font(Theme.Font.micro).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 if cloning == r.slug { ProgressView() }

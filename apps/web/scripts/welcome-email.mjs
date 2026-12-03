@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { APPLE_MARK, CARBON_MARKS } from "./email-assets.mjs";
 
@@ -87,9 +87,41 @@ async function main() {
     return items;
   }
 
+  /// Points the live welcome template at the current Carbon marks. Resend saves
+  /// an edit to a published template as a draft and keeps sending the old
+  /// version until it is published again. Only the mark URLs change: the live
+  /// HTML is the approved copy, not this generator's output, and must match
+  /// carbon-welcome-approved.html before anything is written. The automation
+  /// names the template by id, so it sends the new version.
+  async function republish(id) {
+    const approvedUrl = new URL("carbon-welcome-approved.html", directory);
+    const approved = await readFile(approvedUrl, "utf8");
+    const current = await resend(`/templates/${id}`);
+    if (current.html !== approved) throw new Error("The live welcome differs from carbon-welcome-approved.html; review it before republishing.");
+    const marked = approved
+      .replace(/https:\/\/carbonhq\.sh\/icon-dark\.svg\?v=[\w-]+/g, CARBON_MARKS.dark)
+      .replace(/https:\/\/carbonhq\.sh\/icon\.svg\?v=[\w-]+/g, CARBON_MARKS.light);
+    if (marked === approved) throw new Error("The live welcome already uses the current marks.");
+    // GET answers the published version, so the draft can only be checked once it is live.
+    await resend(`/templates/${id}`, "PATCH", { html: marked });
+    await resend(`/templates/${id}/publish`, "POST");
+    const live = await resend(`/templates/${id}`);
+    if (live.status !== "published" || live.has_unpublished_versions || live.html !== marked) {
+      await resend(`/templates/${id}`, "PATCH", { html: approved });
+      await resend(`/templates/${id}/publish`, "POST");
+      throw new Error("Welcome template publish verification failed; the approved version was republished.");
+    }
+    await writeFile(approvedUrl, live.html);
+    console.log(`Republished welcome template with the current marks: ${id} (${live.published_at})`);
+  }
+
   const templates = await list("/templates");
   let template = templates.find((item) => item.alias === "carbon-welcome");
-  if (template && template.status !== "draft") throw new Error("Refusing to replace a published welcome template.");
+  if (template && template.status !== "draft") {
+    if (!process.argv.includes("--republish")) throw new Error("Refusing to replace a published welcome template. Pass --republish to update what new subscribers receive.");
+    await republish(template.id);
+    return;
+  }
   const templateBody = { name: "Carbon welcome", alias: "carbon-welcome", from: WELCOME_FROM, subject: WELCOME_SUBJECT, html, text: WELCOME_TEXT };
   const savedTemplate = await resend(template ? `/templates/${template.id}` : "/templates", template ? "PATCH" : "POST", templateBody);
   template = await resend(`/templates/${template?.id ?? savedTemplate.id}`);

@@ -10,6 +10,7 @@
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
+mod automation;
 mod canvas;
 mod discovery;
 mod draft;
@@ -83,6 +84,9 @@ enum Command {
     /// Save tasks for later, list them, and start or remove them.
     #[command(subcommand, arg_required_else_help = true)]
     Draft(DraftCommand),
+    /// Schedule prompts that run on their own, and list, run, pause or remove them.
+    #[command(subcommand, arg_required_else_help = true)]
+    Automation(automation::AutomationCommand),
     /// Edit project canvases and drive the desktop Design workspace.
     Canvas(canvas::CanvasArgs),
     /// Create and edit Pages and slide decks in Spaces.
@@ -485,6 +489,7 @@ fn run() -> Result<(), String> {
                 | Command::Task(_)
                 | Command::Issue(_)
                 | Command::Draft(_)
+                | Command::Automation(_)
                 | Command::Canvas(_)
                 | Command::Pages(_)
                 | Command::Secret(_)
@@ -494,7 +499,7 @@ fn run() -> Result<(), String> {
                 | Command::Ls(_)
                 | Command::Send(_)
         ) {
-            return Err("--machine takes harness, model, session, task, draft, issue, pages, secret, browser and share commands".into());
+            return Err("--machine takes harness, model, session, task, draft, automation, issue, pages, secret, browser and share commands".into());
         }
         let _ = MACHINE.set(machine);
     }
@@ -521,6 +526,7 @@ fn run() -> Result<(), String> {
             }))
         }
         Command::Draft(command) => draft::run(command),
+        Command::Automation(command) => automation::run(command),
         Command::Canvas(args) => canvas::run(args),
         Command::Pages(command) => pages::run(command),
         Command::Secret(command) => secret::run(command),

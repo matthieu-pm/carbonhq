@@ -27,6 +27,9 @@ targets:
       - path: ../ios/Carbon/Store.swift
       - path: ../ios/Carbon/Transcript.swift
       - path: ../ios/Carbon/Markdown.swift
+      - path: ../ios/Carbon/CarbonFont.swift
+      - path: ../ios/Carbon/Fonts
+        buildPhase: resources
       - path: ../ios/Carbon/Images.swift
       - path: ../ios/Carbon/Tools.swift
       - path: ../ios/Carbon/Picks.swift
@@ -66,6 +69,9 @@ targets:
       - path: ../ios/Carbon/Store.swift
       - path: ../ios/Carbon/Transcript.swift
       - path: ../ios/Carbon/Markdown.swift
+      - path: ../ios/Carbon/CarbonFont.swift
+      - path: ../ios/Carbon/Fonts
+        buildPhase: resources
       - path: ../ios/Carbon/Images.swift
       - path: ../ios/Carbon/Tools.swift
       - path: ../ios/Carbon/Picks.swift
@@ -89,6 +95,9 @@ targets:
       - Lab
       - path: Island/VoiceOrb.swift
       - path: Island/VoiceOrb.metal
+      - path: ../ios/Carbon/CarbonFont.swift
+      - path: ../ios/Carbon/Fonts
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: OrbLab

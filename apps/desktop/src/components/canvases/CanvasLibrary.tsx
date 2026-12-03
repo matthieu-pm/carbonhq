@@ -1,4 +1,5 @@
 import { canvasPath } from "@/lib/canvasFile";
+import { useCanvasActivity } from "@/lib/canvasActivity";
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -16,7 +17,8 @@ import { useSidebarResize } from "@/components/ResizeHandle";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { SidebarFrame } from "@/components/layout/AppShell";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
-import { ChevronDownOutline12, DoodleOutline18 } from "@/components/icons/nucleo";
+import { ChevronDownOutline12, PenNib2Outline18 } from "@/components/icons/nucleo";
+import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
 import { ItemTab } from "@/components/layout/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -39,7 +41,7 @@ import { projectLabel } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
 
-const CanvasEditor = lazy(() => import("./CanvasEditor").then(module => ({ default: module.CanvasEditor })));
+const CanvasEditor = lazy(() => import("./sdk/CanvasEditor").then(module => ({ default: module.CanvasEditor })));
 
 type Library = ReturnType<typeof useCanvasLibrary>;
 type Location = { project: string; folder: string };
@@ -95,6 +97,26 @@ function editedAt(time: number) {
   return /^\d+[mhd]$/.test(age) ? `Edited ${age} ago` : `Edited ${age}`;
 }
 
+function CanvasTab({ file, active, onPick, onClose }: {
+  file: CanvasFile;
+  active: boolean;
+  onPick: () => void;
+  onClose: () => void;
+}) {
+  const working = useCanvasActivity(file);
+  return (
+    <ItemTab
+      icon={working ? <TabActivityOrb description="Agent is using this design" /> : <PenNib2Outline18 className="size-3.5" />}
+      overlay={<TabActivityBeam active={working} />}
+      label={file.name}
+      hint={canvasPath(file)}
+      active={active}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+}
+
 export function CanvasTabs({ library, alignX }: { library: Library; alignX: number }) {
   const keys = [null, ...library.tabs.map(canvasKey)];
   const current = library.active ? canvasKey(library.active) : null;
@@ -132,11 +154,9 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
       {library.tabs.map((tab) => {
         const key = canvasKey(tab);
         return (
-          <ItemTab
+          <CanvasTab
             key={key}
-            icon={<DoodleOutline18 className="size-3.5" />}
-            label={tab.name}
-            hint={canvasPath(tab)}
+            file={tab}
             active={key === current}
             onPick={() => library.select(key)}
             onClose={() => library.close(key)}
@@ -413,7 +433,7 @@ export function CanvasLibrary({
                       layout === "grid" ? "flex-col" : "items-center gap-3 px-3",
                     )}
                   >
-                    {layout === "list" && <DoodleOutline18 className="size-4 shrink-0 text-muted-foreground" />}
+                    {layout === "list" && <PenNib2Outline18 className="size-4 shrink-0 text-muted-foreground" />}
                     <span className="block min-w-0 flex-1 py-2.5 pr-9 pl-3">
                       <span className="block truncate text-ui font-medium">{file.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
@@ -424,7 +444,7 @@ export function CanvasLibrary({
                     {layout === "grid" && (
                       <span aria-hidden className="w-full px-2 pb-2">
                         <span className="flex aspect-[1.75] w-full items-center justify-center rounded-md border border-hairline bg-background">
-                          <DoodleOutline18 className="size-6 text-muted-foreground/35" />
+                          <PenNib2Outline18 className="size-6 text-muted-foreground/35" />
                         </span>
                       </span>
                     )}
@@ -475,7 +495,7 @@ export function CanvasLibrary({
             </div>
             {!items.length && !folders.length && !library.errors.length && (
               <div className="flex min-h-52 flex-col items-center justify-center gap-2 text-center text-ui text-muted-foreground">
-                {archived ? <Archive className="size-6" /> : <DoodleOutline18 className="size-6" />}
+                {archived ? <Archive className="size-6" /> : <PenNib2Outline18 className="size-6" />}
                 {library.loading
                   ? "Loading canvases…"
                   : needle

@@ -7,7 +7,7 @@ import type { AnnotationInput, Attachment } from "@/types/events";
 /// One annotation Ask sent to the composer, waiting for the prompt it rides
 /// on. `crop` is its picture, described like an attachment so the pill can
 /// draw it and a remote send can upload it.
-export type PendingAnnotation = AnnotationInput & { id: string; crop: Attachment | null; preparing?: boolean };
+export type PendingAnnotation = AnnotationInput & { id: string; crop: Attachment | null; preparing?: boolean; captureFailed?: boolean };
 
 /// Keyed like `useAttachments`, and for its reasons: two writers in two
 /// places, and a composer that remounts. Not persisted either — the crops it
@@ -58,8 +58,9 @@ export async function addCanvasAnnotations(
   write(key, readAnnotations(key).map(item => {
     if (!crops.has(item.id)) return item;
     const crop = crops.get(item.id) ?? null;
-    return { ...item, crop, imagePath: crop?.path ?? null, preparing: false };
+    return { ...item, crop, imagePath: crop?.path ?? null, preparing: false, captureFailed: !crop };
   }));
+  return [...crops.values()].every(Boolean);
 }
 
 export function editAnnotation(key: string | null, id: string, note: string) {
@@ -96,7 +97,7 @@ export function useAnnotations(key: string | null): PendingAnnotation[] {
 /// own copy, for a remote send.
 export function toInputs(annotations: PendingAnnotation[], cropPath: (a: PendingAnnotation) => string | null): AnnotationInput[] {
   return annotations.map((pending) => {
-    const { id: _id, crop: _crop, preparing: _preparing, ...a } = pending;
+    const { id: _id, crop: _crop, preparing: _preparing, captureFailed: _captureFailed, ...a } = pending;
     return { ...a, imagePath: cropPath(pending) };
   });
 }

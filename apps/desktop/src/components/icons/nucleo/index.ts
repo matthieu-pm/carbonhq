@@ -1,6 +1,8 @@
 // Nucleo UI icons, copied in from the licensed set (`~/.nucleo/skills/ui`).
 // Glyphs mark settings tabs, beside Heroicons' filled set; outlines are row
 // and form controls, the 12px cut wherever one exists since they draw at 14px.
+// The 18px glyphs from MessageGlyph18 on are the picker for custom composer
+// prompts (`handoffIcons.ts`).
 // The one micro glyph is the issues page's disclosure triangle, Linear's shape.
 export { ArrowLeftOutline12 } from "./ArrowLeftOutline12";
 export { CaretMaximizeDiagonalOutline12 } from "./CaretMaximizeDiagonalOutline12";
@@ -11,7 +13,7 @@ export { ChevronDownOutline12 } from "./ChevronDownOutline12";
 export { CircleWarningOutline12 } from "./CircleWarningOutline12";
 export { CubesGlyph18 } from "./CubesGlyph18";
 export { DotsOutline12 } from "./DotsOutline12";
-export { DoodleOutline18 } from "./DoodleOutline18";
+export { PenNib2Outline18 } from "./PenNib2Outline18";
 export { EyeOutline18 } from "./EyeOutline18";
 export { EyeSlashOutline18 } from "./EyeSlashOutline18";
 export { FlagOutline18 } from "./FlagOutline18";
@@ -35,3 +37,35 @@ export { Hand2Glyph18 } from "./Hand2Glyph18";
 export { ShieldCheckGlyph18 } from "./ShieldCheckGlyph18";
 export { ShieldSlashGlyph18 } from "./ShieldSlashGlyph18";
 export { TasksGlyph18 } from "./TasksGlyph18";
+export { MessageGlyph18 } from "./MessageGlyph18";
+export { SparkleGlyph18 } from "./SparkleGlyph18";
+export { MagicWandGlyph18 } from "./MagicWandGlyph18";
+export { RobotGlyph18 } from "./RobotGlyph18";
+export { BrainGlyph18 } from "./BrainGlyph18";
+export { LightbulbGlyph18 } from "./LightbulbGlyph18";
+export { RocketGlyph18 } from "./RocketGlyph18";
+export { BoltGlyph18 } from "./BoltGlyph18";
+export { CodeGlyph18 } from "./CodeGlyph18";
+export { TerminalGlyph18 } from "./TerminalGlyph18";
+export { BugGlyph18 } from "./BugGlyph18";
+export { CodeBranchGlyph18 } from "./CodeBranchGlyph18";
+export { CodeMergeGlyph18 } from "./CodeMergeGlyph18";
+export { FlaskGlyph18 } from "./FlaskGlyph18";
+export { ListTodoGlyph18 } from "./ListTodoGlyph18";
+export { ClipboardCheckGlyph18 } from "./ClipboardCheckGlyph18";
+export { PenGlyph18 } from "./PenGlyph18";
+export { BroomGlyph18 } from "./BroomGlyph18";
+export { WrenchGlyph18 } from "./WrenchGlyph18";
+export { HammerGlyph18 } from "./HammerGlyph18";
+export { MagnifierGlyph18 } from "./MagnifierGlyph18";
+export { EyeGlyph18 } from "./EyeGlyph18";
+export { RefreshGlyph18 } from "./RefreshGlyph18";
+export { TrashGlyph18 } from "./TrashGlyph18";
+export { BookGlyph18 } from "./BookGlyph18";
+export { FileContentGlyph18 } from "./FileContentGlyph18";
+export { DatabaseGlyph18 } from "./DatabaseGlyph18";
+export { GlobeGlyph18 } from "./GlobeGlyph18";
+export { PaperPlaneGlyph18 } from "./PaperPlaneGlyph18";
+export { ShieldGlyph18 } from "./ShieldGlyph18";
+export { StarGlyph18 } from "./StarGlyph18";
+export { QuickTimerOutline18 } from "./QuickTimerOutline18";

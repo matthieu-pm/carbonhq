@@ -213,6 +213,9 @@ pub async fn run(port: u16) -> Result<()> {
     write_port_file(&home, listener.local_addr()?.port()).await?;
     // Remote access fronts this listener rather than binding one of its own.
     crate::remote_access::fronts(listener.local_addr()?.port());
+    if let Err(error) = crate::automations::start(&home, sink.clone()).await {
+        eprintln!("[automations startup] {error:#}");
+    }
     tokio::spawn(crate::remote_access::start(sink.clone()));
     tokio::spawn(crate::tunnel::warm(crate::tunnel::SHARE));
 
@@ -245,6 +248,9 @@ pub async fn run_mac() -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.context("could not bind a local port")?;
     let port = listener.local_addr()?.port();
     write_port_file(&home, port).await?;
+    if let Err(error) = crate::automations::start(&home, sink.clone()).await {
+        eprintln!("[automations startup] {error:#}");
+    }
     tokio::spawn(crate::remote_access::start(sink.clone()));
 
     // launchd, and Quit and stop sessions in dev, stop the server with SIGTERM.
@@ -523,6 +529,12 @@ impl Default for Hub {
 }
 
 impl Hub {
+    /// The history row follows the same outstanding requests as the session.
+    pub(crate) fn awaiting_input(&self, session: &str) -> bool {
+        let asked = self.live.lock().unwrap_or_else(|e| e.into_inner()).asks.iter().any(|ask| ask["sessionId"] == session);
+        asked || crate::secrets::awaiting_input(session)
+    }
+
     /// Records state before publishing under the same lock a subscriber takes.
     pub fn publish(&self, event: &str, payload: &Value) {
         // Noted and sent under one lock, which is what lets a connecting
@@ -530,6 +542,7 @@ impl Hub {
         // the two or landing in both.
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         live.note(event, payload);
+        crate::automations::observe(event, payload);
         // No receivers is ordinary — nobody connected, or the app not
         // serving — and the frame would be built for nobody.
         let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
@@ -876,6 +889,7 @@ async fn request_line(stream: &TcpStream) -> Option<String> {
 /// An HTTP request head: its target, the bearer token if one was sent, and
 /// the body length it declared.
 struct Head {
+    range: Option<String>,
     target: String,
     bearer: Option<String>,
     length: Option<u64>,
@@ -890,7 +904,7 @@ async fn read_head(
 
     let mut reader = BufReader::new(stream.take(FILE_HEAD_LIMIT));
     let mut line = String::new();
-    let (mut bearer, mut length) = (None, None);
+    let (mut bearer, mut length, mut range) = (None, None, None);
     // The rest of the head is read too, so closing does not reset the
     // connection under a response the client has not finished reading.
     let head = async {
@@ -903,6 +917,8 @@ async fn read_head(
             if let Some((name, value)) = header.split_once(':') {
                 if name.eq_ignore_ascii_case("authorization") {
                     bearer = value.trim().strip_prefix("Bearer ").map(str::to_string);
+                } else if name.eq_ignore_ascii_case("range") {
+                    range = Some(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("content-length") {
                     length = value.trim().parse().ok();
                 }
@@ -914,7 +930,7 @@ async fn read_head(
         anyhow::bail!("request head over {FILE_HEAD_LIMIT} bytes");
     }
     let target = line.split(' ').nth(1).unwrap_or_default().to_string();
-    Ok((Head { target, bearer, length }, reader))
+    Ok((Head { target, bearer, length, range }, reader))
 }
 
 /// `POST /upload?name=…`: a file attached on another machine, written under
@@ -972,17 +988,8 @@ async fn upload(stream: TcpStream, token: &str) -> Result<()> {
     Ok(())
 }
 
-/// `GET /file?token=…&path=…`: what `convertFileSrc` serves inside the desktop
-/// app — attached images, browser recordings and screenshots — for a client
-/// elsewhere. An
-/// `<img>` cannot set a header, hence the token in the query; a client that
-/// can sends `Authorization: Bearer …` instead and leaves it out of the URL.
-///
-/// Confined to those three directories, plus videos `read_file` handed out, by
-/// **canonical** path, so neither `..` nor a symlink inside one reaches
-/// anything else.
-// ponytail: no Range support, so a long video plays but cannot seek; add it
-// when recordings are viewed remotely.
+/// Streams a permitted file or a bounded byte range. Browser media requests can
+/// seek without downloading the whole recording through the desktop webview.
 async fn file(stream: TcpStream, token: &str) -> Result<()> {
     use tokio::io::AsyncWriteExt;
 
@@ -1011,15 +1018,35 @@ async fn file(stream: TcpStream, token: &str) -> Result<()> {
     };
 
     let mut body = tokio::fs::File::open(&path).await?;
-    let len = body.metadata().await?.len();
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let size = body.metadata().await?.len();
+    let (status, range_header, len) = if let Some(range) = &head.range {
+        let Some((start, len)) = file_range(range, size) else {
+            let response = format!("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            stream.write_all(response.as_bytes()).await?;
+            return Ok(());
+        };
+        body.seek(std::io::SeekFrom::Start(start)).await?;
+        let end = start + len - 1;
+        ("206 Partial Content", format!("Content-Range: bytes {start}-{end}/{size}\r\n"), len)
+    } else {
+        ("200 OK", String::new(), size)
+    };
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{range_header}Accept-Ranges: bytes\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
         content_type(&path)
     );
     stream.write_all(head.as_bytes()).await?;
-    tokio::io::copy(&mut body, &mut stream).await?;
+    tokio::io::copy(&mut body.take(len), &mut stream).await?;
     stream.shutdown().await.ok();
     Ok(())
+}
+
+/// WebKit asks for open-ended ranges through a custom scheme that buffers each reply.
+fn file_range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let ranges = http_range::HttpRange::parse(header, size).ok()?;
+    let range = ranges.first()?;
+    (range.length > 0).then(|| (range.start, range.length.min(2 << 20)))
 }
 
 /// The canonical path where it sits inside a servable directory, else `None`
@@ -1395,10 +1422,32 @@ async fn dispatch_mac(cmd: &str, args: Value, sink: Sink) -> Result<Value, Value
 
 type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 
+/// Session starts can descend through the full agent handshake. Keep the general command table off that stack.
+async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
+    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") {
+        return Box::pin(dispatch_core(cmd, args, sink, canvas_watch, figma_credentials)).await;
+    }
+    table! { cmd, args;
+        // `carbon --machine` from an agent on the Mac that added this machine.
+        orchestrate(
+            line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
+            sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
+        ) => ok(Box::pin(crate::orchestration::answer_forward(
+            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
+        )).await);
+        list_automations() => crate::automations::list().await;
+        preview_automation(schedule: crate::automations::Schedule) => schedule.preview(chrono::Utc::now()).map_err(crate::Fail::from);
+        save_automation(id: Option<String>, spec: crate::automations::Spec) => crate::automations::save(id, spec).await;
+        enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
+        delete_automation(id: String) => crate::automations::delete(id).await;
+        run_automation(id: String) => crate::automations::run_now(id, sink).await;
+    }
+}
+
 /// Every core command the desktop exposes, minus the ones that act on the
 /// server's own desktop: opening apps and terminals, and the pasteboard.
 /// Mac-only modules are not compiled here.
-async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
+async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
     #[cfg(feature = "desktop")]
     if matches!(
         cmd,
@@ -1478,13 +1527,6 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
             crate::fork_session(&session_id, &fork_id, worktree).await;
         link_session_canvas(session_id: String, path: String) => crate::session_canvases::link_open_file(session_id, path, &sink).await;
         session_index_item(session_id: String) => crate::session_index_item(&session_id).await;
-        // `carbon --machine` from an agent on the Mac that added this machine.
-        orchestrate(
-            line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
-            sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
-        ) => ok(Box::pin(crate::orchestration::answer_forward(
-            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
-        )).await);
         worktree_disposition(session_id: String) => crate::worktree_disposition(&session_id).await;
         remove_session_worktree(session_id: String) => crate::remove_session_worktree(&session_id).await;
         detach_session(session_id: String) => store::detach_session(&session_id).await;
@@ -1550,6 +1592,8 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         set_last_selected_project(path: String) => crate::projects::set_last_selected_project(&path).await;
         set_project_space(path: String, space: Option<String>) => crate::projects::set_project_space(&path, space).await;
         move_project(path: String, delta: isize) => crate::projects::move_project(&path, delta).await;
+        update_project(path: String, name: String, icon: Option<String>, color: Option<String>, folders: Vec<String>) => crate::projects::update_project(&path, name, icon, color, folders).await;
+        set_project_pinned(path: String, pinned: bool) => crate::projects::set_project_pinned(&path, pinned).await;
         retag_space(from: String, to: Option<String>) => crate::projects::retag_space(&from, to).await;
         analytics_identity() => ok(crate::analytics::analytics_identity().await);
         track_feature(feature: String, target: Option<crate::BrowserTarget>) => ok(crate::track_feature(feature, target));
@@ -1633,10 +1677,10 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         delete_space_video(id: String) => crate::videos::delete_space_video(sink.clone(), id).await;
         video_editor_status() => crate::videos::studio::video_editor_status().await;
         setup_video_editor() => crate::videos::studio::setup_video_editor(sink.clone()).await;
+        video_agent_config(id: String) => crate::videos::studio::video_agent_config(id).await;
         export_space_video(id: String) => crate::videos::studio::export_space_video(id).await;
         video_export_status(id: String, job_id: String) => crate::videos::studio::video_export_status(id, job_id).await;
         list_video_exports(id: String) => crate::videos::studio::list_video_exports(id).await;
-        video_agent_brief(id: String) => crate::videos::studio::video_agent_brief(id).await;
         list_page_assets(id: String) => crate::pages::list_page_assets(id).await;
         write_page_asset(id: String, name: String, asset_id: String, offset: u64, data: String, complete: bool) => crate::pages::write_page_asset(sink.clone(), id, name, asset_id, offset, data, complete).await;
         page_history(id: String) => crate::pages::page_history(id).await;
@@ -1702,6 +1746,15 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serves_bounded_media_ranges() {
+        assert_eq!(file_range("bytes=0-1", 50), Some((0, 2)));
+        assert_eq!(file_range("bytes=8-", 9 << 20), Some((8, 2 << 20)));
+        assert_eq!(file_range("bytes=-12", 50), Some((38, 12)));
+        assert_eq!(file_range("bytes=50-", 50), None);
+        assert_eq!(file_range("bytes=-1", 0), None);
+    }
 
     #[tokio::test]
     async fn secret_broadcasts_filter_targets_by_client_capability() {

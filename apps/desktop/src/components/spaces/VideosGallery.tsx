@@ -71,7 +71,7 @@ function VideoCard({ video, onOpen }: { video: LocatedVideo; onOpen: () => void 
     <button type="button" className="group block w-full text-left" onClick={onOpen} aria-label={`Edit ${video.title}`}>
       <span className="relative block aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted">
         {/* `#t` paints the first frame; `metadata` alone paints nothing. */}
-        <video src={`${fileSrc(qualify(video.original, video.server))}#t=0.001`} preload="metadata" muted playsInline
+        <video src={`${fileSrc(qualify(video.original, video.server), true)}#t=0.001`} preload="metadata" muted playsInline
           className="size-full object-cover transition-opacity group-hover:opacity-90" />
         <span className="absolute right-1.5 bottom-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[11px] tabular-nums text-white">{formatDuration(video.durationMs)}</span>
       </span>

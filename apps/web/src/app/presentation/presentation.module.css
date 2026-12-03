@@ -71,7 +71,7 @@
 
 .caption h1 {
   margin: 0;
-  font: 520 clamp(28px, 3.1vw, 50px)/1.05 var(--font-inter-sans), sans-serif;
+  font: 520 clamp(28px, 3.1vw, 50px)/1.05 var(--font-sans);
   letter-spacing: -0.055em;
 }
 
@@ -107,7 +107,7 @@
 
 .cover h1 {
   margin: 0;
-  font: 540 clamp(54px, 8.4vw, 122px)/0.97 var(--font-inter-sans), sans-serif;
+  font: 540 clamp(54px, 8.4vw, 122px)/0.97 var(--font-sans);
   letter-spacing: -0.075em;
   text-wrap: balance;
 }

@@ -311,11 +311,18 @@ pub enum LayerAction {
         #[cfg_attr(feature = "clap", arg(long, value_name = "DX,DY", allow_hyphen_values = true))]
         offset: Option<String>,
     },
-    /// Import a styled HTML group as editable layers.
+    /// Import a styled HTML or JSX group as editable layers, or replace a layer with one.
     Html {
-        page: String,
-        #[cfg_attr(feature = "clap", arg(long))]
+        /// The page to add to. With --replace, the replaced layer's page.
+        #[cfg_attr(feature = "clap", arg(required_unless_present = "replace"))]
+        page: Option<String>,
+        #[cfg_attr(feature = "clap", arg(long, conflicts_with = "replace"))]
         parent: Option<String>,
+        /// Replace this layer and its children, in the same place among its siblings. Elements
+        /// carrying the id of a layer in that subtree keep the layer.
+        #[cfg_attr(feature = "clap", arg(long, value_name = "ID"))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<String>,
         #[cfg_attr(feature = "clap", arg(long))]
         markup: Option<String>,
         #[serde(skip)]
@@ -829,6 +836,8 @@ pub enum ViewAction {
     Refresh,
     /// Inspect the visible workspace, open tabs and current editor state.
     State,
+    /// List the layers selected in the open editor, with their names, kinds and parents.
+    Selection,
     /// Open the library at the selected project and folder.
     Library {
         #[cfg_attr(feature = "clap", arg(long))]
@@ -934,6 +943,17 @@ impl LayerAction {
 }
 
 impl CanvasCommand {
+    /// Older servers append replacements, read JSX as HTML and cap HTML at 512 KiB.
+    pub fn needs_code_round_trip(&self) -> bool {
+        match self {
+            Self::View(ViewAction::Selection) => true,
+            Self::Layer(LayerAction::Html { replace, markup, .. })
+            | Self::Preview { action: PreviewAction::Layer(LayerAction::Html { replace, markup, .. }), .. } =>
+                replace.is_some() || markup.as_deref().is_some_and(|s| s.len() > 512 << 10 || is_jsx(s)),
+            _ => false,
+        }
+    }
+
     /// Whether the command uses a v29 design-agent verb, which an app before protocol v29 cannot parse.
     pub fn needs_design_verbs(&self) -> bool {
         fn layer(action: &LayerAction) -> bool {
@@ -1043,4 +1063,19 @@ impl CanvasCommand {
             _ => false,
         }
     }
+}
+
+/// Keep the protocol gate in step with isJsx in jsxMarkup.js.
+fn is_jsx(markup: &str) -> bool {
+    let whitespace = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let start = markup.trim_start_matches(whitespace);
+    ["import", "export", "function", "const"].iter().any(|keyword| {
+        start.strip_prefix(keyword).is_some_and(|rest| !rest.starts_with(word))
+    }) || markup.match_indices("={").any(|(i, _)| {
+        let attr = markup[..i].trim_end_matches(|c| word(c) || matches!(c, ':' | '-'));
+        attr.len() < i && attr.ends_with(whitespace)
+    }) || markup.match_indices('>').any(|(i, _)| {
+        markup[i + 1..].trim_start_matches(whitespace).starts_with('{')
+    })
 }

@@ -552,7 +552,17 @@ async fn claude(cwd: &str) -> anyhow::Result<Vec<Account>> {
 
     // Email first, then the plan, then whose org. The reader asking this is
     // nearly always checking they are not on the other account.
-    let detail = [status.email, status.subscription_type, status.org_name]
+    // `auth status` repeats the plan frozen into the token, so a Max upgrade
+    // still reads `pro` there; the cached profile is the fresher source.
+    let plan = match status.subscription_type {
+        Some(token_plan) => Some(
+            crate::subscription_usage::claude_profile_plan()
+                .await
+                .unwrap_or(token_plan),
+        ),
+        None => None,
+    };
+    let detail = [status.email, plan, status.org_name]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

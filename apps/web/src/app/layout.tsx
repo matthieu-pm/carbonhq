@@ -1,22 +1,24 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Inter } from "next/font/google";
+import { Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import Script from "next/script";
 import { WorkspaceNavigation } from "@/components/home/WorkspaceNavigation";
 import { SCHEME_SCRIPT } from "@/components/home/scheme";
 import { SITE } from "@/lib/links";
 import "./globals.css";
 
-// The app loads these through fontsource; here they come from next/font so the
-// site self-hosts them and ships only the subset it uses.
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const carbonSans = localFont({
+  src: "../../public/fonts/carbon-sans-variable/CarbonSansVariable.woff2",
+  variable: "--font-carbon-sans",
+  weight: "100 900",
+  // No system-ui: Safari's carries PingFang, which would draw CJK before Carbon
+  // Sans JP, SC or TC got the chance. globals.css ends the stack instead.
+  fallback: [],
+});
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
-// The homepage's face, as drawn in Paper. Variable, so one file covers the
-// light headlines and the regular body.
-const inter = Inter({ variable: "--font-inter-sans", subsets: ["latin"] });
 
 const title = "Carbon - Run every coding agent in one app.";
 const description =
@@ -58,7 +60,7 @@ export default function RootLayout({
 }) {
   return (
     // The font variables go on <html>, not <body>: `@theme` resolves
-    // `--font-sans: var(--font-geist-sans)` at `:root`, so a variable defined
+    // `--font-sans: var(--font-carbon-sans)` at `:root`, so a variable defined
     // one level down resolves to nothing and every utility silently falls back
     // to the system stack. `data-scroll-behavior` keeps a route change jumping
     // to the top rather than gliding there: Next 16 no longer overrides the
@@ -70,8 +72,13 @@ export default function RootLayout({
       data-theme="dark"
       suppressHydrationWarning
       data-scroll-behavior="smooth"
-      className={`${geistSans.variable} ${geistMono.variable} ${inter.variable}`}
+      className={`${carbonSans.variable} ${geistMono.variable}`}
     >
+      <head>
+        {/* Carbon Sans JP, SC and TC: 120 KB of faces no English page needs
+            before it paints, so they load beside it. */}
+        <script async src="/fonts/carbon-sans-cjk/load.js" />
+      </head>
       {/* Nothing analytics-shaped mounts here: PostHog starts from
           `src/instrumentation-client.ts`, which Next runs before hydration. */}
       <body className="font-sans">

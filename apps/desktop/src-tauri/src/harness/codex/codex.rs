@@ -258,7 +258,15 @@ pub async fn init(
     // returns leaving a child nothing can reach. An unreadable log is a
     // refusal that owes the caller no process.
     let mut settings = TurnSettings::new(model, effort, permission_mode, fast);
-    settings.mcp_config = Some(mcp.codex_config(session_cwd).await?);
+    let mut config = mcp.codex_config(session_cwd).await?;
+    // The project's other source folders, as writable roots. A dotted key, so
+    // the reader's own `sandbox_workspace_write` keeps its other settings.
+    // ponytail: replaces any `writable_roots` the reader set in config.toml.
+    let extra = crate::projects::extra_folders(session_cwd).await;
+    if !extra.is_empty() {
+        config["sandbox_workspace_write.writable_roots"] = json!(extra);
+    }
+    settings.mcp_config = Some(config);
     let seq_start = if is_new_session {
         0
     } else {

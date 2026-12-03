@@ -62,8 +62,10 @@ use std::path::PathBuf;
 /// v26 adds Canvas authoring tools and a headless board viewport.
 /// v27 adds Canvas React layers.
 /// v28 adds explicit canvas image generation through the selected agent.
+/// v30 adds `carbon automation`: scheduled prompts created and managed from the CLI.
 /// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
-pub const PROTOCOL_VERSION: u32 = 29;
+/// v31 adds Canvas code round trips: JSX and `--replace` on `layer html`, and `view selection`.
+pub const PROTOCOL_VERSION: u32 = 31;
 
 pub mod canvas;
 
@@ -119,6 +121,7 @@ impl Request {
     /// as the half to update. No wildcard arm: a new variant has to say which.
     pub fn version(&self) -> u32 {
         match self {
+            Request::Automation(_) => 30,
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
             Request::Recovery(_) => 21,
@@ -154,6 +157,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas) if canvas.command.needs_code_round_trip() => 31,
             Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 29,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Generate { .. }, .. }) => 28,
             Request::Canvas(canvas) if canvas.command.needs_react() => 27,
@@ -175,6 +179,7 @@ impl Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
+    Automation(AutomationRequest),
     Discover(DiscoveryRequest),
     Recovery(RecoveryRequest),
     Task(TaskRequest),
@@ -207,6 +212,49 @@ pub enum Request {
     Pages(PageRequest),
     Secret(SecretRequest),
     OnMachine(OnMachine),
+}
+
+/// `carbon automation`. An automation is named by its id, an id prefix or its
+/// exact name, resolved on the server that holds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum AutomationRequest {
+    List,
+    Create {
+        fields: AutomationFields,
+        #[serde(default)]
+        parent_session_id: Option<String>,
+    },
+    /// Only the fields given change.
+    Edit { id: String, fields: AutomationFields },
+    Run { id: String },
+    Pause { id: String },
+    Resume { id: String },
+    Remove { id: String },
+}
+
+/// What `new` and `edit` set. The schedule crosses as the text the caller
+/// typed (`every 6h from 00:00`, `daily 09:00`), so the server owns its one
+/// parser and an older CLI never has to learn a new schedule shape.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationFields {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub project_path: Option<String>,
+    #[serde(default)]
+    pub harness: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub schedule: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1012,6 +1060,8 @@ pub struct TaskSummary {
 pub enum Response {
     Discovery { data: DiscoveryData },
     Recovery { value: serde_json::Value },
+    /// One automation for a verb that names one, `{ "automations": [...] }` for `list`.
+    Automation { data: serde_json::Value },
     Task { task: TaskSummary },
     Delivery {
         delivery: DeliverySummary,
@@ -1395,6 +1445,7 @@ mod tests {
         for request in &old {
             assert_eq!(Envelope::new(request.clone()).v, 6, "{request:?}");
         }
+        assert_eq!(Envelope::new(Request::Automation(AutomationRequest::List)).v, 30);
         for request in &drafts {
             assert_eq!(Envelope::new(request.clone()).v, 7, "{request:?}");
         }
@@ -1578,10 +1629,15 @@ mod tests {
             id: "layer".into(), property: property.into(), value: Some(value.into()), pairs: vec![],
         };
         let version = |command| Request::Canvas(canvas::CanvasRequest { command, ..canvas.clone() });
-        let html = version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
-            page: "page".into(), parent: None, markup: Some("<div/>".into()), file: None, stdin: None,
+        let html_of = |markup: &str, replace: Option<&str>| version(canvas::CanvasCommand::Layer(canvas::LayerAction::Html {
+            page: Some("page".into()), parent: None, replace: replace.map(str::to_owned), markup: Some(markup.into()), file: None, stdin: None,
         }));
+        let html = html_of("<div/>", None);
         assert_eq!(html.version(), 29);
+        assert_eq!(html_of("<div style={{width: 1}} />", None).version(), 31);
+        let replace = html_of("<div/>", Some("layer"));
+        assert_eq!(replace.version(), 31);
+        assert_eq!(version(canvas::CanvasCommand::View(canvas::ViewAction::Selection)).version(), 31);
         assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
         assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
             action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 29);
@@ -1639,10 +1695,44 @@ mod tests {
             .chain([&Request::SendMessage(SendMessage { durable: true, request_id: Some("durable".into()), ..Default::default() })])
             .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
+            .chain([&Request::Automation(AutomationRequest::List)])
+            .chain([&replace])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn canvas_html_requires_v31_for_jsx_and_large_markup_on_both_routes() {
+        use canvas::{CanvasCommand, CanvasRequest, LayerAction, PreviewAction};
+
+        let at_limit = format!("<p>{}</p>", "x".repeat((512 << 10) - 7));
+        let over_limit = format!("<p>{}</p>", "é".repeat(256 << 10));
+        for (markup, version) in [
+            ("<p> {\"Inbox\"}</p>", 31),
+            ("<p>\n\t{\"Inbox\"}</p>", 31),
+            ("<p id={\"title\"}>Inbox</p>", 31),
+            ("export default function App() { return <p>Inbox</p>; }", 31),
+            ("<p>Inbox</p>", 29),
+            (&at_limit, 29),
+            (&over_limit, 31),
+        ] {
+            let action = LayerAction::Html {
+                page: Some("page".into()), parent: None, markup: Some(markup.into()),
+                replace: None, file: None, stdin: None,
+            };
+            for command in [
+                CanvasCommand::Layer(action.clone()),
+                CanvasCommand::Preview { session: None, action: PreviewAction::Layer(action) },
+            ] {
+                let request = Request::Canvas(CanvasRequest {
+                    session_id: None, project: ".".into(), folder: String::new(), canvas: Some("demo".into()),
+                    revision: None, viewport: None, board_size: None, board_font: None, command,
+                });
+                assert_eq!(Envelope::new(request).v, version);
+            }
+        }
     }
 
     #[test]

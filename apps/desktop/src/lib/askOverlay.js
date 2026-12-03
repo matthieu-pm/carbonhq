@@ -48,7 +48,7 @@ function mountAsk(surface) {
     .bar .ghost { width: 32px; height: 32px; border-radius: 10px; }
     .grip { width: 22px; height: 32px; cursor: grab; color: #8a8a8a; }
     .grip:active { cursor: grabbing; }
-    .label { padding: 0 8px 0 2px; font-size: 14px; font-weight: 500; white-space: nowrap; }
+    .label { padding: 0 8px 0 2px; font-size: 14px; font-weight: ${board ? 500 : 400}; white-space: nowrap; }
     .send { height: 32px; padding: 0 14px; margin: 0 2px 0 4px; border-radius: 10px; background: ${BLUE}; color: #fff; font-size: 14px; font-weight: 500; }
     .send:hover:not(:disabled) { filter: brightness(1.1); }
   `;
@@ -93,21 +93,23 @@ function mountAsk(surface) {
   const host = document.createElement("carbon-annotate");
   host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
   if (board) Object.assign(host.style, { position: "absolute", transform: "translateZ(0)" });
-  const root = host.attachShadow({ mode: "closed" });
+  const root = host.attachShadow({ mode: board ? "open" : "closed" });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(board ? CSS + `
-    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
+    .bar, .comment { background: var(--popover); border-color: var(--hairline-strong); box-shadow: var(--shadow-surface); }
+    .bar { border-radius: var(--radius-xl); }
     .layer, textarea, button { color: var(--foreground); }
-    .round, .bar .ghost, .send { border-radius: var(--radius-md); }
+    .bar .ghost, .send { border-radius: var(--radius-md); }
     .grip, textarea::placeholder { color: var(--muted-foreground); }
     .ghost:hover:not(:disabled), .submit:disabled { background: var(--veil-strong); color: var(--foreground); }
-    .send, .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    .send { background: var(--primary); color: var(--primary-foreground); box-shadow: var(--shadow-button); }
+    .submit:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
     button:focus-visible { outline: 2px solid var(--ring); }
   ` : CSS);
   root.adoptedStyleSheets = [sheet];
   const cursor = new CSSStyleSheet();
   const pin = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M2 22V12a10 10 0 1 1 10 10Z" fill="${BLUE}" stroke="white" stroke-width="1.5"/></svg>`;
-  const scope = board ? '.ce-board[data-tool="Ask"]' : "html";
+  const scope = board ? '.cs-board[data-tool="Ask"]' : "html";
   cursor.replaceSync(`${scope}, ${scope} * { cursor: url("data:image/svg+xml,${encodeURIComponent(pin)}") 2 22, crosshair !important; }`);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursor];
 

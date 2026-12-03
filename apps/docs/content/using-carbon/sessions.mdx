@@ -16,8 +16,7 @@ From the top:
 - **New Task** (`⌘N`) opens the new-task composer.
 - **Issues** (`⌘I`) opens the issues page.
 - **Search** (`⌘F`) filters the list by title. `Esc` clears it.
-- The **project filter** names the project the list shows, starting at **All Projects**. Click it to step to the next project, or swipe on the sidebar. `⌘⌥←` and `⌘⌥→` step it too.
-- Two buttons beside the filter switch the list: **Show drafts** (dashed circle) and **Show settled** (double tick). Each turns into **Show active** while its view is up.
+- The list heading reads **Projects**. Two buttons beside it switch the list: **Show drafts** (dashed circle) and **Show settled** (double tick). Each turns into **Show active** while its view is up, and the heading says **Drafts** or **Settled**.
 
 `⌘B` hides and shows the sidebar.
 
@@ -38,23 +37,36 @@ Yellow wins when both apply. Other things the row can show:
 - **Faded**: the session is set aside, or, in the settled view, last changed before today.
 - **Indented under another row**: a session another session started, for example with `carbon session new`.
 
-Hover a row for **Settle** (tick) and **More** (⋯), which opens the same menu as right-clicking.
+Hover a row for **Settle** (tick) and **More** (⋯), which opens the same menu as right-clicking. Rest on it a moment and a card opens beside it with the full title, the machine it runs on, when it last changed and its project; while one card is open, moving to another row or project swaps it at once. A title too long for its row slides left to show its end.
 
 ## How the list is ordered
 
-The active list is grouped by stage across all projects, with a small gap between groups and no headings. From the top:
+Sessions sit inside their projects. Click a project to fold or open it; Carbon remembers which ones you folded. An open project shows its five newest sessions, then **Show more**. Inside a project:
 
-1. **Pinned**, under its own heading.
-2. Waiting on you (yellow).
-3. Finished and unread (green).
-4. Idle.
-5. Unread, with an open pull request.
-6. Open or draft pull request.
-7. Pull request checks running.
-8. Pull request merged.
-9. Set aside.
+1. Pinned sessions.
+2. Everything else, newest first.
+3. Set aside, faded at the bottom. A session nobody touched for three days is set aside on its own.
 
-A session that is working stays where it would sit at rest. A parent moves with the strongest stage of anything under it, so a child waiting on you pulls its parent up. Newest first within each group. A list of fewer than three sessions is not split at all.
+A session another session started sits under its parent. Pinned projects come first, then the order you drag them into in Settings → Profiles. Sessions outside every attached project go in **Other**, at the bottom.
+
+A folded project shows the strongest mark of its sessions on the right: yellow when one waits on you, the working orb when a turn runs, green when one finished unread.
+
+The settled view groups by project too, newest first, with no pinned or set-aside order.
+
+## Projects
+
+Hover a project for a card with its folders and **Edit project**. The **⋯** button beside its name opens a menu:
+
+| Item | Key | Does |
+|---|---|---|
+| **Pin** / **Unpin** | `P` | Moves the project to the top of the list. |
+| **Edit** | `E` | Opens Edit project. |
+| **Archive chats** | `A` | Settles every session in the project that is not running. |
+| **Remove project** | | Detaches the project. Its sessions stay, under **Other**. |
+
+The pencil beside **⋯** starts a new session in that project.
+
+**Edit project** sets the name, the icon and its colour, and the project's **source folders**. A project can hold several folders. The first one is the **primary**: new sessions run there, and the agent reads that folder's `CLAUDE.md` or `AGENTS.md`. Hover another folder and click **Make primary** to change it. The agent can also read and write the other folders: Claude Code gets each one as `--add-dir`, Codex as a writable root. Sessions started in any of the folders list under the project. A folder can belong to one project only.
 
 ## Read several sessions together
 
@@ -143,7 +155,6 @@ Right-click and choose **Delete**, then **Delete** again at "Are you sure?". Thi
 | `⌘⇧↑` / `⌘⇧↓` | Previous / next session, in the order the sidebar draws |
 | `⌃1` … `⌃0` | Jump to a session; hold `⌃` to see each row's number |
 | `⌘⌥↑` / `⌘⌥↓` | Jump to the previous / next group |
-| `⌘⌥←` / `⌘⌥→` | Previous / next project filter |
 | `⌘F` | Search sessions |
 | `⌘B` | Toggle sidebar |
 

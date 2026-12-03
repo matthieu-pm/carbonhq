@@ -68,8 +68,6 @@ export const SHORTCUTS = [
   { id: "session.next", label: "Next session", group: "Sessions", chord: k("ArrowDown", { shift: true }) },
   { id: "group.prev", label: "Previous project", group: "Sessions", chord: k("ArrowUp", { alt: true }) },
   { id: "group.next", label: "Next project", group: "Sessions", chord: k("ArrowDown", { alt: true }) },
-  { id: "filter.prev", label: "Previous project filter", group: "Sessions", chord: k("ArrowLeft", { alt: true }) },
-  { id: "filter.next", label: "Next project filter", group: "Sessions", chord: k("ArrowRight", { alt: true }) },
   { id: "search", label: "Search sessions", group: "Sessions", chord: k("f") },
   { id: "nav.back", label: "Back", group: "Sessions", chord: k("[", { code: "BracketLeft" }) },
   { id: "nav.forward", label: "Forward", group: "Sessions", chord: k("]", { code: "BracketRight" }) },
@@ -101,6 +99,7 @@ export const SHORTCUTS = [
   { id: "page.new", label: "New Page", group: "Panels and views", chord: k("p", { shift: true }) },
   { id: "issues.open", label: "Open issues", group: "Panels and views", chord: k("i") },
   { id: "issues.search", label: "Search issues", group: "Panels and views", chord: k("f", { shift: true }) },
+  { id: "automations.open", label: "Open automations", group: "Panels and views", chord: k("y") },
 
   { id: "dictate", label: "Dictate", group: "Composer", chord: k("d") },
   { id: "attach", label: "Attach files", group: "Composer", chord: k("o", { alt: true }) },
@@ -153,6 +152,7 @@ export const PREVIOUS_DEFAULTS: Partial<Record<ShortcutId, Chord | null>> = {
   // A new Page took ⌘⇧P, the chord beside ⌘P that opens Spaces.
   "project.next": k("p", { shift: true }),
   "page.new": null,
+  "automations.open": null,
 };
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [

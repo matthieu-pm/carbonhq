@@ -23,7 +23,7 @@ struct Header {
 }
 
 fn header(file: &mut File, at: u64, limit: u64) -> std::io::Result<Option<Header>> {
-    if at + 8 > limit {
+    if limit.saturating_sub(at) < 8 {
         return Ok(None);
     }
     file.seek(SeekFrom::Start(at))?;
@@ -41,7 +41,7 @@ fn header(file: &mut File, at: u64, limit: u64) -> std::io::Result<Option<Header
         0 => (limit - at, at + 8),
         n => (n, at + 8),
     };
-    if size < body - at || at + size > limit {
+    if size < body - at || size > limit - at {
         return Ok(None);
     }
     Ok(Some(Header { kind, body, end: at + size }))
@@ -53,6 +53,9 @@ fn children(file: &mut File, start: u64, end: u64) -> std::io::Result<Vec<Header
     while let Some(h) = header(file, at, end)? {
         at = h.end;
         found.push(h);
+    }
+    if at != end {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "incomplete MP4 box"));
     }
     Ok(found)
 }
@@ -69,11 +72,24 @@ fn read_at(file: &mut File, at: u64, len: usize) -> std::io::Result<Vec<u8>> {
 pub fn probe(path: &Path) -> Option<Probe> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let top = children(&mut file, 0, len).ok()?;
-    if top.first().map(|h| &h.kind) != Some(b"ftyp") {
+    let first = header(&mut file, 0, len).ok()??;
+    if &first.kind != b"ftyp" {
         return None;
     }
-    let moov = top.iter().find(|h| &h.kind == b"moov")?;
+    let mut at = first.end;
+    let mut moov = None;
+    let mut has_media = false;
+    while at < len {
+        let part = header(&mut file, at, len).ok()??;
+        at = part.end;
+        match &part.kind {
+            b"moov" => moov = Some(part),
+            b"mdat" if part.body < part.end => has_media = true,
+            _ => {}
+        }
+    }
+    if !has_media { return None; }
+    let moov = moov?;
     let boxes = children(&mut file, moov.body, moov.end).ok()?;
 
     let mvhd = boxes.iter().find(|h| &h.kind == b"mvhd")?;
@@ -109,7 +125,7 @@ pub fn probe(path: &Path) -> Option<Probe> {
         if width == 0 || height == 0 {
             continue;
         }
-        return Some(Probe { duration_ms: duration * 1000 / scale, width, height });
+        return Some(Probe { duration_ms: u64::try_from(u128::from(duration) * 1000 / u128::from(scale)).ok()?, width, height });
     }
     None
 }
@@ -119,7 +135,7 @@ fn is_video(file: &mut File, parts: &[Header]) -> bool {
     let Some(mdia) = parts.iter().find(|h| &h.kind == b"mdia") else { return false };
     let Ok(inner) = children(file, mdia.body, mdia.end) else { return false };
     let Some(hdlr) = inner.iter().find(|h| &h.kind == b"hdlr") else { return false };
-    read_at(file, hdlr.body + 8, 4).is_ok_and(|kind| kind == b"vide")
+    hdlr.end - hdlr.body >= 12 && read_at(file, hdlr.body + 8, 4).is_ok_and(|kind| kind == b"vide")
 }
 
 #[cfg(test)]
@@ -162,6 +178,19 @@ pub(crate) mod tests {
         let path = written(&tiny_mp4(11_712, 2880, 1800));
         assert_eq!(probe(&path), Some(Probe { duration_ms: 11_712, width: 2880, height: 1800 }));
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn fast_start_metadata_needs_complete_media() {
+        let mut metadata = tiny_mp4(1000, 10, 10);
+        let media = boxed(b"mdat", b"frames");
+        let at = metadata.windows(media.len()).position(|w| w == media).unwrap();
+        metadata.drain(at..at + media.len());
+        for tail in [&[][..], &media[..media.len() - 1], &boxed(b"mdat", b"")] {
+            let path = written(&[metadata.as_slice(), tail].concat());
+            assert_eq!(probe(&path), None);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

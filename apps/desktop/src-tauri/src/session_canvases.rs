@@ -1,8 +1,12 @@
 use crate::events::{AgentEvent, AgentEventPayload as Event, FileChange, ToolType};
 use crate::sink::Sink;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{collections::HashMap, path::Path};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use ts_rs::TS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
@@ -19,6 +23,37 @@ impl CanvasLink {
     pub(crate) fn same_path(&self, other: &Self) -> bool {
         self.project == other.project && self.folder == other.folder && self.name == other.name
     }
+}
+
+static NEXT_ACTIVITY: AtomicU64 = AtomicU64::new(1);
+
+/// Close the activity even if an agent's command fails or is cancelled.
+pub(crate) struct CanvasActivity {
+    run: u64,
+    sink: Sink,
+}
+
+impl CanvasActivity {
+    /// Marks the command's document before dispatch can wait on editor or renderer work.
+    pub(crate) fn start(file: &CanvasLink, sink: &Sink) -> Self {
+        let run = NEXT_ACTIVITY.fetch_add(1, Ordering::Relaxed);
+        activity_started(run, file, sink);
+        Self { run, sink: sink.clone() }
+    }
+}
+
+impl Drop for CanvasActivity {
+    fn drop(&mut self) {
+        activity_finished(self.run, &self.sink);
+    }
+}
+
+fn activity_started(run: u64, file: &CanvasLink, sink: &Sink) {
+    let _ = sink.emit("canvas_activity", json!({"kind": "started", "run": run, "file": file}));
+}
+
+fn activity_finished(run: u64, sink: &Sink) {
+    let _ = sink.emit("canvas_activity", json!({"kind": "finished", "run": run}));
 }
 
 pub(crate) async fn record(
@@ -91,7 +126,7 @@ fn historical_canvas_target(args: &[String]) -> Option<String> {
 }
 
 /// Only file operands count. Printing a canvas name or searching a transcript does not open it.
-fn shell_files(command: &str) -> Vec<String> {
+fn shell_files(command: &str, historical: bool) -> Vec<String> {
     if !command.contains(EXT) && !command.contains("canvas") {
         return vec![];
     }
@@ -103,7 +138,7 @@ fn shell_files(command: &str) -> Vec<String> {
             && flags.starts_with('-')
             && flags.ends_with('c')
         {
-            return shell_files(nested);
+            return shell_files(nested, historical);
         }
     }
     // A successful AND-list ran every operand. Other shell control flow leaves execution ambiguous.
@@ -131,7 +166,7 @@ fn shell_files(command: &str) -> Vec<String> {
             continue;
         }
         let mut operands = Vec::new();
-        if bin == "carbon" && args.first().is_some_and(|v| v == "canvas") {
+        if historical && bin == "carbon" && args.first().is_some_and(|v| v == "canvas") {
             operands.extend(historical_canvas_target(&args[1..]));
         } else {
             let positional: Vec<_> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
@@ -171,12 +206,12 @@ fn shell_files(command: &str) -> Vec<String> {
     paths
 }
 
-fn paths(input: &Value, kind: ToolType) -> Vec<String> {
+fn paths(input: &Value, kind: ToolType, historical: bool) -> Vec<String> {
     let input = input.get("tool_input").unwrap_or(input);
     if kind == ToolType::Shell {
         let mut files = input["command"]
             .as_str()
-            .map(shell_files)
+            .map(|command| shell_files(command, historical))
             .unwrap_or_default();
         if let Some(cwd) = input["cwd"].as_str() {
             for path in &mut files {
@@ -202,13 +237,59 @@ fn paths(input: &Value, kind: ToolType) -> Vec<String> {
 
 #[derive(Debug, Default)]
 pub(crate) struct FileUses {
-    calls: HashMap<(Option<String>, String), (ToolType, Vec<String>)>,
+    calls: HashMap<(Option<String>, String), FileCall>,
+    historical: bool,
+}
+
+#[derive(Debug)]
+struct FileCall {
+    kind: ToolType,
+    paths: Vec<String>,
+    run: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct FileObservation {
+    used: Vec<String>,
+    started: Option<(u64, Vec<String>)>,
+    finished: Vec<u64>,
+}
+
+impl FileObservation {
+    /// Resolve file operands once they are known, including late ACP input.
+    pub(crate) async fn publish(self, session: &str, cwd: &str, sink: &Sink) {
+        if let Some((run, paths)) = self.started {
+            for file in resolve_paths(cwd, paths).await {
+                activity_started(run, &file, sink);
+            }
+        }
+        for run in self.finished {
+            activity_finished(run, sink);
+        }
+        if !self.used.is_empty() {
+            record_paths(session, cwd, self.used, sink).await;
+        }
+    }
+}
+
+impl FileCall {
+    fn add_paths(&mut self, paths: Vec<String>, observation: &mut FileObservation) {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|path| !self.paths.contains(path))
+            .collect();
+        if !paths.is_empty() {
+            self.paths.extend(paths.iter().cloned());
+            observation.started = Some((self.run, paths));
+        }
+    }
 }
 
 impl FileUses {
-    /// Credit reads and writes only after the harness reports success, including late ACP arguments.
-    pub(crate) fn observe(&mut self, event: &AgentEvent) -> Vec<String> {
+    /// Highlight pending file access while keeping persistent links limited to successful calls.
+    pub(crate) fn observe(&mut self, event: &AgentEvent) -> FileObservation {
         let key = |id: &String| (event.subagent.as_ref().map(|s| s.id.clone()), id.clone());
+        let mut observation = FileObservation::default();
         match &event.payload {
             Event::ToolCallStarted {
                 call_id,
@@ -216,40 +297,62 @@ impl FileUses {
                 input,
                 ..
             } => {
-                self.calls
-                    .insert(key(call_id), (*kind, paths(input, *kind)));
+                let mut call = FileCall {
+                    kind: *kind,
+                    paths: Vec::new(),
+                    run: NEXT_ACTIVITY.fetch_add(1, Ordering::Relaxed),
+                };
+                call.add_paths(paths(input, *kind, self.historical), &mut observation);
+                if let Some(previous) = self.calls
+                    .insert(key(call_id), call)
+                    .filter(|call| !call.paths.is_empty())
+                {
+                    observation.finished.push(previous.run);
+                }
             }
             Event::ToolCallUpdated { call_id, input } => {
-                if let Some((kind, files)) = self.calls.get_mut(&key(call_id)) {
-                    files.extend(paths(input, *kind));
+                if let Some(call) = self.calls.get_mut(&key(call_id)) {
+                    call.add_paths(paths(input, call.kind, self.historical), &mut observation);
                 }
             }
             Event::FileEdits { call_id, edits } => {
                 let files = edits
                     .iter()
                     .filter(|e| e.change != FileChange::Delete && e.path.ends_with(EXT))
-                    .map(|e| e.path.clone());
+                    .map(|e| e.path.clone())
+                    .collect::<Vec<_>>();
                 if let Some(call) = call_id.as_ref().and_then(|id| self.calls.get_mut(&key(id))) {
-                    call.1.extend(files);
-                } else {
-                    return files.collect();
+                    call.add_paths(files, &mut observation);
+                } else if !files.is_empty() {
+                    let run = NEXT_ACTIVITY.fetch_add(1, Ordering::Relaxed);
+                    observation.started = Some((run, files.clone()));
+                    observation.finished.push(run);
+                    observation.used = files;
                 }
             }
             Event::ToolCallCompleted { call_id, result } => {
-                if let Some((_, files)) = self.calls.remove(&key(call_id)) {
+                if let Some(call) = self.calls
+                    .remove(&key(call_id))
+                    .filter(|call| !call.paths.is_empty())
+                {
+                    observation.finished.push(call.run);
                     if !result.is_error && result.exit_code.unwrap_or(0) == 0 {
-                        return files;
+                        observation.used = call.paths;
                     }
                 }
             }
             Event::TurnCompleted { .. } => {
-                self.calls.retain(|(subagent, _), _| {
-                    subagent.as_deref() != event.subagent.as_ref().map(|s| s.id.as_str())
+                self.calls.retain(|(subagent, _), call| {
+                    let ended = subagent.as_deref() == event.subagent.as_ref().map(|s| s.id.as_str());
+                    if ended && !call.paths.is_empty() {
+                        observation.finished.push(call.run);
+                    }
+                    !ended
                 });
             }
             _ => {}
         }
-        vec![]
+        observation
     }
 }
 
@@ -321,8 +424,8 @@ async fn resolve_paths(cwd: &str, paths: Vec<String>) -> Vec<CanvasLink> {
 
 /// Recover file operations from the page being replayed without reading older turns.
 pub(crate) async fn historical(cwd: &str, events: &[AgentEvent]) -> Vec<CanvasLink> {
-    let mut uses = FileUses::default();
-    let mut paths: Vec<_> = events.iter().flat_map(|e| uses.observe(e)).collect();
+    let mut uses = FileUses { historical: true, ..FileUses::default() };
+    let mut paths: Vec<_> = events.iter().flat_map(|e| uses.observe(e).used).collect();
     paths.reverse();
     resolve_paths(cwd, paths).await
 }
@@ -347,35 +450,40 @@ mod tests {
         let update = json!({"type":"tool_call_updated","callId":"one","input":{"file_path":"canvases/order.canvas.json"}});
         let end = |failed| json!({"type":"tool_call_completed","callId":"one","result":{"text":"","isError":failed}});
         for agent in [None, Some("child")] {
-            assert!(uses.observe(&event(start.clone(), agent)).is_empty());
-            assert!(uses.observe(&event(update.clone(), agent)).is_empty());
+            assert!(uses.observe(&event(start.clone(), agent)).used.is_empty());
         }
-        assert!(uses.observe(&event(end(true), Some("child"))).is_empty());
-        assert_eq!(
-            uses.observe(&event(end(false), None)),
-            ["canvases/order.canvas.json"]
-        );
+        let (main_run, paths) = uses.observe(&event(update.clone(), None)).started.unwrap();
+        let (child_run, _) = uses.observe(&event(update, Some("child"))).started.unwrap();
+        assert_eq!(paths, ["canvases/order.canvas.json"]);
+        assert_ne!(main_run, child_run);
+        let child = uses.observe(&event(end(true), Some("child")));
+        assert!(child.used.is_empty());
+        assert_eq!(child.finished, [child_run]);
+        let main = uses.observe(&event(end(false), None));
+        assert_eq!(main.used, ["canvases/order.canvas.json"]);
+        assert_eq!(main.finished, [main_run]);
     }
 
     #[test]
     fn recognizes_file_operands_and_explicit_canvas_targets() {
         assert_eq!(
-            shell_files(r#"/bin/zsh -lc 'cat "canvases/Order flow.canvas.json"'"#),
+            shell_files(r#"/bin/zsh -lc 'cat "canvases/Order flow.canvas.json"'"#, false),
             ["canvases/Order flow.canvas.json"]
         );
         assert_eq!(
-            shell_files("carbon canvas --project /repo --folder mobile --canvas cart read"),
+            shell_files("carbon canvas --project /repo --folder mobile --canvas cart read", true),
             ["/repo/canvases/mobile/cart.canvas.json"]
         );
         assert_eq!(
-            shell_files("cd canvases && cat cart.canvas.json"),
+            shell_files("cd canvases && cat cart.canvas.json", false),
             ["canvases/cart.canvas.json"]
         );
-        assert!(shell_files("true || cat canvases/cart.canvas.json").is_empty());
-        assert!(shell_files("rg 'cart.canvas.json' README").is_empty());
-        assert!(shell_files("rg --files -g cart.canvas.json").is_empty());
-        assert!(shell_files("carbon canvas --canvas cart view state").is_empty());
-        assert!(shell_files("echo canvases/cart.canvas.json").is_empty());
-        assert!(shell_files("carbon canvas list --canvas cart").is_empty());
+        assert!(shell_files("true || cat canvases/cart.canvas.json", false).is_empty());
+        assert!(shell_files("rg 'cart.canvas.json' README", false).is_empty());
+        assert!(shell_files("rg --files -g cart.canvas.json", false).is_empty());
+        assert!(shell_files("carbon canvas --canvas cart view state", true).is_empty());
+        assert!(shell_files("echo canvases/cart.canvas.json", false).is_empty());
+        assert!(shell_files("carbon canvas list --canvas cart", true).is_empty());
+        assert!(shell_files("carbon canvas --canvas cart read", false).is_empty());
     }
 }

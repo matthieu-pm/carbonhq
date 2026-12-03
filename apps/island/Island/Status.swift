@@ -25,7 +25,7 @@ struct AskCard: View {
                             openInApp: { i in Task { await composer.showInApp(keys[i]) } })
                 } else {
                     Text(store.items[key]?.title ?? "Session").lineLimit(1)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(CarbonFont.text(13).weight(.semibold))
                         .foregroundStyle(.white.opacity(0.45))
                         // The title row's ⌘-click, so every title in the panel answers it alike.
                         .onTapGesture {
@@ -34,7 +34,7 @@ struct AskCard: View {
                         .help("⌘-click to open in Carbon")
                 }
                 Spacer(minLength: 0)
-                Text(composer.closeHint).font(.system(size: 12)).foregroundStyle(.white.opacity(0.3))
+                Text(composer.closeHint).font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.3))
             }
             // A long option list scrolls rather than pushing the buttons out of the window.
             ScrollView {
@@ -63,8 +63,8 @@ private struct PermissionBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // The tool and what it is for, read as one line.
-            (Text(request.title ?? request.displayName ?? request.toolName).font(.system(size: 13, weight: .medium))
-                + Text(request.description.map { "  \($0)" } ?? "").font(.system(size: 12)).foregroundColor(.white.opacity(0.5)))
+            (Text(request.title ?? request.displayName ?? request.toolName).font(CarbonFont.text(13).weight(.medium))
+                + Text(request.description.map { "  \($0)" } ?? "").font(CarbonFont.text(12)).foregroundColor(.white.opacity(0.5)))
                 .lineLimit(2)
             if let line = request.input.flatMap(toolArgument) {
                 Text(line).font(.system(size: 11, weight: .regular).monospaced()).lineLimit(2)
@@ -85,7 +85,7 @@ private struct PermissionBody: View {
                             .foregroundStyle(option.behavior == "deny" ? .red : .white)
                         Spacer(minLength: 0)
                     }
-                    .font(.system(size: 13))
+                    .font(CarbonFont.text(13))
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .itemFill()
@@ -119,10 +119,10 @@ private struct QuestionsBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(q.question).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                Text(q.question).font(CarbonFont.text(13).weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if request.questions.count > 1 {
-                    Text("\(index + 1) of \(request.questions.count)").font(.system(size: 12)).foregroundStyle(.white.opacity(0.3))
+                    Text("\(index + 1) of \(request.questions.count)").font(CarbonFont.text(12)).foregroundStyle(.white.opacity(0.3))
                 }
             }
             ForEach(Array(q.options.enumerated()), id: \.element.label) { i, option in
@@ -133,12 +133,12 @@ private struct QuestionsBody: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.label)
                             if let d = option.description {
-                                Text(d).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(2)
+                                Text(d).font(CarbonFont.text(11)).foregroundStyle(.white.opacity(0.4)).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 0)
                     }
-                    .font(.system(size: 13))
+                    .font(CarbonFont.text(13))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .itemFill(on: on)
@@ -156,7 +156,7 @@ private struct QuestionsBody: View {
                     }),
                               prompt: Text("Something else…").foregroundStyle(.white.opacity(0.3)))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(CarbonFont.text(13))
                         .focused($boxFocused)
                         .padding(.horizontal, 10)
                         .frame(height: 32)
@@ -165,7 +165,7 @@ private struct QuestionsBody: View {
                 } else {
                     Button { editing = true } label: {
                         Text(typed[q.question].flatMap { $0.isEmpty ? nil : $0 } ?? "Something else…")
-                            .font(.system(size: 13))
+                            .font(CarbonFont.text(13))
                             .foregroundStyle(.white.opacity(typed[q.question]?.isEmpty == false ? 1 : 0.3))
                             .lineLimit(1)
                             .padding(.horizontal, 10)
@@ -183,7 +183,7 @@ private struct QuestionsBody: View {
                 Spacer()
                 Button("Skip") { skip() }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.5))
                 Button { advance() } label: {
-                    Text(last ? "Send  ⏎" : "Next  ⏎").font(.system(size: 13, weight: .semibold))
+                    Text(last ? "Send  ⏎" : "Next  ⏎").font(CarbonFont.text(13).weight(.semibold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 12)
                         .frame(height: 28)
@@ -191,7 +191,7 @@ private struct QuestionsBody: View {
                 }
                 .buttonStyle(.plain)
             }
-            .font(.system(size: 13))
+            .font(CarbonFont.text(13))
         }
         .disabled(busy)
         .onChange(of: composer.submits) { advance() }

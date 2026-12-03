@@ -113,7 +113,7 @@ export default function HandoffRow({
               window is 32px tall and a bar would eat the buttons. */}
           <div className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
           {actions.map((action) => {
-            const Icon = handoffIcon(action.builtin);
+            const Icon = handoffIcon(action.builtin, action.icon);
             return (
               <Button
                 key={action.id}

@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { CanvasEditor } from "@/components/canvases/CanvasEditor";
+import { CanvasEditor } from "@/components/canvases/sdk/CanvasEditor";
 import { newLayer, type Layer } from "@/components/canvases/document";
 import { withSizing } from "@/components/canvases/layoutModel";
 import { TooltipProvider } from "@/components/ui/tooltip";

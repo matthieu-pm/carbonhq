@@ -218,6 +218,11 @@ describe("handoffActions with the reader's config", () => {
     expect(action.label).toBe("open a draft");
     expect(action.prompt).toBe("open a draft\npull request please");
   });
+
+  it("carries a custom button's icon to the row", () => {
+    const [action] = handoffActions(null, false, true, [{ ...custom("c1", "Lint", "lint"), icon: "broom" }]);
+    expect(action.icon).toBe("broom");
+  });
 });
 
 describe("readHandoffConfig", () => {
@@ -253,6 +258,17 @@ describe("readHandoffConfig", () => {
         builtin("runServer"),
       ]),
     ).toEqual([builtin("commit"), custom("c1", "", ""), builtin("pr"), builtin("runServer")]);
+  });
+
+  // An icon from a later build, or junk, costs the icon and never the button.
+  it("keeps a known icon and reads an unknown one as the default", () => {
+    const [known, unknown] = readHandoffConfig([
+      { ...custom("c1", "L", "p"), icon: "rocket" },
+      { ...custom("c2", "L", "p"), icon: "unicorn" },
+    ]);
+    expect(known).toEqual({ ...custom("c1", "L", "p"), icon: "rocket" });
+    expect(unknown).toEqual(custom("c2", "L", "p"));
+    expect(unknown).not.toHaveProperty("icon");
   });
 });
 

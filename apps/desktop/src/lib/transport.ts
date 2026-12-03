@@ -75,6 +75,8 @@ function qualifyRecord(value: unknown, server: ServerId): unknown {
   for (const key of ["cwd", "projectPath", "path"]) {
     if (typeof out[key] === "string") out[key] = qualify(out[key] as string, server);
   }
+  // A project's extra folders.
+  if (Array.isArray(out.folders)) out.folders = out.folders.map((f) => (typeof f === "string" ? qualify(f, server) : f));
   if (Array.isArray(out.canvases)) out.canvases = out.canvases.map(file => ({ ...file, project: qualify(file.project, server) }));
   if (out.snapshot) out.snapshot = qualifyRecord(out.snapshot, server);
   if (typeof out.sessionId === "string") noteSession(out.sessionId, server);
@@ -91,6 +93,8 @@ const QUALIFIED = new Set([
   "remove_project",
   "set_project_space",
   "move_project",
+  "update_project",
+  "set_project_pinned",
   "retag_space",
   "list_session_index_items",
   "session_index_item",
@@ -182,6 +186,9 @@ export const APP_COMMANDS = new Set([
   "browser_history",
   "browser_activate",
   "browser_close",
+  "browser_cancel_download",
+  "browser_downloads",
+  "browser_download_action",
   "browser_move",
   "browser_nav",
   "browser_layout",
@@ -243,10 +250,10 @@ export async function invoke<T>(cmd: string, args?: Rec, server?: ServerId): Pro
 /// A URL the webview can load a server's file through: Tauri's asset protocol
 /// for a local one; `carbonserver://`, which Rust answers with the token in a
 /// header, for a remote one. A remote server serves attachments and browser
-/// recordings alone, so any other path answers 404.
-export function fileSrc(path: string): string {
+/// recordings and saved videos. For server-owned files on this Mac, pass viaServer.
+export function fileSrc(path: string, viaServer = false): string {
   const { server, path: raw } = splitPath(path);
-  if (server !== LOCAL) {
+  if (server !== LOCAL || (viaServer && !browser)) {
     return `carbonserver://localhost/?${new URLSearchParams({ server, path: raw })}`;
   }
   if (!browser) return convertFileSrc(raw);

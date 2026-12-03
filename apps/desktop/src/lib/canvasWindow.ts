@@ -10,6 +10,7 @@ export type ViewAction =
   | {
       op:
         | "state"
+        | "selection"
         | "open"
         | "close"
         | "back"
@@ -43,6 +44,8 @@ export type WindowRequest = {
   command:
     | { group: "generate"; args: { prompt: string; accept_plan_usage: boolean; layer: string | null; fill: string | null } }
     | { group: "view"; args: ViewAction }
+    // Sent by the server before an agent command, never by the CLI: save the open editor first.
+    | { group: "flush" }
     | { group: "comment"; args: { op: "send"; id: string } }
     | {
         group: "chat";
@@ -58,20 +61,29 @@ export const EmbeddedCanvas = createContext(false);
 type WindowPart = "palette" | "ask" | "library" | "editor" | "markup" | "theme" | "chat";
 type Handler = (request: WindowRequest) => unknown;
 const handlers = new Map<WindowPart, Handler>();
+const sessionHandlers = new Map<WindowPart, Handler>();
 
 export function useCanvasWindowPart(part: WindowPart, handler: Handler, enabled = true) {
   const embedded = useContext(EmbeddedCanvas);
   useLayoutEffect(() => {
-    if (!enabled || embedded) return;
-    handlers.set(part, handler);
+    if (!enabled || (embedded && !["editor", "markup", "ask"].includes(part))) return;
+    const registry = embedded ? sessionHandlers : handlers;
+    registry.set(part, handler);
     return () => {
-      handlers.delete(part);
+      if (registry.get(part) === handler) registry.delete(part);
     };
   }, [part, handler, enabled, embedded]);
 }
 
-export function canvasWindowPart(part: WindowPart, req: WindowRequest) {
-  const handler = handlers.get(part);
+const missingFeatures: Partial<Record<WindowPart, string>> = { palette: "Moving the toolbar" };
+
+export function canvasWindowPart(part: WindowPart, req: WindowRequest, embedded = false) {
+  const handler = (embedded ? sessionHandlers : handlers).get(part);
+  if (!handler && req.command.group === "view") {
+    const feature = missingFeatures[part];
+    if (feature) throw Error(feature + " is not in the new canvas editor yet.");
+  }
+  if (!handler && part === "theme") throw Error("Open Theme in the Canvas workspace sidebar first.");
   if (!handler) throw Error("Open the canvas " + part + " first.");
   return flushSync(() => handler(req));
 }
@@ -96,23 +108,23 @@ export function useCanvasWindow(handler: Handler) {
 }
 
 type EditorStatus = { key: string; ready: boolean; error: string };
-let editor: EditorStatus | null = null;
+const editors = new Map<boolean, EditorStatus>();
 const updates = new Set<() => void>();
 
 export function useEditorStatus(key: string, ready: boolean, error: string) {
   const embedded = useContext(EmbeddedCanvas);
   useLayoutEffect(() => {
-    if (embedded) return;
-    editor = { key, ready, error };
+    const status = { key, ready, error };
+    editors.set(embedded, status);
     for (const notify of updates) notify();
     return () => {
-      editor = null;
+      if (editors.get(embedded) === status) editors.delete(embedded);
     };
   }, [key, ready, error, embedded]);
 }
 
 /** An open command can mount a lazy editor and then start its first document read. */
-export function waitForCanvasEditor(key: string) {
+export function waitForCanvasEditor(key: string, embedded = false) {
   return new Promise<void>((resolve, reject) => {
     const finish = (error?: string) => {
       clearTimeout(timeout);
@@ -121,6 +133,7 @@ export function waitForCanvasEditor(key: string) {
       else resolve();
     };
     const check = () => {
+      const editor = editors.get(embedded);
       if (editor?.key !== key) return;
       if (editor.error) finish(editor.error);
       else if (editor.ready) finish();

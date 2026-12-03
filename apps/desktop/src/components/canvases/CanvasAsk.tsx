@@ -6,8 +6,7 @@ import { CanvasCommentTarget } from "@/lib/canvasChat";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, invoke, LOCAL } from "@/lib/transport";
 import type { Attachment } from "@/types/events";
-import type { Tool } from "./CanvasBoard";
-import { snapshot, type Capture } from "./CanvasMarkup";
+import type { Snapshot } from "./CanvasMarkup";
 import type { CanvasCamera } from "./canvasCamera";
 import type { Page } from "./document";
 
@@ -28,15 +27,16 @@ function batchFor(file: CanvasFile, destination: string) {
   return batch;
 }
 
-export function CanvasAsk({ board, primary, active, setTool, file, page, camera, capture, hit }: {
+export function CanvasAsk({ board, primary, active, locked = false, setTool, file, page, camera, capture, hit }: {
   board: RefObject<HTMLDivElement | null>;
   active: boolean;
+  locked?: boolean;
   primary: boolean;
-  setTool: (tool: Tool) => void;
+  setTool: (tool: "Select") => void;
   file: CanvasFile;
   page: Page;
-  camera: CanvasCamera;
-  capture: Capture;
+  camera: Pick<CanvasCamera, "get" | "subscribe">;
+  capture: Snapshot;
   hit: (x: number, y: number) => AskHit | null;
 }) {
   const target = useContext(CanvasCommentTarget);
@@ -46,6 +46,7 @@ export function CanvasAsk({ board, primary, active, setTool, file, page, camera,
   const path = displayPath(canvasPath(file));
   useCanvasWindowPart("ask", async ({ command }) => {
     if (command.group !== "view" || command.args.op !== "annotate") throw Error("Choose an Ask annotation.");
+    if (locked) throw Error("The canvas is locked while an agent is editing.");
     const root = board.current;
     if (!root || !destination) throw Error("Open a canvas conversation first.");
     const { note, x, y, width, height } = command.args;
@@ -58,12 +59,13 @@ export function CanvasAsk({ board, primary, active, setTool, file, page, camera,
       height: Math.min(root.clientHeight, rect.y + rect.height) - top };
     if (crop.width <= 0 || crop.height <= 0) throw Error("Choose an area on the visible board.");
     const view = camera.get();
-    await addCanvasAnnotations(destination, [{ note, url: path + "#" + page.id, title: file.name + " / " + page.name,
+    const captured = await addCanvasAnnotations(destination, [{ note, url: path + "#" + page.id, title: file.name + " / " + page.name,
       target: element?.target ?? { kind: x == null ? "page" : "region" },
       rect: { x: (rect.x - view.x) / view.zoom, y: (rect.y - view.y) / view.zoom, width: rect.width / view.zoom, height: rect.height / view.zoom },
-      crop: snapshot(root, view, page, capture, crop).then(png => invoke<Attachment>("canvas_snapshot", { png }, LOCAL)),
+      crop: capture(root, view, page, crop).then(png => invoke<Attachment>("canvas_snapshot", { png }, LOCAL)),
     }]);
     target?.reveal?.();
+    if (!captured) throw Error("The note was added, but its screenshot could not be saved.");
   }, primary);
   useLayoutEffect(() => {
     const root = board.current;
@@ -99,7 +101,7 @@ export function CanvasAsk({ board, primary, active, setTool, file, page, camera,
             const x = Math.max(0, rect.x), y = Math.max(0, rect.y);
             const width = Math.min(root.clientWidth, rect.x + rect.width) - x;
             const height = Math.min(root.clientHeight, rect.y + rect.height) - y;
-            const crop = snapshot(root, camera.get(), latest.current.page, latest.current.capture, { x, y, width, height })
+            const crop = latest.current.capture(root, camera.get(), latest.current.page, { x, y, width, height })
               .catch(() => null);
             state.crops.set(msg.id, crop);
             break;

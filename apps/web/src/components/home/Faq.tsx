@@ -9,7 +9,7 @@ export function Faq({ questions = FAQ }: { questions?: [string, string][] }) {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqSchema(questions) }} />
       <div className="flex flex-col gap-10 lg:flex-row lg:gap-24">
         <div className="flex shrink-0 flex-col gap-3 lg:w-72">
-          <h2 className="font-inter text-[28px] leading-[32px] font-light tracking-[-0.03em] text-white sm:text-[36px] sm:leading-[40px] light:text-[#0A0A0A]">
+          <h2 className="font-sans text-[28px] leading-[32px] font-light tracking-[-0.03em] text-white sm:text-[36px] sm:leading-[40px] light:text-[#0A0A0A]">
             Frequently Asked Questions
           </h2>
         </div>

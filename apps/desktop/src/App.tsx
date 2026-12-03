@@ -12,7 +12,7 @@ import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
 
 import "./App.css";
 import { pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
-import { setVideoOpener, setVideoTaskHandler, type VideoTarget } from "@/lib/videos";
+import { setVideoOpener, type VideoTarget } from "@/lib/videos";
 import Chat from "@/components/Chat";
 import ChatInput from "@/components/ChatInput";
 import DiffWorkerPool from "@/components/DiffWorkerPool";
@@ -96,7 +96,6 @@ import Sidebar, {
   SettingsButton,
   SidebarToggle,
   filterSessions,
-  placeDrafts,
   sessionUnits,
   sortSessions,
 } from "@/components/Sidebar";
@@ -122,6 +121,7 @@ import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
+import AutomationsPage from "@/components/automations/AutomationsPage";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
@@ -140,6 +140,7 @@ import {
   isCanvasChat,
   replaceDeletedCanvasChat,
   useCanvasChat,
+  type CanvasPick,
 } from "@/lib/canvasChat";
 import { CanvasComposer } from "@/components/canvases/CanvasComposer";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
@@ -150,7 +151,8 @@ import WindowToolbar from "@/components/layout/WindowToolbar";
 import { placeKey, step as stepHistory, visit as visitPlace, type NavHistory, type PagePlace, type Place } from "@/lib/navHistory";
 import { addListTab, closeIssueTab, editIssueTabs, newListTabId, openIssueTab, updateListTab, useIssueTabs } from "@/lib/issueTabs";
 import { CaretMaximizeDiagonalOutline12 } from "@/components/icons/nucleo";
-import { offersFast } from "@/lib/fastMode";
+import { fastNotice, offersFast } from "@/lib/fastMode";
+import { contextUsageOf } from "@/lib/contextUsage";
 import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
@@ -211,7 +213,6 @@ import { draftKey, useDrafts } from "@/hooks/useDrafts";
 import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
-import { basename } from "@/lib/format";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
@@ -236,7 +237,8 @@ import { useEnabledAgents } from "@/hooks/useEnabledAgents";
 import { useHandoffConfig } from "@/hooks/useHandoffConfig";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
-import { playSwipeTick } from "@/lib/tick";
+import { draftRuns } from "@/lib/sessionGroups";
+import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
 /// settings page is drawn, before paint.
@@ -245,7 +247,7 @@ function SettingsReady({ onReady }: { onReady: (ready: boolean) => void }) {
   return null;
 }
 
-const SessionCanvasEditor = lazy(() => import("@/components/canvases/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
+const SessionCanvasEditor = lazy(() => import("@/components/canvases/sdk/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
 /// One empty set, so clearing the rail's open rows twice is one state change.
 const NO_ROWS: ReadonlySet<string> = new Set();
 
@@ -291,6 +293,8 @@ function App() {
     handleAttachProject,
     handleSelectProject,
     handleRemoveProject,
+    updateProject,
+    setProjectPinned,
     setProjectSpace,
     moveProject,
     retagSpace,
@@ -398,20 +402,6 @@ function App() {
   /// and that clear would otherwise be saved as the draft's prompt. It goes
   /// once a session exists, and comes back open if none was made.
   const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = []) => {
-    // A new task in a project other than the filtered one would land outside
-    // the list it was started from, so the filter follows it. All Projects
-    // already shows it and stays.
-    if (
-      !selectedSessionId &&
-      projectFilter &&
-      projectPath &&
-      projectPath !== projectFilter &&
-      spaceProjects.some((p) => p.path === projectPath)
-    ) {
-      filterSelection.current[projectFilter] = null;
-      filterGen.current++;
-      setProjectFilter(projectPath);
-    }
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
@@ -550,14 +540,7 @@ function App() {
   // Owned here for the same reason: `RightPanel`, the shell and the settings
   // row all read it.
   const [panelSide, setPanelSide] = useLocalStorage<PanelSide>("ade.panelSide", "right");
-  // The sidebar's scope, not the composer's: `projectPath` decides where a new
-  // session runs, and switching what you're *looking at* must not quietly move
-  // where the next prompt would land.
-  const [projectFilter, setProjectFilter] = useLocalStorage<string | null>(
-    "ade.projectFilter",
-    null,
-  );
-  // The wider scope the filter sits inside: a space is a tag on a project, so
+  // The sidebar's scope: a space is a tag on a project, so
   // this narrows the project list itself and everything reading it follows.
   // Stored under the key `announce` reads, since notifications answer to the
   // same scope and there is only one right answer to which space is up.
@@ -617,6 +600,8 @@ function App() {
   // and not a per-session tab, so it is neither in `viewTabs` nor in the
   // selection: it is a place the reader goes and comes back from, and the
   // session they were in is still there when they do.
+  const [automationPlace, setAutomationPlace] = useState(false);
+  const automationsOpen = !designOpen && automationPlace;
   const [codingIssuesOpen, setIssuesOpen] = useState(false);
   const [codingSpacesOpen, setSpacesOpen] = useState(false);
   const [designPlace, setDesignPlace] = useState<"home" | "spaces" | "issues">("home");
@@ -732,6 +717,7 @@ function App() {
   const canvasTab = canvasDock?.tabs.find(tab => tab.id === canvasDock.active);
   const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
+  const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
   const toggleCanvasControls = () => setCanvasControlsOpen(open => !open);
   useHotkey("panel.toggle", toggleCanvasControls, { enabled: canvasEditorOpen, page: true });
   const openCanvasHome = () => {
@@ -781,7 +767,7 @@ function App() {
   };
   // Layout, not ordinary: the switch must be down before the page paints, or a
   // keystroke in that frame reaches a shell nobody can see.
-  useLayoutEffect(() => setHotkeysSuspended(settingsOpen || spacesOpen || canvasHome), [settingsOpen, spacesOpen, canvasHome]);
+  useLayoutEffect(() => setHotkeysSuspended(settingsOpen || spacesOpen || canvasHome || automationsOpen), [settingsOpen, spacesOpen, canvasHome, automationsOpen]);
 
   // Dictation writes into the composer's draft through the module-level store,
   // not through a prop: the controls reach `ChatInput` as an opaque node, so
@@ -923,31 +909,20 @@ function App() {
   // Filtered here rather than inside the sidebar, so the list and the ⌘⇧↑/↓ walk
   // read one array. `projectPath` on the item is the repo root, so a worktree
   // session stays under the project it forked from.
-  // The space is the outer scope and the filter the inner one, both applied
-  // here: this list is what the sidebar draws, what the chords walk and what
-  // the PR marks and the ready notice are read from, so narrowing it once is
-  // the whole of "another space is running, out of sight".
+  // The space is applied here: this list is what the sidebar draws, what the
+  // chords walk and what the PR marks and the ready notice are read from, so
+  // narrowing it once is the whole of "another space is running, out of sight".
   const visibleSessions = useMemo(
-    () =>
-      sessionIndexItems.filter(
-        (i) =>
-          sessionInSpace(projects, space, i.projectPath) &&
-          (!projectFilter || i.projectPath === projectFilter),
-      ),
-    [sessionIndexItems, projects, space, projectFilter],
+    () => sessionIndexItems.filter((i) => sessionInSpace(projects, space, i.projectPath)),
+    [sessionIndexItems, projects, space],
   );
 
-  // The home cards count both sides of the index, under the same two scopes;
-  // read only with no session selected, the one state that draws them.
+  // The home cards count both sides of the index, under the same scope; read
+  // only with no session selected, the one state that draws them.
   const allSessions = useAllSessions(sessionIndexItems, indexSide, selectedSessionId === null);
   const homeSessions = useMemo(
-    () =>
-      allSessions.filter(
-        (i) =>
-          sessionInSpace(projects, space, i.projectPath) &&
-          (!projectFilter || i.projectPath === projectFilter),
-      ),
-    [allSessions, projects, space, projectFilter],
+    () => allSessions.filter((i) => sessionInSpace(projects, space, i.projectPath)),
+    [allSessions, projects, space],
   );
 
   // Split groups: frontend-only, filed under the space they were made in. A
@@ -1007,9 +982,9 @@ function App() {
   // title alone could belong to either.
   const splitTarget = (() => {
     if (!activeGroup || !selectedSession) return null;
-    const projects = new Set(paneColumns.flat().map((i) => i.projectPath));
-    return projects.size > 1
-      ? `${basename(selectedSession.projectPath)} / ${selectedSession.title}`
+    const paths = new Set(paneColumns.flat().map((i) => i.projectPath));
+    return paths.size > 1
+      ? `${projectNameOf(projects, selectedSession.projectPath)} / ${selectedSession.title}`
       : selectedSession.title;
   })();
 
@@ -1052,7 +1027,7 @@ function App() {
     [visibleSessions, crewAnchorId, statusBySession, askingSessions],
   );
   const crewExists = crew.length > 0 && !groupOf(spaceGroups, crewAnchorId);
-  const summaryEligible = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab === "chat" && selectedSessionId !== null;
+  const summaryEligible = !designOpen && !issuesOpen && !spacesOpen && !automationsOpen && !settingsOpen && viewTab === "chat" && selectedSessionId !== null;
   // The anchor owns the summary choice, so focusing a child keeps the rail or popover open.
   const summaryId = (crewExists && crewAnchorId) || selectedSessionId;
   const summary = usePinnedSummary(summaryId, summaryEligible, crewExists || !activeGroup);
@@ -1067,7 +1042,7 @@ function App() {
   const crewDrawn = crewAvailable && !crewHidden && summaryShown;
   const sidebarDrawn = usePaneWidth("sidebar");
 
-  const sessionToolsVisible = !issuesOpen && !designOpen && !settingsOpen && !spacesOpen;
+  const sessionToolsVisible = !issuesOpen && !designOpen && !settingsOpen && !spacesOpen && !automationsOpen;
   const panelShown = sessionToolsVisible && !!dock.active;
   const visibleTool = (tab: PanelTab) => sessionToolsVisible && (dock.active === tab || viewTab === tab);
   const showPanel = useCallback((tab: PanelTab, id = selectedSessionId) => {
@@ -1300,10 +1275,9 @@ function App() {
     return drafts.filter(
       (d) =>
         sessionInSpace(projects, space, d.projectPath) &&
-        (!projectFilter || d.projectPath === projectFilter) &&
         d.prompt.toLowerCase().includes(needle),
     );
-  }, [drafts, projects, space, projectFilter, search]);
+  }, [drafts, projects, space, search]);
   // A hidden session's card lights its parent's row, the only row it has.
   const sidebarAsking = useMemo(
     () => withHiddenAsks(sessionIndexItems, askingSessions),
@@ -1756,11 +1730,10 @@ function App() {
         projects,
         // The same reading the sidebar groups by, and withheld on the same list
         // — the walk has to step the runs the eye is looking at.
-        archivedShown ? undefined : { statusBySession, asking: sidebarAsking, prFor: prMarks.prFor },
-        archivedShown,
+        archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, prMarks.prFor, spaceGroups],
+    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
 
   // Wraps downward only. Falling off the bottom returns to the newest session,
@@ -1787,9 +1760,7 @@ function App() {
   // The drafts view's rows, in the order it draws them.
   const draftRows = useMemo(
     () =>
-      placeDrafts([], sidebarDrafts, projects).flatMap((run) =>
-        run.kind === "drafts" ? run.drafts : [],
-      ),
+      draftRuns(sidebarDrafts, projects).flatMap((run) => run.drafts),
     [sidebarDrafts, projects],
   );
   const stepThrough = (units: SessionIndexItem[][], delta: number) => {
@@ -1900,9 +1871,13 @@ function App() {
   // selects one. On `window` in the capture phase, ahead of every `useHotkey`:
   // those accept ⌃ as ⌘, so ⌃1 would also flip to the Chat view, and ⌥1 would
   // type "¡" into the composer. Not `useDigitHotkey`, which has no hold.
+  const sidebarRows = useRef<string[] | null>(null);
   const jumpRef = useRef({ rows: (): string[] => [], go: (_id: string) => {} });
   jumpRef.current = {
-    rows: () => (draftsShown ? [] : ordered.slice(0, 10).map((i) => i.sessionId)),
+    // What the sidebar shows while it is up, since a closed project hides rows
+    // the order holds; the order itself while it is shut.
+    rows: () =>
+      draftsShown ? [] : (sidebarRows.current ?? ordered.map((i) => i.sessionId)).slice(0, 10),
     go: (id) =>
       goToSession(() => {
         if (id !== selectedSessionId) void handleSelectSessionIndexItem(id);
@@ -1957,11 +1932,10 @@ function App() {
       sessionUnits(
         searchedSessions,
         projects,
-        archivedShown ? undefined : { statusBySession, asking: sidebarAsking, prFor: prMarks.prFor },
-        archivedShown,
+        archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, prMarks.prFor, spaceGroups],
+    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
   const stepGroup = (delta: number) => stepThrough(units, delta);
 
@@ -2073,6 +2047,7 @@ function App() {
   // back with it — so this is a navigation, not a dismissal. Settings cover the
   // whole window, so they close too.
   const goToSession = (go: () => void) => {
+    setAutomationPlace(false);
     setDesignOpen(false);
     closePeek();
     setSpacesOpen(false);
@@ -2092,6 +2067,7 @@ function App() {
   };
 
   const openDesign = () => {
+    setAutomationPlace(false);
     if (canvasHome && !settingsOpen) return openCanvasHome();
     setDesignOpen(true);
     setDesignPlace("home");
@@ -2117,6 +2093,7 @@ function App() {
       return;
     }
     setPageOpener((target) => {
+      setAutomationPlace(false);
       setPageRequest((previous) => ({ target, serial: (previous?.serial ?? 0) + 1 }));
       setPagePickerOpen(false);
       if (designOpen) setDesignPlace("spaces");
@@ -2133,16 +2110,7 @@ function App() {
   }, [pagesEnabled, designOpen]);
   useEffect(() => {
     setPageTaskHandler(pagesEnabled ? referencePage : null);
-    setVideoTaskHandler((brief) => {
-      setDesignOpen(false);
-      appendToDraft(composerKey, brief);
-      setSpacesOpen(false);
-      setIssuesOpen(false);
-      closeSettings();
-      setViewTab("chat");
-      focusComposerEnd();
-    });
-    return () => { setPageTaskHandler(null); setVideoTaskHandler(null); };
+    return () => setPageTaskHandler(null);
   // The current composer's identity selects the prompt that receives the reference.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerKey, activeServer, pagesEnabled]);
@@ -2169,7 +2137,7 @@ function App() {
   // ends up on screen, so no route in has to remember to; a step marks where
   // it is going so its own arrival is not recorded as a new visit.
   const codingPlace = {
-    page: codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
+    page: automationsOpen ? "automations" : codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
     sessionId: selectedSessionId,
   } as const;
   const pagePlace: PagePlace = !designOpen ? codingPlace
@@ -2216,6 +2184,7 @@ function App() {
       setSettingsOpen(true);
     } else closeSettings();
     const page = target.page === "settings" ? target.returnTo : target;
+    setAutomationPlace(page.page === "automations");
     if (page.page === "canvas" || page.page === "design-spaces" || page.page === "design-issues") {
       setDesignOpen(true);
       setDesignPlace(page.page === "canvas" ? "home" : page.page === "design-spaces" ? "spaces" : "issues");
@@ -2268,14 +2237,6 @@ function App() {
   /// could account for.
   const changeSpace = (next: string | null) => {
     setStoredSpace(next);
-    // Resetting the filter is leaving it, so its pick is recorded here too —
-    // without this a space switch is the one way out of a filter that forgets
-    // what was open in it. Nothing is restored: the effect below closes a
-    // transcript that falls outside the space being entered.
-    filterSelection.current[projectFilter ?? ""] = selectedSessionId;
-    filterGen.current++;
-    setProjectFilter(null);
-
     for (const notice of getNotices()) {
       const path =
         sessionIndexItems.find((i) => i.sessionId === notice.sessionId)?.projectPath ??
@@ -2287,117 +2248,11 @@ function App() {
     }
   };
 
-  /// What was selected the last time each project filter was up, keyed by the
-  /// filter's own value (`""` for All Projects).
-  ///
-  /// A filter is a place the reader works in, not a view of one list: a session
-  /// picked while looking at everything is not the session they left open in a
-  /// project, so coming back to a filter has to come back to its own pick.
-  ///
-  /// In memory only, where the filter itself is persisted — a remembered id
-  /// from a previous run would open a transcript nobody asked for on the first
-  /// switch after launch, so the entry is written on the way out of a filter
-  /// and nowhere else.
-  const filterSelection = useRef<Record<string, string | null>>({});
-  /// Bumped at every filter move, at call time, so a read across an await can
-  /// tell the filter moved under it. Rendered state is a render behind.
-  const filterGen = useRef(0);
-  /// The session open a run of filter steps is holding back, and the selection
-  /// generation it was set under.
-  const filterNav = useRef<{ timer: ReturnType<typeof setTimeout>; nav: number } | null>(null);
-
-  /// Drops a session from every filter's memory, so a filter cannot reopen a
-  /// transcript the reader has just put away.
-  ///
-  /// Settling alone calls it. A deleted session is gone from the index, which
-  /// is what `changeProjectFilter` judges a remembered id against — so delete
-  /// needs nothing here, and calling it there would only lose the memory on a
-  /// delete that *failed*.
-  const forgetFilterSelection = (sessionId: string) => {
-    for (const key of Object.keys(filterSelection.current)) {
-      if (filterSelection.current[key] === sessionId) filterSelection.current[key] = null;
-    }
-  };
-
-  /// Moves the sidebar's scope, and takes the selection and the composer with it.
-  ///
-  /// The composer follows because a new task started while looking at one
-  /// project belongs to that project — All Projects names none, so it leaves
-  /// the pick where it is rather than clearing it.
-  ///
-  /// A remembered session is only restored where the list still holds it under
-  /// the new filter: it can have been settled, deleted, or moved out of the
-  /// space since, and the empty composer is the right answer for all three.
-  ///
-  /// The list moves at once but the session waits for the clicks to stop:
-  /// opening one per step is what lagged a quick run through the projects.
-  /// Mid-run the selection still belongs to the filter the run left, so only
-  /// the first step records it.
-  const changeProjectFilter = (next: string | null) => {
-    if (next === projectFilter) return;
-    // A selection made since the last step ends the run, so it is kept.
-    const run = filterNav.current;
-    if (!run || run.nav !== navGen.current) {
-      filterSelection.current[projectFilter ?? ""] = selectedSessionId;
-    }
-    const gen = ++filterGen.current;
-    setProjectFilter(next);
-    if (next) handleSelectProject(next);
-
-    clearTimeout(run?.timer);
-    const nav = navGen.current;
-    const timer = setTimeout(() => {
-      filterNav.current = null;
-      // Something else moved the filter or the selection meanwhile.
-      if (gen !== filterGen.current || nav !== navGen.current) return;
-      // Through the ref: this render's index and handlers are 150ms stale, and
-      // a stale `handleNewSession` puts the previous project's branch back.
-      openFilterSessionRef.current(next);
-    }, 150);
-    filterNav.current = { timer, nav };
-  };
-
-  const openFilterSession = (next: string | null) => {
-    const remembered = filterSelection.current[next ?? ""] ?? null;
-    const restorable =
-      remembered &&
-      sessionIndexItems.some(
-        (i) => i.sessionId === remembered && (!next || i.projectPath === next),
-      );
-    goToSession(() => {
-      if (restorable) void handleSelectSessionIndexItem(remembered);
-      else handleNewSession();
-    });
-  };
-  const openFilterSessionRef = useRef(openFilterSession);
-  openFilterSessionRef.current = openFilterSession;
-
-  /// Opens a session named by a notice or a banner, which can be in any project,
-  /// and takes the filter to it — or the sidebar shows no row selected.
-  ///
-  /// Only once the select has landed: a rollback puts the old session back, and
-  /// following that would undo a filter switch the reader just made. A detached
-  /// project has no filter entry, so its session widens to All Projects. And
-  /// only where no filter or space switch landed during the read — everything
-  /// below is the click-time render's, and would undo that switch.
+  /// Opens a session named by a notice or a banner, which can be in any project.
+  /// Outside the space, the space effect below closes it instead.
   const openFromNotice = async (sessionId: string) => {
     setDesignOpen(false);
-    const previous = selectedSessionId;
-    const gen = filterGen.current;
-    const selecting = handleSelectSessionIndexItem(sessionId);
-    // Past this select's own move, so any later one is somebody else's.
-    const nav = navGen.current;
-    if (!(await selecting) || !projectFilter) return;
-    if (gen !== filterGen.current) return;
-    const path = (await indexItem(sessionId))?.projectPath;
-    if (gen !== filterGen.current || nav !== navGen.current) return;
-    // Outside the space, the space effect below closes it instead.
-    if (!path || path === projectFilter || !sessionInSpace(projects, space, path)) return;
-    const next = spaceProjects.some((p) => p.path === path) ? path : null;
-    filterSelection.current[projectFilter] = previous;
-    filterGen.current++;
-    setProjectFilter(next);
-    if (next) handleSelectProject(next);
+    await handleSelectSessionIndexItem(sessionId);
   };
 
   /// A session's index entry from the loaded side, else from the backend: the
@@ -2409,16 +2264,29 @@ function App() {
       () => null,
     ));
 
+  const openAutomationSession = async (id: string, server: string) => {
+    noteSession(id, server);
+    const item = await indexItem(id);
+    if (!item) return setError("This session is no longer available.");
+    if (!sessionInSpace(projects, space, item.projectPath)) {
+      changeSpace(projects.find(p => p.path === item.projectPath)?.space ?? null);
+    }
+    goToSession(() => {
+      leaveCrew();
+      setViewTabs(tabs => ({ ...tabs, [id]: "chat" }));
+      void openFromNotice(id);
+    });
+  };
+
   /// A notice or banner click. A hidden session is drawn in its parent's crew,
   /// so it opens the parent — where the parent still exists.
   const openNotice = async (id: string) => {
     // Claimed by bumping before the lookups, so any move landing during them —
-    // a click, a filter switch, a second notice — wins and this gives up.
+    // a click, a second notice — wins and this gives up.
     const nav = ++navGen.current;
-    const gen = filterGen.current;
     const item = await indexItem(id);
     const parent = item?.hidden && item.parentSessionId ? await indexItem(item.parentSessionId) : null;
-    if (nav !== navGen.current || gen !== filterGen.current) return;
+    if (nav !== navGen.current) return;
     await openFromNotice(parent?.sessionId ?? id);
   };
 
@@ -2556,6 +2424,16 @@ function App() {
     focusComposerEnd();
   };
 
+  /// Settles every chat a project's menu named, with one celebration for the
+  /// lot. No worktree offers: asking once per chat would bury the screen, and
+  /// each tree is still offered from its own row's Settle.
+  const archiveChats = async (ids: string[]) => {
+    const settled = await Promise.all(ids.map((id) => setSessionFlags(id, { archived: true })));
+    if (!settled.some(Boolean)) return;
+    playCelebration();
+    if (selectedSessionId && ids.includes(selectedSessionId)) goToSession(handleNewSession);
+  };
+
   /// Writes a session's settled or pinned flag and takes the sidebar wherever
   /// that write left the row.
   ///
@@ -2577,7 +2455,6 @@ function App() {
     if (!(await setSessionFlags(sessionId, flags))) return;
 
     if (flags.archived === true) {
-      forgetFilterSelection(sessionId);
       playCelebration();
 
       // Settling is the reader saying this work is done, which is the
@@ -2657,25 +2534,6 @@ function App() {
       enabled: !selectedSessionId && !issuesOpen && spaceProjects.length > 1,
     },
   );
-  // Steps the sidebar's project filter, All Projects included, in the order the
-  // filter itself draws. Wraps, for the same reason the picker's own tap does:
-  // one key with a clamp dead-ends with no way back. Bound only where there is
-  // more than one entry to step between.
-  const stepProjectFilter = (delta: number) => {
-    const entries: (string | null)[] = [null, ...spaceProjects.map((p) => p.path)];
-    const from = entries.indexOf(projectFilter);
-    const at = from === -1 ? 0 : from;
-    // The chords and the swipe both step through here, so both tick.
-    if (entries.length > 1) playSwipeTick();
-    changeProjectFilter(entries[(at + delta + entries.length) % entries.length]);
-  };
-  useHotkey("filter.prev", () => stepProjectFilter(-1), {
-    enabled: spaceProjects.length > 0,
-  });
-  useHotkey("filter.next", () => stepProjectFilter(1), {
-    enabled: spaceProjects.length > 0,
-  });
-
   // ⌘⇧ rather than plain ⌘: the composer is focused most of the time, where
   // ⌘↑/↓ is the webview's own jump-to-start/end of the input.
   useHotkey("session.prev", () => goToSession(() => stepRow(-1)));
@@ -2895,6 +2753,7 @@ function App() {
   // chord that closed it would have to pick somewhere to land, which is the
   // guess `goToSession` exists so nothing has to make.
   const openSpaces = () => {
+    setAutomationPlace(false);
     closePeek();
     setPagePickerOpen(false);
     closeSettings();
@@ -2911,12 +2770,22 @@ function App() {
   }, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
+    setAutomationPlace(false);
     closePeek();
     closeSettings();
     if (designOpen) setDesignPlace("issues");
     else { setSpacesOpen(false); setIssuesOpen(true); }
   };
   useHotkey("issues.open", openIssues);
+  const openAutomations = () => {
+    closeSettings();
+    closePeek();
+    setDesignOpen(false);
+    setSpacesOpen(false);
+    setIssuesOpen(false);
+    setAutomationPlace(true);
+  };
+  useHotkey("automations.open", openAutomations);
   // Docked beside the content unless ⌘B put it away or Spaces, which brings
   // a sidebar of its own, holds the sheet.
   const sidebarMode = !collapsed && !spacesOpen ? "docked" : "hidden";
@@ -2935,7 +2804,7 @@ function App() {
   // empty pane until it lands rather than a different screen.
   const shownSession =
     selectedSession ?? sessionIndexItems.find((i) => i.sessionId === selectedSessionId) ?? null;
-  const terminalSession = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen ? shownSession?.sessionId : null;
+  const terminalSession = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && !automationsOpen ? shownSession?.sessionId : null;
   const toolButton = (tab: PanelTab) => (
     <HeaderIconButton key={tab} label={PANEL_LABELS[tab]} expanded={visibleTool(tab)} onClick={() => tab === "design" && canvases?.[0] ? openSessionCanvas(canvases[0]) : showPanel(tab)}>
       <SessionToolIcon tab={tab} className="size-4" />
@@ -3035,7 +2904,9 @@ function App() {
       const server = serverOfPath(canvasFile.project);
       const attachments = capture ? [await invoke<Attachment>("canvas_snapshot", { png: await capture() }, server), ...pinned] : pinned;
       canvasDock.setOpen(true);
-      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations);
+      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id]);
+      // The session's own record carries the picks from here.
+      setCanvasChatPicks(({ [id]: _, [destination]: __, ...rest }) => rest);
       canvasDock.sent(destination);
       return destination;
     } finally {
@@ -3065,7 +2936,8 @@ function App() {
     return true;
   };
   const canvasItem = canvasItems.find(item => item.sessionId === canvasTab?.id);
-  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem) : null;
+  const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem, canvasChatPicks[canvasTab?.id ?? ""]) : null;
+  const canvasEvents = canvasTab ? paneState(canvasTab.id).session?.events ?? [] : [];
   const canvasComposer = canvasModel && canvasFile && canvasDock && canvasTab && (
     <CanvasComposer
       key={canvasKey(canvasFile)}
@@ -3092,6 +2964,13 @@ function App() {
       onCancelRecording={cancelRecording}
       appError={error}
       onDismissAppError={() => setError(null)}
+      picker={{
+        models: canvasModel.models, modelId: canvasModel.modelId, effort: canvasModel.effort,
+        fast: canvasModel.fast, fastNote: fastNotice(canvasEvents), permissionMode: canvasModel.permissionMode,
+        contextUsage: contextUsageOf(canvasEvents), loadingModels,
+        onPick: pick => setCanvasChatPicks(prev => ({ ...prev, [canvasTab.id]: { ...prev[canvasTab.id], ...pick } })),
+        onRefreshModels: refreshModels, onReloadModels: reloadModels, onSeedProvider: seedFxModels,
+      }}
     />
   );
 
@@ -3108,6 +2987,8 @@ function App() {
       setDesignPlace("home");
       closePeek();
     },
+    sessionCanvas: shownSession && visibleTool("design") ? selectedCanvas ?? null : null,
+    visibleSession: sessionToolsVisible ? shownSession?.sessionId ?? null : null,
     openBeside: openCanvasBeside,
     navigate: forward => {
       if (!(forward ? canForward : canBack)) throw Error("No history in that direction.");
@@ -3118,15 +2999,13 @@ function App() {
   const viewTitle = shownSession
     ? mainGroup
       ? groupName(mainGroup)
-      : projectFilter
-        ? shownSession.title
-        : `${basename(shownSession.projectPath)} / ${shownSession.title}`
+      : `${projectNameOf(projects, shownSession.projectPath)} / ${shownSession.title}`
     : "New Task";
   const summaryCard = shownSession && (
     <PinnedSummary
       key={summaryId}
       sessionId={shownSession.sessionId}
-      project={basename(shownSession.projectPath)}
+      project={projectNameOf(projects, shownSession.projectPath)}
       cwd={shownSession.cwd}
       environment={serverName(serverOfPath(shownSession.cwd))}
       branch={prBranch || null}
@@ -3186,12 +3065,13 @@ function App() {
   const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
-      place={settingsOpen ? "settings" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
+      place={settingsOpen ? "settings" : automationsOpen ? "automations" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
       spaces={pagesEnabled}
       onHome={openRailHome}
       onDesign={openDesign}
       onSpaces={openSpaces}
       onIssues={openIssues}
+      onAutomations={openAutomations}
       onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>
@@ -3379,9 +3259,11 @@ function App() {
       profiles={spaces}
       profileAppearances={profileAppearances}
       onProfileChange={changeSpace}
-      projectFilter={projectFilter}
-      onProjectFilterChange={changeProjectFilter}
-      onStepProjectFilter={stepProjectFilter}
+      onUpdateProject={updateProject}
+      onSetProjectPinned={(path, pinned) => void setProjectPinned(path, pinned)}
+      onRemoveProject={(path) => void handleRemoveProject(path)}
+      onArchiveChats={(ids) => void archiveChats(ids)}
+      onVisibleRows={(ids) => (sidebarRows.current = ids)}
       statusBySession={statusBySession}
       askingSessions={sidebarAsking}
       prFor={prMarks.prFor}
@@ -3440,7 +3322,7 @@ function App() {
       updateManual={updateManual}
     />
   );
-  const floatShown = !designOpen && !issuesOpen && !spacesOpen && !settingsOpen && viewTab !== "chat";
+  const floatShown = !designOpen && !issuesOpen && !spacesOpen && !automationsOpen && !settingsOpen && viewTab !== "chat";
   const canvasFullTab = floatShown && viewTab === "design" && !!selectedCanvas;
   const floatingComposer = floatShown && (selectedItem || !selectedSessionId) && (
     <FloatingComposer
@@ -3495,6 +3377,8 @@ function App() {
       rail={rail}
       sidebarMode={sidebarMode}
       page={<>
+        {automationsOpen && <AutomationsPage key={activeServer} server={activeServer} projects={spaceProjects}
+          agents={enabledAgents} scoped={!!space} onSession={openAutomationSession} />}
         <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasComposerKey ? {
@@ -3526,7 +3410,7 @@ function App() {
             onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} />
         </MountOnce>
       )}</>}
-      pageOpen={canvasHome || spacesOpen}
+      pageOpen={automationsOpen || canvasHome || spacesOpen}
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
@@ -3555,7 +3439,7 @@ function App() {
               so the toggle no longer has a strip of its own to live in. */}
           <div className="flex shrink-0 items-center">
             {navigation}
-            <SidebarToggle onToggle={toggleSidebar} />
+            {!automationsOpen && <SidebarToggle onToggle={toggleSidebar} />}
           </div>
 
           {/* Divides the buttons from the tabs. Over the sidebar's edge it
@@ -3563,15 +3447,15 @@ function App() {
               sidebar, or a breadcrumb taking the tabs' place, it sits in the
               row before them. */}
           {/* Spaces draws its own sidebar, so its edge is `spacesDrawn`. */}
-          <span
+          {!automationsOpen && <span
             aria-hidden
             className={cn("toolbar-divider h-4 w-px shrink-0 bg-hairline", separatorX > 0 && "absolute")}
             style={separatorX ? { left: separatorX } : undefined}
-          />
+          />}
 
           {/* A hidden session has no sidebar row, so this is the way back to
               the crew it sits in. */}
-          {!designOpen && breadcrumb && (
+          {!automationsOpen && !designOpen && breadcrumb && (
             <button
               type="button"
               onClick={() =>
@@ -3585,10 +3469,11 @@ function App() {
           {/* Keep each strip's local state across page switches; hidden strips release their shortcuts. */}
           {canvasHome && !settingsOpen && <CanvasTabs library={canvasLibrary} alignX={tabsStart} />}
           <ViewTabs
-            active={!issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
+            active={!automationsOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
             sessionId={browserSessionId}
             title={viewTitle}
             repoTabs={!!shownSession}
+            designCanvas={selectedCanvas}
             fullTools={dock.full}
             fullTerminals={dock.fullTerminals}
             addTerminal={() => terminalControls.current?.addFull()}
@@ -3649,7 +3534,7 @@ function App() {
               onToggle={toggleCanvasControls}
             />
           )}
-          {spacesOpen || canvasHome ? null : issuesOpen
+          {automationsOpen || spacesOpen || canvasHome ? null : issuesOpen
             ? (
                 <>
                   {activeIssueTab.kind === "issue" && (
@@ -3896,8 +3781,7 @@ function App() {
         {dock.side.includes("browser") && (
           <SessionToolBody side={dock.active === "browser" ? sideHost : null} full={false}>
             <Suspense fallback={null}><BrowserPane sessionId={browserSessionId}
-              active={sessionToolsVisible && dock.active === "browser" && !fullBrowserOpen} mode="panel"
-              onChat={openBrowserChat} /></Suspense>
+              active={sessionToolsVisible && dock.active === "browser" && !fullBrowserOpen} mode="panel" /></Suspense>
           </SessionToolBody>
         )}
         {[...dock.side, ...dock.full].map((tab) => {
@@ -3935,7 +3819,6 @@ function App() {
             sessionId={browserSessionId}
             active={fullBrowserOpen}
             mode="full"
-            onChat={openBrowserChat}
           />
         </MountOnce>
       </TabBody>

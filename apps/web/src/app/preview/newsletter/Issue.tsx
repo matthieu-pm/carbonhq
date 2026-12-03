@@ -30,7 +30,7 @@ export function Issue({ annotate = false }: { annotate?: boolean }) {
   const pin = (n: number) => (annotate ? <Pin n={n} /> : null);
 
   return (
-    <article className="rounded-[10px] bg-black font-inter antialiased light:bg-white">
+    <article className="rounded-[10px] bg-black font-sans antialiased light:bg-white">
       <header className="relative">
         {pin(1)}
         <div className={`flex items-center justify-between gap-4 border-b py-2.5 ${HAIRLINE} ${GUTTER}`}>
@@ -46,7 +46,7 @@ export function Issue({ annotate = false }: { annotate?: boolean }) {
       </header>
 
       <Block n={2} annotate={annotate}>
-        <h1 className="font-inter text-[26px] leading-[30px] font-light tracking-[-0.03em] text-balance text-[#7C7C7C] @md:text-[32px] @md:leading-[36px] light:text-[#8A8A8A]">
+        <h1 className="font-sans text-[26px] leading-[30px] font-light tracking-[-0.03em] text-balance text-[#7C7C7C] @md:text-[32px] @md:leading-[36px] light:text-[#8A8A8A]">
           <span className={STRONG}>Carbon 0.30 is in beta.</span> A rail for everything that isn&apos;t a
           session, remote MCP servers, and a summary that stays put.
         </h1>
@@ -241,7 +241,7 @@ function Closing({ annotate }: { annotate: boolean }) {
       className="rounded-b-[10px] bg-[#1612F8] bg-[repeating-linear-gradient(90deg,#0000001F_0_1px,transparent_1px_6px)]"
     >
       <div className={`pt-14 pb-10 ${GUTTER}`}>
-        <h2 className="font-inter text-[24px] leading-[28px] font-light tracking-[-0.03em] text-balance text-white @md:text-[28px] @md:leading-[32px]">
+        <h2 className="font-sans text-[24px] leading-[28px] font-light tracking-[-0.03em] text-balance text-white @md:text-[28px] @md:leading-[32px]">
           Your subscription, your favourite harness. Mix and switch freely.
         </h2>
 

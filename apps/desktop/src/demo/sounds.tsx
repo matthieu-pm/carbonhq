@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import { playCelebration, playDictationSound, playNotification } from "@/lib/sound";
-import { playSwipeTick } from "@/lib/tick";
 import "../App.css";
 import sendUrl from "../../../island/Island/send.wav?url";
 
@@ -61,15 +60,7 @@ const APP: Sound[] = [
     play: () => playDictationSound("stop"),
     where: ["The dictated words landed in the composer, not when the microphone closed. Text outcomes only."],
   },
-  {
-    name: "Swipe tick",
-    file: "src/lib/tick.ts (made in code)",
-    play: playSwipeTick,
-    where: [
-      "Each project a sidebar swipe steps past.",
-      "The project filter chords, which step through the same list.",
-    ],
-  },
+
 ];
 
 const ISLAND: Sound[] = [

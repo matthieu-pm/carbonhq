@@ -1,4 +1,5 @@
 import type { Project } from "@/types/events";
+import { projectOf } from "./projectFolders";
 
 /// Where the active space is stored. Read outside React by `announce`, which
 /// fires from a listener registered once and so cannot hold hook state.
@@ -95,10 +96,7 @@ export function sessionInSpace(
   space: string | null,
   projectPath: string,
 ): boolean {
-  return (
-    space === null ||
-    projects.some((p) => p.path === projectPath && p.space === space)
-  );
+  return space === null || projectOf(projects, projectPath)?.space === space;
 }
 
 /// Whether a session may be *announced* under the active space, given whatever

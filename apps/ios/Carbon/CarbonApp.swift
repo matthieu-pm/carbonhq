@@ -10,6 +10,7 @@ struct CarbonApp: App {
         WindowGroup {
             RootView()
                 .environment(store)
+                .font(Theme.Font.body)
                 .preferredColorScheme(.dark)
                 // Neutral, so yellow stays the one colour that means "this is for you".
                 .tint(Theme.text)
@@ -204,7 +205,7 @@ struct ProjectMenu: View {
         } label: {
             HStack(spacing: Theme.Space.xs) {
                 Text(projects.first { $0.key == picked }?.name ?? "All projects")
-                    .font(.headline)
+                    .font(Theme.Font.headline)
                     .foregroundStyle(Theme.text)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
@@ -231,7 +232,7 @@ struct SessionRow: View {
                 HStack(spacing: 6) {
                     if let pr { PrGlyph(mark: pr) }
                     Text(item.title.isEmpty ? "Untitled" : item.title)
-                        .font(unread ? .body.weight(.semibold) : Theme.Font.row)
+                        .font(unread ? Theme.Font.body.weight(.semibold) : Theme.Font.row)
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
                 }
