@@ -27,7 +27,7 @@ export function Testimonials({ workspace = "coding" }: { workspace?: "coding" | 
         )}
       </div>
       <p className="mt-3 text-[13px] text-[#8A8A8A] light:text-[#6B6B6B]">
-        {design ? "The three design stories and the figures are illustrative." : "Figures are illustrative."}
+        Figures are illustrative.
       </p>
     </Section>
   );
