@@ -532,11 +532,22 @@ export const canvasEditor = definePrimitive({
       label,
     });
 
-    /** The layers panel's rows with what closed layers hide left out, once per state. */
-    const shown = perState((s: State): ShownRow[] => shownRows(tree.rows(s), new Set(s.open), s.reordering?.keys));
+    /**
+     * The layers panel's rows with what closed layers hide left out. Cached on its inputs, not per
+     * state: a fresh array on every store change redrew the whole list, which a huge page pays for.
+     */
+    let last: { rows: Row[]; open: string[]; moving?: string[]; value: ShownRow[] } | undefined;
+    const shown = (s: State): ShownRow[] => {
+      const rows = tree.rows(s),
+        moving = s.reordering?.keys;
+      if (last?.rows !== rows || last.open !== s.open || last.moving !== moving)
+        last = { rows, open: s.open, moving, value: shownRows(rows, new Set(s.open), moving) };
+      return last.value;
+    };
     const setOpen = (keys: string[]) => {
-      // A deleted layer's fold goes with it, or the saved list only ever grows.
-      const open = keys.filter((k) => byId(get().doc).has(k));
+      // A deleted layer's fold goes with it, or the saved list only ever grows. Not during an
+      // agent's preview: the board shows its draft then, and a layer missing there still exists.
+      const open = frozen() ? keys : keys.filter((k) => byId(get().doc).has(k));
       context.store.set({ open });
       context.options().onOpenLayersChange?.(open);
     };
