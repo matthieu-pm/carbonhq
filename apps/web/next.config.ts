@@ -17,6 +17,17 @@ const config: NextConfig = {
   // In a workspace, Next traces from whichever lockfile it finds first and
   // guesses wrong; the desktop app's own tree is not this site's root.
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
+  async headers() {
+    const links = ['</llms.txt>; rel="describedby"'];
+    if (DOCS_ORIGIN) links.push('</docs/llms.txt>; rel="describedby"');
+
+    return [
+      {
+        source: "/",
+        headers: [{ key: "Link", value: links.join(", ") }],
+      },
+    ];
+  },
   // PostHog's ingest, served from our own origin so a content blocker sees a
   // first-party request. `api_host: "/ingest"` in `instrumentation-client.ts`
   // is the other half; change one and the other stops working silently.
