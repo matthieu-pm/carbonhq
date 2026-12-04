@@ -22,6 +22,16 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.17 · 2026-12-04 · beta
+
+### Improved
+
+- **Faster while agents work.** Streaming sessions no longer redraw the whole sidebar and chat on every event, and opening a session paints sooner.
+- **A new conversation shows in its project the moment you send it**, before the agent has started.
+- **Projects fold with an animation** when you open or close them in the sidebar.
+- **Finished secret requests clear themselves** 15 seconds after they settle.
+- **The built-in browser supports WebMCP**, so pages can offer their tools to agents.
+
 ## 0.31.16 · 2026-12-04 · beta
 
 ### New
