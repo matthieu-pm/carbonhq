@@ -18,6 +18,8 @@ import {
   Atom,
   Check,
   ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
   Circle,
   Columns3,
   Frame,
@@ -62,7 +64,7 @@ import { captureBoard } from "./captureBoard";
 import { intersects, paintBounds, type Area } from "./paintBounds";
 import { VectorTools } from "./VectorTools";
 import { changeShapeCount } from "../shapeTools";
-import { ancestorsOf, byId, childrenOf, inFlow, sized, soleLayer, update } from "./doc";
+import { ancestorsOf, byId, childrenOf, inFlow, sized, soleLayer, update, type ShownRow } from "./doc";
 import { plainText, selectionIn, withoutFiller } from "./editableText";
 import { editText, segments, spanStyle } from "../textRuns.js";
 import { TypographySection } from "../InspectorTypography";
@@ -139,13 +141,15 @@ export function EditorRoot({
   locked = false,
   canAsk,
   view,
+  openLayers,
+  onOpenLayersChange,
   apiRef,
   children,
   ...props
 }: CanvasEditorOptions & { apiRef?: MutableRefObject<Api | null>; children: ReactNode } & Omit<ComponentProps<"section">, "children" | "className" | "style"> & {
     className?: string;
   }) {
-  const handle = usePrimitive(canvasEditor, { document, onDocumentChange, onUndo, onRedo, locked, canAsk, view });
+  const handle = usePrimitive(canvasEditor, { document, onDocumentChange, onUndo, onRedo, locked, canAsk, view, openLayers, onOpenLayersChange });
   const api = handle.api;
   if (apiRef) apiRef.current = api;
   return usePart(
@@ -696,6 +700,7 @@ function TextBody({ layer, editing, api }: { layer: Layer; editing: boolean; api
 }
 
 function LayerList() {
+  const { api } = useEditor();
   return usePart(
     canvasEditor,
     "tree",
@@ -704,7 +709,12 @@ function LayerList() {
       className: "cs-section cs-tree",
       children: ({ rows, doc, selected }) => (
         <>
-          <h2>Layers</h2>
+          <div className="cs-section-head">
+            <h2>Layers</h2>
+            <IconAction label="Collapse all" onClick={api.collapseAll} disabled={!rows.some((r) => r.open)}>
+              <ChevronsDownUp size={14} />
+            </IconAction>
+          </div>
           <Rows rows={rows} doc={doc} selected={selected} />
         </>
       ),
@@ -720,7 +730,7 @@ const rowsPast = 12;
  * The layer rows in view and a few past each edge, with spacers standing in for the rest, as
  * Paper does: a page of ten thousand layers drew ten thousand rows on every selection.
  */
-function Rows({ rows, doc, selected }: { rows: { key: string; depth: number }[]; doc: Document; selected: string[] }) {
+function Rows({ rows, doc, selected }: { rows: ShownRow[]; doc: Document; selected: string[] }) {
   const list = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ start: 0, end: 60 });
   const measure = useCallback(() => {
@@ -763,14 +773,15 @@ function Rows({ rows, doc, selected }: { rows: { key: string; depth: number }[];
       {range.start > 0 && <div aria-hidden style={{ height: range.start * rowHeight, flexShrink: 0 }} />}
       {rows.slice(range.start, end).map((r) => {
         const layer = layers.get(r.key);
-        return layer ? <Row key={r.key} layer={layer} depth={r.depth} /> : null;
+        return layer ? <Row key={r.key} layer={layer} row={r} /> : null;
       })}
       {end < rows.length && <div aria-hidden style={{ height: (rows.length - end) * rowHeight, flexShrink: 0 }} />}
     </div>
   );
 }
 
-function Row({ layer, depth }: { layer: Layer; depth: number }) {
+function Row({ layer, row }: { layer: Layer; row: ShownRow }) {
+  const { api } = useEditor();
   const Icon = layer.kind === "Frame" ? flowGlyph[flowOf(layer.style)] : glyph[layer.kind];
   return usePart(
     canvasEditor,
@@ -778,9 +789,19 @@ function Row({ layer, depth }: { layer: Layer; depth: number }) {
     { value: layer.id },
     {
       className: "cs-row",
-      style: { paddingLeft: 8 + depth * 14 },
+      style: { paddingLeft: 2 + row.depth * 14 },
+      "aria-expanded": row.parent ? row.open : undefined,
       children: (
         <>
+          {row.parent ? (
+            // Out of the tab order: ← and → on the row do the same from the keyboard.
+            <button type="button" className="cs-fold" data-fold tabIndex={-1} aria-label={row.open ? "Collapse" : "Expand"}
+              onClick={(e) => api.fold(layer.id, !row.open, e.altKey)}>
+              <ChevronRight size={12} aria-hidden />
+            </button>
+          ) : (
+            <span className="cs-fold" aria-hidden />
+          )}
           <Icon size={13} aria-hidden />
           <span>{layer.name}</span>
         </>
