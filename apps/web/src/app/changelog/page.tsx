@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import { Closing } from "@/components/home/Closing";
 import { MarketingFooter } from "@/components/home/MarketingFooter";
 import { MarketingNav } from "@/components/home/MarketingNav";
 import { loadChangelog, type Item } from "@/lib/changelog";
@@ -169,7 +168,7 @@ export default function Changelog() {
           </div>
         </div>
       </main>
-      <Closing footer={<MarketingFooter />} />
+      <MarketingFooter />
     </div>
   );
 }
