@@ -4,10 +4,12 @@ import { Check, MousePointer2 } from "lucide-react";
 import { getExample } from "open-bot-avatar";
 import { mountAvatar, type MountedAvatar } from "open-bot-avatar/dom";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { respondToWebMcpSubmit } from "@/lib/webmcp-form";
 
 import s from "./newsletter.module.css";
 
 type Phase = "idle" | "filling" | "crew" | "pressing" | "sending" | "done" | "error";
+type SignupResult = { subscribed: true } | { error: string };
 const NEXT = { filling: ["crew", 1200], crew: ["pressing", 700], pressing: ["sending", 180] } as const;
 const MESSAGES: Record<Phase, string> = {
   idle: "Product updates. Unsubscribe anytime.",
@@ -25,7 +27,11 @@ export function Newsletter() {
   const [error, setError] = useState("");
   const email = useRef<HTMLInputElement>(null);
   const website = useRef<HTMLInputElement>(null);
-  const submission = useRef<{ email: string; website: string } | null>(null);
+  const submission = useRef<{
+    email: string;
+    website: string;
+    finish: (result: SignupResult) => void;
+  } | null>(null);
   const id = useId();
   const busy = phase !== "idle" && phase !== "done" && phase !== "error";
 
@@ -38,30 +44,37 @@ export function Newsletter() {
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== "sending" || !submission.current) return;
+    const request = submission.current;
+    if (phase !== "sending" || !request) return;
+    const { email, website, finish } = request;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 15_000);
+
+    function fail(message: string) {
+      setError(message);
+      setPhase("error");
+      finish({ error: message });
+    }
 
     async function subscribe() {
       try {
         const response = await fetch("/api/newsletter", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(submission.current),
+          body: JSON.stringify({ email, website }),
           signal: controller.signal,
         });
         const result = await response.json();
         if (cancelled) return;
         if (!response.ok || result?.subscribed !== true) {
-          setError(typeof result?.error === "string" ? result.error : MESSAGES.error);
-          setPhase("error");
+          fail(typeof result?.error === "string" ? result.error : MESSAGES.error);
           return;
         }
         setPhase("done");
+        finish({ subscribed: true });
       } catch {
         if (cancelled) return;
-        setError(controller.signal.aborted ? "This is taking too long. Please try again." : MESSAGES.error);
-        setPhase("error");
+        fail(controller.signal.aborted ? "This is taking too long. Please try again." : MESSAGES.error);
       } finally {
         window.clearTimeout(timer);
         submission.current = null;
@@ -75,8 +88,16 @@ export function Newsletter() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if ((phase !== "idle" && phase !== "error") || submission.current) return;
-    submission.current = { email: email.current!.value.trim(), website: website.current!.value };
+    if ((phase !== "idle" && phase !== "error") || submission.current) {
+      respondToWebMcpSubmit(event.nativeEvent, Promise.resolve({ error: "The signup is already being processed." }));
+      return;
+    }
+    const address = email.current!.value.trim();
+    const honeypot = website.current!.value;
+    const result = new Promise<SignupResult>((finish) => {
+      submission.current = { email: address, website: honeypot, finish };
+    });
+    respondToWebMcpSubmit(event.nativeEvent, result);
     setError("");
     setPhase("filling");
   }
@@ -88,18 +109,19 @@ export function Newsletter() {
         <h3 className={s.title}>A little Carbon in your inbox.</h3>
         <p className={s.description}>New releases, useful workflows, and what we’re building next.</p>
       </div>
-      <form className={s.form} onSubmit={submit} aria-busy={busy}>
-        <div className={s.honeypot} aria-hidden="true" inert>
-          <label htmlFor={`${id}-website`}>Website</label>
-          <input ref={website} id={`${id}-website`} name="website" type="text" autoComplete="off" tabIndex={-1} />
-        </div>
+      <div className={s.honeypot} aria-hidden="true" inert>
+        <label htmlFor={`${id}-website`}>Website</label>
+        <input ref={website} id={`${id}-website`} name="website" type="text" autoComplete="off" tabIndex={-1} />
+      </div>
+      <form className={s.form} onSubmit={submit} aria-busy={busy}
+        toolname="subscribe_carbon_newsletter" tooldescription="Fill in the Carbon newsletter signup for the user to review and submit.">
         <div className={s.controls}>
           <div className={s.field}>
             <DitherFill active={busy || phase === "done"} />
             <label className="sr-only" htmlFor={`${id}-email`}>Email address</label>
             <input ref={email} id={`${id}-email`} name="email" type="email" required
               autoComplete="email" placeholder="you@example.com" readOnly={busy || phase === "done"} maxLength={254}
-              aria-describedby={`${id}-status`} className={s.input} />
+              aria-describedby={`${id}-status`} className={s.input} toolparamdescription="Email address to receive Carbon product updates." />
           </div>
           <div className={s.action}>
             <button type="submit" className={s.subscribe} disabled={busy || phase === "done"}>

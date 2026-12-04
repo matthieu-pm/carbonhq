@@ -1273,7 +1273,13 @@
                 <div class="way">
                     <h3>Get the newsletter</h3>
                     <p>New releases, workflows, and sneak peeks</p>
-                    <div class="act"><form class="mail" id="mailForm" action="/api/newsletter" method="post"><input name="website" type="text" autocomplete="off" hidden><div class="mail-row"><input id="mailIn" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@studio.com" aria-label="Email address" aria-describedby="mailHint" required><button type="submit" class="btn btn-outline btn-lg">Subscribe</button></div></form><small class="hint" id="mailHint" role="status"></small></div>
+                    <div class="act">
+                        <input id="mailWebsite" name="website" type="text" autocomplete="off" hidden>
+                        <form class="mail" id="mailForm" action="/api/newsletter" method="post" toolname="subscribe_carbon_newsletter" tooldescription="Fill in the Carbon newsletter signup for the user to review and submit.">
+                            <div class="mail-row"><input id="mailIn" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@studio.com" aria-label="Email address" aria-describedby="mailHint" toolparamdescription="Email address to receive Carbon product updates." required><button type="submit" class="btn btn-outline btn-lg">Subscribe</button></div>
+                        </form>
+                        <small class="hint" id="mailHint" role="status"></small>
+                    </div>
                 </div>
             </section>
         </section>
