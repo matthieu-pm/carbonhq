@@ -5,6 +5,26 @@ import { botAvatar } from "@/lib/botAvatars";
 import { cn } from "@/lib/utils";
 import "./BotAvatar.css";
 
+// A character's first draw builds its volume, ~50ms, cached for later draws.
+// Mounted with the transcript, every new character in a session paid that
+// inside the frame the session opened in. So mounts wait for the paint and
+// then go one per frame, each new character's cost landing in a frame of its own.
+const waiting: Array<() => void> = [];
+let draining = false;
+
+function mountSoon(mount: () => void) {
+  waiting.push(mount);
+  if (draining) return;
+  draining = true;
+  const step = () => {
+    waiting.shift()?.();
+    if (waiting.length) requestAnimationFrame(() => setTimeout(step));
+    else draining = false;
+  };
+  // The frame after next: a timeout queued from rAF runs once that frame painted.
+  requestAnimationFrame(() => setTimeout(step));
+}
+
 /// One character everywhere, with animation owned by the renderer rather than React.
 export default memo(function BotAvatar({ seed, working = false, className }: {
   seed: string;
@@ -15,13 +35,21 @@ export default memo(function BotAvatar({ seed, working = false, className }: {
   const avatar = useRef<MountedAvatar | null>(null);
   const previous = useRef({ seed, working });
   const turns = useRef(0);
+  const pose = useRef(working);
+  pose.current = working;
   const { definition, color } = botAvatar(seed);
 
   useEffect(() => {
-    avatar.current = mountAvatar(host.current!, {
-      definition, color, label: "", reducedMotion: "system", still: true,
+    let gone = false;
+    mountSoon(() => {
+      if (gone || !host.current) return;
+      const still = pose.current;
+      avatar.current = mountAvatar(host.current, {
+        definition, color, label: "", reducedMotion: "system", mood: still ? "idle" : "thinking", still,
+      });
     });
     return () => {
+      gone = true;
       avatar.current?.destroy();
       avatar.current = null;
     };

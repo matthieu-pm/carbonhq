@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 
 import AssistantMessage from "@/components/chat/AssistantMessage";
@@ -170,7 +170,31 @@ function selectInlineCode(e: React.MouseEvent) {
   selection?.addRange(range);
 }
 
-export default function Chat({
+/// The transcript, skipping renders its props don't call for. App re-renders on
+/// every event from every session and hands handlers down freshly made each
+/// time, so they are swapped for stable ones that call the newest — each runs on
+/// a click or an answer, never during render — and the memo then holds for any
+/// event belonging to another session.
+export default function Chat(props: ChatProps) {
+  const latest = useRef(props);
+  latest.current = props;
+  const stable = useRef(new Map<keyof ChatProps, (...args: never[]) => unknown>());
+  const passed = { ...props } as Record<keyof ChatProps, unknown>;
+  for (const key of Object.keys(props) as (keyof ChatProps)[]) {
+    if (typeof props[key] !== "function") continue;
+    let handler = stable.current.get(key);
+    if (!handler) {
+      handler = (...args: never[]) => (latest.current[key] as (...a: never[]) => unknown)(...args);
+      stable.current.set(key, handler);
+    }
+    passed[key] = handler;
+  }
+  return <ChatView {...(passed as ChatProps)} />;
+}
+
+const ChatView = memo(ChatImpl);
+
+function ChatImpl({
   session,
   onOpenSubagent,
   onOpenSession,
