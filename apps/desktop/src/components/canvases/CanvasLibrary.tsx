@@ -459,7 +459,7 @@ export function CanvasLibrary({
                 const key = canvasKey(file);
                 const editing = renaming === key;
                 const title = editing ? (
-                  <span className="-mx-1 block truncate rounded-sm px-1 text-ui font-medium ring-1 ring-ring/60">
+                  <span className="-mx-1 block w-fit max-w-full truncate rounded-sm px-1 text-ui font-medium ring-1 ring-ring/60">
                     <TitleInput title={file.name} label="Canvas name" onDone={() => setRenaming(null)}
                       onSave={(to) => { setError(""); void library.rename(file, to); }} />
                   </span>

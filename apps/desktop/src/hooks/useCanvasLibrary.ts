@@ -137,7 +137,10 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
   const rename = async (file: CanvasFile, to: string) => {
     setRenameError("");
     try {
-      return await change(file.project, { kind: "rename", folder: file.folder, name: file.name, to });
+      const done = await change(file.project, { kind: "rename", folder: file.folder, name: file.name, to });
+      // `change` answers false only while another library change holds the lock.
+      if (!done) setRenameError("Another canvas change is still running. Try renaming again.");
+      return done;
     } catch (err) {
       setRenameError(String(err));
       return false;
