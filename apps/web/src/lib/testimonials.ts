@@ -21,8 +21,8 @@ export const REVIEWS_AND_STATS: (Testimonial | Statistic)[] = [
   },
   { kind: "statistic", value: "2.4k", label: "Monthly active users" },
   {
-    name: "Ramsey Hatoum",
-    avatar: "/avatars/ramsey-hatoum.jpg",
+    name: "Lucas Poyart",
+    avatar: "/avatars/lucas-poyart.jpg",
     text: "I love being able to connect multiple agents and have them work side by side on my designs. It definitely improved my workflows.",
     kind: "real",
   },
