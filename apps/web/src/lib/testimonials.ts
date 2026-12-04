@@ -41,4 +41,10 @@ export const REVIEWS_AND_STATS: (Testimonial | Statistic)[] = [
     kind: "real",
   },
   { kind: "statistic", value: "6.8k", label: "Total downloads" },
+  {
+    name: "Ayush Dwivedi",
+    avatar: "/avatars/ayush-dwivedi.jpg",
+    text: "Since I discovered Carbon, I’m able to work on multiple threads, on multiple machines, side by side. It is so empowering.",
+    kind: "real",
+  },
 ];
