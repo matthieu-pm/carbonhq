@@ -1016,6 +1016,13 @@ const handleSendMsg = async (
       continueOff: false,
     };
     upsertSession(shell);
+    // The sidebar row too, or the session shows under its project only once
+    // the spawn and first prompt have run — seconds after Enter. The server's
+    // `session_created` and the reply replace it with the real entry.
+    if (!showArchived) {
+      const { events: _events, olderBefore: _older, ...row } = shell;
+      setSessionIndexItems((prev) => (prev.some((i) => i.sessionId === sessionId) ? prev : [...prev, row]));
+    }
   } else {
     // The same row for a session already on screen, whose child may have to be
     // spawned and resumed before anything can mint the real one.
@@ -1223,10 +1230,16 @@ const handleSendMsg = async (
     if (isNewSession) {
       // A late failure can leave an indexed session behind. Only give its id
       // back to New Task if the server confirms it is still free.
-      const unused = selectionRequestRef.current === sessionId &&
-        (await invoke<SessionIndexItem | null>("session_index_item", { sessionId })
-          .catch(() => undefined)) === null;
+      const indexed = await invoke<SessionIndexItem | null>("session_index_item", { sessionId })
+        .catch(() => undefined);
+      const unused = selectionRequestRef.current === sessionId && indexed === null;
       setSessions((prev) => prev.filter((s) => s.sessionId !== sessionId));
+      // The optimistic row stays only for a session the server confirms it wrote.
+      setSessionIndexItems((prev) =>
+        indexed
+          ? prev.map((i) => (i.sessionId === sessionId ? indexed : i))
+          : prev.filter((i) => i.sessionId !== sessionId),
+      );
       dropHeld(sessionId);
       if (!target && selectionRequestRef.current === sessionId) {
         if (unused) {

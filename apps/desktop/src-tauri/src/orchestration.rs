@@ -1470,7 +1470,7 @@ async fn create_session(
         .context("the session was created but returned no index entry")
         .map_err(|error| error.context(receipts::SubmissionStarted))?;
 
-    // Refresh tracked rows exposed during handshake; ordinary sessions are first announced here.
+    // Announced again with what the spawn resolved; the first went out at the index write.
     app.emit(SESSION_CREATED, &item).ok();
 
     let configuration = discovery::configuration(&item).await;
