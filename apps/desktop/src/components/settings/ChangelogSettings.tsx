@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import { ArrowUpCircleIcon, SparklesIcon, WrenchIcon } from "@heroicons/react/16/solid";
+import { ArrowUpCircleIcon, ChevronUpIcon, SparklesIcon, WrenchIcon } from "@heroicons/react/16/solid";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import {
   fetchChangelog,
   forChannel,
   type ChangelogItem,
+  type Contributor,
   type Release,
 } from "@/lib/changelog";
 import { cn } from "@/lib/utils";
@@ -86,7 +87,44 @@ function Item({ item }: { item: ChangelogItem }) {
             />
           ),
         )}
+        {item.votes && (
+          <button
+            type="button"
+            onClick={() => void openUrl(`${ROADMAP}#${item.votes!.roadmap}`)}
+            className="flex w-fit cursor-pointer items-center gap-1 text-ui text-muted-foreground hover:text-foreground"
+          >
+            <ChevronUpIcon className="size-3.5" aria-hidden />
+            {item.votes.count} {item.votes.count === 1 ? "voter" : "voters"} on the roadmap
+          </button>
+        )}
       </div>
+    </li>
+  );
+}
+
+const ROADMAP = "https://carbonhq.sh/roadmap";
+
+/// A handle shows its GitHub avatar and opens the profile; a plain name,
+/// someone credited by hand with no account, is text.
+function Person({ person }: { person: Contributor }) {
+  const chip = "flex h-6 items-center gap-1.5 rounded-full border border-border pr-2.5 text-ui";
+  if (!person.github) return <li className={cn(chip, "pl-2.5")}>{person.name}</li>;
+  const login = person.github;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => void openUrl(`https://github.com/${login}`)}
+        className={cn(chip, "cursor-pointer pl-0.5 hover:text-foreground")}
+      >
+        <img
+          src={`https://github.com/${login}.png?size=40`}
+          alt=""
+          loading="lazy"
+          className="size-5 rounded-full bg-muted"
+        />
+        @{login}
+      </button>
     </li>
   );
 }
@@ -153,6 +191,16 @@ export default function ChangelogSettings({ channel }: { channel: UpdateChannel 
                 </section>
               );
             })}
+            {r.contributors && r.contributors.length > 0 && (
+              <section className="flex flex-col gap-2">
+                <h3 className="text-ui font-medium text-foreground">Contributors</h3>
+                <ul className="flex flex-wrap gap-1.5 text-muted-foreground">
+                  {r.contributors.map((person) => (
+                    <Person key={person.name} person={person} />
+                  ))}
+                </ul>
+              </section>
+            )}
           </article>
         ))}
     </div>
