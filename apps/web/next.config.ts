@@ -16,7 +16,7 @@ const config: NextConfig = {
     "/.well-known/search/status": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
   },
   async headers() {
-    const links = ['</llms.txt>; rel="describedby"', API_CATALOG_LINK];
+    const links = ['</llms.txt>; rel="describedby"', API_CATALOG_LINK, '</.well-known/ard.json>; rel="ard"'];
     if (DOCS_ORIGIN) links.push('</docs/llms.txt>; rel="describedby"');
 
     return [
@@ -25,7 +25,7 @@ const config: NextConfig = {
         headers: [{ key: "Link", value: links.join(", ") }],
       },
       {
-        source: "/.well-known/ai-catalog.json",
+        source: "/.well-known/:file(ard|ai-catalog).json",
         headers: [
           { key: "Content-Type", value: "application/json" },
           { key: "Access-Control-Allow-Origin", value: "*" },
@@ -50,6 +50,8 @@ const config: NextConfig = {
   // is two strings here and a redeploy either way.
   async rewrites() {
     return [
+      // The ARD manifest's legacy name, which older consumers still read.
+      { source: "/.well-known/ai-catalog.json", destination: "/.well-known/ard.json" },
       { source: "/figma-style", destination: "/design-proposals/carbon-for-designers/figma-style.html" },
       {
         source: "/ingest/static/:path*",
