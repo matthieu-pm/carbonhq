@@ -22,7 +22,7 @@ export function MarketingFooter() {
     <footer id="footer" data-page-part="footer" className={styles.footer}>
       <div className={styles.top}>
         <div className={styles.social}>
-          <h2>Keep up with Carbon</h2>
+          <h2>Build what’s next</h2>
           <nav className={styles.pills} aria-label="Social links">
             {SOCIAL.map(({ label, href }) => (
               <a key={href} href={href}>{label} <span aria-hidden="true">↗</span></a>
