@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import overview from "../../public/llms.txt?raw";
 import { THEMES } from "@/app/roadmap/items";
 import { loadChangelog } from "./changelog";
 import { DOCS_SEARCH_INDEX } from "./docs-origin";
@@ -36,7 +35,6 @@ const publicPages = [
 ];
 
 function marketingPages(): SearchPage[] {
-  const overview = readFileSync(path.join(process.cwd(), "public/llms.txt"), "utf8");
   return [
     {
       path: "/",

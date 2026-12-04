@@ -11,6 +11,9 @@ allowBuilds:
   # Next's image optimizer; without it `next build` warns and falls back to a
   # slower JS decoder.
   sharp: true
+  # The Workers runtime wrangler runs the Cloudflare preview on; its script
+  # checks the platform-specific binary is in place.
+  workerd: true
 
 minimumReleaseAgeExclude:
   - '@yogesharc/thinking-orbs@0.1.1'
