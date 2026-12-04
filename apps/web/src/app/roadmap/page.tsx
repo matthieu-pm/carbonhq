@@ -1,17 +1,35 @@
 import type { Metadata } from "next";
 
 import { Closing } from "@/components/home/Closing";
+import { MarketingFooter } from "@/components/home/MarketingFooter";
 import { Title } from "@/components/home/Section";
-import { SiteNav } from "@/components/home/SiteNav";
-import { SourceFrame } from "@/components/home/SourceFrame";
+import { MarketingNav } from "@/components/home/MarketingNav";
 import { REPO } from "@/lib/links";
 import r from "./art.module.css";
 import { Art } from "./art";
 import { THEMES, type Item, type Status } from "./items";
 
+const title = "Roadmap - Carbon";
+const description = "What Carbon has shipped, what is on the beta channel, and what comes next.";
+
 export const metadata: Metadata = {
-  title: "Roadmap - Carbon",
-  description: "What Carbon has shipped, what is on the beta channel, and what comes next.",
+  title,
+  description,
+  openGraph: {
+    title,
+    description,
+    url: "/roadmap",
+    siteName: "Carbon",
+    type: "website",
+    images: [{
+      url: "/roadmap/opengraph-image.png",
+      width: 1200,
+      height: 630,
+      type: "image/png",
+      alt: "Carbon Roadmap. What’s shipped, what’s in beta, and what comes next. A halftone globe surrounded by smaller spheres.",
+    }],
+  },
+  twitter: { card: "summary_large_image", title, description },
 };
 
 const LABEL = "text-[12px] leading-4 tracking-[-0.01em]";
@@ -71,77 +89,74 @@ export default function Roadmap() {
       data-home
       className="min-h-screen overflow-x-clip bg-black font-sans text-white antialiased light:bg-white light:text-[#0A0A0A]"
     >
-      <SourceFrame>
-        <main className="px-5 pb-[120px] sm:px-8">
-          <div className="mx-auto w-full max-w-[960px]">
-            <SiteNav bare />
+      <MarketingNav currentPage="roadmap" />
+      <main className="px-5 pb-[120px] sm:px-8">
+        <div className="mx-auto w-full max-w-[960px]">
+          <div data-page-part="intro" className="lg:ml-[102px] lg:max-w-[756px]">
+            <h1 className="pt-16 font-sans text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
+              Roadmap
+            </h1>
+            <p className="mt-4 text-[16px] leading-6 tracking-[-0.01em] text-[#7C7C7C] light:text-[#8A8A8A]">
+              What we&apos;ve shipped, what&apos;s on the beta channel, and what comes next.
+            </p>
+            <ul className="mt-8 flex flex-wrap gap-x-5 gap-y-2" aria-label="Statuses">
+              {Object.values(STATUS).map((s) => (
+                <li key={s.label} className={`${LABEL} flex items-center gap-2 text-[#A1A1A1] light:text-[#5C5C5C]`}>
+                  <span aria-hidden className={`size-2 ${s.mark}`} />
+                  {s.label}
+                </li>
+              ))}
+            </ul>
+          </div>
 
-            <div data-page-part="intro" className="lg:ml-[102px] lg:max-w-[756px]">
-              <h1 className="pt-16 font-sans text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
-                Roadmap
-              </h1>
-              <p className="mt-4 text-[16px] leading-6 tracking-[-0.01em] text-[#7C7C7C] light:text-[#8A8A8A]">
-                What we&apos;ve shipped, what&apos;s on the beta channel, and what comes next.
+          {THEMES.map((theme) => (
+            <section
+              key={theme.id}
+              id={theme.id}
+              aria-labelledby={`${theme.id}-title`}
+              data-page-part="theme"
+              className="mt-[120px] scroll-mt-[100px] max-[760px]:scroll-mt-32"
+            >
+              <Title lead={theme.lead} className="[&>span]:block">
+                <span id={`${theme.id}-title`}>{theme.rest}</span>
+              </Title>
+              <p className="mt-4 text-[16px] leading-6 tracking-[-0.01em] text-[#7C7C7C] lg:ml-[102px] light:text-[#8A8A8A]">
+                {theme.blurb}
               </p>
-              <ul className="mt-8 flex flex-wrap gap-x-5 gap-y-2" aria-label="Statuses">
-                {Object.values(STATUS).map((s) => (
-                  <li key={s.label} className={`${LABEL} flex items-center gap-2 text-[#A1A1A1] light:text-[#5C5C5C]`}>
-                    <span aria-hidden className={`size-2 ${s.mark}`} />
-                    {s.label}
-                  </li>
+              {/* Dense, so a wide card never leaves a hole behind it. */}
+              <ul className="mt-10 grid grid-flow-row-dense gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {theme.items.map((item) => (
+                  <Card key={item.title} item={item} />
                 ))}
               </ul>
-            </div>
-
-            {THEMES.map((theme) => (
-              <section
-                key={theme.id}
-                id={theme.id}
-                aria-labelledby={`${theme.id}-title`}
-                data-page-part="theme"
-                className="mt-[120px] scroll-mt-8"
-              >
-                <Title lead={theme.lead} className="[&>span]:block">
-                  <span id={`${theme.id}-title`}>{theme.rest}</span>
-                </Title>
-                <p className="mt-4 text-[16px] leading-6 tracking-[-0.01em] text-[#7C7C7C] lg:ml-[102px] light:text-[#8A8A8A]">
-                  {theme.blurb}
-                </p>
-                {/* Dense, so a wide card never leaves a hole behind it. */}
-                <ul className="mt-10 grid grid-flow-row-dense gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {theme.items.map((item) => (
-                    <Card key={item.title} item={item} />
-                  ))}
-                </ul>
-              </section>
-            ))}
-
-            <section
-              aria-labelledby="ideas-title"
-              data-page-part="ideas"
-              className="mt-[120px] flex flex-col gap-6 rounded-[8px] border border-white/15 bg-white/[0.03] p-8 sm:flex-row sm:items-center sm:justify-between light:border-black/10 light:bg-black/[0.02]"
-            >
-              <div className="max-w-[480px] space-y-2">
-                <h2 id="ideas-title" className="font-sans text-[22px] leading-7 tracking-[-0.02em] text-white light:text-[#0A0A0A]">
-                  What should we build next?
-                </h2>
-                <p className="text-[15px] leading-6 tracking-[-0.01em] text-pretty text-[#A1A1A1] light:text-[#5C5C5C]">
-                  Help shape the roadmap. Tell us what you want Carbon to do for you and your agents.
-                </p>
-              </div>
-              <a
-                href={`${REPO}/issues/new`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-10 shrink-0 items-center justify-center self-start rounded-[8px] bg-white px-4 text-[14px] font-medium text-[#0A0A0A] shadow-[inset_0_-1px_0_rgb(0_0_0/24%),0_2px_4px_rgb(0_0_0/16%)] transition-transform active:scale-[0.96] sm:self-auto light:bg-[#0A0A0A] light:text-white"
-              >
-                Share an idea
-              </a>
             </section>
-          </div>
-        </main>
-      </SourceFrame>
-      <Closing />
+          ))}
+
+          <section
+            aria-labelledby="ideas-title"
+            data-page-part="ideas"
+            className="mt-[120px] flex flex-col gap-6 rounded-[8px] border border-white/15 bg-white/[0.03] p-8 sm:flex-row sm:items-center sm:justify-between light:border-black/10 light:bg-black/[0.02]"
+          >
+            <div className="max-w-[480px] space-y-2">
+              <h2 id="ideas-title" className="font-sans text-[22px] leading-7 tracking-[-0.02em] text-white light:text-[#0A0A0A]">
+                What should we build next?
+              </h2>
+              <p className="text-[15px] leading-6 tracking-[-0.01em] text-pretty text-[#A1A1A1] light:text-[#5C5C5C]">
+                Help shape the roadmap. Tell us what you want Carbon to do for you and your agents.
+              </p>
+            </div>
+            <a
+              href={`${REPO}/issues/new`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center self-start rounded-[8px] bg-white px-4 text-[14px] font-medium text-[#0A0A0A] shadow-[inset_0_-1px_0_rgb(0_0_0/24%),0_2px_4px_rgb(0_0_0/16%)] transition-transform active:scale-[0.96] sm:self-auto light:bg-[#0A0A0A] light:text-white"
+            >
+              Share an idea
+            </a>
+          </section>
+        </div>
+      </main>
+      <Closing footer={<MarketingFooter />} />
     </div>
   );
 }
