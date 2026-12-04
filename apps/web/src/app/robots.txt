@@ -5,4 +5,5 @@ Disallow: /ingest$
 Disallow: /ingest?
 Disallow: /ingest/
 
+Sitemap: https://carbonhq.sh/sitemap.xml
 Sitemap: https://carbonhq.sh/docs/sitemap.xml
