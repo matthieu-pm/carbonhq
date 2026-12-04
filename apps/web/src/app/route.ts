@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { agentMeta } from "@/lib/agent-discovery";
 import { REPO, SITE } from "@/lib/links";
 import { SITE_ANALYTICS_OPTIONS, SITE_ANALYTICS_PROPERTIES } from "@/lib/site-analytics";
 
@@ -37,6 +38,7 @@ const SCHEMA = {
 };
 
 const METADATA = `
+${agentMeta.map(({ name, content }) => `<meta name="${name}" content="${content}">`).join("\n")}
 <meta name="description" content="${DESCRIPTION}">
 <link rel="canonical" href="${SITE}/">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">

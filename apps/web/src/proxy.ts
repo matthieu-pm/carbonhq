@@ -1,5 +1,7 @@
 import { convert } from "markdown-for-agents";
+import { estimateTokens } from "markdown-for-agents/tokens";
 import type { NextRequest } from "next/server";
+import { withAgentFrontMatter } from "@/lib/agent-discovery";
 import { SITE } from "@/lib/links";
 
 function acceptsMarkdown(accept: string) {
@@ -57,18 +59,19 @@ export async function proxy(request: NextRequest) {
       return;
     }
 
-    const { markdown, tokenEstimate } = convert(await html.text(), {
+    const { markdown } = convert(await html.text(), {
       baseUrl: url.href,
       extract: true,
     });
+    const body = withAgentFrontMatter(markdown);
 
     // The converted body has different validators and may come from a protected preview.
-    return new Response(request.method === "HEAD" ? null : markdown, {
+    return new Response(request.method === "HEAD" ? null : body, {
       headers: {
         "Cache-Control": "no-store",
         "Content-Type": "text/markdown; charset=utf-8",
         Vary: "Accept",
-        "X-Markdown-Tokens": String(tokenEstimate.tokens),
+        "X-Markdown-Tokens": String(estimateTokens(body).tokens),
       },
     });
   } catch {
@@ -79,7 +82,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!api(?:/|$)|ingest(?:/|$)|_next(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
+      source: "/((?!api(?:/|$)|ingest(?:/|$)|_next(?:/|$)|\\.well-known(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
       has: [{ type: "header", key: "accept", value: ".*[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn].*" }],
     },
   ],

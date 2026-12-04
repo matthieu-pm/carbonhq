@@ -1,13 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-
-/// Where apps/docs is deployed, its own Vercel project. Its build writes every
-/// link with `/docs` in front but the files at the output root, so `/docs/x`
-/// here is `/x` there. `blume dev` serves under the base instead, which is why
-/// the dev fallback carries `/docs` and a deployed origin does not.
-const DOCS_ORIGIN =
-  process.env.DOCS_ORIGIN ||
-  (process.env.NODE_ENV === "development" ? "http://localhost:4321/docs" : "");
+import { DOCS_ORIGIN } from "./src/lib/docs-origin";
 
 if (!DOCS_ORIGIN) console.warn("DOCS_ORIGIN is unset: /docs will 404 on this build.");
 
@@ -17,6 +10,9 @@ const config: NextConfig = {
   // In a workspace, Next traces from whichever lockfile it finds first and
   // guesses wrong; the desktop app's own tree is not this site's root.
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
+  outputFileTracingIncludes: {
+    "/.well-known/search": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
+  },
   async headers() {
     const links = ['</llms.txt>; rel="describedby"'];
     if (DOCS_ORIGIN) links.push('</docs/llms.txt>; rel="describedby"');
