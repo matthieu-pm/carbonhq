@@ -293,6 +293,11 @@ function DevBadge() {
   );
 }
 
+/// How long a project's chats take to fold open and shut. Must match the
+/// `sidebar-fold-*` animations in App.css.
+const FOLD_IN_MS = 220;
+const FOLD_OUT_MS = 160;
+
 export default function Sidebar({
   items,
   search,
@@ -370,10 +375,25 @@ export default function Sidebar({
   // How many rows each open project shows. In memory: closing a project resets
   // it, and a launch starts every project short.
   const [limits, setLimits] = useState<Record<string, number>>({});
+  // A project mid-fold, by key. Only a toggle animates, so chats arriving on
+  // launch or a reveal on selection draw in place. Closing keeps the rows drawn
+  // until they have shrunk away, so the limit resets only once they are gone.
+  const [folds, setFolds] = useState<Record<string, "in" | "out">>({});
+  const foldTimers = useRef(new Map<string, number>());
+  useEffect(() => () => foldTimers.current.forEach((t) => window.clearTimeout(t)), []);
   const toggle = (key: string) => {
     const open = closedSet.has(key);
     setOpen(key, open);
-    if (!open) setLimits(({ [key]: _, ...rest }) => rest);
+    setFolds((f) => ({ ...f, [key]: open ? "in" : "out" }));
+    window.clearTimeout(foldTimers.current.get(key));
+    foldTimers.current.set(
+      key,
+      window.setTimeout(() => {
+        foldTimers.current.delete(key);
+        setFolds(({ [key]: _, ...rest }) => rest);
+        if (!open) setLimits(({ [key]: _, ...rest }) => rest);
+      }, open ? FOLD_IN_MS : FOLD_OUT_MS),
+    );
   };
 
   // Selecting a chat in a closed project opens it, so ⌘⇧↑/↓ or a notice never
@@ -445,8 +465,10 @@ export default function Sidebar({
   const sessionRow = (
     { item, depth, guides, opens }: SessionListRow,
     aside: boolean,
+    // A row shrinking out of a closing project is no longer one ⌘⇧↑/↓ can reach.
+    listed = true,
   ) => {
-    visible.current.push(item.sessionId);
+    if (listed) visible.current.push(item.sessionId);
     return (
     <SessionRow
       key={item.sessionId}
@@ -531,7 +553,13 @@ export default function Sidebar({
       const key = project?.path ?? "";
       // A search opens every project holding a match, all of it.
       const open = searching || !closedSet.has(key);
-      const shown = !open
+      const fold = searching ? undefined : folds[key];
+      // A closing project keeps drawing its chats until they have shrunk away.
+      const drawn = open || fold === "out";
+      // Every row under a project is a wrapper with one child, mid-fold or not,
+      // so a fold starting or ending never remounts what is inside.
+      const folding = fold === "in" ? "sidebar-fold-in" : fold === "out" ? "sidebar-fold-out" : undefined;
+      const shown = !drawn
         ? []
         : searching
           ? group.rows
@@ -569,26 +597,31 @@ export default function Sidebar({
         />,
         // Indented under the project's name, so the chats read as inside it.
         ...shown.map((row) => (
-          <div key={row.item.sessionId} className="pl-6">
-            {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom)}
+          <div key={row.item.sessionId} className={cn("pl-6", folding)} inert={!open}>
+            {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom, open)}
           </div>
         )),
-        open && group.rows.length === 0 && (
-          <p key={`empty ${key}`} className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">
-            No chats yet
-          </p>
+        drawn && group.rows.length === 0 && (
+          <div key={`empty ${key}`} className={folding}>
+            <p className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">No chats yet</p>
+          </div>
         ),
-        open && hidden > 0 && (
-          <button
-            key={`more ${key}`}
-            type="button"
-            onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
-            className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
-          >
-            Show more
-          </button>
+        drawn && hidden > 0 && (
+          <div key={`more ${key}`} className={folding} inert={!open}>
+            <button
+              type="button"
+              onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
+              className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
+            >
+              Show more
+            </button>
+          </div>
         ),
-        open && <div key={`after ${key}`} aria-hidden className="h-2 shrink-0" />,
+        drawn && (
+          <div key={`after ${key}`} aria-hidden className={cn("shrink-0", folding)}>
+            <div className="h-2" />
+          </div>
+        ),
       ];
     });
   };

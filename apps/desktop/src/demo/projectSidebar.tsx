@@ -193,6 +193,9 @@ function Demo() {
             carbonhq is pinned and has two folders. A question waits in wondertale and a turn runs in
             forge-app: close those to see the mark. Name a project “fail” in Edit project to see a refused save.
           </p>
+          <button type="button" className="w-fit rounded-md border border-border px-2 py-1" onClick={() => void foldCheck().then(say)}>
+            Run fold check
+          </button>
           <ul className="flex flex-col gap-1 text-muted-foreground" aria-live="polite">
             {log.map((line, i) => <li key={i}>{line}</li>)}
           </ul>
@@ -200,6 +203,37 @@ function Demo() {
       </div>
     </TooltipProvider>
   );
+}
+
+/// Closes and reopens carbonhq, reading its first chat's height every 40ms, so
+/// the fold can be judged where a screenshot cannot catch it mid-flight.
+async function foldCheck(): Promise<string> {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const project = [...document.querySelectorAll<HTMLElement>("[aria-expanded]")].find((e) =>
+    e.textContent?.includes("carbonhq"),
+  );
+  if (!project) return "Fold check: no carbonhq row";
+  const height = () => {
+    const row = project.nextElementSibling as HTMLElement | null;
+    return row && !row.hasAttribute("aria-expanded") ? Math.round(row.getBoundingClientRect().height) : 0;
+  };
+  const sample = async () => {
+    const out: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      out.push(height());
+      await wait(40);
+    }
+    return out.join(" ");
+  };
+  const open = height();
+  project.click();
+  const closing = await sample();
+  await wait(200);
+  const closed = height();
+  project.click();
+  const opening = await sample();
+  await wait(300);
+  return `Fold check: open ${open} · closing ${closing} · closed ${closed} · opening ${opening} · settled ${height()}`;
 }
 
 createRoot(document.getElementById("root")!).render(<React.StrictMode><Demo /></React.StrictMode>);
