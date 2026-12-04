@@ -1,7 +1,7 @@
 import { canvasPath } from "@/lib/canvasFile";
 import { useCanvasActivity } from "@/lib/canvasActivity";
 import { useCanvasWindowPart } from "@/lib/canvasWindow";
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -42,6 +42,7 @@ import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
 
 const CanvasEditor = lazy(() => import("./sdk/CanvasEditor").then(module => ({ default: module.CanvasEditor })));
+const CanvasThumbnail = lazy(() => import("./sdk/CanvasThumbnail"));
 
 type Library = ReturnType<typeof useCanvasLibrary>;
 type Location = { project: string; folder: string };
@@ -95,6 +96,31 @@ function editedAt(time: number) {
   const age = relativeTime(new Date(time).toISOString());
   if (age === "now") return "Edited just now";
   return /^\d+[mhd]$/.test(age) ? `Edited ${age} ago` : `Edited ${age}`;
+}
+
+/** A card's preview slot. The canvas is read and drawn once the card nears the screen; until then, the glyph. */
+function CanvasPreview({ file, archived }: { file: CanvasFile & { modified: number }; archived: boolean }) {
+  const slot = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const element = slot.current;
+    if (!element || seen) return;
+    const watch = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    }, { rootMargin: "200px" });
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [seen]);
+  const glyph = <PenNib2Outline18 className="size-6 text-muted-foreground/35" />;
+  return (
+    <span ref={slot} className="relative flex aspect-[1.75] w-full items-center justify-center overflow-hidden rounded-md border border-hairline bg-background">
+      {seen ? (
+        <Suspense fallback={glyph}>
+          <CanvasThumbnail file={file} archived={archived} modified={file.modified} />
+        </Suspense>
+      ) : glyph}
+    </span>
+  );
 }
 
 function CanvasTab({ file, active, onPick, onClose }: {
@@ -443,9 +469,7 @@ export function CanvasLibrary({
                     </span>
                     {layout === "grid" && (
                       <span aria-hidden className="w-full px-2 pb-2">
-                        <span className="flex aspect-[1.75] w-full items-center justify-center rounded-md border border-hairline bg-background">
-                          <PenNib2Outline18 className="size-6 text-muted-foreground/35" />
-                        </span>
+                        <CanvasPreview file={file} archived={archived} />
                       </span>
                     )}
                   </button>
