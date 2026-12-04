@@ -1,6 +1,6 @@
 import { Cog6ToothIcon } from "@heroicons/react/16/solid";
 import { HoverCard } from "radix-ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -346,6 +346,25 @@ export default function Sidebar({
 }: SidebarProps) {
   const { style, handle } = useSidebarResize({ reserveChatSpace: !collapsed && !floating });
 
+  // Rows are memoized, and App hands these down freshly made on every render —
+  // which is every event from every session — so rows get handlers that never
+  // change and call whatever the newest props are. Each runs on a click or a
+  // drag, never during render, so reading the ref there is always current.
+  const latest = useRef({ onSelect, onPrefetch, onSetFlags, onFork, onDelete, onDetach, onMarkUnread, onDropSession });
+  latest.current = { onSelect, onPrefetch, onSetFlags, onFork, onDelete, onDetach, onMarkUnread, onDropSession };
+  const rowHandlers = useMemo(() => ({
+    onSelect: (sessionId: string) => latest.current.onSelect(sessionId),
+    onPrefetch: (sessionId: string) => latest.current.onPrefetch?.(sessionId),
+    onSetFlags: (sessionId: string, flags: Parameters<SidebarProps["onSetFlags"]>[1]) =>
+      latest.current.onSetFlags(sessionId, flags),
+    onFork: (sessionId: string, worktree: boolean) => latest.current.onFork(sessionId, worktree),
+    onDelete: (sessionId: string) => latest.current.onDelete(sessionId),
+    onDetach: (sessionId: string) => latest.current.onDetach(sessionId),
+    onMarkUnread: (sessionId: string) => latest.current.onMarkUnread(sessionId),
+    onDragStart: (e: React.PointerEvent<HTMLDivElement>, item: SessionIndexItem) =>
+      startSessionDrag(e, item.sessionId, item.title, latest.current.onDropSession),
+  }), []);
+
   // The settled list is a history, so it asks for no live reading: nothing
   // there leads as pinned or sinks as set aside. See [`LiveSessions`].
   const live = useMemo(
@@ -492,18 +511,14 @@ export default function Sidebar({
       nested={isNested(item, items)}
       // A pin only places a nest's root, so on a child it would move nothing.
       inheritsPin={depth > 0 && !item.pinned}
-      onSelect={onSelect}
-      onPrefetch={onPrefetch}
-      onDragStart={
-        !archivedShown
-          ? (e) => startSessionDrag(e, item.sessionId, item.title, onDropSession)
-          : undefined
-      }
-      onSetFlags={onSetFlags}
-      onFork={onFork}
-      onDelete={onDelete}
-      onDetach={onDetach}
-      onMarkUnread={onMarkUnread}
+      onSelect={rowHandlers.onSelect}
+      onPrefetch={onPrefetch && rowHandlers.onPrefetch}
+      onDragStart={!archivedShown ? rowHandlers.onDragStart : undefined}
+      onSetFlags={rowHandlers.onSetFlags}
+      onFork={rowHandlers.onFork}
+      onDelete={rowHandlers.onDelete}
+      onDetach={rowHandlers.onDetach}
+      onMarkUnread={rowHandlers.onMarkUnread}
       project={projectOf(projects, item.projectPath) ?? null}
       server={serverLabel(item.cwd)}
     />
@@ -1231,7 +1246,46 @@ function DraftRow({
   );
 }
 
-function SessionRow({
+// One clock for every row's age. Rows are memoized, so "4m" no longer catches
+// up as a side effect of App re-rendering; it ticks on its own, and only the
+// text re-renders.
+const ageListeners = new Set<() => void>();
+let ageTimer: ReturnType<typeof setInterval> | undefined;
+function subscribeAge(listener: () => void) {
+  ageListeners.add(listener);
+  ageTimer ??= setInterval(() => ageListeners.forEach((l) => l()), 30_000);
+  return () => {
+    ageListeners.delete(listener);
+    if (ageListeners.size === 0) {
+      clearInterval(ageTimer);
+      ageTimer = undefined;
+    }
+  };
+}
+
+/// A row's "now", "4m", "3h", kept current while it is on screen.
+function RowAge({ iso }: { iso: string }) {
+  return useSyncExternalStore(subscribeAge, () => relativeTime(iso));
+}
+
+type SessionRowProps = Parameters<typeof SessionRowImpl>[0];
+
+/// Equal when every prop is the same value. `guides` is rebuilt by each walk of
+/// the list, so it compares by its entries.
+function sameRow(a: SessionRowProps, b: SessionRowProps): boolean {
+  for (const key of Object.keys({ ...a, ...b }) as (keyof SessionRowProps)[]) {
+    if (key === "guides") {
+      if (a.guides.length !== b.guides.length || a.guides.some((g, i) => g !== b.guides[i])) return false;
+    } else if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+// Every session event re-renders App, and a row is a dozen Radix parts, so an
+// unchanged row has to skip its render or the list costs more than the event.
+const SessionRow = memo(SessionRowImpl, sameRow);
+
+function SessionRowImpl({
   item,
   depth,
   guides,
@@ -1285,7 +1339,7 @@ function SessionRow({
   /// finds it loaded. Loads without selecting.
   onPrefetch?: (sessionId: string) => void;
   /// Wires the row for dragging onto the transcript column. See `startSessionDrag`.
-  onDragStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onDragStart?: (e: React.PointerEvent<HTMLDivElement>, item: SessionIndexItem) => void;
   /// This row has a parent in the same list, so 'Detach from parent' is a real
   /// offer. Kept apart from `depth` only because a cyclic index draws a row at
   /// the top level that still has a link worth cutting.
@@ -1398,7 +1452,7 @@ function SessionRow({
           // A click, a drag or a right-click is the row being used, and the
           // card would sit over the menu or follow the drag.
           card.onOpenChange(false);
-          onDragStart?.(e);
+          onDragStart?.(e, item);
         }}
         onKeyDown={(e) => {
           // Keys bubbling up from the hover buttons are theirs: taking Enter
@@ -1631,7 +1685,7 @@ function SessionRow({
             ) : status === "in_progress" ? (
               <Orb state="working" label="Working" />
             ) : (
-              relativeTime(item.modified)
+              <RowAge iso={item.modified} />
             )}
           </span>
 

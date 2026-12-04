@@ -33,8 +33,14 @@ export function SentMessageEditorProvider({ session, busy, children }: { session
   const sessionId = session?.sessionId ?? null;
   useEffect(() => { generation.current++; setEditing(null); setError(null); setEligibility(null); }, [sessionId]);
   const events = useMemo(() => activeMessageEvents(session?.events ?? []), [session?.events]);
-  const latest = [...events].reverse().find((event) => event.subagent === null && event.payload.type === "user_message");
-  const revised = new Set(events.flatMap((event) => event.payload.type === "turn_replayed" ? [event.payload.replacementEventId] : []));
+  const latest = useMemo(
+    () => [...events].reverse().find((event) => event.subagent === null && event.payload.type === "user_message"),
+    [events],
+  );
+  // Keyed on its contents, not on `events`: every bubble reads this context, and
+  // a new set per event re-rendered all of them on every line the agent wrote.
+  const revisedKey = events.flatMap((event) => event.payload.type === "turn_replayed" ? [event.payload.replacementEventId] : []).join(" ");
+  const revised = useMemo(() => new Set(revisedKey ? revisedKey.split(" ") : []), [revisedKey]);
 
   const open = async (id: string) => {
     const event = events.find((e) => e.id === id);
@@ -65,16 +71,25 @@ export function SentMessageEditorProvider({ session, busy, children }: { session
       setSubmitting(false);
     }
   };
+  // The handlers close over this render's state; the context hands out stable
+  // ones that call the newest, so the value only changes when what it shows does.
+  const handlers = useRef({ open, submit, submitting });
+  handlers.current = { open, submit, submitting };
+  const actions = useMemo(() => ({
+    open: (id: string) => void handlers.current.open(id),
+    change: (text: string) => setEditing((current) => current && ({ ...current, text })),
+    cancel: () => { if (!handlers.current.submitting) { generation.current++; setEditing(null); } },
+    submit: () => void handlers.current.submit(),
+  }), []);
+  const latestId = latest?.id ?? null;
+  const value = useMemo(
+    () => ({ latest: latestId, revised, editing, eligibility, error, submitting, busy, ...actions }),
+    [latestId, revised, editing, eligibility, error, submitting, busy, actions],
+  );
   // Keep a failed draft visible even if a replacement marker removed its original bubble.
-  const editorId = editing ? (events.some((event) => event.id === editing.eventId) ? editing.eventId : latest?.id ?? null) : null;
+  const editorId = editing ? (events.some((event) => event.id === editing.eventId) ? editing.eventId : latestId) : null;
   return (
-    <EditContext value={{
-      latest: latest?.id ?? null, revised, editing, eligibility, error, submitting, busy,
-      open: (id) => void open(id),
-      change: (text) => setEditing((current) => current && ({ ...current, text })),
-      cancel: () => { if (!submitting) { generation.current++; setEditing(null); } },
-      submit: () => void submit(),
-    }}>
+    <EditContext value={value}>
       <EditingIdContext value={editorId}>{children}</EditingIdContext>
     </EditContext>
   );

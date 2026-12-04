@@ -1,7 +1,7 @@
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, qualify, serverOfPath, serverOfSession, type ServerId } from "@/lib/transport";
 import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
@@ -200,6 +200,18 @@ const connectedRemotes = (): ServerId[] =>
 
 /// One shared empty set, so a session with no tasks keeps its transcript memo.
 const NO_TASKS: ReadonlySet<string> = new Set();
+/// `working` restarted at zero tokens for `sessionId`, or `prev` itself where it
+/// already reads that: the CLI announces a model request after every tool
+/// result, and a write that changes nothing still re-renders all of `App`.
+function waitingFresh(prev: Record<string, Working | null>, sessionId: string): Record<string, Working | null> {
+  const cur = prev[sessionId];
+  return cur && cur.tokens === 0 ? prev : { ...prev, [sessionId]: { tokens: 0 } };
+}
+
+/// How long an off-screen session's events wait to be merged. See `flushBacklog`.
+const BACKLOG_MS = 250;
+// One shared empty queue, so a pane's props stay equal and its memo holds.
+const NO_QUEUE: QueuedPrompt[] = [];
 
 /// What a transcript pane draws for one session. The selected session's fields
 /// on the hook's return are this, spread.
@@ -2258,12 +2270,28 @@ useEffect(() => {
                 : s,
             );
             });
-            if (retiring) {
+            // Off screen, an event waits for the next batch — except the ones
+            // something reads at once: an ask opens a crew row and marks the
+            // sidebar, and a prompt settles a provisional row. Those go now,
+            // with the session's backlog ahead of them so the order holds.
+            const urgent =
+              payload.type === "user_message" ||
+              payload.type === "permission_requested" ||
+              payload.type === "questions_asked" ||
+              payload.type === "permission_decided";
+            const sessionId = agentEvent.sessionId;
+            if (!urgent && !onScreen(sessionId) && sessionsRef.current.some((s) => s.sessionId === sessionId)) {
+              // Nothing draws an off-screen preview, so retiring it renders nothing.
+              if (retiring) retireStreamingBlock(sessionId);
+              deferEvent(agentEvent);
+            } else if (retiring) {
               flushSync(() => {
+                flushBacklog([sessionId]);
                 commit();
-                retireStreamingBlock(agentEvent.sessionId);
+                retireStreamingBlock(sessionId);
               });
             } else {
+              flushBacklog([sessionId]);
               commit();
             }
 
@@ -2288,10 +2316,7 @@ useEffect(() => {
             // start of every blank stretch, which is what the old "nothing has
             // rendered yet" rule could only approximate.
             if (agentEvent.payload.type === "model_request_started") {
-              setWorkingBySession((prev) => ({
-                ...prev,
-                [agentEvent.sessionId]: { tokens: 0 },
-              }));
+              setWorkingBySession((prev) => waitingFresh(prev, agentEvent.sessionId));
             }
 
             // A prompt going out is the other start of a blank stretch, and
@@ -2472,8 +2497,8 @@ useEffect(() => {
                 if (agentEvent.harness !== "fx") {
                   setWorkingBySession((prev) =>
                     payload.blockType.type === "thinking"
-                      ? { ...prev, [sessionId]: { tokens: 0 } }
-                      : { ...prev, [sessionId]: null },
+                      ? waitingFresh(prev, sessionId)
+                      : prev[sessionId] == null ? prev : { ...prev, [sessionId]: null },
                   );
                 }
 
@@ -2734,10 +2759,66 @@ const setOnScreen = (ids: string[]) => {
     if (isWindowFocused() && status === "completed") markSessionRead(id);
   }
   onScreenRef.current = next;
+  flushBacklog(next);
 };
 
 const onScreen = (sessionId: string) =>
   sessionId === selectedSessionIdRef.current || onScreenRef.current.has(sessionId);
+
+/// Events for loaded sessions nobody is looking at, merged into `sessions` in
+/// one write every `BACKLOG_MS` rather than one per event. Every write here
+/// re-renders all of `App`, so six agents streaming in the background cost six
+/// renders per tool call they made; batched, the transcripts still keep up and
+/// the screen pays once. A session coming on screen takes its backlog at once.
+const backlogRef = useRef(new Map<string, AgentEvent[]>());
+const backlogTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+/// Merges the backlog of `only`, or of every session, into `sessions`.
+const flushBacklog = (only?: Iterable<string>) => {
+  const backlog = backlogRef.current;
+  const ids = only ? [...only].filter((id) => backlog.has(id)) : [...backlog.keys()];
+  if (ids.length === 0) return;
+  const batch = new Map(ids.map((id) => [id, backlog.get(id)!]));
+  for (const id of ids) backlog.delete(id);
+  if (backlog.size === 0) {
+    clearTimeout(backlogTimer.current);
+    backlogTimer.current = undefined;
+  }
+  setSessions((prev) => {
+    // Unloaded meanwhile: held the way a live event for it would have been.
+    for (const [id, events] of batch) {
+      if (!prev.some((s) => s.sessionId === id)) events.forEach(holdEarlyEvent);
+    }
+    return prev.map((s) => {
+      const held = batch.get(s.sessionId);
+      if (!held) return s;
+      // A reconnect's catch-up reads the transcript without the backlog, so it
+      // can fetch the same events again; the log is the one copy either way.
+      const known = new Set(s.events.map((e) => e.id));
+      const fresh = held.filter((e) => !known.has(e.id));
+      return fresh.length ? { ...s, events: [...s.events, ...fresh] } : s;
+    });
+  });
+};
+
+/// Holds `event` in the backlog and makes sure a flush is coming.
+const deferEvent = (event: AgentEvent) => {
+  const held = backlogRef.current.get(event.sessionId);
+  if (held) held.push(event);
+  else backlogRef.current.set(event.sessionId, [event]);
+  backlogTimer.current ??= setTimeout(() => {
+    backlogTimer.current = undefined;
+    flushBacklog();
+  }, BACKLOG_MS);
+};
+
+// A layout effect, so the newly selected transcript never paints a frame
+// without the events its backlog was holding.
+useLayoutEffect(() => {
+  if (selectedSessionId) flushBacklog([selectedSessionId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [selectedSessionId]);
+useEffect(() => () => clearTimeout(backlogTimer.current), []);
 
 /// Every session the crew column is drawing a strip for, written by `App`.
 ///
@@ -3430,7 +3511,7 @@ const paneState = (sessionId: string): PaneState => {
     liveTaskIds: liveTaskIdsBySession[sessionId] ?? NO_TASKS,
     compacting: compactingOf(session, paneBusy),
     apiRetry: apiRetryOf(session, paneBusy),
-    queuedMessages: queuedBySession[sessionId] ?? [],
+    queuedMessages: queuedBySession[sessionId] ?? NO_QUEUE,
   };
 };
 
