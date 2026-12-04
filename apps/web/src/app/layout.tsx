@@ -87,6 +87,7 @@ export default function RootLayout({
         <Script id="scheme" strategy="beforeInteractive">
           {SCHEME_SCRIPT}
         </Script>
+        <Script src="/webmcp.js" strategy="beforeInteractive" />
         <WorkspaceNavigation>{children}</WorkspaceNavigation>
       </body>
     </html>

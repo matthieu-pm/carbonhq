@@ -17,15 +17,15 @@ copy.addEventListener("click", async () => {
 
 const form = document.getElementById("mailForm");
 const email = document.getElementById("mailIn");
+const website = document.getElementById("mailWebsite");
 const submit = form.querySelector("button[type=submit]");
 const hint = document.getElementById("mailHint");
 const unavailable = "We couldn’t subscribe you. Please try again.";
 
-form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled) return;
+async function subscribe() {
+    if (submit.disabled) return { error: "The signup is already being processed." };
 
-    const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+    const body = JSON.stringify({ email: email.value, website: website.value });
     submit.disabled = true;
     email.readOnly = true;
     form.setAttribute("aria-busy", "true");
@@ -41,12 +41,14 @@ form.addEventListener("submit", async event => {
         const result = await response.json();
         if (!response.ok || result?.subscribed !== true) {
             hint.textContent = typeof result?.error === "string" ? result.error : unavailable;
-            return;
+            return { error: hint.textContent };
         }
         hint.textContent = "Thanks, you’re on the list.";
         form.classList.add("sent");
+        return { subscribed: true };
     } catch {
         hint.textContent = unavailable;
+        return { error: unavailable };
     } finally {
         form.removeAttribute("aria-busy");
         if (!form.classList.contains("sent")) {
@@ -54,4 +56,10 @@ form.addEventListener("submit", async event => {
             submit.disabled = false;
         }
     }
+}
+
+form.addEventListener("submit", event => {
+    event.preventDefault();
+    const result = subscribe();
+    if (event.agentInvoked) event.respondWith(result);
 });

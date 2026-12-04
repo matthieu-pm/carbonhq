@@ -60,6 +60,7 @@ ${agentMeta.map(({ name, content }) => `<meta name="${name}" content="${content}
 <meta name="twitter:image:alt" content="${SHARE_IMAGE_ALT}">
 <script type="application/ld+json">${JSON.stringify(SCHEMA)}</script>
 <script async src="/fonts/carbon-sans-cjk/load.js"></script>
+<script defer src="/webmcp.js"></script>
 `;
 
 function analyticsScript(key: string) {
