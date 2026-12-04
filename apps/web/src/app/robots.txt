@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /ingest$
+Disallow: /ingest?
+Disallow: /ingest/
+
+Sitemap: https://carbonhq.sh/docs/sitemap.xml
