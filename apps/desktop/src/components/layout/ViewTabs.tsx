@@ -660,7 +660,7 @@ export function ItemTab({
       {overlay}
       {icon}
       {renaming && rename ? (
-        <TitleInput title={rename.title} onSave={rename.save} onDone={() => setRenaming(false)} />
+        <TitleInput title={rename.title} label={rename.label} onSave={rename.save} onDone={() => setRenaming(false)} />
       ) : (
       /* Faded rather than ellipsed, so a cut title still reads as a word. */
       <span
@@ -712,18 +712,20 @@ export function ItemTab({
   );
 }
 
-type Rename = { title: string; save: (title: string) => void };
+type Rename = { title: string; save: (title: string) => void; label?: string };
 
 /// The title being renamed. Enter or blur saves, Escape cancels, and an empty
 /// or unchanged title saves nothing.
-function TitleInput({
+export function TitleInput({
   title,
   onSave,
   onDone,
+  label = "Session title",
 }: {
   title: string;
   onSave: (title: string) => void;
   onDone: () => void;
+  label?: string;
 }) {
   // Escape unmounts the field, and a blur fired on the way out would otherwise
   // save what Escape meant to throw away.
@@ -751,7 +753,7 @@ function TitleInput({
       size={1}
       value={value}
       onChange={(e) => setValue(e.currentTarget.value)}
-      aria-label="Session title"
+      aria-label={label}
       // Caret at the end rather than the whole title selected: a rename is
       // usually an edit, and one stray key would otherwise erase the lot.
       onFocus={(e) => e.currentTarget.setSelectionRange(title.length, title.length)}

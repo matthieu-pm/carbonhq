@@ -645,6 +645,9 @@ pub(crate) async fn change_library(
             name,
             destination,
         } if folder != destination => Some((project.clone(), folder.clone(), name.clone())),
+        Action::Rename { folder, name, to } if name != to.trim() => {
+            Some((project.clone(), folder.clone(), name.clone()))
+        }
         Action::Archive { folder, name } | Action::Restore { folder, name } => {
             Some((project.clone(), folder.clone(), name.clone()))
         }
@@ -664,6 +667,7 @@ pub(crate) async fn change_library(
     let mut new = old.clone();
     match &action {
         Action::Move { destination, .. } => new.folder.clone_from(destination),
+        Action::Rename { to, .. } => new.name = to.trim().to_owned(),
         Action::Archive { .. } => new.archived = true,
         Action::Restore { .. } => new.archived = false,
         _ => unreachable!(),
@@ -703,6 +707,7 @@ pub(crate) async fn request(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         | Cmd::Folder { .. }
         | Cmd::Archive
         | Cmd::Move { .. }
+        | Cmd::Rename { .. }
         | Cmd::Chat(_)
         | Cmd::Generate { .. }
         | Cmd::View(_)
@@ -922,6 +927,11 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
             name: name(&req)?,
             destination: destination.clone(),
         },
+        Rename { name: to } => Action::Rename {
+            folder,
+            name: name(&req)?,
+            to: to.clone(),
+        },
         Archive => Action::Archive {
             folder,
             name: name(&req)?,
@@ -933,6 +943,11 @@ async fn dispatch(req: CanvasRequest, sink: &Sink) -> Result<Value> {
         _ => return document(req, sink).await,
     };
     let name = change_library(req.project.clone(), action, sink).await?;
+    let mut req = req;
+    // Listeners follow the name the library kept, which is trimmed.
+    if let Rename { name: to } = &mut req.command {
+        to.clone_from(&name);
+    }
     changed(sink, &req)?;
     Ok(json!({"name": name}))
 }
