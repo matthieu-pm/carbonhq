@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { PenNib2Outline18 } from "@/components/icons/nucleo";
 import { readCanvas } from "../canvasWire";
@@ -31,10 +31,14 @@ type Fit = { x: number; y: number; zoom: number };
 export default function CanvasThumbnail({ file, archived, modified }: { file: CanvasFile; archived: boolean; modified: number }) {
   const [doc, setDoc] = useState<Document | null>(null);
   const [failed, setFailed] = useState(false);
-  useLayoutEffect(() => {
+  useEffect(() => {
     let current = true;
     readStill(file, archived, modified).then(
-      (read) => current && setDoc(read),
+      (read) => {
+        if (!current) return;
+        setDoc(read);
+        setFailed(false);
+      },
       () => current && setFailed(true),
     );
     return () => { current = false; };
@@ -46,7 +50,12 @@ export default function CanvasThumbnail({ file, archived, modified }: { file: Ca
     const children = childrenOf(doc, page.id);
     let roots = children.get(null) ?? [];
     if (isHugePage(doc, page.id)) {
-      const left = Math.min(...roots.map((l) => l.x)), top = Math.min(...roots.map((l) => l.y));
+      // A loop, not Math.min(...): a spread past ~65k arguments throws in WebKit.
+      let left = Infinity, top = Infinity;
+      for (const l of roots) {
+        left = Math.min(left, l.x);
+        top = Math.min(top, l.y);
+      }
       roots = roots.filter((l) => {
         const b = boxOf(l);
         return b.x < left + 1600 && b.y < top + 1000 && b.x + b.width >= left && b.y + b.height >= top;
