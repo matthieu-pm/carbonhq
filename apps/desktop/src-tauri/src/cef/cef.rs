@@ -558,6 +558,14 @@ wrap_app! {
         fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
             let is_browser = process_type.map(|p| p.to_string().is_empty()).unwrap_or(true);
             let Some(command_line) = command_line.filter(|_| is_browser) else { return };
+            let enable_features = CefString::from("enable-features");
+            let features = CefString::from(&command_line.switch_value(Some(&enable_features))).to_string();
+            let features = if features.is_empty() {
+                "WebMCP".to_owned()
+            } else {
+                format!("{features},WebMCP")
+            };
+            command_line.append_switch_with_value(Some(&enable_features), Some(&CefString::from(features.as_str())));
             command_line.append_switch(Some(&CefString::from("disable-backgrounding-occluded-windows")));
             if cfg!(debug_assertions) {
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
