@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "blume dev",
-    "build": "blume build"
+    "build": "blume build && node scripts/add-agent-front-matter.mjs"
   },
   "dependencies": {
     "blume": "2.2.4"

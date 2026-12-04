@@ -1,5 +1,6 @@
 import { defineConfig } from "blume";
 import { posthog, script } from "blume/analytics";
+import agentSearch from "../web/src/lib/agent-search.json";
 
 const analyticsKey = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
@@ -54,6 +55,11 @@ export default defineConfig({
       details:
         "Carbon is a free, open-source macOS app that runs coding-agent CLIs (Claude Code, Codex, pi, fx and Grok Build) in one chat window, many sessions at once, each optionally in its own git worktree. Download it from https://carbonhq.sh. Its `carbon` command line (`curl -fsSL https://carbonhq.sh/install.sh | sh`) lets you or an agent create, list and message sessions, save drafts, link issues, share a dev server by public link and drive the built-in browser. Carbon can also run headless on a Linux server and be driven from the Mac app. Reach for these docs to answer what Carbon can do, where in the app a feature lives, and the exact steps, commands and flags.",
     },
+  },
+  seo: {
+    metatags: Object.fromEntries(
+      Object.entries(agentSearch).map(([key, value]) => [`agent:${key}`, value]),
+    ),
   },
   github: { owner: "matthieu-pm", repo: "carbonhq", dir: "apps/docs" },
   footer: {
