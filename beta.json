@@ -1,15 +1,15 @@
 {
-  "version": "0.31.16",
-  "notes": "### New\n\n- **Project icons.** Pick a preset or upload an image for each project in Settings → Profiles. It shows in the sidebar.\n\n### Improved\n\n- **Sidebar hover cards stay shut when you only pass over a row**, and moving toward an open card no longer swaps it. The first card opens faster.\n- **The running-agent orb sits on the minimized composer's rim**, so it no longer crowds the chat button.",
-  "pub_date": "2026-12-04T11:26:14.012Z",
+  "version": "0.31.17",
+  "notes": "### Improved\n\n- **Faster while agents work.** Streaming sessions no longer redraw the whole sidebar and chat on every event, and opening a session paints sooner.\n- **A new conversation shows in its project the moment you send it**, before the agent has started.\n- **Projects fold with an animation** when you open or close them in the sidebar.\n- **Finished secret requests clear themselves** 15 seconds after they settle.\n- **The built-in browser supports WebMCP**, so pages can offer their tools to agents.",
+  "pub_date": "2026-12-04T18:02:52.012Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm0zdU4zdDQ2Ty95R3lmeDJoN2tSeHVCc0pTcmxVS09HQ01zNUxnSW9FNUtOR0xrLzJ0SWl1ZWNhNG8wem1BdlN5eWNNNkpqVkhpa1Zjdm1ib3pXZWdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgzNTQ2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE2CnF1SjlodzRlTmR2enYrU0ZWejNtZGIvTGIwSDg0NndnWmI2ME5nWTRwZDRJNmVuNzdGQWhLVzlOVU1qRGZEUU1tRlRpSm82TExVRXpsMVNPR1ZUNER3PT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.16/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm9USHoxbnBlcU90UmZOYXdCemRjcHNpcThCYk05V2ZNWFFSTVYwQllYemJ4MjVKbmpkcG5qakxsNHhjVTN0M1B0NFZMSlJQaUFJbGdIUnZtNm9qdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDA3MzQ0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE3Cnd6OGNDbGlXZGdpS1N0MXlVYzdzM3YvR29FbGRTNDNkU2pXRWZZVGxOZEQwOFdhWE1TRitIbWtYN1daTjYxd0pBaUdiL1BsZlVkWWhqNnBBMFBaZEFBPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.17/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm0zdU4zdDQ2Ty95R3lmeDJoN2tSeHVCc0pTcmxVS09HQ01zNUxnSW9FNUtOR0xrLzJ0SWl1ZWNhNG8wem1BdlN5eWNNNkpqVkhpa1Zjdm1ib3pXZWdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzgzNTQ2CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE2CnF1SjlodzRlTmR2enYrU0ZWejNtZGIvTGIwSDg0NndnWmI2ME5nWTRwZDRJNmVuNzdGQWhLVzlOVU1qRGZEUU1tRlRpSm82TExVRXpsMVNPR1ZUNER3PT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.16/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm9USHoxbnBlcU90UmZOYXdCemRjcHNpcThCYk05V2ZNWFFSTVYwQllYemJ4MjVKbmpkcG5qakxsNHhjVTN0M1B0NFZMSlJQaUFJbGdIUnZtNm9qdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDA3MzQ0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE3Cnd6OGNDbGlXZGdpS1N0MXlVYzdzM3YvR29FbGRTNDNkU2pXRWZZVGxOZEQwOFdhWE1TRitIbWtYN1daTjYxd0pBaUdiL1BsZlVkWWhqNnBBMFBaZEFBPT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.17/Carbon_universal.app.tar.gz"
     }
   }
 }
