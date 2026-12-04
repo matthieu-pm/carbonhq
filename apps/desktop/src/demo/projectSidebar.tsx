@@ -205,7 +205,7 @@ function Demo() {
   );
 }
 
-/// Closes and reopens carbonhq, reading its first chat's height every 40ms, so
+/// Closes and reopens carbonhq, reading its block of chats' height every 40ms, so
 /// the fold can be judged where a screenshot cannot catch it mid-flight.
 async function foldCheck(): Promise<string> {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

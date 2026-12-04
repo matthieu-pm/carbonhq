@@ -295,8 +295,8 @@ function DevBadge() {
 
 /// How long a project's chats take to fold open and shut. Must match the
 /// `sidebar-fold-*` animations in App.css.
-const FOLD_IN_MS = 220;
-const FOLD_OUT_MS = 160;
+const FOLD_IN_MS = 340;
+const FOLD_OUT_MS = 260;
 
 export default function Sidebar({
   items,
@@ -571,8 +571,9 @@ export default function Sidebar({
       const fold = searching ? undefined : folds[key];
       // A closing project keeps drawing its chats until they have shrunk away.
       const drawn = open || fold === "out";
-      // Every row under a project is a wrapper with one child, mid-fold or not,
-      // so a fold starting or ending never remounts what is inside.
+      // The chats fold as one block, not row by row: rows growing each on their
+      // own clipped every label at once. Wrapper and inner list are there
+      // mid-fold or not, so a fold starting or ending never remounts a row.
       const folding = fold === "in" ? "sidebar-fold-in" : fold === "out" ? "sidebar-fold-out" : undefined;
       const shown = !drawn
         ? []
@@ -610,31 +611,29 @@ export default function Sidebar({
               : undefined
           }
         />,
-        // Indented under the project's name, so the chats read as inside it.
-        ...shown.map((row) => (
-          <div key={row.item.sessionId} className={cn("pl-6", folding)} inert={!open}>
-            {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom, open)}
-          </div>
-        )),
-        drawn && group.rows.length === 0 && (
-          <div key={`empty ${key}`} className={folding}>
-            <p className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">No chats yet</p>
-          </div>
-        ),
-        drawn && hidden > 0 && (
-          <div key={`more ${key}`} className={folding} inert={!open}>
-            <button
-              type="button"
-              onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
-              className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
-            >
-              Show more
-            </button>
-          </div>
-        ),
         drawn && (
-          <div key={`after ${key}`} aria-hidden className={cn("shrink-0", folding)}>
-            <div className="h-2" />
+          <div key={`chats ${key}`} className={cn("shrink-0", folding)} inert={!open}>
+            <div className="flex flex-col gap-px">
+              {/* Indented under the project's name, so the chats read as inside it. */}
+              {shown.map((row) => (
+                <div key={row.item.sessionId} className="pl-6">
+                  {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom, open)}
+                </div>
+              ))}
+              {group.rows.length === 0 && (
+                <p className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">No chats yet</p>
+              )}
+              {hidden > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
+                  className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
+                >
+                  Show more
+                </button>
+              )}
+              <div aria-hidden className="h-2 shrink-0" />
+            </div>
           </div>
         ),
       ];
