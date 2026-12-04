@@ -88,10 +88,10 @@ export function BranchButton({ name }: { name: string }) {
 }
 
 /// The panel toggle, where the session has no pull request to stand in for it.
-export function PanelToggle({ onClick }: { onClick?: () => void }) {
+export function PanelToggle({ onClick, label = "Toggle panel", expanded }: { onClick?: () => void; label?: string; expanded?: boolean }) {
   const Control = onClick ? "button" : "span";
   return (
-    <Control {...(onClick && { type: "button" as const, onClick, "aria-label": "Toggle panel" })} className="grid size-7 shrink-0 place-items-center rounded-md opacity-80 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+    <Control {...(onClick && { type: "button" as const, onClick, "aria-label": label, "aria-expanded": expanded })} className="grid size-7 shrink-0 place-items-center rounded-md opacity-80 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
       <PanelLeftIcon className="size-4.5" mirrored />
     </Control>
   );

@@ -7,5 +7,6 @@ and lucide-react, so its scripted tour and every click work as on carbonhq.sh/de
 The bundle and its `demos/dev.css` stylesheet live under `apps/web/public/design-proposals/carbon-for-designers/`.
 
 Rebuild after `git pull` in the repo: in a scratch folder with `react react-dom lucide-react esbuild` installed, bundle
-an entry that exports `mount(el)` → `createRoot(el).render(<CanvasPreview windowOnly />)`, with aliases
+an entry that exports `mount(el, { canvasNavigation = false } = {})` and renders
+`<CanvasPreview windowOnly canvasNavigation={canvasNavigation} />` with `createRoot(el)`. Set aliases
 `@` → `apps/web/src` and `next/link` → a plain `<a>` stub, `jsx: automatic`, `format: esm`.

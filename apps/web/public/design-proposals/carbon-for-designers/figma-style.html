@@ -5,13 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Carbon for designers · Option A (Figma style)</title>
 <style>
-    @font-face { font-family: "Neue Montreal"; src: local("Neue Montreal Regular"); font-weight: 400; font-display: swap; }
-    @font-face { font-family: "Neue Montreal"; src: local("Neue Montreal Medium"); font-weight: 500; font-display: swap; }
-
     :root { --ink: #0c0c0d; --paper: #ffffff; --magenta: #d4136f; }
     * { box-sizing: border-box; }
     html, body { margin: 0; background: var(--paper); color: var(--ink); }
-    body { font-family: "Neue Montreal", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    body { font-family: var(--landing-font); -webkit-font-smoothing: antialiased; }
 
     /* Hero stays pinned while the gradient reveal plays over it */
     .hero { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; background: var(--paper); z-index: 0; }
@@ -67,7 +64,7 @@
     .orb-hub { scale: 0; transition: scale .7s cubic-bezier(.34, 1.4, .64, 1); }
     .agents-on .orb-hub { scale: 1; transition-delay: .25s; }
     .orb-stage { position: absolute; left: 0; top: 0; width: 720px; height: 400px; transform-origin: 0 0;
-                 font: 500 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: -.15px; color: #0b0b0c; }
+                 font: 500 15px/1 var(--landing-font); letter-spacing: -.15px; color: #0b0b0c; }
     .orb-stage svg, .orb-stage canvas { position: absolute; left: 0; top: 0; width: 720px; height: 400px; overflow: visible; pointer-events: none; }
     .orb-pulse path { fill: none; stroke-width: 2.2; stroke-dasharray: 6.85 482.1; }
     .orb-disc { position: absolute; left: 0; top: 0; border-radius: 50%; display: grid; place-items: center; padding: 0; cursor: pointer;
@@ -75,7 +72,6 @@
                 background: none; border: 0; transform-origin: 50% 50%; will-change: transform; }
     .orb-disc svg { position: static; width: 38%; height: 38%; }
     .orb-hub { left: 308px; top: 148px; width: 104px; height: 104px; cursor: default; color: #f8382a; z-index: 91; }   /* between back and front satellites */
-    .orb-hub svg { width: 37.5%; height: 37.5%; }
     .orb-name { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 7.2px; font-size: 15.12px; white-space: nowrap; pointer-events: none;
                 color: #f2f2ef; opacity: 0; translate: -6px 0; transition: opacity .24s ease-in, translate .24s ease-in; }
     .orb-name::before { content: ""; width: 7.91px; height: 7.91px; background: #f8382a; }
@@ -99,7 +95,8 @@
     .nav-dark .nav { color: var(--text); }
 
     .logo { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 20px; letter-spacing: -.03em; text-decoration: none; color: inherit; }
-    .logo-svg { display: block; height: 22px; width: auto; }  /* logo from carbonhq.sh, colour follows the text */
+    .nav-wordmark { display: block; height: 22px; width: auto; transition: filter .4s; }
+    .nav-dark .nav-wordmark { filter: invert(1); }
     .nav-links { display: flex; gap: 28px; font-size: 15px; }
     .nav-links a { color: inherit; text-decoration: none; opacity: .7; transition: opacity .2s; }
     .nav-links a:hover { opacity: 1; }
@@ -211,10 +208,10 @@
     .fs-txt b { display: block; color: var(--text); font-weight: 500; }   /* the title, then the grey line straight under it: no gap */
     @media (max-width: 860px) { .fs-grid { grid-template-columns: 1fr; } .fs-card:nth-child(n) { margin-top: 0; } }
     /* The three highlight frames, animated from a clock: overlays drawn over Carbon's UI (fx- names keep them apart from the hero's own cursors) */
-    .fx-ov { position: absolute; inset: 0; pointer-events: none; font-family: Geist, ui-sans-serif, system-ui, sans-serif; z-index: 2; }
+    .fx-ov { position: absolute; inset: 0; pointer-events: none; font-family: var(--landing-font); z-index: 2; }
     .fx-ov > * { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
     .fx-cur svg { position: absolute; left: -3px; top: -3px; width: 20px; height: 20px; overflow: visible; }
-    .fx-cur span { position: absolute; left: 13px; top: 15px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff; font: 500 11px/15px Geist, system-ui, sans-serif; white-space: nowrap; }
+    .fx-cur span { position: absolute; left: 13px; top: 15px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff; font: 500 11px/15px var(--landing-font); white-space: nowrap; }
     .fx-caret { display: inline-block; width: 1.5px; height: 1em; margin-left: 1px; vertical-align: -.15em; background: #ededed; }
     .fx-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px 3px 3px; border-radius: 6px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); font: 11px/1.2 "Geist Mono", ui-monospace, Menlo, monospace; color: #cfcfcf; }
     .fx-chip u { width: 26px; height: 18px; border-radius: 3px; background: #fbfaf7; position: relative; overflow: hidden; }
@@ -228,7 +225,7 @@
     .fx-drop { border: 1.5px dashed #168bf0; background: rgba(22,139,240,.08); border-radius: 10px; }
     /* the circled-logo frame: a website on Carbon's canvas, its header starting 30% down */
     [data-run="pinLogo"] { background: #141416; background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); background-size: 16px 16px; }
-    .fx-site { position: absolute; left: 0; top: 0; width: 640px; height: 900px; background: #fbfaf7; color: #211914; transform-origin: 0 0; font-family: "Neue Montreal", "Helvetica Neue", Arial, sans-serif; }
+    .fx-site { position: absolute; left: 0; top: 0; width: 640px; height: 900px; background: #fbfaf7; color: #211914; transform-origin: 0 0; font-family: var(--landing-font); }
     .fx-flabel { position: absolute; left: 0; bottom: 100%; margin-bottom: 8px; font: 11px/1 "Geist Mono", ui-monospace, Menlo, monospace; color: rgba(242,242,239,.6); white-space: nowrap; transform-origin: 0 100%; }
     .fx-head { display: flex; align-items: center; height: 64px; padding: 0 28px; border-bottom: 1px solid #ece6dc; font-size: 14px; }
     .fx-head nav { margin-left: auto; display: flex; gap: 26px; color: #6d625a; } .fx-head nav span { display: inline; }
@@ -236,7 +233,7 @@
     .fx-logo { position: relative; height: 30px; display: flex; align-items: center; }
     .fx-logo[data-v="0"] { font: italic 400 24px/1 Georgia, "Times New Roman", serif; letter-spacing: -.02em; }
     .fx-logo[data-v="1"] { gap: 8px; font-weight: 500; font-size: 19px; letter-spacing: -.03em; }
-    .fx-logo[data-v="1"] i { width: 28px; height: 28px; border-radius: 50%; background: #ef5a3c; color: #fff; display: grid; place-items: center; font: 600 16px/1 "Neue Montreal", Arial, sans-serif; font-style: normal; }
+    .fx-logo[data-v="1"] i { width: 28px; height: 28px; border-radius: 50%; background: #ef5a3c; color: #fff; display: grid; place-items: center; font: 600 16px/1 var(--landing-font); font-style: normal; }
     .fx-logo[data-v="2"] { font-weight: 600; font-size: 13px; letter-spacing: .3em; }
     .fx-logo[data-v="3"] { padding: 0 14px; border-radius: 999px; background: #211914; color: #fbfaf7; font-size: 15px; letter-spacing: -.01em; }
     .fx-pop { animation: fxPop .32s cubic-bezier(.2, .9, .3, 1.2); }
@@ -265,12 +262,12 @@
     .dn-ring canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
     .dn-ring b { position: relative; z-index: 1; font-weight: 500; text-shadow: 0 0 18px #121212, 0 0 6px #121212; }
     .dn-l { color: var(--mute); font-size: 18px; font-weight: 500; line-height: 1.25; letter-spacing: -.01em; max-width: 11ch; }   /* the feature cards' text size */
-    .dn-note { width: 284px; padding: 16px 16px 14px; border-radius: 12px; background: #1f1f22; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 14px 34px rgba(0,0,0,.5); font-family: Geist, system-ui, sans-serif; }
+    .dn-note { width: 284px; padding: 16px 16px 14px; border-radius: 12px; background: #1f1f22; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 14px 34px rgba(0,0,0,.5); font-family: var(--landing-font); }
     .dn-note p { margin: 0; font-size: 14px; line-height: 1.45; color: #ededed; }
     /* each writer's cursor hovers by their comment, their picture beside their name in the tag */
     .dn-cur { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; z-index: 2; }
     .dn-cur svg { position: absolute; left: -3px; top: -3px; width: 18px; height: 18px; overflow: visible; }
-    .dn-cur span { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 5px; padding: 2px 8px 2px 2px; border-radius: 4px 11px 11px 11px; background: var(--c); color: #fff; font: 500 11px/16px Geist, system-ui, sans-serif; white-space: nowrap; }
+    .dn-cur span { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 5px; padding: 2px 8px 2px 2px; border-radius: 4px 11px 11px 11px; background: var(--c); color: #fff; font: 500 11px/16px var(--landing-font); white-space: nowrap; }
     .dn-cur span img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
     .dn-fine { margin: 0; color: #55586a; font-size: 12px; }
     .rise .dn-note, .rise .dn-fig { opacity: 0; transform: translateY(12px); transition: opacity 1.2s cubic-bezier(.22, .61, .36, 1), transform 1.5s cubic-bezier(.22, .61, .36, 1); }
@@ -281,10 +278,10 @@
     /* FAQ */
     .faq h2 { margin: 0 0 clamp(40px, 6vw, 72px); font-weight: 500; font-size: clamp(30px, 3.6vw, 52px); line-height: 1.04; letter-spacing: -.035em; }
     /* the FAQ as pins on a drawing of the Design workspace window */
-    .fq-cv { position: relative; height: 600px; width: calc(100vw - 200px); margin-left: calc(50% - 50vw + 100px);   /* almost the screen's width, 100px in from each edge */ font-family: Geist, system-ui, sans-serif; }
+    .fq-cv { position: relative; height: 600px; width: calc(100vw - 200px); margin-left: calc(50% - 50vw + 100px);   /* almost the screen's width, 100px in from each edge */ font-family: var(--landing-font); }
     .fq-parts { position: absolute; left: 0; top: 90px; display: block; transform-origin: 0 0; }
     /* a pin is a comment bubble with its number and question; its pointed corner sits on the spot it's about */
-    .fq-pin { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 8px; white-space: nowrap; width: max-content; transition: background .2s, box-shadow .2s; padding: 7px 12px 8px 7px; background: var(--pin, #168bf0); color: #fff; border: 0; box-shadow: 0 0 0 2px #fff, 0 10px 26px rgba(0,0,0,.45); font: 500 13px/1.3 Geist, system-ui, sans-serif; text-align: left; cursor: pointer; transition: scale .2s, background .2s; }
+    .fq-pin { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 8px; white-space: nowrap; width: max-content; transition: background .2s, box-shadow .2s; padding: 7px 12px 8px 7px; background: var(--pin, #168bf0); color: #fff; border: 0; box-shadow: 0 0 0 2px #fff, 0 10px 26px rgba(0,0,0,.45); font: 500 13px/1.3 var(--landing-font); text-align: left; cursor: pointer; transition: scale .2s, background .2s; }
     .fq-pin b { flex: none; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.22); display: grid; place-items: center; font-size: 11px; font-weight: 600; }
     .fq-pin.fq-up-r { border-radius: 14px 14px 14px 0; } .fq-pin.fq-up-l { border-radius: 14px 14px 0 14px; } .fq-pin.fq-dn-r { border-radius: 0 14px 14px 14px; } .fq-pin.fq-dn-l { border-radius: 14px 0 14px 14px; }
     .fq-pin .fq-q { display: block; min-width: 0; } .fq-pin .fq-q > span:first-child { display: block; white-space: nowrap; } .fq-pin .fq-a { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .5s cubic-bezier(.16,1,.3,1), opacity .35s ease; }
@@ -397,7 +394,7 @@
               font: 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); white-space: nowrap; overflow: hidden; }
     .code-l code { font: inherit; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }   /* the whole command, wrapping if it must */
     .code-l code i { font-style: normal; color: var(--mute-l); }
-    .code-l button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--paper); font: inherit; font-family: "Neue Montreal", sans-serif; font-size: 14px; cursor: pointer; }
+    .code-l button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--paper); font: inherit; font-family: var(--landing-font); font-size: 14px; cursor: pointer; }
     .mail label { display: block; font-size: 13px; color: var(--mute-l); margin-bottom: 4px; }
     .mail-row { display: flex; align-items: center; gap: 10px; }
     .mail-row input { height: 48px; padding: 0 16px; border: 1px solid #d9dae0; border-radius: 999px; }
@@ -417,7 +414,7 @@
     .footer .big h2 { margin: 0; max-width: 9ch; font-weight: 500; font-size: clamp(44px, 5vw, 96px); line-height: .98; letter-spacing: -.045em; }
     .pills { display: flex; flex-wrap: wrap; gap: 14px; margin-top: clamp(28px, 3vw, 44px); }
     .pill-o { display: inline-flex; align-items: center; gap: 16px; height: 54px; padding: 0 26px; border: 1px solid var(--ink); border-radius: 999px;
-              color: var(--ink); font: 500 13px/1 "Neue Montreal", sans-serif; letter-spacing: .1em; text-transform: uppercase; transition: background .25s, color .25s; }
+              color: var(--ink); font: 500 13px/1 var(--landing-font); letter-spacing: .1em; text-transform: uppercase; transition: background .25s, color .25s; }
     .pill-o:hover { background: var(--ink); color: var(--paper); }
     .pill-o span { font-size: 16px; letter-spacing: 0; }
     /* sits 225px in from the right edge of the screen (text still left-aligned) */
@@ -429,7 +426,7 @@
     .footer .links a:hover { background-size: 100% 1px; }
     .footer .mark { margin-top: auto; padding-top: clamp(60px, 8vh, 120px); width: 100%; }   /* full bleed: edge of screen to edge of screen */
     .wordmark { grid-column: 1 / -1; display: block; width: 100%; }
-    /* Spans the full-bleed wordmark: left and right edges line up with the ink of the C and the n (set from the drawing) */
+    /* Align the footer text with the visible artwork. */
     .footer .bottom { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; padding: 18px var(--wm-r, var(--margin)) 0 var(--wm-l, var(--margin));
                       font-size: 14px; color: var(--ink); }
     .footer .bottom > :nth-child(2) { justify-self: center; }
@@ -476,7 +473,7 @@
     .xh .who svg { position: absolute; left: -2px; top: -2px; width: 20px; height: 20px; overflow: visible; }
     .xh .who path { fill: var(--c); stroke: #121212; stroke-width: 1.2; stroke-linejoin: round; }
     .xh .who span { position: absolute; left: 14px; top: 16px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff;
-                    font: 500 12px/16px ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: nowrap; }
+                    font: 500 12px/16px var(--landing-font); white-space: nowrap; }
     .xh .who[style*="#f2f2ef"] span, .xh .sel[style*="#f2f2ef"] b { color: #121212; }   /* white "You" tags take dark text */
     /* Once the crosshair pass brings the grid in, it stays as the dark middle's background (same 40px cells, fixed to the
        screen so it lines up with the pinned one), and fades out as the hand-back gradient arrives. Named "xgrid": the card
@@ -503,7 +500,7 @@
     .board-cursors .bw svg { position: absolute; left: -2px; top: -2px; width: 18px; height: 18px; overflow: visible; }
     .board-cursors .bw path { fill: var(--c); stroke: #121212; stroke-width: 1.2; stroke-linejoin: round; }
     .board-cursors .bw span { position: absolute; left: 12px; top: 14px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff;
-                              font: 500 11px/15px ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: nowrap; }
+                              font: 500 11px/15px var(--landing-font); white-space: nowrap; }
     /* what an agent is working on: its selection outline, a typing indicator on its tag, and a fill palette for colour picks */
     .board-cursors .bsel { position: absolute; left: 0; top: 0; border: 1.5px solid var(--c); border-radius: 2px; opacity: 0; will-change: transform; }
     .board-cursors .bsel::after { content: ''; position: absolute; width: 5px; height: 5px; right: -3.5px; bottom: -3.5px; background: #fff; border: 1.5px solid var(--c); }
@@ -532,7 +529,7 @@
 <div class="grid-overlay"><div class="g12"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div></div>
 
 <header class="nav">
-    <a class="logo" href="/" aria-label="Carbon home"><svg class="logo-svg" viewBox="30 80 1415 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Carbon"><path d="M35.6162 90.4109H90.4107L145.205 145.205H200V90.4109H254.794L309.589 145.205H364.383V309.589H309.589L254.794 254.794H200V309.589H145.205L90.4107 254.794H35.6162V90.4109ZM90.4107 145.205L145.205 200H200V254.794H145.205L90.4107 200V145.205ZM200 145.205H254.794L309.589 200V254.794L254.794 200H200V145.205Z" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"></path><path d="M527.6 311.8C508.2 311.8 491.1 307.4 476.3 298.6C461.5 289.6 449.9 276.9 441.5 260.5C433.1 243.9 428.9 224 428.9 200.8C428.9 178 433 158.3 441.2 141.7C449.4 124.9 460.9 112 475.7 103C490.5 93.8 507.9 89.2 527.9 89.2C555.1 89.2 576.2 96 591.2 109.6C606.2 123 616 141.8 620.6 166L579.8 168.1C577.2 154.1 571.6 143.1 563 135.1C554.4 127.1 542.7 123.1 527.9 123.1C515.9 123.1 505.5 126.3 496.7 132.7C487.9 139.1 481.1 148.1 476.3 159.7C471.5 171.3 469.1 185 469.1 200.8C469.1 216.8 471.5 230.6 476.3 242.2C481.3 253.6 488.2 262.4 497 268.6C505.8 274.8 516 277.9 527.6 277.9C543.4 277.9 555.6 273.6 564.2 265C573 256.2 578.6 244.2 581 229L621.8 231.1C619 247.7 613.6 262.1 605.6 274.3C597.6 286.3 587 295.6 573.8 302.2C560.8 308.6 545.4 311.8 527.6 311.8ZM698.539 310.6C681.739 310.6 668.239 306.8 658.039 299.2C647.839 291.4 642.739 280.6 642.739 266.8C642.739 253 647.039 242.2 655.639 234.4C664.239 226.6 677.339 221 694.939 217.6L748.039 207.1C748.039 195.7 745.439 187.2 740.239 181.6C735.039 175.8 727.339 172.9 717.139 172.9C707.939 172.9 700.639 175.1 695.239 179.5C690.039 183.7 686.439 189.8 684.439 197.8L645.439 196C648.639 179 656.439 166 668.839 157C681.239 147.8 697.339 143.2 717.139 143.2C739.939 143.2 757.139 149 768.739 160.6C780.539 172 786.439 188.4 786.439 209.8V268C786.439 272.2 787.139 275.1 788.539 276.7C790.139 278.3 792.439 279.1 795.439 279.1H800.539V307C799.339 307.4 797.339 307.7 794.539 307.9C791.939 308.1 789.239 308.2 786.439 308.2C779.839 308.2 773.939 307.2 768.739 305.2C763.539 303 759.539 299.3 756.739 294.1C753.939 288.7 752.539 281.4 752.539 272.2L755.839 274.6C754.239 281.6 750.739 287.9 745.339 293.5C740.139 298.9 733.539 303.1 725.539 306.1C717.539 309.1 708.539 310.6 698.539 310.6ZM706.339 282.7C714.939 282.7 722.339 281 728.539 277.6C734.739 274.2 739.539 269.5 742.939 263.5C746.339 257.5 748.039 250.4 748.039 242.2V233.2L706.639 241.6C698.039 243.4 691.839 246.1 688.039 249.7C684.439 253.1 682.639 257.6 682.639 263.2C682.639 269.4 684.639 274.2 688.639 277.6C692.839 281 698.739 282.7 706.339 282.7ZM825.477 307V146.8H861.477L862.977 191.2L859.677 190.6C862.077 175.2 866.577 164.1 873.177 157.3C879.977 150.3 889.177 146.8 900.777 146.8H915.477V179.8H900.477C892.277 179.8 885.477 181 880.077 183.4C874.677 185.8 870.577 189.6 867.777 194.8C865.177 199.8 863.877 206.4 863.877 214.6V307H825.477ZM1026.42 310.6C1015.22 310.6 1005.42 308.2 997.02 303.4C988.82 298.6 982.42 291.9 977.82 283.3L976.92 307H940.32V94H978.72V169.6C983.12 162.2 989.42 156 997.62 151C1005.82 145.8 1015.42 143.2 1026.42 143.2C1040.22 143.2 1052.12 146.7 1062.12 153.7C1072.32 160.5 1080.12 170.2 1085.52 182.8C1091.12 195.2 1093.92 209.9 1093.92 226.9C1093.92 243.9 1091.12 258.7 1085.52 271.3C1080.12 283.7 1072.32 293.4 1062.12 300.4C1052.12 307.2 1040.22 310.6 1026.42 310.6ZM1017.72 279.4C1028.72 279.4 1037.52 274.8 1044.12 265.6C1050.72 256.2 1054.02 243.3 1054.02 226.9C1054.02 210.3 1050.72 197.4 1044.12 188.2C1037.72 179 1029.02 174.4 1018.02 174.4C1009.82 174.4 1002.72 176.5 996.72 180.7C990.92 184.7 986.42 190.6 983.22 198.4C980.22 206.2 978.72 215.7 978.72 226.9C978.72 237.7 980.22 247.1 983.22 255.1C986.42 262.9 990.92 268.9 996.72 273.1C1002.52 277.3 1009.52 279.4 1017.72 279.4ZM1193.32 310.6C1177.52 310.6 1163.62 307.2 1151.62 300.4C1139.82 293.4 1130.62 283.6 1124.02 271C1117.62 258.4 1114.42 243.7 1114.42 226.9C1114.42 209.9 1117.62 195.2 1124.02 182.8C1130.62 170.2 1139.82 160.5 1151.62 153.7C1163.62 146.7 1177.52 143.2 1193.32 143.2C1209.12 143.2 1222.92 146.7 1234.72 153.7C1246.52 160.5 1255.62 170.2 1262.02 182.8C1268.62 195.2 1271.92 209.9 1271.92 226.9C1271.92 243.7 1268.62 258.4 1262.02 271C1255.62 283.6 1246.52 293.4 1234.72 300.4C1222.92 307.2 1209.12 310.6 1193.32 310.6ZM1193.32 279.4C1205.72 279.4 1215.22 274.8 1221.82 265.6C1228.62 256.4 1232.02 243.5 1232.02 226.9C1232.02 210.5 1228.62 197.7 1221.82 188.5C1215.22 179.1 1205.72 174.4 1193.32 174.4C1180.92 174.4 1171.32 179.1 1164.52 188.5C1157.72 197.7 1154.32 210.5 1154.32 226.9C1154.32 243.5 1157.72 256.4 1164.52 265.6C1171.32 274.8 1180.92 279.4 1193.32 279.4ZM1301.55 307V146.8H1336.35L1337.85 191.8L1333.35 190C1334.95 178.8 1338.25 169.8 1343.25 163C1348.25 156.2 1354.35 151.2 1361.55 148C1368.75 144.8 1376.65 143.2 1385.25 143.2C1397.05 143.2 1406.95 145.8 1414.95 151C1423.15 156.2 1429.35 163.4 1433.55 172.6C1437.75 181.6 1439.85 192.1 1439.85 204.1V307H1401.45V216.4C1401.45 207.4 1400.55 199.8 1398.75 193.6C1396.95 187.4 1393.95 182.7 1389.75 179.5C1385.75 176.1 1380.35 174.4 1373.55 174.4C1363.35 174.4 1355.15 178 1348.95 185.2C1342.95 192.4 1339.95 202.8 1339.95 216.4V307H1301.55Z" fill="currentColor"></path></svg></a>
+    <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
     <nav class="nav-links"><a href="/design-workspace">Workspace</a><a href="/docs">Docs</a><a href="/changelog">Changelog</a></nav>
     <div class="nav-cta"><a class="btn btn-solid" href="/download">Download</a></div>
 </header>
@@ -561,7 +558,7 @@
             <div class="orb-stage" id="orbStage">
                 <canvas id="orbStrings"></canvas>
                 <svg class="orb-pulse" id="orbPulse"></svg>
-                <div class="orb-disc orb-hub"><svg viewBox="30 85 340 230"><path d="M35.6162 90.4109H90.4107L145.205 145.205H200V90.4109H254.794L309.589 145.205H364.383V309.589H309.589L254.794 254.794H200V309.589H145.205L90.4107 254.794H35.6162V90.4109ZM90.4107 145.205L145.205 200H200V254.794H145.205L90.4107 200V145.205ZM200 145.205H254.794L309.589 200V254.794L254.794 200H200V145.205Z" fill="currentColor" fill-rule="evenodd"/></svg></div>
+                <div class="orb-disc orb-hub" aria-hidden="true"></div>
             </div>
         </div>
         <!-- The full product demo: the onboarding.canvas design workspace from carbonhq.sh/design-workspace's hero, drawn in after the crosshair pass -->
@@ -678,7 +675,7 @@
                 </div>
                 <nav class="links"><a href="/docs">Docs</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/matthieu-pm/carbonhq">GitHub</a></nav>
             </div>
-            <div class="mark"><canvas class="wordmark" id="wordmark" aria-label="Carbon"></canvas></div>
+            <div class="mark"><canvas class="wordmark" id="wordmark" width="1320" height="240" role="img" aria-label="Carbon"></canvas></div>
             <div class="bottom" id="footBottom"><span>©2026 — Carbon</span><span>Design and code in one place</span><span>Free and open source</span></div>
         </footer>
     </div>
@@ -821,7 +818,7 @@
             Claude: '<g stroke="#e7815f" stroke-width="2.2" stroke-linecap="round">' + [0, 30, 60, 90, 120, 150].map(a => `<line x1="12" y1="2.5" x2="12" y2="21.5" transform="rotate(${a} 12 12)"/>`).join('') + '</g>',
             Codex: '<rect x="2" y="4" width="20" height="16" rx="5" fill="#6b7cff"/><path d="M7 9.5l3 2.5-3 2.5M12 15h5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>',
             Mistral: '<rect x="1.0" y="1.0" width="4.4" height="4.4" fill="#ffd800"/><rect x="18.6" y="1.0" width="4.4" height="4.4" fill="#ffd800"/><rect x="1.0" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="5.4" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="14.2" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="18.6" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="1.0" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="5.4" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="9.8" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="14.2" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="18.6" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="1.0" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="9.8" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="18.6" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="1.0" y="18.6" width="4.4" height="4.4" fill="#e10500"/><rect x="18.6" y="18.6" width="4.4" height="4.4" fill="#e10500"/>',
-            Figma: '<circle cx="9" cy="5" r="3.2" fill="#f24e1e"/><circle cx="15" cy="5" r="3.2" fill="#ff7262"/><circle cx="9" cy="12" r="3.2" fill="#a259ff"/><circle cx="15" cy="12" r="3.2" fill="#1abcfe"/><circle cx="9" cy="19" r="3.2" fill="#0acf83"/>',
+            Pi: '<g transform="scale(.03)" fill="#7c3aed"><path fill-rule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"/><path d="M517.36 400H634.72V634.72H517.36Z"/></g>',
             Gemini: '<path d="M12 1C12.6 7 17 11.4 23 12C17 12.6 12.6 17 12 23C11.4 17 7 12.6 1 12C7 11.4 11.4 7 12 1Z" fill="#4f8dff"/>',
         };
         const sats = Object.keys(ICON).map((name, i) => {
@@ -848,11 +845,12 @@
         const GN = 420, GLOBE = Array.from({ length: GN }, (_, i) => { const y = 1 - (i + .5) / (GN / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
         const TILT = .5, cT = Math.cos(TILT), sT = Math.sin(TILT), LIGHT = [-.45, .6, .66], DOTK = Math.sqrt(170 / GN);
         const turn = (p, ang) => { const ca = Math.cos(ang), sa = Math.sin(ang), x = p[0] * ca + p[2] * sa, z = -p[0] * sa + p[2] * ca; return [x, p[1] * cT - z * sT, p[1] * sT + z * cT]; };
-        function logoMask(svgMarkup, viewBox) {
+        function logoMask(src) {
             return new Promise(resolve => {
                 const N = 96, cv = document.createElement('canvas'); cv.width = cv.height = N; const img = new Image();
                 img.onload = () => { const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, N, N); resolve({ N, d: g.getImageData(0, 0, N, N).data }); };
-                img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${N}" height="${N}">${svgMarkup}</svg>`);
+                img.onerror = () => resolve(null);
+                img.src = src;
             });
         }
         function drawGlobe(g, S, ang, mask, ink) {
@@ -874,16 +872,19 @@
             }
         }
         const globes = [];
-        function addGlobe(el, svgMarkup, viewBox, size, phase) {
+        function addGlobe(el, src, size, phase) {
             const cv = document.createElement('canvas'), px = Math.round(size * 2.2); cv.width = cv.height = px;
             cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
-            el.querySelector('svg').style.display = 'none'; el.append(cv);
+            el.replaceChildren(cv);
             const G = { g: cv.getContext('2d'), S: px, phase, mask: null }; globes.push(G);
-            logoMask(svgMarkup, viewBox).then(m => G.mask = m);
+            logoMask(src).then(m => G.mask = m);
         }
         const hubEl = stage.querySelector('.orb-hub');
-        addGlobe(hubEl, `<path d="${hubEl.querySelector('path').getAttribute('d')}" fill="#8e8e94" fill-rule="evenodd"/>`, '30 85 340 230', 104, 0);
-        sats.forEach((s, i) => addGlobe(s.el, ICON[s.name], '0 0 24 24', BASE * 1.08, i * 1.3));
+        addGlobe(hubEl, '/icon.svg', 104, 0);
+        sats.forEach((s, i) => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96">${ICON[s.name]}</svg>`;
+            addGlobe(s.el, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), BASE * 1.08, i * 1.3);
+        });
         let spin = 0, last = performance.now(), active = null, since = 0, hovered = null, intro = 0;
         const DWELL = 4500, SPEED = .29 / 1000, PULSE = 280 / 1000, PERIOD = 6.85 + 482.1;
         function setActive(s) { if (active === s) return; active = s; since = performance.now(); }
@@ -1037,22 +1038,18 @@
         }
     }
 
-    // Wordmark: "Carbon" set full width, dots smaller toward the top like light falling on it
+    const wordmarkImage = document.querySelector('.nav-wordmark');
     const wm = document.getElementById('wordmark');
     const mask = document.createElement('canvas'), mctx = mask.getContext('2d', { willReadFrequently: true });
     let maskData = null, mw = 0, mh = 0;
     function buildMask() {
-        const w = wm.clientWidth; if (!w) return;
-        mctx.font = `500 100px "Neue Montreal", "Helvetica Neue", sans-serif`;
-        if ('letterSpacing' in mctx) mctx.letterSpacing = '-5px';
-        const tw = mctx.measureText('Carbon').width, size = 100 * w / tw;
-        mw = Math.ceil(w); mh = Math.ceil(size * .78); mask.width = mw; mask.height = mh;
-        mctx.font = `500 ${size}px "Neue Montreal", "Helvetica Neue", sans-serif`;
-        if ('letterSpacing' in mctx) mctx.letterSpacing = (-.05 * size) + 'px';
-        mctx.textBaseline = 'alphabetic'; mctx.fillStyle = '#000'; mctx.clearRect(0, 0, mw, mh);
-        mctx.fillText('Carbon', -size * .02, mh * .97);
+        const w = wm.clientWidth; if (!w || !wordmarkImage.naturalWidth) return;
+        mw = Math.ceil(w);
+        mh = Math.ceil(w * wordmarkImage.naturalHeight / wordmarkImage.naturalWidth);
+        mask.width = mw; mask.height = mh;
+        mctx.drawImage(wordmarkImage, 0, 0, mw, mh);
         maskData = mctx.getImageData(0, 0, mw, mh).data;
-        // find where the letters' ink actually starts and ends, and align the line under it to that
+        // The SVG viewBox includes side bearings that the footer should skip.
         let minX = mw, maxX = 0;
         for (let x = 0; x < mw; x++) for (let y = 0; y < mh; y += 2) if (maskData[(y * mw + x) * 4 + 3] > 40) { if (x < minX) minX = x; if (x > maxX) maxX = x; break; }
         const fb = document.getElementById('footBottom');
@@ -1077,10 +1074,12 @@
             (function step(now) { const k = Math.min(1, (now - t0) / 1400); draw(1 - Math.pow(1 - k, 3)); if (k < 1) requestAnimationFrame(step); })(t0);
         }, { threshold: .25 }).observe(el);
     }
-    document.fonts.ready.then(() => {
+    function initWordmark() {
         buildMask(); drawWordmark(0);
         playIntro(wm, drawWordmark);
-    });
+    }
+    if (wordmarkImage.complete) initWordmark();
+    else wordmarkImage.addEventListener('load', initWordmark, { once: true });
     let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { buildMask(); drawWordmark(1); }, 120); });
 
     // ── Get started: dot morph, driven by the scroll ──
@@ -1089,6 +1088,7 @@
     // ball (with the four lines either side) → "Get started" → three molecules (180°, 120°, 109.5°).
     (() => {
         const pin = document.getElementById('startPin'), cv = document.getElementById('startCv');
+        const landingFont = getComputedStyle(document.body).fontFamily;
         const LINES = [{ t: 'Get started', c: [12, 12, 13] }];
         const N = 1600, G = Array.from({ length: N }, (_, i) => { const y = 1 - (i + .5) / (N / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
         const cT = Math.cos(.5), sT = Math.sin(.5), LT = [-.45, .6, .66], DK = Math.sqrt(170 / N) * 1.25;
@@ -1184,9 +1184,9 @@
             tw = W; th = H;
             targets = LINES.map(L => {
                 const c = document.createElement('canvas'); c.width = W; c.height = H; const o = c.getContext('2d', { willReadFrequently: true });
-                let fs = Math.min(W * .1, H * .16); o.font = `500 ${fs}px "Neue Montreal", "Helvetica Neue", sans-serif`;
+                let fs = Math.min(W * .1, H * .16); o.font = `500 ${fs}px ${landingFont}`;
                 const w = o.measureText(L.t).width; if (w > W * .86) fs *= W * .86 / w;
-                o.font = `500 ${fs}px "Neue Montreal", "Helvetica Neue", sans-serif`; if ('letterSpacing' in o) o.letterSpacing = (-.04 * fs) + 'px';
+                o.font = `500 ${fs}px ${landingFont}`; if ('letterSpacing' in o) o.letterSpacing = (-.04 * fs) + 'px';
                 o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(L.t, W / 2, H / 2);   // centred, like the orb; the molecules form on the same line
                 const d = o.getImageData(0, 0, W, H).data, step = Math.max(3, Math.round(fs / 22)), pts = [];
                 for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) if (d[(y * W + x) * 4 + 3] > 128) pts.push([x, y]);
@@ -1282,7 +1282,7 @@
     let t0 = 0, raf = 0, phase = 'idle', mounted = false, lastT = 0, revAt = 0;
     const rel = r => { const s = stage.getBoundingClientRect(); return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height }; };
     const unionR = rs => { const x = Math.min(...rs.map(r => r.x)), y = Math.min(...rs.map(r => r.y)); return { x, y, w: Math.max(...rs.map(r => r.x + r.w)) - x, h: Math.max(...rs.map(r => r.y + r.h)) - y }; };
-    const AGENT = { You: '#f2f2ef', Carbon: '#8a9aff', Claude: '#d97757', Codex: '#6b7cff', Mistral: '#fa500f', Figma: '#a259ff', Gemini: '#4f8dff' };
+    const AGENT = { You: '#f2f2ef', Carbon: '#8a9aff', Claude: '#d97757', Codex: '#6b7cff', Mistral: '#fa500f', Pi: '#7c3aed', Gemini: '#4f8dff' };
     const who = () => ['You', ...[...document.querySelectorAll('.orb-disc')].map(el => el.getAttribute('aria-label') || 'Carbon')];
     // the headline's visible text only: "Design" plus the word now showing (the other word is parked above, out of view)
     function headRect() {
@@ -1405,13 +1405,13 @@
 <script type="module">
     // Edit beat (scroll-triggered, time-based, scroll locked while they work), after "You're the director":
     //  Claude, Codex and Gemini each put a caret at the end of a line, backspace it one character at a time and type the next line;
-    //  Mistral selects the prototype and drags it off the right edge; Figma drags the next visual in from the right.
+    //  Mistral selects the prototype and drags it off the right edge; Pi drags the next visual in from the right.
     //  Scrolling back plays it the other way (retype the old lines, drag the visual out, drag the prototype back).
     const hero = document.getElementById('hero'), xh = document.getElementById('xh'), stage = hero;
     const lines = [...document.querySelectorAll('#stageCopy .ln')], protoHost = document.querySelector('#stageDemo dev-demo'), visual = document.getElementById('stageVisual');
     const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), L = (a, b, k) => a + (b - a) * k;
     const rel = r => { const s = stage.getBoundingClientRect(); return { x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height }; };
-    const AG = [['Claude', '#d97757'], ['Codex', '#6b7cff'], ['Gemini', '#4f8dff'], ['Mistral', '#fa500f'], ['Figma', '#a259ff']];
+    const AG = [['Claude', '#d97757'], ['Codex', '#6b7cff'], ['Gemini', '#4f8dff'], ['Mistral', '#fa500f'], ['Pi', '#7c3aed']];
     // the box an agent selects: the prototype's own window (inside its shadow root), the board's frames; never clipped to the screen
     const rectOf = el => {
         const w = el === protoHost && el.shadowRoot && el.shadowRoot.querySelector('[data-app-window]');
@@ -1533,12 +1533,12 @@
 <script type="module">
     // The launch board: Carbon's eight screen sizes (from carbonhq.sh/design-workspace's board), just the frames and their labels.
     // When the board arrives, eight agents each drag one screen in from the right. Three stay and edit it live, every size following as they type:
-    // Claude retypes the headline (in the Keynote frame), Figma turns the accent colour (on the Story), Gemini changes the background
+    // Claude retypes the headline (in the Keynote frame), Pi turns the accent colour (on the Story), Gemini changes the background
     // (on the Landing). Then they put it back, and the edits loop.
     const host = document.getElementById('boardDemo'), box = host.parentElement, curLayer = document.getElementById('boardCursors'), visual = document.getElementById('stageVisual');
     const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), L = (a, b, k) => a + (b - a) * k;
     // one agent per screen, in the board's order: Landing, Keynote, Story, iPhone, Watch, iPad, Poster, Post
-    const BRING = [['Gemini', '#4f8dff'], ['Claude', '#d97757'], ['Figma', '#a259ff'], ['Codex', '#6b7cff'], ['Mistral', '#fa500f'], ['Carbon', '#8a9aff'], ['Kimi', '#1783ff'], ['Grok', '#e7e7e4']];
+    const BRING = [['Gemini', '#4f8dff'], ['Claude', '#d97757'], ['Pi', '#7c3aed'], ['Codex', '#6b7cff'], ['Mistral', '#fa500f'], ['Carbon', '#8a9aff'], ['Kimi', '#1783ff'], ['Grok', '#e7e7e4']];
     const EDITORS = { Claude: 1, Codex: 3 };              // two stay and take turns: one rewrites the text and the background, the other the accent; between jobs they look around the board
     const H0 = 'Ship the screen you sketched.', H1 = 'Design every size at once.';
     const BG0 = [251, 250, 247], BG1 = [16, 22, 42], INK0 = [33, 25, 20], INK1 = [242, 242, 239];
@@ -1602,7 +1602,7 @@
     }
     const textAt = (sch, u) => { let out = sch.from, last = -9; for (const [t, x] of sch.ev) { if (t > u) break; out = x; last = t; } return [out, last]; };
     const SCH = [humanType(H0, H1, 7), humanType(H1, H0, 23)];
-    // one pass: Claude rewrites the headline, then Figma picks a new accent, then Claude a new background. The next pass puts it all back.
+    // one pass: Claude rewrites the headline, then Pi picks a new accent, then Claude a new background. The next pass puts it all back.
     const HS = .8, HE = HS + Math.max(...SCH.map(x => x.end)), CS = HE + 1.6, CC = CS + 2.6, BS = CC + 1.8, BC = BS + 2.6, PASS = BC + 2.2;
     // per-screen drag character (fixed seed, so it plays the same each time): delay, duration, approach angle (start height), arc, shake, tilt
     const rnd = (n => () => (n = (n * 16807) % 2147483647) / 2147483647)(42);
