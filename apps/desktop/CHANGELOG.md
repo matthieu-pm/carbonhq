@@ -22,6 +22,17 @@ reads:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
 
+## 0.31.16 · 2026-12-04 · beta
+
+### New
+
+- **Project icons.** Pick a preset or upload an image for each project in Settings → Profiles. It shows in the sidebar.
+
+### Improved
+
+- **Sidebar hover cards stay shut when you only pass over a row**, and moving toward an open card no longer swaps it. The first card opens faster.
+- **The running-agent orb sits on the minimized composer's rim**, so it no longer crowds the chat button.
+
 ## 0.31.15 · 2026-12-03 · beta
 
 ### New
