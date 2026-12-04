@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 
-import { Closing } from "@/components/home/Closing";
 import { MarketingFooter } from "@/components/home/MarketingFooter";
 import { Title } from "@/components/home/Section";
 import { MarketingNav } from "@/components/home/MarketingNav";
@@ -156,7 +155,7 @@ export default function Roadmap() {
           </section>
         </div>
       </main>
-      <Closing footer={<MarketingFooter />} />
+      <MarketingFooter />
     </div>
   );
 }
