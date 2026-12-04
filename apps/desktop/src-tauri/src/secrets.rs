@@ -32,6 +32,8 @@ pub struct Handoff {
     pub cwd: String,
     pub expires_at: i64,
     pub state: String,
+    /// Epoch ms the request left `pending`/`running`, so a client can tell a fresh outcome from an old one.
+    pub settled_at: Option<i64>,
     pub message: Option<String>,
     pub output: Option<String>,
     pub exit_code: Option<i32>,
@@ -118,6 +120,7 @@ fn finish(session: &str, id: &str, state: &str, message: Option<String>, sink: &
         .filter(|r| r.session_id == session)
     {
         r.state = state.into();
+        r.settled_at = Some(now());
         r.message = message;
         r.browser = None;
     }
@@ -188,6 +191,7 @@ pub async fn request(request: SecretRequest, sink: &Sink) -> Result<Value, Strin
                 cwd: cwd.to_string_lossy().into_owned(),
                 expires_at: now() + TTL,
                 state: "pending".into(),
+                settled_at: None,
                 message: None,
                 output: None,
                 exit_code: None,
@@ -349,6 +353,7 @@ fn decide(session: &str, id: &str, state: &str, sink: &Sink) -> Result<(), Strin
             return Err("This hand-off has already been answered.".into());
         }
         r.state = state.into();
+        r.settled_at = Some(now());
         r.browser = None;
     }
     changed(session, sink);
@@ -718,6 +723,7 @@ mod tests {
             cwd: "/tmp".into(),
             expires_at: now() + TTL,
             state: "pending".into(),
+            settled_at: None,
             message: None,
             output: None,
             exit_code: None,
