@@ -1,0 +1,23 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Carbon",
+    "identifier": "carbonhq.sh",
+    "documentationUrl": "https://carbonhq.sh/docs"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:carbonhq.sh:skill:carbon-cli",
+      "displayName": "Carbon CLI Agent Skill",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
+      "url": "https://carbonhq.sh/.well-known/agent-skills/carbon/SKILL.md",
+      "description": "Use the Carbon CLI to coordinate coding-agent sessions and work with project issues, Pages, and canvases.",
+      "representativeQueries": [
+        "Start a Carbon coding-agent session in its own Git worktree.",
+        "Send a follow-up instruction to an existing Carbon session.",
+        "Link the current Carbon session to a Linear issue.",
+        "Inspect the layers of a Carbon design canvas."
+      ]
+    }
+  ]
+}

@@ -23,6 +23,13 @@ const config: NextConfig = {
         headers: [{ key: "Link", value: links.join(", ") }],
       },
       {
+        source: "/.well-known/ai-catalog.json",
+        headers: [
+          { key: "Content-Type", value: "application/json" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
         source: "/((?!api(?:/|$)|ingest(?:/|$)|_next(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
         headers: [{ key: "Vary", value: "Accept" }],
       },
