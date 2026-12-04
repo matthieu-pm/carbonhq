@@ -18,6 +18,8 @@ export type SecretHandoff = {
   cwd: string;
   expiresAt: number;
   state: "pending" | "running" | "used" | "failed" | "denied" | "cancelled" | "expired";
+  /// Epoch ms; absent from servers older than the 15s linger.
+  settledAt?: number | null;
   message: string | null;
   keepFile: boolean;
   keepBlocked: string | null;

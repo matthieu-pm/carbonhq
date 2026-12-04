@@ -67,8 +67,9 @@ export type SecretRequestView = {
 /// The agent asking for a credential it must not see.
 ///
 /// Sits where the permission card sits and blocks the agent the same way, but
-/// unlike that card it stays after the answer: the settled one-line summary is
-/// the record of what went where, and it never holds a value.
+/// unlike that card it stays briefly after the answer: the settled one-line
+/// summary says what went where, never holds a value, and `SecretRequests`
+/// drops it after 15s.
 ///
 /// Values exist only in the DOM. Inputs are uncontrolled, read once on submit
 /// and cleared in the same tick, so no React state, draft store or re-render
