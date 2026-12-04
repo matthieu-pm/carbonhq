@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
+// Bundled rather than read from disk: /.well-known/search parses it per
+// request, and the Cloudflare copy of the site has no filesystem to read from.
+import changelog from "../../../desktop/CHANGELOG.md?raw";
 
 /// The desktop app's changelog, read at build time. The app fetches the parsed
 /// result from `/changelog.json`, so this is the one parser — the app holds
@@ -101,9 +102,7 @@ export function parseChangelog(md: string, mediaBase = MEDIA_BASE): Release[] {
   return releases.filter((release) => release.version !== "Unreleased");
 }
 
-/// The whole file, parsed. Next runs this at build, with cwd at `apps/web`.
+/// The whole file, parsed.
 export function loadChangelog(): Release[] {
-  return parseChangelog(
-    readFileSync(path.join(process.cwd(), "../desktop/CHANGELOG.md"), "utf8"),
-  );
+  return parseChangelog(changelog);
 }

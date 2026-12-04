@@ -3,6 +3,7 @@ import { estimateTokens } from "markdown-for-agents/tokens";
 import type { NextRequest } from "next/server";
 import { withAgentFrontMatter } from "@/lib/agent-discovery";
 import { SITE } from "@/lib/links";
+import { cloudflareSelf, fetchSelf } from "@/lib/self-fetch";
 
 function acceptsMarkdown(accept: string) {
   return accept.split(",").some((range) => {
@@ -40,7 +41,8 @@ export async function proxy(request: NextRequest) {
   if (request.method !== "GET" && request.method !== "HEAD") return;
   if (!acceptsMarkdown(request.headers.get("accept") ?? "")) return;
 
-  const url = pageUrl(request);
+  // The binding only ever reaches this worker, so the request's own URL is safe there.
+  const url = cloudflareSelf() ? new URL(request.nextUrl.href) : pageUrl(request);
   if (!url) return;
 
   const headers = new Headers({ Accept: "text/html" });
@@ -48,7 +50,7 @@ export async function proxy(request: NextRequest) {
   if (cookie) headers.set("cookie", cookie);
 
   try {
-    const html = await fetch(url, {
+    const html = await fetchSelf(url, {
       headers,
       redirect: "manual",
       signal: AbortSignal.timeout(8000),

@@ -1,4 +1,5 @@
 import { SITE } from "@/lib/links";
+import { fetchSelf } from "@/lib/self-fetch";
 
 export const DOCS_MCP_URL = `${SITE}/mcp`;
 
@@ -21,9 +22,10 @@ export const MCP_DISCOVERY_HEADERS = {
 /// Read only published Carbon docs so MCP tools and readiness use the same source.
 export async function readPublishedDocs(path: string, mediaType: string) {
   try {
-    const response = await fetch(`${SITE}${path}`, {
+    const response = await fetchSelf(`${SITE}${path}`, {
       headers: { Accept: mediaType },
-      redirect: "error",
+      // Not "error": Cloudflare's fetch refuses it. A redirect is never ok, so it still reads as unavailable.
+      redirect: "manual",
       signal: AbortSignal.timeout(8000),
     });
     if (response.ok && response.headers.get("content-type")?.split(";")[0] === mediaType) {

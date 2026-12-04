@@ -11,9 +11,13 @@ const config: NextConfig = {
   // In a workspace, Next traces from whichever lockfile it finds first and
   // guesses wrong; the desktop app's own tree is not this site's root.
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
-  outputFileTracingIncludes: {
-    "/.well-known/search": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
-    "/.well-known/search/status": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
+  // Files read at request time are bundled, never read from disk: the
+  // Cloudflare copy of the site has no filesystem.
+  turbopack: {
+    rules: {
+      "*.md": { condition: { query: "?raw" }, type: "text" },
+      "*.txt": { condition: { query: "?raw" }, type: "text" },
+    },
   },
   async headers() {
     const links = ['</llms.txt>; rel="describedby"', API_CATALOG_LINK, '</.well-known/ard.json>; rel="ard"'];
@@ -49,10 +53,15 @@ const config: NextConfig = {
   // desktop's `POSTHOG_HOST` — a rewrite is static config, and a region move
   // is two strings here and a redeploy either way.
   async rewrites() {
-    return [
+    // Rewrites onto public/ files run before the filesystem check: on
+    // Cloudflare that is the only phase where a rewritten path can find its
+    // file, and each target must also be in wrangler.jsonc's run_worker_first.
+    const beforeFiles = [
       // The ARD manifest's legacy name, which older consumers still read.
       { source: "/.well-known/ai-catalog.json", destination: "/.well-known/ard.json" },
       { source: "/figma-style", destination: "/design-proposals/carbon-for-designers/figma-style.html" },
+    ];
+    const afterFiles = [
       {
         source: "/ingest/static/:path*",
         destination: "https://us-assets.i.posthog.com/static/:path*",
@@ -63,9 +72,11 @@ const config: NextConfig = {
             // No trailing slash: `blume dev` redirects `/docs/` to `/docs`,
             // which comes back here and loops.
             { source: "/docs", destination: DOCS_ORIGIN },
-            { source: "/docs/:path*", destination: `${DOCS_ORIGIN}/:path*` },          ]
+            { source: "/docs/:path*", destination: `${DOCS_ORIGIN}/:path*` },
+          ]
         : []),
     ];
+    return { beforeFiles, afterFiles, fallback: [] };
   },
   async redirects() {
     return [
