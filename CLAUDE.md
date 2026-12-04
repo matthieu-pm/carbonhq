@@ -246,6 +246,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [update-rail.html](apps/desktop/demo/update-rail.html) mounts the real rail with the blue update button above usage, and the sidebar's update row beside it, in every update state: none, downloading with and without a size, ready, blocked by a running turn, and a failed install.
 
+[changelog-credits.html](apps/desktop/demo/changelog-credits.html) mounts Settings → Changelog over a faked feed (CBN-336): roadmap vote counts under items, a Contributors row of GitHub handles and a plain name, and a release shaped like a feed from before credits.
+
 [profiles.html](apps/desktop/demo/profiles.html) mounts profile settings and the footer switcher with saved demo profiles, for icon and color selection, keyboard access and overflow at different sidebar widths.
 
 [main-font.html](apps/desktop/demo/main-font.html) mounts the real font picker beside interface, chat and code samples. Its **Run keyboard checks** button verifies IME confirmation, WebKit's composition Enter, unmatched searches and keyboard selection.

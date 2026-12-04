@@ -6,7 +6,7 @@ carbonhq.com/changelog and the app's Settings → Changelog are built from this
 file, so it is what a release says about itself — not a second description of
 it. GitHub's generated commit list is appended below it.
 
-Format, which the site's parser ([changelog.ts](../web/src/lib/changelog.ts))
+Format, which the site's parser ([changelog-parse.ts](../web/src/lib/changelog-parse.ts))
 reads:
 
 - `## <version> · <date> · notify` — date is `YYYY-MM-DD`. `notify` raises a
@@ -21,6 +21,17 @@ reads:
 - An image or video goes on its own line, indented under its item:
   `![](changelog/servers.mp4)`. The file lives in `apps/web/public/changelog/`
   and is served by carbonhq.com.
+- An item that shipped a roadmap card names it on its own line, indented under
+  the item: `[voters](https://carbonhq.sh/roadmap#<card>)`, where `<card>` is
+  the card's `art` in `apps/web/src/app/roadmap/items.ts`. `pnpm credits`
+  writes the count in: `[42 voters](…)`. A line with no count shows nothing.
+- `### Contributors` closes a release with one line of names, comma-separated.
+  `@login` is a GitHub account; anything else is a plain name, for someone
+  credited by hand. `pnpm credits` adds the release's git authors and keeps
+  every name already there.
+- Run `pnpm credits [version]` from `apps/desktop` before tagging. It reads the
+  roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
+  freezes the counts here.
 
 ## 0.31.17 · 2026-12-04 · beta
 

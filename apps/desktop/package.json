@@ -10,6 +10,7 @@
     "build": "tsc && vite build",
     "test": "node scripts/bundle-canvas-agent.mjs --check && vitest run && node --test scripts/verify-mcp-pi.mjs",
     "preview": "vite preview",
+    "credits": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON scripts/credits.mjs",
     "tauri": "node scripts/tauri.mjs",
     "app": "node scripts/tauri.mjs dev",
     "install:app": "./scripts/install.sh",

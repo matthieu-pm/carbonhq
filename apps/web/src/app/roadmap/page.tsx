@@ -52,7 +52,8 @@ function Card({ item }: { item: Item }) {
   const status = STATUS[item.status];
   return (
     <li
-      className={`flex min-w-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e0e0f] light:border-black/10 light:bg-white ${item.wide ? "sm:col-span-2" : ""}`}
+      id={item.art}
+      className={`flex min-w-0 scroll-mt-24 flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e0e0f] light:border-black/10 light:bg-white ${item.wide ? "sm:col-span-2" : ""}`}
     >
       <div className={r.stage}>
         {VOTABLE.has(item.status) && <Vote id={item.art} title={item.title} />}
