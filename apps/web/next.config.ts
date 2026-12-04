@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { API_CATALOG_LINK } from "./src/lib/api-catalog";
 import { DOCS_ORIGIN } from "./src/lib/docs-origin";
 
 if (!DOCS_ORIGIN) console.warn("DOCS_ORIGIN is unset: /docs will 404 on this build.");
@@ -12,9 +13,10 @@ const config: NextConfig = {
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   outputFileTracingIncludes: {
     "/.well-known/search": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
+    "/.well-known/search/status": ["./public/llms.txt", "../desktop/CHANGELOG.md"],
   },
   async headers() {
-    const links = ['</llms.txt>; rel="describedby"'];
+    const links = ['</llms.txt>; rel="describedby"', API_CATALOG_LINK];
     if (DOCS_ORIGIN) links.push('</docs/llms.txt>; rel="describedby"');
 
     return [
