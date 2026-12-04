@@ -1108,9 +1108,10 @@ impl SessionManager {
                 return Err(e);
             }
 
-            if task_creation.is_some() {
-                app.emit(crate::orchestration::SESSION_CREATED, &item).ok();
-            }
+            // Announced now, not once `send_msg` returns: the spawn and first
+            // prompt below take seconds, and every other client would draw no
+            // row until then. Callers announce again with the final entry.
+            app.emit(crate::orchestration::SESSION_CREATED, &item).ok();
 
             // Reported here rather than at the top of this block, where the
             // harness is already known: everything between the two can still
