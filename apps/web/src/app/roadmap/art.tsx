@@ -15,10 +15,10 @@ import { IssueRow } from "@/components/app/Issue";
 import { PrRow } from "@/components/app/Panel";
 import { ProfileSwitcher } from "@/components/app/ProfileSwitcher";
 import { Keys, SessionRow } from "@/components/app/Sidebar";
-import { Checkout, CommentBox, FrameLabel, Pin, Selected, Toolbar, Well } from "@/app/design-workspace/_components/kit";
+import { Checkout, CommentBox, FrameLabel, Pin, Selected, Toolbar, Well } from "@/components/design/kit";
 import hm from "@/components/home/motion.module.css";
 import { PlayWhenVisible } from "@/components/home/PlayWhenVisible";
-import { Fit } from "@/app/design-workspace/_components/Fit";
+import { Fit } from "@/components/design/Fit";
 import r from "./art.module.css";
 
 /// The roadmap's card art: one short scene per card, on the homepage's clock

@@ -2,12 +2,18 @@ import { LINKEDIN, REPO, X_PROFILE } from "@/lib/links";
 import { FooterWordmark } from "./FooterWordmark";
 import styles from "./marketing-footer.module.css";
 
+// The homepage draws this same footer in static HTML (apple-style.html), so a change here goes there too.
 const LINKS = [
+  { label: "Home", href: "/" },
   { label: "Docs", href: "/docs" },
   { label: "Changelog", href: "/changelog" },
   { label: "Roadmap", href: "/roadmap" },
   { label: "Font", href: "/font" },
-  { label: "llms.txt", href: "/llms.txt" },
+];
+
+const SOCIAL = [
+  { label: "LinkedIn", href: LINKEDIN },
+  { label: "X", href: X_PROFILE },
   { label: "GitHub", href: REPO },
 ];
 
@@ -18,8 +24,9 @@ export function MarketingFooter() {
         <div className={styles.social}>
           <h2>Keep up with Carbon</h2>
           <nav className={styles.pills} aria-label="Social links">
-            <a href={LINKEDIN}>LinkedIn <span aria-hidden="true">↗</span></a>
-            <a href={X_PROFILE}>X <span aria-hidden="true">↗</span></a>
+            {SOCIAL.map(({ label, href }) => (
+              <a key={href} href={href}>{label} <span aria-hidden="true">↗</span></a>
+            ))}
           </nav>
         </div>
         <nav className={styles.links} aria-label="Footer">
@@ -28,7 +35,10 @@ export function MarketingFooter() {
       </div>
       <div className={styles.mark}><FooterWordmark /></div>
       <div className={styles.bottom}>
-        <span>©{new Date().getFullYear()} — Carbon</span>
+        <span className={styles.legal}>
+          ©{new Date().getFullYear()} — Carbon
+          <a href="/llms.txt">llms.txt</a>
+        </span>
         <span>build what&apos;s next</span>
         <span>Free and open source</span>
       </div>

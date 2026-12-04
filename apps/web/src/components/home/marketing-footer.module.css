@@ -98,6 +98,13 @@
 }
 
 .bottom > :first-child { padding-inline-start: 16px; }
+
+.legal { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.legal a {
+  background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
+  transition: background-size .3s;
+}
+.legal a:hover { background-size: 100% 1px; }
 .bottom > :nth-child(2) { justify-self: center; }
 .bottom > :last-child { justify-self: end; }
 

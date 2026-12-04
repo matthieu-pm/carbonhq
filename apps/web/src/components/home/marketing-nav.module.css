@@ -1,0 +1,21 @@
+/* The homepage's `.ap-edge.top` (apple-style.html), kept in step with it: three
+   layers, each blurring more and reaching less far down, so content softens
+   away under the nav rather than meeting a bar. */
+.edge {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: max(7.5vh, 100%);
+  pointer-events: none;
+}
+
+.edge i {
+  position: absolute;
+  inset: 0;
+  -webkit-backdrop-filter: blur(var(--b));
+  backdrop-filter: blur(var(--b));
+}
+
+.edge i:nth-child(1) { --b: 2px; -webkit-mask: linear-gradient(#000, transparent 100%); mask: linear-gradient(#000, transparent 100%); }
+.edge i:nth-child(2) { --b: 6px; -webkit-mask: linear-gradient(#000, transparent 66%); mask: linear-gradient(#000, transparent 66%); }
+.edge i:nth-child(3) { --b: 14px; -webkit-mask: linear-gradient(#000, transparent 33%); mask: linear-gradient(#000, transparent 33%); }

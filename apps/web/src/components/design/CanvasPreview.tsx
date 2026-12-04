@@ -1,8 +1,8 @@
 "use client";
 
 import { cx, type PreviewNavigation } from "@/components/app/Window";
-import { DesignPreview, PIN } from "../_shared/DesignPreview";
-import { BASE, click, type, useScene, type Message, type Step } from "../_shared/scene";
+import { DesignPreview, PIN } from "./DesignPreview";
+import { BASE, click, type, useScene, type Message, type Step } from "./scene";
 
 const COMMENT = "Make it full width, clear of the home bar.";
 const SENT: Message = { from: "user", text: COMMENT, x: PIN[0], y: PIN[1] };

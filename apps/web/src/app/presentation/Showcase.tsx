@@ -8,7 +8,6 @@ import styles from "./showcase.module.css";
 
 const pages = {
   "website-coding": { path: "/", title: "Carbon homepage" },
-  "website-design": { path: "/preview/design-workspace", title: "Design workspace previews" },
   game: { path: "/game", title: "Tower Shift game" },
 } as const;
 

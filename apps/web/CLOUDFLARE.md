@@ -51,6 +51,15 @@ carbon secret command --purpose "Store the site's Resend secrets on Cloudflare" 
   --field RESEND_WELCOME_TEMPLATE_ID -- node apps/web/scripts/cloudflare-secrets.mjs
 ```
 
+The roadmap's upvotes (CBN-332) live in Upstash Redis, reached over HTTPS so both hosts count into one store. Vercel's Upstash integration sets `KV_REST_API_URL` and `KV_REST_API_TOKEN` there; the worker needs the same two, through the same script:
+
+```bash
+carbon secret command --purpose "Store the roadmap vote store on Cloudflare" \
+  --field KV_REST_API_URL --field KV_REST_API_TOKEN -- node apps/web/scripts/cloudflare-secrets.mjs
+```
+
+Without them the vote buttons draw nothing and the rest of the page is unchanged.
+
 Plain settings sit in `wrangler.jsonc`'s `vars`. A new environment variable on Vercel needs its twin here, or the Cloudflare copy runs without it.
 
 ## What differs on Cloudflare
