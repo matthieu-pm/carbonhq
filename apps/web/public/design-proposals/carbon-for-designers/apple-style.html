@@ -364,13 +364,15 @@
     .way header { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute-l); }   /* "01 · On your Mac", read as one label */
     .way header b { font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
     .way h3 { margin: 40px 0 10px; font-weight: 500; font-size: clamp(22px, 1.9vw, 28px); letter-spacing: -.025em; line-height: 1.1; }
-    /* 01 is the main action; 02 and 03 step back */
-    .way-primary h3 { font-size: clamp(30px, 2.9vw, 44px); letter-spacing: -.035em; line-height: 1.02; }
+    /* all three titles rest alike; the hovered one comes up large and in full ink */
     .ways .way p { color: var(--ink); opacity: .5; }   /* secondary options' descriptions at 50% */
     .ways .way-primary p { opacity: .7; }              /* the main option's at 70% */
-    .ways .way:not(.way-primary) h3 { opacity: .75; }  /* secondary titles at 75% */
-    .ways .way h3, .ways .way p { transition: opacity .3s; }
-    .ways .way:hover h3 { opacity: 1; }                  /* hovered: same strength as option 01 */
+    /* each title is laid out at the large size and scaled down at rest: animating font-size re-laid the text out every frame and it wobbled */
+    .ways .way h3 { font-size: clamp(30px, 2.9vw, 44px); letter-spacing: -.035em; line-height: 1.02; white-space: nowrap;
+                    opacity: .75; transform: scale(.65); transform-origin: 50% 100%;
+                    transition: opacity .3s, transform .4s cubic-bezier(.22, .8, .25, 1); }
+    .ways .way p { transition: opacity .3s; }
+    .ways .way:hover h3 { opacity: 1; transform: none; }
     .ways .way:hover p { opacity: .7; }
     /* secondary buttons and the email field rest on the light field border, and go near-black while their column is hovered */
     .ways .btn-outline { border-color: #d9dae0; transition: border-color .3s, background-color .2s, color .2s; }
@@ -832,6 +834,7 @@
                                       transform: none; pointer-events: auto; transition: none; }
         .ways .way::before { content: none; }
         .ways .way p { min-height: 0; }
+        .ways .way h3, .ways .way:hover h3 { font-size: clamp(22px, 1.9vw, 28px); letter-spacing: -.025em; line-height: 1.1; transform: none; }   /* stacked and left-aligned: no grow on hover */
         .ways .way .act { margin-top: 16px; min-width: 0; }
         .ways .mail-row { width: 100%; max-width: 420px; justify-content: flex-start; }
         .ways .way .hint { text-align: left; }
