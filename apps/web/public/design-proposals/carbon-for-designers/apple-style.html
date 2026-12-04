@@ -1401,7 +1401,8 @@
         // so the hill begins just below the screen and rises from the first scroll
         const peakH = vh * (-.12 + 3.66 * Math.pow(p, 1.7));
         const q = Math.max(0, p - .2);                    // where the reference would be for width, profile and blur
-        const sigma = vw * (.307 + .36 * q);
+        // width follows height on portrait screens, or a phone gets a tall spike that never reaches its edges
+        const sigma = Math.max(vw, vh * 1.2) * (.307 + .36 * q);
         const n = 1.75 + 1.2 * Math.min(q, 1);
         const base = OVER + vh, cx = cw / 2;
         const profile = Array.from({ length: Math.floor((cw + 8) / 8) + 1 }, (_, i) => Math.exp(-Math.pow(Math.abs(i * 8 - cx) / sigma, n)));
