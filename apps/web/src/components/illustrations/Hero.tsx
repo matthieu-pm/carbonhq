@@ -34,7 +34,7 @@ import {
   Turn,
   UserBubble,
 } from "@/components/app/Chat";
-import Window from "@/components/app/Window";
+import Window, { type PreviewNavigation } from "@/components/app/Window";
 import type { Workspace } from "@/components/app/WorkspaceSwitch";
 import { ClaudeGlyph } from "@/components/ClaudeGlyph";
 import { GreptileGlyph } from "@/components/GreptileGlyph";
@@ -112,11 +112,12 @@ type MergeState = "open" | "confirming" | "merging" | "merged";
 /// does — open another session, answer the one waiting on a question, start a
 /// task, flip the panel's tabs, open the dev server's tab, merge the PR.
 /// `startX` is where a phone's sideways scroll opens; 0 opens on the sidebar.
-export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspaceChange, presentation }: {
+export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspaceChange, presentation, previewNavigation }: {
   className?: string;
   startX?: number;
   onWorkspaceChange?: (workspace: Workspace) => void;
   presentation?: { focus: "window" | "agents" | "pr" | "local"; modelPicker: ReactNode };
+  previewNavigation?: PreviewNavigation;
 }) {
   const [selected, setSelected] = useState<string>("background");
   const [view, setView] = useState<"chat" | "browser">("chat");
@@ -251,9 +252,10 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
     order={summaryOrder} onOrderChange={setSummaryOrder} onOpen={openSummaryPanel} onHide={() => setSummaryOpen(false)} hidden={hiddenSummaryItems} onHiddenChange={setHiddenSummaryItems} />;
 
   return (
-    <ScaledWindow {...desktopHeroWindow} startX={startX} className={`${s.scene} ${className ?? ""}`}>
+    <ScaledWindow {...desktopHeroWindow} minScale={previewNavigation ? 0 : desktopHeroWindow.minScale} startX={startX} className={`${s.scene} ${className ?? ""}`}>
       <Window
         interactive
+        previewNavigation={previewNavigation}
         onWorkspaceChange={onWorkspaceChange}
         contentClassName={s.content}
         sidebarOpen={sidebarOpen}

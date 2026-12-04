@@ -1,6 +1,6 @@
 "use client";
 
-import { cx } from "@/components/app/Window";
+import { cx, type PreviewNavigation } from "@/components/app/Window";
 import { DesignPreview, PIN } from "../_shared/DesignPreview";
 import { BASE, click, type, useScene, type Message, type Step } from "../_shared/scene";
 
@@ -31,9 +31,13 @@ const STAGES = [
   ["04", "Canvas chat", "The agent reads the picture"],
 ] as const;
 
-export function CanvasPreview({ windowOnly = false }: { windowOnly?: boolean }) {
+export function CanvasPreview({ windowOnly = false, canvasNavigation = false, previewNavigation }: {
+  windowOnly?: boolean;
+  canvasNavigation?: boolean;
+  previewNavigation?: PreviewNavigation;
+}) {
   const ctl = useScene(BASE, STEPS);
-  if (windowOnly) return <DesignPreview ctl={ctl} compactPanel="chat" hero />;
+  if (windowOnly) return <DesignPreview ctl={ctl} compactPanel="chat" hero canvasNavigation={canvasNavigation} previewNavigation={previewNavigation} />;
 
   const { state } = ctl;
   const stage = state.messages.length ? 3 : state.commentOpen || state.pin ? (state.commentText ? 2 : 1) : state.tool === "Pen" || state.ink ? 0 : -1;

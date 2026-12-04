@@ -5,13 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Carbon for designers · Option B (Apple style)</title>
 <style>
-    @font-face { font-family: "Neue Montreal"; src: local("Neue Montreal Regular"); font-weight: 400; font-display: swap; }
-    @font-face { font-family: "Neue Montreal"; src: local("Neue Montreal Medium"); font-weight: 500; font-display: swap; }
-
     :root { --ink: #0c0c0d; --paper: #ffffff; --magenta: #d4136f; }
     * { box-sizing: border-box; }
     html, body { margin: 0; background: var(--paper); color: var(--ink); }
-    body { font-family: "Neue Montreal", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    body { font-family: var(--landing-font); -webkit-font-smoothing: antialiased; }
 
     /* Hero stays pinned while the gradient reveal plays over it */
     .hero { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; background: var(--paper); z-index: 0; }
@@ -24,29 +21,28 @@
         font-weight: 500; font-size: clamp(52px, 11.5vw, 230px); line-height: .92; letter-spacing: -.045em;
     }
     .headline .line { display: inline-block; white-space: nowrap; }
-    /* The swapping word: two words stacked in a clipped box, width eases between them */
-    /* Both words share one grid cell, so the box takes its baseline from the text itself.
+    /* The words share one grid cell so the box takes its baseline from the text.
        Clipped with clip-path, not overflow (overflow: hidden would move the baseline to the box's bottom edge). */
-    .swap { display: inline-grid; justify-items: start; vertical-align: baseline; text-align: left;
+    .swap { --active-word: 0; display: inline-grid; justify-items: start; vertical-align: baseline; text-align: left;
             clip-path: inset(-.2em -.04em -.3em 0); transition: width .7s cubic-bezier(.7, 0, .2, 1); }
-    .swap > span { grid-area: 1 / 1; white-space: nowrap; transition: transform .7s cubic-bezier(.7, 0, .2, 1); }
-    .swap .w-life   { transform: translateY(0); }
-    .swap .w-design { transform: translateY(160%); }
-    .swapped .swap .w-life   { transform: translateY(-160%); }
-    .swapped .swap .w-design { transform: translateY(0); }
+    .swap > span { grid-area: 1 / 1; white-space: nowrap; transform: translateY(calc((var(--word-index) - var(--active-word)) * 160%));
+                   transition: transform .7s cubic-bezier(.7, 0, .2, 1); }
+    .swap > span:nth-child(1) { --word-index: 0; }
+    .swap > span:nth-child(2) { --word-index: 1; }
+    .swap > span:nth-child(3) { --word-index: 2; }
 
     /* Halftone molecule, in front of the text */
     #molecule { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; display: block; pointer-events: none; }
 
     /* Gradient reveal: the hero is pinned for a stretch of scroll while a banded hill
        rises from the bottom and swells until its dark core fills the screen */
-    .reveal { position: relative; height: 335vh; }   /* Option B: the hero stops holding as soon as "Design with agents" swaps in, then scrolls on with the page */   /* stays pinned a while after going dark, as in the reference */
+    .reveal { position: relative; height: 335vh; }   /* Option B: the hero stops holding as soon as "Build with agents" swaps in, then scrolls on with the page */   /* stays pinned a while after going dark, as in the reference */
     #design-demo { position: absolute; top: calc(230vh + 4px); }
 
     /* "Build anything": sits on the dark once the hill has filled the screen.
        Measured from the reference: triggers just after full dark, a 0.15s pause, then the line
        rises out of a clipped mask from 125% below, 0.75s, ease-out (quart). Reverses on scroll back. */
-    /* "Design anything" sits centred on its own; scrolling on swaps it to "Design with agents",
+    /* "Build what's next" sits centred on its own; scrolling on swaps it to "Build with agents",
        the headline rises and the orbit animates in beneath it */
     .dark-scene { position: absolute; inset: 0; z-index: 3; pointer-events: none; --oh: min(51vw, 600px, 58vh); }
     .dark-scene .build { position: absolute; left: 0; right: 0; top: 50%; translate: 0 -50%; transition: translate 1s cubic-bezier(.65, 0, .35, 1); }
@@ -67,7 +63,7 @@
     .orb-hub { scale: 0; transition: scale .7s cubic-bezier(.34, 1.4, .64, 1); }
     .agents-on .orb-hub { scale: 1; transition-delay: .25s; }
     .orb-stage { position: absolute; left: 0; top: 0; width: 720px; height: 400px; transform-origin: 0 0;
-                 font: 500 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: -.15px; color: #0b0b0c; }
+                 font: 500 15px/1 var(--landing-font); letter-spacing: -.15px; color: #0b0b0c; }
     .orb-stage svg, .orb-stage canvas { position: absolute; left: 0; top: 0; width: 720px; height: 400px; overflow: visible; pointer-events: none; }
     .orb-pulse path { fill: none; stroke-width: 2.2; stroke-dasharray: 6.85 482.1; }
     .orb-disc { position: absolute; left: 0; top: 0; border-radius: 50%; display: grid; place-items: center; padding: 0; cursor: pointer;
@@ -75,7 +71,6 @@
                 background: none; border: 0; transform-origin: 50% 50%; will-change: transform; }
     .orb-disc svg { position: static; width: 38%; height: 38%; }
     .orb-hub { left: 308px; top: 148px; width: 104px; height: 104px; cursor: default; color: #f8382a; z-index: 91; }   /* between back and front satellites */
-    .orb-hub svg { width: 37.5%; height: 37.5%; }
     .orb-name { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 7.2px; font-size: 15.12px; white-space: nowrap; pointer-events: none;
                 color: #f2f2ef; opacity: 0; translate: -6px 0; transition: opacity .24s ease-in, translate .24s ease-in; }
     .orb-name::before { content: ""; width: 7.91px; height: 7.91px; background: #f8382a; }
@@ -99,17 +94,18 @@
     .nav-dark .nav { color: var(--text); }
 
     .logo { display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 20px; letter-spacing: -.03em; text-decoration: none; color: inherit; }
-    .logo-svg { display: block; height: 22px; width: auto; }  /* logo from carbonhq.sh, colour follows the text */
+    .nav-wordmark { display: block; height: 22px; width: auto; transition: filter .4s; }
+    .nav-dark .nav-wordmark { filter: invert(1); }
     .nav-links { display: flex; gap: 28px; font-size: 15px; }
     .nav-links a { color: inherit; text-decoration: none; opacity: .7; transition: opacity .2s; }
     .nav-links a:hover { opacity: 1; }
     .nav-cta { display: flex; gap: 10px; align-items: center; }
     .btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 999px; font-family: inherit; font-weight: 500; font-size: 15px; line-height: 1; text-decoration: none; cursor: pointer; border: 1px solid transparent; transition: transform .2s, background .3s, color .3s, border-color .3s; }
+    .download-icon { width: 16px; height: 16px; flex: none; fill: currentColor; }
     .btn:hover { transform: translateY(-1px); }
     .btn-solid { background: var(--ink); color: var(--paper); }
     .btn-line { border-color: color-mix(in srgb, currentColor 25%, transparent); color: inherit; background: transparent; }
     .nav-dark .nav .btn-solid { background: var(--text); color: var(--ink); }
-    @media (max-width: 760px) { .nav-links { display: none; } }
 
     /* Hero footer row, like the reference's intro copy and buttons, kept small so the headline leads */
     .hero-foot { position: absolute; left: clamp(20px, 3vw, 40px); right: clamp(20px, 3vw, 40px); bottom: clamp(20px, 3vw, 36px); z-index: 1;
@@ -211,10 +207,10 @@
     .fs-txt b { display: block; color: var(--text); font-weight: 500; }   /* the title, then the grey line straight under it: no gap */
     @media (max-width: 860px) { .fs-grid { grid-template-columns: 1fr; } .fs-card:nth-child(n) { margin-top: 0; } }
     /* The three highlight frames, animated from a clock: overlays drawn over Carbon's UI (fx- names keep them apart from the hero's own cursors) */
-    .fx-ov { position: absolute; inset: 0; pointer-events: none; font-family: Geist, ui-sans-serif, system-ui, sans-serif; z-index: 2; }
+    .fx-ov { position: absolute; inset: 0; pointer-events: none; font-family: var(--landing-font); z-index: 2; }
     .fx-ov > * { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
     .fx-cur svg { position: absolute; left: -3px; top: -3px; width: 20px; height: 20px; overflow: visible; }
-    .fx-cur span { position: absolute; left: 13px; top: 15px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff; font: 500 11px/15px Geist, system-ui, sans-serif; white-space: nowrap; }
+    .fx-cur span { position: absolute; left: 13px; top: 15px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff; font: 500 11px/15px var(--landing-font); white-space: nowrap; }
     .fx-caret { display: inline-block; width: 1.5px; height: 1em; margin-left: 1px; vertical-align: -.15em; background: #ededed; }
     .fx-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px 3px 3px; border-radius: 6px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); font: 11px/1.2 "Geist Mono", ui-monospace, Menlo, monospace; color: #cfcfcf; }
     .fx-chip u { width: 26px; height: 18px; border-radius: 3px; background: #fbfaf7; position: relative; overflow: hidden; }
@@ -228,7 +224,7 @@
     .fx-drop { border: 1.5px dashed #168bf0; background: rgba(22,139,240,.08); border-radius: 10px; }
     /* the circled-logo frame: a website on Carbon's canvas, its header starting 30% down */
     [data-run="pinLogo"] { background: #141416; background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); background-size: 16px 16px; }
-    .fx-site { position: absolute; left: 0; top: 0; width: 640px; height: 900px; background: #fbfaf7; color: #211914; transform-origin: 0 0; font-family: "Neue Montreal", "Helvetica Neue", Arial, sans-serif; }
+    .fx-site { position: absolute; left: 0; top: 0; width: 640px; height: 900px; background: #fbfaf7; color: #211914; transform-origin: 0 0; font-family: var(--landing-font); }
     .fx-flabel { position: absolute; left: 0; bottom: 100%; margin-bottom: 8px; font: 11px/1 "Geist Mono", ui-monospace, Menlo, monospace; color: rgba(242,242,239,.6); white-space: nowrap; transform-origin: 0 100%; }
     .fx-head { display: flex; align-items: center; height: 64px; padding: 0 28px; border-bottom: 1px solid #ece6dc; font-size: 14px; }
     .fx-head nav { margin-left: auto; display: flex; gap: 26px; color: #6d625a; } .fx-head nav span { display: inline; }
@@ -236,7 +232,7 @@
     .fx-logo { position: relative; height: 30px; display: flex; align-items: center; }
     .fx-logo[data-v="0"] { font: italic 400 24px/1 Georgia, "Times New Roman", serif; letter-spacing: -.02em; }
     .fx-logo[data-v="1"] { gap: 8px; font-weight: 500; font-size: 19px; letter-spacing: -.03em; }
-    .fx-logo[data-v="1"] i { width: 28px; height: 28px; border-radius: 50%; background: #ef5a3c; color: #fff; display: grid; place-items: center; font: 600 16px/1 "Neue Montreal", Arial, sans-serif; font-style: normal; }
+    .fx-logo[data-v="1"] i { width: 28px; height: 28px; border-radius: 50%; background: #ef5a3c; color: #fff; display: grid; place-items: center; font: 600 16px/1 var(--landing-font); font-style: normal; }
     .fx-logo[data-v="2"] { font-weight: 600; font-size: 13px; letter-spacing: .3em; }
     .fx-logo[data-v="3"] { padding: 0 14px; border-radius: 999px; background: #211914; color: #fbfaf7; font-size: 15px; letter-spacing: -.01em; }
     .fx-pop { animation: fxPop .32s cubic-bezier(.2, .9, .3, 1.2); }
@@ -265,12 +261,12 @@
     .dn-ring canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
     .dn-ring b { position: relative; z-index: 1; font-weight: 500; text-shadow: 0 0 18px #121212, 0 0 6px #121212; }
     .dn-l { color: var(--mute); font-size: 18px; font-weight: 500; line-height: 1.25; letter-spacing: -.01em; max-width: 11ch; }   /* the feature cards' text size */
-    .dn-note { width: 284px; padding: 16px 16px 14px; border-radius: 12px; background: #1f1f22; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 14px 34px rgba(0,0,0,.5); font-family: Geist, system-ui, sans-serif; }
+    .dn-note { width: 284px; padding: 16px 16px 14px; border-radius: 12px; background: #1f1f22; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 14px 34px rgba(0,0,0,.5); font-family: var(--landing-font); }
     .dn-note p { margin: 0; font-size: 14px; line-height: 1.45; color: #ededed; }
     /* each writer's cursor hovers by their comment, their picture beside their name in the tag */
     .dn-cur { position: absolute; left: 0; top: 0; pointer-events: none; will-change: transform; z-index: 2; }
     .dn-cur svg { position: absolute; left: -3px; top: -3px; width: 18px; height: 18px; overflow: visible; }
-    .dn-cur span { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 5px; padding: 2px 8px 2px 2px; border-radius: 4px 11px 11px 11px; background: var(--c); color: #fff; font: 500 11px/16px Geist, system-ui, sans-serif; white-space: nowrap; }
+    .dn-cur span { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 5px; padding: 2px 8px 2px 2px; border-radius: 4px 11px 11px 11px; background: var(--c); color: #fff; font: 500 11px/16px var(--landing-font); white-space: nowrap; }
     .dn-cur span img { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; }
     .dn-fine { margin: 0; color: #55586a; font-size: 12px; }
     .rise .dn-note, .rise .dn-fig { opacity: 0; transform: translateY(12px); transition: opacity 1.2s cubic-bezier(.22, .61, .36, 1), transform 1.5s cubic-bezier(.22, .61, .36, 1); }
@@ -281,10 +277,10 @@
     /* FAQ */
     .faq h2 { margin: 0 0 clamp(40px, 6vw, 72px); font-weight: 500; font-size: clamp(30px, 3.6vw, 52px); line-height: 1.04; letter-spacing: -.035em; }
     /* the FAQ as pins on a drawing of the Design workspace window */
-    .fq-cv { position: relative; height: 600px; width: calc(100vw - 200px); margin-left: calc(50% - 50vw + 100px);   /* almost the screen's width, 100px in from each edge */ font-family: Geist, system-ui, sans-serif; }
+    .fq-cv { position: relative; height: 600px; width: calc(100vw - 200px); margin-left: calc(50% - 50vw + 100px);   /* almost the screen's width, 100px in from each edge */ font-family: var(--landing-font); }
     .fq-parts { position: absolute; left: 0; top: 90px; display: block; transform-origin: 0 0; }
     /* a pin is a comment bubble with its number and question; its pointed corner sits on the spot it's about */
-    .fq-pin { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 8px; white-space: nowrap; width: max-content; transition: background .2s, box-shadow .2s; padding: 7px 12px 8px 7px; background: var(--pin, #168bf0); color: #fff; border: 0; box-shadow: 0 0 0 2px #fff, 0 10px 26px rgba(0,0,0,.45); font: 500 13px/1.3 Geist, system-ui, sans-serif; text-align: left; cursor: pointer; transition: scale .2s, background .2s; }
+    .fq-pin { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 8px; white-space: nowrap; width: max-content; transition: background .2s, box-shadow .2s; padding: 7px 12px 8px 7px; background: var(--pin, #168bf0); color: #fff; border: 0; box-shadow: 0 0 0 2px #fff, 0 10px 26px rgba(0,0,0,.45); font: 500 13px/1.3 var(--landing-font); text-align: left; cursor: pointer; transition: scale .2s, background .2s; }
     .fq-pin b { flex: none; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.22); display: grid; place-items: center; font-size: 11px; font-weight: 600; }
     .fq-pin.fq-up-r { border-radius: 14px 14px 14px 0; } .fq-pin.fq-up-l { border-radius: 14px 14px 0 14px; } .fq-pin.fq-dn-r { border-radius: 0 14px 14px 14px; } .fq-pin.fq-dn-l { border-radius: 14px 0 14px 14px; }
     .fq-pin .fq-q { display: block; min-width: 0; } .fq-pin .fq-q > span:first-child { display: block; white-space: nowrap; } .fq-pin .fq-a { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .5s cubic-bezier(.16,1,.3,1), opacity .35s ease; }
@@ -329,6 +325,7 @@
     /* Get started ("Dot morph", picked from carbon/get-started-ideas): the page holds on the rippling halftone globe;
        four lines sit either side of it; as you scroll they fade, the orb's dots spell "Get started", then bond into three carbon molecules, one over each option. */
     .start { position: relative; height: 290vh; }   /* two beats (orb → "Get started" → molecules), then a hold to read the options */
+    .start-story { height: 100%; }
     /* the four lines sit either side of the orb (radius = .24 of the screen's shorter side), stacked, and fade away as it morphs */
     .start-side { position: absolute; top: 50%; translate: 0 -50%; z-index: 2; display: flex; flex-direction: column; gap: .06em;
                   font-weight: 500; font-size: clamp(26px, 3.2vw, 58px); line-height: 1; letter-spacing: -.04em; color: var(--ink); white-space: nowrap; will-change: opacity, transform; }
@@ -397,7 +394,7 @@
               font: 13px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); white-space: nowrap; overflow: hidden; }
     .code-l code { font: inherit; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }   /* the whole command, wrapping if it must */
     .code-l code i { font-style: normal; color: var(--mute-l); }
-    .code-l button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--paper); font: inherit; font-family: "Neue Montreal", sans-serif; font-size: 14px; cursor: pointer; }
+    .code-l button { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--paper); font: inherit; font-family: var(--landing-font); font-size: 14px; cursor: pointer; }
     .mail label { display: block; font-size: 13px; color: var(--mute-l); margin-bottom: 4px; }
     .mail-row { display: flex; align-items: center; gap: 10px; }
     .mail-row input { height: 48px; padding: 0 16px; border: 1px solid #d9dae0; border-radius: 999px; }
@@ -417,7 +414,7 @@
     .footer .big h2 { margin: 0; max-width: 9ch; font-weight: 500; font-size: clamp(44px, 5vw, 96px); line-height: .98; letter-spacing: -.045em; }
     .pills { display: flex; flex-wrap: wrap; gap: 14px; margin-top: clamp(28px, 3vw, 44px); }
     .pill-o { display: inline-flex; align-items: center; gap: 16px; height: 54px; padding: 0 26px; border: 1px solid var(--ink); border-radius: 999px;
-              color: var(--ink); font: 500 13px/1 "Neue Montreal", sans-serif; letter-spacing: .1em; text-transform: uppercase; transition: background .25s, color .25s; }
+              color: var(--ink); font: 500 13px/1 var(--landing-font); letter-spacing: .1em; text-transform: uppercase; transition: background .25s, color .25s; }
     .pill-o:hover { background: var(--ink); color: var(--paper); }
     .pill-o span { font-size: 16px; letter-spacing: 0; }
     /* sits 225px in from the right edge of the screen (text still left-aligned) */
@@ -429,12 +426,12 @@
     .footer .links a:hover { background-size: 100% 1px; }
     .footer .mark { margin-top: auto; padding-top: clamp(60px, 8vh, 120px); width: 100%; }   /* full bleed: edge of screen to edge of screen */
     .wordmark { grid-column: 1 / -1; display: block; width: 100%; }
-    /* Spans the full-bleed wordmark: left and right edges line up with the ink of the C and the n (set from the drawing) */
+    /* Align the footer text with the visible artwork. */
     .footer .bottom { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; padding: 18px var(--wm-r, var(--margin)) 0 var(--wm-l, var(--margin));
                       font-size: 14px; color: var(--ink); }
+    .footer .bottom > :first-child { padding-inline-start: 16px; }
     .footer .bottom > :nth-child(2) { justify-self: center; }
     .footer .bottom > :nth-child(3) { justify-self: end; }
-    @media (max-width: 860px) { .footer .links { margin-top: 40px; margin-right: 0; justify-self: start; } .footer .bottom { grid-template-columns: 1fr; } .footer .bottom > * { justify-self: start !important; } }
     /* Product demos copied from carbonhq.sh, each in its own shadow root with the dev site's stylesheet, so neither page's styles leak */
     dev-demo { display: block; }
     /* Lenis' recommended base styles */
@@ -443,7 +440,7 @@
     .lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }
     .lenis.lenis-stopped { overflow: hidden; }
     .q .who img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
-    /* ───────── Crosshair pass over "Design with agents" (in the style of Crosshair Skeleton, velox-themes):
+    /* ───────── Crosshair pass over "Build with agents" (in the style of Crosshair Skeleton, velox-themes):
        corners lock onto the headline + wheel, a grid maps it, a cursor drags a selection round the headline and then
        round every orb (the wheel keeps turning, each box follows its orb), then the scene clears and the full product
        demo is drawn into the same space by the real library. ───────── */
@@ -476,7 +473,7 @@
     .xh .who svg { position: absolute; left: -2px; top: -2px; width: 20px; height: 20px; overflow: visible; }
     .xh .who path { fill: var(--c); stroke: #121212; stroke-width: 1.2; stroke-linejoin: round; }
     .xh .who span { position: absolute; left: 14px; top: 16px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff;
-                    font: 500 12px/16px ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: nowrap; }
+                    font: 500 12px/16px var(--landing-font); white-space: nowrap; }
     .xh .who[style*="#f2f2ef"] span, .xh .sel[style*="#f2f2ef"] b { color: #121212; }   /* white "You" tags take dark text */
     /* Once the crosshair pass brings the grid in, it stays as the dark middle's background (same 40px cells, fixed to the
        screen so it lines up with the pinned one), and fades out as the hand-back gradient arrives. Named "xgrid": the card
@@ -503,7 +500,7 @@
     .board-cursors .bw svg { position: absolute; left: -2px; top: -2px; width: 18px; height: 18px; overflow: visible; }
     .board-cursors .bw path { fill: var(--c); stroke: #121212; stroke-width: 1.2; stroke-linejoin: round; }
     .board-cursors .bw span { position: absolute; left: 12px; top: 14px; padding: 2px 7px; border-radius: 4px 10px 10px 10px; background: var(--c); color: #fff;
-                              font: 500 11px/15px ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: nowrap; }
+                              font: 500 11px/15px var(--landing-font); white-space: nowrap; }
     /* what an agent is working on: its selection outline, a typing indicator on its tag, and a fill palette for colour picks */
     .board-cursors .bsel { position: absolute; left: 0; top: 0; border: 1.5px solid var(--c); border-radius: 2px; opacity: 0; will-change: transform; }
     .board-cursors .bsel::after { content: ''; position: absolute; width: 5px; height: 5px; right: -3.5px; bottom: -3.5px; background: #fff; border: 1.5px solid var(--c); }
@@ -539,12 +536,14 @@
     .ap-eye { margin: 0 0 18px; color: var(--sky); font-size: 15px; letter-spacing: .01em; }
     .ap-h2 { margin: 0 0 44px; font-weight: 500; font-size: clamp(32px, 4vw, 56px); line-height: 1.04; letter-spacing: -.035em; }
     .ap-center { text-align: center; }
-    /* 1. the product pane: loads in behind the headline and orbs as "anything" swaps to "with agents"; they sit inside it */
+    /* 1. the product pane loads in behind the second headline and the orbs */
     .ap-pane { position: absolute; left: 0; right: 0; top: 9vh; bottom: 5vh; z-index: 0; overflow: hidden; visibility: hidden; pointer-events: none;
                -webkit-mask: linear-gradient(#000 85%, transparent); mask: linear-gradient(#000 85%, transparent);   /* its bottom 15% fades into the black, into the next section */
                opacity: 0; transform: scale(.97); transition: opacity .3s ease, transform .45s cubic-bezier(.2, .8, .2, 1), visibility 0s .3s; }
     .agents-on .ap-pane { opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition-delay: .4s; }
-    .ap-pane dev-demo { display: block; }
+    .ap-pane iframe { display: block; width: 100%; height: 100%; border: 0; }
+    .ap-preview-nav { display: none; }
+    .hero.agents-on[data-preview-view]:not([data-preview-view="Design"]) .dark-scene :is(.build, .orbit) { visibility: hidden; pointer-events: none; }
     .dark-scene .build, .dark-scene .orbit { z-index: 1; }
     .agents-on .dark-scene .build { translate: 0 calc(-50% - var(--oh) / 2 - 3vh + 80px); }   /* 80px lower, clear of the pane's top bar; the orbs stay where they were */
     .ap-reveal { padding: 10vh 0 0; overflow: hidden; }
@@ -574,7 +573,7 @@
     .ap-cap b { color: #121212; font-weight: 500; }
     .ap-vis { position: relative; flex: 1; margin: 26px 24px 24px; overflow: hidden; border-radius: 18px; background: #121212; }
     .ap-vis .fs-vis.ap-fx { position: absolute; inset: 0; height: auto; border: 0; background-color: transparent; }
-    .ap-switch dev-demo { position: absolute; left: 50%; top: 0; width: 1120px; display: block; transform-origin: 50% 0; }
+    .ap-design-navigation { display: grid; place-items: center; padding: 20px; }
     .ap-ctrl { position: sticky; bottom: calc(7.5vh + 14px); z-index: 5; display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 30px; }   /* rides the bottom of the screen while the tiles are in view (above the edge blur), then settles into place under them */
     .ap-dots { display: flex; gap: 10px; padding: 14px 20px; border-radius: 999px; background: #1f1f22; }
     .ap-dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 99px; background: #5a5b66; cursor: pointer; transition: width .45s cubic-bezier(.16, 1, .3, 1), background .3s; }
@@ -590,7 +589,7 @@
     .ap-quotes blockquote { margin: 0; font-weight: 500; font-size: clamp(32px, 4.4vw, 68px); line-height: 1.08; letter-spacing: -.035em; color: #9a9ca8; }
     .ap-quotes em { font-style: normal; color: var(--sky); }
     .ap-voices { display: flex; justify-content: center; gap: 10px; margin-top: 40px; }
-    .ap-voices button { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border: 0; border-radius: 999px; background: none; color: var(--mute); font: 500 15px "Neue Montreal", Arial, sans-serif; cursor: pointer; transition: background .4s, color .4s; }
+    .ap-voices button { display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border: 0; border-radius: 999px; background: none; color: var(--mute); font: 500 15px var(--landing-font); cursor: pointer; transition: background .4s, color .4s; }
     .ap-voices img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; filter: grayscale(1); opacity: .55; transition: filter .4s, opacity .4s; }
     .ap-voices span { max-width: 0; overflow: hidden; white-space: nowrap; transition: max-width .6s cubic-bezier(.16, 1, .3, 1); }
     .ap-voices button.on { background: #1f1f22; color: var(--text); } .ap-voices button.on img { filter: none; opacity: 1; } .ap-voices button.on span { max-width: 160px; }
@@ -604,9 +603,9 @@
     /* clicked: the picture plays its little moment, and the question turns into its answer in the same place */
     .bt:hover { background: #1b1b1e; }
     .bt-sw { grid-column: span 2; }   /* row one: the switch wide, the file beside it; row two: chat, tokens, free */
-    .bt-vis { flex: 1; display: grid; place-items: center; padding-bottom: 18px; font-family: Geist, system-ui, sans-serif; }
+    .bt-vis { flex: 1; display: grid; place-items: center; padding-bottom: 18px; font-family: var(--landing-font); }
     .bt-q { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; width: 100%; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer;
-            font: 500 24px/1.2 "Neue Montreal", Arial, sans-serif; letter-spacing: -.02em; }
+            font: 500 24px/1.2 var(--landing-font); letter-spacing: -.02em; }
     .bt-q > span { display: grid; flex: 1; } .bt-q > span > span { grid-area: 1 / 1; transition: opacity .45s ease, filter .45s ease, transform .55s cubic-bezier(.16, 1, .3, 1); }
     .bt-q .ans { font-size: 18px; line-height: 1.4; letter-spacing: -.01em; color: #cfd0d8; opacity: 0; filter: blur(6px); transform: translateY(8px); }
     .bt.open .bt-q .que { opacity: 0; filter: blur(6px); transform: translateY(-8px); } .bt.open .bt-q .ans { opacity: 1; filter: none; transform: none; transition-delay: .08s; }
@@ -623,20 +622,27 @@
     @keyframes btBlur { 0%, 100% { filter: none; } 45%, 55% { filter: blur(7px); } }   /* blurred at full speed, sharp at both ends */
     .bt-f { position: absolute; inset: 0; padding: 28px 28px 30px; display: flex; flex-direction: column; background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); background-size: 18px 18px; }   /* the same dots on the question's spot and the answer's */
     .bt-f .bt-vis { flex: 1; }
-    .bt-f .qt { margin: 0; padding-right: 48px; font: 500 24px/1.2 "Neue Montreal", Arial, sans-serif; letter-spacing: -.02em; color: var(--text); }
+    .bt-f .qt { margin: 0; padding-right: 48px; font: 500 24px/1.2 var(--landing-font); letter-spacing: -.02em; color: var(--text); }
     .bt-f.bt-fa { justify-content: flex-end; }
     .bt-f.bt-fa .lab { margin: 0 0 12px; display: flex; align-items: center; gap: 8px; color: var(--sky); font-size: 14px; font-weight: 500; }
     .bt-f.bt-fa .lab::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sky); }
-    .bt-f.bt-fa .at { margin: 0; padding-right: 48px; font: 500 20px/1.4 "Neue Montreal", Arial, sans-serif; letter-spacing: -.01em; color: var(--text); }
+    .bt-f.bt-fa .at { margin: 0; padding-right: 48px; font: 500 20px/1.4 var(--landing-font); letter-spacing: -.01em; color: var(--text); }
     .bt-x { position: absolute; right: 24px; bottom: 26px; z-index: 2; width: 34px; height: 34px; border-radius: 50%; background: #2a2a2e; transition: rotate .45s cubic-bezier(.16, 1, .3, 1), background .3s; }
     .bt-x::before, .bt-x::after { content: ''; position: absolute; left: 11px; top: 16px; width: 12px; height: 2px; border-radius: 2px; background: var(--text); } .bt-x::after { rotate: 90deg; }
     .bt-toggle { position: absolute; inset: 0; z-index: 3; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
     .bt-toggle:focus-visible { outline: 3px solid #5368da; outline-offset: -5px; }
     .bt.open .bt-x { rotate: 45deg; background: var(--text); } .bt.open .bt-x::before, .bt.open .bt-x::after { background: #121212; }
     /* the tiles' small pictures, made from the product's own parts */
-    .bv-sw { position: relative; display: flex; padding: 4px; border-radius: 12px; background: #232326; font-size: 15px; color: #8a8b95; }
-    .bv-sw span { position: relative; z-index: 1; padding: 10px 18px; border-radius: 9px; transition: color .4s; } .bv-sw::before { content: ''; position: absolute; top: 4px; bottom: 4px; right: 4px; width: calc(50% - 4px); border-radius: 9px; background: #3a3a40; transition: translate .5s cubic-bezier(.34, 1.4, .64, 1); }
-    .bv-sw span:last-child { color: #fff; } .bt.play .bv-sw::before { translate: -100% 0; } .bt.play .bv-sw span:first-child { color: #fff; } .bt.play .bv-sw span:last-child { color: #8a8b95; }   /* flips to Coding and back: both stay a click apart */
+    .design-nav-demo { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 6px; width: min(320px, 100%); padding: 6px; border: 1px solid #303033; border-radius: 14px; background: #19191b; color: #f2f2ef; }
+    .design-nav-icons { display: grid; justify-items: center; gap: 4px; padding-block: 4px; }
+    .design-nav-icons span { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 8px; color: #a4a4ab; transition: background .3s, color .3s; }
+    .design-nav-icons svg { width: 18px; height: 18px; }
+    .design-nav-icons .design-nav-design, .bt.play .design-nav-icons .design-nav-home { background: #38383c; color: #f2f2ef; }
+    .bt.play .design-nav-icons .design-nav-design { background: transparent; color: #a4a4ab; }
+    .design-nav-view { display: grid; align-items: center; min-height: 96px; padding: 16px; border-radius: 8px; background: #242426; font-size: 15px; }
+    .design-nav-view span { grid-area: 1 / 1; transition: opacity .3s; }
+    .design-nav-view .design-nav-task, .bt.play .design-nav-view .design-nav-dashboard { opacity: 0; }
+    .bt.play .design-nav-view .design-nav-task { opacity: 1; }
     .bv-file { display: grid; gap: 8px; font: 13px "Geist Mono", ui-monospace, monospace; color: #cfcfcf; } .bv-file .f { padding: 3px 8px 3px 18px; border-radius: 6px; transition: background .4s, color .4s; } .bv-file .dim { color: #6b6c76; } .bv-file .dir { color: #a1a1aa; }
     .bt.play .bv-file .f:not(.dim) { background: rgba(138,154,255,.18); color: #fff; }   /* the new canvas file lights up in the folder */
     .bv-chat { display: grid; gap: 8px; justify-items: end; max-width: 240px; } .bv-chat .snap { width: 120px; height: 70px; border-radius: 8px; background: #fbfaf7; position: relative; overflow: hidden; }
@@ -644,11 +650,81 @@
     .bv-chat .msg { padding: 9px 12px; border-radius: 12px; background: #2a2a2e; color: #ededed; font-size: 13px; line-height: 1.4; transition: background .4s, transform .5s cubic-bezier(.16, 1, .3, 1); }
     .bv-chat .snap i { transition: box-shadow .5s ease; } .bt.play .bv-chat .snap i { box-shadow: 0 0 0 6px rgba(255,69,58,.25), 0 0 0 2px #ff453a; }
     .bt.play .bv-chat .msg { background: #3b5bdb; transform: translateY(-6px); }   /* the snapshot's spot pulses and the message sends */
-    .bv-tok { display: grid; gap: 10px; font: 14px Geist, system-ui; color: #cfcfcf; } .bv-tok span { display: flex; align-items: center; gap: 10px; opacity: .45; transform: translateX(-6px); transition: opacity .4s, transform .5s cubic-bezier(.16, 1, .3, 1); } .bv-tok i { width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+    .bv-tok { display: grid; gap: 10px; font: 14px var(--landing-font); color: #cfcfcf; } .bv-tok span { display: flex; align-items: center; gap: 10px; opacity: .45; transform: translateX(-6px); transition: opacity .4s, transform .5s cubic-bezier(.16, 1, .3, 1); } .bv-tok i { width: 16px; height: 16px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
     .bv-tok span { opacity: 1; transform: none; } .bt.play .bv-tok span { animation: tokIn .6s cubic-bezier(.16, 1, .3, 1) both; } .bt.play .bv-tok span:nth-child(2) { animation-delay: .1s; } .bt.play .bv-tok span:nth-child(3) { animation-delay: .2s; }
     @keyframes tokIn { from { opacity: 0; transform: translateX(-10px); } }   /* the tokens come in from the file, one by one */
-    .bv-free { font: 500 clamp(64px, 7vw, 110px)/.9 "Neue Montreal", Arial, sans-serif; letter-spacing: -.05em; color: var(--sky); text-align: center; transition: transform .6s cubic-bezier(.34, 1.4, .64, 1); }
+    .bv-free { font: 500 clamp(64px, 7vw, 110px)/.9 var(--landing-font); letter-spacing: -.05em; color: var(--sky); text-align: center; transition: transform .6s cubic-bezier(.34, 1.4, .64, 1); }
     .bt.play .bv-free { transform: scale(1.08); } .bv-free small { display: block; margin-top: 10px; font-size: 18px; letter-spacing: -.01em; color: var(--mute); }
+    /* agents: a small copy of the hero's orbit, halftone globes on a white tile; the agent coming round the front names itself */
+    .bv-orbit { position: relative; width: min(100%, 300px); height: 178px; }
+    .bv-orbit canvas { display: block; width: 100%; height: 100%; }
+    .bo-name { position: absolute; left: 50%; bottom: 0; display: flex; align-items: center; gap: 7px; translate: -50% 0; white-space: nowrap;
+               font: 500 13px/1 var(--landing-font); letter-spacing: -.01em; color: #3a3a40; transition: opacity .25s ease, translate .35s cubic-bezier(.16, 1, .3, 1); }
+    .bo-name::before { content: ''; width: 7px; height: 7px; background: #8a9aff; }
+    .bo-name.out { opacity: 0; translate: -50% 4px; }
+    /* side by side: three tasks, each on its own agent and its own clock, so they finish out of step */
+    .bv-run { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: min(100%, 300px); }
+    .rp { position: relative; display: grid; align-content: start; gap: 6px; height: 132px; padding: 8px 8px 0; border-radius: 10px; background: #fff;
+          box-shadow: 0 0 0 1px #e6e6ec, 0 8px 18px -10px rgba(18, 18, 18, .18); transition: box-shadow .4s ease, translate .5s cubic-bezier(.34, 1.4, .64, 1); }
+    .rp-h { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: 3px; font: 500 11px/1.2 var(--landing-font); color: #121212; }
+    .rp-h span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rp-ag { flex: none; width: 12px; height: 12px; background: center / contain no-repeat; }
+    .rp-l { width: var(--w); height: 5px; border-radius: 3px; background: #e9e9ef; transform: scaleX(0); transform-origin: left; transition: transform .45s cubic-bezier(.16, 1, .3, 1); }
+    .rp-l.add { background: #dfe3ff; } .rp-l.del { background: #f6dde3; }
+    .rp-l.on { transform: none; }
+    .rp-ft { position: absolute; left: 8px; right: 6px; bottom: 8px; display: flex; align-items: center; gap: 5px; font: 500 10px/1 var(--landing-font); color: #8a8a92; }
+    .rp-ft > span { transition: opacity .3s, translate .4s cubic-bezier(.16, 1, .3, 1); }
+    .rp-d { position: absolute; left: 16px; font-family: "Geist Mono", ui-monospace, monospace; opacity: 0; translate: 0 3px; }
+    .rp-d b { font-weight: 500; color: #23a05b; } .rp-d s { text-decoration: none; color: #d0445f; }
+    .rp-st { position: relative; flex: none; width: 11px; height: 11px; border-radius: 50%; border: 2px dotted #8a9aff; animation: rpSpin 1.4s linear infinite paused; transition: border-color .3s, background .3s; }
+    .rp-st::after { content: ''; position: absolute; left: 3.5px; top: 1.5px; width: 2.5px; height: 5px; border: solid #fff; border-width: 0 1.5px 1.5px 0; rotate: 45deg; opacity: 0; transition: opacity .2s; }
+    .bt.live .rp-st { animation-play-state: running; }
+    @keyframes rpSpin { to { rotate: 1turn; } }
+    .rp.done { box-shadow: 0 0 0 1px #bfe6cf, 0 8px 18px -10px rgba(18, 18, 18, .18); translate: 0 -3px; }
+    .rp.done .rp-st { animation: none; border: 0; background: #30b566; } .rp.done .rp-st::after { opacity: 1; }
+    .rp-ft > span { transition-duration: .18s; }
+    .rp.done .rp-w { opacity: 0; } .rp.done .rp-d { opacity: 1; translate: none; transition-delay: .18s; transition-duration: .3s; }
+    .rp:not(.done) .rp-w { transition-delay: .18s; }
+    /* picking up: the window quits away, the task keeps running behind the icon, and comes back further along and marked unread */
+    .bv-back { position: relative; width: min(100%, 280px); height: 170px; }
+    .bk-win { position: absolute; inset: 0 0 18px; display: grid; grid-template-columns: 34% 1fr; border-radius: 12px; background: #fff; overflow: hidden;
+              box-shadow: 0 0 0 1px #e6e6ec, 0 12px 26px -14px rgba(18, 18, 18, .25); transform-origin: 50% 118%; }
+    .bk-side { display: grid; align-content: start; gap: 5px; padding: 12px 7px; background: #f6f6f9; box-shadow: inset -1px 0 #ececf1; }
+    .bk-row { position: relative; display: flex; align-items: center; height: 17px; padding-left: 15px; border-radius: 5px; }
+    .bk-row:first-child { background: #e9e9ef; }
+    .bk-row em { width: var(--w); height: 5px; border-radius: 3px; background: #d6d6de; }
+    .bk-run, .bk-done { position: absolute; left: 4px; top: 4.5px; width: 8px; height: 8px; border-radius: 50%; }
+    .bk-run { border: 1.5px dotted #6f7de8; animation: rpSpin 1.4s linear infinite; }
+    .bk-done { background: #30b566; opacity: 0; }
+    .bk-chat { display: grid; align-content: start; gap: 6px; padding: 12px 10px; }
+    .bk-you { justify-self: end; max-width: 100%; margin-bottom: 3px; padding: 5px 8px; border-radius: 8px; background: #ececf1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/1.2 var(--landing-font); color: #121212; }
+    .bk-ln { width: var(--w); height: 5px; border-radius: 3px; background: #e4e4ea; }
+    .bk-ln.late { background: #dfe3ff; transform-origin: left; }
+    .bk-key { position: absolute; left: calc(50% - 26px); top: calc(50% - 31px); width: 52px; padding: 9px 0; border-radius: 10px; background: rgba(18, 18, 18, .86); color: #fff; text-align: center; font: 500 15px/1 var(--landing-font); opacity: 0; }
+    .bk-away { position: absolute; left: 50%; top: 40%; display: grid; justify-items: center; gap: 10px; translate: -50% -50%; opacity: 0; }
+    .bk-away img { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 5px #fff, 0 0 0 6.5px #c9cff9; }
+    .bk-pill { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 1px #e6e6ec; white-space: nowrap; font: 500 11px/1 var(--landing-font); color: #3a3a40; }
+    .bk-pill i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px dotted #6f7de8; animation: rpSpin 1.4s linear infinite; }
+    .bv-back .bk-win { animation: bkWin 9s cubic-bezier(.65, 0, .35, 1) infinite; }
+    .bv-back .bk-key { animation: bkKey 9s ease infinite; }
+    .bv-back .bk-away { animation: bkAway 9s cubic-bezier(.16, 1, .3, 1) infinite; }
+    .bv-back .bk-done { animation: bkDone 9s ease infinite; } .bv-back .bk-run { animation: rpSpin 1.4s linear infinite, bkRun 9s ease infinite; }
+    .bv-back .bk-ln.late { animation: bkLate 9s cubic-bezier(.16, 1, .3, 1) infinite; } .bv-back .bk-ln.late + .late { animation-name: bkLate2; }
+    .bv-back, .bv-back * { animation-play-state: paused !important; }
+    .bt.live .bv-back, .bt.live .bv-back * { animation-play-state: running !important; }
+    @keyframes bkWin { 0%, 22% { opacity: 1; scale: 1; } 30%, 60% { opacity: 0; scale: .2; } 68%, 100% { opacity: 1; scale: 1; } }
+    @keyframes bkKey { 0%, 9% { opacity: 0; scale: .9; } 12%, 15% { opacity: 1; scale: 1; } 17% { opacity: 1; scale: .88; } 20%, 100% { opacity: 0; scale: .9; } }
+    @keyframes bkAway { 0%, 22% { opacity: 0; scale: .6; } 30%, 60% { opacity: 1; scale: 1; } 66%, 100% { opacity: 0; scale: .6; } }
+    @keyframes bkRun { 0%, 64% { opacity: 1; } 66%, 95% { opacity: 0; } 100% { opacity: 1; } }
+    @keyframes bkDone { 0%, 64% { opacity: 0; scale: .4; } 70%, 95% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+    @keyframes bkLate { 0%, 66% { opacity: 0; scale: 0 1; } 72%, 95% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+    @keyframes bkLate2 { 0%, 70% { opacity: 0; scale: 0 1; } 76%, 95% { opacity: 1; scale: 1; } 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) {   /* the end of each story, held still */
+        .bv-back *, .rp-st { animation: none !important; }
+        .bv-back .bk-key, .bv-back .bk-away, .bv-back .bk-run { opacity: 0; }
+        .bv-back .bk-done, .bv-back .bk-ln.late { opacity: 1; }
+        .rp-l { transition: none; }
+    }
     /* white canvas tiles */
     .bt { background: #fff; } .bt:hover { background: #fafafa; }
     .bt-f { background-image: radial-gradient(rgba(0,0,0,.09) 1px, transparent 1px); }
@@ -661,10 +737,235 @@
     .bv-chat .snap { box-shadow: 0 0 0 1px #e3e3e8; }
     .bv-tok { color: #3a3a40; } .bv-tok i { box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
     .bv-free small { color: #6e6e73; }
-    @media (max-width: 860px) { .ap-bento { grid-template-columns: 1fr; } .bt-sw { grid-column: auto; } }
-    @media (max-width: 860px) {
+    @media (max-width: 860px), (max-width: 1024px) and (max-height: 500px) {
+        :root { --nav-height: 68px; }
+        .reveal { height: 335svh; }
+        #design-demo { top: calc(230svh + 4px); }
+        .dark-scene {
+            --scene-width: min(100% - 2 * var(--margin), max(160px, 64svh - 112px), 540px);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 12px; padding-block: var(--nav-height) 16px;
+        }
+        .dark-scene .build { position: static; translate: none; flex: none; font-size: clamp(29px, 8.6vw, 52px); }
+        .agents-on .dark-scene .build { translate: none; }
+        .dark-scene .ap-pane { position: relative; inset: auto; order: 2; flex: none; width: var(--scene-width);
+                               mask: none; -webkit-mask: none; border-radius: 12px; }
+        .ap-pane iframe { height: auto; aspect-ratio: 1800 / 1140; }
+        .ap-preview-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; background: #19191b; }
+        .ap-preview-nav button { min-height: 44px; padding: 0; border: 0; border-radius: 7px; color: #b7b7bf;
+                                 background: transparent; font: 500 13px var(--landing-font); cursor: pointer; }
+        .ap-preview-nav button[aria-current="page"] { background: #38383c; color: var(--text); }
+        .ap-preview-nav button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
+        .dark-scene .orbit { position: relative; inset: auto; order: 3; flex: none; width: var(--scene-width); translate: none; }
+        .hero:not(.agents-on) :is(.ap-pane, .orbit) { position: absolute; }
         .ap-cols { grid-template-columns: 1fr; } .ap-lines { position: static; margin-bottom: 32px; }
-        .ap-tile { height: 520px; } .ap-figs { grid-template-columns: 1fr 1fr; } .ap-figs > div:nth-child(3) { border-left: 0; }
+        .ap-board { overflow: clip; }
+        .ap-quotes { display: grid; min-height: 0; }
+        .ap-quotes figure { position: relative; grid-area: 1 / 1; }
+        .ap-voices { flex-wrap: wrap; gap: 6px; margin-top: 28px; }
+        .ap-track { gap: 14px; padding-inline: 8vw; }
+        .ap-tile { height: clamp(350px, 65svh, 520px); border-radius: 22px; }
+        .ap-cap { padding: 22px 20px 0; font-size: 18px; }
+        .ap-vis { margin: 18px 12px 12px; border-radius: 14px; }
+        .ap-design-navigation { padding: 12px; }
+        .ap-dots { gap: 0; padding: 0 4px; }
+        .ap-dots button, .ap-dots button.on { display: grid; place-items: center; width: 44px; height: 44px; background: transparent; }
+        .ap-dots button::before { content: ''; width: 8px; height: 8px; border-radius: 999px; background: #5a5b66;
+                                 transition: width .45s cubic-bezier(.16, 1, .3, 1), background .3s; }
+        .ap-dots button.on::before { width: 28px; background: var(--text); }
+        .ap-figline { font-size: clamp(26px, 6.2vw, 54px); }
+        .ap-bento { grid-template-columns: minmax(0, 1fr); } .bt-sw { grid-column: auto; }
+        .bt-f { padding: 20px; }
+        .bt-f .qt { font-size: clamp(20px, 5.2vw, 24px); }
+        .bt-f.bt-fa { padding-bottom: 70px; }
+        .bt-f.bt-fa .at { padding-right: 0; font-size: clamp(17px, 4.7vw, 20px); }
+        .handback { height: 245svh; margin-top: -50svh; }
+        .hb-stage { height: 100svh; }
+        .light { margin-top: -55svh; background: linear-gradient(transparent 55svh, var(--paper) 55svh); }
+        .start { height: auto; }
+        .start-story { height: 235svh; }
+        .start-stage { height: 100svh; }
+        .ways { position: static; grid-template-rows: none; gap: 0; padding-block: 0 42px; }
+        .ways .way, .ways.shown .way { grid-column: 1 / -1; grid-row: auto; grid-template-rows: auto; justify-items: stretch; text-align: left;
+                                      padding: 24px 0; border-top: 1px solid var(--rule); opacity: 1; visibility: visible;
+                                      transform: none; pointer-events: auto; transition: none; }
+        .ways .way::before { content: none; }
+        .ways .way p { min-height: 0; }
+        .ways .way .act { margin-top: 16px; min-width: 0; }
+        .ways .mail-row { width: 100%; max-width: 420px; justify-content: flex-start; }
+        .ways .way .hint { text-align: left; }
+        .footer { min-height: 0; padding-top: 64px; }
+        .footer .top > * { grid-column: 1 / -1; }
+        .footer .links { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 24px; width: 100%; margin: 24px 0 0; }
+        .footer .links a { display: flex; align-items: center; min-height: 44px; }
+        .footer .bottom { grid-template-columns: 1fr; gap: 8px; padding-inline: var(--margin); }
+        .footer .bottom > * { justify-self: start; }
+        .footer .bottom > :first-child { padding-inline-start: 0; }
+    }
+    @media (max-width: 760px) {
+        :root { --nav-height: 96px; }
+        .nav { display: grid; height: var(--nav-height); grid-template-columns: 1fr auto; grid-template-rows: 52px auto; }
+        .nav .logo { justify-self: start; }
+        .nav-cta { grid-column: 2; grid-row: 1; }
+        .nav-links { grid-column: 1 / -1; justify-content: center; gap: clamp(14px, 6vw, 28px); }
+        .nav-links a { display: flex; align-items: center; min-height: 44px; }
+        .nav .btn, .hero-foot .btn { height: 44px; }
+        .headline { font-size: 12.2vw; }
+        .hero-foot .actions { flex-wrap: wrap; }
+        .hero-foot .actions .btn { flex: none; padding-inline: 14px; white-space: nowrap; }
+    }
+    @media (min-width: 560px) and (max-width: 1024px) and (max-height: 500px) {
+        .headline { font-size: min(9.2vw, 15svh); }
+        .hero-foot { flex-direction: row; align-items: flex-end; gap: 8px; }
+        .hero-foot .actions { margin-top: 8px; }
+        .dark-scene .build { font-size: clamp(25px, 6.5svh, 36px); }
+        .agents-on .dark-scene { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto;
+                                 align-content: center; justify-items: center; gap: 12px; padding-inline: var(--margin); }
+        .agents-on .dark-scene .build { grid-area: 1 / 1; align-self: end; }
+        .agents-on .dark-scene .orbit { grid-area: 2 / 1; align-self: start; width: min(100%, 200px); }
+        .agents-on .dark-scene .ap-pane { grid-area: 1 / 2 / 3; width: min(100%, 76svh, 380px); }
+        .start-side.left, .start-side.right { top: 50%; font-size: 22px; }
+        .start-side.left { left: auto; right: calc(50% + 24svh + var(--margin)); text-align: right; align-items: flex-end; }
+        .start-side.right { left: calc(50% + 24svh + var(--margin)); }
+    }
+    .ap-chapter-section {
+        padding-top: clamp(88px, 14vw, 184px);
+        scroll-margin-top: 85px;
+    }
+
+    .ap-chapter-intro { max-width: 610px; margin-inline: auto; text-align: center; }
+    .ap-chapter-intro .ap-h2 { margin: 0 0 18px; text-wrap: balance; }
+    .ap-chapter-intro p {
+        margin: 0 auto;
+        max-width: 52ch;
+        color: #a7a7ac;
+        font-size: clamp(16px, 1.7vw, 21px);
+        line-height: 1.5;
+        text-wrap: pretty;
+    }
+
+    /* The scenes reach past the text column to near the window's width */
+    .ap-scene {
+        position: relative;
+        width: min(1280px, 100vw - 24px);
+        margin: clamp(12px, 3vw, 36px) 0 0 50%;
+        translate: -50% 0;
+    }
+    .ap-scene-stage { position: relative; }
+    .ap-scene-cv { position: absolute; inset: 0; display: block; width: 100%; height: 100%; mask-repeat: no-repeat; mask-size: 100% 100%; }
+    .ap-pin {
+        position: absolute;
+        left: 0;
+        top: 0;
+        margin: 0;
+        color: var(--text);
+        line-height: 1.25;
+        white-space: nowrap;
+        text-shadow: 0 0 10px var(--dark), 0 0 3px var(--dark);
+    }
+    .ap-pin[data-side="r"] { translate: 0 -50%; }
+    .ap-pin[data-side="l"] { translate: -100% -50%; text-align: right; }
+    .ap-pin[data-side="t"] { translate: -50% -100%; text-align: center; }
+    .ap-pin[data-side="b"] { translate: -50% 0; text-align: center; }
+    .ap-pin small { display: block; margin-bottom: 3px; color: #a7a7ac; font-size: 12px; }
+    .ap-pin strong { display: block; font-size: 15px; font-weight: 500; }
+
+    .ap-cast-roles { margin: 0; padding: 0; list-style: none; }
+    .ap-cast .ap-scene-stage { aspect-ratio: 1280 / 600; }
+    .ap-cast .ap-scene-cv { mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+    .ap-cast .ap-pin small svg {
+        width: 12px;
+        height: 12px;
+        margin-right: 6px;
+        color: var(--tint);
+        fill: currentColor;
+        vertical-align: -2px;
+    }
+    .ap-cast-say {
+        position: relative;
+        max-width: 330px;
+        margin: 4px 0 0 clamp(12px, 5%, 72px);
+        padding: 11px 14px 12px;
+        border-radius: 16px 16px 16px 5px;
+        background: #232325;
+        box-shadow: 0 0 0 1px #ffffff16, 0 10px 30px #0006;
+        color: var(--text);
+        font-size: 14px;
+        line-height: 1.4;
+    }
+    .ap-cast-say small { display: block; margin-bottom: 4px; color: #a7a7ac; font-size: 12px; }
+    @media (min-width: 1000px) { .ap-cast-say { position: absolute; left: clamp(16px, 5%, 72px); bottom: 5%; margin: 0; } }
+
+    .ap-globe-soon { margin-top: 18px !important; font-size: 14px !important; }
+    .ap-globe .ap-scene-stage { aspect-ratio: 1280 / 560; }
+    .ap-globe .ap-scene-cv {
+        mask-image: linear-gradient(#000 55%, transparent 97%), linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+        mask-composite: intersect;
+    }
+    .ap-hosts { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+    .ap-hosts i { display: none; }
+    .ap-hosts .ap-pin { padding: 6px 10px 7px; border-radius: 10px; background: #121212e0; text-shadow: none; }
+    .ap-hosts .ap-pin small { margin: 2px 0 0; }
+    .ap-hosts .is-running small { color: #aab4ff; }
+    .ap-hosts .is-asleep small, .ap-hosts .is-soon small { color: #7d8094; }
+    .ap-hosts .is-soon strong { color: #a7a7ac; }
+
+    /* The pins wait for their atom, then settle once; reduced motion skips straight to the drawn end state */
+    @media (prefers-reduced-motion: no-preference) {
+        .ap-armed:not(.ap-revealed) :is(.ap-pin, .ap-cast-say) { opacity: 0; }
+        .ap-armed.ap-revealed :is(.ap-cast .ap-pin, .ap-cast-say) {
+            animation: apPinIn 620ms cubic-bezier(.23, 1, .32, 1) both;
+            animation-delay: calc(var(--d, 0ms) + 380ms);
+        }
+        .ap-armed.ap-revealed .ap-cast-say { --d: 1100ms; }
+        .ap-armed.ap-revealed .ap-hosts .ap-pin { animation: apPinFade 500ms ease-out both; animation-delay: 300ms; }
+        @keyframes apPinIn { from { opacity: 0; transform: translateY(8px); } }
+        @keyframes apPinFade { from { opacity: 0; } }
+    }
+
+    /* Phones: each scene turns portrait and its atoms are re-placed for the narrow frame (see the scene geometry) */
+    @media (max-width: 640px) {
+        .ap-scene { width: calc(100vw - 16px); }
+        .ap-pin small { font-size: 11px; }
+        .ap-pin strong { font-size: 13px; }
+        .ap-cast .ap-scene-stage { aspect-ratio: 360 / 500; }
+        .ap-cast-say { margin: 4px 12px 0; max-width: none; font-size: 13px; }
+
+        .ap-globe .ap-scene-stage { aspect-ratio: 360 / 300; }
+        .ap-hosts {
+            position: static;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px 12px;
+            padding: 0 12px;
+            pointer-events: auto;
+        }
+        .ap-hosts .ap-pin {
+            position: static;
+            display: flex;
+            gap: 9px;
+            align-items: flex-start;
+            translate: none;
+            text-align: left;
+            white-space: normal;
+            text-shadow: none;
+        }
+        .ap-hosts i {
+            display: block;
+            flex: none;
+            width: 9px;
+            height: 9px;
+            margin-top: 4px;
+            border-radius: 50%;
+            background: #f1f1f4;
+        }
+        .ap-hosts .is-running i { background: #8a9aff; box-shadow: 0 0 0 4px #8a9aff30; }
+        .ap-hosts .is-asleep i { background: #55565f; }
+        .ap-hosts .is-soon i { background: transparent; box-shadow: inset 0 0 0 1.5px #7d8094; }
+        .ap-hosts small { margin: 2px 0 0; }
+
+        .ap-cast .ap-pin { max-width: 160px; white-space: normal; }
+        .ap-cast [data-pin="build"] { max-width: 132px; }
     }
 </style>
 <link rel="stylesheet" href="/design-proposals/carbon-for-designers/demos/dev-fonts.css">
@@ -676,40 +977,47 @@
 </head>
 <body>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="apple-download" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"></path></symbol></svg>
+
 <div class="grid-overlay"><div class="g12"><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div></div></div>
 
 <div class="ap-edge top" aria-hidden="true"><i></i><i></i><i></i></div><div class="ap-edge bot" aria-hidden="true"><i></i><i></i><i></i></div>
 <header class="nav">
-    <a class="logo" href="/" aria-label="Carbon home"><svg class="logo-svg" viewBox="30 80 1415 240" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Carbon"><path d="M35.6162 90.4109H90.4107L145.205 145.205H200V90.4109H254.794L309.589 145.205H364.383V309.589H309.589L254.794 254.794H200V309.589H145.205L90.4107 254.794H35.6162V90.4109ZM90.4107 145.205L145.205 200H200V254.794H145.205L90.4107 200V145.205ZM200 145.205H254.794L309.589 200V254.794L254.794 200H200V145.205Z" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"></path><path d="M527.6 311.8C508.2 311.8 491.1 307.4 476.3 298.6C461.5 289.6 449.9 276.9 441.5 260.5C433.1 243.9 428.9 224 428.9 200.8C428.9 178 433 158.3 441.2 141.7C449.4 124.9 460.9 112 475.7 103C490.5 93.8 507.9 89.2 527.9 89.2C555.1 89.2 576.2 96 591.2 109.6C606.2 123 616 141.8 620.6 166L579.8 168.1C577.2 154.1 571.6 143.1 563 135.1C554.4 127.1 542.7 123.1 527.9 123.1C515.9 123.1 505.5 126.3 496.7 132.7C487.9 139.1 481.1 148.1 476.3 159.7C471.5 171.3 469.1 185 469.1 200.8C469.1 216.8 471.5 230.6 476.3 242.2C481.3 253.6 488.2 262.4 497 268.6C505.8 274.8 516 277.9 527.6 277.9C543.4 277.9 555.6 273.6 564.2 265C573 256.2 578.6 244.2 581 229L621.8 231.1C619 247.7 613.6 262.1 605.6 274.3C597.6 286.3 587 295.6 573.8 302.2C560.8 308.6 545.4 311.8 527.6 311.8ZM698.539 310.6C681.739 310.6 668.239 306.8 658.039 299.2C647.839 291.4 642.739 280.6 642.739 266.8C642.739 253 647.039 242.2 655.639 234.4C664.239 226.6 677.339 221 694.939 217.6L748.039 207.1C748.039 195.7 745.439 187.2 740.239 181.6C735.039 175.8 727.339 172.9 717.139 172.9C707.939 172.9 700.639 175.1 695.239 179.5C690.039 183.7 686.439 189.8 684.439 197.8L645.439 196C648.639 179 656.439 166 668.839 157C681.239 147.8 697.339 143.2 717.139 143.2C739.939 143.2 757.139 149 768.739 160.6C780.539 172 786.439 188.4 786.439 209.8V268C786.439 272.2 787.139 275.1 788.539 276.7C790.139 278.3 792.439 279.1 795.439 279.1H800.539V307C799.339 307.4 797.339 307.7 794.539 307.9C791.939 308.1 789.239 308.2 786.439 308.2C779.839 308.2 773.939 307.2 768.739 305.2C763.539 303 759.539 299.3 756.739 294.1C753.939 288.7 752.539 281.4 752.539 272.2L755.839 274.6C754.239 281.6 750.739 287.9 745.339 293.5C740.139 298.9 733.539 303.1 725.539 306.1C717.539 309.1 708.539 310.6 698.539 310.6ZM706.339 282.7C714.939 282.7 722.339 281 728.539 277.6C734.739 274.2 739.539 269.5 742.939 263.5C746.339 257.5 748.039 250.4 748.039 242.2V233.2L706.639 241.6C698.039 243.4 691.839 246.1 688.039 249.7C684.439 253.1 682.639 257.6 682.639 263.2C682.639 269.4 684.639 274.2 688.639 277.6C692.839 281 698.739 282.7 706.339 282.7ZM825.477 307V146.8H861.477L862.977 191.2L859.677 190.6C862.077 175.2 866.577 164.1 873.177 157.3C879.977 150.3 889.177 146.8 900.777 146.8H915.477V179.8H900.477C892.277 179.8 885.477 181 880.077 183.4C874.677 185.8 870.577 189.6 867.777 194.8C865.177 199.8 863.877 206.4 863.877 214.6V307H825.477ZM1026.42 310.6C1015.22 310.6 1005.42 308.2 997.02 303.4C988.82 298.6 982.42 291.9 977.82 283.3L976.92 307H940.32V94H978.72V169.6C983.12 162.2 989.42 156 997.62 151C1005.82 145.8 1015.42 143.2 1026.42 143.2C1040.22 143.2 1052.12 146.7 1062.12 153.7C1072.32 160.5 1080.12 170.2 1085.52 182.8C1091.12 195.2 1093.92 209.9 1093.92 226.9C1093.92 243.9 1091.12 258.7 1085.52 271.3C1080.12 283.7 1072.32 293.4 1062.12 300.4C1052.12 307.2 1040.22 310.6 1026.42 310.6ZM1017.72 279.4C1028.72 279.4 1037.52 274.8 1044.12 265.6C1050.72 256.2 1054.02 243.3 1054.02 226.9C1054.02 210.3 1050.72 197.4 1044.12 188.2C1037.72 179 1029.02 174.4 1018.02 174.4C1009.82 174.4 1002.72 176.5 996.72 180.7C990.92 184.7 986.42 190.6 983.22 198.4C980.22 206.2 978.72 215.7 978.72 226.9C978.72 237.7 980.22 247.1 983.22 255.1C986.42 262.9 990.92 268.9 996.72 273.1C1002.52 277.3 1009.52 279.4 1017.72 279.4ZM1193.32 310.6C1177.52 310.6 1163.62 307.2 1151.62 300.4C1139.82 293.4 1130.62 283.6 1124.02 271C1117.62 258.4 1114.42 243.7 1114.42 226.9C1114.42 209.9 1117.62 195.2 1124.02 182.8C1130.62 170.2 1139.82 160.5 1151.62 153.7C1163.62 146.7 1177.52 143.2 1193.32 143.2C1209.12 143.2 1222.92 146.7 1234.72 153.7C1246.52 160.5 1255.62 170.2 1262.02 182.8C1268.62 195.2 1271.92 209.9 1271.92 226.9C1271.92 243.7 1268.62 258.4 1262.02 271C1255.62 283.6 1246.52 293.4 1234.72 300.4C1222.92 307.2 1209.12 310.6 1193.32 310.6ZM1193.32 279.4C1205.72 279.4 1215.22 274.8 1221.82 265.6C1228.62 256.4 1232.02 243.5 1232.02 226.9C1232.02 210.5 1228.62 197.7 1221.82 188.5C1215.22 179.1 1205.72 174.4 1193.32 174.4C1180.92 174.4 1171.32 179.1 1164.52 188.5C1157.72 197.7 1154.32 210.5 1154.32 226.9C1154.32 243.5 1157.72 256.4 1164.52 265.6C1171.32 274.8 1180.92 279.4 1193.32 279.4ZM1301.55 307V146.8H1336.35L1337.85 191.8L1333.35 190C1334.95 178.8 1338.25 169.8 1343.25 163C1348.25 156.2 1354.35 151.2 1361.55 148C1368.75 144.8 1376.65 143.2 1385.25 143.2C1397.05 143.2 1406.95 145.8 1414.95 151C1423.15 156.2 1429.35 163.4 1433.55 172.6C1437.75 181.6 1439.85 192.1 1439.85 204.1V307H1401.45V216.4C1401.45 207.4 1400.55 199.8 1398.75 193.6C1396.95 187.4 1393.95 182.7 1389.75 179.5C1385.75 176.1 1380.35 174.4 1373.55 174.4C1363.35 174.4 1355.15 178 1348.95 185.2C1342.95 192.4 1339.95 202.8 1339.95 216.4V307H1301.55Z" fill="currentColor"></path></svg></a>
-    <nav class="nav-links"><a href="/design-workspace">Workspace</a><a href="/docs">Docs</a><a href="/changelog">Changelog</a></nav>
-    <div class="nav-cta"><a class="btn btn-solid" href="/download">Download</a></div>
+    <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
+    <nav class="nav-links" aria-label="Main"><a href="/design-workspace">Workspace</a><a href="/docs">Docs</a><a href="/changelog">Changelog</a></nav>
+    <div class="nav-cta"><a class="btn btn-solid" href="/download"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download</a></div>
 </header>
 
 <div class="reveal" id="reveal">
 <div id="design-demo" tabindex="-1"></div>
 <section class="hero" id="hero">
     <div class="hero-inner" id="heroInner">
-        <h1 class="headline" id="headline">
-            <span class="line">Carbon is <span class="swap" id="swap"><span class="w-life">life</span><span class="w-design">design</span></span></span>
+        <h1 class="headline" id="headline" aria-label="Carbon is code">
+            <span class="line">Carbon is <span class="swap" id="swap" aria-hidden="true"><span>code</span><span>design</span><span>life</span></span></span>
         </h1>
         <canvas id="molecule"></canvas>
         <div class="hero-foot">
             <div class="tag">Free for designers <span class="beta">Beta</span></div>
             <div>
-                <p>A design canvas built for AI's, designed by your prompts. Design and code in one place.</p>
-                <div class="actions"><a class="btn btn-solid" href="/download/macos">Download for macOS</a><a class="btn btn-line" href="#design-demo">See it in action</a></div>
+                <p>Run Claude Code, Codex, and more side by side with your subscriptions. Keep tasks, chats, designs, and PRs together.</p>
+                <div class="actions"><a class="btn btn-solid" href="/download/macos"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a><a class="btn btn-line" href="#design-demo">See it in action</a></div>
             </div>
         </div>
     </div>
     <canvas class="hill" id="hill"></canvas>
     <div class="dark-scene" id="darkScene">
-        <div class="ap-pane" id="apPane"><dev-demo id="apProto" mount="/design-proposals/carbon-for-designers/vendor/canvas-demo.js" style="width:100%"></dev-demo></div>   <!-- Option B: the product, loading in behind "Design with agents" and the orbs -->
-        <h2 class="build"><span class="mask"><span class="line">Design <span class="swap2" id="swap2"><span class="w-a">anything</span><span class="w-b">with agents</span></span></span></span></h2>
+        <div class="ap-pane" id="apPane">
+            <iframe id="apProto" title="Interactive Carbon product preview"></iframe>
+            <nav class="ap-preview-nav" aria-label="Product preview views">
+                <button type="button">Home</button><button type="button">Spaces</button><button type="button" aria-current="page">Design</button><button type="button">Issues</button>
+            </nav>
+        </div>
+        <h2 class="build" aria-label="Build what's next"><span class="mask"><span class="line"><span class="build-prefix">Build</span> <span class="swap2" id="swap2" aria-hidden="true"><span class="w-a">what's next</span><span class="w-b">with agents</span></span></span></span></h2>
         <div class="orbit" id="orbit">
             <div class="orb-stage" id="orbStage">
                 <canvas id="orbStrings"></canvas>
                 <svg class="orb-pulse" id="orbPulse"></svg>
-                <div class="orb-disc orb-hub"><svg viewBox="30 85 340 230"><path d="M35.6162 90.4109H90.4107L145.205 145.205H200V90.4109H254.794L309.589 145.205H364.383V309.589H309.589L254.794 254.794H200V309.589H145.205L90.4107 254.794H35.6162V90.4109ZM90.4107 145.205L145.205 200H200V254.794H145.205L90.4107 200V145.205ZM200 145.205H254.794L309.589 200V254.794L254.794 200H200V145.205Z" fill="currentColor" fill-rule="evenodd"/></svg></div>
+                <div class="orb-disc orb-hub" aria-hidden="true"></div>
             </div>
         </div>
         <!-- The full product demo: the onboarding.canvas design workspace from carbonhq.sh/design-workspace's hero, drawn in after the crosshair pass -->
@@ -740,12 +1048,12 @@
 
     <!-- 4. The figures, woven into one line across the full width; each number counts up in horizon blue as it comes into view -->
     <section class="ap-stats">
-        <p class="ap-figline rise" id="apFigs">Every month <b data-to="2.4">0k</b> people design in Carbon. Together they’ve run <b data-to="86">0k</b> agent sessions and merged <b data-to="220">0k</b> pull requests, all from <b data-to="6.8">0k</b> downloads.</p>
+        <p class="ap-figline rise" id="apFigs">Every month <b data-to="2.4">0k</b> people code and design in Carbon. Together they’ve run <b data-to="86">0k</b> agent sessions and merged <b data-to="220">0k</b> pull requests, all from <b data-to="6.8">0k</b> downloads.</p>
     </section>
 
     <!-- 5. Design notes: one quote fills the screen, its key phrase in horizon blue; the writers' faces switch between voices -->
     <section class="ap-notes wrap" id="apNotes">
-        <h2 class="ap-h2 ap-center">Design notes from the canvas.</h2>
+        <h2 class="ap-h2 ap-center">Notes from designers and engineers</h2>
         <div class="ap-quotes rise" id="apQuotes">
             <figure class="on"><blockquote>“I circled the checkout button and pinned a note about the spacing. My agent got the screenshot with <em>the exact spot I meant.</em>”</blockquote></figure>
             <figure><blockquote>“I pulled our colors in from DESIGN.md. When I changed the accent, I could see it on <em>every checkout screen that used it.</em>”</blockquote></figure>
@@ -764,8 +1072,8 @@
     <section class="ap-hl" id="apHl">
         <div class="wrap ap-hl-head"><h2 class="ap-h2 ap-center">Get the highlights.</h2></div>
         <div class="ap-track rise" id="apTrack">
-            <article class="ap-tile"><div class="ap-cap"><b>Design to code in one click.</b> Developer notes and design canvas, no more alt+tab.</div>
-                <div class="ap-vis ap-switch"><dev-demo id="apSwitch" src="/design-proposals/carbon-for-designers/demos/switch.html"></dev-demo></div></article>
+            <article class="ap-tile"><div class="ap-cap"><b>Design to code in one click.</b> Open Design from the left rail. Home takes you back to your coding session or draft.</div>
+                <div class="ap-vis ap-design-navigation" data-design-navigation-preview aria-hidden="true"></div></article>
             <article class="ap-tile"><div class="ap-cap"><b>Point and say.</b> Drop a pin or highlight any element and prompt your changes direct to the canvas.</div>
                 <div class="ap-vis"><div class="fs-vis ap-fx" data-run="pinLogo">
                         <div class="fx-site"><span class="fx-flabel">Landing · Desktop</span>
@@ -782,10 +1090,87 @@
         <div class="ap-ctrl rise"><div class="ap-dots" id="apDots"></div><button class="ap-play" id="apPlay" aria-label="Pause"><i></i></button></div>
     </section>
 
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="ap-agent-claude" viewBox="0 0 24 24"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></symbol>
+        <symbol id="ap-agent-codex" viewBox="0 0 24 24"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.4066-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></symbol>
+        <symbol id="ap-agent-pi" viewBox="165.29 165.29 469.43 469.43"><path fill-rule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"/><path d="M517.36 400H634.72V634.72H517.36Z"/></symbol>
+    </svg>
+
+    <section class="ap-chapter-section wrap" id="apOrchestrate" aria-labelledby="apOrchestrateTitle">
+        <header class="ap-chapter-intro">
+            <h2 class="ap-h2" id="apOrchestrateTitle">Orchestrate agents however you work.</h2>
+            <p>Hand off work between agents, steer sessions from one chat, or jump into any of them directly. When a new issue comes up, ask the agent to start another session.</p>
+        </header>
+        <!-- Agents as the page's halftone atoms, set at different depths: the work travels along printed trails,
+             and a fourth, smaller atom buds off the builder when a new issue needs its own session -->
+        <div class="ap-scene ap-cast" data-ap-scene="cast">
+            <div class="ap-scene-stage">
+                <canvas class="ap-scene-cv" aria-hidden="true"></canvas>
+                <ol class="ap-cast-roles" aria-label="Example agent handoff">
+                    <li class="ap-pin" data-pin="plan" style="--tint: #8a9aff; --d: 0ms"><small><svg aria-hidden="true"><use href="#ap-agent-codex"></use></svg>Plan · Codex</small><strong>Design the upload API</strong></li>
+                    <li class="ap-pin" data-pin="build" style="--tint: #f0c2ae; --d: 260ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>Build · Opus</small><strong>Implement upload retries</strong></li>
+                    <li class="ap-pin" data-pin="review" style="--tint: #cf9aff; --d: 520ms"><small><svg aria-hidden="true"><use href="#ap-agent-pi"></use></svg>Review · Pi</small><strong>Check error handling</strong></li>
+                </ol>
+                <p class="ap-pin ap-cast-spawn" data-pin="spawn" style="--tint: #f0c2ae; --d: 900ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>New session · Opus</small><strong>Fix the upload timeout</strong></p>
+            </div>
+            <p class="ap-cast-say"><small>You, in one chat</small>Send the retries to Pi for review, then start a session for the timeout.</p>
+        </div>
+    </section>
+
+    <section class="ap-chapter-section wrap" id="apEverywhere" aria-labelledby="apEverywhereTitle">
+        <header class="ap-chapter-intro">
+            <h2 class="ap-h2" id="apEverywhereTitle">Run Carbon on all your machines.</h2>
+            <p>Start a task on your MacBook, run it on a Mac mini or Linux server, and let it finish after you close the lid.</p>
+            <p class="ap-globe-soon">iPad and iPhone coming soon.</p>
+        </header>
+        <!-- One large halftone atom as a planet, lit from the right: the MacBook turns into the night side as the task
+             crosses to the Linux server, still running in the light -->
+        <div class="ap-scene ap-globe" data-ap-scene="globe">
+            <div class="ap-scene-stage">
+                <canvas class="ap-scene-cv" aria-hidden="true"></canvas>
+            </div>
+            <ul class="ap-hosts" aria-label="Where the task runs">
+                <li class="ap-pin is-asleep" data-pin="book"><i></i><span><strong>MacBook</strong><small>Lid closed</small></span></li>
+                <li class="ap-pin" data-pin="mini"><i></i><span><strong>Mac mini</strong><small>Online</small></span></li>
+                <li class="ap-pin is-running" data-pin="linux"><i></i><span><strong>Linux server</strong><small>Running the upload tests</small></span></li>
+                <li class="ap-pin is-soon" data-pin="ipad"><i></i><span><strong>iPad</strong><small>Coming soon</small></span></li>
+                <li class="ap-pin is-soon" data-pin="iphone"><i></i><span><strong>iPhone</strong><small>Coming soon</small></span></li>
+            </ul>
+        </div>
+    </section>
+
+    <template id="design-navigation-preview">
+        <div class="design-nav-demo" aria-hidden="true">
+            <div class="design-nav-icons">
+                <span class="design-nav-home"><svg viewBox="0 0 18 18"><use href="/design-proposals/carbon-for-designers/canvas-navigation.svg#home"></use></svg></span>
+                <span class="design-nav-design"><svg viewBox="0 0 18 18"><use href="/design-proposals/carbon-for-designers/canvas-navigation.svg#design"></use></svg></span>
+            </div>
+            <div class="design-nav-view"><span class="design-nav-dashboard">Dashboard</span><span class="design-nav-task">Previous task</span></div>
+        </div>
+    </template>
+
     <!-- 7. FAQ: a clean list of questions -->
     <section class="block wrap faq-block ap-faq">
         <h2 class="ap-h2 ap-center">Questions? Answers.</h2>
-        <div class="ap-bento rise" id="apBento"><article class="bt bt-sw"><div class="bt-vis"><div class="bv-sw"><span>&lt;/&gt;&nbsp; Coding</span><span class="on">✎&nbsp; Design</span></div></div><button class="bt-q"><span><span class="que">Do I have to leave my coding sessions to design?</span><span class="ans">No. The Design workspace is a switch in Carbon’s titlebar, beside your coding sessions. They keep running, and the canvas chat is a session too.</span></span><i></i></button></article><article class="bt bt-file"><div class="bt-vis"><div class="bv-file"><span class="dir">▾ canvases/</span><span class="f">◫ onboarding.canvas.json</span><span class="f dim">◫ pricing.canvas.json</span></div></div><button class="bt-q"><span><span class="que">Where does a canvas go when I make one?</span><span class="ans">Into the project you picked, as a .canvas.json file under canvases/. It is a normal file in your repo.</span></span><i></i></button></article><article class="bt bt-chat"><div class="bt-vis"><div class="bv-chat"><span class="snap"><i></i></span><span class="msg">Make it full width, clear of the home bar.</span></div></div><button class="bt-q"><span><span class="que">Does the agent edit the canvas?</span><span class="ans">The agent works in your code. It receives your comment, a snapshot of the board and the canvas’s path, which it can open and read like any other file.</span></span><i></i></button></article><article class="bt bt-tok"><div class="bt-vis"><div class="bv-tok"><span><i style="background:#ef5a3c"></i>colors.brand</span><span><i style="background:#8a9aff"></i>colors.accent</span><span><i style="background:#f4f1ea"></i>colors.surface</span></div></div><button class="bt-q"><span><span class="que">Can I start from my existing design system?</span><span class="ans">If your tokens live in a Markdown file, yes. Point the Theme tab at it and they come in with references resolved.</span></span><i></i></button></article><article class="bt bt-free"><div class="bt-vis"><div class="bv-free">Free<small>and open source</small></div></div><button class="bt-q"><span><span class="que">Is the Design workspace free?</span><span class="ans">Yes. It is part of Carbon, which is free and open source. Your agents run on the subscriptions you already have.</span></span><i></i></button></article></div>
+        <div class="ap-bento rise" id="apBento">
+            <article class="bt bt-sw"><div class="bt-vis" data-design-navigation-preview></div><button class="bt-q"><span><span class="que">Do I have to leave my coding sessions to design?</span><span class="ans">No. Open Design from the left rail. Your sessions keep running, and Home returns you to your session or draft. When a canvas is created in a conversation, use Design in the top rail to open it beside the chat.</span></span><i></i></button></article>
+            <article class="bt bt-file"><div class="bt-vis"><div class="bv-file"><span class="dir">▾ canvases/</span><span class="f">◫ onboarding.canvas.json</span><span class="f dim">◫ pricing.canvas.json</span></div></div><button class="bt-q"><span><span class="que">Where does a canvas go when I make one?</span><span class="ans">Into the project you picked, as a .canvas.json file under canvases/. It is a normal file in your repo.</span></span><i></i></button></article>
+            <article class="bt bt-chat"><div class="bt-vis"><div class="bv-chat"><span class="snap"><i></i></span><span class="msg">Make it full width, clear of the home bar.</span></div></div><button class="bt-q"><span><span class="que">Does the agent edit the canvas?</span><span class="ans">Yes. Use Ask to mark a spot, then send your note and screenshot in chat. Your agent can edit the canvas directly.</span></span><i></i></button></article>
+            <article class="bt bt-tok"><div class="bt-vis"><div class="bv-tok"><span><i style="background:#ef5a3c"></i>colors.brand</span><span><i style="background:#8a9aff"></i>colors.accent</span><span><i style="background:#f4f1ea"></i>colors.surface</span></div></div><button class="bt-q"><span><span class="que">Can I start from my existing design system?</span><span class="ans">If your tokens live in a Markdown file, yes. Point the Theme tab at it and they come in with references resolved.</span></span><i></i></button></article>
+            <article class="bt bt-free"><div class="bt-vis"><div class="bv-free">Free<small>and open source</small></div></div><button class="bt-q"><span><span class="que">Is everything in Carbon free?</span><span class="ans">Carbon is free and open source, including Design. Agent providers may charge for their subscriptions or API usage.</span></span><i></i></button></article>
+            <article class="bt bt-agents"><div class="bt-vis"><div class="bv-orbit" aria-hidden="true"><canvas></canvas><span class="bo-name"></span></div></div><button class="bt-q"><span><span class="que">Which agents does Carbon support?</span><span class="ans">Carbon supports Claude Code, Codex, pi, fx, and Grok Build. Add agents that use the Agent Client Protocol (ACP) in Settings → Agents.</span></span><i></i></button></article>
+            <article class="bt bt-run"><div class="bt-vis"><div class="bv-run" aria-hidden="true">
+                <div class="rp" data-tick="520" data-start="4"><b class="rp-h"><i class="rp-ag rp-claude"></i><span>Login</span></b><span class="rp-l" style="--w:86%"></span><span class="rp-l add" style="--w:64%"></span><span class="rp-l add" style="--w:74%"></span><span class="rp-l" style="--w:52%"></span><span class="rp-l" style="--w:70%"></span><span class="rp-ft"><i class="rp-st"></i><span class="rp-w">Working</span><span class="rp-d"><b>+18</b> <s>−4</s></span></span></div>
+                <div class="rp" data-tick="690" data-start="1"><b class="rp-h"><i class="rp-ag rp-codex"></i><span>Review</span></b><span class="rp-l" style="--w:78%"></span><span class="rp-l" style="--w:92%"></span><span class="rp-l del" style="--w:58%"></span><span class="rp-l add" style="--w:66%"></span><span class="rp-l" style="--w:80%"></span><span class="rp-ft"><i class="rp-st"></i><span class="rp-w">Working</span><span class="rp-d"><b>+6</b> <s>−11</s></span></span></div>
+                <div class="rp" data-tick="840" data-start="6"><b class="rp-h"><i class="rp-ag rp-pi"></i><span>Settings</span></b><span class="rp-l" style="--w:68%"></span><span class="rp-l add" style="--w:88%"></span><span class="rp-l add" style="--w:60%"></span><span class="rp-l add" style="--w:76%"></span><span class="rp-l" style="--w:50%"></span><span class="rp-ft"><i class="rp-st"></i><span class="rp-w">Working</span><span class="rp-d"><b>+42</b> <s>−0</s></span></span></div>
+            </div></div><button class="bt-q"><span><span class="que">Can I run tasks side by side?</span><span class="ans">Yes. Choose an agent and project for each new task, then switch between tasks while they run.</span></span><i></i></button></article>
+            <article class="bt bt-back"><div class="bt-vis"><div class="bv-back" aria-hidden="true">
+                <div class="bk-win"><div class="bk-side"><span class="bk-row"><i class="bk-run"></i><i class="bk-done"></i><em style="--w:70%"></em></span><span class="bk-row"><em style="--w:52%"></em></span><span class="bk-row"><em style="--w:62%"></em></span></div>
+                    <div class="bk-chat"><span class="bk-you">Polish the onboarding</span><span class="bk-ln" style="--w:92%"></span><span class="bk-ln" style="--w:74%"></span><span class="bk-ln late" style="--w:86%"></span><span class="bk-ln late" style="--w:58%"></span></div></div>
+                <kbd class="bk-key">⌘Q</kbd>
+                <span class="bk-away"><img src="/icon.svg" alt=""><span class="bk-pill"><i></i>Still running</span></span>
+            </div></div><button class="bt-q"><span><span class="que">Can I pick up where I left off?</span><span class="ans">Yes. When you quit, your tasks keep running in the background. Reopen Carbon to find each one where its agent left off. Quit completely stops them too.</span></span><i></i></button></article>
+        </div>
     </section>
 
     <!-- Hand-back: the gradient sinks back to the top and the page returns to white -->
@@ -794,16 +1179,19 @@
     <div class="light">
         <!-- Get started -->
         <section class="start" id="startPin">
-            <div class="start-stage">
-                <h2 class="start-lines" id="startLines">Your agents. Your subscriptions. Mix and match freely. Get started.</h2>
-                <div class="start-side left" id="sideL" aria-hidden="true"><span>Your agents.</span><span>Your subscriptions.</span></div>
-                <div class="start-side right" id="sideR" aria-hidden="true"><span>Mix and</span><span>match freely.</span></div>
-                <canvas class="start-cv" id="startCv"></canvas>
+            <div class="start-story">
+                <div class="start-stage">
+                    <h2 class="start-lines" id="startLines">Your agents. Your subscriptions. Mix and match freely. Get started.</h2>
+                    <div class="start-side left" id="sideL" aria-hidden="true"><span>Your agents.</span><span>Your subscriptions.</span></div>
+                    <div class="start-side right" id="sideR" aria-hidden="true"><span>Mix and</span><span>match freely.</span></div>
+                    <canvas class="start-cv" id="startCv"></canvas>
+                </div>
+            </div>
             <section class="ways g12" id="ways">
                 <div class="way way-primary">
                     <h3>Download the app</h3>
                     <p>Every agent, every project, one window.</p>
-                    <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos">Download for macOS</a></div>
+                    <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a></div>
                 </div>
                 <div class="way">
                     <h3>Install the CLI</h3>
@@ -818,7 +1206,6 @@
                     <div class="act"><form class="mail" id="mailForm" action="/api/newsletter" method="post"><input name="website" type="text" autocomplete="off" hidden><div class="mail-row"><input id="mailIn" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@studio.com" aria-label="Email address" aria-describedby="mailHint" required><button type="submit" class="btn btn-outline btn-lg">Subscribe</button></div></form><small class="hint" id="mailHint" role="status"></small></div>
                 </div>
             </section>
-            </div>
         </section>
 
 
@@ -827,12 +1214,15 @@
             <div class="top g12">
                 <div class="big">
                     <h2>Keep up with Carbon</h2>
-                    <nav class="pills"><a class="pill-o" href="https://www.linkedin.com/company/carbonhq-global/">LinkedIn <span>↗</span></a><a class="pill-o" href="/#newsletter">Newsletter <span>@</span></a><a class="pill-o" href="https://x.com/carbonhq_">X <span>↗</span></a></nav>
+                    <nav class="pills" aria-label="Social links"><a class="pill-o" href="https://www.linkedin.com/company/carbonhq-global/">LinkedIn <span>↗</span></a><a class="pill-o" href="https://x.com/carbonhq_">X <span>↗</span></a></nav>
                 </div>
-                <nav class="links"><a href="/docs">Docs</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/matthieu-pm/carbonhq">GitHub</a></nav>
+                <nav class="links" aria-label="Footer">
+                    <a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/font">Font</a>
+                    <a href="/llms.txt">llms.txt</a><a href="https://github.com/matthieu-pm/carbonhq">GitHub</a>
+                </nav>
             </div>
-            <div class="mark"><canvas class="wordmark" id="wordmark" aria-label="Carbon"></canvas></div>
-            <div class="bottom" id="footBottom"><span>©2026 — Carbon</span><span>Design and code in one place</span><span>Free and open source</span></div>
+            <div class="mark"><canvas class="wordmark" id="wordmark" width="1320" height="240" role="img" aria-label="Carbon"></canvas></div>
+            <div class="bottom" id="footBottom"><span>©2026 — Carbon</span><span>build what's next</span><span>Free and open source</span></div>
         </footer>
     </div>
 </main>
@@ -843,11 +1233,19 @@
     window.lenis = lenis;                                       // the crosshair sequence (a module script) pauses it while reversing
     if (lenis) (function raf(time) { lenis.raf(time); requestAnimationFrame(raf); })(performance.now());
 
-    // ── Word swap on first scroll (swaps back at the very top) ──
+    const headline = document.getElementById('headline');
     const swap = document.getElementById('swap');
     const hero = document.getElementById('hero');
-    const words = { life: swap.querySelector('.w-life'), design: swap.querySelector('.w-design') };
-    function sizeSwap() { swap.style.width = (hero.classList.contains('swapped') ? words.design : words.life).offsetWidth + 'px'; }
+    const compactLayout = matchMedia('(max-width: 860px), (max-width: 1024px) and (max-height: 500px)');
+    const heroHeight = () => compactLayout.matches ? hero.clientHeight : innerHeight;
+    let heroInView = true;
+    new IntersectionObserver(([entry]) => { heroInView = entry.isIntersecting; }).observe(hero);
+    const words = swap.children;
+    let activeWord = 0;
+    function sizeSwap() {
+        const width = words[activeWord].offsetWidth;
+        if (width) swap.style.width = width + 'px';
+    }
     document.fonts.ready.then(sizeSwap); sizeSwap();
     addEventListener('resize', sizeSwap);
 
@@ -874,20 +1272,32 @@
         return RAMP[i].map((v, j) => Math.round(lerp(v, RAMP[i + 1][j], k)));
     }
     const BANDS = 58, CORE = .42, OVER = 140, RES = .5;   // canvas drawn at half resolution; the blur hides it
+    const bandColors = Array.from({ length: BANDS }, (_, k) => `rgb(${rampAt(k / (BANDS - 1)).join(',')})`);
+    const hillFrames = new WeakMap();
     let p = 0, p2 = 1.35;
 
     // Draws the hill at progress p onto a canvas (used for the reveal and, mirrored, for the hand-back)
     function drawHill(hill, p) {
-        const hctx = hill.getContext('2d');
         const cw = hill.clientWidth, ch = hill.clientHeight;          // CSS px, includes the 140px overhang
+        if (!cw || !ch) return;
+        const progress = Math.min(p, 1.3);
+        const previous = hillFrames.get(hill);
+        if (previous?.width === cw && previous.height === ch && previous.progress === progress) return;
+        hillFrames.set(hill, { width: cw, height: ch, progress });
+        const hctx = hill.getContext('2d');
         const W = Math.round(cw * RES), H = Math.round(ch * RES);
         if (hill.width !== W || hill.height !== H) { hill.width = W; hill.height = H; }
+        hctx.setTransform(RES, 0, 0, RES, 0, 0);
+        if (p >= 1.3) {
+            hill.style.filter = 'none';
+            hctx.fillStyle = '#121212'; hctx.fillRect(0, 0, cw, ch);
+            return;
+        }
         const vw = cw - OVER * 2, vh = ch - OVER * 2;
         // blur capped at ~40px (the most measured in the reference), so it never spreads past the
         // 140px overhang and lets the white page glow through at the edges; none once fully dark
         const qb = Math.min(.6, Math.max(0, p - .2));
-        hill.style.filter = p >= 1.3 ? 'none' : `blur(${(28 + 33 * qb * qb).toFixed(1)}px)`;
-        hctx.setTransform(RES, 0, 0, RES, 0, 0);
+        hill.style.filter = `blur(${(28 + 33 * qb * qb).toFixed(1)}px)`;
         hctx.clearRect(0, 0, cw, ch);
         // Starts hidden: same growth curve as the reference, minus its resting height,
         // so the hill begins just below the screen and rises from the first scroll
@@ -896,12 +1306,12 @@
         const sigma = vw * (.307 + .36 * q);
         const n = 1.75 + 1.2 * Math.min(q, 1);
         const base = OVER + vh, cx = cw / 2;
+        const profile = Array.from({ length: Math.floor((cw + 8) / 8) + 1 }, (_, i) => Math.exp(-Math.pow(Math.abs(i * 8 - cx) / sigma, n)));
         for (let k = 0; k < BANDS; k++) {
             const t = k / (BANDS - 1), hk = peakH * (1 - (1 - CORE) * t);
-            const [r, g, b] = rampAt(t);
-            hctx.fillStyle = `rgb(${r},${g},${b})`;
+            hctx.fillStyle = bandColors[k];
             hctx.beginPath(); hctx.moveTo(0, ch);
-            for (let x = 0; x <= cw + 8; x += 8) hctx.lineTo(x, base - hk * Math.exp(-Math.pow(Math.abs(x - cx) / sigma, n)));
+            for (let i = 0; i < profile.length; i++) hctx.lineTo(i * 8, base - hk * profile[i]);
             hctx.lineTo(cw, ch); hctx.closePath(); hctx.fill();
         }
         // the last stretch goes fully solid, so the hand-over to the next section has no seam
@@ -910,17 +1320,29 @@
     }
 
     const swap2 = document.getElementById('swap2');
-    function sizeSwap2() { swap2.style.width = swap2.querySelector(hero.classList.contains('agents-on') ? '.w-b' : '.w-a').offsetWidth + 'px'; }
+    const revealHeading = swap2.closest('h2');
+    const revealPrefix = revealHeading.querySelector('.build-prefix').textContent;
+    function sizeSwap2() {
+        const phrase = swap2.querySelector(hero.classList.contains('agents-on') ? '.w-b' : '.w-a');
+        const width = phrase.offsetWidth;
+        if (width) swap2.style.width = width + 'px';
+        revealHeading.setAttribute('aria-label', `${revealPrefix} ${phrase.textContent}`);
+    }
     document.fonts.ready.then(sizeSwap2); addEventListener('resize', sizeSwap2);
 
     let ticking = false;
     function onScroll() {
-        const y = scrollY, vh = innerHeight;
-        const on = y > 4;
-        if (on !== hero.classList.contains('swapped')) { hero.classList.toggle('swapped', on); sizeSwap(); }
-        // the hill starts rising after 0.4 screens of scroll; fully dark 1.3 screens after that
+        const y = scrollY, vh = heroHeight();
+        if (!vh) { ticking = false; return; }
+        const lead = vh * .4;
+        const nextWord = y <= 4 ? 0 : y < lead ? 1 : 2;
+        if (nextWord !== activeWord) {
+            activeWord = nextWord;
+            swap.style.setProperty('--active-word', activeWord);
+            headline.setAttribute('aria-label', `Carbon is ${words[activeWord].textContent}`);
+            sizeSwap();
+        }
         const span = reveal.offsetHeight - vh;
-        const lead = vh * .4;               // a short hold first, so the life → design swap is seen clearly
         p = clamp((y - lead) / vh, 0, 1.35);
         inner.style.transform = `translateY(${-Math.min(y, span) * .05}px) scale(${1 - Math.min(p, 1) * .05})`;
         if (reveal.getBoundingClientRect().bottom > 0) drawHill(hill, p);
@@ -930,7 +1352,7 @@
         if (hb.top < vh && hb.bottom > 0) drawHill(hill2, p2);
         // trigger the text right as the screen is fully dark (reference: just after full dark)
         hero.classList.toggle('dark-on', y >= lead + vh * 1.3);
-        // a further 0.6 screens on: "anything" → "with agents" and the orbit animates in
+        // A further 0.6 screens on, the second headline and the orbit animate in.
         const agents = y >= lead + vh * 1.9;
         hero.classList.toggle('mark-on', y >= lead + vh * 2.55);            // a further scroll: the crosshair pass, then the product demo
         hero.classList.toggle('edit-on', y >= lead + vh * 4.3);             // further still: the agents retype the copy and swap the visual
@@ -948,16 +1370,19 @@
 
 <script>
     // ── Nav turns light once the page is dark ──
+    const nav = document.querySelector('.nav');
     function navTone() {
-        const vh = innerHeight;
+        const vh = heroHeight();
+        if (!vh) return;
         const hb = handback.getBoundingClientRect();
         const pastReveal = scrollY >= vh * .4 + vh * .85;
         const backToLight = hb.top <= 0 && (1.35 - clamp(-hb.top / vh, 0, 1.35)) < .35;
-        const onLight = hb.bottom <= 68;
+        const onLight = hb.bottom <= nav.offsetHeight;
         document.body.classList.toggle('nav-dark', pastReveal && !backToLight && !onLight);
         document.body.classList.toggle('grid-on', scrollY >= vh * .4 + vh * 2.55 && hb.top > 0);   // grid background: from the crosshair pass until the hand-back's stage reaches the top (the FAQ keeps its grid, fading out over the stage)
     }
     addEventListener('scroll', navTone, { passive: true }); navTone();
+    addEventListener('resize', navTone);
 
 
     // ── Orbit under "Build anything" (1:1 with Velox "Orbiting Icons", measured) ──
@@ -974,7 +1399,7 @@
             Claude: '<g stroke="#e7815f" stroke-width="2.2" stroke-linecap="round">' + [0, 30, 60, 90, 120, 150].map(a => `<line x1="12" y1="2.5" x2="12" y2="21.5" transform="rotate(${a} 12 12)"/>`).join('') + '</g>',
             Codex: '<rect x="2" y="4" width="20" height="16" rx="5" fill="#6b7cff"/><path d="M7 9.5l3 2.5-3 2.5M12 15h5" stroke="#fff" stroke-width="1.8" fill="none" stroke-linecap="round"/>',
             Mistral: '<rect x="1.0" y="1.0" width="4.4" height="4.4" fill="#ffd800"/><rect x="18.6" y="1.0" width="4.4" height="4.4" fill="#ffd800"/><rect x="1.0" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="5.4" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="14.2" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="18.6" y="5.4" width="4.4" height="4.4" fill="#ffaf00"/><rect x="1.0" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="5.4" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="9.8" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="14.2" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="18.6" y="9.8" width="4.4" height="4.4" fill="#ff8205"/><rect x="1.0" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="9.8" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="18.6" y="14.2" width="4.4" height="4.4" fill="#fa500f"/><rect x="1.0" y="18.6" width="4.4" height="4.4" fill="#e10500"/><rect x="18.6" y="18.6" width="4.4" height="4.4" fill="#e10500"/>',
-            Figma: '<circle cx="9" cy="5" r="3.2" fill="#f24e1e"/><circle cx="15" cy="5" r="3.2" fill="#ff7262"/><circle cx="9" cy="12" r="3.2" fill="#a259ff"/><circle cx="15" cy="12" r="3.2" fill="#1abcfe"/><circle cx="9" cy="19" r="3.2" fill="#0acf83"/>',
+            Pi: '<g transform="scale(.03)" fill="#7c3aed"><path fill-rule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"/><path d="M517.36 400H634.72V634.72H517.36Z"/></g>',
             Gemini: '<path d="M12 1C12.6 7 17 11.4 23 12C17 12.6 12.6 17 12 23C11.4 17 7 12.6 1 12C7 11.4 11.4 7 12 1Z" fill="#4f8dff"/>',
         };
         const sats = Object.keys(ICON).map((name, i) => {
@@ -1000,43 +1425,49 @@
         // The logo is a decal facing the viewer: dots passing through it take the logo's ink, so it reads while the ball turns.
         const GN = 420, GLOBE = Array.from({ length: GN }, (_, i) => { const y = 1 - (i + .5) / (GN / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
         const TILT = .5, cT = Math.cos(TILT), sT = Math.sin(TILT), LIGHT = [-.45, .6, .66], DOTK = Math.sqrt(170 / GN);
-        const turn = (p, ang) => { const ca = Math.cos(ang), sa = Math.sin(ang), x = p[0] * ca + p[2] * sa, z = -p[0] * sa + p[2] * ca; return [x, p[1] * cT - z * sT, p[1] * sT + z * cT]; };
-        function logoMask(svgMarkup, viewBox) {
+        function logoMask(src) {
             return new Promise(resolve => {
                 const N = 96, cv = document.createElement('canvas'); cv.width = cv.height = N; const img = new Image();
                 img.onload = () => { const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, N, N); resolve({ N, d: g.getImageData(0, 0, N, N).data }); };
-                img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${N}" height="${N}">${svgMarkup}</svg>`);
+                img.onerror = () => resolve(null);
+                img.src = src;
             });
         }
         function drawGlobe(g, S, ang, mask, ink) {
             const c = S / 2, R = S * .47;
+            const ca = Math.cos(ang), sa = Math.sin(ang);
             g.clearRect(0, 0, S, S);
-            for (const v of GLOBE) {
-                const p = turn(v, ang); if (p[2] <= .02) continue;                             // far side hidden
-                const lit = Math.max(0, p[0] * LIGHT[0] + p[1] * LIGHT[1] + p[2] * LIGHT[2]);
-                const x = c + p[0] * R, y = c - p[1] * R;
-                let r = S * (.01 + .034 * lit) * (.45 + .55 * p[2]) * DOTK * 1.45, col = ink;
+            for (const [vx, vy, vz] of GLOBE) {
+                const px = vx * ca + vz * sa, z = -vx * sa + vz * ca;
+                const py = vy * cT - z * sT, pz = vy * sT + z * cT;
+                if (pz <= .02) continue;
+                const lit = Math.max(0, px * LIGHT[0] + py * LIGHT[1] + pz * LIGHT[2]);
+                const x = c + px * R, y = c - py * R;
+                let r = S * (.01 + .034 * lit) * (.45 + .55 * pz) * DOTK * 1.45, col = ink;
                 if (mask) {                                                                     // logo decal, wrapped onto the front of the ball
-                    const u = Math.asin(p[0]) / (Math.PI / 2), w = Math.asin(-p[1]) / (Math.PI / 2), Sx = .46;
+                    const u = Math.asin(px) / (Math.PI / 2), w = Math.asin(-py) / (Math.PI / 2), Sx = .46;
                     if (Math.abs(u) < Sx && Math.abs(w) < Sx) {
                         const ix = Math.min(mask.N - 1, ((u + Sx) / (2 * Sx) * mask.N) | 0), iy = Math.min(mask.N - 1, ((w + Sx) / (2 * Sx) * mask.N) | 0), o = (iy * mask.N + ix) * 4;
-                        if (mask.d[o + 3] > 90) { const sh = .55 + .45 * lit; col = `rgb(${mask.d[o] * sh | 0},${mask.d[o + 1] * sh | 0},${mask.d[o + 2] * sh | 0})`; r = Math.max(r, S * .03 * DOTK * 1.45 * (.6 + .4 * p[2])); }
+                        if (mask.d[o + 3] > 90) { const sh = .55 + .45 * lit; col = `rgb(${mask.d[o] * sh | 0},${mask.d[o + 1] * sh | 0},${mask.d[o + 2] * sh | 0})`; r = Math.max(r, S * .03 * DOTK * 1.45 * (.6 + .4 * pz)); }
                     }
                 }
                 g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
             }
         }
         const globes = [];
-        function addGlobe(el, svgMarkup, viewBox, size, phase) {
+        function addGlobe(el, src, size, phase) {
             const cv = document.createElement('canvas'), px = Math.round(size * 2.2); cv.width = cv.height = px;
             cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
-            el.querySelector('svg').style.display = 'none'; el.append(cv);
+            el.replaceChildren(cv);
             const G = { g: cv.getContext('2d'), S: px, phase, mask: null }; globes.push(G);
-            logoMask(svgMarkup, viewBox).then(m => G.mask = m);
+            logoMask(src).then(m => G.mask = m);
         }
         const hubEl = stage.querySelector('.orb-hub');
-        addGlobe(hubEl, `<path d="${hubEl.querySelector('path').getAttribute('d')}" fill="#8e8e94" fill-rule="evenodd"/>`, '30 85 340 230', 104, 0);
-        sats.forEach((s, i) => addGlobe(s.el, ICON[s.name], '0 0 24 24', BASE * 1.08, i * 1.3));
+        addGlobe(hubEl, '/icon.svg', 104, 0);
+        sats.forEach((s, i) => {
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96">${ICON[s.name]}</svg>`;
+            addGlobe(s.el, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), BASE * 1.08, i * 1.3);
+        });
         let spin = 0, last = performance.now(), active = null, since = 0, hovered = null, intro = 0;
         const DWELL = 4500, SPEED = .29 / 1000, PULSE = 280 / 1000, PERIOD = 6.85 + 482.1;
         function setActive(s) { if (active === s) return; active = s; since = performance.now(); }
@@ -1045,21 +1476,25 @@
             return { a, sc, x: CX + Math.cos(a) * RX, y: CY + Math.sin(a) * RY, r: BASE / 2 * sc };
         }
         function frame(now) {
+            requestAnimationFrame(frame);
             const dt = Math.min(50, now - last); last = now;
             const heroEl = document.getElementById('hero');
             // intro 0 → 1 when "with agents" arrives (back to 0 on scrolling up): satellites fly out from the hub one after another
             intro = Math.max(0, Math.min(1, intro + (heroEl.classList.contains('agents-on') ? 1 : -1.6) * dt / 1300));
             if (heroEl.classList.contains('dark-on')) {
-                stage.style.transform = `scale(${orbit.clientWidth / 720})`;
                 spin += dt * SPEED;
-                const P = new Map(sats.map(s => [s, place(s)]));
                 if (!hovered && (!active || now - since > DWELL)) {
                     let best = null, bd = 9;
                     sats.forEach(s => { if (s === active) return;
-                        const d = Math.abs(Math.atan2(Math.sin(P.get(s).a - .96), Math.cos(P.get(s).a - .96)));   // ~55°, lower right
+                        const a = s.a0 + spin - .96;
+                        const d = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));   // ~55°, lower right
                         if (d < bd) { bd = d; best = s; } });
                     setActive(best);
                 }
+                if (!heroInView || document.hidden || (hero.dataset.previewView && hero.dataset.previewView !== 'Design')) return;
+                const sc = orbit.clientWidth / 720;
+                stage.style.transform = `scale(${sc})`;
+                const P = new Map(sats.map(s => [s, place(s)]));
                 const easeOutBack = k => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
                 sats.forEach((s, i) => {
                     const p0 = P.get(s);
@@ -1071,12 +1506,13 @@
                     s.el.classList.toggle('front', s === active || p.sc > 1);
                     s.pt = p; s.k = ki;
                     const left = p.x < CX; s.lab.classList.toggle('left', left); s.lab.classList.toggle('on', s === active && intro >= 1);
-                    const lw = s.lab.offsetWidth;
-                    s.lab.style.left = (left ? p.x - p.r - 9 - lw : p.x + p.r + 9) + 'px'; s.lab.style.top = (p.y - 9) + 'px';
+                    s.lab.style.left = left ? 'auto' : `${p.x + p.r + 9}px`;
+                    s.lab.style.right = left ? `${720 - (p.x - p.r - 9)}px` : 'auto';
+                    s.lab.style.top = `${p.y - 9}px`;
                 });
                 // comet: hub edge → down the string → round the active disc (clockwise)
                 // strings in halftone: dots from the hub's edge to the disc's edge, shrinking with distance (the disc's depth)
-                const sc = orbit.clientWidth / 720, dpr = Math.min(2, devicePixelRatio || 1), cw = Math.round(720 * sc * dpr);
+                const dpr = Math.min(2, devicePixelRatio || 1), cw = Math.round(720 * sc * dpr);
                 if (strings.width !== cw) { strings.width = cw; strings.height = Math.round(400 * sc * dpr); }
                 const sg = strings.getContext('2d'); sg.setTransform(sc * dpr, 0, 0, sc * dpr, 0, 0); sg.clearRect(0, 0, 720, 400);
                 sg.fillStyle = '#8b8e9c'; sg.beginPath();
@@ -1101,7 +1537,6 @@
                     dashes.forEach((el, i) => { el.setAttribute('d', d); el.style.strokeDashoffset = (-(head - i * 6.25)).toFixed(2) + 'px'; el.style.opacity = 1; });
                 }
             }
-            requestAnimationFrame(frame);
         }
         requestAnimationFrame(frame);
     })();
@@ -1111,21 +1546,11 @@
         async connectedCallback() {
             if (this.shadowRoot) return;
             const root = this.attachShadow({ mode: 'open' });
-            // mount="…js": Carbon's real React component, bundled from the repo, rendered here on demand (mountNow)
-            if (this.hasAttribute('mount')) {
-                root.innerHTML = `<link rel="stylesheet" href="/design-proposals/carbon-for-designers/demos/dev.css"><style>[data-app-window]{background-color:#121212}</style><div class="T19VSG_variable _8Li5zG_variable _7p42bW_variable font-sans" data-theme="dark" style="color:#fff; -webkit-font-smoothing:antialiased"><div class="mount"></div></div>`;   // solid window: on the live site a backdrop sits behind it
-                this._mod = import(this.getAttribute('mount'));
-                return;
-            }
             const html = await fetch(this.getAttribute('src')).then(r => r.text());
             root.innerHTML = `<link rel="stylesheet" href="/design-proposals/carbon-for-designers/demos/dev.css">${this.getAttribute('css') ? `<link rel="stylesheet" href="${this.getAttribute('css')}">` : ''}<div class="T19VSG_variable _8Li5zG_variable _7p42bW_variable font-sans" data-theme="dark" style="color:#fff; -webkit-font-smoothing:antialiased">${html}</div>`;
             if (!this.hasAttribute('crop')) { this.fit(); new ResizeObserver(() => this.fit()).observe(this); }
             this.wireSwitch();
             this.dispatchEvent(new CustomEvent('demo-ready', { bubbles: true }));
-        }
-        async mountNow() {
-            if (!this._mounted) { const { mount } = await this._mod; mount(this.shadowRoot.querySelector('.mount')); this._mounted = true; }
-            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));   // let React paint before measuring
         }
         // Their "Fit" boxes are drawn at a fixed size (e.g. 1120 × 700) and scaled down to the width available
         fit() {
@@ -1190,24 +1615,25 @@
         }
     }
 
-    // Wordmark: "Carbon" set full width, dots smaller toward the top like light falling on it
+    const wordmarkImage = document.querySelector('.nav-wordmark');
     const wm = document.getElementById('wordmark');
     const mask = document.createElement('canvas'), mctx = mask.getContext('2d', { willReadFrequently: true });
     let maskData = null, mw = 0, mh = 0;
     function buildMask() {
-        const w = wm.clientWidth; if (!w) return;
-        mctx.font = `500 100px "Neue Montreal", "Helvetica Neue", sans-serif`;
-        if ('letterSpacing' in mctx) mctx.letterSpacing = '-5px';
-        const tw = mctx.measureText('Carbon').width, size = 100 * w / tw;
-        mw = Math.ceil(w); mh = Math.ceil(size * .78); mask.width = mw; mask.height = mh;
-        mctx.font = `500 ${size}px "Neue Montreal", "Helvetica Neue", sans-serif`;
-        if ('letterSpacing' in mctx) mctx.letterSpacing = (-.05 * size) + 'px';
-        mctx.textBaseline = 'alphabetic'; mctx.fillStyle = '#000'; mctx.clearRect(0, 0, mw, mh);
-        mctx.fillText('Carbon', -size * .02, mh * .97);
+        const w = wm.clientWidth; if (!w || !wordmarkImage.naturalWidth) return;
+        mw = Math.ceil(w);
+        mh = Math.ceil(w * wordmarkImage.naturalHeight / wordmarkImage.naturalWidth);
+        mask.width = mw; mask.height = mh;
+        mctx.drawImage(wordmarkImage, 0, 0, mw, mh);
         maskData = mctx.getImageData(0, 0, mw, mh).data;
-        // find where the letters' ink actually starts and ends, and align the line under it to that
-        let minX = mw, maxX = 0;
-        for (let x = 0; x < mw; x++) for (let y = 0; y < mh; y += 2) if (maskData[(y * mw + x) * 4 + 3] > 40) { if (x < minX) minX = x; if (x > maxX) maxX = x; break; }
+        // The SVG viewBox includes side bearings that the footer should skip.
+        const hasInk = x => {
+            for (let y = 0; y < mh; y += 2) if (maskData[(y * mw + x) * 4 + 3] > 40) return true;
+            return false;
+        };
+        let minX = 0, maxX = mw - 1;
+        while (minX < mw && !hasInk(minX)) minX++;
+        while (maxX > 0 && !hasInk(maxX)) maxX--;
         const fb = document.getElementById('footBottom');
         fb.style.setProperty('--wm-l', Math.max(0, minX) + 'px'); fb.style.setProperty('--wm-r', Math.max(0, mw - 1 - maxX) + 'px');
     }
@@ -1230,10 +1656,12 @@
             (function step(now) { const k = Math.min(1, (now - t0) / 1400); draw(1 - Math.pow(1 - k, 3)); if (k < 1) requestAnimationFrame(step); })(t0);
         }, { threshold: .25 }).observe(el);
     }
-    document.fonts.ready.then(() => {
+    function initWordmark() {
         buildMask(); drawWordmark(0);
         playIntro(wm, drawWordmark);
-    });
+    }
+    if (wordmarkImage.complete) initWordmark();
+    else wordmarkImage.addEventListener('load', initWordmark, { once: true });
     let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { buildMask(); drawWordmark(1); }, 120); });
 
     // ── Get started: dot morph, driven by the scroll ──
@@ -1241,7 +1669,9 @@
     // travelling wave: 0.45 + (½ + ½·sin((x − y)·2.6 − 5t))²). Scrolling through the held screen runs:
     // ball (with the four lines either side) → "Get started" → three molecules (180°, 120°, 109.5°).
     (() => {
-        const pin = document.getElementById('startPin'), cv = document.getElementById('startCv');
+        const start = document.getElementById('startPin'), pin = start.querySelector('.start-story');
+        const stage = pin.querySelector('.start-stage'), cv = document.getElementById('startCv');
+        const landingFont = getComputedStyle(document.body).fontFamily;
         const LINES = [{ t: 'Get started', c: [12, 12, 13] }];
         const N = 1600, G = Array.from({ length: N }, (_, i) => { const y = 1 - (i + .5) / (N / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
         const cT = Math.cos(.5), sT = Math.sin(.5), LT = [-.45, .6, .66], DK = Math.sqrt(170 / N) * 1.25;
@@ -1255,6 +1685,12 @@
         // 01 linear (180°), 02 trigonal planar (120°), 03 tetrahedral (109.5°, the hero's molecule).
         const SEQ = [-1, 0, 'mol'], STEPS = SEQ.length - 1, CATCH = .1;     // orb → "Get started" → the three molecules
         const sideL = document.getElementById('sideL'), sideR = document.getElementById('sideR'), waysEl = document.getElementById('ways');
+        const placeWays = () => {
+            if (compactLayout.matches) pin.after(waysEl);
+            else stage.append(waysEl);
+        };
+        compactLayout.addEventListener('change', placeWays);
+        placeWays();
         // the lines above the columns are as wide as the "Download the app" title
         const ruleW = () => waysEl.style.setProperty('--rule-w', waysEl.querySelector('.way-primary h3').offsetWidth + 'px');
         document.fonts.ready.then(ruleW); addEventListener('resize', ruleW);
@@ -1275,79 +1711,129 @@
         const UNIT = 34, REACH = 3.4;                            // CSS px per unit here, molecule radius in units
         const MAG = [212, 19, 111], DOTINK = [12, 12, 13];
         const KEYL = nrm([-5, 6, 6]), RIML = nrm([5, -2, -4]);
-        let CELLS = [], CELL = 2, POOL_LEN = 0, cellsFor = 0;
+        let cells = [], rows = [], pool = [], hits = [], CELL = 2, POOL_LEN = 0, cellsFor = 0;
         function buildCells() {
-            const heroUnit = Math.min(innerHeight * .31, innerWidth * .31 / 1.3) / 3.3;      // hero px per unit (its camera fit)
+            const heroUnit = Math.min(innerHeight * .31, innerWidth * .31 / 1.3) / 3.3;
             CELL = 7 * UNIT / heroUnit; cellsFor = innerWidth * 10000 + innerHeight;
-            const out = [], R = REACH * UNIT;
-            for (let y = -R, row = 0; y <= R; y += CELL * .866, row++) for (let x = -R + (row & 1) * CELL / 2; x <= R; x += CELL) if (x * x + y * y <= R * R) out.push([x, y]);
-            CELLS = out; POOL_LEN = CELLS.length * MOLS.length;
+            cells = []; rows = [];
+            const R = REACH * UNIT;
+            for (let py = -R, row = 0; py <= R; py += CELL * .866, row++) {
+                const start = cells.length, y = -py / UNIT;
+                for (let px = -R + (row & 1) * CELL / 2; px <= R; px += CELL) {
+                    if (px * px + py * py <= R * R) cells.push({ px, py, x: px / UNIT, y });
+                }
+                if (start < cells.length) rows.push({ start, end: cells.length, y });
+            }
+            pool = MOLS.flatMap((_, mi) => cells.map(({ px, py }, i) => ({
+                px, py, mi, index: mi * cells.length + i, z: -9, r: 0, nx: 0, ny: 0, nz: 0, mag: false, c: DOTINK
+            })));
+            POOL_LEN = pool.length;
+            hits = [];
         }
-        function shade(n, albedo) {                              // hemisphere + key + rim, roughly the hero's three.js lights
-            const hemi = .55 + .45 * n[1], key = Math.max(0, n[0] * KEYL[0] + n[1] * KEYL[1] + n[2] * KEYL[2]), rim = Math.max(0, n[0] * RIML[0] + n[1] * RIML[1] + n[2] * RIML[2]);
-            return clamp(albedo * (.32 * hemi + .62 * key + .12 * rim) + .04);
+        function traceCells(xMin, xMax, yMin, yMax, hit) {
+            const step = CELL / UNIT;
+            for (const { start, end, y } of rows) {
+                if (y < yMin || y > yMax) continue;
+                const origin = cells[start].x;
+                const first = Math.max(start, start + Math.ceil((xMin - origin) / step - 1e-8));
+                const last = Math.min(end - 1, start + Math.floor((xMax - origin) / step + 1e-8));
+                for (let i = first; i <= last; i++) hit(i, cells[i].x, y);
+            }
         }
-        const molSpin = [0, 0, 0], molDim = [0, 0, 0]; let molHover = -1, molLast = 0, molDt = 0;
+        const molSpin = [0, 0, 0], molDim = [0, 0, 0]; let molHover = -1, molLast = 0;
+        const molTiltCos = Math.cos(.55), molTiltSin = Math.sin(.55), molRollCos = Math.cos(-.7), molRollSin = Math.sin(-.7);
         document.querySelectorAll('.ways .way').forEach((el, i) => {
             el.addEventListener('pointerenter', () => molHover = i); el.addEventListener('pointerleave', () => { if (molHover === i) molHover = -1; });
         });
         function molPool(W, H, t) {
-            molDt = molLast ? Math.min(.05, t - molLast) : 0; molLast = t;
-            // centres over the three option columns (thirds of the 12-column grid), low in the held screen
+            const molDt = molLast ? Math.min(.05, t - molLast) : 0; molLast = t;
             const dpr = W / innerWidth, vw = innerWidth, mg = Math.min(40, Math.max(20, vw * .03)), cw = Math.min(vw, 1440) - 2 * mg, x0 = (vw - Math.min(vw, 1440)) / 2 + mg;
             if (cellsFor !== innerWidth * 10000 + innerHeight) buildCells();
-            const cy = H / 2 + ((molY || innerHeight / 2) * dpr - H / 2) * lift, pool = [];   // forms level with "Get started", then glides to the group's centred spot
+            const cy = H / 2 + (molY * dpr - H / 2) * lift;
+            const scale = dpr * (compactLayout.matches ? Math.min(1, cw / (6.6 * REACH * UNIT)) : 1);
+            const centers = MOLS.map((_, mi) => (x0 + cw * (mi * 2 + 1) / 6) * dpr);
+            for (const dot of hits) { dot.z = -9; dot.r = 0; dot.c = DOTINK; }
+            hits.length = 0;
             MOLS.forEach((dirs, mi) => {
-                const cx = (x0 + cw * (mi * 2 + 1) / 6) * dpr;
-                // the hero's tilt (holder rotated .55 / -.7) and a slow spin of its own
-                molSpin[mi] += molDt * (.28 + mi * .05) * (molHover === mi ? 3.2 : 1);     // hovered option: its molecule spins up
-                const dim = molHover >= 0 && molHover !== mi ? 1 : 0;                         // the others step back
+                const offset = mi * cells.length, firstHit = hits.length;
+                molSpin[mi] += molDt * (.28 + mi * .05) * (molHover === mi ? 3.2 : 1);
+                const dim = molHover >= 0 && molHover !== mi ? 1 : 0;
                 molDim[mi] += (dim - molDim[mi]) * Math.min(1, molDt * 8);
                 const ang = molSpin[mi] + mi * 1.7, ca = Math.cos(ang), sa = Math.sin(ang), fade = 1 - .55 * molDim[mi];
-                const T = v => { let x = v[0] * ca + v[2] * sa, z = -v[0] * sa + v[2] * ca, y = v[1];
-                    const y1 = y * Math.cos(.55) - z * Math.sin(.55), z1 = y * Math.sin(.55) + z * Math.cos(.55);
-                    return [x * Math.cos(-.7) - y1 * Math.sin(-.7), x * Math.sin(-.7) + y1 * Math.cos(-.7), z1]; };
-                const spheres = [{ c: T([0, 0, 0]), r: 1, mag: true }], cyls = [];
-                dirs.forEach(d => { const o = T(d.map(v => v * 2.6)), u = T(d); spheres.push({ c: o, r: .72, mag: false }); cyls.push({ a: spheres[0].c, u, L: 2.6, r: .3 }); });
-                CELLS.forEach(([px, py]) => {
-                    const x = px / UNIT, y = -py / UNIT;                  // unit space, y up
-                    let best = -1e9, n = null, mag = false;
-                    for (const sp of spheres) { const dx = x - sp.c[0], dy = y - sp.c[1], d2 = dx * dx + dy * dy; if (d2 < sp.r * sp.r) { const dz = Math.sqrt(sp.r * sp.r - d2), z = sp.c[2] + dz; if (z > best) { best = z; n = [dx / sp.r, dy / sp.r, dz / sp.r]; mag = sp.mag; } } }
-                    for (const cy0 of cyls) {                               // ray along z against a capped-off cylinder
-                        const w0 = [x - cy0.a[0], y - cy0.a[1], 0], u = cy0.u, wu = w0[0] * u[0] + w0[1] * u[1];
-                        const A = 1 - u[2] * u[2], B = -2 * wu * u[2], C = w0[0] * w0[0] + w0[1] * w0[1] - wu * wu - cy0.r * cy0.r, disc = B * B - 4 * A * C;
-                        if (A < 1e-6 || disc < 0) continue;
-                        const sz = (-B + Math.sqrt(disc)) / (2 * A), h = wu + sz * u[2];
-                        if (h < 0 || h > cy0.L) continue;
-                        const z = cy0.a[2] + sz; if (z <= best) continue;
-                        const pnt = [w0[0] - h * u[0], w0[1] - h * u[1], sz - h * u[2]]; best = z; n = pnt.map(v => v / cy0.r); mag = h < cy0.L / 2;
-                    }
-                    const X0 = cx + px * dpr, Y0 = cy + py * dpr;
-                    if (!n) { pool.push({ x: X0, y: Y0, z: -9, r: 0, c: DOTINK }); return; }
-                    const lum = shade(n, mag ? .55 : .97);
-                    const dark = mag ? 1 - lum * .9 : 1 - lum, k = Math.min(1, .1 + dark * 1.15);
-                    const base = mag ? MAG : DOTINK, c = base.map(v => v + (226 - v) * (1 - fade));
-                    pool.push({ x: X0, y: Y0, z: best, r: CELL * dpr * .56 * Math.sqrt(k) * (.75 + .25 * fade), c });
+                const T = ([vx, vy, vz]) => {
+                    const x = vx * ca + vz * sa, z = -vx * sa + vz * ca;
+                    const y1 = vy * molTiltCos - z * molTiltSin, z1 = vy * molTiltSin + z * molTiltCos;
+                    return [x * molRollCos - y1 * molRollSin, x * molRollSin + y1 * molRollCos, z1];
+                };
+                const place = (i, z, nx, ny, nz, mag) => {
+                    const dot = pool[offset + i];
+                    if (z <= dot.z) return;
+                    if (dot.z === -9) hits.push(dot);
+                    dot.z = z; dot.nx = nx; dot.ny = ny; dot.nz = nz; dot.mag = mag;
+                };
+                const sphere = ([sx, sy, sz], r, mag) => {
+                    const r2 = r * r;
+                    traceCells(sx - r, sx + r, sy - r, sy + r, (i, x, y) => {
+                        const dx = x - sx, dy = y - sy, d2 = dx * dx + dy * dy;
+                        if (d2 >= r2) return;
+                        const dz = Math.sqrt(r2 - d2);
+                        place(i, sz + dz, dx / r, dy / r, dz / r, mag);
+                    });
+                };
+                sphere([0, 0, 0], 1, true);
+                dirs.forEach(d => sphere(T(d.map(v => v * 2.6)), .72, false));
+                dirs.forEach(d => {
+                    const [ux, uy, uz] = T(d), L = 2.6, r = .3;
+                    const A = 1 - uz * uz;
+                    if (A < 1e-6) return;
+                    // A bond's projection stays within one radius of its projected axis.
+                    traceCells(Math.min(0, ux * L) - r, Math.max(0, ux * L) + r,
+                               Math.min(0, uy * L) - r, Math.max(0, uy * L) + r, (i, x, y) => {
+                        const wu = x * ux + y * uy;
+                        const B = -2 * wu * uz, C = x * x + y * y - wu * wu - r * r, disc = B * B - 4 * A * C;
+                        if (disc < 0) return;
+                        const z = (-B + Math.sqrt(disc)) / (2 * A), h = wu + z * uz;
+                        if (h < 0 || h > L) return;
+                        place(i, z, (x - h * ux) / r, (y - h * uy) / r, (z - h * uz) / r, h < L / 2);
+                    });
                 });
+                const magenta = MAG.map(v => v + (226 - v) * (1 - fade));
+                const ink = DOTINK.map(v => v + (226 - v) * (1 - fade));
+                for (let i = firstHit; i < hits.length; i++) {
+                    const dot = hits[i], { nx, ny, nz, mag } = dot;
+                    const hemi = .55 + .45 * ny;
+                    const key = Math.max(0, nx * KEYL[0] + ny * KEYL[1] + nz * KEYL[2]);
+                    const rim = Math.max(0, nx * RIML[0] + ny * RIML[1] + nz * RIML[2]);
+                    const lum = clamp((mag ? .55 : .97) * (.32 * hemi + .62 * key + .12 * rim) + .04);
+                    const dark = mag ? 1 - lum * .9 : 1 - lum, k = Math.min(1, .1 + dark * 1.15);
+                    dot.r = CELL * scale * .56 * Math.sqrt(k) * (.75 + .25 * fade);
+                    dot.c = mag ? magenta : ink;
+                }
             });
-            return pool;
-        }   // CATCH: time constant; kept short since Lenis already smooths the scroll
+            return { centers, cy, scale };
+        }
         let P = 0, idleTimer = 0;
         function buildTargets(W, H) {
             tw = W; th = H;
             targets = LINES.map(L => {
                 const c = document.createElement('canvas'); c.width = W; c.height = H; const o = c.getContext('2d', { willReadFrequently: true });
-                let fs = Math.min(W * .1, H * .16); o.font = `500 ${fs}px "Neue Montreal", "Helvetica Neue", sans-serif`;
+                let fs = Math.min(W * .1, H * .16); o.font = `500 ${fs}px ${landingFont}`;
                 const w = o.measureText(L.t).width; if (w > W * .86) fs *= W * .86 / w;
-                o.font = `500 ${fs}px "Neue Montreal", "Helvetica Neue", sans-serif`; if ('letterSpacing' in o) o.letterSpacing = (-.04 * fs) + 'px';
+                o.font = `500 ${fs}px ${landingFont}`; if ('letterSpacing' in o) o.letterSpacing = (-.04 * fs) + 'px';
                 o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(L.t, W / 2, H / 2);   // centred, like the orb; the molecules form on the same line
-                const d = o.getImageData(0, 0, W, H).data, step = Math.max(3, Math.round(fs / 22)), pts = [];
-                for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) if (d[(y * W + x) * 4 + 3] > 128) pts.push([x, y]);
+                const bounds = o.measureText(L.t), step = Math.max(3, Math.round(fs / 22)), pts = [];
+                const left = Math.max(0, Math.floor((W / 2 - bounds.actualBoundingBoxLeft - 2) / step) * step);
+                const top = Math.max(0, Math.floor((H / 2 - bounds.actualBoundingBoxAscent - 2) / step) * step);
+                const right = Math.min(W, Math.ceil(W / 2 + bounds.actualBoundingBoxRight + 2));
+                const bottom = Math.min(H, Math.ceil(H / 2 + bounds.actualBoundingBoxDescent + 2));
+                const width = right - left, height = bottom - top;
+                const d = o.getImageData(left, top, width, height).data;
+                for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step) if (d[(y * width + x) * 4 + 3] > 128) pts.push([left + x, top + y]);
                 return { pts: Array.from({ length: N }, (_, i) => pts[Math.floor(i / N * pts.length)] || [W / 2, H / 2]), col: L.c, step };
             });
         }
         function frame(now) {
-            const r = pin.getBoundingClientRect(), vh = innerHeight;
+            const r = pin.getBoundingClientRect(), vh = stage.clientHeight;
             if (r.bottom > 0 && r.top < vh) {
                 const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(w * dpr), H = Math.round(h * dpr);
                 if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -1357,10 +1843,13 @@
                 P += (qb * STEPS - P) * (1 - Math.exp(-dt / CATCH));             // catch up with the scroll
                 const formed = P > STEPS - .06;
                 // centre molecules + options as one group: molecule radius (3.32 units) + 40px + the options' height
-                const molR = 3.32 * UNIT, oh = waysEl.offsetHeight, groupH = 2 * molR + 40 + oh;
-                molY = Math.max(molR + 84, (vh - groupH) / 2 + molR);
-                waysEl.style.setProperty('--ways-top0', (vh / 2 + molR + 40) + 'px');
-                waysEl.style.setProperty('--ways-top', (molY + molR + 40) + 'px');
+                if (compactLayout.matches) molY = vh * .47;
+                else {
+                    const molR = 3.32 * UNIT, groupH = 2 * molR + 40 + waysEl.offsetHeight;
+                    molY = Math.max(molR + 84, (vh - groupH) / 2 + molR);
+                    waysEl.style.setProperty('--ways-top0', (vh / 2 + molR + 40) + 'px');
+                    waysEl.style.setProperty('--ways-top', (molY + molR + 40) + 'px');
+                }
                 waysEl.classList.toggle('shown', formed);                          // molecules formed → their text slides up
                 lift += ((formed ? 1 : 0) - lift) * (1 - Math.exp(-dt / .3));      // …and the molecules glide up, in step with the options
                 const seg = Math.min(STEPS - 1, Math.floor(P)), m = P - seg, from = SEQ[seg], to = SEQ[seg + 1];
@@ -1371,31 +1860,59 @@
                 const t = now / 1000;
                 const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
                 const R = Math.min(W, H) * .24, cx = W / 2, cy = H / 2, ang = t / 12 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
-                const pool = (from === 'mol' || to === 'mol') ? molPool(W, H, t) : null, list = pool ? [] : null;
-                // the molecules need more dots than the ball has: the extra ones start hidden on top of existing dots and grow in
-                const count = pool ? Math.max(N, POOL_LEN) : N;
-                for (let i = 0; i < count; i++) {
-                    const j = i % N, extra = i >= N, v = G[j], x0 = v[0] * ca + v[2] * sa, z0 = -v[0] * sa + v[2] * ca, p = [x0, v[1] * cT - z0 * sT, v[1] * sT + z0 * cT];
-                    const wave = .45 + Math.pow(.5 + .5 * Math.sin((p[0] - p[1]) * 2.6 - t * 5), 2);
-                    // where this dot is on the ball, and on each line
-                    const lit = Math.max(0, p[0] * LT[0] + p[1] * LT[1] + p[2] * LT[2]);
-                    const gk = clamp((1 - p[1]) / 1.6);
-                    const ball = { x: cx + p[0] * R, y: cy - p[1] * R, r: p[2] > .02 ? R * 2 * (.01 + .034 * lit) * (.45 + .55 * p[2]) * DK * wave : 0,
-                                   c: SKY.map((s0, j) => s0 + (INK[j] - s0) * gk) };
-                    const at = s0 => {
-                        if (s0 === -1) return extra ? { ...ball, r: 0 } : ball;
-                        if (s0 === 'mol') return pool[POOL_LEN >= N ? i : Math.floor(i * POOL_LEN / N)];
-                        const T = targets[s0]; return { x: T.pts[j][0], y: T.pts[j][1], r: extra ? 0 : T.step * .48 * (.85 + .15 * wave), c: T.col };
-                    };
-                    const A = at(from), B = at(to);
-                    const e = ease(clamp(m * 1.4 - (i % 97) / 97 * .4));        // dots set off a little out of step
-                    const x = A.x + (B.x - A.x) * e, y = A.y + (B.y - A.y) * e, rad = A.r + (B.r - A.r) * e;
-                    const col = A.c.map((c0, j) => c0 + (B.c[j] - c0) * e);
-                    if (rad < .2) continue;
-                    if (list) { list.push([x, y, rad, col, (A.z || 0) + ((B.z || 0) - (A.z || 0)) * e]); continue; }   // molecules: draw back to front
-                    g.fillStyle = `rgb(${col.map(Math.round)})`; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+                const molecule = to === 'mol' ? molPool(W, H, t) : null;
+                // Once the last staggered dot settles, only occupied cells can contribute.
+                const settled = molecule && POOL_LEN >= N && m * 1.4 - 96 / 97 * .4 >= 1;
+                const list = molecule ? [] : null;
+                if (settled) {
+                    for (const dot of hits) {
+                        if (dot.r >= .2) list.push([molecule.centers[dot.mi] + dot.px * molecule.scale, molecule.cy + dot.py * molecule.scale, dot.r, dot.c, dot.z, dot.index]);
+                    }
                 }
-                if (list) list.sort((a, b) => a[4] - b[4]).forEach(([x, y, rad, col]) => { g.fillStyle = `rgb(${col.map(Math.round)})`; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill(); });
+                const count = settled ? 0 : molecule ? Math.max(N, POOL_LEN) : N;
+                const text = targets[0], radius = text.step * .48;
+                const color = (a, b, e) => Math.round(a + (b - a) * e);
+                for (let i = 0; i < count; i++) {
+                    const e = ease(clamp(m * 1.4 - (i % 97) / 97 * .4));
+                    const B = molecule ? pool[POOL_LEN >= N ? i : Math.floor(i * POOL_LEN / N)] : null;
+                    const bx = B ? molecule.centers[B.mi] + B.px * molecule.scale : 0;
+                    const by = B ? molecule.cy + B.py * molecule.scale : 0;
+                    if (B && e === 1) {
+                        if (B.r >= .2) list.push([bx, by, B.r, B.c, B.z, i]);
+                        continue;
+                    }
+                    const j = i % N, extra = i >= N, [tx, ty] = text.pts[j];
+                    let x1 = tx, y1 = ty, r1 = 0, c1 = text.col, textR = 0;
+                    if (!extra) {
+                        const v = G[j], x0 = v[0] * ca + v[2] * sa, z0 = -v[0] * sa + v[2] * ca;
+                        const y0 = v[1] * cT - z0 * sT;
+                        const wave = .45 + Math.pow(.5 + .5 * Math.sin((x0 - y0) * 2.6 - t * 5), 2);
+                        textR = radius * (.85 + .15 * wave);
+                        if (from === -1) {
+                            const z = v[1] * sT + z0 * cT;
+                            const lit = Math.max(0, x0 * LT[0] + y0 * LT[1] + z * LT[2]);
+                            const k = clamp((1 - y0) / 1.6);
+                            x1 = cx + x0 * R; y1 = cy - y0 * R;
+                            r1 = z > .02 ? R * 2 * (.01 + .034 * lit) * (.45 + .55 * z) * DK * wave : 0;
+                            c1 = SKY.map((s, j) => s + (INK[j] - s) * k);
+                        } else r1 = textR;
+                    }
+                    const r2 = B ? B.r : textR;
+                    const rad = r1 + (r2 - r1) * e;
+                    if (rad < .2) continue;
+                    const x = x1 + ((B ? bx : tx) - x1) * e, y = y1 + ((B ? by : ty) - y1) * e;
+                    const c2 = B ? B.c : text.col;
+                    const col = [color(c1[0], c2[0], e), color(c1[1], c2[1], e), color(c1[2], c2[2], e)];
+                    if (list) { list.push([x, y, rad, col, B.z * e, i]); continue; }
+                    g.fillStyle = `rgb(${col})`; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+                }
+                if (list) {
+                    list.sort((a, b) => a[4] - b[4] || a[5] - b[5]);
+                    for (const [x, y, rad, col] of list) {
+                        g.fillStyle = `rgb(${Math.round(col[0])},${Math.round(col[1])},${Math.round(col[2])})`;
+                        g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+                    }
+                }
             }
             last = now;
             requestAnimationFrame(frame);
@@ -1404,6 +1921,7 @@
         // snap on stop: 160ms after the last scroll, ease to the nearest state if we're inside the held stretch
         addEventListener('scroll', () => {
             clearTimeout(idleTimer);
+            if (compactLayout.matches) return;
             idleTimer = setTimeout(() => {
                 const r = pin.getBoundingClientRect(), span = r.height - innerHeight, q = -r.top / span;
                 if (q <= 0 || q >= BEATS) return;                       // no snapping during the final hold
@@ -1492,6 +2010,7 @@
     renderer.setAnimationLoop(() => {
         if (!gw) return;
         const t = clock.getElapsedTime();
+        if (!heroInView || document.hidden || hero.classList.contains('dark-on')) return;
         mol.rotation.y = .3 + t * .28;
         holder.position.y = Math.sin(t * .8) * .06;
         renderer.render(scene, camera);
@@ -1723,31 +2242,46 @@
         const ready = host => new Promise(res => { const go = () => Promise.all([...host.shadowRoot.querySelectorAll('link')].map(l => l.sheet ? 0 : new Promise(r => { l.onload = l.onerror = r; }))).then(res);
             host.shadowRoot && host.shadowRoot.querySelector('[data-theme]') ? go() : host.addEventListener('demo-ready', go, { once: true }); });
 
-        // 1. the canvas settles into its window the first time it comes into view (mounted then, not before)
         const proto = document.getElementById('apProto'), heroEl = document.getElementById('hero');
-        let mountedP = false;
-        const mountP = () => { if (mountedP || !heroEl.classList.contains('dark-on') || !proto.mountNow) return; mountedP = true; proto.mountNow();
-            // the canvas takes the section's own black and is left empty (no iPhone screen at any point, no annotations), so the headline and orbs are what's on it
-            const st = document.createElement('style');
-            st.textContent = `[class*="bg-[#282828]"]{background:#121212!important}
-                [class*="cursor-crosshair"] > *,[class*="bg-[#282828]"] > *{display:none!important}
-                [data-target="pin"],[data-target="pin-spot"],svg:has(path[stroke="#168bf0"]){display:none!important}`;
-            proto.shadowRoot.appendChild(st);
-            // and every copy of the iPhone screen anywhere in the window (the canvas, the chat's snapshot), however the demo re-draws it:
-            // each is hidden up to its outermost phone-sized box
-            const hidePhones = () => proto.shadowRoot.querySelectorAll('[data-target="layer-welcome"]').forEach(lw => {
-                const w0 = lw.getBoundingClientRect().width; if (!w0) return;          // already hidden
-                let box = lw; while (box.parentElement) { const pw = box.parentElement.getBoundingClientRect().width; if (!pw || pw > w0 * 1.25) break; box = box.parentElement; }   // up to the phone's own frame, not the panel around it
-                box.style.setProperty('display', 'none', 'important');
+        const previewButtons = [...document.querySelectorAll('.ap-preview-nav button')];
+        let previewView = 'Design';
+        const showPreviewView = view => {
+            previewView = view;
+            heroEl.dataset.previewView = view;
+            previewButtons.forEach(button => {
+                if (button.textContent === view) button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
             });
-            new MutationObserver(hidePhones).observe(proto.shadowRoot, { childList: true, subtree: true }); setInterval(hidePhones, 400); hidePhones(); };
-        new MutationObserver(mountP).observe(heroEl, { attributes: true, attributeFilter: ['class'] }); mountP();
-        // a short hold while "Design with agents", the orbs and the pane come in: the page waits briefly (0.6s) as that entrance plays, then scrolls on.
+        };
+        const sendPreviewView = () => proto.contentWindow?.postMessage({ type: 'carbon-preview-select', view: previewView }, location.origin);
+        previewButtons.forEach(button => button.addEventListener('click', () => {
+            showPreviewView(button.textContent);
+            sendPreviewView();
+        }));
+        addEventListener('message', event => {
+            if (event.source !== proto.contentWindow || event.origin !== location.origin) return;
+            if (event.data?.type === 'carbon-preview-ready') {
+                proto.dataset.ready = '';
+                sendPreviewView();
+            }
+            if (event.data?.type === 'carbon-preview-change' && previewButtons.some(button => button.textContent === event.data.view)) {
+                showPreviewView(event.data.view);
+            }
+        });
+        const mountPreview = () => {
+            if (!heroEl.classList.contains('dark-on')) return;
+            proto.src = '/preview/product-window';
+            previewObserver.disconnect();
+        };
+        const previewObserver = new MutationObserver(mountPreview);
+        previewObserver.observe(heroEl, { attributes: true, attributeFilter: ['class'] });
+        mountPreview();
+        // a short hold while "Build with agents", the orbs and the pane come in: the page waits briefly (0.6s) as that entrance plays, then scrolls on.
         // Only on the way down; scrolling back up never holds.
         let agentsWas = heroEl.classList.contains('agents-on');
         new MutationObserver(() => {
             const on = heroEl.classList.contains('agents-on'); if (on === agentsWas) return; agentsWas = on;
-            if (!on || !window.lenis) return;
+            if (!on || !window.lenis || compactLayout.matches || matchMedia('(pointer: coarse)').matches) return;
             const vh = innerHeight; lenis.scrollTo(vh * (.4 + 1.9) + 4, { immediate: true, force: true });   // held right at the swap, however fast it was reached
             lenis.stop(); setTimeout(() => lenis.start(), 600);
         }).observe(heroEl, { attributes: true, attributeFilter: ['class'] });
@@ -1812,18 +2346,25 @@
         const track = document.getElementById('apTrack'), tiles = [...track.children], dots = document.getElementById('apDots'), play = document.getElementById('apPlay');
         dots.innerHTML = tiles.map((_, i) => `<button aria-label="Highlight ${i + 1}"></button>`).join('');
         let cur = 0, playing = true, timer = 0, seen = false;
-        const go = i => { cur = (i + tiles.length) % tiles.length; const t = tiles[cur]; track.scrollTo({ left: t.offsetLeft - (track.clientWidth - t.clientWidth) / 2 }); };
-        const mark = () => [...dots.children].forEach((d, i) => d.classList.toggle('on', i === cur));
+        const mark = () => [...dots.children].forEach((d, i) => {
+            d.classList.toggle('on', i === cur);
+            d.setAttribute('aria-current', String(i === cur));
+        });
+        const go = i => {
+            cur = (i + tiles.length) % tiles.length;
+            const t = tiles[cur];
+            const left = track.scrollLeft + t.getBoundingClientRect().left - track.getBoundingClientRect().left;
+            track.scrollTo({ left: left - (track.clientWidth - t.clientWidth) / 2 });
+            mark();
+        };
         const arm = () => { clearTimeout(timer); if (playing && seen) timer = setTimeout(() => { go(cur + 1); arm(); }, 7000); };
         const ioT = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { cur = tiles.indexOf(e.target); mark(); } }), { root: track, threshold: .6 }); tiles.forEach(t => ioT.observe(t));
         new IntersectionObserver(es => { seen = es[0].isIntersecting; arm(); }, { threshold: .4 }).observe(track);
         [...dots.children].forEach((d, i) => d.addEventListener('click', () => { go(i); arm(); }));
         play.addEventListener('click', () => { playing = !playing; play.classList.toggle('paused', !playing); play.setAttribute('aria-label', playing ? 'Pause' : 'Play'); arm(); });
         track.addEventListener('pointerdown', () => arm()); mark();
-        // the switch tile: Carbon's switch demo, scaled to fit its tile
-        const sw = document.getElementById('apSwitch');
-        const fitSw = () => { const box = sw.parentElement, k = Math.min(box.clientWidth / 1120, box.clientHeight / Math.max(1, sw.scrollHeight)) * .96; sw.style.transform = `translateX(-50%) scale(${k})`; };
-        sw.addEventListener('demo-ready', () => setTimeout(fitSw, 200)); new ResizeObserver(fitSw).observe(sw.parentElement);
+        const navigationPreview = document.getElementById('design-navigation-preview').content;
+        document.querySelectorAll('[data-design-navigation-preview]').forEach(slot => slot.append(navigationPreview.cloneNode(true)));
 
         // 5. one quote at a time; the faces switch voices (and advance by themselves every 7s)
         const figs = [...document.querySelectorAll('#apQuotes figure')], voices = [...document.querySelectorAll('#apVoices button')];
@@ -1839,9 +2380,16 @@
         ioF.observe(document.getElementById('apFigs'));
 
         // 7. FAQ: each tile's picture plays its small moment on its own, every few seconds (tiles out of step with each other), while the section is in view
-        { const tilesF = [...document.querySelectorAll('.bt')]; let seenF = false;
-          new IntersectionObserver(es => { seenF = es[0].isIntersecting; }, { threshold: .2 }).observe(document.getElementById('apBento'));
-          tilesF.forEach((t, i) => { let on = false; setTimeout(() => setInterval(() => { if (!seenF && !on) return; on = !on; t.classList.toggle('play', on); }, 2600), i * 700); }); }
+        { const tilesF = [...document.querySelectorAll('.bt')], visible = new Set();
+          const watch = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
+              target.classList.toggle('live', isIntersecting);   // continuous pictures run only while their tile is on screen
+              if (isIntersecting) visible.add(target);
+              else { visible.delete(target); target.classList.remove('play'); }
+          }), { threshold: .2 });
+          tilesF.forEach((tile, i) => {
+              watch.observe(tile);
+              setTimeout(() => setInterval(() => { if (visible.has(tile)) tile.classList.toggle('play'); }, 2600), i * 700);
+          }); }
         // tap a tile and the view swipes across its canvas to the answer
         const bts = [...document.querySelectorAll('.bt')];
         // each tile: its question in one spot of a little canvas, its answer in another (each in its own direction); a click flies the view between them
@@ -1876,6 +2424,379 @@
                 t.classList.remove('swipe'); void t.offsetWidth; t.classList.add('swipe');
             });
         });
+
+        // 7b. The last three tiles' pictures. The agent marks are the site's own glyphs (src/components/*Glyph.tsx) as data URIs,
+        // so the orbit can paint them into its canvas and the task panes can wear them.
+        const stillFaq = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const svgUri = (box, body) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" width="96" height="96">${body}</svg>`);
+        const agentMark = (name, fill) => `<g fill="${fill}">${document.getElementById(`ap-agent-${name}`).innerHTML}</g>`;
+        const AGENTS = [
+            ['Claude Code', svgUri('0 0 24 24', agentMark('claude', '#D97757'))],
+            ['Codex', svgUri('0 0 24 24', agentMark('codex', '#121212'))],
+            ['pi', svgUri('0 0 800 800', '<rect width="800" height="800" rx="180" fill="#121212"/>' + agentMark('pi', '#fff'))],
+            ['fx', svgUri('166.241 0 155.861 156', '<path fill="#121212" fill-rule="evenodd" d="M237.89 0C243.18 0 249.38 1.42 253.03 3.07L255.09 4.01L250.08 18.63L247.68 17.75C244.9 16.72 241.94 15.8 238.49 15.8C234.98 15.8 232.79 16.56 231.08 18.32C229.23 20.23 227.63 23.64 226.23 29.76L226.23 29.76L226.23 29.76L225.14 34.85H241.67L260.43 34.95L260.69 34.95L260.84 35.17L278.85 61.63L296.74 34.95H320.87L291.68 76.74L322.1 119.75H299.33L299.18 119.55L241.14 40.48L239.35 49.4H222.07L205.69 127.21C203.93 135.71 201.19 142.84 196.78 147.87C192.27 153.01 186.2 155.75 178.34 155.75C174.18 155.75 170.75 155.11 167.91 154.11L166.24 153.52V137.18L166.9 137.4L169.53 138.28C172.18 139.16 174.41 139.8 177.14 139.8C178.53 139.8 179.7 139.53 180.73 138.98C181.76 138.43 182.68 137.6 183.52 136.44C185.3 133.99 186.72 130.13 187.9 124.67L203.76 49.4H189.87L191.76 39.44L192.04 39.35L206.82 34.47L208.15 28.64C210.52 18.21 213.77 10.94 218.71 6.32C223.74 1.61 230.13 0 237.89 0ZM273.99 99.08L260.07 120.25H234.54L261 82.02L273.99 99.08Z"/>')],
+            ['Grok Build', svgUri('0 0 24 24', '<path fill="#121212" fill-rule="evenodd" d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/>')],
+            ['ACP', svgUri('0 0 24 24', '<circle cx="12" cy="12" r="10" fill="none" stroke="#4f5bd5" stroke-width="2" stroke-dasharray="3.2 2.1"/><path d="M12 7.5v9M7.5 12h9" stroke="#4f5bd5" stroke-width="2.4" stroke-linecap="round"/>')],
+        ];
+        // agents: the hero's orbit in miniature. Halftone globes turn on an ellipse round a hub printed in the page's blue-to-ink ramp,
+        // tied to it by dotted strings; whichever agent comes round the front is named, and a pulse runs down its string.
+        { const box = document.querySelector('.bv-orbit'), cv = box.querySelector('canvas'), g = cv.getContext('2d'), nameEl = box.querySelector('.bo-name');
+          const fib = n => Array.from({ length: n }, (_, i) => { const y = 1 - (i + .5) / (n / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
+          const HUBP = fib(320), SATP = fib(150), cT = Math.cos(.5), sT = Math.sin(.5), LIGHT = [-.45, .6, .66];
+          const RAMP = Array.from({ length: 8 }, (_, k) => `rgb(${SKY.map((c, j) => Math.round(c + (INK[j] - c) * k / 7))})`);
+          // the drawGlobe shading from the hero's orbit, handing each visible dot to `paint`
+          function globe(cx, cy, R, pts, ang, paint) {
+              const ca = Math.cos(ang), sa = Math.sin(ang), dk = 2 * R * Math.sqrt(170 / pts.length) * 1.45;
+              for (const [vx, vy, vz] of pts) {
+                  const px = vx * ca + vz * sa, z = -vx * sa + vz * ca, py = vy * cT - z * sT, pz = vy * sT + z * cT;
+                  if (pz <= .02) continue;
+                  const lit = Math.max(0, px * LIGHT[0] + py * LIGHT[1] + pz * LIGHT[2]);
+                  paint(cx + px * R, cy - py * R, dk * (.01 + .034 * lit) * (.45 + .55 * pz), py);
+              }
+          }
+          const sats = AGENTS.map(([name, src], i) => { const img = new Image(); img.src = src; return { name, img, a0: i / AGENTS.length * Math.PI * 2 }; });
+          let W = 0, H = 0, dpr = 1, spin = Math.PI / 2, intro = stillFaq ? 1 : 0, active = null, last = 0, frame = 0, onScreen = false, renameT = 0;
+          const rename = name => {
+              if (stillFaq || !nameEl.textContent) { nameEl.textContent = name; return; }
+              nameEl.classList.add('out'); clearTimeout(renameT);
+              renameT = setTimeout(() => { nameEl.textContent = name; nameEl.classList.remove('out'); }, 220);
+          };
+          function draw(now) {
+              if (!W) return;
+              const cx = W / 2, cy = H * .4, RX = Math.min(W * .41, 128), RY = Math.min(RX * .42, H * .27), HR = RX * .3, SR = RX * .21, e = 1 - Math.pow(1 - intro, 3);
+              g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+              const P = sats.map(s => { const a = s.a0 + spin, z = Math.sin(a), sc = .78 + .3 * z;
+                  return { s, z, sc, x: cx + Math.cos(a) * RX * e, y: cy + z * RY * e, r: SR * sc * (.2 + .8 * e) }; });
+              const front = P.reduce((b, p) => p.z > b.z ? p : b);
+              if (front.s !== active) { active = front.s; rename(active.name); }
+              const pulse = (now % 1500) / 1500;
+              P.forEach(p => {
+                  const dx = p.x - cx, dy = p.y - cy, L = Math.hypot(dx, dy), a0 = HR + 3, a1 = L - p.r - 3, on = p.s === active;
+                  if (a1 <= a0) return;
+                  g.fillStyle = on ? '#8a9aff' : '#b9bcc9'; g.beginPath();
+                  for (let d = a0; d <= a1; d += 5) {
+                      const t = (d - a0) / (a1 - a0), x = cx + dx / L * d, y = cy + dy / L * d;
+                      const r = 1.05 * (1 + (p.sc - 1) * t) + (on && !stillFaq ? 1.1 * Math.max(0, 1 - Math.abs(t - pulse) * 5) : 0);
+                      g.moveTo(x + r, y); g.arc(x, y, r, 0, Math.PI * 2);
+                  }
+                  g.fill();
+              });
+              const disc = (x, y, r) => { g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };   // hides what passes behind
+              const sat = p => {
+                  if (p.r < 1) return;
+                  disc(p.x, p.y, p.r);
+                  g.fillStyle = '#d3d5de'; g.beginPath();
+                  globe(p.x, p.y, p.r, SATP, now / 9000 + p.s.a0, (x, y, r) => { g.moveTo(x + r, y); g.arc(x, y, r, 0, Math.PI * 2); });
+                  g.fill();
+                  if (p.s.img.naturalWidth) { const k = p.r * 1.12; g.globalAlpha = .5 + .5 * (p.z + 1) / 2; g.drawImage(p.s.img, p.x - k / 2, p.y - k / 2, k, k); g.globalAlpha = 1; }
+              };
+              const byDepth = (a, b) => a.z - b.z;
+              P.filter(p => p.z < 0).sort(byDepth).forEach(sat);
+              disc(cx, cy, HR);
+              const bands = RAMP.map(() => new Path2D());
+              globe(cx, cy, HR, HUBP, now / 18000 * Math.PI * 2, (x, y, r, py) => {
+                  const b = bands[Math.min(7, Math.round(Math.min(1, (1 - py) / 2 * 1.25) * 7))]; b.moveTo(x + r, y); b.arc(x, y, r, 0, Math.PI * 2);
+              });
+              bands.forEach((b, k) => { g.fillStyle = RAMP[k]; g.fill(b); });
+              P.filter(p => p.z >= 0).sort(byDepth).forEach(sat);
+          }
+          // `frame` is the one pending callback: stopping cancels it, so a quick hide-and-show can never leave two loops going
+          const loop = now => {
+              const dt = Math.min(50, now - (last || now)); last = now;
+              spin += dt * .00022; intro = Math.min(1, intro + dt / 1100);
+              draw(now); frame = requestAnimationFrame(loop);
+          };
+          const kick = () => {
+              const go = onScreen && !document.hidden && !stillFaq;
+              if (go && !frame) { last = 0; frame = requestAnimationFrame(loop); }
+              else if (!go && frame) { cancelAnimationFrame(frame); frame = 0; }
+          };
+          new IntersectionObserver(([en]) => { onScreen = en.isIntersecting; kick(); }).observe(cv);
+          document.addEventListener('visibilitychange', kick);
+          new ResizeObserver(() => {
+              dpr = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight;
+              cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+              draw(performance.now());                        // resizing clears the canvas, so repaint at once rather than a frame later
+          }).observe(cv);
+          sats.forEach(s => s.img.addEventListener('load', () => { if (!frame) draw(performance.now()); })); }
+        // side by side: each pane fills in on its own clock, finishes, holds its tick and diff, then starts its next run
+        { const MARKS = { claude: AGENTS[0][1], codex: AGENTS[1][1], pi: AGENTS[2][1] };
+          document.querySelectorAll('.bv-run .rp').forEach(pane => {
+              const ag = pane.querySelector('.rp-ag'); ag.style.backgroundImage = `url("${MARKS[ag.className.match(/rp-(claude|codex|pi)/)[1]]}")`;
+              const lines = [...pane.querySelectorAll('.rp-l')], tile = pane.closest('.bt'), n = lines.length, HOLD = 4;
+              let step = +pane.dataset.start;
+              const show = () => { lines.forEach((l, i) => l.classList.toggle('on', i < step)); pane.classList.toggle('done', step > n); };
+              show();
+              if (stillFaq) return;
+              setInterval(() => { if (!tile.classList.contains('live') || document.hidden) return; step = step >= n + HOLD ? 0 : step + 1; show(); }, +pane.dataset.tick);
+          }); }
+    })();
+</script>
+<script>
+    // ── The two chapters after Highlights, drawn in the orbit's halftone-globe language: dots on a lit sphere's surface,
+    //    swelling where the light lands and thinning toward the limb. Each scene paints once when it scrolls into view,
+    //    plays a single ~1.7s settle, and stops; resizing repaints the last frame. Reduced motion paints the end state. ──
+    (() => {
+        const scenes = document.querySelectorAll('[data-ap-scene]');
+        if (!scenes.length || !('IntersectionObserver' in window)) return;
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const TAU = Math.PI * 2, DUR = 1700;
+        const clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x;
+        const seg = (t, a, b) => clamp01((t - a) / (b - a));
+        const out3 = k => 1 - Math.pow(1 - k, 3);
+        const norm = v => { const l = Math.hypot(...v); return v.map(c => c / l); };
+        const INK = '#f1f1f4', TRAIL = '#8b8e9c', SKY = '#8a9aff';
+
+        // Fibonacci points on the unit sphere, cached by count (rounded so a resize drag reuses them)
+        const fibs = new Map();
+        function fib(n) {
+            n = Math.max(120, Math.round(n / 50) * 50);
+            let P = fibs.get(n); if (P) return P;
+            if (fibs.size > 10) fibs.clear();
+            P = new Float32Array(n * 3);
+            for (let i = 0; i < n; i++) {
+                const y = 1 - (i + .5) / (n / 2), r = Math.sqrt(Math.max(0, 1 - y * y)), a = i * 2.39996;
+                P[i * 3] = Math.cos(a) * r; P[i * 3 + 1] = y; P[i * 3 + 2] = Math.sin(a) * r;
+            }
+            fibs.set(n, P); return P;
+        }
+        // body → view: turn about y by `ang`, then tip the top toward the viewer by `tilt` (the orbit's drawGlobe order)
+        const view = (x, y, z, ca, sa, cT, sT) => { const z1 = -x * sa + z * ca; return [x * ca + z * sa, y * cT - z1 * sT, y * sT + z1 * cT]; };
+        const body = (px, py, pz, ang, tilt) => {
+            const cT = Math.cos(tilt), sT = Math.sin(tilt), ca = Math.cos(ang), sa = Math.sin(ang);
+            const y = py * cT + pz * sT, z1 = -py * sT + pz * cT;
+            return [px * ca - z1 * sa, y, px * sa + z1 * ca];
+        };
+        // One halftone sphere into colour buckets. `paint(px, py, pz, lit)` picks a bucket (or -1 to skip) per dot.
+        function sphere(B, s) {
+            const P = fib(4 * Math.PI * s.r * s.r / (s.sp * s.sp));
+            const ca = Math.cos(s.ang), sa = Math.sin(s.ang), cT = Math.cos(s.tilt), sT = Math.sin(s.tilt), L = s.light;
+            for (let i = 0; i < P.length; i += 3) {
+                const [px, py, pz] = view(P[i], P[i + 1], P[i + 2], ca, sa, cT, sT);
+                if (pz <= .02) continue;
+                const lit = Math.max(0, px * L[0] + py * L[1] + pz * L[2]);
+                const b = s.paint ? s.paint(px, py, pz, lit) : 0; if (b < 0) continue;
+                const rad = s.sp * (s.amb + (.5 - s.amb) * lit) * (.45 + .55 * pz) * s.grow * (b && s.boost ? s.boost : 1);
+                if (rad < .3) continue;
+                const X = s.cx + px * s.r, Y = s.cy - py * s.r;
+                B[b].moveTo(X + rad, Y); B[b].arc(X, Y, rad, 0, TAU);
+            }
+        }
+        const fillAll = (g, B, colors) => B.forEach((p, i) => { g.fillStyle = colors[i]; g.fill(p); });
+        function place(pin, x, y, side) { pin.style.left = x.toFixed(1) + 'px'; pin.style.top = y.toFixed(1) + 'px'; pin.dataset.side = side; }
+        // keep every absolutely placed pin inside its stage, whatever the width did to the atoms
+        function keepIn(stage, pins) {
+            const S = stage.getBoundingClientRect(), m = 6;
+            pins.forEach(pin => {
+                if (getComputedStyle(pin).position !== 'absolute') return;
+                const r = pin.getBoundingClientRect();
+                const dx = Math.max(0, S.left + m - r.left) - Math.max(0, r.right - (S.right - m)), dy = Math.max(0, S.top + m - r.top) - Math.max(0, r.bottom - (S.bottom - m));
+                if (dx) pin.style.left = (parseFloat(pin.style.left) + dx).toFixed(1) + 'px';
+                if (dy) pin.style.top = (parseFloat(pin.style.top) + dy).toFixed(1) + 'px';
+            });
+        }
+
+        // ── Orchestrate: three agents at three depths, the work printed along curved trails, a new session budding off ──
+        const CAST = {
+            wide: { plan: [.15, .36, .16, 'b'], build: [.49, .47, .33, 'b'], review: [.84, .28, .13, 'b'], spawn: [.76, .75, .07, 'r'] },
+            tall: { plan: [.24, .12, .13, 'r'], build: [.67, .42, .22, 'l'], review: [.78, .87, .11, 'l'], spawn: [.17, .7, .06, 'r'] },
+        };
+        // each agent's colour, lit and in shade
+        const CAST_TINT = { plan: ['#9aa8ff', '#4d5bd6'], build: ['#f3c9b6', '#c06f52'], review: ['#d6a8ff', '#8150cc'] };
+        const CAST_MARK = { plan: 'codex', build: 'claude', review: 'pi' };
+        const CAST_AT = { plan: 0, build: .14, review: .28, spawn: .5 };
+        const KEY = norm([-.45, .6, .66]);
+        const MARK_SIZE = 96, castMasks = new Map();
+
+        function castMask(name) {
+            if (castMasks.has(name)) return castMasks.get(name);
+            const symbol = document.getElementById(`ap-agent-${name}`);
+            const { x, y, width, height } = symbol.viewBox.baseVal;
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = MARK_SIZE;
+            const ctx = canvas.getContext('2d');
+            ctx.scale(MARK_SIZE / width, MARK_SIZE / height);
+            ctx.translate(-x, -y);
+            for (const path of symbol.querySelectorAll('path')) {
+                ctx.fill(new Path2D(path.getAttribute('d')), path.getAttribute('fill-rule') || 'nonzero');
+            }
+            const pixels = ctx.getImageData(0, 0, MARK_SIZE, MARK_SIZE).data;
+            castMasks.set(name, pixels);
+            return pixels;
+        }
+
+        function cast(g, w, h, t, pins) {
+            const wide = w / h > 1.2, G = wide ? CAST.wide : CAST.tall, u = wide ? h : w * 1.05;
+            const A = {}; for (const k in G) { const [x, y, r, side] = G[k]; A[k] = { x: x * w, y: y * h, r: r * u, side }; }
+            const pad = wide ? 14 : 10;
+            for (const k in A) {
+                const a = A[k], pin = pins?.get(k); if (!pin) continue;
+                const side = a.side, d = a.r + pad;
+                if (side === 'b') place(pin, a.x, a.y + d, side);
+                else if (side === 'r') place(pin, a.x + d, a.y, side);
+                else place(pin, a.x - d * (k === 'build' ? .92 : 1), a.y + (k === 'build' ? -a.r * .5 : 0), side);
+            }
+            if (!g) return;
+            const colors = [INK, TRAIL, ...CAST_TINT.plan, ...CAST_TINT.build, ...CAST_TINT.review], B = colors.map(() => new Path2D());
+            // trails: dots from one atom's edge to the next along a bowed curve, larger toward the nearer atom
+            const trail = (a, b, bow, k, step) => {
+                const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+                const sx = a.x + ux * (a.r + 10), sy = a.y + uy * (a.r + 10), ex = b.x - ux * (b.r + 10), ey = b.y - uy * (b.r + 10);
+                const mx = (sx + ex) / 2 - uy * bow * L, my = (sy + ey) / 2 + ux * bow * L;
+                const n = Math.max(2, Math.round(Math.hypot(ex - sx, ey - sy) * (1 + Math.abs(bow)) / step)), m = Math.floor(n * k);
+                for (let i = 0; i <= m; i++) {
+                    const q = i / n, x = (1 - q) * (1 - q) * sx + 2 * (1 - q) * q * mx + q * q * ex, y = (1 - q) * (1 - q) * sy + 2 * (1 - q) * q * my + q * q * ey;
+                    const r = .9 + (a.r * (1 - q) + b.r * q) / u * 1.6;
+                    B[1].moveTo(x + r, y); B[1].arc(x, y, r, 0, TAU);
+                }
+            };
+            const step = wide ? 11 : 8;
+            trail(A.plan, A.build, wide ? -.12 : .16, out3(seg(t, .12, .5)), step);
+            trail(A.build, A.review, wide ? -.14 : -.18, out3(seg(t, .3, .68)), step);
+            trail(A.build, A.spawn, wide ? .1 : -.1, out3(seg(t, .5, .8)), step * .85);
+            const order = ['review', 'plan', 'spawn', 'build'];   // far to near
+            order.forEach(k => {
+                const a = A[k], grow = out3(seg(t, CAST_AT[k], CAST_AT[k] + .42)); if (!grow) return;
+                const tint = { plan: 2, build: 4, review: 6, spawn: 4 }[k];
+                const mask = castMask(CAST_MARK[k === 'spawn' ? 'build' : k]);
+                sphere(B, { cx: a.x, cy: a.y, r: a.r * (.6 + .4 * grow), sp: Math.max(3, Math.min(15, a.r * .1)), ang: (1 - out3(t)) * -1.1 + CAST_AT[k] * 4, tilt: .5, light: KEY, amb: .05, grow, boost: 1.1,
+                    paint: (px, py, pz, lit) => {
+                        const x = Math.floor((px + .69) / 1.22 * MARK_SIZE);
+                        const y = Math.floor((.71 - py) / 1.22 * MARK_SIZE);
+                        if (x < 0 || x >= MARK_SIZE || y < 0 || y >= MARK_SIZE || mask[(y * MARK_SIZE + x) * 4 + 3] < 128) return 0;
+                        return lit > .62 ? tint : tint + 1;
+                    } });
+            });
+            g.save(); colors.forEach((c, i) => { g.fillStyle = c; g.fill(B[i]); }); g.restore();
+        }
+
+        // ── Everywhere: the planet. Light from the right, so the left reads as night ──
+        const SUN = norm([.9, .35, .05]), TILT = .2, ANG = .3, TURN = .6;
+        const HOSTS = {
+            wide: { book: [-.5, .66, 'l'], mini: [-.06, .8, 't'], linux: [.34, .63, 'r'], ipad: [.6, .7, 't'], iphone: [.74, .56, 'b'] },
+            tall: { book: [-.42, .56], mini: [-.08, .74], linux: [.3, .6], ipad: [.52, .7], iphone: [.6, .5] },
+        };
+        function globe(g, w, h, t, pins) {
+            const wide = w / h > 1.4, H = wide ? HOSTS.wide : HOSTS.tall;
+            const R = wide ? Math.max(w * .56, h * 1.1) : w * .86, cx = w / 2, cy = (wide ? .2 : .24) * h + R;
+            const turn = out3(seg(t, 0, .8)), ang = ANG + TURN * (1 - turn);
+            const cT = Math.cos(TILT), sT = Math.sin(TILT), ca = Math.cos(ang), sa = Math.sin(ang);
+            const P = {};
+            for (const k in H) {
+                const [px, py, side] = H[k], b = body(px, py, Math.sqrt(Math.max(0, 1 - px * px - py * py)), ANG, TILT);
+                const v = view(...b, ca, sa, cT, sT);
+                P[k] = { b, x: cx + v[0] * R, y: cy - v[1] * R, z: v[2], side };
+                const pin = pins?.get(k);
+                if (pin && wide) {
+                    const d = 18, p = P[k];
+                    if (side === 'l') place(pin, p.x - d, p.y, side); else if (side === 'r') place(pin, p.x + d, p.y, side);
+                    else if (side === 't') place(pin, p.x, p.y - d + 2, side); else place(pin, p.x, p.y + d - 2, side);
+                }
+            }
+            if (!g) return;
+            const sp = Math.max(9, Math.min(18, w / 72)), grow = out3(seg(t, 0, .45));
+            const colors = [INK, '#c3caff', SKY], B = colors.map(() => new Path2D());
+            // the lit limb takes a breath of horizon blue
+            sphere(B, { cx, cy, r: R, sp, ang, tilt: TILT, light: SUN, amb: .085, grow, paint: (px, py, pz, lit) => (lit > .12 && pz < .1 ? 1 : 0) });
+            // the task's way across: a great circle from the MacBook to the Linux server, lifted off the surface
+            const k = out3(seg(t, .42, .95));
+            if (k) {
+                const a = P.book.b, b = P.linux.b, om = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])), n = Math.round(om * R / (sp * 1.05));
+                for (let i = 1; i < n * k; i++) {
+                    const q = i / n, s0 = Math.sin((1 - q) * om) / Math.sin(om), s1 = Math.sin(q * om) / Math.sin(om), lift = 1 + .09 * Math.sin(Math.PI * q);
+                    const v = view((a[0] * s0 + b[0] * s1) * lift, (a[1] * s0 + b[1] * s1) * lift, (a[2] * s0 + b[2] * s1) * lift, ca, sa, cT, sT);
+                    const x = cx + v[0] * R, y = cy - v[1] * R, r = sp * .17;
+                    B[2].moveTo(x + r, y); B[2].arc(x, y, r, 0, TAU);
+                }
+            }
+            fillAll(g, B, colors);
+            // each machine clears a little room in the dots, then marks itself
+            const mk = out3(seg(t, .3, .7));
+            for (const key in P) {
+                const p = P[key]; if (p.z < .05 || !mk) continue;
+                const s = Math.max(.75, Math.min(1.15, w / 900)) * mk;
+                g.fillStyle = '#121212'; g.beginPath(); g.arc(p.x, p.y, 13 * s, 0, TAU); g.fill();
+                if (key === 'ipad' || key === 'iphone') {
+                    g.strokeStyle = '#8b8e9c'; g.lineWidth = 1.5; g.setLineDash([2.5, 3]); g.beginPath(); g.arc(p.x, p.y, 6 * s, 0, TAU); g.stroke(); g.setLineDash([]);
+                    continue;
+                }
+                const c = key === 'linux' ? SKY : key === 'book' ? '#55565f' : INK, ring = key === 'linux' ? 1 : .55;
+                g.fillStyle = c; g.beginPath(); g.arc(p.x, p.y, 4.6 * s, 0, TAU);
+                for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, x = p.x + Math.cos(a) * 10 * s, y = p.y + Math.sin(a) * 10 * s, r = 1.5 * s * ring; g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); }
+                g.fill();
+            }
+        }
+
+        const DRAW = { cast, globe };
+        const visibility = new Map();
+        const observer = new IntersectionObserver(entries => {
+            for (const entry of entries) visibility.get(entry.target)(entry.isIntersecting && entry.intersectionRatio >= .25);
+        }, { threshold: [.25] });
+        const refreshScenes = [];
+
+        scenes.forEach(el => {
+            const draw = DRAW[el.dataset.apScene];
+            const canvas = el.querySelector('canvas'), ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            const pins = new Map([...el.querySelectorAll('[data-pin]')].map(pin => [pin.dataset.pin, pin]));
+            let width = 0, height = 0, frame = 0, start = null;
+            let visible = false, dirty = true, settled = still, labelsTrack = draw === globe;
+
+            function render(now) {
+                frame = 0;
+                if (!visible || document.hidden) { refresh(); return; }
+                if (start === null) {
+                    start = now;
+                    el.classList.add('ap-revealed');
+                }
+                const progress = settled ? 1 : clamp01((now - start) / DUR);
+                const movePins = dirty || labelsTrack;
+                if (dirty) {
+                    const dpr = Math.min(2, devicePixelRatio || 1);
+                    canvas.width = Math.round(width * dpr);
+                    canvas.height = Math.round(height * dpr);
+                    ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+                    // Keep dots away from the edge texels sampled by the fading masks.
+                    ctx.beginPath();
+                    ctx.rect(1, 1, Math.max(0, width - 2), Math.max(0, height - 2));
+                    ctx.clip();
+                }
+                ctx.clearRect(0, 0, width, height);
+                draw(ctx, width, height, progress, movePins ? pins : null);
+                if (movePins) keepIn(canvas.parentElement, pins);
+                if (progress >= .8) labelsTrack = false;
+                dirty = false;
+                settled = progress === 1;
+                refresh();
+            }
+
+            function refresh() {
+                if (!visible || document.hidden) {
+                    if (frame) cancelAnimationFrame(frame);
+                    frame = 0;
+                    if (start !== null && !settled) {
+                        settled = true;
+                        dirty = true;
+                    }
+                    return;
+                }
+                if (!frame && width && height && (!settled || dirty)) frame = requestAnimationFrame(render);
+            }
+
+            new ResizeObserver(([entry]) => {
+                ({ width, height } = entry.contentRect);
+                dirty = true;
+                refresh();
+            }).observe(canvas);
+            if (!still) el.classList.add('ap-armed');
+            visibility.set(el, inView => {
+                visible = inView;
+                refresh();
+            });
+            refreshScenes.push(refresh);
+            observer.observe(el);
+        });
+        document.addEventListener('visibilitychange', () => refreshScenes.forEach(refresh => refresh()));
     })();
 </script>
 <script src="/design-proposals/carbon-for-designers/actions.js"></script>

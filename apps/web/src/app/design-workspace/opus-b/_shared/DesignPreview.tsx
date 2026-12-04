@@ -8,6 +8,7 @@ import {
   File,
   Frame,
   Hand,
+  LayoutGrid,
   Layers,
   MessageSquare,
   MousePointer2,
@@ -21,7 +22,7 @@ import {
 import { AssistantText, UserBubble } from "@/components/app/Chat";
 import { ItemTab, PanelToggle } from "@/components/app/Tabs";
 import { WorkspaceSwitch, type Workspace } from "@/components/app/WorkspaceSwitch";
-import Window, { TrafficLights, cx } from "@/components/app/Window";
+import Window, { CanvasNavigationIcon, TrafficLights, cx, type PreviewNavigation } from "@/components/app/Window";
 import { desktopHeroWindow, mobileHeroImage } from "@/components/illustrations/heroWindowSize";
 import { ScaledWindow } from "@/components/illustrations/ScaledWindow";
 import type { Point, Scene, Tool, useScene } from "./scene";
@@ -80,6 +81,8 @@ export function DesignPreview({
   file = "onboarding",
   onWorkspaceChange,
   desktopOnly = false,
+  canvasNavigation = false,
+  previewNavigation,
 }: {
   ctl: Control;
   /// What the loop shows, said once under the window.
@@ -89,28 +92,53 @@ export function DesignPreview({
   file?: string;
   onWorkspaceChange?: (workspace: Workspace) => void;
   desktopOnly?: boolean;
+  canvasNavigation?: boolean;
+  previewNavigation?: PreviewNavigation;
 }) {
   const { state } = ctl;
   const full = useRef<HTMLDivElement>(null);
   const compact = useRef<HTMLDivElement>(null);
+  const [controlsOpen, setControlsOpen] = useState(true);
+  const chatOpen = state.panel === "chat";
+  const toggleChat = () => ctl.act((s) => ({ panel: s.panel === "chat" ? "inspector" : "chat" }));
+  const showControls = !canvasNavigation || controlsOpen;
+  const showPanel = showControls || chatOpen;
+  const visibleCompactPanel = canvasNavigation ? state.panel : compactPanel;
+  const stage = (zoom: number, compact = false) => previewNavigation ? <div className="h-full bg-[#121212]" /> : <Stage ctl={ctl} zoom={zoom} compact={compact} />;
+  const canvasTabs = (
+    <div role="group" aria-label="Canvas tabs" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+      <ItemTab icon={<LayoutGrid className="size-3.5" />} label="Dashboard" fixed />
+      <ItemTab icon={<CanvasNavigationIcon name="canvas" className="size-3.5 text-muted-foreground" />} label={file} active />
+    </div>
+  );
+  const canvasActions = (
+    <>
+      <button type="button" aria-label="Canvas chat" aria-expanded={chatOpen} onClick={toggleChat} className={cx("grid size-7 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring", chatOpen ? "text-foreground" : "text-muted-foreground")}>
+        <MessageSquare className="size-4" />
+      </button>
+      <PanelToggle onClick={() => setControlsOpen((open) => !open)} label={controlsOpen ? "Hide canvas controls" : "Show canvas controls"} expanded={controlsOpen} />
+    </>
+  );
 
   const compactWindow = (
     <div ref={compact} data-app-window className={cx("app-frame relative overflow-hidden rounded-xl border border-border text-foreground shadow-window", hero && "flex h-full flex-col")}>
       <div className="flex h-9 items-center gap-3 px-3">
         <TrafficLights className="shrink-0 [&>span]:size-2.5" />
-        <WorkspaceSwitch value="Design" navigate onPick={onWorkspaceChange} />
-        <span className="min-w-0 truncate text-ui text-muted-foreground">{file}.canvas</span>
+        {canvasNavigation ? <>{canvasTabs}{canvasActions}</> : <>
+          <WorkspaceSwitch value="Design" navigate onPick={onWorkspaceChange} />
+          <span className="min-w-0 truncate text-ui text-muted-foreground">{file}.canvas</span>
+        </>}
       </div>
-      <div className={cx("mx-1.5 mb-1.5 overflow-hidden rounded-[8px] shadow-[0_0_0_1px_var(--color-hairline)]", hero && "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_240px]")}>
+      <div className={cx("mx-1.5 mb-1.5 overflow-hidden rounded-[8px] shadow-[0_0_0_1px_var(--color-hairline)]", hero && "grid min-h-0 flex-1", hero && showPanel && "grid-cols-[minmax(0,1fr)_240px]")}>
         <div className={hero ? "min-h-0" : "h-[392px]"}>
-          <Stage ctl={ctl} zoom={hero ? 0.34 : 0.36} compact />
+          {stage(hero ? 0.34 : 0.36, true)}
         </div>
-        <div className={cx("app-sheet border-hairline", hero ? "min-h-0 border-l" : "border-t")}>
-          {compactPanel === "chat" ? (
+        {showPanel && <div className={cx("app-sheet border-hairline", hero ? "min-h-0 border-l" : "border-t")}>
+          {visibleCompactPanel === "chat" ? (
             <div className={hero ? "h-full" : "h-[360px]"}>
-              <ChatPanel ctl={ctl} />
+              <ChatPanel ctl={ctl} blankSnapshot={Boolean(previewNavigation)} />
             </div>
-          ) : compactPanel === "theme" ? (
+          ) : visibleCompactPanel === "theme" ? (
             <div className="p-2">
               <TokenList ctl={ctl} />
             </div>
@@ -119,7 +147,7 @@ export function DesignPreview({
               <Inspector ctl={ctl} />
             </div>
           )}
-        </div>
+        </div>}
       </div>
       <Cursor root={compact} state={state} />
     </div>
@@ -132,25 +160,28 @@ export function DesignPreview({
           <div ref={full} className="relative h-full w-full">
             <Window
               workspace="Design"
+              canvasNavigation={canvasNavigation}
+              previewNavigation={previewNavigation}
               interactive
               onWorkspaceChange={onWorkspaceChange}
               className="h-full w-full"
               sidebarWidth={248}
+              sidebarOpen={showControls}
               sidebar={<Navigator ctl={ctl} file={file} />}
-              tabs={
+              tabs={canvasNavigation ? canvasTabs : (
                 <>
                   <ItemTab icon={<Layers className="size-3.5 text-muted-foreground" />} label={`${file}.canvas`} active />
-                  <ItemTab icon={<MessageSquare className="size-3.5 text-muted-foreground" />} label="Canvas chat" onClick={() => ctl.act((s) => ({ panel: s.panel === "chat" ? "inspector" : "chat" }))} active={state.panel === "chat"} />
+                  <ItemTab icon={<MessageSquare className="size-3.5 text-muted-foreground" />} label="Canvas chat" onClick={toggleChat} active={chatOpen} />
                 </>
-              }
-              headerEnd={
+              )}
+              headerEnd={canvasNavigation ? canvasActions : (
                 <>
                   <span className="text-ui text-muted-foreground tabular-nums">{state.saving === "saving" ? "Saving…" : "62%"}</span>
                   <PanelToggle />
                 </>
-              }
-              main={<Stage ctl={ctl} zoom={hero ? 1.05 : 0.7} />}
-              panel={<div className="flex h-full w-[300px] flex-col">{state.panel === "chat" ? <ChatPanel ctl={ctl} /> : <Inspector ctl={ctl} />}</div>}
+              )}
+              main={stage(hero ? 1.05 : 0.7)}
+              panel={showPanel ? <div className="flex h-full w-[300px] flex-col">{chatOpen ? <ChatPanel ctl={ctl} blankSnapshot={Boolean(previewNavigation)} /> : <Inspector ctl={ctl} />}</div> : null}
             />
             <Cursor root={full} state={state} />
           </div>
@@ -722,7 +753,7 @@ function Inspector({ ctl }: { ctl: Control }) {
 }
 
 /// Canvas chat: the conversation docked beside the canvas.
-function ChatPanel({ ctl }: { ctl: Control }) {
+function ChatPanel({ ctl, blankSnapshot = false }: { ctl: Control; blankSnapshot?: boolean }) {
   const { state } = ctl;
   return (
     <div className="flex h-full flex-col text-ui">
@@ -735,7 +766,7 @@ function ChatPanel({ ctl }: { ctl: Control }) {
         {state.messages.map((m, i) =>
           m.from === "user" ? (
             <UserBubble key={i} className="[&>div]:max-w-[94%] [&>div]:p-1.5">
-              <Snapshot state={state} at={[m.x ?? PIN[0], m.y ?? PIN[1]]} />
+              {blankSnapshot ? <div aria-hidden className="h-[118px] w-[236px] rounded-lg bg-[#121212]" /> : <Snapshot state={state} at={[m.x ?? PIN[0], m.y ?? PIN[1]]} />}
               <span className="mt-1.5 block px-1 text-ui">{m.text}</span>
               <span className="block px-1 pb-0.5 text-[11px] opacity-70">
                 Page: Welcome ({m.x}, {m.y})
