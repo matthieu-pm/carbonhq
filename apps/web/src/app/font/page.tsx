@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { ArrowDownToLine } from "lucide-react";
-import Link from "next/link";
 import { preload } from "react-dom";
 
 import { Wordmark } from "@/components/Wordmark";
@@ -116,9 +115,9 @@ export default function FontPage() {
   return (
     <FontWeightProvider>
       <header className={s.header}>
-        <Link href="/" aria-label="Carbon home" className={s.mark}>
+        <a href="/" aria-label="Carbon home" className={s.mark}>
           <Wordmark className={s.wordmark} />
-        </Link>
+        </a>
 
         <FontWeightSelector name="weight" label="Weight" />
 

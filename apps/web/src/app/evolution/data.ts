@@ -114,7 +114,6 @@ export const website: Shipped[] = [
 
 export const livePages = [
   { path: "/", label: "Home" },
-  { path: "/design-workspace", label: "Design workspace" },
   { path: "/roadmap", label: "Roadmap" },
   { path: "/font", label: "Font" },
   { path: "/game", label: "Tower Shift" },

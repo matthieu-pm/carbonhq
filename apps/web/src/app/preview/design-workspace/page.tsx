@@ -28,7 +28,7 @@ const sets = [
 export default function DesignWorkspacePreviews() {
   return (
     <main className="mx-auto max-w-5xl px-6 py-16 sm:px-10">
-      <Link href="/design-workspace" className="text-sm text-muted-foreground hover:underline">← Design workspace</Link>
+      <a href="/" className="text-sm text-muted-foreground hover:underline">← Carbon home</a>
       <h1 className="mt-6 mb-12 text-4xl font-medium tracking-tight">Design workspace previews</h1>
       {sets.map(({ name, previews }) => (
         <section key={name} className="mb-12">

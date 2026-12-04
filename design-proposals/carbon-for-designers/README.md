@@ -3,7 +3,7 @@
 Two design options for a designer-focused Carbon landing page, built around the Design workspace (same copy, same Carbon assets, different style). They share the hero and the closing sections; only the dark middle differs.
 
 - **Option A, Figma style** (`/figma-style`): agent cursors select, clear and draw the real canvas prototype; agents retype the copy and bring in the screen-size board; feature cards (point and say, DESIGN.md, resizing); design notes as comments on the page grid with each writer's cursor; the FAQ as pinned questions on the workspace's parts.
-- **Option B, Apple style** (`/apple-style`): the product window opens on Design behind "Build with agents" and lets visitors switch to Home, Spaces, and Issues. The page continues with a word-by-word statement, the screen-size canvas, figures, quotes, the highlights carousel, and the animated FAQ.
+- **Option B, Apple style** (`/`): the product window opens on Design behind "Build with agents" and lets visitors switch to Home, Spaces, and Issues. The page continues with a word-by-word statement, the screen-size canvas, figures, quotes, the highlights carousel, and the animated FAQ.
 
 ## Viewing
 
@@ -14,7 +14,7 @@ cd apps/web
 pnpm dev
 ```
 
-Open `/figma-style` and `/apple-style` on that server. Both pages and their demo assets live in `apps/web/public/design-proposals/carbon-for-designers/`.
+Open `/figma-style` and `/` on that server. The templates and demo assets live in `apps/web/public/design-proposals/carbon-for-designers/`. The legacy `/apple-style` and `/design-workspace` URLs redirect to the homepage.
 
 ## Notes
 

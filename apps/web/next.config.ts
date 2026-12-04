@@ -30,7 +30,6 @@ const config: NextConfig = {
   // is two strings here and a redeploy either way.
   async rewrites() {
     return [
-      { source: "/apple-style", destination: "/design-proposals/carbon-for-designers/apple-style.html" },
       { source: "/figma-style", destination: "/design-proposals/carbon-for-designers/figma-style.html" },
       {
         source: "/ingest/static/:path*",
@@ -48,6 +47,9 @@ const config: NextConfig = {
   },
   async redirects() {
     return [
+      { source: "/apple-style", destination: "/", permanent: true },
+      { source: "/design-proposals/carbon-for-designers/apple-style.html", destination: "/", permanent: true },
+      { source: "/design-workspace", destination: "/", permanent: true },
       { source: "/server", destination: "/docs/server", permanent: true },
       { source: "/prensentation", destination: "/presentation", permanent: true },
       { source: "/docs/settings/appearance", destination: "/docs/settings/personalization", permanent: true },

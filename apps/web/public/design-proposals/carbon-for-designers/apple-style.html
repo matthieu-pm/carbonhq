@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Carbon for designers · Option B (Apple style)</title>
+<title>Carbon — Build with agents</title>
 <style>
     :root { --ink: #0c0c0d; --paper: #ffffff; --magenta: #d4136f; }
     * { box-sizing: border-box; }
@@ -552,7 +552,8 @@
     .ap-frame.in { transform: none; opacity: 1; filter: none; border-radius: 16px; }
     /* 2. statement, word by word */
     .ap-words { padding: 26vh 0 30vh; }   /* still lit in full (at mid-screen) before the token section comes on screen */
-    .ap-big { margin: 0 auto; max-width: 15ch; text-align: center; font-weight: 500; font-size: clamp(40px, 5.6vw, 92px); line-height: 1.04; letter-spacing: -.04em; }
+    .ap-big { margin: 0 auto; max-width: 15ch; text-align: center; text-wrap: balance; font-weight: 500; font-size: clamp(40px, 5.6vw, 92px); line-height: 1.04; letter-spacing: -.04em; }
+    @media (min-width: 1024px) { .ap-big { max-width: 18ch; } }
     .ap-big span { opacity: .16; transition: opacity .4s ease; } .ap-big span.lit { opacity: 1; }   /* the statement's words brighten as they're read */
     /* 3. pinned chapter */
     .ap-chapter { position: relative; padding: 16vh 0; }
@@ -573,7 +574,58 @@
     .ap-cap b { color: #121212; font-weight: 500; }
     .ap-vis { position: relative; flex: 1; margin: 26px 24px 24px; overflow: hidden; border-radius: 18px; background: #121212; }
     .ap-vis .fs-vis.ap-fx { position: absolute; inset: 0; height: auto; border: 0; background-color: transparent; }
-    .ap-design-navigation { display: grid; place-items: center; padding: 20px; }
+    /* highlight 1: a conversation's Session tools (App.tsx's toolbar, in SessionToolTab's order) with Changes open beside the chat.
+       --u is one product pixel fitted to the inset; the window bleeds off the left and bottom so the tools stay largest. */
+    .ap-tools { container-type: size; }
+    .hst { --u: min(100cqw / 600, 100cqh / 330); --line: rgba(255,255,255,.1); --hair: rgba(255,255,255,.07); --mute: #a1a1a1; --add: #5fc48a; --del: #f07a7a;
+           position: absolute; top: calc(24 * var(--u)); right: calc(20 * var(--u)); bottom: calc(-24 * var(--u)); left: calc(-60 * var(--u));
+           display: flex; flex-direction: column; border-radius: calc(12 * var(--u)); background: #1c1c1f; color: #f4f4f2; overflow: hidden;
+           box-shadow: 0 0 0 1px var(--line), 0 calc(24 * var(--u)) calc(60 * var(--u)) calc(-20 * var(--u)) rgba(0,0,0,.7);
+           font: 500 calc(12 * var(--u)) / 1.4 var(--landing-font); letter-spacing: 0; text-align: left; }
+    .hst svg { display: block; flex: none; width: calc(16 * var(--u)); height: calc(16 * var(--u)); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .hst p { margin: 0; }
+    .hst ins { text-decoration: none; color: var(--add); } .hst del { text-decoration: none; color: var(--del); }
+    .hst-top { display: flex; align-items: center; flex: none; height: calc(40 * var(--u)); padding-left: calc(72 * var(--u)); }
+    .hst-tab { display: flex; align-items: center; gap: calc(6 * var(--u)); height: calc(26 * var(--u)); padding: 0 calc(9 * var(--u)); border-radius: calc(8 * var(--u)); color: var(--mute); white-space: nowrap; }
+    .hst-tab.on { background: #2a2a2d; color: #f4f4f2; }
+    .hst-tab svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+    .hst-top > .hst-tab { margin-right: auto; background: #2a2a2d; color: #f4f4f2; }
+    .hst-tools { display: flex; gap: calc(2 * var(--u)); margin-right: calc(8 * var(--u)); }
+    .hst-tools span, .hst-x { display: grid; place-items: center; width: calc(28 * var(--u)); height: calc(28 * var(--u)); border-radius: calc(8 * var(--u)); color: var(--mute); }
+    .hst-tools .on { background: #333337; color: #fff; }
+    /* the side pane's own rail, at the pane's width, after a hairline */
+    .hst-dock-rail { position: relative; display: flex; align-items: center; gap: calc(4 * var(--u)); width: calc(236 * var(--u)); padding: 0 calc(10 * var(--u)) 0 calc(6 * var(--u)); }
+    .hst-dock-rail::before { content: ''; position: absolute; left: 0; width: 1px; height: calc(16 * var(--u)); background: var(--hair); }
+    .hst-dock-rail i { flex: 1; }
+    .hst-body { display: flex; flex: 1; min-height: 0; gap: calc(6 * var(--u)); padding: 0 calc(8 * var(--u)) calc(8 * var(--u)) 0; }
+    .hst-chat, .hst-pane { position: relative; overflow: hidden; border-radius: calc(8 * var(--u)); background: #141416; box-shadow: 0 0 0 1px var(--hair); }
+    .hst-chat { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(14 * var(--u)); padding: calc(22 * var(--u)) calc(22 * var(--u)) 0 calc(96 * var(--u)); font-size: calc(13 * var(--u)); }
+    .hst-you { align-self: flex-end; max-width: 82%; padding: calc(8 * var(--u)) calc(12 * var(--u)); border-radius: calc(14 * var(--u)); background: #2a2a2d; }
+    .hst-said { color: #d4d4d6; }
+    .hst-edit { align-self: flex-start; padding: calc(4 * var(--u)) calc(8 * var(--u)); border-radius: calc(6 * var(--u)); box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); font-size: calc(12 * var(--u)); }
+    .hst-edit b { font-weight: 500; color: #f4f4f2; }
+    .hst-pane { flex: none; width: calc(236 * var(--u)); }
+    .hst-sum { display: flex; gap: calc(8 * var(--u)); padding: calc(12 * var(--u)) calc(12 * var(--u)) calc(8 * var(--u)); border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .hst-sum span { color: var(--mute); }
+    .hst-file { display: flex; align-items: center; gap: calc(7 * var(--u)); padding: calc(9 * var(--u)) calc(12 * var(--u)); border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .hst-file svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); color: var(--mute); }
+    .hst-file.open .hst-c { rotate: 90deg; }
+    .hst-file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .hst-file small { font-size: 1em; color: var(--mute); }
+    .hst-diff { display: grid; padding: calc(4 * var(--u)) 0; border-bottom: 1px solid var(--line); font: 500 calc(10.5 * var(--u)) / 1.7 "Geist Mono", ui-monospace, monospace; white-space: pre; }
+    .hst-diff > * { padding: 0 calc(12 * var(--u)); color: #e6e6e8; }
+    .hst-diff ins { background: rgba(95,196,138,.13); } .hst-diff del { background: rgba(240,122,122,.13); }
+    @container (max-width: 559px) {   /* a phone's inset: all seven tools across the top, the pane beside a sliver of chat */
+        .hst { --u: min(100cqw / 240, 100cqh / 230); top: calc(14 * var(--u)); right: calc(10 * var(--u)); left: calc(-14 * var(--u)); }
+        .hst-top { padding-left: 0; justify-content: flex-end; }
+        .hst-top > .hst-tab, .hst-dock-rail { display: none; }
+        .hst-tools { margin-right: calc(4 * var(--u)); }
+        .hst-chat { padding: calc(14 * var(--u)) calc(8 * var(--u)) 0 0; }
+        .hst-said, .hst-edit { display: none; }
+        .hst-you { width: calc(120 * var(--u)); color: transparent; }   /* only its edge shows, so the words would be cut */
+        .hst-pane { width: calc(194 * var(--u)); }
+        .hst-sum { gap: calc(5 * var(--u)); padding-inline: calc(10 * var(--u)); }
+        .hst-file { gap: calc(5 * var(--u)); padding-inline: calc(8 * var(--u)); }
+    }
     .ap-ctrl { position: sticky; bottom: calc(7.5vh + 14px); z-index: 5; display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 30px; }   /* rides the bottom of the screen while the tiles are in view (above the edge blur), then settles into place under them */
     .ap-dots { display: flex; gap: 10px; padding: 14px 20px; border-radius: 999px; background: #1f1f22; }
     .ap-dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 99px; background: #5a5b66; cursor: pointer; transition: width .45s cubic-bezier(.16, 1, .3, 1), background .3s; }
@@ -597,6 +649,7 @@
     .ap-stats { padding: 24vh 0 0; overflow: hidden; }
     .ap-figline { width: 100vw; margin: 0 0 0 calc(50% - 50vw); padding: 0 clamp(20px, 3vw, 48px); box-sizing: border-box; text-align: center; font-weight: 500; font-size: 6.2vw; line-height: 1.04; letter-spacing: -.04em; color: #9a9ca8; }   /* the full width of the screen, the type scaled with it */
     .ap-figline b { color: var(--sky); font-weight: 500; font-variant-numeric: tabular-nums; }
+    @media (min-width: 1280px) { .ap-fig-downloads { display: block; } }
     /* 7. FAQ: a bento of question tiles; one opens in place to show its answer */
     .ap-bento { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-flow: dense; gap: 20px; align-items: start; }
     .bt { position: relative; height: 340px; display: flex; flex-direction: column; padding: 28px; border-radius: 28px; background: #161618; overflow: hidden; cursor: pointer; transition: background .3s; }
@@ -767,7 +820,6 @@
         .ap-tile { height: clamp(350px, 65svh, 520px); border-radius: 22px; }
         .ap-cap { padding: 22px 20px 0; font-size: 18px; }
         .ap-vis { margin: 18px 12px 12px; border-radius: 14px; }
-        .ap-design-navigation { padding: 12px; }
         .ap-dots { gap: 0; padding: 0 4px; }
         .ap-dots button, .ap-dots button.on { display: grid; place-items: center; width: 44px; height: 44px; background: transparent; }
         .ap-dots button::before { content: ''; width: 8px; height: 8px; border-radius: 999px; background: #5a5b66;
@@ -893,7 +945,6 @@
         font-size: 14px;
         line-height: 1.4;
     }
-    .ap-cast-say small { display: block; margin-bottom: 4px; color: #a7a7ac; font-size: 12px; }
     @media (min-width: 1000px) { .ap-cast-say { position: absolute; left: clamp(16px, 5%, 72px); bottom: 5%; margin: 0; } }
 
     .ap-globe-soon { margin-top: 18px !important; font-size: 14px !important; }
@@ -1000,7 +1051,7 @@
             <div class="tag">Free for designers <span class="beta">Beta</span></div>
             <div>
                 <p>Run Claude Code, Codex, and more side by side with your subscriptions. Keep tasks, chats, designs, and PRs together.</p>
-                <div class="actions"><a class="btn btn-solid" href="/download/macos"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a><a class="btn btn-line" href="#design-demo">See it in action</a></div>
+                <div class="actions"><a class="btn btn-solid" href="/download/macos" data-download-from="hero"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a><a class="btn btn-line" href="#design-demo">See it in action</a></div>
             </div>
         </div>
     </div>
@@ -1033,7 +1084,7 @@
 
     <!-- 2. The statement: words brighten as you read down -->
     <section class="ap-words wrap">
-        <p class="ap-big" id="apWords">You set the direction. Design and code with your agents. All in one studio.</p>
+        <p class="ap-big" id="apWords">You set the direction. Design and code with your agents in one studio.</p>
     </section>
 
     <!-- 3. A tall canvas you scroll down through: the screens pass by (each at its own slight depth) while the lines stay put,
@@ -1048,7 +1099,7 @@
 
     <!-- 4. The figures, woven into one line across the full width; each number counts up in horizon blue as it comes into view -->
     <section class="ap-stats">
-        <p class="ap-figline rise" id="apFigs">Every month <b data-to="2.4">0k</b> people code and design in Carbon. Together they’ve run <b data-to="86">0k</b> agent sessions and merged <b data-to="220">0k</b> pull requests, all from <b data-to="6.8">0k</b> downloads.</p>
+        <p class="ap-figline rise" id="apFigs">Every month <b data-to="2.4">0k</b> people code and design in Carbon. Together they’ve run <b data-to="86">0k</b> agent sessions and merged <b data-to="220">0k</b> pull requests, <span class="ap-fig-downloads">all from <b data-to="6.8">0k</b> downloads.</span></p>
     </section>
 
     <!-- 5. Design notes: one quote fills the screen, its key phrase in horizon blue; the writers' faces switch between voices -->
@@ -1072,8 +1123,50 @@
     <section class="ap-hl" id="apHl">
         <div class="wrap ap-hl-head"><h2 class="ap-h2 ap-center">Get the highlights.</h2></div>
         <div class="ap-track rise" id="apTrack">
-            <article class="ap-tile"><div class="ap-cap"><b>Design to code in one click.</b> Open Design from the left rail. Home takes you back to your coding session or draft.</div>
-                <div class="ap-vis ap-design-navigation" data-design-navigation-preview aria-hidden="true"></div></article>
+            <article class="ap-tile"><div class="ap-cap"><b>Every tool, one click from the chat.</b> Changes, terminal, PR, browser and issue open beside the conversation.</div>
+                <div class="ap-vis ap-tools" aria-hidden="true">
+                    <svg width="0" height="0" style="position:absolute">
+                        <symbol id="hst-diff" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6M12 13V7M9 17h6"/></symbol>
+                        <symbol id="hst-term" viewBox="0 0 18 18"><path stroke-width="1.5" d="M2.75 14.25 8 9 2.75 3.75M9.5 14.25h5.75"/></symbol>
+                        <symbol id="hst-pr" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/></symbol>
+                        <symbol id="hst-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+                        <symbol id="hst-issue" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></symbol>
+                        <symbol id="hst-summary" viewBox="0 0 18 18"><path stroke-width="1.5" d="M8.25 9h7.5M8.25 3.75h7.5M8.25 14.25h7.5"/><path stroke-width="1.5" fill="currentColor" d="m2.25 7.75v2.5L4.75 9zM2.25 12.75v2.5L4.75 14zM2.25 2.75v2.5L4.75 4z"/></symbol>
+                        <symbol id="hst-more" viewBox="0 0 18 18"><g stroke-width="1.5" fill="currentColor"><circle cx="9" cy="9" r=".5"/><circle cx="3.25" cy="9" r=".5"/><circle cx="14.75" cy="9" r=".5"/></g></symbol>
+                        <symbol id="hst-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+                        <symbol id="hst-chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+                        <symbol id="hst-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+                    </svg>
+                    <div class="hst">
+                        <div class="hst-top">
+                            <span class="hst-tab">Upload retries</span>
+                            <span class="hst-tools">
+                                <span class="on"><svg><use href="#hst-diff"/></svg></span>
+                                <span><svg viewBox="0 0 18 18"><use href="#hst-term"/></svg></span>
+                                <span><svg><use href="#hst-pr"/></svg></span>
+                                <span><svg><use href="#hst-globe"/></svg></span>
+                                <span><svg><use href="#hst-issue"/></svg></span>
+                                <span><svg viewBox="0 0 18 18"><use href="#hst-summary"/></svg></span>
+                                <span><svg viewBox="0 0 18 18"><use href="#hst-more"/></svg></span>
+                            </span>
+                            <span class="hst-dock-rail"><span class="hst-tab on"><svg><use href="#hst-diff"/></svg>Changes</span><i></i><span class="hst-x"><svg><use href="#hst-x"/></svg></span></span>
+                        </div>
+                        <div class="hst-body">
+                            <div class="hst-chat">
+                                <p class="hst-you">Retry failed uploads three times, then show an error.</p>
+                                <p class="hst-said">Added retries with backoff to the upload client, and a test for the third failure.</p>
+                                <p class="hst-edit">Edited <b>upload.ts</b> <ins>+30</ins> <del>−6</del></p>
+                            </div>
+                            <div class="hst-pane">
+                                <p class="hst-sum">Latest changes <span>3 files</span> <ins>+42</ins> <del>−7</del></p>
+                                <div class="hst-file open"><svg class="hst-c"><use href="#hst-chev"/></svg><svg><use href="#hst-file"/></svg><span><small>src/</small>upload.ts</span><ins>+30</ins> <del>−6</del></div>
+                                <div class="hst-diff"><del>- await put(file)</del><ins>+ await retry(() =&gt; put(file), {</ins><ins>+   times: 3,</ins><ins>+   backoff: 250,</ins><ins>+ })</ins></div>
+                                <div class="hst-file"><svg class="hst-c"><use href="#hst-chev"/></svg><svg><use href="#hst-file"/></svg><span><small>src/</small>upload.test.ts</span><ins>+11</ins></div>
+                                <div class="hst-file"><svg class="hst-c"><use href="#hst-chev"/></svg><svg><use href="#hst-file"/></svg><span><small>src/</small>errors.ts</span><ins>+1</ins> <del>−1</del></div>
+                            </div>
+                        </div>
+                    </div>
+                </div></article>
             <article class="ap-tile"><div class="ap-cap"><b>Point and say.</b> Drop a pin or highlight any element and prompt your changes direct to the canvas.</div>
                 <div class="ap-vis"><div class="fs-vis ap-fx" data-run="pinLogo">
                         <div class="fx-site"><span class="fx-flabel">Landing · Desktop</span>
@@ -1108,12 +1201,12 @@
                 <canvas class="ap-scene-cv" aria-hidden="true"></canvas>
                 <ol class="ap-cast-roles" aria-label="Example agent handoff">
                     <li class="ap-pin" data-pin="plan" style="--tint: #8a9aff; --d: 0ms"><small><svg aria-hidden="true"><use href="#ap-agent-codex"></use></svg>Plan · Codex</small><strong>Design the upload API</strong></li>
-                    <li class="ap-pin" data-pin="build" style="--tint: #f0c2ae; --d: 260ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>Build · Opus</small><strong>Implement upload retries</strong></li>
+                    <li class="ap-pin" data-pin="build" style="--tint: #f0c2ae; --d: 260ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>Build · Claude Code</small><strong>Implement upload retries</strong></li>
                     <li class="ap-pin" data-pin="review" style="--tint: #cf9aff; --d: 520ms"><small><svg aria-hidden="true"><use href="#ap-agent-pi"></use></svg>Review · Pi</small><strong>Check error handling</strong></li>
                 </ol>
-                <p class="ap-pin ap-cast-spawn" data-pin="spawn" style="--tint: #f0c2ae; --d: 900ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>New session · Opus</small><strong>Fix the upload timeout</strong></p>
+                <p class="ap-pin ap-cast-spawn" data-pin="spawn" style="--tint: #f0c2ae; --d: 900ms"><small><svg aria-hidden="true"><use href="#ap-agent-claude"></use></svg>New session · Claude Code</small><strong>Fix the upload timeout</strong></p>
             </div>
-            <p class="ap-cast-say"><small>You, in one chat</small>Send the retries to Pi for review, then start a session for the timeout.</p>
+            <p class="ap-cast-say">Send the retries to Pi for review, then start a session for the timeout.</p>
         </div>
     </section>
 
@@ -1191,7 +1284,7 @@
                 <div class="way way-primary">
                     <h3>Download the app</h3>
                     <p>Every agent, every project, one window.</p>
-                    <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a></div>
+                    <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos" data-download-from="cta"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a></div>
                 </div>
                 <div class="way">
                     <h3>Install the CLI</h3>

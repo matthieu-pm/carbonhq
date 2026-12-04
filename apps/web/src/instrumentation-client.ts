@@ -11,6 +11,7 @@
 // the app — it is somebody's screen. Person profiles, because nothing here ever
 // calls `identify` and an anonymous event is the cheaper meter.
 import { posthog } from "@/lib/posthog";
+import { SITE_ANALYTICS_OPTIONS, SITE_ANALYTICS_PROPERTIES } from "@/lib/site-analytics";
 
 // Absent locally, which is the ordinary case: `pnpm dev` measures nothing, the
 // same bargain `POSTHOG_KEY` makes on the desktop side.
@@ -18,31 +19,13 @@ const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
 if (key) {
   posthog.init(key, {
-    // Our own domain, rewritten in `next.config.ts`. The point is the share of
-    // a developer audience running a blocker, which for this site's visitors is
-    // the high end of the range.
-    api_host: "/ingest",
-    // Where "open in PostHog" links go. Not the ingest host, and unset it
-    // points the toolbar at our rewrite, which serves no UI.
-    ui_host: "https://us.posthog.com",
-    // A cookie, so a visitor keeps one id across pages and visits. Cookieless
-    // made every page load a new person: a visit landing on /changelog and
-    // downloading from / read as two people, the second "referred" by our own
-    // domain, so the source that brought them lost the conversion. No consent
-    // banner, by decision — the EU exposure is known and accepted.
-    persistence: "localStorage+cookie",
-    autocapture: false,
-    disable_session_recording: true,
-    // The site is one route today, but a pageview that only fires on hard
-    // navigation is a bug waiting for the second one.
-    capture_pageview: "history_change",
-    person_profiles: "identified_only",
+    ...SITE_ANALYTICS_OPTIONS,
     // The desktop app reports into this same project under a stable install
     // uuid where a visitor here is a browser cookie, so an unfiltered
     // "unique users" figure is the sum of two populations that mean different
     // things. Registered from `loaded` rather than after `init` returns,
     // because the initial pageview is captured inside init and a super property
     // only rides captures made after it.
-    loaded: (ph) => ph.register({ source: "site" }),
+    loaded: (ph) => ph.register(SITE_ANALYTICS_PROPERTIES),
   });
 }
