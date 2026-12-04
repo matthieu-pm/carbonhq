@@ -40,7 +40,7 @@ out
 .gstack/
 
 # Cloudflare failover build: OpenNext's output, wrangler's state, and the
-# secrets the deploy script hands wrangler.
+# local secrets file `wrangler dev` reads.
 .open-next
 .wrangler
 .dev.vars*

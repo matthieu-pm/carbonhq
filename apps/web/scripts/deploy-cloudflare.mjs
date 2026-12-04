@@ -25,7 +25,8 @@ function run(command, commandArgs, options = {}) {
 /// Runs a command, echoing its output, and returns that output for parsing.
 function capture(command, commandArgs, options = {}) {
   console.log(`\n$ ${path.basename(command)} ${commandArgs.join(" ")}`);
-  const result = spawnSync(command, commandArgs, { encoding: "utf8", ...options });
+  // spawnSync kills the child past maxBuffer, 1 MiB by default; an upload lists every file.
+  const result = spawnSync(command, commandArgs, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   if (result.status !== 0) process.exit(result.status ?? 1);
