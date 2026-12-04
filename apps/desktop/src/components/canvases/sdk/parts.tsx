@@ -526,7 +526,8 @@ function Handle({ h }: { h: string }) {
   return usePart(canvasEditor, "handle", { value: h }, { className: "cs-handle" }, "button");
 }
 
-const LayerNode = memo(function LayerNode({
+/** One layer and its subtree as the board draws it; with no `api` it is a still, as a capture or a thumbnail wants. */
+export const LayerNode = memo(function LayerNode({
   layer,
   doc,
   childMap,
