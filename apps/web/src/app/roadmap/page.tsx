@@ -6,7 +6,8 @@ import { MarketingNav } from "@/components/home/MarketingNav";
 import { REPO } from "@/lib/links";
 import r from "./art.module.css";
 import { Art } from "./art";
-import { THEMES, type Item, type Status } from "./items";
+import { THEMES, VOTABLE, type Item, type Status } from "./items";
+import { Vote } from "./Vote";
 
 const title = "Roadmap - Carbon";
 const description = "What Carbon has shipped, what is on the beta channel, and what comes next.";
@@ -54,6 +55,7 @@ function Card({ item }: { item: Item }) {
       className={`flex min-w-0 flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e0e0f] light:border-black/10 light:bg-white ${item.wide ? "sm:col-span-2" : ""}`}
     >
       <div className={r.stage}>
+        {VOTABLE.has(item.status) && <Vote id={item.art} title={item.title} />}
         <div className="relative z-10 flex flex-wrap gap-1.5 px-4 pt-3.5">
           <span className={`${CHIP} text-white light:text-[#0A0A0A]`}>
             <span aria-hidden className={`size-2 ${status.mark}`} />

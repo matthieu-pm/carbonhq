@@ -7,8 +7,8 @@ import { FxGlyph } from "@/components/FxGlyph";
 import { GrokGlyph } from "@/components/GrokGlyph";
 import { OpenAIGlyph } from "@/components/OpenAIGlyph";
 import { PiGlyph } from "@/components/PiGlyph";
-import { DesignPreview } from "../design-workspace/opus-b/_shared/DesignPreview";
-import { BASE, useScene, type Step } from "../design-workspace/opus-b/_shared/scene";
+import { DesignPreview } from "@/components/design/DesignPreview";
+import { BASE, useScene, type Step } from "@/components/design/scene";
 import styles from "./presentation.module.css";
 
 const agents = [

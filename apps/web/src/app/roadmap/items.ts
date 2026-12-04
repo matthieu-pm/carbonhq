@@ -7,6 +7,9 @@ import type { ArtId } from "./art";
 
 export type Status = "shipped" | "early" | "progress" | "planned";
 
+/// Statuses whose cards take upvotes: everything not yet in a stable release.
+export const VOTABLE: ReadonlySet<Status> = new Set(["early", "progress", "planned"]);
+
 export type Item = {
   title: string;
   body: string;

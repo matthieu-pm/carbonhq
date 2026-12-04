@@ -25,8 +25,6 @@ const chapters = [
     description: "Sessions can run on this Mac or on a Linux server you connect over SSH.", focus: "local" },
   { id: "website-coding", name: "Website", title: "The Carbon homepage.",
     description: "Browse the Carbon website and try the product preview.", focus: "window", showcase: true },
-  { id: "website-design", name: "Design demos", title: "The Design workspace.",
-    description: "Explore the canvas, design tokens, and feedback demos.", focus: "window", showcase: true },
   { id: "game", name: "Arcade", title: "Tower Shift",
     description: "Climb the server tower, rescue your crew, and bring the signal back online.", focus: "window", showcase: true },
   { id: "socials", name: "Socials", title: "Follow Carbon.", description: "", focus: "window", showcase: true },

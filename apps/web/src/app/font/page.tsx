@@ -4,8 +4,7 @@ import { ArrowDownToLine } from "lucide-react";
 import { preload } from "react-dom";
 
 import { Wordmark } from "@/components/Wordmark";
-import { SiteFooter } from "@/components/home/SiteFooter";
-import { Stripes } from "@/components/home/Stripes";
+import { MarketingFooter } from "@/components/home/MarketingFooter";
 import { FontInstallation } from "./FontInstallation";
 import { FontPlayground } from "./FontPlayground";
 import { FontWeightProvider, FontWeightSelector } from "./FontWeightSelector";
@@ -275,10 +274,7 @@ export default function FontPage() {
         <FontPlayground />
         <FontInstallation assetDirectory={DIR} zip={ZIP} cjkZip={CJK_ZIP} />
       </main>
-      <div data-scheme="dark" className="relative overflow-clip bg-[#141414] pt-16 lg:pt-24">
-        <Stripes />
-        <SiteFooter />
-      </div>
+      <MarketingFooter />
     </FontWeightProvider>
   );
 }

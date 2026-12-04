@@ -76,7 +76,7 @@ export default function Window({
           <ChromeControl label="Toggle sidebar" onClick={onToggleSidebar} pressed={sidebarOpen}>
             <PanelLeftIcon className="size-4.5" />
           </ChromeControl>
-          {!canvasNavigation && !previewNavigation && <div className="ml-auto mr-2"><WorkspaceSwitch value={workspace} navigate={interactive} onPick={onWorkspaceChange} /></div>}
+          {!canvasNavigation && !previewNavigation && <div className="ml-auto mr-2"><WorkspaceSwitch value={workspace} onPick={onWorkspaceChange} /></div>}
         </div>
         <span aria-hidden className="h-4 w-px shrink-0 bg-hairline" />
         <div className="flex min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden pl-2">

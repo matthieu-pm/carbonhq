@@ -125,7 +125,7 @@ export function DesignPreview({
       <div className="flex h-9 items-center gap-3 px-3">
         <TrafficLights className="shrink-0 [&>span]:size-2.5" />
         {canvasNavigation ? <>{canvasTabs}{canvasActions}</> : <>
-          <WorkspaceSwitch value="Design" navigate onPick={onWorkspaceChange} />
+          <WorkspaceSwitch value="Design" onPick={onWorkspaceChange} />
           <span className="min-w-0 truncate text-ui text-muted-foreground">{file}.canvas</span>
         </>}
       </div>

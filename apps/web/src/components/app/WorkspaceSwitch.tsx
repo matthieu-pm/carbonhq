@@ -21,20 +21,19 @@ export function Doodle({ className }: { className?: string }) {
 export type Workspace = "Coding" | "Design";
 
 const workspaces = [
-  { name: "Coding", icon: CodeXml, href: "/" },
-  { name: "Design", icon: Doodle, href: "/design-workspace/opus-b/canvas" },
+  { name: "Coding", icon: CodeXml },
+  { name: "Design", icon: Doodle },
 ] as const;
 
-export function WorkspaceSwitch({ value, onPick, navigate, size = "sm" }: {
+export function WorkspaceSwitch({ value, onPick, size = "sm" }: {
   value: Workspace;
   onPick?: (workspace: Workspace) => void;
-  navigate?: boolean;
   size?: "sm" | "lg";
 }) {
   const group = useId();
   return (
-    <div role={onPick ? "radiogroup" : navigate ? "group" : undefined} aria-label="Workspace" className="flex shrink-0 rounded-md bg-foreground/6">
-      {workspaces.map(({ name, icon: Icon, href }) => {
+    <div role={onPick ? "radiogroup" : undefined} aria-label="Workspace" className="flex shrink-0 rounded-md bg-foreground/6">
+      {workspaces.map(({ name, icon: Icon }) => {
         const label = name + " workspace";
         const active = name === value;
         const box = [
@@ -49,11 +48,6 @@ export function WorkspaceSwitch({ value, onPick, navigate, size = "sm" }: {
             <input type="radio" name={group} checked={active} aria-label={label} onChange={() => onPick(name)} className="absolute inset-0 size-full cursor-pointer opacity-0" />
             {icon}{hint}
           </label>
-        );
-        if (navigate) return (
-          <a key={name} href={href} aria-label={label} aria-current={active ? "page" : undefined} className={box + " hover:text-foreground focus-visible:outline-2"}>
-            {icon}{hint}
-          </a>
         );
         return <span key={name} className={box}>{icon}</span>;
       })}

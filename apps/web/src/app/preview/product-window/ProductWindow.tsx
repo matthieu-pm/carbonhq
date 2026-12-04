@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CircleDot, FileText, FolderOpen, Search, Star } from "lucide-react";
-import { CanvasPreview } from "@/app/design-workspace/opus-b/canvas/CanvasPreview";
+import { CanvasPreview } from "@/components/design/CanvasPreview";
 import { IssueStateIcon } from "@/components/app/Issue";
 import { ItemTab } from "@/components/app/Tabs";
 import Window, { cx, previewViews, type PreviewNavigation, type PreviewView } from "@/components/app/Window";

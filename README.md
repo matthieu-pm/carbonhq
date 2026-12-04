@@ -94,7 +94,7 @@ Select a preview to open the full film.
 3. Open a project in Carbon and start a session.
 
 See the [installation guide][install] for setup, the [server guide][server] for
-remote and headless use, and the [design workspace][design] for Carbon’s canvas.
+remote and headless use, and the [canvas guide][design] for Carbon’s canvas.
 Report bugs or request features in [GitHub Issues][issues].
 
 Carbon is based on [Dray](https://github.com/monorepo-labs/dray) by yogesharc,
@@ -204,5 +204,5 @@ Handy's name and brand assets are not used here.
 [agents]: https://carbonhq.sh/docs/using-carbon/agents
 [install]: https://carbonhq.sh/docs/get-started/install
 [server]: https://carbonhq.sh/docs/server
-[design]: https://carbonhq.sh/design-workspace
+[design]: https://carbonhq.sh/docs/using-carbon/canvases
 [issues]: https://github.com/matthieu-pm/carbonhq/issues

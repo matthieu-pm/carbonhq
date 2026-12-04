@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import Script from "next/script";
-import { WorkspaceNavigation } from "@/components/home/WorkspaceNavigation";
 import { SCHEME_SCRIPT } from "@/components/home/scheme";
 import { agentMeta } from "@/lib/agent-discovery";
 import { SITE } from "@/lib/links";
@@ -88,7 +87,7 @@ export default function RootLayout({
           {SCHEME_SCRIPT}
         </Script>
         <Script src="/webmcp.js" strategy="beforeInteractive" />
-        <WorkspaceNavigation>{children}</WorkspaceNavigation>
+        {children}
       </body>
     </html>
   );
