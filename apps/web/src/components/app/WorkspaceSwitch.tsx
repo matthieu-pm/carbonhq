@@ -1,7 +1,6 @@
 "use client";
 
 import { useId } from "react";
-import Link from "next/link";
 import { CodeXml } from "lucide-react";
 
 export function Doodle({ className }: { className?: string }) {
@@ -23,7 +22,7 @@ export type Workspace = "Coding" | "Design";
 
 const workspaces = [
   { name: "Coding", icon: CodeXml, href: "/" },
-  { name: "Design", icon: Doodle, href: "/design-workspace" },
+  { name: "Design", icon: Doodle, href: "/design-workspace/opus-b/canvas" },
 ] as const;
 
 export function WorkspaceSwitch({ value, onPick, navigate, size = "sm" }: {
@@ -52,9 +51,9 @@ export function WorkspaceSwitch({ value, onPick, navigate, size = "sm" }: {
           </label>
         );
         if (navigate) return (
-          <Link key={name} href={href} aria-label={label} aria-current={active ? "page" : undefined} className={box + " hover:text-foreground focus-visible:outline-2"}>
+          <a key={name} href={href} aria-label={label} aria-current={active ? "page" : undefined} className={box + " hover:text-foreground focus-visible:outline-2"}>
             {icon}{hint}
-          </Link>
+          </a>
         );
         return <span key={name} className={box}>{icon}</span>;
       })}

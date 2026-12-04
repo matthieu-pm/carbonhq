@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { DownloadButton } from "@/components/DownloadButton";
 import { GitHubGlyph } from "@/components/GitHubGlyph";
 import { Wordmark } from "@/components/Wordmark";
@@ -17,9 +16,9 @@ export async function SiteNav({ bare = false }: { bare?: boolean } = {}) {
 
   return (
     <nav data-page-part="nav" aria-label="Main" className={styles.navbar}>
-      <Link href="/" aria-label="Carbon home" className={`flex h-10 w-[120px] min-w-0 items-center justify-center px-2 ${bare ? "" : "bg-black light:bg-white"}`}>
+      <a href="/" aria-label="Carbon home" className={`flex h-10 w-[120px] min-w-0 items-center justify-center px-2 ${bare ? "" : "bg-black light:bg-white"}`}>
         <Wordmark className="h-auto w-full text-white light:text-[#0A0A0A]" />
-      </Link>
+      </a>
       <div className={`${styles.navLinks} ${mobile.desktop}`}><SiteLinks /></div>
       <div className={`${styles.navActions} ${styles.compactActions} ${mobile.desktop}`}>
         <SchemeToggle className={styles.themeButton} />
