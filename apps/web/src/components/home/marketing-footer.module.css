@@ -21,7 +21,7 @@
   align-items: start;
 }
 
-.social { grid-column: 1 / 8; }
+.social { grid-column: 1 / 8; margin-top: 24px; }
 .social h2 {
   max-width: 9ch;
   font-size: clamp(44px, 5vw, 96px);
