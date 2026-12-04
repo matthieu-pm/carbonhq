@@ -7,6 +7,8 @@ export const dynamic = "force-static";
 
 const TITLE = "Carbon — Build with agents";
 const DESCRIPTION = "Run Claude Code, Codex, and other coding agents side by side. Keep tasks, conversations, designs, and pull requests in one place.";
+const SHARE_IMAGE = `${SITE}/opengraph-image.png?v=2`;
+const SHARE_IMAGE_ALT = "Carbon. Build with agents. A halftone atom with five orbiting spheres.";
 const SCHEMA = {
   "@context": "https://schema.org",
   "@graph": [
@@ -44,9 +46,16 @@ const METADATA = `
 <meta property="og:url" content="${SITE}/">
 <meta property="og:title" content="${TITLE}">
 <meta property="og:description" content="${DESCRIPTION}">
-<meta property="og:image" content="${SITE}/opengraph-image.png">
-<meta property="og:image:alt" content="Carbon Coding workspace with agent tasks, a conversation, and pull request checks.">
+<meta property="og:image" content="${SHARE_IMAGE}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${SHARE_IMAGE_ALT}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${TITLE}">
+<meta name="twitter:description" content="${DESCRIPTION}">
+<meta name="twitter:image" content="${SHARE_IMAGE}">
+<meta name="twitter:image:alt" content="${SHARE_IMAGE_ALT}">
 <script type="application/ld+json">${JSON.stringify(SCHEMA)}</script>
 <script async src="/fonts/carbon-sans-cjk/load.js"></script>
 `;

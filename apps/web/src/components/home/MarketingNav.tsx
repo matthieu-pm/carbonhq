@@ -1,0 +1,26 @@
+import Image from "next/image";
+import { AppleGlyph } from "@/components/AppleGlyph";
+import { SiteLinks } from "./SiteLinks";
+
+export function MarketingNav({ currentPage }: { currentPage: "changelog" | "roadmap" }) {
+  return (
+    <header className="sticky top-0 z-50 grid h-[68px] grid-cols-[1fr_auto_1fr] items-center bg-black px-[clamp(20px,3vw,40px)] text-[#f2f2ef] max-[760px]:h-24 max-[760px]:grid-cols-[1fr_auto] max-[760px]:grid-rows-[52px_44px] light:bg-white light:text-[#0e0e0e]">
+      <a href="/" aria-label="Carbon home" className="flex min-h-11 items-center justify-self-start">
+        <Image
+          src="/design-proposals/carbon-for-designers/wordmark.svg"
+          width={1320}
+          height={240}
+          alt=""
+          className="h-[22px] w-auto invert light:invert-0"
+        />
+      </a>
+      <nav aria-label="Main" className="flex gap-7 text-[15px] max-[760px]:col-span-2 max-[760px]:justify-center max-[760px]:gap-[clamp(14px,6vw,28px)] [&>a]:flex [&>a]:min-h-11 [&>a]:items-center [&>a]:opacity-70 [&>a]:transition-opacity [&>a:hover]:opacity-100 [&>a[aria-current=page]]:opacity-100">
+        <SiteLinks currentPage={currentPage} />
+      </nav>
+      <a href="/download" className="inline-flex h-10 items-center justify-self-end gap-2 rounded-full bg-[#f2f2ef] px-[18px] text-[15px] leading-none font-medium text-[#0e0e0e] transition-transform hover:-translate-y-px max-[760px]:col-start-2 max-[760px]:row-start-1 max-[760px]:h-11 light:bg-[#0e0e0e] light:text-white">
+        <AppleGlyph className="size-4 shrink-0" />
+        Download
+      </a>
+    </header>
+  );
+}

@@ -425,7 +425,7 @@
     .footer .links a { width: fit-content; background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size .3s; }
     .footer .links a:hover { background-size: 100% 1px; }
     .footer .mark { margin-top: auto; padding-top: clamp(60px, 8vh, 120px); width: 100%; }   /* full bleed: edge of screen to edge of screen */
-    .wordmark { grid-column: 1 / -1; display: block; width: 100%; }
+    .wordmark { grid-column: 1 / -1; display: block; width: 100%; height: auto; aspect-ratio: 11 / 2; }
     /* Align the footer text with the visible artwork. */
     .footer .bottom { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; padding: 18px var(--wm-r, var(--margin)) 0 var(--wm-l, var(--margin));
                       font-size: 14px; color: var(--ink); }
@@ -1320,6 +1320,11 @@
     </div>
 </main>
 
+<script type="module">
+    import { mountFooterWordmark } from '/design-proposals/carbon-for-designers/footer-wordmark.js';
+    mountFooterWordmark(document.getElementById('wordmark'));
+</script>
+
 <script>
     // ── Smooth scroll (Lenis): it moves the real page scroll, so sticky sections and scroll listeners keep working ──
     const lenis = window.Lenis ? new Lenis({ lerp: .1, smoothWheel: true, wheelMultiplier: 1 }) : null;
@@ -1682,80 +1687,7 @@
     // ── Grid overlay: press G ──
     addEventListener('keydown', e => { if (e.key.toLowerCase() === 'g' && !/input|textarea/i.test(e.target.tagName)) document.body.classList.toggle('show-grid'); });
 
-    // ── Halftone drawings (the molecule's dot language): dot size follows a shading function ──
-    // Colour runs from the horizon blue at the top to ink at the bottom.
     const SKY = [138, 154, 255], INK = [12, 12, 13];
-    function halftone(cv, { cell = 6, shade, intro = 1, aspect, top = SKY, bottom = INK }) {
-        const w = cv.clientWidth; if (!w) return;
-        const h = aspect ? Math.round(w / aspect) : cv.clientHeight;
-        const dpr = Math.min(2, devicePixelRatio || 1);
-        cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); if (aspect) cv.style.height = h + 'px';
-        const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-        const cols = Math.ceil(w / cell), rows = Math.ceil(h / cell);
-        for (let j = 0; j < rows; j++) {
-            const v = (j + .5) / rows;
-            const col = top.map((s, k) => Math.round(s + (bottom[k] - s) * Math.min(1, v * 1.25)));
-            c.fillStyle = `rgb(${col})`; c.beginPath();
-            for (let i = 0; i < cols; i++) {
-                const off = (j & 1) * cell * .5, x = i * cell + cell / 2 + off, y = j * cell + cell / 2;
-                const k = shade(x / w, y / h, x, y);
-                // intro: dots grow in as a wave from the bottom
-                const g = Math.min(1, Math.max(0, intro * 1.6 - (1 - v) * .6));
-                const r = cell * .56 * Math.sqrt(Math.max(0, k)) * g;
-                if (r > .3) { c.moveTo(x + r, y); c.arc(x, y, r, 0, Math.PI * 2); }
-            }
-            c.fill();
-        }
-    }
-
-    const wordmarkImage = document.querySelector('.nav-wordmark');
-    const wm = document.getElementById('wordmark');
-    const mask = document.createElement('canvas'), mctx = mask.getContext('2d', { willReadFrequently: true });
-    let maskData = null, mw = 0, mh = 0;
-    function buildMask() {
-        const w = wm.clientWidth; if (!w || !wordmarkImage.naturalWidth) return;
-        mw = Math.ceil(w);
-        mh = Math.ceil(w * wordmarkImage.naturalHeight / wordmarkImage.naturalWidth);
-        mask.width = mw; mask.height = mh;
-        mctx.drawImage(wordmarkImage, 0, 0, mw, mh);
-        maskData = mctx.getImageData(0, 0, mw, mh).data;
-        // The SVG viewBox includes side bearings that the footer should skip.
-        const hasInk = x => {
-            for (let y = 0; y < mh; y += 2) if (maskData[(y * mw + x) * 4 + 3] > 40) return true;
-            return false;
-        };
-        let minX = 0, maxX = mw - 1;
-        while (minX < mw && !hasInk(minX)) minX++;
-        while (maxX > 0 && !hasInk(maxX)) maxX--;
-        const fb = document.getElementById('footBottom');
-        fb.style.setProperty('--wm-l', Math.max(0, minX) + 'px'); fb.style.setProperty('--wm-r', Math.max(0, mw - 1 - maxX) + 'px');
-    }
-    function drawWordmark(intro) {
-        if (!maskData) return;
-        halftone(wm, { cell: Math.max(5, wm.clientWidth / 210), aspect: mw / mh, intro, shade: (u, v, x, y) => {
-            const a = maskData[((Math.min(mh - 1, y | 0)) * mw + Math.min(mw - 1, x | 0)) * 4 + 3] / 255;
-            return a * (.18 + .9 * v);
-        } });
-    }
-
-
-
-    // Play the dot intro when each comes into view
-    function playIntro(el, draw) {
-        let done = false;
-        new IntersectionObserver(([e]) => {
-            if (!e.isIntersecting || done) return; done = true;
-            const t0 = performance.now();
-            (function step(now) { const k = Math.min(1, (now - t0) / 1400); draw(1 - Math.pow(1 - k, 3)); if (k < 1) requestAnimationFrame(step); })(t0);
-        }, { threshold: .25 }).observe(el);
-    }
-    function initWordmark() {
-        buildMask(); drawWordmark(0);
-        playIntro(wm, drawWordmark);
-    }
-    if (wordmarkImage.complete) initWordmark();
-    else wordmarkImage.addEventListener('load', initWordmark, { once: true });
-    let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { buildMask(); drawWordmark(1); }, 120); });
 
     // ── Get started: dot morph, driven by the scroll ──
     // The rippling halftone globe (surface dots turning in 3D, tilt 0.5, one turn per 12s, swelling with the light and a
