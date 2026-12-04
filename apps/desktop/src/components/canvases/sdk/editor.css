@@ -178,6 +178,23 @@
 .cs-row[data-hovered] { box-shadow: inset 0 0 0 1px var(--ring); }
 .cs-row[data-selected] { background: color-mix(in srgb, var(--ring) 22%, transparent); }
 .cs-row[data-moving] { opacity: 0.5; }
+.cs-fold {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 14px;
+  height: 18px;
+  margin-right: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted-foreground);
+}
+.cs-fold svg { transition: rotate 120ms ease-out; }
+.cs-row[aria-expanded="true"] .cs-fold svg { rotate: 90deg; }
+button.cs-fold:hover { color: var(--foreground); }
+.cs-tree > .cs-section-head { margin-bottom: 2px; }
 
 .cs-stage {
   position: relative;

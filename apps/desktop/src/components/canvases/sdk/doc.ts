@@ -32,6 +32,37 @@ export function rowsOf(doc: Document, page: string): Row[] {
   return rows;
 }
 
+/** A row as the layers panel draws it: whether it has children to fold, and whether they show. */
+export type ShownRow = Row & { parent: boolean; open: boolean };
+
+/**
+ * The rows left showing once closed layers hide what is under them. `moving` is the block a drag
+ * holds, which shows wherever it is carried, even inside a closed frame: its row must keep an
+ * element, or the drag loses it.
+ */
+export function shownRows(rows: readonly Row[], open: ReadonlySet<string>, moving: readonly string[] = []): ShownRow[] {
+  const out: ShownRow[] = [];
+  const carried = new Set(moving);
+  // Rows deeper than `hideBelow` sit inside a closed layer. The moving block hides by its own
+  // folds alone, so the depth outside it waits in `outside` until the block ends.
+  let hideBelow = Infinity,
+    outside = Infinity,
+    inBlock = false;
+  rows.forEach((r, i) => {
+    if (carried.has(r.key) !== inBlock) {
+      inBlock = !inBlock;
+      [hideBelow, outside] = inBlock ? [Infinity, hideBelow] : [outside, Infinity];
+    }
+    if (r.depth > hideBelow) return;
+    hideBelow = Infinity;
+    const parent = (rows[i + 1]?.depth ?? -1) > r.depth;
+    const shown = parent && open.has(r.key);
+    out.push({ ...r, parent, open: shown });
+    if (parent && !shown) hideBelow = r.depth;
+  });
+  return out;
+}
+
 const indexes = new WeakMap<Layer[], Map<string, Layer>>();
 
 /**

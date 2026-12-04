@@ -45,7 +45,10 @@ export function CanvasEditor({
   libraryError?: string;
   onUse?: () => void;
   apiRef?: MutableRefObject<CanvasSdkApi | null>;
-  /** Reopens each page at the view it last had. The demo turns it off, so its checks start alike. */
+  /**
+   * Reopens each page at the view it last had, and the layers panel with the same layers open.
+   * The demo turns it off, so its checks start alike, with every layer open.
+   */
   rememberView?: boolean;
 }) {
   const embedded = useContext(EmbeddedCanvas);
@@ -99,6 +102,26 @@ export function CanvasEditor({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [!!doc, rememberView, viewKey, views]);
+  // Which layers are open in the panel, kept on this machine like the view: folding is the
+  // reader's, so it never reaches the document or the agents reading it.
+  const foldKey = "canvas-layers-open:" + canvasKey(file);
+  const openLayers = useMemo<string[] | "all">(() => {
+    if (!rememberView) return "all";
+    try {
+      const saved = JSON.parse(localStorage.getItem(foldKey) ?? "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  }, [foldKey, rememberView]);
+  const keepOpenLayers = (open: string[]) => {
+    if (!rememberView) return;
+    try {
+      localStorage.setItem(foldKey, JSON.stringify(open));
+    } catch {
+      /* a full store only loses what was open */
+    }
+  };
   useViewCommands({ api, root, focusedField: focused, session, mode, setMode, hasNavigation: !embedded && (!collapsed || !!onPeekHover) });
 
   const nav = (content: ReactNode) =>
@@ -205,6 +228,8 @@ export function CanvasEditor({
       locked={!!draft}
       canAsk={!!target}
       view={rememberView ? (page) => views[page] : undefined}
+      openLayers={openLayers}
+      onOpenLayersChange={keepOpenLayers}
       // The session's document can move under the editor, on an agent's edit or another window's.
       // An edit made from the older one is refused, and the editor then shows what the session has.
       onDocumentChange={(next, { base, group }) => {

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { newLayer, type Document, type Layer } from "../document";
-import { boxOf, drawnLayer, duplicate, originOf, place, remove, reparent, rowsOf, topmost, withBoxes, withPositions } from "./doc";
+import { boxOf, drawnLayer, duplicate, originOf, place, remove, reparent, rowsOf, shownRows, topmost, withBoxes, withPositions } from "./doc";
 
 const named = (layer: Layer, name: string) => ({ ...layer, name });
 const frame = named(newLayer("Frame", "p", null, 100, 50), "frame");
@@ -21,6 +21,20 @@ it("lists a page's rows depth-first in paint order", () => {
     { key: loose.id, depth: 0 },
     { key: text.id, depth: 0 },
   ]);
+});
+
+it("hides what sits under a closed layer, and keeps a carried block showing inside one", () => {
+  const rows = rowsOf(doc, "p");
+  const flags = (open: string[], moving?: string[]) =>
+    shownRows(rows, new Set(open), moving).map((r) => `${doc.elements.find((l) => l.id === r.key)!.name}${r.parent ? (r.open ? "-" : "+") : ""}`);
+  expect(flags([])).toEqual(["frame+", "loose", "text"]);
+  expect(flags([frame.id])).toEqual(["frame-", "inner+", "loose", "text"]);
+  expect(flags([frame.id, inner.id])).toEqual(["frame-", "inner-", "leaf", "loose", "text"]);
+  // An open layer under a closed one still hides.
+  expect(flags([inner.id])).toEqual(["frame+", "loose", "text"]);
+  // A drag carrying `inner` shows it, by its own fold, though `frame` is closed; what follows hides again.
+  const carried = [...rows.slice(0, 1), ...rows.slice(1, 3), { key: text.id, depth: 1 }, rows[3]];
+  expect(shownRows(carried, new Set(), [inner.id, leaf.id]).map((r) => r.key)).toEqual([frame.id, inner.id, loose.id]);
 });
 
 it("adds up ancestors for a layer's origin and drops keys an ancestor already carries", () => {

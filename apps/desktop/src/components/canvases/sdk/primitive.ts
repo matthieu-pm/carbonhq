@@ -33,6 +33,7 @@ import {
   type Sizing,
 } from "@/components/canvases/layoutModel";
 import {
+  ancestorsOf,
   boxOf,
   byId,
   duplicate,
@@ -42,6 +43,7 @@ import {
   remove,
   reparent,
   rowsOf,
+  shownRows,
   subtree,
   topmost,
   update,
@@ -50,6 +52,7 @@ import {
   type Box,
   type Point,
   type Row,
+  type ShownRow,
 } from "./doc";
 import { alignments, distances, shift, snapEdges, snapMove, union, type Line, type Rect } from "./guides";
 
@@ -82,6 +85,10 @@ export type CanvasEditorOptions = {
   canAsk?: boolean;
   /** The view a page last had, to open it there again; none opens it fresh. */
   view?: (page: string) => Viewport | undefined;
+  /** The layers open in the layers panel when the editor starts; `"all"` opens every one. Defaults to none. */
+  openLayers?: string[] | "all";
+  /** Hears the open layers change, to keep them for the next time the file opens. */
+  onOpenLayersChange?: (open: string[]) => void;
 };
 
 type State = {
@@ -94,6 +101,8 @@ type State = {
   viewport: Viewport;
   positions: Record<string, Point>;
   rows: Row[];
+  /** Layers whose children show in the layers panel. Not the document's: folding is the reader's view. */
+  open: string[];
   moving: MoveDraft | null;
   resizing: ResizeDraft | null;
   lasso: Lasso | null;
@@ -141,6 +150,9 @@ function perState<T>(read: (s: State) => T) {
     return value;
   };
 }
+
+/** Every layer with a child, which is every one a fold could close. */
+const openAll = (doc: Document) => [...new Set(doc.elements.flatMap((l) => (l.parent ? [l.parent] : [])))];
 
 const derive = (doc: Document, page: string) => ({
   doc,
@@ -205,10 +217,12 @@ export const guideSlots = 16;
  */
 export const canvasEditor = definePrimitive({
   name: "canvas-editor",
-  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean", canAsk: "boolean", view: "callback" },
+  options: { document: "value", onDocumentChange: "action", onUndo: "callback", onRedo: "callback", locked: "boolean", canAsk: "boolean", view: "callback",
+    openLayers: "value", onOpenLayersChange: "callback" },
   state: (options: CanvasEditorOptions): State => ({
     ...derive(options.document, options.document.pages[0]?.id ?? ""),
     page: options.document.pages[0]?.id ?? "",
+    open: options.openLayers === "all" ? openAll(options.document) : (options.openLayers ?? []),
     tool: "select",
     selected: [],
     hovered: null,
@@ -510,12 +524,59 @@ export const canvasEditor = definePrimitive({
     const tree = createTreeReorder(context, {
       key: "rows",
       draft: "reordering",
-      set: (_rows, { key, parent, index }) => commit(reparent(get().doc, key, parent, index)),
+      // A layer dropped into a closed frame opens it, so the reader sees where it went.
+      set: (_rows, { key, parent, index }) => commit(reparent(get().doc, key, parent, index)) && (reveal([key]), true),
       indent: () => 14,
       preview: true,
       disabled: fixed,
       label,
     });
+
+    /** The layers panel's rows with what closed layers hide left out, once per state. */
+    const shown = perState((s: State): ShownRow[] => shownRows(tree.rows(s), new Set(s.open), s.reordering?.keys));
+    const setOpen = (keys: string[]) => {
+      // A deleted layer's fold goes with it, or the saved list only ever grows.
+      const open = keys.filter((k) => byId(get().doc).has(k));
+      context.store.set({ open });
+      context.options().onOpenLayersChange?.(open);
+    };
+    /** Opens every layer above these, so their rows show. */
+    function reveal(keys: string[]) {
+      const open = new Set(get().open);
+      const before = open.size;
+      for (const key of keys) for (const a of ancestorsOf(get().doc, key)) open.add(a);
+      if (open.size !== before) setOpen([...open]);
+    }
+    /** Opens or closes a layer; `deep` does the same to every layer inside it. */
+    function fold(key: string, to: boolean, deep = false) {
+      const parents = new Set(openAll(get().doc));
+      const keys = deep ? [...subtree(get().doc, [key])].filter((k) => parents.has(k)) : [key];
+      const open = new Set(get().open);
+      for (const k of keys) {
+        if (to) open.add(k);
+        else open.delete(k);
+      }
+      setOpen([...open]);
+    }
+    /** ← and → on a row, as in a file tree: → opens or steps in, ← closes or steps out. */
+    function foldKey(event: KeyboardEvent, key: string) {
+      if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return false;
+      const rows = shown(get());
+      const at = rows.findIndex((r) => r.key === key);
+      const row = rows[at];
+      if (!row) return false;
+      const right = event.key === "ArrowRight";
+      if (row.parent && row.open !== right) fold(key, right);
+      else {
+        const next = right ? (row.open ? rows[at + 1]?.key : undefined) : layers().get(key)?.parent;
+        if (next) {
+          selection.choose(next, { reason: "item-press", event });
+          // The row may be past the drawn range until the list follows the selection.
+          requestAnimationFrame(() => context.element("tree")?.querySelector<HTMLElement>(`[data-row="${CSS.escape(next)}"]`)?.focus());
+        }
+      }
+      return true;
+    }
 
     function press(event: PointerEvent | MouseEvent, key: string) {
       if (locked(key)) return;
@@ -632,8 +693,13 @@ export const canvasEditor = definePrimitive({
       for (const key of touched) element(key)?.setAttribute("data-lassoed", "");
       lassoed = touched;
     });
+    // A layer selected anywhere, on the board or by an agent, opens its parents so its row shows.
+    const unsubscribeFolds = context.store.subscribe((_, __, changed) => {
+      if (changed.includes("selected")) reveal(get().selected);
+    });
     context.onDestroy(() => {
       unsubscribeDrafts();
+      unsubscribeFolds();
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onBlur);
@@ -652,6 +718,11 @@ export const canvasEditor = definePrimitive({
       move,
       resize,
       tree,
+      shown,
+      fold,
+      foldKey,
+      /** Closes every layer in the panel. */
+      collapseAll: () => setOpen([]),
       press,
       /** Starts a drag with a drawing tool; the board follows it until the pointer lets go. */
       startDrawing(event: PointerEvent, el: Element) {
@@ -1086,13 +1157,14 @@ export const canvasEditor = definePrimitive({
       },
     }),
     tree: slot({
-      state: (s: State, { api }) => ({ rows: api.tree.rows(s), selected: s.selected, doc: s.doc }),
+      state: (s: State, { api }) => ({ rows: api.shown(s), selected: s.selected, doc: s.doc }),
       attrs: () => ({ "aria-label": "Layers" }),
     }),
     row: slot<{ value: string }>({
       props: { value: "string" },
       attrs: (s: State, { key, api }) => ({
         tabindex: "0",
+        "data-row": key,
         "data-selected": s.selected.includes(key) ? "" : undefined,
         "data-moving": api.tree.moving(s, key) ? "" : undefined,
       }),
@@ -1100,13 +1172,15 @@ export const canvasEditor = definePrimitive({
       bind: (el, part) => part.api.tree.bind(el, part.key),
       on: {
         pointerdown: (event, { api, key }) => {
+          // The fold chevron opens and closes; it neither selects nor drags.
+          if ((event.target as Element).closest?.("[data-fold]")) return;
           api.press(event as PointerEvent, key);
           api.tree.pointerdown(event as PointerEvent, key);
         },
         pointerenter: (_event, { api, key }) => api.setHovered(key),
         pointerleave: (_event, { api }) => api.setHovered(null),
         keydown: (event, { api, key }) => {
-          if (api.tree.keydown(event as KeyboardEvent, key)) event.preventDefault();
+          if (api.tree.keydown(event as KeyboardEvent, key) || api.foldKey(event as KeyboardEvent, key)) event.preventDefault();
         },
       },
     }),

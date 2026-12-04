@@ -122,6 +122,12 @@ export async function runChecks({
   const layer = (name: string) => doc().elements.find((l) => l.name === name)!;
   const elOf = (name: string) => document.querySelector(`[data-layer="${layer(name).id}"]`)!;
   const row = (name: string) => [...document.querySelectorAll(".cs-row")].find((r) => r.textContent === name)!;
+  // Frames made after the editor opens start closed, as in the app, so a step reaching for
+  // their rows opens everything first.
+  const openAll = async () => {
+    for (const id of new Set(doc().elements.flatMap((l) => (l.parent ? [l.parent] : [])))) api().fold(id, true);
+    await frame();
+  };
   const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-world")!).getPropertyValue("--canvas-zoom"));
   const board = document.querySelector(".cs-board")!;
   const button = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
@@ -147,6 +153,38 @@ export async function runChecks({
   await step("row selects layer", async () => {
     await click(row("Card"));
     ok("row selects layer", selectedNames().join() === "Card", selectedNames().join(", ") || "nothing selected");
+  });
+
+  await step("layer folds", async () => {
+    const names = () => [...document.querySelectorAll(".cs-rows > .cs-row")].map((r) => r.textContent);
+    const fold = (name: string) => row(name).querySelector(".cs-fold")!;
+    api().collapseAll();
+    await frame();
+    ok("collapse all leaves the top level", !names().includes("Title") && names().includes("Home"), names().join(", "));
+    await click(fold("Home"));
+    ok("a chevron opens its layer without selecting it", names().includes("Title") && selectedNames().join() === "Card", selectedNames().join(", "));
+    key(row("Home"), "ArrowLeft");
+    await frame();
+    ok("← on an open row closes it", !names().includes("Title"), names().join(", "));
+    // A group inside Home gives ⌥-click a second level to open; undo takes it away again.
+    await click(fold("Home"));
+    await click(row("Row 1"));
+    await click(row("Row 2"), { shiftKey: true });
+    key(board, "g", { metaKey: true, code: "KeyG" });
+    await frame();
+    api().collapseAll();
+    await frame();
+    await click(fold("Home"), { altKey: true });
+    ok("⌥-click opens everything inside", names().includes("Row 1") && row("Group")?.getAttribute("aria-expanded") === "true", names().join(", "));
+    await click(fold("Home"), { altKey: true });
+    await click(fold("Home"));
+    ok("⌥-click closes everything inside", names().includes("Group") && !names().includes("Row 1"), names().join(", "));
+    key(board, "z", { metaKey: true });
+    await frame();
+    await click(elOf("Title"));
+    ok("a pick on the board opens its parent", names().includes("Title") && !!row("Title").hasAttribute("data-selected"), names().join(", "));
+    await openAll();
+    await click(row("Card"));
   });
 
   await step("size badge", async () => {
@@ -855,6 +893,7 @@ export async function runChecks({
 
     const posterLayer = (d: Document, name: string) => d.elements.find((l) => l.page === "page-poster" && l.name === name)!;
     const title = posterLayer(doc(), "Title");
+    await openAll();
     await click(row("Title"));
     key(board, "ArrowRight");
     ok("the board takes edits again after save", await until(() => posterLayer(disk.read(), "Title").x === title.x + 1));
