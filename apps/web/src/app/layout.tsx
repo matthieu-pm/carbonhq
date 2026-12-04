@@ -4,6 +4,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import { WorkspaceNavigation } from "@/components/home/WorkspaceNavigation";
 import { SCHEME_SCRIPT } from "@/components/home/scheme";
+import { agentMeta } from "@/lib/agent-discovery";
 import { SITE } from "@/lib/links";
 import "./globals.css";
 
@@ -75,6 +76,7 @@ export default function RootLayout({
       className={`${carbonSans.variable} ${geistMono.variable}`}
     >
       <head>
+        {agentMeta.map(({ name, content }) => <meta key={name} name={name} content={content} />)}
         {/* Carbon Sans JP, SC and TC: 120 KB of faces no English page needs
             before it paints, so they load beside it. */}
         <script async src="/fonts/carbon-sans-cjk/load.js" />
