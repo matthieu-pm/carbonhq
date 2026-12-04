@@ -26,6 +26,10 @@ const config: NextConfig = {
         source: "/",
         headers: [{ key: "Link", value: links.join(", ") }],
       },
+      {
+        source: "/((?!api(?:/|$)|ingest(?:/|$)|_next(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
+        headers: [{ key: "Vary", value: "Accept" }],
+      },
     ];
   },
   // PostHog's ingest, served from our own origin so a content blocker sees a
