@@ -17,3 +17,21 @@ export const MCP_DISCOVERY_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Cache-Control": "public, max-age=300",
 };
+
+/// Read only published Carbon docs so MCP tools and readiness use the same source.
+export async function readPublishedDocs(path: string, mediaType: string) {
+  try {
+    const response = await fetch(`${SITE}${path}`, {
+      headers: { Accept: mediaType },
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.ok && response.headers.get("content-type")?.split(";")[0] === mediaType) {
+      return await response.text();
+    }
+    await response.body?.cancel();
+    if (response.status === 404) return null;
+  } catch {
+    return undefined;
+  }
+}

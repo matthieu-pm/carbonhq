@@ -7,7 +7,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
-import { DOCS_MCP_CAPABILITIES, DOCS_MCP_INFO } from "@/lib/docs-mcp";
+import { DOCS_MCP_CAPABILITIES, DOCS_MCP_INFO, readPublishedDocs } from "@/lib/docs-mcp";
 import { SITE } from "@/lib/links";
 
 const docPath = z
@@ -15,23 +15,6 @@ const docPath = z
   .max(250)
   .regex(/^(?:https:\/\/carbonhq\.sh)?\/docs(?:\/(?:[a-z0-9][a-z0-9-]*\/)*[a-z0-9][a-z0-9-]*(?:\.md)?)?\/?$/)
   .transform((value) => value.replace(SITE, "").replace(/\/$/, ""));
-
-async function readPublishedDocs(path: string, mediaType: string) {
-  try {
-    const response = await fetch(`${SITE}${path}`, {
-      headers: { Accept: mediaType },
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-    });
-    if (response.ok && response.headers.get("content-type")?.split(";")[0] === mediaType) {
-      return await response.text();
-    }
-    await response.body?.cancel();
-    if (response.status === 404) return null;
-  } catch {
-    return undefined;
-  }
-}
 
 function documentationResult(text: string, isError = false): CallToolResult {
   return { content: [{ type: "text", text }], isError };
