@@ -17,9 +17,13 @@ function mountSoon(mount: () => void) {
   if (draining) return;
   draining = true;
   const step = () => {
-    waiting.shift()?.();
-    if (waiting.length) requestAnimationFrame(() => setTimeout(step));
-    else draining = false;
+    // A mount that throws must not stop the queue, or no avatar mounts again.
+    try {
+      waiting.shift()?.();
+    } finally {
+      if (waiting.length) requestAnimationFrame(() => setTimeout(step));
+      else draining = false;
+    }
   };
   // The frame after next: a timeout queued from rAF runs once that frame painted.
   requestAnimationFrame(() => setTimeout(step));
