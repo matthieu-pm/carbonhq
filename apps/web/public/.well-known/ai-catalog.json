@@ -18,6 +18,11 @@
         "Link the current Carbon session to a Linear issue.",
         "Inspect the layers of a Carbon design canvas."
       ]
+    },
+    {
+      "identifier": "urn:air:carbonhq.sh:mcp:docs",
+      "type": "application/mcp-server-card+json",
+      "url": "https://carbonhq.sh/mcp/server-card"
     }
   ]
 }

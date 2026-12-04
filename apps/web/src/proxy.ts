@@ -82,7 +82,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      source: "/((?!api(?:/|$)|ingest(?:/|$)|_next(?:/|$)|\\.well-known(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
+      source: "/((?!api(?:/|$)|ingest(?:/|$)|mcp(?:/|$)|_next(?:/|$)|\\.well-known(?:/|$)|.*\\.(?!html/?$)[^/]+/?$).*)",
       has: [{ type: "header", key: "accept", value: ".*[Mm][Aa][Rr][Kk][Dd][Oo][Ww][Nn].*" }],
     },
   ],
