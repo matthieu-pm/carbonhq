@@ -36,7 +36,7 @@
 
     /* Gradient reveal: the hero is pinned for a stretch of scroll while a banded hill
        rises from the bottom and swells until its dark core fills the screen */
-    .reveal { position: relative; height: 335vh; }   /* Option B: the hero stops holding as soon as "Build with agents" swaps in, then scrolls on with the page */   /* stays pinned a while after going dark, as in the reference */
+    .reveal { position: relative; height: 375vh; }   /* Option B: the hero stops holding as soon as "Build with agents" swaps in, then scrolls on with the page */   /* stays pinned a while after going dark, as in the reference */
     #design-demo { position: absolute; top: calc(230vh + 4px); }
 
     /* "Build anything": sits on the dark once the hill has filled the screen.
@@ -533,7 +533,6 @@
     .ap-edge.top { top: 0; background: linear-gradient(rgba(18,18,18,.55), rgba(18,18,18,0)); }
     .ap-edge.bot { bottom: 0; background: linear-gradient(rgba(18,18,18,0), rgba(18,18,18,.55)); }
     .ap-fade .ap-edge { opacity: 1; }
-    .ap-eye { margin: 0 0 18px; color: var(--sky); font-size: 15px; letter-spacing: .01em; }
     .ap-h2 { margin: 0 0 44px; font-weight: 500; font-size: clamp(32px, 4vw, 56px); line-height: 1.04; letter-spacing: -.035em; }
     .ap-center { text-align: center; }
     /* 1. the product pane loads in behind the second headline and the orbs */
@@ -551,20 +550,10 @@
                 transition: transform 1.8s cubic-bezier(.16, 1, .3, 1), border-radius 1.8s cubic-bezier(.16, 1, .3, 1), opacity 1.1s ease, filter 1.1s ease; }
     .ap-frame.in { transform: none; opacity: 1; filter: none; border-radius: 16px; }
     /* 2. statement, word by word */
-    .ap-words { padding: 26vh 0 30vh; }   /* still lit in full (at mid-screen) before the token section comes on screen */
+    .ap-words { padding: 26vh 0 30vh; }   /* still lit in full (at mid-screen) before the figures come on screen */
     .ap-big { margin: 0 auto; max-width: 15ch; text-align: center; text-wrap: balance; font-weight: 500; font-size: clamp(40px, 5.6vw, 92px); line-height: 1.04; letter-spacing: -.04em; }
     @media (min-width: 1024px) { .ap-big { max-width: 18ch; } }
     .ap-big span { opacity: .16; transition: opacity .4s ease; } .ap-big span.lit { opacity: 1; }   /* the statement's words brighten as they're read */
-    /* 3. pinned chapter */
-    .ap-chapter { position: relative; padding: 16vh 0; }
-    .ap-cols { display: grid; grid-template-columns: minmax(260px, 34%) 1fr; align-items: start; gap: 4vw; padding: 0 clamp(20px, 4vw, 64px); }
-    .ap-lines { position: sticky; top: calc(50vh - 110px); }   /* the words stay in view while the canvas scrolls past beside them */
-    /* the lines fill with light gradually as you scroll down the canvas, left to right, one line running into the next */
-    .ap-ln { margin: 0; font-weight: 500; font-size: clamp(30px, 3.4vw, 54px); line-height: 1.1; letter-spacing: -.035em; }
-    /* filled word by word, so a line that wraps fills its first row before its second */
-    .ap-ln span { --f: 0%; background: linear-gradient(90deg, var(--text) calc(var(--f) - 15%), #34353d calc(var(--f) + 15%)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .ap-board { position: relative; }   /* a tall canvas: its height is set from the screens' layout */
-    .ap-board dev-demo { display: block; position: absolute; inset: 0; }
     /* 4. highlights */
     .ap-hl { padding: 22vh 0 0; }
     .ap-track { display: flex; gap: 24px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 max(20px, calc(50vw - 520px)); scrollbar-width: none; scroll-behavior: smooth; }
@@ -792,7 +781,7 @@
     .bv-free small { color: #6e6e73; }
     @media (max-width: 860px), (max-width: 1024px) and (max-height: 500px) {
         :root { --nav-height: 68px; }
-        .reveal { height: 335svh; }
+        .reveal { height: 375svh; }
         #design-demo { top: calc(230svh + 4px); }
         .dark-scene {
             --scene-width: min(100% - 2 * var(--margin), max(160px, 64svh - 112px), 540px);
@@ -811,8 +800,6 @@
         .ap-preview-nav button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
         .dark-scene .orbit { position: relative; inset: auto; order: 3; flex: none; width: var(--scene-width); translate: none; }
         .hero:not(.agents-on) :is(.ap-pane, .orbit) { position: absolute; }
-        .ap-cols { grid-template-columns: 1fr; } .ap-lines { position: static; margin-bottom: 32px; }
-        .ap-board { overflow: clip; }
         .ap-quotes { display: grid; min-height: 0; }
         .ap-quotes figure { position: relative; grid-area: 1 / 1; }
         .ap-voices { flex-wrap: wrap; gap: 6px; margin-top: 28px; }
@@ -1087,16 +1074,6 @@
         <p class="ap-big" id="apWords">You set the direction. Design and code with your agents in one studio.</p>
     </section>
 
-    <!-- 3. A tall canvas you scroll down through: the screens pass by (each at its own slight depth) while the lines stay put,
-            lighting up one by one as the board repaints across every size. Nothing pins the page. -->
-    <section class="ap-chapter" id="apChapter">
-        <div class="ap-cols">
-            <div class="ap-lines"><p class="ap-eye">Tokens</p>
-                <p class="ap-ln">Change a token,</p><p class="ap-ln">repaint the screen,</p><p class="ap-ln">every linked layer follows.</p></div>
-            <div class="ap-board rise"><dev-demo id="apBoard" src="/design-proposals/carbon-for-designers/demos/board.html"></dev-demo></div>
-        </div>
-    </section>
-
     <!-- 4. The figures, woven into one line across the full width; each number counts up in horizon blue as it comes into view -->
     <section class="ap-stats">
         <p class="ap-figline rise" id="apFigs">Every month <b data-to="2.4">0k</b> people code and design in Carbon. Together they’ve run <b data-to="86">0k</b> agent sessions and merged <b data-to="220">0k</b> pull requests, <span class="ap-fig-downloads">all from <b data-to="6.8">0k</b> downloads.</span></p>
@@ -1336,6 +1313,9 @@
     const hero = document.getElementById('hero');
     const compactLayout = matchMedia('(max-width: 860px), (max-width: 1024px) and (max-height: 500px)');
     const heroHeight = () => compactLayout.matches ? hero.clientHeight : innerHeight;
+    // Screens of scroll the headline words take before the hill rises; every hero beat after it counts from here,
+    // so moving it means moving .reveal's height by the same amount.
+    const HERO_LEAD = .8, WORD_STEPS = [.12, .45];
     let heroInView = true;
     new IntersectionObserver(([entry]) => { heroInView = entry.isIntersecting; }).observe(hero);
     const words = swap.children;
@@ -1433,8 +1413,8 @@
     function onScroll() {
         const y = scrollY, vh = heroHeight();
         if (!vh) { ticking = false; return; }
-        const lead = vh * .4;
-        const nextWord = y <= 4 ? 0 : y < lead ? 1 : 2;
+        const lead = vh * HERO_LEAD;
+        const nextWord = y < vh * WORD_STEPS[0] ? 0 : y < vh * WORD_STEPS[1] ? 1 : 2;
         if (nextWord !== activeWord) {
             activeWord = nextWord;
             swap.style.setProperty('--active-word', activeWord);
@@ -1474,11 +1454,11 @@
         const vh = heroHeight();
         if (!vh) return;
         const hb = handback.getBoundingClientRect();
-        const pastReveal = scrollY >= vh * .4 + vh * .85;
+        const pastReveal = scrollY >= vh * HERO_LEAD + vh * .85;
         const backToLight = hb.top <= 0 && (1.35 - clamp(-hb.top / vh, 0, 1.35)) < .35;
         const onLight = hb.bottom <= nav.offsetHeight;
         document.body.classList.toggle('nav-dark', pastReveal && !backToLight && !onLight);
-        document.body.classList.toggle('grid-on', scrollY >= vh * .4 + vh * 2.55 && hb.top > 0);   // grid background: from the crosshair pass until the hand-back's stage reaches the top (the FAQ keeps its grid, fading out over the stage)
+        document.body.classList.toggle('grid-on', scrollY >= vh * HERO_LEAD + vh * 2.55 && hb.top > 0);   // grid background: from the crosshair pass until the hand-back's stage reaches the top (the FAQ keeps its grid, fading out over the stage)
     }
     addEventListener('scroll', navTone, { passive: true }); navTone();
     addEventListener('resize', navTone);
@@ -2308,7 +2288,7 @@
         new MutationObserver(() => {
             const on = heroEl.classList.contains('agents-on'); if (on === agentsWas) return; agentsWas = on;
             if (!on || !window.lenis || compactLayout.matches || matchMedia('(pointer: coarse)').matches) return;
-            const vh = innerHeight; lenis.scrollTo(vh * (.4 + 1.9) + 4, { immediate: true, force: true });   // held right at the swap, however fast it was reached
+            const vh = innerHeight; lenis.scrollTo(vh * (HERO_LEAD + 1.9) + 4, { immediate: true, force: true });   // held right at the swap, however fast it was reached
             lenis.stop(); setTimeout(() => lenis.start(), 600);
         }).observe(heroEl, { attributes: true, attributeFilter: ['class'] });
 
@@ -2318,49 +2298,10 @@
             el.innerHTML = el.textContent.trim().split(/\s+/).map(w => `<span class="w">${w}</span>`).join(' ');
             return { el, words: [...el.children] };
         });
-        // 3. the chapter: three steps over its pinned stretch; each lights a line and repaints the board
-        const chap = document.getElementById('apChapter'), lns = [...chap.querySelectorAll('.ap-ln')], bhost = document.getElementById('apBoard');
-        lns.forEach(l => { l.innerHTML = l.textContent.trim().split(/\s+/).map(w => `<span>${w}</span>`).join(' '); });
-        const lnWords = lns.flatMap(l => [...l.children]);
-        let board = null, step = -1, headlineTimer;
-        ready(bhost).then(() => {
-            const sr = bhost.shadowRoot, st = document.createElement('style');
-            st.textContent = `.bOGMFq_stage{height:100%!important;background:transparent!important;overflow:visible!important}.bOGMFq_stage > :not(.bOGMFq_world){display:none!important}
-                .bOGMFq_design{background:var(--bg,#fbfaf7)!important;color:var(--ink,#211914);transition:background-color .9s ease,color .9s ease}.bOGMFq_design[data-format=Watch]{background:#291813!important}
-                .bOGMFq_art,.bOGMFq_cta{filter:hue-rotate(var(--hue,0deg));transition:filter .9s ease}.bOGMFq_label{color:rgba(242,242,239,.6)}.bOGMFq_frame{cursor:default}.bOGMFq_headline{transition:opacity .35s ease}`;
-            sr.appendChild(st);
-            const world = sr.querySelector('.bOGMFq_world'), frames = [...sr.querySelectorAll('.bOGMFq_frame')];
-            // the screens down a tall canvas, zig-zagging (board units, 2400 wide): [format, left, top, depth]
-            const TALL = [['Desktop', 100, 0, .6], ['iPhone', 1600, 220, 1.4], ['Watch', 2120, 760, 2], ['Slide', 300, 1180, .4], ['Story', 0, 2480, 1.1], ['iPad', 1300, 2600, 1.6], ['A4', 1320, 3900, .8], ['Square', 120, 4620, 1.3]];
-            const W = 2400, H = 5720, items = TALL.map(([fmt, x, y, d]) => { const f = sr.querySelector(`.bOGMFq_design[data-format="${fmt}"]`).closest('.bOGMFq_frame'); f.style.left = x + 'px'; f.style.top = y + 'px'; return { f, d }; });
-            const fit = () => { const w = bhost.clientWidth, k = w / W; world.style.transformOrigin = '0 0'; world.style.transform = `translate(0px, 22px) scale(${k})`; bhost.parentElement.style.height = H * k + 60 + 'px'; frames.forEach(f => f.style.setProperty('--inverse', String(.9 / k))); };
-            fit(); new ResizeObserver(fit).observe(bhost);
-            board = { world, items, heads: [...sr.querySelectorAll('.bOGMFq_headline')] }; step = -1; tick();
-        });
-        const paint = n => {                                      // step 0: as shipped · 1: new accent · 2: dark background · 3: every headline follows
-            if (!board) return;
-            board.world.style.setProperty('--hue', n >= 1 ? '205deg' : '0deg');
-            board.world.style.setProperty('--bg', n >= 2 ? 'rgb(16,22,42)' : 'rgb(251,250,247)'); board.world.style.setProperty('--ink', n >= 2 ? 'rgb(242,242,239)' : 'rgb(33,25,20)');
-            const txt = n >= 3 ? 'Design every size at once.' : 'Ship the screen you sketched.';
-            clearTimeout(headlineTimer);
-            if (!board.heads.length) return;
-            if (board.heads[0].textContent === txt) {
-                board.heads.forEach(h => h.style.opacity = 1);
-                return;
-            }
-            board.heads.forEach(h => h.style.opacity = 0);
-            headlineTimer = setTimeout(() => board.heads.forEach(h => { h.textContent = txt; h.style.opacity = 1; }), 350);
-        };
         function tick() {
             const vh = innerHeight;
             lit.forEach(({ el, words }) => { const r = el.getBoundingClientRect(), lh = parseFloat(getComputedStyle(el).lineHeight) || r.height / 3, D = r.height + vh * .45, pw = clamp((vh * .95 + lh / 2 - r.top) / D), n = Math.round(pw * words.length);   // the original pace (over its height + 45% of the screen), timed to finish as the last line reaches the middle
                 words.forEach((w, i) => w.classList.toggle('lit', i < n)); });
-            // how far down the canvas you are: the lines light in turn, and each screen drifts at its own depth so the canvas feels deep
-            const c = bhost.parentElement.getBoundingClientRect(), pc = clamp((vh * .55 - c.top) / c.height), n = Math.min(3, Math.floor(pc * 4.4));
-            if (n !== step) { step = n; paint(n); }
-            if (board) board.items.forEach(({ f, d }) => { f.style.translate = `0 ${((.5 - pc) * 260 * d).toFixed(1)}px`; });
-            const fill = clamp(pc / .75) * lnWords.length;            // every word filled three quarters of the way down, one after another in reading order
-            lnWords.forEach((w, i) => w.style.setProperty('--f', (clamp(fill - i) * 130 - 15).toFixed(1) + '%'));
         }
         // the edge fades are on while the dark chapters fill the screen (from the canvas reveal to the end of the FAQ)
         const zoneTop = document.querySelector('.ap-words'), zoneEnd = document.querySelector('.ap-faq');
