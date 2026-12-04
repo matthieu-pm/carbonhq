@@ -65,7 +65,8 @@ use std::path::PathBuf;
 /// v30 adds `carbon automation`: scheduled prompts created and managed from the CLI.
 /// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
 /// v31 adds Canvas code round trips: JSX and `--replace` on `layer html`, and `view selection`.
-pub const PROTOCOL_VERSION: u32 = 31;
+/// v32 adds `canvas rename`.
+pub const PROTOCOL_VERSION: u32 = 32;
 
 pub mod canvas;
 
@@ -157,6 +158,7 @@ impl Request {
             | Request::ListShares(_) => 10,
             Request::SetRemoteAccess(_) => 11,
             Request::WriteIssue(_) => 13,
+            Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Rename { .. }, .. }) => 32,
             Request::Canvas(canvas) if canvas.command.needs_code_round_trip() => 31,
             Request::Canvas(canvas) if canvas.command.needs_design_verbs() => 29,
             Request::Canvas(canvas::CanvasRequest { command: canvas::CanvasCommand::Generate { .. }, .. }) => 28,
@@ -1638,6 +1640,8 @@ mod tests {
         let replace = html_of("<div/>", Some("layer"));
         assert_eq!(replace.version(), 31);
         assert_eq!(version(canvas::CanvasCommand::View(canvas::ViewAction::Selection)).version(), 31);
+        let rename = version(canvas::CanvasCommand::Rename { name: "Home".into() });
+        assert_eq!(rename.version(), 32);
         assert_eq!(version(canvas::CanvasCommand::Layer(style("width", "100px"))).version(), 23);
         assert_eq!(version(canvas::CanvasCommand::Preview { session: None,
             action: canvas::PreviewAction::Layer(style("width=100px", "height=80px")) }).version(), 29);
@@ -1696,7 +1700,7 @@ mod tests {
             .chain([&preview, &svg, &vector, &measure, &react, &generate, &saved_duplicate, &info, &page_icon, &html, &lookup, &styles, &threads, &screenshot, &persist])
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .chain([&Request::Automation(AutomationRequest::List)])
-            .chain([&replace])
+            .chain([&replace, &rename])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));

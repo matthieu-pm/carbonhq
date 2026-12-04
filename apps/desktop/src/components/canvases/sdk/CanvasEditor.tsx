@@ -5,6 +5,8 @@ import { CanvasTheme } from "../CanvasTheme";
 import { Layers } from "lucide-react";
 import { SidebarFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { TitleInput } from "@/components/layout/ViewTabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { EmbeddedCanvas, useEditorStatus } from "@/lib/canvasWindow";
@@ -30,6 +32,7 @@ export function CanvasEditor({
   onPeekNavigate,
   resizeHandle,
   libraryError,
+  onRename,
   onUse,
   apiRef,
   rememberView = true,
@@ -43,6 +46,8 @@ export function CanvasEditor({
   onPeekNavigate?: () => void;
   resizeHandle?: ReactNode;
   libraryError?: string;
+  /** Absent where the file cannot be renamed, as in the demos. */
+  onRename?: (name: string) => void;
   onUse?: () => void;
   apiRef?: MutableRefObject<CanvasSdkApi | null>;
   /**
@@ -58,6 +63,7 @@ export function CanvasEditor({
   useEditorStatus(canvasKey(file), !!doc, doc ? "" : error);
   const root = useRef<HTMLElement>(null);
   const focused = useRef<Element | null>(null);
+  const [renaming, setRenaming] = useState(false);
   useEffect(() => {
     if (!embedded) root.current?.focus({ preventScroll: true });
   }, [!!doc, embedded]);
@@ -141,7 +147,22 @@ export function CanvasEditor({
           {!collapsed && resizeHandle}
           <header className="cs-title">
             <Layers size={15} />
-            <strong>{file.name}</strong>
+            {renaming && onRename ? (
+              <strong className="cs-title-field">
+                <TitleInput title={file.name} label="Canvas name" onSave={onRename} onDone={() => setRenaming(false)} />
+              </strong>
+            ) : onRename ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button type="button" className="cs-title-name" onClick={() => setRenaming(true)}>
+                    <strong>{file.name}</strong>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Rename</TooltipContent>
+              </Tooltip>
+            ) : (
+              <strong>{file.name}</strong>
+            )}
           </header>
           {doc && <Segmented label="Canvas navigation mode" className="ce-tabs" value={mode}
             options={[{ value: "Design", label: "Design" }, { value: "Theme", label: "Theme" }]} onPick={setMode} />}

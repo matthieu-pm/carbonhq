@@ -18,7 +18,8 @@ export type CanvasAction =
   | { kind: "folder"; folder: string; name: string }
   | { kind: "archive"; folder: string; name: string }
   | { kind: "restore"; folder: string; name: string }
-  | { kind: "move"; folder: string; name: string; destination: string };
+  | { kind: "move"; folder: string; name: string; destination: string }
+  | { kind: "rename"; folder: string; name: string; to: string };
 
 export function useCanvasLibrary(projects: Project[], visible: boolean) {
   const [location, setLocation] = useState(canvasRoot);
@@ -32,6 +33,16 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
   const refresh = useCallback(() => setSerial((n) => n + 1), []);
   const writing = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [renameError, setRenameError] = useState("");
+
+  /** Point the open tab, its chat and its loaded document at a canvas's new place. */
+  const follow = useCallback((from: CanvasFile, to: CanvasFile) => {
+    const old = canvasKey(from);
+    relocateCanvasDocument(from, to, false);
+    moveCanvasChat(old, canvasKey(to));
+    setTabs((prev) => prev.map((tab) => (canvasKey(tab) === old ? to : tab)));
+    select((prev) => (prev === old ? canvasKey(to) : prev));
+  }, []);
 
   useEffect(() => {
     const off = listenForCanvasActivity();
@@ -39,15 +50,14 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
   }, []);
 
   useEffect(() => {
-    const off = listen<{project: string; folder: string; canvas: string | null; command?: {group: string; args?: {destination: string}}}>("canvas_changed", ({payload, server}) => {
+    type Command = {group: "move"; args: {destination: string}} | {group: "rename"; args: {name: string}} | {group: string; args?: undefined};
+    const off = listen<{project: string; folder: string; canvas: string | null; command?: Command}>("canvas_changed", ({payload, server}) => {
       const file = {project: qualify(payload.project, server), folder: payload.folder, name: payload.canvas ?? ""};
-      const key = canvasKey(file);
-      if (payload.command?.group === "move" && payload.command.args) {
-        const moved = {...file, folder: payload.command.args.destination};
-        relocateCanvasDocument(file, moved, false);
-        moveCanvasChat(key, canvasKey(moved));
-        setTabs(tabs => tabs.map(t => canvasKey(t) === key ? moved : t));
-        select(active => active === key ? canvasKey(moved) : active);
+      const command = payload.command;
+      if (command?.group === "move" && command.args) {
+        follow(file, {...file, folder: command.args.destination});
+      } else if (command?.group === "rename" && command.args) {
+        follow(file, {...file, name: command.args.name});
       } else if (payload.command?.group === "archive" || payload.command?.group === "restore") {
         const archive = payload.command.group === "archive";
         relocateCanvasDocument(file, file, archive, !archive);
@@ -55,7 +65,7 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
       refresh();
     });
     return () => { void off.then(remove => remove()); };
-  }, [refresh]);
+  }, [refresh, follow]);
 
   useEffect(() => {
     if (!visible) return;
@@ -92,6 +102,7 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
   }, [projects, visible, serial, refresh]);
 
   const open = (file: CanvasFile) => {
+    setRenameError("");
     const key = canvasKey(file);
     setTabs((prev) => (prev.some((tab) => canvasKey(tab) === key) ? prev : [...prev, file]));
     select(key);
@@ -109,19 +120,12 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
       if (action.kind === "create") open({ project, folder: action.folder, name });
       const file = { project, folder: action.folder, name };
       if (action.kind === "restore") relocateCanvasDocument(file, file, false, true);
-      if (action.kind === "archive" || action.kind === "move") {
-        const old = canvasKey(file);
-        if (action.kind === "archive") {
-          relocateCanvasDocument(file, file, true);
-          close(old);
-        } else {
-          const moved = { project, folder: action.destination, name };
-          relocateCanvasDocument(file, moved, false);
-          moveCanvasChat(old, canvasKey(moved));
-          setTabs((prev) => prev.map((tab) => (canvasKey(tab) === old ? moved : tab)));
-          select((prev) => (prev === old ? canvasKey(moved) : prev));
-        }
+      if (action.kind === "archive") {
+        relocateCanvasDocument(file, file, true);
+        close(canvasKey(file));
       }
+      if (action.kind === "move") follow(file, { project, folder: action.destination, name });
+      if (action.kind === "rename" && name !== action.name) follow({ ...file, name: action.name }, file);
       refresh();
       return true;
     } finally {
@@ -129,7 +133,24 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
       setBusy(false);
     }
   };
+  /** Rename from a tab or the editor, where no dialog is open to show a refusal. */
+  const rename = async (file: CanvasFile, to: string) => {
+    setRenameError("");
+    try {
+      const done = await change(file.project, { kind: "rename", folder: file.folder, name: file.name, to });
+      // `change` answers false only while another library change holds the lock.
+      if (!done) setRenameError("Another canvas change is still running. Try renaming again.");
+      return done;
+    } catch (err) {
+      setRenameError(String(err));
+      return false;
+    }
+  };
+  const pick = (key: string | null) => {
+    setRenameError("");
+    select(key);
+  };
   const visibleTabs = tabs.filter((tab) => projects.some((p) => p.path === tab.project));
   const active = visibleTabs.find((tab) => canvasKey(tab) === selection);
-  return { scope, setLocation, libraries, errors, loading, busy, refresh, tabs: visibleTabs, active, select, open, close, change };
+  return { scope, setLocation, libraries, errors, loading, busy, refresh, tabs: visibleTabs, active, select: pick, open, close, change, rename, renameError, clearRenameError: () => setRenameError("") };
 }

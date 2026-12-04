@@ -10,6 +10,7 @@ import {
   FolderPlus,
   LayoutGrid,
   List,
+  Pencil,
   Plus,
 } from "lucide-react";
 
@@ -19,7 +20,7 @@ import { SidebarFrame } from "@/components/layout/AppShell";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { ChevronDownOutline12, PenNib2Outline18 } from "@/components/icons/nucleo";
 import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
-import { ItemTab } from "@/components/layout/ViewTabs";
+import { ItemTab, TitleInput } from "@/components/layout/ViewTabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -123,11 +124,12 @@ function CanvasPreview({ file, archived }: { file: CanvasFile & { modified: numb
   );
 }
 
-function CanvasTab({ file, active, onPick, onClose }: {
+function CanvasTab({ file, active, onPick, onClose, onRename }: {
   file: CanvasFile;
   active: boolean;
   onPick: () => void;
   onClose: () => void;
+  onRename: (name: string) => void;
 }) {
   const working = useCanvasActivity(file);
   return (
@@ -139,6 +141,7 @@ function CanvasTab({ file, active, onPick, onClose }: {
       active={active}
       onPick={onPick}
       onClose={onClose}
+      rename={{ title: file.name, save: onRename, label: "Canvas name" }}
     />
   );
 }
@@ -186,6 +189,7 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
             active={key === current}
             onPick={() => library.select(key)}
             onClose={() => library.close(key)}
+            onRename={(name) => void library.rename(tab, name)}
           />
         );
       })}
@@ -220,6 +224,9 @@ export function CanvasLibrary({
   const [layout, setLayout] = useLocalStorage<"grid" | "list">("carbon.canvasLibrary.layout", "grid");
   const [creation, setCreation] = useState<Creation | null>(null);
   const [moving, setMoving] = useState<CanvasFile | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // The menu's Rename opens the field only once the menu has closed, or the menu's focus trap keeps it.
+  const pendingRename = useRef<string | null>(null);
   const [destination, setDestination] = useState("");
   const [error, setError] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -252,6 +259,7 @@ export function CanvasLibrary({
   };
   const mutate = async (project: string, action: CanvasAction) => {
     setError("");
+    library.clearRenameError();
     try {
       return await library.change(project, action);
     } catch (err) {
@@ -371,7 +379,8 @@ export function CanvasLibrary({
         <Suspense fallback={<p role="status" className="m-4 text-ui">Opening canvas…</p>}>
           <CanvasEditor key={canvasKey(library.active)} file={library.active} projects={projects}
             collapsed={collapsed} controlsOpen={controlsOpen} onPeekHover={onPeekHover} onPeekNavigate={onPeekNavigate} sidebarStyle={style} resizeHandle={handle}
-            libraryError={creation || moving ? "" : error} />
+            libraryError={creation || moving ? "" : error || library.renameError}
+            onRename={(name) => void library.rename(library.active!, name)} />
         </Suspense>
       ) : (
         <section className="content-backdrop library-pane flex min-w-0 flex-1 flex-col overflow-hidden pt-8">
@@ -425,9 +434,9 @@ export function CanvasLibrary({
                 </Button>
               </div>
             )}
-            {error && !creation && !moving && (
+            {(error || library.renameError) && !creation && !moving && (
               <p role="alert" className="mb-3 text-ui text-destructive">
-                {error}
+                {error || library.renameError}
               </p>
             )}
             <div className={cn(collection, folders.length > 0 && "mb-3")}>
@@ -446,22 +455,22 @@ export function CanvasLibrary({
               ))}
             </div>
             <div className={collection}>
-              {items.map((file) => (
-                <article
-                  key={canvasKey(file)}
-                  className="group relative min-w-0 overflow-hidden rounded-lg border border-hairline bg-surface-frame/30 hover:border-foreground/20"
-                >
-                  <button
-                    disabled={archived}
-                    onClick={() => library.open(file)}
-                    className={cn(
-                      "flex w-full cursor-pointer text-left disabled:cursor-default",
-                      layout === "grid" ? "flex-col" : "items-center gap-3 px-3",
-                    )}
-                  >
+              {items.map((file) => {
+                const key = canvasKey(file);
+                const editing = renaming === key;
+                const title = editing ? (
+                  <span className="-mx-1 block w-fit max-w-full truncate rounded-sm px-1 text-ui font-medium ring-1 ring-ring/60">
+                    <TitleInput title={file.name} label="Canvas name" onDone={() => setRenaming(null)}
+                      onSave={(to) => { setError(""); void library.rename(file, to); }} />
+                  </span>
+                ) : (
+                  <span className="block truncate text-ui font-medium">{file.name}</span>
+                );
+                const body = (
+                  <>
                     {layout === "list" && <PenNib2Outline18 className="size-4 shrink-0 text-muted-foreground" />}
                     <span className="block min-w-0 flex-1 py-2.5 pr-9 pl-3">
-                      <span className="block truncate text-ui font-medium">{file.name}</span>
+                      {title}
                       <span className="block truncate text-xs text-muted-foreground">
                         {file.projectLabel}
                         {file.folder && ` / ${file.folder}`} · {editedAt(file.modified)}
@@ -472,7 +481,23 @@ export function CanvasLibrary({
                         <CanvasPreview file={file} archived={archived} />
                       </span>
                     )}
-                  </button>
+                  </>
+                );
+                const shape = cn("flex w-full text-left", layout === "grid" ? "flex-col" : "items-center gap-3 px-3");
+                return (
+                <article
+                  key={key}
+                  className="group relative min-w-0 overflow-hidden rounded-lg border border-hairline bg-surface-frame/30 hover:border-foreground/20"
+                >
+                  {/* A field inside a button would open the canvas on every click into it. */}
+                  {editing ? (
+                    <div className={shape}>{body}</div>
+                  ) : (
+                    <button disabled={archived} onClick={() => library.open(file)}
+                      className={cn(shape, "cursor-pointer disabled:cursor-default")}>
+                      {body}
+                    </button>
+                  )}
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -485,7 +510,26 @@ export function CanvasLibrary({
                         <Ellipsis />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-40">
+                    <DropdownMenuContent align="end" className="min-w-40"
+                      onCloseAutoFocus={(e) => {
+                        if (!pendingRename.current) return;
+                        e.preventDefault();
+                        setRenaming(pendingRename.current);
+                        pendingRename.current = null;
+                      }}>
+                      {!archived && (
+                        <DropdownMenuItem
+                          className="text-ui"
+                          onSelect={() => {
+                            setError("");
+                            library.clearRenameError();
+                            pendingRename.current = key;
+                          }}
+                        >
+                          <Pencil />
+                          Rename
+                        </DropdownMenuItem>
+                      )}
                       {!archived && (
                         <DropdownMenuItem
                           className="text-ui"
@@ -515,7 +559,8 @@ export function CanvasLibrary({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </article>
-              ))}
+                );
+              })}
             </div>
             {!items.length && !folders.length && !library.errors.length && (
               <div className="flex min-h-52 flex-col items-center justify-center gap-2 text-center text-ui text-muted-foreground">

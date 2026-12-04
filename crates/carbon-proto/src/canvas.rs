@@ -170,6 +170,8 @@ pub enum CanvasCommand {
     Folder { name: String },
     /// Move the target canvas into a folder.
     Move { destination: String },
+    /// Give the target canvas a new name. Its file is renamed on disk.
+    Rename { name: String },
     /// Archive the target canvas.
     Archive,
     /// Restore the target canvas to its original folder.

@@ -338,7 +338,7 @@ Hug sizing stays editable. Fill-container sizing uses the measured dimensions. F
 and absolutely positioned children keep their measured child positions. Check the returned warnings for
 layout fallbacks, unsupported paints and effects, and unavailable variables.
 
-Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
+Use `carbon canvas projects` to find attached project paths. Inside an attached project, `carbon canvas list` lists its library. Use `--project PATH` and `--folder FOLDER` to target another location. `create` returns a name. Pass it back with `--canvas NAME`. `rename NEW_NAME` renames the target canvas; use the new name after it. Document reads and edits return JSON with a revision. Pass `--revision REV` when an edit depends on a previous read.
 
 On large canvases, prefer compact layer queries over `read`. All four work under `canvas preview layer` to include unsaved edits.
 

@@ -66,6 +66,11 @@ pub(crate) enum Action {
         name: String,
         destination: String,
     },
+    Rename {
+        folder: String,
+        name: String,
+        to: String,
+    },
     Archive {
         folder: String,
         name: String,
@@ -176,31 +181,59 @@ fn inventory(project: &Path) -> Result<Library> {
 
 /// A conflicting file from a pull or another window must survive a move.
 fn relocate(from: PathBuf, to: PathBuf, name: String) -> Result<String> {
-    check_name(&name)?;
-    let filename = format!("{name}{EXT}");
-    let source = from.join(&filename);
-    let dest = to.join(&filename);
+    relocate_as(from, to, &name, name.clone())
+}
+
+/// Move a canvas file and give it `new` as its name, refusing to replace another canvas.
+fn relocate_as(from: PathBuf, to: PathBuf, name: &str, new: String) -> Result<String> {
+    check_name(name)?;
+    check_name(&new)?;
+    let source = from.join(format!("{name}{EXT}"));
+    let dest = to.join(format!("{new}{EXT}"));
     ensure!(
         source.symlink_metadata()?.is_file(),
         "Canvas is not a regular file"
     );
-    if source != dest {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use rustix::fs::{renameat_with, RenameFlags, CWD};
-            renameat_with(CWD, &source, CWD, &dest, RenameFlags::NOREPLACE)
-                .with_context(|| format!("Could not move canvas to {}", dest.display()))?;
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            fs::hard_link(&source, &dest)?;
-            if let Err(error) = fs::remove_file(source) {
-                fs::remove_file(dest)?;
-                return Err(error.into());
-            }
+    if source == dest {
+        return Ok(new);
+    }
+    // A case-only rename on a case-insensitive volume names the same file, which NOREPLACE refuses.
+    if same_file(&source, &dest) {
+        fs::rename(&source, &dest)?;
+        return Ok(new);
+    }
+    if dest.symlink_metadata().is_ok() {
+        bail!("A canvas named {new} already exists here");
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        renameat_with(CWD, &source, CWD, &dest, RenameFlags::NOREPLACE)
+            .with_context(|| format!("Could not move canvas to {}", dest.display()))?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        fs::hard_link(&source, &dest)?;
+        if let Err(error) = fs::remove_file(source) {
+            fs::remove_file(dest)?;
+            return Err(error.into());
         }
     }
-    Ok(name)
+    Ok(new)
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.metadata(), b.metadata()) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// The directory inode survives a document replacement and is shared by servers editing this checkout.
@@ -257,6 +290,10 @@ fn apply(project: &Path, action: Action) -> Result<String> {
             folder_path(&root, &destination, false)?,
             name,
         ),
+        Action::Rename { folder, name, to } => {
+            let dir = folder_path(&root, &folder, false)?;
+            relocate_as(dir.clone(), dir, &name, to.trim().to_owned())
+        }
         Action::Archive { folder, name } => relocate(
             folder_path(&root, &folder, false)?,
             folder_path(&directory(&root, ARCHIVE, true)?, &folder, true)?,
@@ -517,6 +554,46 @@ mod tests {
         save_document(&project, "", &name, edited, &original, true)?;
         assert!(!path.exists());
         fs::remove_dir_all(&project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn rename_keeps_the_file_and_refuses_a_taken_or_invalid_name() -> Result<()> {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&project)?;
+        let name = apply(&project, Action::Create { folder: "".into() })?;
+        let other = apply(&project, Action::Create { folder: "".into() })?;
+        let rename = |name: &str, to: &str| Action::Rename {
+            folder: "".into(),
+            name: name.into(),
+            to: to.into(),
+        };
+        let path = |name: &str| project.join("canvases").join(format!("{name}{EXT}"));
+        fs::write(path(&name), "mine")?;
+        assert_eq!(apply(&project, rename(&name, "  Home page "))?, "Home page");
+        assert!(!path(&name).exists());
+        assert_eq!(fs::read_to_string(path("Home page"))?, "mine");
+        assert!(apply(&project, rename("Home page", &other)).is_err());
+        assert_eq!(fs::read_to_string(path("Home page"))?, "mine");
+        for bad in ["", "  ", ".hidden", "a/b", "../up"] {
+            assert!(
+                apply(&project, rename("Home page", bad)).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            apply(&project, rename("Home page", "home Page"))?,
+            "home Page"
+        );
+        assert!(inventory(&project)?
+            .canvases
+            .iter()
+            .any(|c| c.name == "home Page"));
+        assert_eq!(
+            apply(&project, rename("home Page", "home Page"))?,
+            "home Page"
+        );
+        fs::remove_dir_all(project)?;
         Ok(())
     }
 

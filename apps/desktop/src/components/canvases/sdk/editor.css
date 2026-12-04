@@ -37,6 +37,23 @@
   white-space: nowrap;
 }
 .cs-title svg { flex-shrink: 0; color: var(--muted-foreground); }
+.cs-title-name {
+  display: flex;
+  min-width: 0;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: text;
+}
+.cs-title-name:hover { background: var(--sidebar-accent); }
+.cs-title-field {
+  display: flex;
+  min-width: 0;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--ring);
+}
 .cs-inspector-head { color: var(--muted-foreground); }
 .cs-scroll {
   display: flex;
