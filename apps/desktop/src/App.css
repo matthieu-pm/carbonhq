@@ -1613,17 +1613,17 @@ body.session-drag * {
   }
 }
 
-/* A sidebar project's chats folding open and shut. Each row is a one-child
-   grid whose track runs between 0fr and 1fr, which animates to the row's real
-   height where `height: auto` cannot. Unlayered, so the child's `min-height: 0`
-   beats a `min-h-7` utility. Durations match FOLD_IN_MS and FOLD_OUT_MS. */
+/* A sidebar project's chats folding open and shut, as one block. The block is
+   a one-child grid whose track runs between 0fr and 1fr, which animates to its
+   real height where `height: auto` cannot. Durations match FOLD_IN_MS and
+   FOLD_OUT_MS. */
 .sidebar-fold-in, .sidebar-fold-out { display: grid; }
 .sidebar-fold-in > *, .sidebar-fold-out > * { min-height: 0; overflow: hidden; }
-.sidebar-fold-in { animation: sidebar-fold-in 220ms cubic-bezier(0.215, 0.61, 0.355, 1) both; }
-.sidebar-fold-out { animation: sidebar-fold-out 160ms cubic-bezier(0.215, 0.61, 0.355, 1) both; pointer-events: none; }
+.sidebar-fold-in { animation: sidebar-fold-in 340ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.sidebar-fold-out { animation: sidebar-fold-out 260ms cubic-bezier(0.23, 1, 0.32, 1) both; pointer-events: none; }
 @keyframes sidebar-fold-in {
-  from { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); }
-  to { grid-template-rows: 1fr; opacity: 1; transform: none; }
+  from { grid-template-rows: 0fr; opacity: 0; }
+  to { grid-template-rows: 1fr; opacity: 1; }
 }
 @keyframes sidebar-fold-out {
   from { grid-template-rows: 1fr; opacity: 1; }
