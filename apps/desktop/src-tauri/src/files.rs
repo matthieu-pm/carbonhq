@@ -406,10 +406,12 @@ const NOT_TEXT: &str = "Not text — nothing to show.";
 /// Reads one file for the viewer, or names why it can't.
 ///
 /// A video is allowed on the asset protocol by its exact, canonical path. The
-/// scope grows by the files the reader opens and nothing else, for the life of
-/// the process — Tauri has no way to take a grant back — and this command
-/// already hands the webview any file under the cap, so streaming one the
-/// reader asked for widens nothing a page could not already read.
+/// scope grows by the videos the reader opens and the `.mp4` paths an agent
+/// names in chat, which play where they are named (CBN-344), for the life of
+/// the process — Tauri has no way to take a grant back. Only a video's
+/// extension qualifies, judged on the link's target, and this command already
+/// hands the webview any file under the cap, so streaming one widens nothing
+/// a page could not already read.
 #[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn read_file(app: tauri::AppHandle, path: String) -> Result<FileBody, String> {

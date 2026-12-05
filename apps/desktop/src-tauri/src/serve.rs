@@ -1062,7 +1062,7 @@ async fn servable(path: &str) -> Option<PathBuf> {
     opened.contains(&real).then_some(real)
 }
 
-/// Videos the Files view opened, by canonical path — the desktop app's
+/// Videos the Files view opened or the chat played, by canonical path — the desktop app's
 /// `allow_file` stated again. A video is too big to answer inline, so the
 /// viewer streams it through `/file`, and nothing else would let a project
 /// file through. Never shrinks, as the asset scope does not.

@@ -14,10 +14,13 @@ export type VideoSave = { path: string; server: ServerId; sessionId?: string; re
 /// WebKit's washes the whole frame grey on hover, from a shadow root nothing
 /// here can style, and a video being checked for what changed on screen is
 /// the last thing to draw over. Controls carry their own backing instead.
-export default function VideoPlayer({ src, className, save }: {
+export default function VideoPlayer({ src, className, save, onFail }: {
   src: string;
   className?: string;
   save?: VideoSave;
+  /// Told when the video will not load, for a caller that can do something
+  /// about it.
+  onFail?: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -57,7 +60,10 @@ export default function VideoPlayer({ src, className, save }: {
         onPause={() => setPlaying(false)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onError={() => setFailed(src)}
+        onError={() => {
+          setFailed(src);
+          onFail?.();
+        }}
         className={cn("block max-h-96 max-w-full cursor-pointer", className)}
       />
       {!playing && (

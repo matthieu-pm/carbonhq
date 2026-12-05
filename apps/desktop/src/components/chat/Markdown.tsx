@@ -321,7 +321,7 @@ function FilePathSpan({
 
 /// Videos `read_file` has already let through, by the path the agent wrote,
 /// so a message re-rendered while it streams does not blink its player out.
-/// Only successes: a render named before it finished is asked for again.
+/// Only successes: a path named before its file existed is asked for again.
 const PLAYABLE = new Map<string, string>();
 
 /// An MP4 the agent named that is no browser recording — a render, an export —
@@ -332,6 +332,8 @@ const PLAYABLE = new Map<string, string>();
 /// draws nothing, since prose names files that were never made.
 function AgentVideo({ path, sessionId }: { path: string; sessionId: string }) {
   const [real, setReal] = useState(() => PLAYABLE.get(path) ?? null);
+  // Counts the one retry a failed load gets, and remounts the player for it.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let stale = false;
     setReal(PLAYABLE.get(path) ?? null);
@@ -347,10 +349,22 @@ function AgentVideo({ path, sessionId }: { path: string; sessionId: string }) {
     return () => {
       stale = true;
     };
-  }, [path]);
+  }, [path, attempt]);
   if (!real) return null;
+  // A server's grant lives in its memory, so a restarted one refuses a video
+  // this cache still calls playable, and a render named mid-write fails on
+  // its half. Forgetting the entry asks again: once now, then on each mount.
+  const onFail = () => {
+    PLAYABLE.delete(path);
+    if (attempt > 0) return;
+    // Off screen until the file is allowed again, or the retry races its grant.
+    setReal(null);
+    setAttempt(1);
+  };
   const { server, path: onServer } = splitPath(real);
-  return <VideoPlayer src={fileSrc(real)} save={{ path: onServer, server, sessionId }} />;
+  // The target decides: a `.mp4` link onto a MOV plays, and the editor would refuse it.
+  const save = /\.mp4$/i.test(onServer) ? { path: onServer, server, sessionId } : undefined;
+  return <VideoPlayer key={attempt} src={fileSrc(real)} save={save} onFail={onFail} />;
 }
 
 /// The one text node a marked span holds, or `null` where it holds anything
