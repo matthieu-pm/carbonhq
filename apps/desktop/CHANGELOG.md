@@ -33,7 +33,7 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
-## 0.31.18 · 2026-12-05 · beta
+## 0.31.18 · 2026-12-05 · beta · notify
 
 ### New
 
@@ -47,7 +47,7 @@ reads:
 - **Other browser tabs stay usable while an agent records or screenshots one.** Only the agent's tab is covered.
 - **A sidebar project's chats fold as one block**, with a fade instead of each row sliding.
 
-## 0.31.17 · 2026-12-04 · beta
+## 0.31.17 · 2026-12-04 · beta · notify
 
 ### Improved
 
@@ -57,7 +57,7 @@ reads:
 - **Finished secret requests clear themselves** 15 seconds after they settle.
 - **The built-in browser supports WebMCP**, so pages can offer their tools to agents.
 
-## 0.31.16 · 2026-12-04 · beta
+## 0.31.16 · 2026-12-04 · beta · notify
 
 ### New
 
@@ -68,7 +68,7 @@ reads:
 - **Sidebar hover cards stay shut when you only pass over a row**, and moving toward an open card no longer swaps it. The first card opens faster.
 - **The running-agent orb sits on the minimized composer's rim**, so it no longer crowds the chat button.
 
-## 0.31.15 · 2026-12-03 · beta
+## 0.31.15 · 2026-12-03 · beta · notify
 
 ### New
 
@@ -82,7 +82,7 @@ reads:
 - **The canvas composer matches the browser's**, with the same model, effort, stance and context controls.
 - **Filled rail icons** for Automations and Design.
 
-## 0.31.14 · 2026-12-02 · beta
+## 0.31.14 · 2026-12-02 · beta · notify
 
 ### New
 
@@ -95,7 +95,7 @@ reads:
 - **Canvas edits are kept.** An agent's save no longer overwrites an edit you have not saved yet, and Ask crops keep their pixels.
 - **The previewing agent shows its real name** instead of "Agent" while its session loads.
 
-## 0.31.13 · 2026-12-02 · beta
+## 0.31.13 · 2026-12-02 · beta · notify
 
 ### Improved
 
@@ -108,13 +108,13 @@ reads:
 
 - **Add context menu.** The composer's Add context menu is wide enough for its rows again, so they no longer wrap.
 
-## 0.31.12 · 2026-12-01 · beta
+## 0.31.12 · 2026-12-01 · beta · notify
 
 ### Improved
 
 - **Refined orb logo.** The app icon and the Carbon mark inside the app drop the disc behind the orb's pixels, and use the same pixel pattern in light and dark.
 
-## 0.31.11 · 2026-12-01 · beta
+## 0.31.11 · 2026-12-01 · beta · notify
 
 ### Improved
 
@@ -125,7 +125,7 @@ reads:
 
 - **Google passkey sign-in.** Signing in with a passkey in the browser no longer crashes Carbon.
 
-## 0.31.10 · 2026-12-01 · beta
+## 0.31.10 · 2026-12-01 · beta · notify
 
 ### New
 
@@ -141,7 +141,7 @@ reads:
 
 - **Claude plan after an upgrade.** The usage card and Accounts page now show your current plan, such as Max, rather than the plan you had at login.
 
-## 0.31.9 · 2026-11-30 · beta
+## 0.31.9 · 2026-11-30 · beta · notify
 
 ### New
 
@@ -157,7 +157,7 @@ reads:
 
 - **Agent discovery on first launch.** Carbon now refreshes the ACP agent catalog when you open it with a fresh profile.
 
-## 0.31.8 · 2026-11-30 · beta
+## 0.31.8 · 2026-11-30 · beta · notify
 
 ### New
 
@@ -172,7 +172,7 @@ reads:
 - **Design with the CLI.** Agents can inspect a layer tree, look up fonts on the canvas server, apply styles in batches, and consult the built-in canvas design guide.
 - **Answer Codex questions in chat.** Clarifying questions sent while Codex keeps working now appear as answerable cards.
 
-## 0.31.7 · 2026-11-29 · beta
+## 0.31.7 · 2026-11-29 · beta · notify
 
 ### New
 
@@ -192,20 +192,20 @@ reads:
 - **Carbon Island.** Old panels close after an update, and notification chimes follow the Sounds setting.
 - **Subscription usage.** Usage cards hide agents you have disabled.
 
-## 0.31.6 · 2026-11-28 · beta
+## 0.31.6 · 2026-11-28 · beta · notify
 
 ### New
 
 - **Edit a canvas beside chat.** Open a linked canvas from the conversation summary to draw or edit while keeping your draft in place. The canvas shortcut opens the one you used most recently.
 - **Open Design from the left rail.** Use the full Design workspace for layers and the inspector. Select Home to return to your previous conversation or draft.
 
-## 0.31.5 · 2026-11-26 · beta
+## 0.31.5 · 2026-11-26 · beta · notify
 
 ### New
 
 - **Floating composer on every tab.** Outside Chat, the session's composer floats as a card in the lower right, over Files, Changes and the browser too. Fold the conversation in and out from its title, resize it from the top and left edges, or minimize it to a round chat button. Its menu renames, pins, forks, settles or deletes the session, copies its ID, folder or branch, and opens it in another app.
 
-## 0.31.4 · 2026-11-26 · beta
+## 0.31.4 · 2026-11-26 · beta · notify
 
 ### New
 
@@ -216,7 +216,7 @@ reads:
 
 - **Grouped tool counts.** When a group gains another tool call, its new count displays cleanly without the previous count showing underneath.
 
-## 0.31.3 · 2026-11-26 · beta
+## 0.31.3 · 2026-11-26 · beta · notify
 
 ### New
 
@@ -233,7 +233,7 @@ reads:
 
 - **Canvas comments and recovery.** Comment snapshots capture the right area, and pending canvas edits survive a reconnect.
 
-## 0.31.2 · 2026-11-21 · beta
+## 0.31.2 · 2026-11-21 · beta · notify
 
 ### New
 
@@ -245,7 +245,7 @@ reads:
 - **Canvas controls.** Show or hide the controls from the top rail. They open on first use and remember your choice.
 - **Subscription usage.** The dashboard and usage popover show providers that report an allowance.
 
-## 0.31.1 · 2026-11-20 · beta
+## 0.31.1 · 2026-11-20 · beta · notify
 
 ### New
 
@@ -257,7 +257,7 @@ reads:
 
 - **App updates.** See download progress in the navigation rail, even with the sidebar collapsed. Carbon checks again after waking when an update check is due.
 
-## 0.31.0 · 2026-11-19 · beta
+## 0.31.0 · 2026-11-19 · beta · notify
 
 ### Improved
 
