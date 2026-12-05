@@ -52,6 +52,21 @@ describe("announcement", () => {
     expect(next.release).toBeNull();
     expect(next.seen).toBe("0.27.0");
   });
+
+  it("never falls back to an older flagged release", () => {
+    const next = announcement(feed, "0.27.0", "0.25.0");
+    expect(next.release).toBeNull();
+    expect(next.seen).toBe("0.27.0");
+  });
+
+  it("waits for a feed that has not caught up with the build", () => {
+    const next = announcement(feed, "0.30.0", "0.28.0");
+    expect(next.release).toBeNull();
+    expect(next.seen).toBe("0.29.0");
+    expect(announcement(feed, "0.30.0", next.seen).release).toBeNull();
+    const caughtUp = [rel("0.30.0", true), ...feed];
+    expect(announcement(caughtUp, "0.30.0", next.seen).release?.version).toBe("0.30.0");
+  });
 });
 
 it("hides betas off the beta channel", () => {

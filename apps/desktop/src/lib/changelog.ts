@@ -83,24 +83,24 @@ export function forChannel(releases: Release[], channel: UpdateChannel): Release
 
 /// The release a card should announce, and the version to record as seen.
 ///
-/// Only a release the reader is already running counts: a post published ahead
-/// of its build would otherwise advertise something they cannot use yet.
-/// `seen` null is an install from before this feature, which gets the newest
-/// flagged release; a fresh one was given its own version at load.
+/// Only the release the reader is running counts. A newer post would advertise
+/// something they cannot use yet, and an older flagged one, picked when the
+/// running release had no flag, showed a card weeks out of date. `seen` null is
+/// an install from before this feature; a fresh one was given its own version
+/// at load.
 export function announcement(
   releases: Release[],
   running: string,
   seen: string | null,
 ): { release: Release | null; seen: string | null } {
-  const runnable = releases
+  const newest = releases
     .filter((r) => compareVersions(r.version, running) <= 0)
-    .sort((a, b) => compareVersions(b.version, a.version));
-  const newest = runnable[0]?.version;
+    .sort((a, b) => compareVersions(b.version, a.version))[0];
   if (!newest) return { release: null, seen };
-  const floor = seen ?? "0.0.0";
+  const unseen = !seen || compareVersions(seen, newest.version) < 0;
   const release =
-    runnable.find((r) => r.notify && compareVersions(r.version, floor) > 0) ?? null;
-  return { release, seen: seen && compareVersions(seen, newest) >= 0 ? seen : newest };
+    unseen && newest.notify && compareVersions(newest.version, running) === 0 ? newest : null;
+  return { release, seen: unseen ? newest.version : seen };
 }
 
 /// Asks the feed once and answers the release worth a card, with the version
