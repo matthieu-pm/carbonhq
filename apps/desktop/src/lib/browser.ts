@@ -122,7 +122,9 @@ function start() {
     // must neither close the recording's cover nor be swallowed by it.
     if (on) shooting.set(e.payload.shot, { sessionId, tab });
     else shooting.delete(e.payload.shot);
-    shot = e.payload.shot;
+    // Only an opening names the newest shot. A recording's close can land
+    // mid-screenshot, and its older number would be what that hide acks.
+    if (on) shot = e.payload.shot;
     const winner = presenter();
     // Nothing of this tab's page is on screen, so there is no reflow to hide
     // and nothing to wait for. Answered before `present`, which in that case
@@ -164,8 +166,8 @@ function start() {
   });
   void listen<{ sessionId: string; tab: number; recording: boolean }>("browser_recording", (e) => {
     const { sessionId, tab, recording: on } = e.payload;
-    if (on) recording.set(sessionId, tab);
-    else if (recording.get(sessionId) === tab) recording.delete(sessionId);
+    if (on) recording.set(sessionId, { tab, since: Date.now() });
+    else if (recording.get(sessionId)?.tab === tab) recording.delete(sessionId);
     notify();
   });
   // Whether Chromium is on disk yet. The first read fails in a build without
@@ -295,10 +297,13 @@ export function activateTab(sessionId: string, id: number) {
   const held = tabsBySession.get(sessionId);
   if (held?.some((t) => t.id === id)) {
     tabsBySession.set(sessionId, held.map((t) => ({ ...t, active: t.id === id })));
-    coverMoved(sessionId);
     notify();
   }
-  return invoke("browser_activate", { sessionId, id });
+  // Activated first: a shot it releases must find its tab already out of the
+  // pane, and both calls run on the main thread in the order sent.
+  const done = invoke("browser_activate", { sessionId, id });
+  coverMoved(sessionId);
+  return done;
 }
 
 /// The session's active tab as this side holds it, ahead of Rust on a switch.
@@ -310,7 +315,18 @@ function activeTabOf(sessionId: string): number | undefined {
 /// view may need hiding behind a still, or showing again. Only then: tab
 /// lists arrive on every title and load change.
 function coverMoved(sessionId: string) {
-  if ([...shooting.values()].some((s) => s.sessionId === sessionId)) present();
+  const shots = [...shooting].filter(([, s]) => s.sessionId === sessionId);
+  if (!shots.length) return;
+  const tab = activeTabOf(sessionId);
+  // The tab left's still is the wrong picture over a covered one.
+  if (snapshot?.sessionId === sessionId && snapshot.tab !== tab && hiding()) {
+    snapshot = null;
+    notify();
+  }
+  present();
+  // A shot whose tab just left the screen has no hide left to wait for, and
+  // Rust keeps a covered tab out of the pane, so it may go now.
+  for (const [n, s] of shots) if (s.tab !== tab) shutterReady(n);
 }
 
 /// Moves a tab to place `to` in its session's strip.
@@ -361,12 +377,17 @@ export function setAnnotateHandler(fn: typeof annotateHandler) {
 /// The tab `carbon browser record` is filming in each session, as
 /// `browser_recording` says. One tab: the rest of the session's browser
 /// stays the reader's.
-const recording = new Map<string, number>();
+/// `since` is when this side heard it start, so the notice's clock survives
+/// the reader leaving the tab and coming back.
+const recording = new Map<string, { tab: number; since: number }>();
 
-/// Whether `tab` is the one being recorded, so the pane draws the notice
-/// over it. Any other tab is live.
-export function useRecorded(sessionId: string, tab: number | undefined): boolean {
-  return useSyncExternalStore(subscribe, () => tab !== undefined && recording.get(sessionId) === tab);
+/// When the recording of `tab` started, so the pane draws the notice over
+/// it; `null` for any other tab, which is live.
+export function useRecordedSince(sessionId: string, tab: number | undefined): number | null {
+  return useSyncExternalStore(subscribe, () => {
+    const r = recording.get(sessionId);
+    return tab !== undefined && r?.tab === tab ? r.since : null;
+  });
 }
 
 /// Tabs a `carbon browser` verb touched within `DRIVEN_HOLD`, keyed by tab id,
@@ -715,7 +736,7 @@ let lastSession: string | null = null;
 /// One object per capture, and callbacks compare against it: two menus in
 /// a row over an unchanged page capture the same URL, so a URL cannot tell
 /// the first capture's late fallback from the second's image.
-export type Snapshot = { sessionId: string; url: string | null };
+export type Snapshot = { sessionId: string; tab: number | null; url: string | null };
 let snapshot: Snapshot | null = null;
 let capturing = false;
 
@@ -818,7 +839,9 @@ function captureSnapshot(sessionId: string) {
     .then((url) => {
       capturing = false;
       if (!hiding()) return;
-      const taken: Snapshot = { sessionId, url };
+      // The reader moved to another tab meanwhile: take that one instead.
+      if ((activeTabOf(sessionId) ?? null) !== tab) return present();
+      const taken: Snapshot = { sessionId, tab, url };
       snapshot = taken;
       notify();
       if (url) setTimeout(() => snapshotPainted(taken), 500);

@@ -72,7 +72,7 @@ import {
   usePendingTab,
   useUrlDraft,
   useAnnotating,
-  useRecorded,
+  useRecordedSince,
   useViewport,
   VIEWPORT_PRESETS,
   type Snapshot as BrowserSnapshot,
@@ -159,7 +159,7 @@ export default function BrowserPane({
   // Responsive with no size typed is a flag; with one, it is a viewport.
   const responsive = useResponsive(sessionId) || viewport?.preset === "responsive";
   const snapshot = useBrowserSnapshot(sessionId);
-  const recorded = useRecorded(sessionId, current?.id);
+  const recordedSince = useRecordedSince(sessionId, current?.id);
   const key = useId();
   const stageRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -279,7 +279,7 @@ export default function BrowserPane({
         ) : (
           <Snapshot of={snapshot} />
         )}
-        {recorded && <RecordingNotice />}
+        {recordedSince !== null && <RecordingNotice since={recordedSince} />}
       </div>
     </div>
   );
@@ -287,7 +287,8 @@ export default function BrowserPane({
 
 /// Stands in for the native view while a modal has it hidden, and while a
 /// shot is under way. Fills the same rect the view did, so the capture
-/// lands with no scaling.
+/// lands with no scaling — bar a recorded tab's, taken at the recording's
+/// size, which is fitted rather than stretched.
 ///
 /// **A shot draws this and nothing else.** A scrim and a camera sat over it
 /// for a while, and they were the only thing anybody could see: the still
@@ -301,7 +302,7 @@ function Snapshot({ of }: { of: BrowserSnapshot | null }) {
     <img
       src={of.url}
       alt=""
-      className="absolute inset-0 h-full w-full"
+      className="absolute inset-0 h-full w-full object-contain object-top"
       onLoad={(e) => {
         void e.currentTarget
           .decode()

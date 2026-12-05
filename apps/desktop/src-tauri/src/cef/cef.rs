@@ -2217,7 +2217,9 @@ pub(crate) fn activate(session_id: String, id: i32, focus: bool) -> Result<(), S
         let focus = focus || browser_holds_focus(&session_id);
         set_active(&session_id, Some(id));
         apply_layout();
-        if let Some(host) = browser_of(id).and_then(|b| b.host()).filter(|_| focus) {
+        // Not a covered tab: it is parked off-screen, and keys landing there
+        // would scroll a page mid-recording, out of sight.
+        if let Some(host) = browser_of(id).and_then(|b| b.host()).filter(|_| focus && !automation::covered(id)) {
             host.set_focus(1);
         }
         publish(&session_id);
