@@ -129,7 +129,7 @@ export async function runChecks({
     for (const id of new Set(doc().elements.flatMap((l) => (l.parent ? [l.parent] : [])))) api().fold(id, true);
     await frame();
   };
-  const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-world")!).getPropertyValue("--canvas-zoom"));
+  const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-overlays")!).getPropertyValue("--canvas-zoom"));
   const board = document.querySelector(".cs-board")!;
   const button = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
   // `?only=rich` runs the steps whose name holds it, for working on one part without the whole run.
@@ -1771,6 +1771,114 @@ export async function runChecks({
     api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === clip.id ? { ...l, video: "data:video/mp4;base64,AAAA" } : l)) }));
     const said = await until(() => !!elOf(clip.name).querySelector(".cs-placeholder")?.textContent?.includes("can’t be played"), 3000);
     ok("a video the browser cannot play says so", said);
+  });
+
+  // CBN-352's measurement, apart from step 9's so it runs alone: `?large=N&only=large-zoom`.
+  await step("large-zoom", async () => {
+    const n = doc().elements.filter((l) => l.page === "page-large").length;
+    if (!n) return;
+    const paint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await reopen();
+    await until(() => document.querySelectorAll(".cs-board .cs-layer").length > 0, 180000);
+    await paint();
+    // A reader's zoom, fast: three round trips from 100% to the 5% floor and back, the way a hand
+    // does it. `perFrame` is what one frame of the gesture sends: a wheel flick is several notches
+    // of 100 (the SDK takes 50 of each, ×0.6), a pinch two small ctrl+wheels, a key one press.
+    // "Work" is the handlers plus the style and layout they leave; a frame adds React's deferred
+    // render and paint; "settled" is how long after the gesture's last event a frame still ran long.
+    const one = (n: number) => (n < 10 ? n.toFixed(1) : String(Math.round(n)));
+    const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1] : 0);
+    const zoomGesture = async (perFrame: (out: boolean) => void) => {
+      const work: number[] = [], frames: number[] = [], settled: number[] = [], moving: [number, number][] = [];
+      type Long = { startTime: number; duration: number; styleAndLayoutStart: number; scripts: { duration: number }[] };
+      const long: Long[] = [];
+      const watch = new PerformanceObserver((list) => long.push(...(list.getEntries() as unknown as Long[])));
+      try {
+        watch.observe({ type: "long-animation-frame", buffered: false });
+      } catch {
+        /* not every engine has it */
+      }
+      let most = 0;
+      const t0 = performance.now();
+      for (let trip = 0; trip < 3; trip++) {
+        for (const out of [true, false]) {
+          const from = performance.now();
+          for (let i = 0; i < 40 && (out ? api().viewport.get().zoom > 0.051 : api().viewport.get().zoom < 1); i++) {
+            const t = performance.now();
+            perFrame(out);
+            void document.body.offsetHeight;
+            work.push(performance.now() - t);
+            await paint();
+            frames.push(performance.now() - t);
+            most = Math.max(most, document.querySelectorAll(".cs-board .cs-layer").length);
+          }
+          const end = performance.now();
+          moving.push([from, end]);
+          let last = end;
+          for (let prev = end; performance.now() - end < 1000; ) {
+            await new Promise((res) => requestAnimationFrame(res));
+            const now = performance.now();
+            if (now - prev > 25) last = now;
+            prev = now;
+          }
+          settled.push(last - end);
+        }
+      }
+      watch.disconnect();
+      // Long frames split by when they ran, and into script against the frame's own style, layout and paint.
+      const split = (during: boolean) => {
+        const xs = long.filter((f) => moving.some(([a, b]) => f.startTime >= a && f.startTime < b) === during);
+        const script = xs.flatMap((f) => f.scripts).reduce((s, x) => s + x.duration, 0);
+        const render = xs.reduce((s, f) => s + (f.startTime + f.duration - f.styleAndLayoutStart), 0);
+        return `${xs.length} long (script ${Math.round(script)}ms, style/layout/paint ${Math.round(render)}ms)`;
+      };
+      return `${frames.length} frames in ${Math.round(performance.now() - t0 - settled.length * 1000)}ms: frame median ${one(med(frames))}ms, worst ${one(Math.max(...frames))}ms; work median ${one(med(work))}ms; settled after ${one(med(settled))}ms median, ${one(Math.max(...settled))}ms worst; gesture ${split(true)}, after ${split(false)}; up to ${most} layers drawn`;
+    };
+    const zoomSuite = async () => {
+      const board = document.querySelector<HTMLElement>(".cs-board")!;
+      const r = board.getBoundingClientRect();
+      const wheel = (deltaY: number) => board.dispatchEvent(new WheelEvent("wheel", {
+        deltaY, ctrlKey: true, clientX: r.left + r.width * 0.4, clientY: r.top + r.height * 0.4, bubbles: true, cancelable: true,
+      }));
+      const key = (k: string) => board.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      type Sampled = { frames: { name: string; line?: number }[]; stacks: { frameId: number; parentId?: number }[]; samples: { stackId?: number }[] };
+      const Sampler = (window as unknown as { Profiler?: new (o: object) => { stop(): Promise<Sampled> } }).Profiler;
+      // Only the probe's preview server sends the Document-Policy that allows profiling; elsewhere
+      // the constructor throws, and the step measures without a profile.
+      let sampler: InstanceType<NonNullable<typeof Sampler>> | undefined;
+      try {
+        sampler = Sampler && new Sampler({ sampleInterval: 1, maxBufferSize: 200000 });
+      } catch {
+        sampler = undefined;
+      }
+      const start = api().viewport.get();
+      ok("large: zoom, wheel flick", true, await zoomGesture((out) => [0, 1, 2].forEach(() => wheel(out ? 100 : -100))));
+      api().viewport.setViewport(start);
+      await paint();
+      ok("large: zoom, pinch", true, await zoomGesture((out) => [0, 1].forEach(() => wheel(out ? 12 : -12))));
+      api().viewport.setViewport(start);
+      await paint();
+      ok("large: zoom, keys", true, await zoomGesture((out) => key(out ? "-" : "+")));
+      api().viewport.setViewport(start);
+      await paint();
+      if (!sampler) return;
+      // Self and inclusive samples per function, so a slow zoom names where its time went.
+      const p = await sampler.stop();
+      const self = new Map<string, number>(), total = new Map<string, number>();
+      const name = (id: number) => `${p.frames[id].name || "(anonymous)"}:${p.frames[id].line ?? ""}`;
+      for (const s of p.samples) {
+        if (s.stackId === undefined) continue;
+        const top = name(p.stacks[s.stackId].frameId);
+        self.set(top, (self.get(top) ?? 0) + 1);
+        const seen = new Set<string>();
+        for (let id: number | undefined = s.stackId; id !== undefined; id = p.stacks[id].parentId) seen.add(name(p.stacks[id].frameId));
+        for (const n of seen) total.set(n, (total.get(n) ?? 0) + 1);
+      }
+      const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([n, c]) => `${n} ${c}`).join(" | ");
+      ok("large: zoom profile, self", true, `${p.samples.length} samples: ${top(self)}`);
+      ok("large: zoom profile, inclusive", true, top(total));
+    };
+    await zoomSuite();
   });
 
   // Step 9's measurement: only with `?large=N`, which puts the page this reads first. Every line

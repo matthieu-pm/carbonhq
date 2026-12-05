@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { usePart, usePrimitive } from "@ui-sdk/react/primitive";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
@@ -69,6 +69,7 @@ import {
 import { canvasEditor, guideSlots, handles, hugePage, type CanvasEditorOptions, type Tool } from "./primitive";
 import { captureBoard } from "./captureBoard";
 import { intersects, paintBounds, type Area } from "./paintBounds";
+import { nextArea } from "./drawnArea";
 import { VectorTools } from "./VectorTools";
 import { changeShapeCount } from "../shapeTools";
 import { ancestorsOf, byId, childrenOf, inFlow, sized, soleLayer, update, type ShownRow } from "./doc";
@@ -466,11 +467,13 @@ function Board({ file }: { file: CanvasFile }) {
               ))}
               </div>
             </ControlledVideo.Provider>
-            {drawn.map((l) => l.kind === "Frame" && !l.group && <FrameName key={l.id} id={l.id} name={l.name} />)}
-            {/* Overlays measure layers after the layers' own live styles apply, which holds while
-                they bind later; remounting them when the layer set changes keeps that order. */}
-            <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
-            <Draft />
+            <OverlayLayer>
+              {drawn.map((l) => l.kind === "Frame" && !l.group && <FrameName key={l.id} id={l.id} name={l.name} />)}
+              {/* Overlays measure layers after the layers' own live styles apply, which holds while
+                  they bind later; remounting them when the layer set changes keeps that order. */}
+              <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
+              <Draft />
+            </OverlayLayer>
           </World>
           <Lasso />
           <VectorTools board={board} doc={doc} page={page} tool={tool} selected={selected} editing={editing} locked={locked} api={api} />
@@ -526,33 +529,36 @@ function useCrispLayers(api: Api, layers: RefObject<HTMLDivElement | null>) {
 function useDrawnArea(api: Api, board: RefObject<HTMLDivElement | null>) {
   const [area, setArea] = useState<Area | null>(null);
   useEffect(() => {
-    let queued = false;
-    const check = () => {
+    let queued = false,
+      zoom = api.viewport.get().zoom,
+      still: ReturnType<typeof setTimeout> | undefined;
+    const check = (settled = false) => {
       queued = false;
       const v = api.viewport.visible();
       const w = v.right - v.left,
         h = v.bottom - v.top;
       if (!(w > 0 && h > 0)) return;
-      // Kept while the screen stays inside it and it is not far larger than needed: zooming in
-      // from a fitted view must let go of the whole page, or nothing is ever culled.
-      setArea((a) =>
-        a && a.left <= v.left && a.top <= v.top && a.right >= v.right && a.bottom >= v.bottom && a.right - a.left <= 3 * w && a.bottom - a.top <= 3 * h
-          ? a
-          : { left: v.left - w / 2, top: v.top - h / 2, right: v.right + w / 2, bottom: v.bottom + h / 2 },
-      );
+      const zoomed = api.viewport.get().zoom !== zoom;
+      zoom = api.viewport.get().zoom;
+      setArea((a) => nextArea(a, v, { zoomed, settled }));
     };
-    // A microtask rather than a frame: a hidden pane runs no frames, and checks pan in one.
+    // A microtask rather than a frame: a hidden pane runs no frames, and checks pan in one. A
+    // transition, so React draws a zoom-out's thousands of new layers over several frames rather
+    // than holding one for all of them; the board shows what it had meanwhile.
     const later = () => {
-      if (!queued) queueMicrotask(check);
+      if (!queued) queueMicrotask(() => startTransition(() => check()));
       queued = true;
+      clearTimeout(still);
+      still = setTimeout(() => startTransition(() => check(true)), 200);
     };
     const off = api.camera.subscribe(later);
     const resize = new ResizeObserver(later);
     if (board.current) resize.observe(board.current);
-    check();
+    check(true);
     return () => {
       off();
       resize.disconnect();
+      clearTimeout(still);
     };
   }, [api, board]);
   return area;
@@ -575,6 +581,10 @@ function Overlays({ selected, handles: withHandles }: { selected: string[]; hand
 
 function World({ children }: { children: ReactNode }) {
   return usePart(canvasEditor, "world", {}, { className: "cs-world", children }, "div");
+}
+
+function OverlayLayer({ children }: { children: ReactNode }) {
+  return usePart(canvasEditor, "overlays", {}, { className: "cs-overlays", children }, "div");
 }
 
 function Draft() {
@@ -701,7 +711,8 @@ function VideoBody({ layer }: { layer: Layer }) {
     // press is taken back through the board's zoom and every rotation above the video.
     const press = (e: PointerEvent) => {
       const r = el.getBoundingClientRect();
-      const zoom = parseFloat(getComputedStyle(el).getPropertyValue("--canvas-zoom")) || 1;
+      const world = el.closest(".cs-world");
+      const zoom = (world && new DOMMatrix(getComputedStyle(world).transform).a) || 1;
       let turn = 0;
       for (let n: Element | null = el; n && !n.classList.contains("cs-world"); n = n.parentElement) turn += parseFloat(getComputedStyle(n).rotate) || 0;
       const a = (-turn * Math.PI) / 180,
@@ -816,17 +827,22 @@ function LayerList() {
     {},
     {
       className: "cs-section cs-tree",
-      children: ({ rows, doc, selected }) => (
-        <>
-          <div className="cs-section-head">
-            <h2>Layers</h2>
-            <IconAction label="Collapse all" onClick={api.collapseAll} disabled={!rows.some((r) => r.open)}>
-              <ChevronsDownUp size={14} />
-            </IconAction>
-          </div>
-          <Rows rows={rows} doc={doc} selected={selected} />
-        </>
-      ),
+      children: (state) => {
+        // Read first only so a new document is told apart cheaply; see `derive` in primitive.ts.
+        void state.rev;
+        const { rows, doc, selected } = state;
+        return (
+          <>
+            <div className="cs-section-head">
+              <h2>Layers</h2>
+              <IconAction label="Collapse all" onClick={api.collapseAll} disabled={!rows.some((r) => r.open)}>
+                <ChevronsDownUp size={14} />
+              </IconAction>
+            </div>
+            <Rows rows={rows} doc={doc} selected={selected} />
+          </>
+        );
+      },
     },
     "div",
   );

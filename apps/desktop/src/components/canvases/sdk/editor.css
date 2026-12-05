@@ -286,7 +286,8 @@ button.cs-fold:hover { color: var(--foreground); }
   --resize-width: initial;
   --resize-height: initial;
 }
-.cs-layer[data-lassoed] { box-shadow: 0 0 0 calc(1px / var(--canvas-zoom)) var(--ring); }
+/* `--px` is set on the layer itself while it is ringed; see `ringed` in primitive.ts. */
+.cs-layer[data-lassoed] { box-shadow: 0 0 0 var(--px) var(--ring); }
 .cs-text { display: block; outline: none; min-width: 1ch; }
 .cs-text[contenteditable] { cursor: text; caret-color: currentColor; }
 .cs-vector { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -302,9 +303,16 @@ button.cs-fold:hover { color: var(--foreground); }
 }
 
 .cs-world {
-  --px: calc(1px / var(--canvas-zoom));
   --select: #0d99ff;
   --snap: #f24822;
+}
+/* The zoom lives here and not on the world: a custom property there is inherited by every layer,
+   so each zoom step restyled the whole page (CBN-352). */
+.cs-overlays {
+  position: absolute;
+  left: 0;
+  top: 0;
+  --px: calc(1px / var(--canvas-zoom));
 }
 .cs-outline,
 .cs-selection,
