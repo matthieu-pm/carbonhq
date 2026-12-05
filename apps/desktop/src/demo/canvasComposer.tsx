@@ -6,7 +6,8 @@ import { newEffect, newLayer } from "@/components/canvases/document";
 import { Button } from "@/components/ui/button";
 import DictateControl from "@/components/composer/DictateControl";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { CanvasCommentTarget, canvasDraftKey, CanvasComposerSlot, useCanvasChat } from "@/lib/canvasChat";
+import { CanvasSummary } from "@/components/canvases/CanvasSummary";
+import { CanvasCommentTarget, canvasDraftKey, CanvasComposerSlot, CanvasInspectorSlot, useCanvasChat } from "@/lib/canvasChat";
 import { canvasKey } from "@/lib/canvasFile";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { ApprovalPolicy, Attachment, Effort, Model, SessionIndexItem } from "@/types/events";
@@ -41,7 +42,7 @@ let saved = JSON.stringify({
 const sessions = [
   { sessionId: "s-ruler", title: "Fix top ruler number spacing" },
   { sessionId: "s-tokens", title: "Port the colour tokens" },
-].map((s) => ({ ...s, projectPath: file.project, hidden: false, archived: false }) as unknown as SessionIndexItem);
+].map((s) => ({ ...s, projectPath: file.project, cwd: file.project, harness: "codex", branch: null, worktreeName: "canvas-summary", hidden: false, archived: false }) as unknown as SessionIndexItem);
 
 const attachment = (path: string): Attachment => ({
   path,
@@ -71,10 +72,13 @@ const attachment = (path: string): Attachment => ({
       return null;
     }
     if (cmd === "list_session_index_items") return sessions;
+    if (cmd === "work_status") return { branch: "worktree-canvas-summary", defaultBranch: "main" };
+    if (cmd === "prs_for_branch") return [{ number: 512, title: "Show the pinned summary in the canvas inspector", url: "https://github.com", state: "OPEN", isDraft: false, checks: [], reviews: [], comments: [], threads: [] }];
+    if (cmd === "context_breakdown") return null;
     if (cmd === "read_attachments") return (args.paths as string[]).map(attachment);
     if (cmd === "plugin:dialog|open") return ["/Users/demo/notes/ruler-spec.md"];
     if (cmd === "paste_attachments") return [];
-    if (cmd === "search_files" || cmd === "list_servers") return [];
+    if (cmd === "search_files" || cmd === "list_servers" || cmd === "list_open_apps") return [];
     if (cmd.startsWith("plugin:event|")) return 1;
     throw new Error(`demo: nothing stubbed for ${cmd}`);
   },
@@ -93,6 +97,7 @@ function Demo() {
   const [busy, setBusy] = useState(false);
   const [inspector, setInspector] = useState(true);
   const [fail, setFail] = useState(false);
+  const [summary, setSummary] = useState<"none" | "draft" | "live">("draft");
   const [modelId, setModelId] = useState(demoModels[0].id);
   const [effort, setEffort] = useState<Effort | null>("medium");
   const [permissionMode, setPermissionMode] = useState<ApprovalPolicy>("auto");
@@ -161,6 +166,11 @@ function Demo() {
           <Button size="sm" variant={fail ? "default" : "outline"} onClick={() => setFail(!fail)}>
             Fail sends
           </Button>
+          {(["none", "draft", "live"] as const).map((s) => (
+            <Button key={s} size="sm" variant={s === summary ? "default" : "outline"} onClick={() => setSummary(s)}>
+              Summary: {s}
+            </Button>
+          ))}
           <span data-testid="log" className="truncate text-muted-foreground">
             {log.at(-1) ?? "Nothing sent yet"}
           </span>
@@ -169,6 +179,13 @@ function Demo() {
           <div className="flex min-h-0 border-r border-hairline" style={{ width: widths[width] }}>
             <CanvasCommentTarget.Provider value={{ draftKey: canvasDraftKey(file, dock), send: async () => {} }}>
             <CanvasComposerSlot.Provider value={composer}>
+            <CanvasInspectorSlot.Provider value={summary !== "none" && (
+              <CanvasSummary sessionId={summary === "live" ? sessions[0].sessionId : dock.active} draft={summary === "draft"}
+                item={summary === "live" ? sessions[0] : undefined}
+                pane={{ session: null, busy, working: null, backgroundTaskCount: 0, liveTaskIds: new Set(), compacting: false, apiRetry: null, queuedMessages: [] }}
+                project={file.project} projectName="carbon" environment="This Mac" harness="codex" ensureLoaded={() => {}}
+                onOpen={(tab) => setLog((l) => [...l, `open ${tab} in Tasks`])} />
+            )}>
               <CanvasEditor
                 file={file}
                 projects={[]}
@@ -178,6 +195,7 @@ function Demo() {
                 resizeHandle={null}
                 libraryError=""
               />
+            </CanvasInspectorSlot.Provider>
             </CanvasComposerSlot.Provider>
             </CanvasCommentTarget.Provider>
           </div>

@@ -262,7 +262,7 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [svg-transfer.html](apps/desktop/demo/svg-transfer.html) imports SVG fixtures into the real editor and compares their exported and re-imported artwork.
 
-[canvas-composer.html](apps/desktop/demo/canvas-composer.html) mounts the canvas editor with the Design workspace's floating composer in its stage, faked sends, a running turn and a failing send, with an inspector toggle and four widths, for judging where the card and the tool bar sit as the canvas narrows. The session pane is narrower than the 984px breakpoint, so check the side-by-side layout by widening the editor wrapper with `eval`.
+[canvas-composer.html](apps/desktop/demo/canvas-composer.html) mounts the canvas editor with the Design workspace's floating composer in its stage, faked sends, a running turn and a failing send, with an inspector toggle and four widths, for judging where the card and the tool bar sit as the canvas narrows. Its Summary buttons put the inspector's pinned summary under Page for a draft and a live canvas chat (CBN-348). The session pane is narrower than the 984px breakpoint, so check the side-by-side layout by widening the editor wrapper with `eval`.
 
 [floating-composer.html](apps/desktop/demo/floating-composer.html) mounts the floating composer (CBN-158) over a stand-in Files column with the real `ChatInput` in its floating mode: fold, minimise to the round button, the session menu with its R/P/A keys, a new task's card with no session behind it, a narrow column, and **Run resize check**, which drags the top-left corner with synthetic pointer events and reports the size before and after.
 

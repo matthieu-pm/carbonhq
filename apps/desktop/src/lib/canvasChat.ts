@@ -110,6 +110,10 @@ export function canvasDraftKey(file: CanvasFile, dock: Pick<CanvasChatDock, "act
 /// stage, so it sits on the canvas it talks about rather than beside it.
 export const CanvasComposerSlot = createContext<ReactNode>(null);
 
+/// What the editor's inspector draws under Page while nothing is selected: the
+/// canvas chat's pinned summary, drawn by `App` like the composer.
+export const CanvasInspectorSlot = createContext<ReactNode>(null);
+
 /// The project's conversations that a dock could open, read while `open`.
 export function useCanvasConversationChoices(project: string, open: boolean) {
   const [choices, setChoices] = useState<SessionIndexItem[] | null>(null);
