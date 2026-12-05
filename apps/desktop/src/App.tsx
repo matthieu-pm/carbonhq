@@ -25,6 +25,7 @@ import { useInstallWithServers } from "@/components/ServerUpdateDialog";
 import MorePanel from "@/components/MorePanel";
 import PinnedSummary, { PinnedSummaryToggle } from "@/components/PinnedSummary";
 import { summarySources } from "@/lib/pinnedSummary";
+import { CanvasSummary } from "@/components/canvases/CanvasSummary";
 import { usePinnedSummary } from "@/hooks/usePinnedSummary";
 import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 import PlanPanel from "@/components/PlanPanel";
@@ -135,6 +136,7 @@ import { CanvasLibrary, CanvasTabs } from "@/components/canvases/CanvasLibrary";
 import {
   CanvasCommentTarget,
   CanvasComposerSlot,
+  CanvasInspectorSlot,
   canvasDraftKey,
   focusCanvasComposer,
   isCanvasChat,
@@ -3006,6 +3008,22 @@ function App() {
     />
   );
 
+  const canvasSummary = canvasEditorOpen && canvasFile && canvasTab && (
+    <CanvasSummary
+      sessionId={canvasTab.id}
+      draft={canvasTab.draft}
+      item={canvasItem}
+      pane={paneState(canvasTab.id)}
+      project={canvasFile.project}
+      projectName={projectNameOf(projects, canvasFile.project)}
+      environment={serverName(serverOfPath(canvasFile.project))}
+      harness={canvasModel?.harness ?? harness}
+      ensureLoaded={ensureLoaded}
+      onOpen={openCanvasSessionPanel}
+      onManageSources={serverOfPath(canvasFile.project) === LOCAL ? () => { setSettingsTab("mcp"); setSettingsOpen(true); } : undefined}
+    />
+  );
+
   useCanvasDesktop({
     harness: canvasModel?.harness ?? harness,
     library: canvasLibrary, dock: canvasDock, controls: canvasControlsOpen, visible: canvasHome && !settingsOpen,
@@ -3417,6 +3435,7 @@ function App() {
               draftKey: canvasComposerKey, send: async (text, capture) => { await sendFromCanvas(text, capture); },
             } : null}>
               <CanvasComposerSlot.Provider value={canvasComposer}>
+              <CanvasInspectorSlot.Provider value={canvasSummary}>
                 <CanvasLibrary key={canvasHomeVisit} library={canvasLibrary} projects={spaceProjects} collapsed={collapsed}
                   controlsOpen={canvasControlsOpen} visible={canvasHome && !settingsOpen}
                   onPeekHover={preview === "design" ? over => hoverPeek("design", over) : undefined}
@@ -3427,6 +3446,7 @@ function App() {
                     if (!canvasLibrary.active) closePeek();
                   } : undefined}
                   onSidebarWidth={setCanvasSidebarWidth} onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
+              </CanvasInspectorSlot.Provider>
               </CanvasComposerSlot.Provider>
             </CanvasCommentTarget.Provider>
           </div>

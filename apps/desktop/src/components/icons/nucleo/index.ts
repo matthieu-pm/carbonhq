@@ -71,3 +71,4 @@ export { StarGlyph18 } from "./StarGlyph18";
 export { QuickTimerOutline18 } from "./QuickTimerOutline18";
 export { QuickTimerGlyph18 } from "./QuickTimerGlyph18";
 export { PenNib2Glyph18 } from "./PenNib2Glyph18";
+export { GridOutline18 } from "./GridOutline18";

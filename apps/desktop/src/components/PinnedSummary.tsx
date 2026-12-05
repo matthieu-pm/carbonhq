@@ -100,9 +100,14 @@ type Props = {
   open: boolean;
   /// The rail supplies the surface, so the card's own fill and corners go.
   docked?: boolean;
+  /// A host column scrolls it, as the canvas inspector does, so it takes neither surface nor scroll.
+  inline?: boolean;
+  /// Limits which sections may show, as for a conversation with nothing sent yet.
+  sections?: readonly SummarySectionId[];
   onOpen: (tab: "changes" | "pr" | "more") => void;
   onManageSources?: () => void;
-  onHide: () => void;
+  /// Absent where nothing could bring the summary back, so the menu offers no Hide.
+  onHide?: () => void;
 };
 
 const row = "flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1 text-left text-xs text-foreground/80 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -167,7 +172,7 @@ function SummarySection({ label, title, action, index, reorder, children }: {
 export default function PinnedSummary({
   sessionId, project, cwd, environment, branch, worktree, harness, changes, changesLoading, changesError,
   canvases = [], onOpenCanvas, prs, prsLoading, prsError, subagents, crew, crewVisible = true, onCrewVisibleChange, todos = null, busy, liveTaskIds, sources, context, open, docked = false,
-  onOpen, onManageSources, onHide,
+  inline = false, sections, onOpen, onManageSources, onHide,
 }: Props) {
   const [allSources, setAllSources] = useState(false);
   const [previewImage, setPreviewImage] = useState<LightboxImage | null>(null);
@@ -194,7 +199,7 @@ export default function PinnedSummary({
     canvases: visible("canvases") && canvases.length > 0, workspace: showWorkspace, git: !!showGit, prs: showPrs, crew: showCrew, tasks: !!tasks,
     subagents: visible("subagents") && subagents.length > 0, sources: showSources, context: showContext,
   };
-  const shownSections = summaryOrder(savedOrder).filter((id) => present[id]);
+  const shownSections = summaryOrder(savedOrder).filter((id) => present[id] && (!sections || sections.includes(id)));
   const reorder = useDragReorder(shownSections, (id) => id, (id, _delta, to) => {
     setSavedOrder((prev) => moveSummarySection(summaryOrder(prev), shownSections, id, to));
   });
@@ -307,12 +312,12 @@ export default function PinnedSummary({
     </SummarySection>,
   };
   const hide = () => {
-    onHide();
+    onHide?.();
     requestAnimationFrame(() => document.getElementById("pinned-summary-toggle")?.focus());
   };
   return (
-    <section id="pinned-summary" aria-label="Pinned summary"
-      className={cn("min-h-0 overflow-y-auto", docked ? "flex-1" : "rounded-2xl bg-background")}
+    <section id={inline ? undefined : "pinned-summary"} aria-label="Pinned summary"
+      className={cn(!inline && "min-h-0 overflow-y-auto", inline ? undefined : docked ? "flex-1" : "rounded-2xl bg-background")}
       onContextMenu={(event) => {
         if (!event.currentTarget.contains(event.target as Node) || window.getSelection()?.toString()) return;
         event.preventDefault();
@@ -340,7 +345,7 @@ export default function PinnedSummary({
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={SUMMARY_ITEMS.every((item) => visible(item.id) === item.defaultVisible) && (!crew || crewVisible) && summaryOrder(savedOrder).every((id, i) => id === SUMMARY_SECTIONS[i])}
               onSelect={() => { setItems({}); setSavedOrder([]); onCrewVisibleChange?.(true); }}>Reset to default</DropdownMenuItem>
-            <DropdownMenuItem onSelect={hide}>Hide pinned summary</DropdownMenuItem>
+            {onHide && <DropdownMenuItem onSelect={hide}>Hide pinned summary</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

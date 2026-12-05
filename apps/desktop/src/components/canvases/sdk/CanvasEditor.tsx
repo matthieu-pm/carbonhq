@@ -7,12 +7,12 @@ import { SidebarFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { TitleInput } from "@/components/layout/ViewTabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CanvasCommentTarget, CanvasComposerSlot } from "@/lib/canvasChat";
+import { CanvasCommentTarget, CanvasComposerSlot, CanvasInspectorSlot } from "@/lib/canvasChat";
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { EmbeddedCanvas, useEditorStatus } from "@/lib/canvasWindow";
 import type { Project } from "@/types/events";
 import { useCanvasDocument } from "../useCanvasDocument";
-import { EditorInspector, EditorNav, EditorNotice, EditorRoot, EditorStage, useEditorPages, type CanvasSdkApi } from "./parts";
+import { EditorInspector, EditorNav, EditorNotice, EditorRoot, EditorStage, useEditorPages, useEditorState, type CanvasSdkApi } from "./parts";
 import { EditorTransfer, ImportTool, TransferActions, TransferNotice } from "./Transfer";
 import { useAgentPresence, usePreviewAgent, useSteadyDraft } from "./useAgentPresence";
 import { useViewCommands } from "./useViewCommands";
@@ -284,12 +284,20 @@ export function CanvasEditor({
           {controlsOpen && notices}
           <div className="cs-scroll">
             <EditorInspector actions={<TransferActions />} />
+            <IdleInspector />
           </div>
         </aside>
       )}
       </EditorTransfer>
     </EditorRoot>
   );
+}
+
+/** The host's slot under Page, outside the inspector's lock so it stays usable while an agent edits. */
+function IdleInspector() {
+  const slot = useContext(CanvasInspectorSlot);
+  const { selected } = useEditorState();
+  return slot && !selected.length ? <div className="cs-inspector-idle">{slot}</div> : null;
 }
 
 /** A session's Design tab has no sidebar, so the file's name and its pages sit on the stage. */
