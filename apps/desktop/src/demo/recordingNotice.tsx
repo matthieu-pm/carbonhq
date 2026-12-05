@@ -87,6 +87,7 @@ Object.assign(window, {
           return [];
         case "browser_layout":
         case "browser_shutter_ready":
+        case "browser_activate":
         case "plugin:event|unlisten":
           return null;
         default:
@@ -104,12 +105,12 @@ function emit(event: string, payload: unknown) {
 }
 
 let shot = 0;
-/// Recording on is what the app sends at `record start`: the shutter, then
-/// the recording itself. Off keeps the shutter open, so the pane goes on
-/// drawing the page picture where a browser would draw the page.
+/// Recording on is what the app sends at `record start`: the shutter over
+/// tab 1, then the recording itself. Off keeps the shutter open, so the pane
+/// goes on drawing the page picture where a browser would draw the page.
 function setRecording(on: boolean) {
-  emit("browser_shooting", { sessionId: SESSION, shooting: true, shot: ++shot });
-  emit("browser_recording", { sessionId: SESSION, recording: on });
+  emit("browser_shooting", { sessionId: SESSION, tab: 1, shooting: true, shot: ++shot });
+  emit("browser_recording", { sessionId: SESSION, tab: 1, recording: on });
 }
 
 function Demo() {
@@ -132,6 +133,10 @@ function Demo() {
           <h1 className="mb-2 text-lg font-medium">Browser pane while an agent records</h1>
           <p className="max-w-sm text-xs text-muted-foreground">
             The real pane in the real right panel. Drag the panel's edge to check narrow widths.
+          </p>
+          <p className="max-w-sm text-xs text-muted-foreground">
+            The agent records tab 1. Pick tab 2 mid-recording: the notice goes and the strip stays usable.
+            The pane is blank there, since the live page is a native view only the app draws.
           </p>
           <div className="flex gap-2">
             <button type="button" onClick={toggleRecording} className="rounded-md border border-border px-3 py-1.5 text-sm">

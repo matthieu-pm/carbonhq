@@ -53,7 +53,6 @@ import {
   activateTab,
   clearOpenError,
   closeTab,
-  isRecording,
   navigate,
   openInBrowser,
   reachableUrl,
@@ -2600,7 +2599,6 @@ function App() {
   // arbitration — bar the last arm, which is the reader on Chat with the
   // browser beside it in the panel and no grid to close a pane out of.
   const closeBrowserTab = () => {
-    if (isRecording(browserSessionId)) return;
     // A blank tab has no browser behind it, so it is dropped rather than
     // closed — and it is what the reader is looking at while it is up.
     if (blankTabs.active !== null) return closeBlankTab(browserSessionId, blankTabs.active);
@@ -2676,7 +2674,7 @@ function App() {
   // ⌘⇧← / ⌘⇧→ step the browser's strip, clamped like every other subtab row.
   // The pending tab sits at the end of it, which is where the strip draws it.
   const stepBrowserTab = (delta: number) => {
-    if (!browserTabs || isRecording(browserSessionId)) return;
+    if (!browserTabs) return;
     const from = pendingBrowserTab ? browserTabs.length : browserTabs.findIndex((tab) => tab.active);
     const next = browserTabs[from + delta];
     if (!next) return;
