@@ -108,7 +108,7 @@
 
     /* Phone menu: the site's MobileNav (src/components/home/MobileNav.tsx) rebuilt for this static page */
     .nav-menu { display: none; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
-    .nav-menu:focus-visible { outline: none; border-radius: 8px; background: color-mix(in srgb, currentColor 9%, transparent); }
+    .nav-menu:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; border-radius: 8px; }
     .menu-icon { position: relative; width: 20px; height: 16px; }
     .menu-icon i { position: absolute; inset: 7px 0 auto; height: 2px; border-radius: 2px; background: currentColor; transition: transform 180ms ease, opacity 140ms ease; }
     .menu-icon i:first-child { transform: translateY(-6px); }
@@ -122,6 +122,7 @@
     .nav-dark .menu { background: var(--dark); color: var(--text); }
     .menu[open] { opacity: 1; }
     .menu::backdrop { background: transparent; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
     html:has(.menu[open]) { overflow: hidden; }
     .menu-layout { display: flex; min-height: 100%; flex-direction: column;
                    padding: env(safe-area-inset-top) 10px max(20px, env(safe-area-inset-bottom)) clamp(20px, 3vw, 40px); box-sizing: border-box; }
@@ -132,7 +133,6 @@
                     color: inherit; text-decoration: none; font-size: 26px; letter-spacing: -.035em; }
     .menu-links a:focus-visible { background: color-mix(in srgb, currentColor 9%, transparent); outline: none; }
     .menu .btn { justify-content: center; height: 44px; margin-right: 10px; }
-    .nav-dark .menu .btn-solid { background: var(--text); color: var(--ink); }
     @starting-style {
         .menu[open] { opacity: 0; }
         .menu[open] .menu-icon i:first-child { transform: translateY(-6px); }
@@ -365,8 +365,9 @@
                   font-weight: 500; font-size: clamp(26px, 3.2vw, 58px); line-height: 1; letter-spacing: -.04em; color: var(--ink); white-space: nowrap; will-change: opacity, transform; }
     .start-side.left { right: calc(50% + min(100vw, 100vh) * .24 + clamp(20px, 3vw, 48px)); text-align: right; align-items: flex-end; }
     .start-side.right { left: calc(50% + min(100vw, 100vh) * .24 + clamp(20px, 3vw, 48px)); }
-    /* a portrait screen keeps the phrases beside the orb, both shrunk with the width (the orb's radius, 13.5vw, is repeated in script) */
-    @media (max-width: 860px) and (orientation: portrait) { .start-side { font-size: 3.4vw; } .start-side.left { right: calc(50% + 16vw); } .start-side.right { left: calc(50% + 16vw); } }
+    /* a narrow screen keeps the phrases beside the orb, both shrunk with the width (the orb's radius, 13.5vw, is repeated in script);
+       a landscape phone overrides this further down */
+    @media (max-width: 860px) { .start-side { font-size: 3.4vw; } .start-side.left { right: calc(50% + 16vw); } .start-side.right { left: calc(50% + 16vw); } }
     .start-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; }
     .start .eyebrow-l { grid-column: 1 / 4; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute-l); }
     .start-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -408,14 +409,13 @@
                     opacity: .75; transform: scale(.65); transform-origin: 50% 100%;
                     transition: opacity .3s, transform .4s cubic-bezier(.22, .8, .25, 1); }
     .ways .way p { transition: opacity .3s; }
-    .ways .way:hover h3 { opacity: 1; transform: none; }
-    .ways .way:hover p { opacity: .7; }
+    @media (hover: hover) { .ways .way:hover h3 { opacity: 1; transform: none; } .ways .way:hover p { opacity: .7; } }
     /* secondary buttons and the email field rest on the light field border, and go near-black while their column is hovered */
     .ways .btn-outline { border-color: #d9dae0; transition: border-color .3s, background-color .2s, color .2s; }
     .ways .mail-row input { transition: border-color .3s; }
-    .ways .way:hover .btn-outline, .ways .way:hover .mail-row input { border-color: var(--ink); }
+    @media (hover: hover) { .ways .way:hover .btn-outline, .ways .way:hover .mail-row input { border-color: var(--ink); } }
     .ways .way:not(.way-primary) .btn-outline { color: rgba(12, 12, 13, .75); }   /* button text fades with its title… */
-    .ways .way:not(.way-primary):hover .btn-outline { color: var(--ink); }        /* …and comes up with it on hover */
+    @media (hover: hover) { .ways .way:not(.way-primary):hover .btn-outline { color: var(--ink); } }   /* …and comes up with it on hover */
     .ways .way:not(.way-primary) .btn-outline:hover { color: var(--paper); }
     .way .hint { display: block; margin-top: 10px; font-size: 13px; color: var(--mute-l); }
     .btn-lg { height: 48px; padding: 0 22px; font-size: 16px; }
@@ -870,13 +870,14 @@
         .ways, .ways.shown { position: relative; top: auto; grid-template-rows: none; row-gap: 0; padding-block: calc(var(--nav-height) + 8px) 48px; }
         .ways .way { grid-column: 1 / -1; grid-row: auto; grid-template: auto / minmax(0, 1fr); padding-top: calc(var(--mol-d, 160px) + 44px); }
         .ways .way::before { top: calc(var(--mol-d, 160px) + 24px); }
+        .ways .way { visibility: visible; pointer-events: auto; }   /* reachable by VoiceOver and taps before the morph has played; fades in with opacity */
         .ways .way .act { justify-self: stretch; }
         .ways .mail { max-width: 380px; margin-inline: auto; }
         /* desktop's footer in one column: headline and pills, the links lower and to the right, the three-part line wrapping in place */
         .footer { min-height: 100svh; padding-top: 64px; }
         .footer .top > * { grid-column: 1 / -1; }
         .footer .links { margin: 48px calc(15.6vw - var(--margin)) 0 0; font-size: 22px; }
-        .footer .links a { padding-block: 6px; }
+        .footer .links a { display: flex; align-items: center; min-height: 44px; }
         .footer .bottom { gap: 12px; font-size: 12px; padding-inline: max(var(--wm-l, 0px), var(--margin)) max(var(--wm-r, 0px), var(--margin)); }
         .footer .bottom > :first-child { padding-inline-start: 0; }
         .footer .bottom > :nth-child(3) { text-align: right; }
@@ -973,7 +974,6 @@
         mask-composite: intersect;
     }
     .ap-hosts { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
-    .ap-hosts i { display: none; }
     .ap-hosts .ap-pin { padding: 6px 10px 7px; border-radius: 10px; background: #121212e0; text-shadow: none; }
     .ap-hosts .ap-pin small { margin: 2px 0 0; }
     .ap-hosts .is-running small { color: #aab4ff; }
@@ -1211,11 +1211,11 @@
                 <canvas class="ap-scene-cv" aria-hidden="true"></canvas>
             </div>
             <ul class="ap-hosts" aria-label="Where the task runs">
-                <li class="ap-pin is-asleep" data-pin="book"><i></i><span><strong>MacBook</strong><small>Lid closed</small></span></li>
-                <li class="ap-pin" data-pin="mini"><i></i><span><strong>Mac mini</strong><small>Online</small></span></li>
-                <li class="ap-pin is-running" data-pin="linux"><i></i><span><strong>Linux server</strong><small>Running the upload tests</small></span></li>
-                <li class="ap-pin is-soon" data-pin="ipad"><i></i><span><strong>iPad</strong><small>Coming soon</small></span></li>
-                <li class="ap-pin is-soon" data-pin="iphone"><i></i><span><strong>iPhone</strong><small>Coming soon</small></span></li>
+                <li class="ap-pin is-asleep" data-pin="book"><span><strong>MacBook</strong><small>Lid closed</small></span></li>
+                <li class="ap-pin" data-pin="mini"><span><strong>Mac mini</strong><small>Online</small></span></li>
+                <li class="ap-pin is-running" data-pin="linux"><span><strong>Linux server</strong><small>Running the upload tests</small></span></li>
+                <li class="ap-pin is-soon" data-pin="ipad"><span><strong>iPad</strong><small>Coming soon</small></span></li>
+                <li class="ap-pin is-soon" data-pin="iphone"><span><strong>iPhone</strong><small>Coming soon</small></span></li>
             </ul>
         </div>
     </section>
@@ -1762,8 +1762,8 @@
         const SEQ = [-1, 0, 'mol'], STEPS = SEQ.length - 1, CATCH = .1;     // orb → "Get started" → the three molecules
         const sideL = document.getElementById('sideL'), sideR = document.getElementById('sideR'), waysEl = document.getElementById('ways');
         const wayEls = [...waysEl.querySelectorAll('.way')];
-        // A portrait phone shrinks the orb with the width so the phrases fit beside it, as .start-side's CSS does.
-        const portraitOrb = matchMedia('(max-width: 860px) and (orientation: portrait)');
+        // A narrow screen shrinks the orb with the width so the phrases fit beside it, as .start-side's CSS does; a landscape phone doesn't.
+        const narrowOrb = matchMedia('(max-width: 860px)'), landscapePhone = matchMedia('(min-width: 560px) and (max-width: 1024px) and (max-height: 500px)');
         // the lines above the columns are as wide as the "Download the app" title
         const ruleW = () => waysEl.style.setProperty('--rule-w', waysEl.querySelector('.way-primary h3').offsetWidth + 'px');
         document.fonts.ready.then(ruleW); addEventListener('resize', ruleW);
@@ -1940,7 +1940,7 @@
                 sideL.style.transform = `translateX(${-sideK * 40}px)`; sideR.style.transform = `translateX(${sideK * 40}px)`;
                 const t = now / 1000;
                 const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-                const R = portraitOrb.matches ? W * .135 : Math.min(W, sy * 2) * .24, cx = W / 2, cy = sy, ang = t / 12 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+                const R = narrowOrb.matches && !landscapePhone.matches ? W * .135 : Math.min(W, sy * 2) * .24, cx = W / 2, cy = sy, ang = t / 12 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
                 const molecule = to === 'mol' ? molPool(W, H, t) : null;
                 // Once the last staggered dot settles, only occupied cells can contribute.
                 const settled = molecule && POOL_LEN >= N && m * 1.4 - 96 / 97 * .4 >= 1;
@@ -2640,7 +2640,7 @@
         // ── Orchestrate: three agents at three depths, the work printed along curved trails, a new session budding off ──
         const CAST = {
             wide: { plan: [.15, .36, .16, 'b'], build: [.49, .47, .33, 'b'], review: [.84, .28, .13, 'b'], spawn: [.76, .75, .07, 'r'] },
-            tall: { plan: [.3, .1, .12, 'b'], build: [.62, .4, .2, 'b'], review: [.74, .8, .1, 'b'], spawn: [.2, .69, .055, 'b'] },   // labels under each globe, as on desktop
+            tall: { plan: [.25, .08, .12, 'b'], build: [.62, .4, .2, 'b'], review: [.74, .8, .1, 'b'], spawn: [.2, .69, .055, 'b'] },   // labels under each globe, as on desktop
         };
         // each agent's colour, lit and in shade
         const CAST_TINT = { plan: ['#9aa8ff', '#4d5bd6'], build: ['#f3c9b6', '#c06f52'], review: ['#d6a8ff', '#8150cc'] };
@@ -2715,7 +2715,7 @@
         const SUN = norm([.9, .35, .05]), TILT = .2, ANG = .3, TURN = .6;
         const HOSTS = {
             wide: { book: [-.5, .66, 'l'], mini: [-.06, .8, 't'], linux: [.34, .63, 'r'], ipad: [.6, .7, 't'], iphone: [.74, .56, 'b'] },
-            tall: { book: [-.55, .45, 'b'], mini: [-.2, .75, 't'], linux: [.12, .55, 'b'], ipad: [.42, .76, 't'], iphone: [.62, .42, 'b'] },
+            tall: { book: [-.42, .51, 'b'], mini: [-.3, .81, 't'], linux: [-.1, .7, 'r'], ipad: [.3, .81, 't'], iphone: [.4, .51, 'b'] },   // three rows, all within the canvas's edge fade
         };
         function globe(g, w, h, t, pins) {
             const wide = w / h > 1.4, H = wide ? HOSTS.wide : HOSTS.tall;
