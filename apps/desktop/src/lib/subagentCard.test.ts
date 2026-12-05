@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cardSummary, clock, laneOf, laneSteps } from "@/lib/subagentCard";
-import { buildTranscript, isToolGroup } from "@/lib/transcript";
+import { buildTranscript, isToolGroup, segmentWork } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload } from "@/types/events";
 
 function event(seq: number, payload: AgentEventPayload, extra: Partial<AgentEvent> = {}): AgentEvent {
@@ -66,9 +66,47 @@ describe("the subagent card's grouping", () => {
     const t = buildTranscript([prompt(0), bash(1, "s"), fx], true);
     expect(t.turns[0].work.some((item) => isToolGroup(item) && item.agents)).toBe(false);
   });
+
+  it("leaves Codex's other agent calls out", () => {
+    const base = spawn(1, "x");
+    const sendInput = { ...base, harness: "codex", payload: { ...base.payload, name: "send_input" } } as AgentEvent;
+    const t = buildTranscript([prompt(0), sendInput], true);
+    expect(t.turns[0].work.some((item) => isToolGroup(item) && item.agents)).toBe(false);
+  });
+
+  /// A background spawn answers at launch, so nothing else would hold the
+  /// stretch open while its agents still work.
+  it("stays on screen when its stretch folds", () => {
+    const t = buildTranscript([prompt(0), bash(1, "s1"), text(2), spawn(3, "a"), answered(4, "a"), text(5)], true);
+    const trailing = segmentWork(t.turns[0]).map((seg) => seg.trailing);
+    expect(trailing.some((item) => item && isToolGroup(item) && item.agents)).toBe(true);
+  });
 });
 
 describe("a lane", () => {
+  /// Its call answered at launch and its child died before reporting back.
+  it("reads as stopped when a background run never reported back", () => {
+    const lane = lanes([prompt(0), spawn(1, "a"), started(2, "a"), answered(3, "a"),
+      todos(4, "a", ["completed", "in_progress", "pending"])], false)[0];
+    expect(lane.state).toBe("stopped");
+    expect(laneSteps(lane)).toEqual([1, 3]);
+  });
+
+  it("treats any status but completed as not a success", () => {
+    const lane = lanes([prompt(0), spawn(1, "a"), started(2, "a"), finished(3, "a", "cancelled"), answered(4, "a")])[0];
+    expect(lane.state).toBe("stopped");
+  });
+
+  it("keeps the error of a spawn refused before it started", () => {
+    const refused = event(2, {
+      type: "tool_call_completed", callId: "a",
+      result: { text: "Agent type 'nope' not found.\nAvailable: Explore", isError: true, structured: null, exitCode: null, durationMs: null, images: [] },
+    } as AgentEventPayload);
+    const lane = lanes([prompt(0), spawn(1, "a"), refused])[0];
+    expect(lane).toMatchObject({ state: "failed", hasRun: false, error: "Agent type 'nope' not found.\nAvailable: Explore" });
+    expect(cardSummary([lane], 0).title).toBe("1 agent failed");
+  });
+
   it("is starting until the harness reports the run", () => {
     expect(lanes([prompt(0), spawn(1, "a", "Find readers")])[0]).toMatchObject({ state: "starting", name: "Find readers" });
   });

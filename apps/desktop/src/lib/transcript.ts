@@ -1,3 +1,4 @@
+import { streamsSubagent } from "@/lib/botAvatars";
 import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
 import { activeMessageEvents } from "@/lib/messageEdit";
@@ -143,17 +144,22 @@ export function isImageGeneration(name: string): boolean {
   return GENERATOR_TOOLS.has(name.split("__").pop() ?? "");
 }
 
-/// A browser or canvas card stays too: its picture is what the reader wants
-/// from the stretch, as a generated image is.
 /// A spawn the subagent card draws a lane for. fx is left out because it reports
 /// nothing about a child, so its spawning row is the whole run (`inline`), and a
-/// backgrounded `Bash` is a shell call, so it never matches.
+/// backgrounded `Bash` is a shell call, so it never matches. Named by tool too:
+/// Codex types every agent call `subagent_spawn`, `send_input` and `close_agent`
+/// included, and only `spawn_agent` starts one.
 export function isAgentSpawn({ payload, harness }: AgentEvent): boolean {
-  return payload.type === "tool_call_started" && payload.toolType === "subagent_spawn" && harness !== "fx";
+  return payload.type === "tool_call_started" && payload.toolType === "subagent_spawn" && harness !== "fx"
+    && streamsSubagent(payload.name);
 }
 
+/// A browser or canvas card stays too: its picture is what the reader wants
+/// from the stretch, as a generated image is. So does a subagent card, whose
+/// agents can still be working after the turn ends: a background spawn answers
+/// at launch, so nothing would hold its stretch open.
 function staysVisible(item: WorkItem): boolean {
-  if (isToolGroup(item)) return item.surface !== null;
+  if (isToolGroup(item)) return item.surface !== null || item.agents;
   const { payload } = item;
   return payload.type === "user_message" || payload.type === "task_list_updated" || (payload.type === "tool_call_started" && isImageGeneration(payload.name));
 }

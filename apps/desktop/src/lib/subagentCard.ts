@@ -16,6 +16,11 @@ export type Lane = {
   /// The run's newest progress line while it works. Null once it ends, where the
   /// card says how long it took instead.
   status: string | null;
+  /// The error a failed call answered with.
+  error: string | null;
+  /// Whether the harness reported a run, so the panel has something to open on.
+  /// A spawn refused before it started has none.
+  hasRun: boolean;
   /// The agent's own todo list, which is what the track counts when it has one.
   todos: Todo[] | null;
   startedAt: number | null;
@@ -29,13 +34,24 @@ const time = (ts: string | null | undefined) => {
 };
 
 /// How a run ended, from the most specific word available: its own completion
-/// status first, then whether its call was answered with an error or never at all.
+/// status first, then how its call was answered.
+///
+/// Only `completed` is a success. A run that never said is done only where its
+/// call answered at the end of the work: a background agent's call answers at
+/// launch, so one whose child died before reporting back would read as Done.
 function ended(run: SubagentRun, result: ToolResult | undefined): LaneState {
+  if (run.outcome === "completed") return "done";
   if (run.outcome === "failed") return "failed";
-  if (run.outcome === "stopped") return "stopped";
-  if (run.outcome) return "done";
-  if (isAbandoned(result)) return "stopped";
-  return result?.isError ? "failed" : "done";
+  if (run.outcome) return "stopped";
+  if (result?.isError) return "failed";
+  if (!result || isAbandoned(result) || run.background) return "stopped";
+  return "done";
+}
+
+/// A failed call's answer, which is the only account of why a spawn the
+/// harness refused never started.
+function errorOf(result: ToolResult | undefined): string | null {
+  return result?.isError ? result.text.trim() || null : null;
 }
 
 /// The lane for one spawning call.
@@ -52,19 +68,25 @@ export function laneOf(call: AgentEvent, run: SubagentRun | undefined, result: T
   // is a spawn that ended before it reported anything.
   if (!run) {
     const state: LaneState = !result ? "starting" : isAbandoned(result) ? "stopped" : result.isError ? "failed" : "done";
-    return { id, name, state, taskId: null, status: null, todos: null, startedAt, endedAt: null, tokens: null };
+    return {
+      id, name, state, taskId: null, status: null, error: errorOf(result), hasRun: false, todos: null,
+      startedAt, endedAt: null, tokens: null,
+    };
   }
 
   const todos = checklistHistory(run.events).current;
   const tokens = run.usage?.totalTokens ?? null;
   if (!run.done) {
     const status = run.status ?? (run.lastTool ? `Using ${run.lastTool}` : null);
-    return { id, name, state: "working", taskId: run.taskId, status, todos, startedAt, endedAt: null, tokens };
+    return {
+      id, name, state: "working", taskId: run.taskId, status, error: null, hasRun: true, todos, startedAt,
+      endedAt: null, tokens,
+    };
   }
   const last = run.events.length ? run.events[run.events.length - 1].ts : null;
   return {
-    id, name, state: ended(run, result), taskId: null, status: null, todos, startedAt,
-    endedAt: time(run.endedAt) ?? time(last), tokens,
+    id, name, state: ended(run, result), taskId: null, status: null, error: errorOf(result), hasRun: true,
+    todos, startedAt, endedAt: time(run.endedAt) ?? time(last), tokens,
   };
 }
 
@@ -107,12 +129,13 @@ export function cardSummary(lanes: Lane[], now: number) {
   // session later never reads as hours of work.
   const end = live ? now : ends.length ? Math.max(...ends) : start;
   const agents = lanes.length === 1 ? "1 agent" : `${lanes.length} agents`;
-  const stopped = lanes.every((lane) => lane.state === "stopped");
+  const all = (state: LaneState) => lanes.every((lane) => lane.state === state);
   return {
     live,
     /// Every agent finished on its own terms, which is what earns the green check.
-    succeeded: lanes.every((lane) => lane.state === "done"),
-    title: live ? `${agents} working` : stopped ? `${agents} stopped` : `${agents} finished`,
+    succeeded: all("done"),
+    title: live ? `${agents} working` : all("stopped") ? `${agents} stopped` : all("failed") ? `${agents} failed`
+      : `${agents} finished`,
     elapsed: start !== null && end !== null ? Math.max(0, end - start) : null,
     steps: `${done} of ${total} step${total === 1 ? "" : "s"}`,
   };

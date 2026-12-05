@@ -28,10 +28,12 @@ export default memo(function SubagentCard({
   onOpen: (id: string) => void;
   onStopTask?: (taskId: string) => void;
 }) {
-  const lanes = group.calls.map((call) => {
+  // Memoized so the clock's tick redraws without re-walking every run's log for
+  // its todo list; a new event hands down new maps and rebuilds them.
+  const lanes = useMemo(() => group.calls.map((call) => {
     const id = call.payload.type === "tool_call_started" ? call.payload.callId : call.id;
     return laneOf(call, subagentById.get(id), resultByCallId.get(id));
-  });
+  }), [group.calls, subagentById, resultByCallId]);
   const anyLive = lanes.some(isLive);
   const now = useNow(anyLive);
   const summary = cardSummary(lanes, now);
@@ -67,7 +69,8 @@ export default memo(function SubagentCard({
       </div>
       <div className="flex flex-col">
         {lanes.map((lane) => (
-          <LaneRow key={lane.id} lane={lane} now={now} onOpen={onOpen} />
+          // Only a live lane reads the clock, so a settled one skips the tick.
+          <LaneRow key={lane.id} lane={lane} now={isLive(lane) ? now : 0} onOpen={onOpen} />
         ))}
       </div>
     </div>
@@ -86,37 +89,49 @@ function useNow(ticking: boolean): number {
   return now;
 }
 
-function LaneRow({ lane, now, onOpen }: { lane: Lane; now: number; onOpen: (id: string) => void }) {
+const LaneRow = memo(function LaneRow({ lane, now, onOpen }: { lane: Lane; now: number; onOpen: (id: string) => void }) {
   const color = useMemo(() => botAvatar(lane.id).color, [lane.id]);
+  const [showError, setShowError] = useState(false);
   const live = isLive(lane);
-  const took = lane.startedAt !== null ? clock(Math.max(0, (lane.endedAt ?? now) - lane.startedAt)) : null;
+  // An ended lane with no end on record says no time at all rather than
+  // measuring to now, which on a reopened session reads as a day of work.
+  const end = live ? now : lane.endedAt;
+  const took = lane.startedAt !== null && end !== null ? clock(Math.max(0, end - lane.startedAt)) : null;
   const line = laneLine(lane, took);
+  // A spawn refused before it started has no run for the panel to show, so its
+  // row opens the error it was refused with instead.
+  const errorOnly = !lane.hasRun && lane.error !== null;
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(lane.id)}
-      data-state={lane.state}
-      style={{ "--lane": color } as CSSProperties}
-      className="subagent-lane grid w-full cursor-pointer grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/50 @lg:grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_auto]"
-    >
-      <span className="subagent-badge grid size-8 place-items-center rounded-lg">
-        <BotAvatar seed={lane.id} working={live} />
-      </span>
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-ui font-medium">{lane.name}</span>
-        <span className={cn("min-w-0 max-w-fit truncate text-xs", lane.state === "working" ? "shimmer-text" : "text-muted-foreground")}>
-          {line}
+    <div style={{ "--lane": color } as CSSProperties}>
+      <button
+        type="button"
+        onClick={() => (errorOnly ? setShowError((open) => !open) : onOpen(lane.id))}
+        aria-expanded={errorOnly ? showError : undefined}
+        data-state={lane.state}
+        className="subagent-lane grid w-full cursor-pointer grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/50 @lg:grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_auto]"
+      >
+        <span className="subagent-badge grid size-8 place-items-center rounded-lg">
+          <BotAvatar seed={lane.id} working={live} />
         </span>
-      </span>
-      <Track lane={lane} />
-      {/* A fixed minimum so every lane's track ends at the same place, whatever its tag says. */}
-      <span className="col-start-3 row-start-1 flex justify-end @lg:col-start-4 @lg:min-w-[5.5rem]">
-        <LaneTag state={lane.state} />
-      </span>
-    </button>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-ui font-medium">{lane.name}</span>
+          <span className={cn("min-w-0 max-w-fit truncate text-xs", lane.state === "working" ? "shimmer-text" : "text-muted-foreground")}>
+            {line}
+          </span>
+        </span>
+        <Track lane={lane} />
+        {/* A fixed minimum so every lane's track ends at the same place, whatever its tag says. */}
+        <span className="col-start-3 row-start-1 flex justify-end @lg:col-start-4 @lg:min-w-[5.5rem]">
+          <LaneTag state={lane.state} />
+        </span>
+      </button>
+      {errorOnly && showError && (
+        <p className="mx-2 mb-2 ml-13 text-xs whitespace-pre-wrap break-words text-muted-foreground">{lane.error}</p>
+      )}
+    </div>
   );
-}
+});
 
 function laneLine(lane: Lane, took: string | null): string {
   const after = took ? ` after ${took}` : "";
@@ -128,7 +143,7 @@ function laneLine(lane: Lane, took: string | null): string {
     case "stopped":
       return `Stopped${after}`;
     case "failed":
-      return `Failed${after}`;
+      return lane.error?.split("\n")[0] ?? `Failed${after}`;
     case "done":
       return [took ? `Finished in ${took}` : "Finished", lane.tokens ? `${compactTokens(lane.tokens)} tokens` : null]
         .filter(Boolean)
