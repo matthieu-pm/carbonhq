@@ -6,7 +6,7 @@ import { Evolution, type ReleaseCard } from "./Evolution";
 
 export const metadata: Metadata = {
   title: "Carbon since Friday the 13th",
-  description: "Nineteen days of Carbon: the app, the website, the newsletter and the films.",
+  description: "Three weeks of Carbon: the app, the website, the newsletter, the typeface, posters and films.",
   robots: { index: false, follow: false },
 };
 
@@ -15,6 +15,12 @@ const EMAILS = [
   { file: "carbon-newsletter-dark.html", label: "Newsletter · Dark" },
   { file: "carbon-newsletter-light.html", label: "Newsletter · Light" },
 ];
+
+/// A one-liner's bold run (`**Projects fold** when…`) names it; otherwise the
+/// whole line stands, without its Markdown marks.
+function lead(body: string) {
+  return body.match(/^\*\*(.+?)\*\*/)?.[1] ?? body.replace(/\*\*|`/g, "");
+}
 
 /// The emails and releases are read at build time from the files that produce
 /// them, so the deck can't drift from what was sent or shipped.
@@ -30,7 +36,7 @@ export default function EvolutionPage() {
       version,
       date: date!,
       highlights: sections.flatMap((section) => section.items)
-        .map((item) => item.title ?? item.body)
+        .map((item) => item.title ?? lead(item.body))
         .slice(0, 3),
     }));
   return <Evolution emails={emails} releases={releases} />;

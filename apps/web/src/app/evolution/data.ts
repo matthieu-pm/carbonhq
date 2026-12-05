@@ -1,6 +1,6 @@
-/// Day 0 is Friday 13 November 2026; the ruler runs to day 20, Thursday 3 December.
+/// Day 0 is Friday 13 November 2026; the ruler runs to day 22, Saturday 5 December.
 export const START = Date.UTC(2026, 10, 13);
-export const DAYS = 21;
+export const DAYS = 23;
 
 export function dayOf(date: string) {
   return Math.round((Date.parse(`${date}T00:00:00Z`) - START) / 86_400_000);
@@ -98,6 +98,21 @@ export const chapters = {
     ],
     art: { src: "/presentation/another-pass.webp", alt: "Poster: Make another pass." },
   },
+  projects: {
+    eyebrow: "App · Projects",
+    title: "The sidebar, rebuilt around projects.",
+    lede: "Chats live inside their projects now, and the agent's browser and canvas show up in the conversation.",
+    items: [
+      { date: "2026-12-03", text: "Projects in the sidebar: several folders each, with a pin, a hover card and an Edit dialog." },
+      { date: "2026-12-03", text: "Browser recordings save to Spaces → Videos. Edit them in OpenMotion Studio." },
+      { date: "2026-12-04", text: "Project icons: pick a preset or upload an image." },
+      { date: "2026-12-04", text: "The running-agent orb sits on the minimized composer's rim." },
+      { date: "2026-12-04", text: "A new chat shows in its project the moment you send it. Streaming redraws less." },
+      { date: "2026-12-04", text: "Canvas: fold groups in Layers, rename files, see each canvas's first page." },
+      { date: "2026-12-05", text: "The browser page or canvas the agent is using shows as a card in the chat." },
+    ],
+    art: { src: "/presentation/side-by-side.webp", alt: "Poster: Run side by side." },
+  },
 } satisfies Record<string, Chapter>;
 
 export const website: Shipped[] = [
@@ -112,8 +127,52 @@ export const website: Shipped[] = [
   { date: "2026-12-03", text: "Every page sets in Carbon Sans." },
 ];
 
+/// The homepage redesign and what came with it on 4 December.
+export const siteDesign: Shipped[] = [
+  { date: "2026-12-04", text: "“Carbon is code”: the headline swaps to design and life over a molecule of orbs." },
+  { date: "2026-12-04", text: "Reviews from real designers and engineers replace the samples." },
+  { date: "2026-12-04", text: "One nav and one footer on every page, closing on “Build what’s next”." },
+  { date: "2026-12-04", text: "New share cards. The Design workspace pages fold into the homepage." },
+  { date: "2026-12-04", text: "The site and docs also deploy to Cloudflare, as a failover for Vercel." },
+];
+
+/// What the site publishes for agents, all live since 4 December.
+export const agentReady = [
+  { path: "/llms.txt", text: "A project reference for language models." },
+  { path: "Accept: text/markdown", text: "Any page answers in Markdown, with token counts." },
+  { path: "/mcp", text: "The docs as an MCP server: list, search and read." },
+  { path: "WebMCP", text: "Search the docs, open a page, get install steps, from the page itself." },
+  { path: "/.well-known/agent-skills", text: "A Carbon skill agents can install." },
+  { path: "/.well-known/search", text: "Search for Agents, answered in Markdown." },
+  { path: "/openapi.json", text: "The API catalog, with an OpenAPI description." },
+  { path: "/robots.txt", text: "Crawler rules, Content Signals and the sitemaps." },
+];
+
+export const changelogRoadmap: Shipped[] = [
+  { date: "2026-12-02", text: "The roadmap: shipped, in beta, being built and planned." },
+  { date: "2026-12-04", text: "Cards not shipped yet take upvotes, one per visitor." },
+  { date: "2026-12-04", text: "A release can credit its contributors by name." },
+  { date: "2026-12-04", text: "A feature shipped from the roadmap can name how many voted for it." },
+  { date: "2026-12-04", text: "Both pages share the homepage's nav and footer, and get share cards." },
+];
+
+export const DISCORD = "https://discord.gg/5sQJGntZc";
+
+export const sansPosters = [
+  "Identity", "Weight axis", "Construction", "Character atlas", "Type scale",
+  "Light to black", "Figures", "Beyond A–Z", "Alternates", "Playground",
+].map((title, index) => ({ title, src: `/evolution/posters/sans-${String(index + 1).padStart(2, "0")}.jpg` }));
+
+export const shareCards = [
+  { title: "Homepage", src: "/evolution/posters/share-home.jpg" },
+  { title: "Changelog", src: "/evolution/posters/share-changelog.jpg" },
+  { title: "Roadmap", src: "/evolution/posters/share-roadmap.jpg" },
+  { title: "X banner", src: "/evolution/posters/share-x.jpg" },
+];
+
 export const livePages = [
   { path: "/", label: "Home" },
+  { path: "/changelog", label: "Changelog" },
   { path: "/roadmap", label: "Roadmap" },
   { path: "/font", label: "Font" },
   { path: "/game", label: "Tower Shift" },
@@ -126,13 +185,14 @@ export const carbonSans = {
     { name: "Weights", value: "100–900" },
     { name: "Glyphs", value: "975" },
     { name: "Stylistic sets", value: "11" },
-    { name: "Scripts", value: "Latin, Cyrillic" },
+    { name: "Scripts", value: "Latin, Cyrillic, CJK" },
   ],
   items: [
     { date: "2026-12-02", text: "Carbon Sans Variable: one upright sans from Thin to Black." },
     { date: "2026-12-02", text: "Free under the SIL Open Font License. Download it from the font page." },
     { date: "2026-12-03", text: "It sets the app, the site, the docs and the iPhone app." },
-    { date: "2026-12-03", text: "A launch film, in the films." },
+    { date: "2026-12-03", text: "Japanese and Chinese join, and the wordmark is redrawn in it." },
+    { date: "2026-12-03", text: "A launch film, in the films, and ten posters." },
   ],
 };
 
