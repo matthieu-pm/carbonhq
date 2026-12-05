@@ -117,7 +117,7 @@ export default function Roadmap() {
               id={theme.id}
               aria-labelledby={`${theme.id}-title`}
               data-page-part="theme"
-              className="mt-[120px] scroll-mt-[100px] max-[760px]:scroll-mt-32"
+              className="mt-[120px] scroll-mt-[100px]"
             >
               <Title lead={theme.lead} className="[&>span]:block">
                 <span id={`${theme.id}-title`}>{theme.rest}</span>
