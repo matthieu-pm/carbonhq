@@ -68,7 +68,7 @@ export function VectorShape({ layer, tokens, zoom, className }: { layer: Layer; 
       {strokes.map(s => <path key={s.id} d={path.d} fill="none" stroke={s.color} strokeWidth={s.width}
         strokeLinecap={s.cap as "butt" | "round" | "square"} strokeLinejoin={s.join as "miter" | "round" | "bevel"}
         strokeDasharray={s.dash || undefined} pointerEvents="visiblePainted" />)}
-      {open && <path d={open} fill="none" stroke="transparent" strokeWidth={zoom ? 6 / zoom : 6}
+      {open && <path data-vhit="" d={open} fill="none" stroke="transparent" strokeWidth={zoom ? 6 / zoom : 6}
         vectorEffect={zoom ? undefined : "non-scaling-stroke"} pointerEvents="stroke" />}
     </svg>
   );

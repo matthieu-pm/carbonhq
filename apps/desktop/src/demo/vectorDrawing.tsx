@@ -269,12 +269,15 @@ async function run(report: (line: string) => void, api: CanvasSdkApi) {
 
   // A zoom that settles redraws the layers at the new scale: their compositing hint drops for a
   // frame, which is all a screenshot cannot show, since a capture always draws afresh.
+  // Watched rather than timed: a throttled pane runs timers late and frames not at all.
   const layers = document.querySelector<HTMLElement>(".cs-layers")!;
+  const seen: string[] = [];
+  const watch = new MutationObserver(() => seen.push(layers.style.willChange));
+  watch.observe(layers, { attributes: true, attributeFilter: ["style"] });
   api.viewport.setViewport({ x: 0, y: 0, zoom: 6 });
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  const dropped = layers.style.willChange;
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
-  check(dropped === "auto" && layers.style.willChange === "", "A settled zoom redraws the layers at the new scale");
+  for (let i = 0; i < 100 && !(seen.includes("auto") && seen.at(-1) === ""); i++) await tick();
+  watch.disconnect();
+  check(seen.includes("auto") && layers.style.willChange === "", "A settled zoom redraws the layers at the new scale");
   api.viewport.setViewport({ x: 0, y: 0, zoom: 1 });
 }
 function Demo() {

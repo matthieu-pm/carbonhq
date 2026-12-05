@@ -500,7 +500,9 @@ function useCrispLayers(api: Api, layers: RefObject<HTMLDivElement | null>) {
       timer = setTimeout(() => {
         const zoom = api.camera.get().zoom;
         const el = layers.current;
-        if (!el || zoom === drawnAt) return;
+        // A bitmap drawn larger stays sharp shrunk, so zooming out costs no redraw until it is
+        // so far out that the oversized bitmap is the waste. Each redraw paints the page twice.
+        if (!el || (zoom <= drawnAt && zoom >= drawnAt / 4)) return;
         drawnAt = zoom;
         el.style.willChange = "auto";
         // Two frames: the first paints without the layer, the second brings it back at this scale.
