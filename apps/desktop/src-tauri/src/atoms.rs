@@ -14,9 +14,9 @@ use crate::{
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
@@ -70,12 +70,22 @@ struct Routine {
     spec: RoutineSpec,
     enabled: bool,
     next_run: Option<Instant>,
-    /// Hash of the check's last output. Only a hash: the output itself can be
+    /// SHA-256 of the check's last output. Only a hash: the output itself can be
     /// large and is already in the prompt that reported it.
-    #[serde(default)]
-    check_hash: Option<u64>,
+    #[serde(default, deserialize_with = "hash_or_none")]
+    check_hash: Option<String>,
     #[serde(default)]
     last: Option<RoutineRun>,
+}
+
+/// Builds before the SHA-256 saved a number here. Anything but a string reads
+/// as no baseline, so the next run takes a fresh one instead of the whole
+/// record failing to load.
+fn hash_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,6 +111,10 @@ enum Outcome {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     atoms: Vec<Atom>,
+    /// Set by the first create, so deleting every Atom leaves none rather than
+    /// the page making the general one again on its next poll.
+    #[serde(default)]
+    seeded: bool,
 }
 
 /// What the page draws per Atom: the record joined with what its folder says.
@@ -233,6 +247,27 @@ struct Service {
     home: PathBuf,
     state: Mutex<State>,
     sink: Sink,
+    /// Routine ids with a run in flight, so Run now beside a scheduled run
+    /// can't send the same prompt twice.
+    running: std::sync::Mutex<HashSet<String>>,
+}
+
+/// A routine's claim on running; released when the run ends however it ends.
+struct Running(&'static Service, String);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.lock().unwrap().remove(&self.1);
+    }
+}
+
+fn claim_run(service: &'static Service, routine: &str) -> Option<Running> {
+    service
+        .running
+        .lock()
+        .unwrap()
+        .insert(routine.to_owned())
+        .then(|| Running(service, routine.to_owned()))
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static FIRST: Mutex<()> = Mutex::const_new(());
@@ -370,7 +405,8 @@ async fn write_roster(service: &Service) -> Result<()> {
         out.push_str(&format!("- {} — `{}`\n", project.name, project.path));
     }
     tokio::fs::create_dir_all(service.root()).await?;
-    tokio::fs::write(service.root().join("roster.md"), out).await?;
+    // Atomic, since Atoms read it while another write may be landing.
+    store::write_private_atomic(&service.root().join("roster.md"), out.as_bytes())?;
     Ok(())
 }
 
@@ -494,20 +530,6 @@ async fn create_atom(service: &Service, template_id: &str, harness: Harness, tim
         "{} isn't installed on this machine.",
         harness.label()
     );
-    let taken: Vec<String> = service
-        .state
-        .lock()
-        .await
-        .atoms
-        .iter()
-        .map(|a| a.name.clone())
-        .collect();
-    let mut name = t.name.to_owned();
-    let mut n = 2;
-    while taken.contains(&name) {
-        name = format!("{} {n}", t.name);
-        n += 1;
-    }
     let now = Utc::now();
     let routines = match t.routine {
         Some((routine_name, prompt, schedule)) => {
@@ -528,9 +550,9 @@ async fn create_atom(service: &Service, template_id: &str, harness: Harness, tim
         }
         None => Vec::new(),
     };
-    let atom = Atom {
+    let mut atom = Atom {
         id: Uuid::now_v7().to_string(),
-        name: name.clone(),
+        name: String::new(),
         look: Uuid::new_v4().to_string(),
         harness,
         session_id: Uuid::now_v7().to_string(),
@@ -538,16 +560,43 @@ async fn create_atom(service: &Service, template_id: &str, harness: Harness, tim
         created: now.to_rfc3339(),
         routines,
     };
-    let folder = service.folder(&atom.id);
-    write_guides(&folder, &name).await?;
-    tokio::fs::write(folder.join("AGENTS.md"), agents_md(&name, t)).await?;
-    let saved = atom.clone();
-    service
+    // The name is picked under the state lock, or two quick creates from one
+    // template both take it and the roster's handoff targets turn ambiguous.
+    let draft = atom.clone();
+    let name = service
         .update(move |s| {
-            s.atoms.push(saved);
-            Ok(())
+            let mut name = t.name.to_owned();
+            let mut n = 2;
+            while s.atoms.iter().any(|a| a.name == name) {
+                name = format!("{} {n}", t.name);
+                n += 1;
+            }
+            s.atoms.push(Atom {
+                name: name.clone(),
+                ..draft
+            });
+            s.seeded = true;
+            Ok(name)
         })
         .await?;
+    atom.name = name.clone();
+    let folder = service.folder(&atom.id);
+    let written = async {
+        write_guides(&folder, &name).await?;
+        tokio::fs::write(folder.join("AGENTS.md"), agents_md(&name, t)).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = written {
+        let id = atom.id.clone();
+        let _ = service
+            .update(move |s| {
+                s.atoms.retain(|a| a.id != id);
+                Ok(())
+            })
+            .await;
+        return Err(e);
+    }
     write_roster(service).await?;
     bootstrap(service, &atom, &greeting(t)).await?;
     Ok(atom)
@@ -582,12 +631,14 @@ async fn view(service: &Service) -> Result<Inventory> {
 /// default one is made when the page first opens, so a server with no app
 /// spends nothing.
 pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
-    let state: State = store::read_json(&home.join("atoms.json")).await?;
+    let mut state: State = store::read_json(&home.join("atoms.json")).await?;
+    state.seeded |= !state.atoms.is_empty();
     SERVICE
         .set(Service {
             home: home.to_owned(),
             state: Mutex::new(state),
             sink,
+            running: Default::default(),
         })
         .map_err(|_| anyhow!("Atoms already started"))?;
     let service = service()?;
@@ -625,6 +676,11 @@ async fn tick(service: &'static Service) {
         })
         .collect();
     for (atom, routine) in due {
+        // A run still in flight keeps its due time, so this tick skips it and
+        // a later one fires it.
+        let Some(run) = claim_run(service, &routine) else {
+            continue;
+        };
         // The cursor moves before the run, so a slow check is never claimed twice.
         let claimed = service
             .update(|s| {
@@ -638,6 +694,7 @@ async fn tick(service: &'static Service) {
             continue;
         }
         tokio::spawn(async move {
+            let _run = run;
             if let Err(e) = fire(service, &atom, &routine).await {
                 eprintln!("[atom routine] {e:#}");
             }
@@ -653,10 +710,12 @@ fn routine_mut<'a>(state: &'a mut State, atom: &str, routine: &str) -> Result<&'
         .context("That routine no longer exists.")
 }
 
-fn hash(text: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    text.hash(&mut h);
-    h.finish()
+/// Stable across Rust releases, unlike `DefaultHasher`, since it is saved.
+fn hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 async fn run_check(folder: &Path, command: &str) -> Result<String> {
@@ -690,14 +749,14 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
         .find(|r| r.id == routine_id)
         .cloned()
         .context("That routine no longer exists.")?;
-    let result: Result<(Outcome, Option<String>, Option<u64>)> = async {
+    let result: Result<(Outcome, Option<String>, Option<String>)> = async {
         let mut prompt = routine.spec.prompt.clone();
         let mut new_hash = None;
         if let Some(check) = routine.spec.check.as_deref().filter(|c| !c.trim().is_empty()) {
             let output = run_check(&service.folder(atom_id), check).await?;
             let h = hash(&output);
-            new_hash = Some(h);
-            match routine.check_hash {
+            new_hash = Some(h.clone());
+            match routine.check_hash.as_deref() {
                 None => return Ok((Outcome::Baseline, None, new_hash)),
                 Some(old) if old == h => return Ok((Outcome::Unchanged, None, new_hash)),
                 Some(_) => {}
@@ -724,7 +783,9 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
     service
         .update(|s| {
             let r = routine_mut(s, atom_id, routine_id)?;
-            if new_hash.is_some() {
+            // A check edited mid-run has a fresh baseline coming; this run's
+            // hash is of the old command.
+            if new_hash.is_some() && r.spec.check == routine.spec.check {
                 r.check_hash = new_hash;
             }
             r.last = Some(RoutineRun {
@@ -737,13 +798,13 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
         .await
 }
 
-/// Every Atom. The first call on a server with none makes the general one.
-/// `harness` is the agent the app would start a new task on.
+/// Every Atom. The first call on a server that never had one makes the
+/// general one. `harness` is the agent the app would start a new task on.
 pub(crate) async fn list(harness: Option<Harness>, timezone: String) -> Result<Inventory, Fail> {
     let service = service()?;
     // Held across the create, or two pages opening at once make two.
     let _first = FIRST.lock().await;
-    if service.state.lock().await.atoms.is_empty() {
+    if !service.state.lock().await.seeded {
         if let Some(harness) = harness {
             create_atom(service, GENERAL, harness, timezone).await?;
         }
@@ -763,6 +824,8 @@ pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
     if name.is_empty() {
         return Err(anyhow!("Enter a name.").into());
     }
+    // First, so an id naming no Atom (or a path) never reaches the disk.
+    service.atom(&id).await?;
     let path = service.folder(&id).join("AGENTS.md");
     let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
     let mut replaced = false;
@@ -876,10 +939,7 @@ pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
     service.atom(&id).await?;
     let read = |path: PathBuf, rel: String| async move {
         let meta = tokio::fs::metadata(&path).await.ok();
-        let modified = meta
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+        let modified = modified(&path).await;
         let text = match meta {
             Some(m) if m.len() <= MEMORY_FILE_MAX => tokio::fs::read_to_string(&path).await.ok(),
             _ => None,
@@ -905,12 +965,31 @@ pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
     Ok(out)
 }
 
+/// The stamp `memory` reports for a file, `None` for one that isn't there.
+async fn modified(path: &Path) -> Option<String> {
+    let time = tokio::fs::metadata(path).await.ok()?.modified().ok()?;
+    Some(DateTime::<Utc>::from(time).to_rfc3339())
+}
+
 /// Writes `AGENTS.md` or one memory file. `None` deletes a memory file.
-pub(crate) async fn write_memory(id: String, path: String, text: Option<String>) -> Result<(), Fail> {
+/// `expected` is the stamp the reader's edit started from; a file the Atom has
+/// changed since is refused rather than overwritten.
+pub(crate) async fn write_memory(
+    id: String,
+    path: String,
+    text: Option<String>,
+    expected: Option<String>,
+) -> Result<(), Fail> {
     let service = service()?;
     service.atom(&id).await?;
     let rel = safe_relative(&path)?;
     let full = service.folder(&id).join(&rel);
+    if expected.is_some() && modified(&full).await != expected {
+        return Err(anyhow!(
+            "The Atom changed this file while you were editing. Copy your text, close the file and open it again."
+        )
+        .into());
+    }
     match text {
         Some(text) => {
             tokio::fs::create_dir_all(full.parent().context("No parent folder")?)
@@ -1001,7 +1080,11 @@ pub(crate) async fn delete_routine(atom: String, id: String) -> Result<(), Fail>
 /// Runs a routine now, check included, leaving its schedule alone.
 pub(crate) async fn run_routine(atom: String, id: String) -> Result<(), Fail> {
     let service = service()?;
+    let Some(run) = claim_run(service, &id) else {
+        return Err(anyhow!("That routine is already running.").into());
+    };
     tokio::spawn(async move {
+        let _run = run;
         if let Err(e) = fire(service, &atom, &id).await {
             eprintln!("[atom routine] {e:#}");
         }
@@ -1018,6 +1101,31 @@ mod tests {
         let (name, role) = identity("# Atlas\n\nGeneral assistant.\n\n## Standing rules\n- x\n");
         assert_eq!(name.as_deref(), Some("Atlas"));
         assert_eq!(role.as_deref(), Some("General assistant."));
+    }
+
+    #[test]
+    fn the_check_hash_is_a_fixed_sha256() {
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn an_old_numeric_check_hash_reads_as_no_baseline() {
+        let r: Routine = serde_json::from_str(
+            r#"{"id":"r","name":"n","prompt":"p","check":"true","enabled":true,"nextRun":null,
+                "checkHash":17992210537947963818,
+                "schedule":{"frequency":"interval","timezone":"UTC","time":"00:00:00","date":null,"weekday":null,"every":5}}"#,
+        )
+        .unwrap();
+        assert_eq!(r.check_hash, None);
+    }
+
+    #[test]
+    fn a_record_from_before_seeding_reads_unseeded() {
+        let state: State = serde_json::from_str(r#"{"atoms":[]}"#).unwrap();
+        assert!(!state.seeded);
     }
 
     #[test]

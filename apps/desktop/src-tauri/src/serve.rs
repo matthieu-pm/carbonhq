@@ -1454,7 +1454,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         atom_delete(id: String) => crate::atoms::delete(id).await;
         atom_reset(id: String, harness: Option<crate::harness::Harness>) => crate::atoms::reset(id, harness).await;
         atom_memory(id: String) => crate::atoms::memory(id).await;
-        atom_write_memory(id: String, path: String, text: Option<String>) => crate::atoms::write_memory(id, path, text).await;
+        atom_write_memory(id: String, path: String, text: Option<String>, expected: Option<String>) => crate::atoms::write_memory(id, path, text, expected).await;
         atom_save_routine(atom: String, id: Option<String>, spec: crate::atoms::RoutineSpec) => crate::atoms::save_routine(atom, id, spec).await;
         atom_enable_routine(atom: String, id: String, enabled: bool) => crate::atoms::enable_routine(atom, id, enabled).await;
         atom_delete_routine(atom: String, id: String) => crate::atoms::delete_routine(atom, id).await;

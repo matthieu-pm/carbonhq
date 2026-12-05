@@ -269,8 +269,8 @@ function Memory({ atom }: { atom: Atom }) {
     const timer = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(timer);
   }, [load]);
-  const write = async (path: string, text: string | null) => {
-    await invoke("atom_write_memory", { id: atom.id, path, text }, LOCAL);
+  const write = async (path: string, text: string | null, expected: string | null) => {
+    await invoke("atom_write_memory", { id: atom.id, path, text, expected }, LOCAL);
     await load();
   };
   return (
@@ -289,8 +289,8 @@ function Memory({ atom }: { atom: Atom }) {
           file={f}
           open={open === f.path}
           onToggle={() => setOpen(open === f.path ? null : f.path)}
-          onSave={(text) => write(f.path, text)}
-          onDelete={f.path === "AGENTS.md" ? undefined : () => write(f.path, null)}
+          onSave={(text, base) => write(f.path, text, base)}
+          onDelete={f.path === "AGENTS.md" ? undefined : () => write(f.path, null, null)}
         />
       ))}
     </div>
@@ -301,10 +301,12 @@ function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
   file: MemoryFile;
   open: boolean;
   onToggle: () => void;
-  onSave: (text: string) => Promise<void>;
+  onSave: (text: string, base: string | null) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // The file's stamp when editing began, so a save can't silently undo an edit the Atom made since.
+  const [base, setBase] = useState<string | null>(null);
   const [error, setError] = useState("");
   const label = file.path === "AGENTS.md" ? "Role and rules" : file.path.replace(/^memory\//, "").replace(/\.md$/, "");
   const firstLine = file.text?.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.trim();
@@ -323,7 +325,10 @@ function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
               rows={10}
               className={inputClassName + " h-auto resize-y font-mono text-xs"}
               value={draft ?? file.text}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                if (draft === null) setBase(file.modified);
+                setDraft(e.target.value);
+              }}
             />
           )}
           {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
@@ -334,7 +339,10 @@ function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
             <Button
               size="sm"
               disabled={draft === null || draft === file.text}
-              onClick={() => void onSave(draft ?? "").then(() => setDraft(null), (e) => setError(String(e)))}
+              onClick={() => void onSave(draft ?? "", base).then(() => {
+                setDraft(null);
+                setError("");
+              }, (e) => setError(String(e)))}
             >
               Save
             </Button>

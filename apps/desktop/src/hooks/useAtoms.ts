@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AtomInventory } from "@/components/atoms/types";
 import { invoke, LOCAL } from "@/lib/transport";
-import type { Harness } from "@/types/events";
+import type { Harness, SessionIndexItem } from "@/types/events";
 
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -10,8 +10,13 @@ const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 /// leave their chats out, then polled while the page is open. Only an open page
 /// passes `harness`, which is what lets the server make the first Atom: a
 /// reader who never opens Atoms never pays for its greeting.
-export function useAtoms(open: boolean, harness: Harness | null) {
+///
+/// `listed` says the sidebar already holds the active list. When it shows the
+/// settled one, the Atoms' chats and tasks are in neither, so the active list
+/// is read here on the same clock and returned as `active`.
+export function useAtoms(open: boolean, harness: Harness | null, listed: boolean) {
   const [inventory, setInventory] = useState<AtomInventory | null>(null);
+  const [active, setActive] = useState<SessionIndexItem[]>([]);
   const [error, setError] = useState("");
   const generation = useRef(0);
   const refresh = useCallback(async (create = false) => {
@@ -22,14 +27,18 @@ export function useAtoms(open: boolean, harness: Harness | null) {
         { harness: create ? harness : null, timezone: timezone() },
         LOCAL,
       );
+      const items = listed
+        ? null
+        : await invoke<SessionIndexItem[]>("list_session_index_items", { archived: false }, LOCAL).catch(() => null);
       if (generation.current === read) {
         setInventory(next);
+        if (items) setActive(items);
         setError("");
       }
     } catch (e) {
       if (generation.current === read) setError(String(e));
     }
-  }, [harness]);
+  }, [harness, listed]);
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -50,5 +59,5 @@ export function useAtoms(open: boolean, harness: Harness | null) {
     return out;
   }, [refresh]);
 
-  return { inventory, error, refresh, act, timezone };
+  return { inventory, active, error, refresh, act, timezone };
 }

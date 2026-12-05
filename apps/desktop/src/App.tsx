@@ -336,6 +336,7 @@ function App() {
     dropNeighbours,
     setOnScreen,
     setCrewSeen,
+    setQuietSessions,
     paneState,
     indexSide,
     activeServer,
@@ -922,7 +923,15 @@ function App() {
   // The space is applied here: this list is what the sidebar draws, what the
   // chords walk and what the PR marks and the ready notice are read from, so
   // narrowing it once is the whole of "another space is running, out of sight".
-  const atoms = useAtoms(atomsOpen, harness);
+  const atoms = useAtoms(atomsOpen, harness, indexSide === false);
+  // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
+  const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
+  const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
+  useEffect(() => {
+    setQuietSessions(atomSessionKey.split("\n").filter(Boolean));
+    // The setter writes a ref; the key is what changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atomSessionKey]);
   const atomRoot = atoms.inventory?.root ?? null;
   const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
   const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
@@ -1131,7 +1140,7 @@ function App() {
   // Only once the index has it: a load tried before the server's first turn
   // lands finds nothing, and the key would never change to try again.
   const atomChatId = atomsOpen && !settingsOpen && shownAtom
-    && sessionIndexItems.some((i) => i.sessionId === shownAtom.sessionId) ? shownAtom.sessionId : null;
+    && atomItems.some((i) => i.sessionId === shownAtom.sessionId) ? shownAtom.sessionId : null;
   const onScreenKey = [canvasChatId, atomChatId, mainGroup ? memberKey : "", crewShown, crewUp ? crewAnchorId : null]
     .filter(Boolean)
     .join("\n");
@@ -1318,9 +1327,9 @@ function App() {
 
   // What each Atom started, read off the same index and marks the sidebar draws.
   const atomStatus = (sessionId: string) =>
-    statusBySession[sessionId] ?? sessionIndexItems.find((i) => i.sessionId === sessionId)?.status ?? "idle";
+    statusBySession[sessionId] ?? atomItems.find((i) => i.sessionId === sessionId)?.status ?? "idle";
   const atomTasks = (atom: Atom): AtomTask[] =>
-    sessionIndexItems
+    atomItems
       .filter((i) => i.parentSessionId === atom.sessionId && !i.archived)
       .map((item) => {
         const mark = prMarks.prFor(item.projectPath, sessionBranch(item));
@@ -2354,6 +2363,13 @@ function App() {
     // Claimed by bumping before the lookups, so any move landing during them —
     // a click, a second notice — wins and this gives up.
     const nav = ++navGen.current;
+    // An Atom's chat lives on its page, never in the Tasks view.
+    const atom = atoms.inventory?.atoms.find((a) => a.sessionId === id);
+    if (atom) {
+      setSelectedAtomId(atom.id);
+      openAtoms();
+      return;
+    }
     const item = await indexItem(id);
     const parent = item?.hidden && item.parentSessionId ? await indexItem(item.parentSessionId) : null;
     if (nav !== navGen.current) return;
@@ -3032,7 +3048,7 @@ function App() {
     />
   );
   const atomComposer = (atom: Atom) => {
-    const item = sessionIndexItems.find((i) => i.sessionId === atom.sessionId) ?? null;
+    const item = atomItems.find((i) => i.sessionId === atom.sessionId) ?? null;
     const model = canvasModelFor(LOCAL, item, atomPicks[atom.sessionId]);
     const pane = paneState(atom.sessionId);
     const events = pane.session?.events ?? [];
