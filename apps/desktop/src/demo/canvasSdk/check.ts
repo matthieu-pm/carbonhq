@@ -267,6 +267,32 @@ export async function runChecks({
     ok("letting go of ⌥ hides them", shown('.cs-guide[data-kind="measure"]').length === 0);
   });
 
+  await step("frame name", async () => {
+    const names = () => [...document.querySelectorAll<HTMLElement>(".cs-frame-name > span")];
+    const name = () => names().find((n) => n.textContent === "Detail")!;
+    const tops = doc().elements.filter((l) => l.page === layer("Detail").page && !l.parent && l.kind === "Frame" && !l.group);
+    ok("every top-level frame has a name", names().length === tops.length, `${names().length} names, ${tops.length} frames`);
+    const at = () => {
+      const n = name().getBoundingClientRect(),
+        f = elOf("Detail").getBoundingClientRect();
+      return Math.max(Math.abs(n.left - f.left), Math.abs(n.bottom - f.top));
+    };
+    ok("the name sits on the frame's top-left corner", at() < 1.5, `off by ${at().toFixed(1)}px`);
+    const size = parseFloat(getComputedStyle(name()).fontSize) * zoom();
+    ok("the name is 11px on screen at any zoom", near(size, 11), `${size.toFixed(2)}px at zoom ${zoom().toFixed(2)}`);
+    const before = { ...layer("Detail") },
+      z = zoom();
+    await drag(name(), center(name()), 40, 24);
+    ok("pressing the name selects the frame", selectedNames().join() === "Detail", selectedNames().join(", "));
+    ok("the selected frame's name turns blue", name().parentElement!.hasAttribute("data-selected"));
+    const moved = layer("Detail");
+    ok("dragging the name moves the frame", near(moved.x - before.x, 40 / z) && near(moved.y - before.y, 24 / z), `x ${before.x}→${moved.x}, y ${before.y}→${moved.y}`);
+    ok("the name moves with the frame", at() < 1.5, `off by ${at().toFixed(1)}px`);
+    key(board, "z", { metaKey: true });
+    await frame();
+    ok("undo puts the frame back", layer("Detail").x === before.x && layer("Detail").y === before.y);
+  });
+
   await step("align", async () => {
     await click(row("Row 1"));
     button("Align right").click();
@@ -366,6 +392,41 @@ export async function runChecks({
       r = elOf("Wordmark").getBoundingClientRect();
     const off = Math.max(Math.abs(s.left - r.left), Math.abs(s.top - r.top), Math.abs(s.width - r.width), Math.abs(s.height - r.height));
     ok("selection box stays on the layer", off < 1.5, `off by ${off.toFixed(1)}px`);
+  });
+
+  await step("overlays hold still while the view moves", async () => {
+    await click(row("Home"));
+    const b = board.getBoundingClientRect();
+    const box = () => {
+      const s = document.querySelector(".cs-selection")!.getBoundingClientRect(),
+        r = elOf("Home").getBoundingClientRect();
+      return Math.max(Math.abs(s.left - r.left), Math.abs(s.top - r.top), Math.abs(s.width - r.width));
+    };
+    const name = () => {
+      const n = [...document.querySelectorAll(".cs-frame-name > span")].find((e) => e.textContent === "Home")!.getBoundingClientRect(),
+        r = elOf("Home").getBoundingClientRect();
+      return Math.max(Math.abs(n.left - r.left), Math.abs(n.bottom - r.top));
+    };
+    const worst = { zoom: [0, 0], pan: [0, 0] };
+    const read = (w: number[]) => {
+      w[0] = Math.max(w[0], box());
+      w[1] = Math.max(w[1], name());
+    };
+    // Read straight after each event, with no frame between: what the screen paints next.
+    for (let i = 0; i < 12; i++) {
+      board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: i < 6 ? -40 : 40, ctrlKey: true, clientX: b.left + 200, clientY: b.top + 200 }));
+      read(worst.zoom);
+    }
+    for (let i = 0; i < 12; i++) {
+      board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 15, deltaY: -10, clientX: b.left + 200, clientY: b.top + 200 }));
+      read(worst.pan);
+    }
+    await frame();
+    const px = (n: number) => n.toFixed(1) + "px";
+    ok("selection stays on the frame while zooming", worst.zoom[0] < 1.5, px(worst.zoom[0]));
+    ok("frame name stays on the frame while zooming", worst.zoom[1] < 1.5, px(worst.zoom[1]));
+    ok("selection stays on the frame while panning", worst.pan[0] < 1.5, px(worst.pan[0]));
+    ok("frame name stays on the frame while panning", worst.pan[1] < 1.5, px(worst.pan[1]));
   });
 
   // The file behind the editor. These go through the app's own CanvasSession; only the

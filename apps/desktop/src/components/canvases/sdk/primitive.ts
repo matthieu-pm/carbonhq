@@ -311,7 +311,16 @@ export const canvasEditor = definePrimitive({
     /** A layer's bounding box on the page, read off the board, so auto layout and drafts in flight count. */
     const rect = (key: string): Rect | undefined => {
       const el = element(key);
-      return el ? viewport.rectOf(el) : undefined;
+      if (!el) return;
+      // Measured against the world as it is on screen, not through the viewport: on a pan or zoom an
+      // overlay can re-read before the world takes its new transform, and `rectOf` would mix the old
+      // transform with the new viewport, leaving the selection a step behind the layer.
+      const world = context.element("world") as HTMLElement | null | undefined;
+      const zoom = world ? parseFloat(world.style.getPropertyValue("--canvas-zoom")) : NaN;
+      if (!world || !(zoom > 0)) return viewport.rectOf(el);
+      const w = world.getBoundingClientRect(),
+        r = el.getBoundingClientRect();
+      return { left: (r.left - w.left) / zoom, top: (r.top - w.top) / zoom, right: (r.right - w.left) / zoom, bottom: (r.bottom - w.top) / zoom };
     };
     /** A layer's own box: its unrotated size about the rendered centre, which CSS rotation keeps. */
     const frameOf = (key: string): Frame | undefined => {
@@ -754,6 +763,8 @@ export const canvasEditor = definePrimitive({
       fit,
       open,
       frameOf,
+      /** A drawn layer's element, for presses that start outside it, as on a frame's name. */
+      element,
       /**
        * Registers a drawn layer: its element for every measurement, and its rendered size, for layers
        * whose CSS hugs or fills. One observer serves every layer, and a batch of new sizes asks the
@@ -1121,6 +1132,29 @@ export const canvasEditor = definePrimitive({
         const f = s.hovered && !s.selected.includes(s.hovered) && !s.moving && !s.resizing && !s.lasso ? api.frameOf(s.hovered) : undefined;
         return { style: f ? frameCss(f) : "display:none" };
       }),
+    }),
+    // A top-level frame's name above its corner, as Figma draws it. The box is the frame's own, so
+    // the name turns with it; only the name takes presses, which select and drag the frame.
+    frameName: slot<{ value: string }>({
+      props: { value: "string" },
+      attrs: (s: State, { key }) => ({ "data-selected": s.selected.includes(key) ? "" : undefined }),
+      live: live((_s: State, { api, key }) => {
+        const f = api.frameOf(key);
+        return { style: f ? frameCss(f) : "display:none" };
+      }),
+      on: {
+        pointerdown: (e, { api, key, store }) => {
+          const event = e as PointerEvent;
+          const { tool, panning } = store.get();
+          const layer = api.element(key);
+          if (event.button !== 0 || tool !== "select" || panning || !layer) return;
+          store.set({ editing: null });
+          api.press(event, key);
+          api.move.pointerdown(event, key, layer);
+        },
+        // After the board's pointerover, which finds no layer under the name and clears the hover.
+        pointerenter: (_event, { api, key }) => api.setHovered(key),
+      },
     }),
     selection: slot({
       attrs: () => ({ "aria-hidden": "true" }),

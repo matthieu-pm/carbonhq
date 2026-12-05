@@ -466,6 +466,7 @@ function Board({ file }: { file: CanvasFile }) {
               ))}
               </div>
             </ControlledVideo.Provider>
+            {drawn.map((l) => l.kind === "Frame" && !l.group && <FrameName key={l.id} id={l.id} name={l.name} />)}
             {/* Overlays measure layers after the layers' own live styles apply, which holds while
                 they bind later; remounting them when the layer set changes keeps that order. */}
             <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
@@ -616,6 +617,10 @@ function AgentCursor() {
     },
     "div",
   );
+}
+
+function FrameName({ id, name }: { id: string; name: string }) {
+  return usePart(canvasEditor, "frameName", { value: id }, { className: "cs-frame-name", children: <span>{name}</span> }, "div");
 }
 
 function Selection({ children }: { children: ReactNode }) {
