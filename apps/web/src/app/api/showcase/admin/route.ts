@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { deleteProject, getProject, listProjects, saveProject, showcaseConfigured, type Project } from "@/lib/showcase";
+import { addProject, deleteProject, getProject, listProjects, saveProject, showcaseConfigured, type Project } from "@/lib/showcase";
 import { captureMissing, captureProject, deleteCapture, framable } from "@/lib/showcase-capture";
 import { parseSubmission } from "@/lib/showcase-rules";
 
@@ -36,7 +36,8 @@ export async function GET(request: Request) {
 }
 
 /// One change to one project: `{ "action": …, "id": … }`. `approve` and
-/// `recapture` take the screenshot; `edit` carries `name`, `credit` and `frame`.
+/// `recapture` take the screenshot; `edit` carries `name`, `credit` and `frame`;
+/// `add` takes no id and carries `url`, `name` and `credit`, filing it as pending.
 export async function POST(request: Request) {
   const refused = refuse(request);
   if (refused) return refused;
@@ -48,6 +49,17 @@ export async function POST(request: Request) {
     return reply({ error: "Send the change as JSON." }, 400);
   }
   const { action, id } = input;
+  if (action === "add") {
+    const submission = parseSubmission(input);
+    if (typeof submission === "string") return reply({ error: submission }, 400);
+    try {
+      const result = await addProject(submission);
+      return "error" in result ? reply({ error: result.error }, result.status) : await listing();
+    } catch (error) {
+      console.error("showcase admin: add failed", error);
+      return reply({ error: "The store could not be written." }, 503);
+    }
+  }
   if (typeof id !== "string") return reply({ error: "Name a project." }, 400);
 
   try {

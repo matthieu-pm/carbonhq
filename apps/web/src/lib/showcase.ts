@@ -75,9 +75,7 @@ export async function submitProject(
   visitor: string,
 ): Promise<{ ok: true } | { error: string; status: number }> {
   const existing = await listProjects();
-  if (SEED.some((card) => card.url === submission.url) || existing.some((project) => project.url === submission.url)) {
-    return { error: "That project has already been submitted.", status: 409 };
-  }
+  if (taken(submission.url, existing)) return { error: "That project has already been submitted.", status: 409 };
   if (existing.filter((project) => project.status === "pending").length >= MAX_PENDING) {
     return { error: "Submissions are paused while we catch up. Try again later.", status: 503 };
   }
@@ -86,6 +84,20 @@ export async function submitProject(
   if (Number(count) > PER_VISITOR_PER_DAY) {
     return { error: "That is enough for today. Try again tomorrow.", status: 429 };
   }
-  await saveProject({ ...submission, id: randomUUID().replace(/-/g, "").slice(0, 12), status: "pending", created: Date.now() });
+  await savePending(submission);
   return { ok: true };
 }
+
+/// Files a project the admin typed in as pending. No cap or rate limit: the
+/// token already says who is asking.
+export async function addProject(submission: Submission): Promise<{ ok: true } | { error: string; status: number }> {
+  if (taken(submission.url, await listProjects())) return { error: "That project is already in the showcase.", status: 409 };
+  await savePending(submission);
+  return { ok: true };
+}
+
+const taken = (url: string, existing: Project[]) =>
+  SEED.some((card) => card.url === url) || existing.some((project) => project.url === url);
+
+const savePending = (submission: Submission) =>
+  saveProject({ ...submission, id: randomUUID().replace(/-/g, "").slice(0, 12), status: "pending", created: Date.now() });
