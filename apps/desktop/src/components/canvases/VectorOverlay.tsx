@@ -13,7 +13,7 @@ import { type Layer } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { ShapeTool } from "./shapeTools";
-import { serializePath, type Point, type Subpath } from "./vectorPath";
+import { pathBounds, serializePath, type Point, type Subpath } from "./vectorPath";
 import { anchor, drawnVector, length, networkLayer, rotate, snap, sub } from "./vectorEdit";
 import { placeAnchor, shapeAnchor } from "./penTool";
 import { pencilFit } from "./pencilFit";
@@ -235,6 +235,11 @@ export function VectorOverlay({
   function commit(next: Network, group?: string) {
     if (!selected) return;
     const id = selected.id;
+    // networkLayer rebases the path on its bounds; a pending Pen chain is in the old units.
+    const { x, y } = pathBounds(toPath(next).d),
+      c = chain.current,
+      shift = (p: Point) => ({ x: p.x - x, y: p.y - y });
+    if (c && (x || y)) chain.current = { from: typeof c.from === "number" ? c.from : shift(c.from), out: c.out && shift(c.out) };
     session.change(
       (d) => ({
         ...d,
@@ -414,8 +419,12 @@ export function VectorOverlay({
           return start({ kind: "chain", before: next, vertex: v, segment: s }, placed);
         }
         case "paint": {
-          const next = paintAt(n, p);
-          if (next) commit(next);
+          const next = paintAt(n, p, selected?.path?.fillRule);
+          // Paint splits segments where they cross, which renumbers the points.
+          if (next) {
+            pick([]);
+            commit(next);
+          }
           return true;
         }
         case "cut": {
@@ -573,13 +582,15 @@ export function VectorOverlay({
           leave();
           setTool("Select");
         } else if (e.key === "Backspace" || e.key === "Delete") {
-          if (!vertices.length && !segments.length) return false;
-          const next = structuredClone(net);
-          // ⇧ deletes and heals: the path closes over the gap and keeps its fill.
-          if (e.shiftKey) healVertices(next, vertices);
-          else deleteVertices(next, vertices, segments);
-          pick([]);
-          commit(next);
+          // Swallowed with nothing picked: passed on, the board deletes the layer being edited.
+          if (vertices.length || segments.length) {
+            const next = structuredClone(net);
+            // ⇧ deletes and heals: the path closes over the gap and keeps its fill.
+            if (e.shiftKey) healVertices(next, vertices);
+            else deleteVertices(next, vertices, segments);
+            pick([]);
+            commit(next);
+          }
         } else if (e.key.startsWith("Arrow")) {
           const step = e.shiftKey ? 10 : 1,
             screenDelta = {
@@ -589,10 +600,11 @@ export function VectorOverlay({
           const m = frame();
           const delta = rotate(screenDelta, (-Math.atan2(m.b, m.a) * 180) / Math.PI);
           const ids = moving(net);
-          if (!ids.size) return false;
-          const next = structuredClone(net);
-          translateVertices(next, ids, delta);
-          commit(next, "vector-nudge:" + selected?.id + ":" + [...ids].join(","));
+          if (ids.size) {
+            const next = structuredClone(net);
+            translateVertices(next, ids, delta);
+            commit(next, "vector-nudge:" + selected?.id + ":" + [...ids].join(","));
+          }
         } else if (!e.shiftKey && tool !== "Pen" && (letter === "q" || letter === "b")) {
           edit.set({ tool: letter === "q" ? "lasso" : "paint" });
         } else {

@@ -14,6 +14,7 @@ import {
   splitSegment,
   stored,
   toPath,
+  transformNetwork,
 } from "./vectorNetwork.js";
 import { parsePath, pathBounds, resizePath } from "./vectorPath.js";
 
@@ -61,11 +62,32 @@ it("rounds a corner next to a curve, and leaves a smooth point alone", () => {
   expect(toPath(smooth).d).toBe("M0 0 C5 0 5 0 10 0 C15 0 15 0 20 0");
 });
 
-it("turns even-odd loops so nonzero leaves the hole empty", () => {
-  const net = fromPath(square + " M3 3 L7 3 L7 7 L3 7 Z", "evenodd");
-  const [outer, inner] = net.regions[0].loops;
-  expect(outer.every(([, rev]) => !rev)).toBe(true);
-  expect(inner.every(([, rev]) => rev)).toBe(true);
+it("fills by the layer's rule, so an even-odd star keeps its empty centre", () => {
+  const star = "M50 0 L79 90 L2 35 L98 35 L21 90 Z";
+  const path = { ...stored(fromPath(star)), width: 100, height: 90, fillRule: "evenodd" as const };
+  expect(pathFill(path)).toEqual({ d: star, rule: "evenodd" });
+  // Paint judges the old fill by that rule too: the centre stays empty after filling a point.
+  const painted = paintAt(fromPath(star), { x: 50, y: 10 }, "evenodd")!;
+  expect(regionAt(painted, { x: 50, y: 50 })).not.toBeNull();
+  // Painting a filled face clears it, leaving one region fewer.
+  const filled = (q: { x: number; y: number }) => paintAt(painted, q, "evenodd")!.regions.length < painted.regions.length;
+  expect(filled({ x: 50, y: 50 })).toBe(false);
+  expect(filled({ x: 50, y: 5 })).toBe(false);
+  expect(filled({ x: 70, y: 82 })).toBe(true);
+});
+
+it("keeps an open subpath's fill when another region is painted", () => {
+  const net = fromPath("M0 0 L50 0 L50 50 Z M100 0 L150 50 L100 50");
+  const painted = paintAt(net, { x: 40, y: 10 })!;
+  expect(painted.regions.flatMap((r) => r.loops)).toHaveLength(1);
+  expect(toPath(painted).fill).toMatch(/^M100 0/);
+});
+
+it("keeps a drawn vertex's radius where a crossing lands on it", () => {
+  const net = fromPath("M0 0 L20 0 L20 20 L0 20 Z M10 0 L10 -10");
+  net.vertices[4].radius = 3;
+  const painted = paintAt(net, { x: 5, y: 5 })!;
+  expect(painted.vertices.some((v) => v.x === 10 && v.y === 0 && v.radius === 3)).toBe(true);
 });
 
 it("keeps a region through a split, and heals it back", () => {
@@ -143,10 +165,25 @@ it("fills from the network while it matches d, and from d once it does not", () 
   const net = fromPath(square);
   for (const v of net.vertices) v.radius = 3;
   net.regions = [];
-  const path = { ...stored(net), width: 10, height: 10, fillRule: "evenodd" as const };
+  const path = { ...stored(net), width: 10, height: 10, fillRule: "nonzero" as const };
   expect(pathFill(path)).toEqual({ d: "", rule: "nonzero" });
-  expect(pathFill({ ...path, d: square })).toEqual({ d: square, rule: "evenodd" });
+  expect(pathFill({ ...path, d: square, fillRule: "evenodd" })).toEqual({ d: square, rule: "evenodd" });
   const resized = resizePath(path, 20, 10);
   expect(resized.network?.vertices[1]).toMatchObject({ x: 20, radius: 3 });
-  expect(pathFill(resized).rule).toBe("nonzero");
+  expect(pathFill(resized).d).toBe("");
+});
+
+it("resizes a rounded network so its outline spans the new box", () => {
+  const net = fromPath("M0 60 L35 0 L70 60 Z");
+  for (const v of net.vertices) v.radius = 20;
+  const { x, y, w, h } = pathBounds(toPath(net).d);
+  const base = stored(transformNetwork(net, [1, 0, 0, 1, -x, -y]));
+  const path = { ...base, width: w, height: h, fillRule: "nonzero" as const };
+  for (const [width, height] of [[w * 3, h * 3], [w / 3, h / 3], [w * 2, h]]) {
+    const b = pathBounds(resizePath(path, width, height).d);
+    expect(b.x).toBeCloseTo(0, 1);
+    expect(b.y).toBeCloseTo(0, 1);
+    expect(b.w).toBeCloseTo(width, 1);
+    expect(b.h).toBeCloseTo(height, 1);
+  }
 });

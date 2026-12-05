@@ -15,8 +15,8 @@ export type SegmentEnd = { s: number; end: "a" | "b" };
 export function pathHash(d: string): string;
 export function networkOf(path: { d: string; fillRule: "nonzero" | "evenodd"; network?: StoredNetwork }): Network;
 export function pathFill(path: { d: string; fillRule: "nonzero" | "evenodd"; network?: StoredNetwork }): { d: string; rule: "nonzero" | "evenodd" };
-export function fromPath(d: string, fillRule?: "nonzero" | "evenodd"): Network;
-export function fromSubpaths(paths: Subpath[], fillRule?: "nonzero" | "evenodd"): Network;
+export function fromPath(d: string): Network;
+export function fromSubpaths(paths: Subpath[]): Network;
 export function degrees(net: Network): number[];
 export function incidence(net: Network): SegmentEnd[][];
 export function toPath(net: Network): { d: string; fill: string };
@@ -42,5 +42,5 @@ export function segmentsAlong(net: Network, line: Point[], tolerance: number): S
 export function planarize(net: Network): Network;
 export function faces(net: Network): { loop: [number, boolean][]; polygon: Point[]; area: number; holes: unknown[] }[];
 export function regionAt(net: Network, p: Point): string | null;
-export function paintAt(net: Network, p: Point): Network | null;
+export function paintAt(net: Network, p: Point, rule?: "nonzero" | "evenodd"): Network | null;
 export function hasNetwork(path: { d: string; network?: StoredNetwork }): boolean;

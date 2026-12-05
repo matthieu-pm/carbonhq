@@ -413,10 +413,6 @@ var CanvasAgent = (function(exports) {
 	var unit$1 = (p) => scale$1(p, 1 / (len(p) || 1));
 	var dot$1 = (a, b) => a.x * b.x + a.y * b.y;
 	var mix$1 = (a, b, t) => add$1(a, scale$1(sub$1(b, a), t));
-	var copy = (p) => p && {
-		x: p.x,
-		y: p.y
-	};
 	/** A short fingerprint of a path string, so a network can tell whether `d` is still its own. */
 	function pathHash(d) {
 		let h = 2166136261;
@@ -449,7 +445,10 @@ var CanvasAgent = (function(exports) {
 		return current(path);
 	}
 	var fills = /* @__PURE__ */ new WeakMap();
-	/** What a vector's fill paints: the network's regions when it is current, else `d` by its fill rule. */
+	/**
+	* What a vector's fill paints: the network's regions when it is current, else `d`. Both go by the
+	* layer's fill rule, so an even-odd star keeps its empty centre once edited.
+	*/
 	function pathFill(path) {
 		const net = path.network;
 		if (!current(path)) return {
@@ -460,67 +459,8 @@ var CanvasAgent = (function(exports) {
 		if (fill === void 0) fills.set(net, fill = toPath(net).fill);
 		return {
 			d: fill,
-			rule: "nonzero"
+			rule: path.fillRule ?? "nonzero"
 		};
-	}
-	/**
-	* A network from subpaths. Every subpath's loop becomes part of one region, so the fill looks as it
-	* did under `fillRule`: loops are turned so that nonzero winding reproduces even-odd nesting.
-	*/
-	function fromSubpaths(paths, fillRule = "nonzero") {
-		const vertices = [], segments = [], index = /* @__PURE__ */ new Map(), loops = [];
-		const vertexAt = (p) => {
-			const key = Math.round(p.x * 1e3) + "," + Math.round(p.y * 1e3);
-			let i = index.get(key);
-			if (i === void 0) {
-				i = vertices.length;
-				vertices.push({
-					x: p.x,
-					y: p.y
-				});
-				index.set(key, i);
-			}
-			return i;
-		};
-		for (const path of paths) {
-			const pts = path.points;
-			if (!pts.length) continue;
-			const ids = pts.map(vertexAt);
-			const loop = [];
-			const count = path.closed ? pts.length : pts.length - 1;
-			for (let i = 0; i < count; i++) {
-				const j = (i + 1) % pts.length, ta = copy(pts[i].out), tb = copy(pts[j].in);
-				if (ids[i] === ids[j] && !ta && !tb) continue;
-				loop.push([segments.length, false]);
-				segments.push({
-					a: ids[i],
-					b: ids[j],
-					ta,
-					tb
-				});
-			}
-			if (loop.length >= (path.closed ? 1 : 2)) loops.push(loop);
-		}
-		const net = {
-			vertices,
-			segments,
-			regions: []
-		};
-		if (loops.length) {
-			if (fillRule === "evenodd") {
-				const polys = loops.map((l) => loopPolygon(net, l));
-				loops.forEach((loop, i) => {
-					const depth = polys.filter((p, j) => j !== i && inside(p, polys[i][0])).length;
-					if (area(polys[i]) > 0 === (depth % 2 === 1)) reverseLoop(loop);
-				});
-			}
-			net.regions.push({ loops });
-		}
-		return net;
-	}
-	function reverseLoop(loop) {
-		loop.reverse();
-		for (const entry of loop) entry[1] = !entry[1];
 	}
 	/** A segment walked one way: from, to, and the control points at each end (null when straight). */
 	function step(net, s, rev) {
@@ -744,54 +684,6 @@ var CanvasAgent = (function(exports) {
 			y: 3 * u * u * (c0.y - a.y) + 6 * u * t * (c1.y - c0.y) + 3 * t * t * (b.y - c1.y)
 		};
 	}
-	var controls = (net, s) => {
-		const g = net.segments[s], a = net.vertices[g.a], b = net.vertices[g.b];
-		return [
-			a,
-			g.ta ?? a,
-			g.tb ?? b,
-			b
-		];
-	};
-	/** Segment `s` as a polyline with the parameter of each point; a straight one is its two ends. */
-	function flatten(net, s, steps = 24) {
-		const g = net.segments[s];
-		const n = g.ta || g.tb ? steps : 1;
-		const c = controls(net, s);
-		return Array.from({ length: n + 1 }, (_, i) => ({
-			...cubic(...c, i / n),
-			t: i / n
-		}));
-	}
-	function area(poly) {
-		let sum = 0;
-		for (let i = 0; i < poly.length; i++) {
-			const a = poly[i], b = poly[(i + 1) % poly.length];
-			sum += a.x * b.y - b.x * a.y;
-		}
-		return sum / 2;
-	}
-	function winding(poly, p) {
-		let w = 0;
-		for (let i = 0; i < poly.length; i++) {
-			const a = poly[i], b = poly[(i + 1) % poly.length];
-			const side = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
-			if (a.y <= p.y) {
-				if (b.y > p.y && side > 0) w++;
-			} else if (b.y <= p.y && side < 0) w--;
-		}
-		return w;
-	}
-	var inside = (poly, p) => winding(poly, p) !== 0;
-	function loopPolygon(net, loop) {
-		const points = [];
-		for (const [s, rev] of loop) {
-			const line = flatten(net, s);
-			if (rev) line.reverse();
-			points.push(...line.slice(0, -1));
-		}
-		return points;
-	}
 	//#endregion
 	//#region src/components/canvases/vectorPath.js
 	var numeric = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
@@ -976,6 +868,25 @@ var CanvasAgent = (function(exports) {
 		}
 		return paths;
 	}
+	function serializePath(subpaths) {
+		const result = [];
+		for (const { points, closed } of subpaths) {
+			if (!points.length) continue;
+			const xy = (p) => [p.x, p.y];
+			const segment = (a, b) => result.push(a.out || b.in ? command("C", [
+				...xy(a.out ?? a),
+				...xy(b.in ?? b),
+				...xy(b)
+			]) : command("L", xy(b)));
+			result.push(command("M", xy(points[0])));
+			for (let i = 1; i < points.length; i++) segment(points[i - 1], points[i]);
+			if (closed) {
+				if (points.at(-1).out || points[0].in) segment(points.at(-1), points[0]);
+				result.push("Z");
+			}
+		}
+		return result.join(" ");
+	}
 	function transformPath(d, [a, b, c, m, e, f]) {
 		return d.replace(/([MLC])([^MLCZ]*)/g, (_, op, body) => {
 			const coords = body.trim().split(" ").map(Number);
@@ -1032,6 +943,38 @@ var CanvasAgent = (function(exports) {
 			height: h || 1
 		};
 	}
+	/**
+	* `net` scaled by `matrix`, then corrected until its rounded outline spans the box: radii keep
+	* their size while the vertices scale, so the outline alone never lands exactly on it.
+	*/
+	function fitNetwork(net, matrix, width, height) {
+		let next = transformNetwork(net, matrix);
+		for (let i = 0; i < 8; i++) {
+			const b = pathBounds(toPath(next).d);
+			if (Math.max(Math.abs(b.x), Math.abs(b.y), Math.abs(b.w - width), Math.abs(b.h - height)) < .001) break;
+			const xs = next.vertices.map((v) => v.x), ys = next.vertices.map((v) => v.y);
+			const x0 = Math.min(...xs), y0 = Math.min(...ys), vw = Math.max(...xs) - x0, vh = Math.max(...ys) - y0;
+			const sx = vw > 1e-9 ? Math.max(.01, (vw + width - b.w) / vw) : 1, sy = vh > 1e-9 ? Math.max(.01, (vh + height - b.h) / vh) : 1;
+			next = transformNetwork(next, [
+				sx,
+				0,
+				0,
+				sy,
+				x0 - x0 * sx,
+				y0 - y0 * sy
+			]);
+			const moved = pathBounds(toPath(next).d);
+			next = transformNetwork(next, [
+				1,
+				0,
+				0,
+				1,
+				-moved.x,
+				-moved.y
+			]);
+		}
+		return next;
+	}
 	function resizePath(path, width, height) {
 		if (![width, height].every((n) => Number.isFinite(n) && n > 0)) throw Error("Vector dimensions must be positive pixel lengths.");
 		const matrix = [
@@ -1044,7 +987,7 @@ var CanvasAgent = (function(exports) {
 		];
 		if (hasNetwork(path)) return {
 			...path,
-			...stored(transformNetwork(path.network, matrix)),
+			...stored(fitNetwork(path.network, matrix, width, height)),
 			width,
 			height
 		};
@@ -30524,43 +30467,36 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			out: outgoing
 		};
 	}
-	function editedLayer(layer, paths) {
-		return networkLayer(layer, fromSubpaths(paths, layer.path?.fillRule));
-	}
 	/**
-	* The layer drawing `net`, given in the layer's current path units: the path is rebased to its
-	* own bounds and the layer moves by as much, turned by its rotation, so nothing shifts on screen.
+	* The layer drawing `paths`, rebased like `networkLayer`. Any network is dropped: `paths` came
+	* from `d`, which has lost painted faces and corner radii, so rebuilding one would bake that loss in.
 	*/
-	function networkLayer(layer, net) {
-		const { x, y, w, h } = pathBounds(toPath(net).d);
-		const { d, network } = stored(transformNetwork(net, [
-			1,
-			0,
-			0,
-			1,
-			-x,
-			-y
-		]));
-		const width = w || 1, height = h || 1;
+	function editedLayer(layer, paths) {
+		const { x, y, d, width, height } = rebasePath(serializePath(paths));
+		const { network: _, ...path } = layer.path;
+		return moved(layer, {
+			x,
+			y
+		}, {
+			...path,
+			d,
+			width,
+			height
+		});
+	}
+	/** `layer` carrying `path`, whose origin sat at `origin` in the old path's units. */
+	function moved(layer, origin, path) {
+		const { width, height } = path;
 		const half = {
 			x: (width - layer.path.width) / 2,
 			y: (height - layer.path.height) / 2
 		};
-		const shift = sub(rotate(add({
-			x,
-			y
-		}, half), degrees$1(layer.style.rotate)), half);
+		const shift = sub(rotate(add(origin, half), degrees$1(layer.style.rotate)), half);
 		return {
 			...layer,
 			...add(layer, shift),
 			shape: void 0,
-			path: {
-				...layer.path,
-				d,
-				network,
-				width,
-				height
-			},
+			path,
 			style: {
 				...layer.style,
 				width: width + "px",

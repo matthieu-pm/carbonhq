@@ -53,7 +53,7 @@ function current(path) {
 /** The layer's network when it is current, or one read off `d`. Never mutate the answer. */
 export function networkOf(path) {
   if (current(path)) return path.network;
-  return fromPath(path.d, path.fillRule);
+  return fromPath(path.d);
 }
 
 /** Whether `path.network` is the one `d` came from; a stale one is ignored everywhere. */
@@ -62,30 +62,33 @@ export function hasNetwork(path) {
 }
 
 const fills = new WeakMap();
-/** What a vector's fill paints: the network's regions when it is current, else `d` by its fill rule. */
+/**
+ * What a vector's fill paints: the network's regions when it is current, else `d`. Both go by the
+ * layer's fill rule, so an even-odd star keeps its empty centre once edited.
+ */
 export function pathFill(path) {
   const net = path.network;
   if (!current(path)) return { d: path.d, rule: path.fillRule };
   let fill = fills.get(net);
   if (fill === undefined) fills.set(net, (fill = toPath(net).fill));
-  return { d: fill, rule: "nonzero" };
+  return { d: fill, rule: path.fillRule ?? "nonzero" };
 }
 
 /** A network from an SVG path, coincident points joined into one vertex. */
-export function fromPath(d, fillRule = "nonzero") {
+export function fromPath(d) {
   const paths = parsePath(d);
   // SVG writes an absent handle as a control point on its anchor.
   for (const path of paths)
     for (const p of path.points)
       for (const side of ["in", "out"]) if (p[side]?.x === p.x && p[side]?.y === p.y) p[side] = null;
-  return fromSubpaths(paths, fillRule);
+  return fromSubpaths(paths);
 }
 
 /**
- * A network from subpaths. Every subpath's loop becomes part of one region, so the fill looks as it
- * did under `fillRule`: loops are turned so that nonzero winding reproduces even-odd nesting.
+ * A network from subpaths. Every subpath's loop becomes part of one region, in its drawn
+ * direction, so the layer's fill rule fills it as it filled `d`.
  */
-export function fromSubpaths(paths, fillRule = "nonzero") {
+export function fromSubpaths(paths) {
   const vertices = [],
     segments = [],
     index = new Map(),
@@ -117,23 +120,7 @@ export function fromSubpaths(paths, fillRule = "nonzero") {
     // An open subpath fills as if closed by a straight line, as SVG paints it.
     if (loop.length >= (path.closed ? 1 : 2)) loops.push(loop);
   }
-  const net = { vertices, segments, regions: [] };
-  if (loops.length) {
-    if (fillRule === "evenodd") {
-      const polys = loops.map((l) => loopPolygon(net, l));
-      loops.forEach((loop, i) => {
-        const depth = polys.filter((p, j) => j !== i && inside(p, polys[i][0])).length;
-        if (area(polys[i]) > 0 === (depth % 2 === 1)) reverseLoop(loop);
-      });
-    }
-    net.regions.push({ loops });
-  }
-  return net;
-}
-
-function reverseLoop(loop) {
-  loop.reverse();
-  for (const entry of loop) entry[1] = !entry[1];
+  return { vertices, segments, regions: loops.length ? [{ loops }] : [] };
 }
 
 /** A segment walked one way: from, to, and the control points at each end (null when straight). */
@@ -789,7 +776,8 @@ export function planarize(net) {
   for (const h of hits) {
     const a = find(vertexFor.get(h.i + ":" + h.ti)),
       b = find(vertexFor.get(h.j + ":" + h.tj));
-    if (a !== b) parent[b] = a;
+    // The lower index wins, so a drawn vertex absorbs a split one and keeps its radius and mirroring.
+    if (a !== b) parent[Math.max(a, b)] = Math.min(a, b);
   }
   net.vertices.forEach((_, v) => {
     const root = find(v);
@@ -966,14 +954,21 @@ export function regionAt(net, p) {
  * nothing where `p` is in no region. Crossings become vertices, and every face is filled or not
  * by what the old fill painted there, so the fill keeps its look apart from the face clicked.
  */
-export function paintAt(net, p) {
+export function paintAt(net, p, rule = "nonzero") {
   const { net: flat, faces: list } = planarOf(net);
   const target = faceAt(list, p);
   if (!target) return null;
   const result = structuredClone(flat);
   const polys = result.regions.flatMap((r) => r.loops.map((l) => loopPolygon(result, l)));
-  const filledAt = (q) => polys.reduce((w, poly) => w + winding(poly, q), 0) !== 0;
-  result.regions = [];
+  const filledAt = (q) => {
+    const w = polys.reduce((sum, poly) => sum + winding(poly, q), 0);
+    return rule === "evenodd" ? w % 2 !== 0 : w !== 0;
+  };
+  // An open subpath fills as if closed, but bounds no face, so it keeps its own loop.
+  const open = result.regions.flatMap((r) =>
+    r.loops.filter((l) => l.length && step(result, ...l.at(-1)).to !== step(result, ...l[0]).from),
+  );
+  result.regions = open.length ? [{ loops: open }] : [];
   for (const face of list) {
     const q = interior(face);
     let filled = !!q && filledAt(q);
