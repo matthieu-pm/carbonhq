@@ -4,7 +4,7 @@ import type { SettingsTab } from "@/components/SettingsPage";
 import type { CanvasFile, CanvasLocation } from "@/hooks/useCanvasLibrary";
 
 export type PagePlace =
-  | { page: "tasks" | "issues" | "spaces" | "automations"; sessionId: string | null }
+  | { page: "tasks" | "issues" | "spaces" | "automations" | "atoms"; sessionId: string | null }
   | { page: "design-spaces" | "design-issues" }
   | { page: "canvas"; location: CanvasLocation; file: CanvasFile | null };
 export type Place = PagePlace | { page: "settings"; tab: SettingsTab; returnTo: PagePlace };

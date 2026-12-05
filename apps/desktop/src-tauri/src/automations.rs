@@ -53,7 +53,7 @@ pub(crate) struct Schedule {
 }
 
 impl Schedule {
-    fn next(&self, after: Instant) -> Result<Option<Instant>> {
+    pub(crate) fn next(&self, after: Instant) -> Result<Option<Instant>> {
         let tz: Tz = self
             .timezone
             .parse()

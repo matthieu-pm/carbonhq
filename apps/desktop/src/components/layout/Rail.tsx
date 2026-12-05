@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleDot } from "lucide-react";
+import { Atom, CircleDot } from "lucide-react";
 
 import { FilesGlyph18, House3Glyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 /// off first, since the rail is drawn whatever else is open.
 export const RAIL_W = 52;
 
-export type RailPlace = "home" | "design" | "spaces" | "issues" | "automations" | "settings";
+export type RailPlace = "home" | "atoms" | "design" | "spaces" | "issues" | "automations" | "settings";
 
 export function useSidebarPeek() {
   const [peek, setPeek] = useState<RailPlace | null>(null);
@@ -42,6 +42,8 @@ export default function Rail({
   place,
   spaces,
   onHome,
+  onAtoms,
+  atomsNeedYou,
   onDesign,
   onSpaces,
   onIssues,
@@ -54,6 +56,9 @@ export default function Rail({
   /// door to a page that refuses to open.
   spaces: boolean;
   onHome: () => void;
+  onAtoms?: () => void;
+  /// An Atom, or a session one started, is waiting on the reader.
+  atomsNeedYou?: boolean;
   onDesign: () => void;
   onSpaces: () => void;
   onIssues: () => void;
@@ -78,6 +83,11 @@ export default function Rail({
       >
         <House3Glyph18 />
       </RailButton>
+      {onAtoms && (
+        <RailButton label="Atoms" shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
+          <Atom />
+        </RailButton>
+      )}
       {spaces && (
         <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
@@ -104,9 +114,11 @@ function RailButton({
   current,
   onClick,
   onHover,
+  dot,
   children,
 }: {
   label: string;
+  dot?: boolean;
   shortcut?: ShortcutId;
   current: boolean;
   onClick: () => void;
@@ -121,17 +133,18 @@ function RailButton({
         <Button
           variant="ghost"
           size="icon"
-          aria-label={label}
+          aria-label={dot ? `${label}, needs you` : label}
           aria-current={current ? "page" : undefined}
           onClick={onClick}
           onPointerEnter={onHover && ((e) => e.pointerType !== "touch" && onHover(true))}
           onPointerLeave={onHover && (() => onHover(false))}
           className={cn(
-            "size-9 text-muted-foreground transition-none hover:bg-sidebar-accent/50 hover:text-foreground active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-sidebar-accent/50 [&_svg:not([class*='size-'])]:size-4.5",
+            "relative size-9 text-muted-foreground transition-none hover:bg-sidebar-accent/50 hover:text-foreground active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-sidebar-accent/50 [&_svg:not([class*='size-'])]:size-4.5",
             current && "bg-sidebar-accent text-foreground hover:bg-sidebar-accent dark:hover:bg-sidebar-accent",
           )}
         >
           {children}
+          {dot && <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent-command" />}
         </Button>
       </TooltipTrigger>
       <TooltipContent side="right">

@@ -78,6 +78,89 @@ function IntervalField({ minutes, onChange }: { minutes: number; onChange: (minu
   );
 }
 
+/// The schedule half of the editor, shared with Atom routines.
+export function ScheduleFields({ schedule, onChange: scheduleChange }: {
+  schedule: Schedule;
+  onChange: (patch: Partial<Schedule>) => void;
+}) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 border-t border-border pt-4">
+        <Field label="Schedule">
+          <select
+            className={inputClassName}
+            value={schedule.frequency}
+            onChange={(e) => {
+              const frequency = e.target.value as Schedule["frequency"];
+              scheduleChange({
+                frequency,
+                date: frequency === "once" ? schedule.date : null,
+                weekday: frequency === "weekly" ? (schedule.weekday ?? 0) : null,
+                every: frequency === "interval" ? (schedule.every ?? 360) : null,
+              });
+            }}
+          >
+            {Object.entries(frequencies).map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {schedule.frequency === "interval" && (
+          <IntervalField minutes={schedule.every ?? 360} onChange={(every) => scheduleChange({ every })} />
+        )}
+        <Field label={schedule.frequency === "interval" ? "Starting at" : "Time"}>
+          <Input
+            type="time"
+            required
+            value={schedule.time.slice(0, 5)}
+            onChange={(e) => scheduleChange({ time: e.target.value && e.target.value + ":00" })}
+          />
+        </Field>
+        {schedule.frequency === "once" && (
+          <Field label="Date">
+            <Input
+              type="date"
+              required
+              value={schedule.date ?? ""}
+              onChange={(e) => scheduleChange({ date: e.target.value || null })}
+            />
+          </Field>
+        )}
+        {schedule.frequency === "weekly" && (
+          <Field label="Day">
+            <select
+              className={inputClassName}
+              value={schedule.weekday ?? 0}
+              onChange={(e) => scheduleChange({ weekday: Number(e.target.value) })}
+            >
+              {weekdays.map((day, i) => (
+                <option key={day} value={i}>
+                  {day}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="Timezone">
+          <Input
+            list="automation-timezones"
+            required
+            value={schedule.timezone}
+            onChange={(e) => scheduleChange({ timezone: e.target.value })}
+          />
+        </Field>
+      </div>
+      <datalist id="automation-timezones">
+        {timezones.map((zone) => (
+          <option value={zone} key={zone} />
+        ))}
+      </datalist>
+    </>
+  );
+}
+
 export default function AutomationEditor({
   automation,
   server,
@@ -277,78 +360,7 @@ export default function AutomationEditor({
               Runs every command and edit without asking. Nobody is there to stop it, so keep the prompt narrow.
             </p>
           )}
-          <div className="grid grid-cols-2 gap-3 border-t border-border pt-4">
-            <Field label="Schedule">
-              <select
-                className={inputClassName}
-                value={schedule.frequency}
-                onChange={(e) => {
-                  const frequency = e.target.value as Schedule["frequency"];
-                  scheduleChange({
-                    frequency,
-                    date: frequency === "once" ? schedule.date : null,
-                    weekday: frequency === "weekly" ? (schedule.weekday ?? 0) : null,
-                    every: frequency === "interval" ? (schedule.every ?? 360) : null,
-                  });
-                }}
-              >
-                {Object.entries(frequencies).map(([v, label]) => (
-                  <option key={v} value={v}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {schedule.frequency === "interval" && (
-              <IntervalField minutes={schedule.every ?? 360} onChange={(every) => scheduleChange({ every })} />
-            )}
-            <Field label={schedule.frequency === "interval" ? "Starting at" : "Time"}>
-              <Input
-                type="time"
-                required
-                value={schedule.time.slice(0, 5)}
-                onChange={(e) => scheduleChange({ time: e.target.value && e.target.value + ":00" })}
-              />
-            </Field>
-            {schedule.frequency === "once" && (
-              <Field label="Date">
-                <Input
-                  type="date"
-                  required
-                  value={schedule.date ?? ""}
-                  onChange={(e) => scheduleChange({ date: e.target.value || null })}
-                />
-              </Field>
-            )}
-            {schedule.frequency === "weekly" && (
-              <Field label="Day">
-                <select
-                  className={inputClassName}
-                  value={schedule.weekday ?? 0}
-                  onChange={(e) => scheduleChange({ weekday: Number(e.target.value) })}
-                >
-                  {weekdays.map((day, i) => (
-                    <option key={day} value={i}>
-                      {day}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            )}
-            <Field label="Timezone">
-              <Input
-                list="automation-timezones"
-                required
-                value={schedule.timezone}
-                onChange={(e) => scheduleChange({ timezone: e.target.value })}
-              />
-            </Field>
-          </div>
-          <datalist id="automation-timezones">
-            {timezones.map((zone) => (
-              <option value={zone} key={zone} />
-            ))}
-          </datalist>
+          <ScheduleFields schedule={schedule} onChange={scheduleChange} />
           <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
             <Clock3 className="size-4 shrink-0" />
             {next

@@ -216,6 +216,9 @@ pub async fn run(port: u16) -> Result<()> {
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
     }
+    if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
+        eprintln!("[atoms startup] {error:#}");
+    }
     tokio::spawn(crate::remote_access::start(sink.clone()));
     tokio::spawn(crate::tunnel::warm(crate::tunnel::SHARE));
 
@@ -250,6 +253,9 @@ pub async fn run_mac() -> Result<()> {
     write_port_file(&home, port).await?;
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
+    }
+    if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
+        eprintln!("[atoms startup] {error:#}");
     }
     tokio::spawn(crate::remote_access::start(sink.clone()));
 
@@ -1424,7 +1430,7 @@ type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 
 /// Session starts can descend through the full agent handshake. Keep the general command table off that stack.
 async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
-    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") {
+    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") && !cmd.starts_with("atom_") {
         return Box::pin(dispatch_core(cmd, args, sink, canvas_watch, figma_credentials)).await;
     }
     table! { cmd, args;
@@ -1441,6 +1447,18 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
         delete_automation(id: String) => crate::automations::delete(id).await;
         run_automation(id: String) => crate::automations::run_now(id, sink).await;
+        atom_list(harness: Option<crate::harness::Harness>, timezone: String) => crate::atoms::list(harness, timezone).await;
+        atom_create(template: String, harness: crate::harness::Harness, timezone: String) => crate::atoms::create(template, harness, timezone).await;
+        atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;
+        atom_look(id: String) => crate::atoms::change_look(id).await;
+        atom_delete(id: String) => crate::atoms::delete(id).await;
+        atom_reset(id: String, harness: Option<crate::harness::Harness>) => crate::atoms::reset(id, harness).await;
+        atom_memory(id: String) => crate::atoms::memory(id).await;
+        atom_write_memory(id: String, path: String, text: Option<String>, expected: Option<String>) => crate::atoms::write_memory(id, path, text, expected).await;
+        atom_save_routine(atom: String, id: Option<String>, spec: crate::atoms::RoutineSpec) => crate::atoms::save_routine(atom, id, spec).await;
+        atom_enable_routine(atom: String, id: String, enabled: bool) => crate::atoms::enable_routine(atom, id, enabled).await;
+        atom_delete_routine(atom: String, id: String) => crate::atoms::delete_routine(atom, id).await;
+        atom_run_routine(atom: String, id: String) => crate::atoms::run_routine(atom, id).await;
     }
 }
 
