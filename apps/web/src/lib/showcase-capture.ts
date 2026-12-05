@@ -41,6 +41,9 @@ async function screenshot(url: string): Promise<Uint8Array<ArrayBuffer>> {
         viewport: SHOT,
         screenshotOptions: { type: "jpeg", quality: 82 },
         gotoOptions: { waitUntil: "networkidle2", timeout: 30000 },
+        // A quiet network comes before a WebGL or animated hero has drawn;
+        // carbonhq.sh's own came out as a bare headline without this.
+        waitForTimeout: 2500,
       }),
       cache: "no-store",
     },
