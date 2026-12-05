@@ -92,6 +92,8 @@ export type CanvasEditorOptions = {
 };
 
 type State = {
+  /** Moves with every document taken in; see `derive`. */
+  rev: number;
   doc: Document;
   page: string;
   tool: Tool;
@@ -133,10 +135,17 @@ export type Agent = { name: string; color: string };
 /** An overlay box in canvas units; `rotate` follows a single rotated layer. */
 export type Frame = { left: number; top: number; width: number; height: number; rotate: number };
 
+// Rounded, so an unchanged box writes the same string and the write is skipped, leaving layout clean.
 const frameCss = (f: Frame) =>
-  css({ left: f.left + "px", top: f.top + "px", width: f.width + "px", height: f.height + "px", rotate: f.rotate ? f.rotate + "deg" : undefined });
+  css({ left: round(f.left) + "px", top: round(f.top) + "px", width: round(f.width) + "px", height: round(f.height) + "px", rotate: f.rotate ? f.rotate + "deg" : undefined });
 
 const round = (n: number) => Math.round(n * 100) / 100;
+
+/** Blurs the text layer being edited, which is what saves it: clearing `editing` alone throws the typing away. */
+function blurEditing(from: Element, editing: string) {
+  const active = from.ownerDocument.activeElement;
+  if (active instanceof HTMLElement && active.isContentEditable && active.closest("[data-layer]")?.getAttribute("data-layer") === editing) active.blur();
+}
 
 /** Caches one derivation per store state, since every overlay part reads it on each change. */
 function perState<T>(read: (s: State) => T) {
@@ -154,7 +163,15 @@ function perState<T>(read: (s: State) => T) {
 /** Every layer with a child, which is every one a fold could close. */
 const openAll = (doc: Document) => [...new Set(doc.elements.flatMap((l) => (l.parent ? [l.parent] : [])))];
 
+/**
+ * A part re-checks what it read on every store write and compares by value, and when a new document
+ * equals the drawn one it keeps the old snapshot, so a reload or a save coming back cost a walk over
+ * every layer per pan and zoom step from then on (CBN-352). Parts read `rev` before `doc`: checked in
+ * that order, a new document fails on the number and re-renders once instead.
+ */
+let revs = 0;
 const derive = (doc: Document, page: string) => ({
+  rev: ++revs,
   doc,
   positions: Object.fromEntries(doc.elements.map((l) => [l.id, { x: l.x, y: l.y }])),
   rows: rowsOf(doc, page),
@@ -307,11 +324,28 @@ export const canvasEditor = definePrimitive({
     // Layers are plain elements, registered by their ref: as SDK parts each one cost a check
     // and a binding on every change to the editor, which a page of thousands paid per pan step.
     const nodes = new Map<string, HTMLElement>();
+    const nameBoxes = new Map<string, { at: unknown[]; frame: Frame | undefined }>();
     const element = (key: string) => nodes.get(key);
     /** A layer's bounding box on the page, read off the board, so auto layout and drafts in flight count. */
+    // The world's zoom as it stands on screen, parsed once per transform rather than per layer.
+    let transform = "",
+      parsed = NaN;
+    const appliedZoom = (t: string) => {
+      if (t !== transform) [transform, parsed] = [t, t ? new DOMMatrix(t).a : NaN];
+      return parsed;
+    };
     const rect = (key: string): Rect | undefined => {
       const el = element(key);
-      return el ? viewport.rectOf(el) : undefined;
+      if (!el) return;
+      // Measured against the world as it is on screen, not through the viewport: on a pan or zoom an
+      // overlay can re-read before the world takes its new transform, and `rectOf` would mix the old
+      // transform with the new viewport, leaving the selection a step behind the layer.
+      const world = context.element("world") as HTMLElement | null | undefined;
+      const zoom = world ? appliedZoom(world.style.transform) : NaN;
+      if (!world || !(zoom > 0)) return viewport.rectOf(el);
+      const w = world.getBoundingClientRect(),
+        r = el.getBoundingClientRect();
+      return { left: (r.left - w.left) / zoom, top: (r.top - w.top) / zoom, right: (r.right - w.left) / zoom, bottom: (r.bottom - w.top) / zoom };
     };
     /** A layer's own box: its unrotated size about the rendered centre, which CSS rotation keeps. */
     const frameOf = (key: string): Frame | undefined => {
@@ -666,6 +700,8 @@ export const canvasEditor = definePrimitive({
     const drafted = new Map<string, string[]>();
     let lassoed: string[] = [];
     let marked = { selected: [] as string[], building: [] as string[] };
+    let ringed = new Set<string>(),
+      ringedAt = 0;
     const unsubscribeDrafts = context.store.subscribe((_, __, changed) => {
       const s = get();
       for (const attr of ["selected", "building"] as const) {
@@ -674,6 +710,16 @@ export const canvasEditor = definePrimitive({
         for (const key of marked[attr]) if (!now.includes(key)) element(key)?.removeAttribute("data-" + attr);
         for (const key of now) element(key)?.setAttribute("data-" + attr, "");
         marked = { ...marked, [attr]: now };
+      }
+      // A ring round a lassoed or building layer keeps one screen pixel, so those few layers take
+      // the zoom themselves: on the world above them it restyled every layer per zoom step.
+      // A pan leaves the zoom alone, so it rewrites nothing.
+      if (changed.includes("building") || changed.includes("lasso") || (changed.includes("viewport") && s.viewport.zoom !== ringedAt)) {
+        ringedAt = s.viewport.zoom;
+        const now = new Set([...s.building, ...(s.lasso?.keys ?? [])]);
+        for (const key of ringed) if (!now.has(key)) element(key)?.style.removeProperty("--px");
+        for (const key of now) element(key)?.style.setProperty("--px", 1 / s.viewport.zoom + "px");
+        ringed = now;
       }
       if (!changed.some((k) => k === "moving" || k === "resizing" || k === "lasso")) return;
       const next = new Map<string, string>();
@@ -755,6 +801,23 @@ export const canvasEditor = definePrimitive({
       open,
       frameOf,
       /**
+       * A frame's box for its name. Boxes are in canvas units, so only these fields move one; a pan,
+       * zoom or hover reuses the last, and a page of frames measures nothing per pan step.
+       */
+      nameBox(s: State, key: string) {
+        // `rev` rather than `doc`, so an entry holds no document alive.
+        const at = [s.rev, s.page, s.layout, s.moving, s.resizing, s.reordering];
+        const last = nameBoxes.get(key);
+        if (last && last.at.every((v, i) => v === at[i])) return last.frame;
+        const frame = frameOf(key);
+        nameBoxes.set(key, { at, frame });
+        return frame;
+      },
+      /** Drops a name's box once it leaves the board, culled or deleted. */
+      forgetName: (key: string) => void nameBoxes.delete(key),
+      /** A drawn layer's element, for presses that start outside it, as on a frame's name. */
+      element,
+      /**
        * Registers a drawn layer: its element for every measurement, and its rendered size, for layers
        * whose CSS hugs or fills. One observer serves every layer, and a batch of new sizes asks the
        * overlays to measure again once: per layer, opening a page re-ran every layer's bindings n² times.
@@ -766,6 +829,7 @@ export const canvasEditor = definePrimitive({
         const s = get();
         el.toggleAttribute("data-selected", s.selected.includes(key));
         el.toggleAttribute("data-building", s.building.includes(key));
+        if (ringed.has(key)) el.style.setProperty("--px", 1 / s.viewport.zoom + "px");
         return () => {
           sizes.unobserve(el);
           observed.delete(el);
@@ -975,7 +1039,8 @@ export const canvasEditor = definePrimitive({
   },
   slots: (slot) => ({
     root: slot({
-      state: (s: State) => ({ doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing, notice: s.notice }),
+      // `rev` first: the root's consumer spreads this, so it is read, and checked, before `doc`.
+      state: (s: State) => ({ rev: s.rev, doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing, notice: s.notice }),
       attrs: () => ({}),
       on: { keydown: (event, { api }) => api.keydown(event as KeyboardEvent) },
     }),
@@ -1022,11 +1087,7 @@ export const canvasEditor = definePrimitive({
           if (tool !== "select") return api.startDrawing(event, el);
           // The nearest layer is the one pressed, a nested one before its frame.
           const layer = (event.target as Element).closest<HTMLElement>("[data-layer]");
-          if (editing && editing !== layer?.dataset.layer && (layer || event.target === el)) {
-            const active = el.ownerDocument.activeElement;
-            if (active instanceof HTMLElement && active.isContentEditable && active.closest("[data-layer]")?.getAttribute("data-layer") === editing)
-              active.blur();
-          }
+          if (editing && editing !== layer?.dataset.layer && (layer || event.target === el)) blurEditing(el, editing);
           if (layer && el.contains(layer)) {
             const key = layer.dataset.layer!;
             if (editing === key) return;
@@ -1070,9 +1131,16 @@ export const canvasEditor = definePrimitive({
       attrs: () => ({}),
       live: live((s: State) => ({ d: (s.drawing && draftShape(s.drawing, s.viewport.zoom)?.d) || "M0 0" })),
     }),
+    // The transform alone, never the SDK's `viewport.style`: that also sets `--canvas-zoom`, an
+    // inherited custom property, so every zoom step restyled every layer on the page (CBN-352).
     world: slot({
       attrs: () => ({ style: css({ position: "absolute", left: "0", top: "0" }) }),
-      live: live((s: State, { api }) => ({ style: api.viewport.style(s) })),
+      live: live((s: State) => ({ style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0` })),
+    }),
+    // What draws at a constant screen size reads the zoom here, beside the layers rather than above them.
+    overlays: slot({
+      attrs: () => ({}),
+      live: live((s: State) => ({ style: `--canvas-zoom:${s.viewport.zoom}` })),
     }),
     zoom: slot({
       attrs: () => ({}),
@@ -1122,6 +1190,32 @@ export const canvasEditor = definePrimitive({
         return { style: f ? frameCss(f) : "display:none" };
       }),
     }),
+    // A top-level frame's name above its corner, as Figma draws it. The box is the frame's own, so
+    // the name turns with it; only the name takes presses, which select and drag the frame.
+    frameName: slot<{ value: string }>({
+      props: { value: "string" },
+      attrs: (s: State, { key }) => ({ "aria-hidden": "true", "data-selected": s.selected.includes(key) ? "" : undefined }),
+      bind: (_el, { api, key }) => () => api.forgetName(key),
+      live: live((s: State, { api, key }) => {
+        // The agent's name chip takes the same corner while it works on this frame.
+        const f = s.agent && s.agentTarget === key ? undefined : api.nameBox(s, key);
+        return { style: f ? frameCss(f) : "display:none" };
+      }),
+      on: {
+        pointerdown: (e, { api, key, store }) => {
+          const event = e as PointerEvent;
+          const { tool, panning, editing } = store.get();
+          const layer = api.element(key);
+          if (event.button !== 0 || tool !== "select" || panning || !layer) return;
+          if (editing && editing !== key) blurEditing(layer, editing);
+          store.set({ editing: null });
+          api.press(event, key);
+          api.move.pointerdown(event, key, layer);
+        },
+        // After the board's pointerover, which finds no layer under the name and clears the hover.
+        pointerenter: (_event, { api, key }) => api.setHovered(key),
+      },
+    }),
     selection: slot({
       attrs: () => ({ "aria-hidden": "true" }),
       live: live((s: State, { api }) => {
@@ -1168,7 +1262,8 @@ export const canvasEditor = definePrimitive({
       },
     }),
     tree: slot({
-      state: (s: State, { api }) => ({ rows: api.shown(s), selected: s.selected, doc: s.doc }),
+      // `rev` before `rows` and `doc`, for the reason on `derive`; the tree reads it first.
+      state: (s: State, { api }) => ({ rev: s.rev, rows: api.shown(s), selected: s.selected, doc: s.doc }),
       attrs: () => ({ "aria-label": "Layers" }),
     }),
     row: slot<{ value: string }>({

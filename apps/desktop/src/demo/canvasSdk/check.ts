@@ -129,7 +129,7 @@ export async function runChecks({
     for (const id of new Set(doc().elements.flatMap((l) => (l.parent ? [l.parent] : [])))) api().fold(id, true);
     await frame();
   };
-  const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-world")!).getPropertyValue("--canvas-zoom"));
+  const zoom = () => parseFloat(getComputedStyle(document.querySelector(".cs-overlays")!).getPropertyValue("--canvas-zoom"));
   const board = document.querySelector(".cs-board")!;
   const button = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
   // `?only=rich` runs the steps whose name holds it, for working on one part without the whole run.
@@ -267,6 +267,40 @@ export async function runChecks({
     ok("letting go of ⌥ hides them", shown('.cs-guide[data-kind="measure"]').length === 0);
   });
 
+  await step("frame name", async () => {
+    const names = () => [...document.querySelectorAll<HTMLElement>(".cs-frame-name > span")];
+    const name = () => names().find((n) => n.textContent === "Detail")!;
+    // Culled frames draw no name, so only those on the board count.
+    const tops = doc().elements.filter((l) => l.page === layer("Detail").page && !l.parent && l.kind === "Frame" && !l.group && document.querySelector(`[data-layer="${l.id}"]`));
+    ok("every top-level frame has a name", names().length === tops.length, `${names().length} names, ${tops.length} frames`);
+    const at = () => {
+      const n = name().getBoundingClientRect(),
+        f = elOf("Detail").getBoundingClientRect();
+      return Math.max(Math.abs(n.left - f.left), Math.abs(n.bottom - f.top));
+    };
+    ok("the name sits on the frame's top-left corner", at() < 1.5, `off by ${at().toFixed(1)}px`);
+    const size = parseFloat(getComputedStyle(name()).fontSize) * zoom();
+    ok("the name is 11px on screen at any zoom", near(size, 11), `${size.toFixed(2)}px at zoom ${zoom().toFixed(2)}`);
+    const before = { ...layer("Detail") },
+      z = zoom();
+    await drag(name(), center(name()), 40, 24);
+    ok("pressing the name selects the frame", selectedNames().join() === "Detail", selectedNames().join(", "));
+    ok("the selected frame's name turns blue", name().parentElement!.hasAttribute("data-selected"));
+    const moved = layer("Detail");
+    ok("dragging the name moves the frame", near(moved.x - before.x, 40 / z) && near(moved.y - before.y, 24 / z), `x ${before.x}→${moved.x}, y ${before.y}→${moved.y}`);
+    ok("the name moves with the frame", at() < 1.5, `off by ${at().toFixed(1)}px`);
+    key(board, "z", { metaKey: true });
+    await frame();
+    ok("undo puts the frame back", layer("Detail").x === before.x && layer("Detail").y === before.y);
+    api().agent.start({ name: "Claude", color: "#d97757" });
+    api().agent.target(layer("Detail").id);
+    await frame();
+    const hidden = getComputedStyle(name().parentElement!).display === "none";
+    api().agent.stop();
+    await frame();
+    ok("the agent's chip takes the name's place while it works on the frame", hidden && getComputedStyle(name().parentElement!).display !== "none");
+  });
+
   await step("align", async () => {
     await click(row("Row 1"));
     button("Align right").click();
@@ -368,6 +402,41 @@ export async function runChecks({
     ok("selection box stays on the layer", off < 1.5, `off by ${off.toFixed(1)}px`);
   });
 
+  await step("overlays hold still while the view moves", async () => {
+    await click(row("Home"));
+    const b = board.getBoundingClientRect();
+    const box = () => {
+      const s = document.querySelector(".cs-selection")!.getBoundingClientRect(),
+        r = elOf("Home").getBoundingClientRect();
+      return Math.max(Math.abs(s.left - r.left), Math.abs(s.top - r.top), Math.abs(s.width - r.width));
+    };
+    const name = () => {
+      const n = [...document.querySelectorAll(".cs-frame-name > span")].find((e) => e.textContent === "Home")!.getBoundingClientRect(),
+        r = elOf("Home").getBoundingClientRect();
+      return Math.max(Math.abs(n.left - r.left), Math.abs(n.bottom - r.top));
+    };
+    const worst = { zoom: [0, 0], pan: [0, 0] };
+    const read = (w: number[]) => {
+      w[0] = Math.max(w[0], box());
+      w[1] = Math.max(w[1], name());
+    };
+    // Read straight after each event, with no frame between: what the screen paints next.
+    for (let i = 0; i < 12; i++) {
+      board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: i < 6 ? -40 : 40, ctrlKey: true, clientX: b.left + 200, clientY: b.top + 200 }));
+      read(worst.zoom);
+    }
+    for (let i = 0; i < 12; i++) {
+      board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 15, deltaY: -10, clientX: b.left + 200, clientY: b.top + 200 }));
+      read(worst.pan);
+    }
+    await frame();
+    const px = (n: number) => n.toFixed(1) + "px";
+    ok("selection stays on the frame while zooming", worst.zoom[0] < 1.5, px(worst.zoom[0]));
+    ok("frame name stays on the frame while zooming", worst.zoom[1] < 1.5, px(worst.zoom[1]));
+    ok("selection stays on the frame while panning", worst.pan[0] < 1.5, px(worst.pan[0]));
+    ok("frame name stays on the frame while panning", worst.pan[1] < 1.5, px(worst.pan[1]));
+  });
+
   // The file behind the editor. These go through the app's own CanvasSession; only the
   // commands under it are faked.
   const until = async (test: () => boolean, ms = 4000) => {
@@ -400,7 +469,8 @@ export async function runChecks({
   await step("editor regressions", async () => {
     const original = disk.read();
     const title = layer("Title").id;
-    for (const [target, text] of [[elOf("Hero"), "Click another layer"], [board, "Click empty board"]] as const) {
+    const homeName = [...document.querySelectorAll(".cs-frame-name > span")].find((n) => n.textContent === "Home")!;
+    for (const [target, text] of [[elOf("Hero"), "Click another layer"], [board, "Click empty board"], [homeName, "Click a frame name"]] as const) {
       elOf("Title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await frame();
       document.execCommand("insertText", false, text);
@@ -1701,6 +1771,114 @@ export async function runChecks({
     api().write((d) => ({ ...d, elements: d.elements.map((l) => (l.id === clip.id ? { ...l, video: "data:video/mp4;base64,AAAA" } : l)) }));
     const said = await until(() => !!elOf(clip.name).querySelector(".cs-placeholder")?.textContent?.includes("can’t be played"), 3000);
     ok("a video the browser cannot play says so", said);
+  });
+
+  // CBN-352's measurement, apart from step 9's so it runs alone: `?large=N&only=large-zoom`.
+  await step("large-zoom", async () => {
+    const n = doc().elements.filter((l) => l.page === "page-large").length;
+    if (!n) return;
+    const paint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await reopen();
+    await until(() => document.querySelectorAll(".cs-board .cs-layer").length > 0, 180000);
+    await paint();
+    // A reader's zoom, fast: three round trips from 100% to the 5% floor and back, the way a hand
+    // does it. `perFrame` is what one frame of the gesture sends: a wheel flick is several notches
+    // of 100 (the SDK takes 50 of each, ×0.6), a pinch two small ctrl+wheels, a key one press.
+    // "Work" is the handlers plus the style and layout they leave; a frame adds React's deferred
+    // render and paint; "settled" is how long after the gesture's last event a frame still ran long.
+    const one = (n: number) => (n < 10 ? n.toFixed(1) : String(Math.round(n)));
+    const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1] : 0);
+    const zoomGesture = async (perFrame: (out: boolean) => void) => {
+      const work: number[] = [], frames: number[] = [], settled: number[] = [], moving: [number, number][] = [];
+      type Long = { startTime: number; duration: number; styleAndLayoutStart: number; scripts: { duration: number }[] };
+      const long: Long[] = [];
+      const watch = new PerformanceObserver((list) => long.push(...(list.getEntries() as unknown as Long[])));
+      try {
+        watch.observe({ type: "long-animation-frame", buffered: false });
+      } catch {
+        /* not every engine has it */
+      }
+      let most = 0;
+      const t0 = performance.now();
+      for (let trip = 0; trip < 3; trip++) {
+        for (const out of [true, false]) {
+          const from = performance.now();
+          for (let i = 0; i < 40 && (out ? api().viewport.get().zoom > 0.051 : api().viewport.get().zoom < 1); i++) {
+            const t = performance.now();
+            perFrame(out);
+            void document.body.offsetHeight;
+            work.push(performance.now() - t);
+            await paint();
+            frames.push(performance.now() - t);
+            most = Math.max(most, document.querySelectorAll(".cs-board .cs-layer").length);
+          }
+          const end = performance.now();
+          moving.push([from, end]);
+          let last = end;
+          for (let prev = end; performance.now() - end < 1000; ) {
+            await new Promise((res) => requestAnimationFrame(res));
+            const now = performance.now();
+            if (now - prev > 25) last = now;
+            prev = now;
+          }
+          settled.push(last - end);
+        }
+      }
+      watch.disconnect();
+      // Long frames split by when they ran, and into script against the frame's own style, layout and paint.
+      const split = (during: boolean) => {
+        const xs = long.filter((f) => moving.some(([a, b]) => f.startTime >= a && f.startTime < b) === during);
+        const script = xs.flatMap((f) => f.scripts).reduce((s, x) => s + x.duration, 0);
+        const render = xs.reduce((s, f) => s + (f.startTime + f.duration - f.styleAndLayoutStart), 0);
+        return `${xs.length} long (script ${Math.round(script)}ms, style/layout/paint ${Math.round(render)}ms)`;
+      };
+      return `${frames.length} frames in ${Math.round(performance.now() - t0 - settled.length * 1000)}ms: frame median ${one(med(frames))}ms, worst ${one(Math.max(...frames))}ms; work median ${one(med(work))}ms; settled after ${one(med(settled))}ms median, ${one(Math.max(...settled))}ms worst; gesture ${split(true)}, after ${split(false)}; up to ${most} layers drawn`;
+    };
+    const zoomSuite = async () => {
+      const board = document.querySelector<HTMLElement>(".cs-board")!;
+      const r = board.getBoundingClientRect();
+      const wheel = (deltaY: number) => board.dispatchEvent(new WheelEvent("wheel", {
+        deltaY, ctrlKey: true, clientX: r.left + r.width * 0.4, clientY: r.top + r.height * 0.4, bubbles: true, cancelable: true,
+      }));
+      const key = (k: string) => board.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      type Sampled = { frames: { name: string; line?: number }[]; stacks: { frameId: number; parentId?: number }[]; samples: { stackId?: number }[] };
+      const Sampler = (window as unknown as { Profiler?: new (o: object) => { stop(): Promise<Sampled> } }).Profiler;
+      // Only the probe's preview server sends the Document-Policy that allows profiling; elsewhere
+      // the constructor throws, and the step measures without a profile.
+      let sampler: InstanceType<NonNullable<typeof Sampler>> | undefined;
+      try {
+        sampler = Sampler && new Sampler({ sampleInterval: 1, maxBufferSize: 200000 });
+      } catch {
+        sampler = undefined;
+      }
+      const start = api().viewport.get();
+      ok("large: zoom, wheel flick", true, await zoomGesture((out) => [0, 1, 2].forEach(() => wheel(out ? 100 : -100))));
+      api().viewport.setViewport(start);
+      await paint();
+      ok("large: zoom, pinch", true, await zoomGesture((out) => [0, 1].forEach(() => wheel(out ? 12 : -12))));
+      api().viewport.setViewport(start);
+      await paint();
+      ok("large: zoom, keys", true, await zoomGesture((out) => key(out ? "-" : "+")));
+      api().viewport.setViewport(start);
+      await paint();
+      if (!sampler) return;
+      // Self and inclusive samples per function, so a slow zoom names where its time went.
+      const p = await sampler.stop();
+      const self = new Map<string, number>(), total = new Map<string, number>();
+      const name = (id: number) => `${p.frames[id].name || "(anonymous)"}:${p.frames[id].line ?? ""}`;
+      for (const s of p.samples) {
+        if (s.stackId === undefined) continue;
+        const top = name(p.stacks[s.stackId].frameId);
+        self.set(top, (self.get(top) ?? 0) + 1);
+        const seen = new Set<string>();
+        for (let id: number | undefined = s.stackId; id !== undefined; id = p.stacks[id].parentId) seen.add(name(p.stacks[id].frameId));
+        for (const n of seen) total.set(n, (total.get(n) ?? 0) + 1);
+      }
+      const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([n, c]) => `${n} ${c}`).join(" | ");
+      ok("large: zoom profile, self", true, `${p.samples.length} samples: ${top(self)}`);
+      ok("large: zoom profile, inclusive", true, top(total));
+    };
+    await zoomSuite();
   });
 
   // Step 9's measurement: only with `?large=N`, which puts the page this reads first. Every line

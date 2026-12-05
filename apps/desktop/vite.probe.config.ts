@@ -7,5 +7,8 @@ import base from "./vite.config";
 
 export default async (env: { command: "build" | "serve"; mode: string }) =>
   mergeConfig(await (base as (e: typeof env) => Promise<object>)(env), {
-    build: { target: "esnext", outDir: "/tmp/canvas-demo-build", emptyOutDir: true, rollupOptions: { input: "demo/canvas-sdk.html" } },
+    // Unminified, so the check's sampled profile names functions; React stays its production build.
+    build: { target: "esnext", minify: false, outDir: "/tmp/canvas-demo-build", emptyOutDir: true, rollupOptions: { input: "demo/canvas-sdk.html" } },
+    // Lets the check sample a JS profile of the zoom (the JS Self-Profiling API).
+    preview: { headers: { "Document-Policy": "js-profiling" } },
   });
