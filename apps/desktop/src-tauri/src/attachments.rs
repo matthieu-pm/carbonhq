@@ -326,6 +326,20 @@ pub async fn upload_path(name: &str) -> Result<PathBuf> {
     Ok(dir.join(name))
 }
 
+/// Files a `carbon browser` step's picture of the agent's tab with the
+/// session, where the asset protocol and a remote `/file` read both reach it.
+pub(crate) async fn write_frame(session_id: &str, jpeg: &[u8]) -> Result<String> {
+    anyhow::ensure!(
+        jpeg.starts_with(b"\xff\xd8") && jpeg.len() as u64 <= MAX_IMAGE_BYTES,
+        "not a browser frame"
+    );
+    let path = attachments_dir(session_id)
+        .await?
+        .join(format!("browser-{}.jpg", Uuid::now_v7()));
+    fs::write(&path, jpeg).await?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Stages a canvas capture on the session's server so the normal image send can archive it.
 pub(crate) async fn canvas_snapshot(png: String) -> Result<Attachment> {
     anyhow::ensure!(

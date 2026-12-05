@@ -237,6 +237,7 @@ impl Mapper {
                 let streamed = self.outputs.remove(&tool_call_id).unwrap_or_default();
                 let shell = self.shells.remove(&tool_call_id);
                 let result = ToolResult {
+                    surface: None,
                     text: result_text(shell, streamed, text),
                     is_error: status == ToolStatus::Failed,
                     structured: None,

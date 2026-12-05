@@ -479,6 +479,7 @@ impl Mapper {
                 let mut out = vec![self.event(AgentEventPayload::ToolCallCompleted {
                     call_id: id,
                     result: ToolResult {
+                        surface: None,
                         text: aggregated_output.unwrap_or_default(),
                         is_error: status != ItemStatus::Completed,
                         structured: None,
@@ -495,6 +496,7 @@ impl Mapper {
                 let mut out = vec![self.event(AgentEventPayload::ToolCallCompleted {
                     call_id: id,
                     result: ToolResult {
+                        surface: None,
                         text: String::new(),
                         is_error: status != ItemStatus::Completed,
                         structured: None,
@@ -539,6 +541,7 @@ impl Mapper {
                     self.event(AgentEventPayload::ToolCallCompleted {
                         call_id: id,
                         result: ToolResult {
+                            surface: None,
                             text: text.into(),
                             is_error: !success,
                             structured: None,
@@ -559,6 +562,7 @@ impl Mapper {
                 let mut out = vec![self.event(AgentEventPayload::ToolCallCompleted {
                     call_id: id,
                     result: ToolResult {
+                        surface: None,
                         text: String::new(),
                         is_error: false,
                         structured: None,
@@ -593,6 +597,7 @@ impl Mapper {
                 let mut out = vec![self.event(AgentEventPayload::ToolCallCompleted {
                     call_id: id,
                     result: ToolResult {
+                        surface: None,
                         text: mcp_text(result.as_ref(), error.as_ref()),
                         is_error,
                         structured: result,
@@ -616,6 +621,7 @@ impl Mapper {
                     out.push(self.event(AgentEventPayload::ToolCallCompleted {
                         call_id: id,
                         result: ToolResult {
+                            surface: None,
                             text: String::new(),
                             is_error: status != ItemStatus::Completed,
                             structured: None,
@@ -721,6 +727,7 @@ impl Mapper {
                     self.event(AgentEventPayload::ToolCallCompleted {
                         call_id: run.id,
                         result: ToolResult {
+                            surface: None,
                             text: String::new(),
                             is_error: failed,
                             structured: None,
@@ -783,6 +790,7 @@ impl Mapper {
             self.event(AgentEventPayload::ToolCallCompleted {
                 call_id,
                 result: ToolResult {
+                    surface: None,
                     text: String::new(),
                     is_error: false,
                     structured: None,
@@ -821,6 +829,7 @@ impl Mapper {
         let mut out = vec![self.event(AgentEventPayload::ToolCallCompleted {
             call_id: id.clone(),
             result: ToolResult {
+                surface: None,
                 text,
                 is_error: false,
                 structured: None,

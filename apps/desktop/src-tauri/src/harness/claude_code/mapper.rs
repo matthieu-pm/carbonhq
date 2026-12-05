@@ -713,6 +713,7 @@ impl Mapper {
             } => Some(AgentEventPayload::ToolCallCompleted {
                 call_id: tool_use_id,
                 result: ToolResult {
+                    surface: None,
                     text: strip_tool_use_error(content.as_text()),
                     is_error: is_error.unwrap_or(false),
                     // The sidecar `tool_use_result` field, whose shape is

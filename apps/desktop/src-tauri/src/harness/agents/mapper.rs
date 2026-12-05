@@ -195,6 +195,7 @@ impl Mapper {
                 out.push(self.event(AgentEventPayload::ToolCallCompleted {
                     call_id: tool_call_id,
                     result: ToolResult {
+                        surface: None,
                         text,
                         is_error: status == ToolStatus::Failed,
                         structured: None,

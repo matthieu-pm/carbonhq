@@ -1,4 +1,5 @@
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
+import { DOING } from "@/lib/browserVerbs";
 import { useSyncExternalStore } from "react";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
@@ -358,45 +359,6 @@ const driven = new Map<
 const DRIVEN_HOLD = 8000;
 /// Past the longest a verb runs: `wait` sleeps 30s at most, a navigation 20s.
 const RUNNING_CAP = 60_000;
-
-/// What the agent is doing, by `carbon browser` verb. A verb missing here, and
-/// the gap between verbs, read as "using this tab".
-const DOING: Record<string, string> = {
-  open: "opening a page",
-  back: "going back",
-  forward: "going forward",
-  reload: "reloading the page",
-  close: "closing the tab",
-  tabs: "listing tabs",
-  tab_new: "opening a tab",
-  tab_switch: "switching tabs",
-  tab_close: "closing a tab",
-  snapshot: "reading the page",
-  click: "clicking",
-  dbl_click: "double-clicking",
-  focus: "focusing a field",
-  hover: "hovering",
-  type: "typing",
-  fill: "filling a field",
-  press: "pressing a key",
-  check: "ticking a box",
-  uncheck: "unticking a box",
-  select: "picking an option",
-  scroll: "scrolling",
-  scroll_into_view: "scrolling",
-  get: "reading the page",
-  is: "reading the page",
-  wait: "waiting on the page",
-  screenshot: "taking a screenshot",
-  eval: "running a script",
-  console: "reading the console",
-  errors: "reading the page's errors",
-  set_viewport: "resizing the page",
-  set_device: "resizing the page",
-  zoom: "zooming",
-  record_start: "recording",
-  record_stop: "saving a recording",
-};
 
 /// The sentence for a tab the agent is driving, or null where it is not.
 export function useDriven(tab: number | undefined): string | null {

@@ -2326,6 +2326,7 @@ impl SessionManager {
 
     pub async fn settle(&self, session_id: &str) -> Result<()> {
         let running = self.take(session_id).await;
+        crate::surfaces::forget(session_id);
         // The tabs close whatever the kill answered: the session is already
         // out of the map, so nothing would come back to close them.
         let killed = match running {
@@ -2399,6 +2400,7 @@ impl SessionManager {
         // Best-effort: the images are a convenience for the transcript that is
         // about to stop existing, so failing to remove them must not fail the
         // delete the user asked for.
+        crate::surfaces::forget(session_id);
         if let Err(e) = attachments::delete_session_attachments(session_id).await {
             eprintln!("could not delete attachments for {session_id}: {e}");
         }
@@ -3942,6 +3944,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     if let AgentEventPayload::ToolCallCompleted { ref mut result, .. } = agent_event.payload {
         crate::attachments::archive_result_images(ctx.session_id, &mut result.images).await;
     }
+    crate::surfaces::stamp(ctx.session_id, &mut agent_event);
 
     // Read before the event is moved into the log below. These three are
     // the turn's boundaries in the sense that matters here: each is a point

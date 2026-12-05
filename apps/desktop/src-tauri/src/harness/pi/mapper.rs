@@ -271,6 +271,7 @@ impl Mapper {
             } => vec![self.event(AgentEventPayload::ToolCallCompleted {
                 call_id: tool_call_id,
                 result: ToolResult {
+                    surface: None,
                     text: flatten_content(&result),
                     is_error,
                     structured: Some(result),
