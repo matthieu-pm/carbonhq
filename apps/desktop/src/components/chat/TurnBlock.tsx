@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import AssistantMessage from "@/components/chat/AssistantMessage";
 import EventRow from "@/components/chat/EventRow";
 import MediaRow from "@/components/chat/MediaRow";
+import SubagentCard from "@/components/chat/SubagentCard";
 import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
@@ -18,6 +19,8 @@ type TurnBlockProps = {
   resultByCallId: Map<string, ToolResult>;
   editsByCallId?: Map<string, FileEdit[]>;
   onOpenSubagent: (id: string) => void;
+  /// Stops one subagent by its task id, for the subagent card's Stop all.
+  onStopTask?: (taskId: string) => void;
   /// Opens the session that relayed a prompt, for a `user_message` that carries
   /// a sender. Reaches both the turn's own prompt and any queued one inside it.
   onOpenSession: (sessionId: string) => void;
@@ -72,6 +75,7 @@ export default memo(function TurnBlock({
   resultByCallId,
   editsByCallId,
   onOpenSubagent,
+  onStopTask,
   onOpenSession,
   footer,
 }: TurnBlockProps) {
@@ -105,6 +109,18 @@ export default memo(function TurnBlock({
   /// so the two views cannot drift on how a row draws.
   const renderItem = (item: WorkItem) => {
     if (isToolGroup(item)) {
+      if (item.agents) {
+        return (
+          <SubagentCard
+            key={item.key}
+            group={item}
+            subagentById={subagentById}
+            resultByCallId={resultByCallId}
+            onOpen={onOpenSubagent}
+            onStopTask={onStopTask}
+          />
+        );
+      }
       if (item.surface) {
         return (
           <SurfaceCard
@@ -316,6 +332,7 @@ function drawsTheSame(a: TurnBlockProps, b: TurnBlockProps): boolean {
   return (
     a.footer === b.footer &&
     a.onOpenSubagent === b.onOpenSubagent &&
+    a.onStopTask === b.onStopTask &&
     a.onOpenSession === b.onOpenSession &&
     drawsSameTurn(a, b)
   );

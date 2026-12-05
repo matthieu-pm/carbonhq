@@ -1377,11 +1377,13 @@ const handleInterrupt = async () => {
 // Not covered by `handleInterrupt`, which ends the turn and leaves every
 // running task alone — a task is backgrounded to outlive its turn, so killing
 // one is its own ask.
-const handleStopTask = async (taskId: string) => {
+// A transcript's subagent card names its own session, which a split pane or a
+// canvas chat need not share with the selection.
+const handleStopTask = async (taskId: string, sessionId = selectedSessionId) => {
   const fail = failUnlessLeft();
-  if (!selectedSessionId) return;
+  if (!sessionId) return;
   try {
-    await invoke("stop_task", { sessionId: selectedSessionId, taskId });
+    await invoke("stop_task", { sessionId, taskId });
   } catch (e) {
     fail(e);
   }

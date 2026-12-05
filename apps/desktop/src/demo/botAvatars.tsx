@@ -70,7 +70,7 @@ function Demo() {
   const [crewState, setCrewState] = useState<"default" | "working" | "sleeping">("working");
   const runs: SubagentRun[] = names.map((description, i) => ({
     id: seeds[i], taskId: `task-${i}`, label: description, description, status: null, lastTool: null,
-    done: i === 1 || !working, background: i === 2 && working, usage: null, events: [], inline: false,
+    done: i === 1 || !working, outcome: null, endedAt: null, background: i === 2 && working, usage: null, events: [], inline: false,
     spawn: { id: `spawn-${i}`, sessionId: "demo", harness: "claude_code", seq: i,
       ts: "2026-11-13T00:00:00Z", turnId: null, subagent: null, raw: null,
       payload: { type: "tool_call_started", callId: seeds[i], name: "Agent", toolType: "subagent_spawn",
