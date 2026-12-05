@@ -338,6 +338,24 @@ button.cs-fold:hover { color: var(--foreground); }
   font: 500 calc(11 * var(--px)) / 1.3 system-ui, sans-serif;
   white-space: nowrap;
 }
+/* The box is the frame's own and lets presses through; only the name above it takes them. */
+.cs-frame-name { position: absolute; pointer-events: none; }
+.cs-frame-name > span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  max-width: 100%;
+  padding-bottom: calc(4 * var(--px));
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 500 calc(11 * var(--px)) / 1.3 system-ui, sans-serif;
+  /* Mid grey, not a theme colour: it sits on the page's own fill, which any canvas may set. */
+  color: rgb(140 140 140);
+  pointer-events: auto;
+  user-select: none;
+}
+.cs-frame-name[data-selected] > span { color: var(--select); }
 .cs-guide[data-axis="y"] { border-left: var(--px) solid var(--snap); translate: calc(-0.5 * var(--px)) 0; }
 .cs-guide[data-axis="x"] { border-top: var(--px) solid var(--snap); translate: 0 calc(-0.5 * var(--px)); }
 .cs-guide[data-kind="insert"] { border-color: var(--select); border-width: calc(2 * var(--px)); }

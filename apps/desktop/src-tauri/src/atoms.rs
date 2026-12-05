@@ -1,0 +1,1164 @@
+//! Atoms: always-on bots. Each is one endless session running in its own folder
+//! under `<home>/atoms/<id>/`, which holds its role (`AGENTS.md`) and its memory
+//! (`memory/`, one fact per file). The server owns them, so routines keep firing
+//! with the window closed. See docs/atoms.md.
+use crate::{
+    automations::Schedule,
+    events::{ApprovalPolicy, MessageSender},
+    harness::Harness,
+    models::ModelId,
+    orchestration, session,
+    sink::Sink,
+    store, Fail,
+};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+type Instant = DateTime<Utc>;
+
+/// A check prints into the prompt it wakes, so its output is cut to this.
+const CHECK_OUTPUT: usize = 4000;
+const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+/// A memory file larger than this is listed but not sent to the page.
+const MEMORY_FILE_MAX: u64 = 256 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Atom {
+    id: String,
+    /// Fallback only: the live name is `AGENTS.md`'s heading, which the Atom
+    /// may rewrite itself while it learns its role.
+    name: String,
+    /// Seed for the crew character drawn as its face.
+    look: String,
+    harness: Harness,
+    session_id: String,
+    #[serde(default)]
+    template: Option<String>,
+    created: String,
+    #[serde(default)]
+    routines: Vec<Routine>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoutineSpec {
+    name: String,
+    prompt: String,
+    schedule: Schedule,
+    /// A shell command run in the Atom's folder. When set, the Atom wakes only
+    /// when its output differs from the previous run's.
+    #[serde(default)]
+    check: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Routine {
+    id: String,
+    #[serde(flatten)]
+    spec: RoutineSpec,
+    enabled: bool,
+    next_run: Option<Instant>,
+    /// SHA-256 of the check's last output. Only a hash: the output itself can be
+    /// large and is already in the prompt that reported it.
+    #[serde(default, deserialize_with = "hash_or_none")]
+    check_hash: Option<String>,
+    #[serde(default)]
+    last: Option<RoutineRun>,
+}
+
+/// Builds before the SHA-256 saved a number here. Anything but a string reads
+/// as no baseline, so the next run takes a fresh one instead of the whole
+/// record failing to load.
+fn hash_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoutineRun {
+    at: Instant,
+    outcome: Outcome,
+    detail: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    /// The prompt reached the Atom.
+    Sent,
+    /// A check's first run: its output is the baseline later runs compare to.
+    Baseline,
+    /// A check ran and printed what it printed last time.
+    Unchanged,
+    Failed,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct State {
+    atoms: Vec<Atom>,
+    /// Set by the first create, so deleting every Atom leaves none rather than
+    /// the page making the general one again on its next poll.
+    #[serde(default)]
+    seeded: bool,
+}
+
+/// What the page draws per Atom: the record joined with what its folder says.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AtomView {
+    id: String,
+    name: String,
+    role: String,
+    look: String,
+    harness: Harness,
+    session_id: String,
+    folder: String,
+    template: Option<String>,
+    created: String,
+    routines: Vec<Routine>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Inventory {
+    /// Every Atom's folder sits under this, which is how the frontend keeps
+    /// their sessions out of the Tasks sidebar, reset ones included.
+    root: String,
+    atoms: Vec<AtomView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MemoryFile {
+    /// Relative to the Atom's folder: `AGENTS.md` or `memory/<name>`.
+    path: String,
+    text: Option<String>,
+    modified: Option<String>,
+}
+
+struct Template {
+    id: &'static str,
+    name: &'static str,
+    role: &'static str,
+    rules: &'static [&'static str],
+    routine: Option<(&'static str, &'static str, &'static str)>,
+}
+
+const GENERAL: &str = "general";
+const BLANK: &str = "blank";
+
+const TEMPLATES: &[Template] = &[
+    Template {
+        id: GENERAL,
+        name: "Atlas",
+        role: "General assistant. Answers questions and runs work across your projects.",
+        rules: &[
+            "Answer directly when you can. Start a Carbon session when the work needs a repo.",
+            "Hand a request to another Atom when its role fits better.",
+        ],
+        routine: None,
+    },
+    Template {
+        id: "reviewer",
+        name: "Reviewer",
+        role: "Reviews pull requests and finished sessions, and sends findings back.",
+        rules: &[
+            "Read the diff and the issue it is against before judging it.",
+            "Lead with bugs, then risks, then nits. Skip praise.",
+            "Send findings to the session that did the work with `carbon session send`.",
+        ],
+        routine: None,
+    },
+    Template {
+        id: "triage",
+        name: "Triage",
+        role: "Watches Linear and GitHub issues, sorts them, and starts sessions on the ready ones.",
+        rules: &[
+            "An issue is ready when it says what done looks like. Ask on the issue when it doesn't.",
+            "Start one session per ready issue with `carbon session new --issue <ID>`.",
+            "Never close or reassign an issue without asking.",
+        ],
+        routine: Some((
+            "Triage new issues",
+            "Look for issues opened or changed since your last triage. Sort them, start sessions on the ready ones, and tell me what you did.",
+            "weekdays 09:00",
+        )),
+    },
+    Template {
+        id: "ops",
+        name: "Ops",
+        role: "Watches running sessions, dev servers and CI, and nudges stuck work.",
+        rules: &[
+            "A session is stuck when it has waited on a question or a failing check for a long time.",
+            "Nudge a stuck session with `carbon session send`. Tell me before stopping anything.",
+        ],
+        routine: Some((
+            "Check on running work",
+            "Run `carbon session ls` and look for sessions that are stuck or failing. Nudge what you can and tell me about the rest.",
+            "every 1h from 09:00",
+        )),
+    },
+    Template {
+        id: "briefing",
+        name: "Briefing",
+        role: "Writes a morning briefing: yesterday's sessions, open PRs and today's issues.",
+        rules: &[
+            "Keep the briefing under fifteen lines.",
+            "Lead with what needs me today.",
+        ],
+        routine: Some((
+            "Morning briefing",
+            "Write my morning briefing: what my sessions did yesterday, which PRs are open or waiting on me, and which issues are due or new.",
+            "weekdays 08:30",
+        )),
+    },
+    Template {
+        id: BLANK,
+        name: "New Atom",
+        role: "",
+        rules: &[],
+        routine: None,
+    },
+];
+
+fn template(id: &str) -> Result<&'static Template> {
+    TEMPLATES
+        .iter()
+        .find(|t| t.id == id)
+        .with_context(|| format!("No template named {id}."))
+}
+
+struct Service {
+    home: PathBuf,
+    state: Mutex<State>,
+    sink: Sink,
+    /// Routine ids with a run in flight, so Run now beside a scheduled run
+    /// can't send the same prompt twice.
+    running: std::sync::Mutex<HashSet<String>>,
+}
+
+/// A routine's claim on running; released when the run ends however it ends.
+struct Running(&'static Service, String);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.lock().unwrap().remove(&self.1);
+    }
+}
+
+fn claim_run(service: &'static Service, routine: &str) -> Option<Running> {
+    service
+        .running
+        .lock()
+        .unwrap()
+        .insert(routine.to_owned())
+        .then(|| Running(service, routine.to_owned()))
+}
+static SERVICE: OnceLock<Service> = OnceLock::new();
+static FIRST: Mutex<()> = Mutex::const_new(());
+
+fn service() -> Result<&'static Service> {
+    SERVICE
+        .get()
+        .context("Atoms could not start. Check the Carbon server log.")
+}
+
+impl Service {
+    fn path(&self) -> PathBuf {
+        self.home.join("atoms.json")
+    }
+
+    fn root(&self) -> PathBuf {
+        self.home.join("atoms")
+    }
+
+    fn folder(&self, id: &str) -> PathBuf {
+        self.root().join(id)
+    }
+
+    /// Failure leaves the in-memory state as it was.
+    async fn update<T>(&self, edit: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        let mut state = self.state.lock().await;
+        let mut changed = state.clone();
+        let result = edit(&mut changed)?;
+        store::write_private_atomic(&self.path(), &serde_json::to_vec_pretty(&changed)?)?;
+        *state = changed;
+        Ok(result)
+    }
+
+    async fn atom(&self, id: &str) -> Result<Atom> {
+        self.state
+            .lock()
+            .await
+            .atoms
+            .iter()
+            .find(|a| a.id == id)
+            .cloned()
+            .context("That Atom no longer exists.")
+    }
+}
+
+fn atom_mut<'a>(state: &'a mut State, id: &str) -> Result<&'a mut Atom> {
+    state
+        .atoms
+        .iter_mut()
+        .find(|a| a.id == id)
+        .context("That Atom no longer exists.")
+}
+
+/// `# Name` on the first heading, the role on the first line of prose under it.
+fn identity(agents_md: &str) -> (Option<String>, Option<String>) {
+    let mut name = None;
+    let mut role = None;
+    for line in agents_md.lines().map(str::trim) {
+        if line.is_empty() {
+            continue;
+        }
+        if name.is_none() {
+            if let Some(heading) = line.strip_prefix("# ") {
+                name = Some(heading.trim().to_owned()).filter(|n| !n.is_empty());
+                continue;
+            }
+        }
+        if line.starts_with('#') || line.starts_with('(') {
+            break;
+        }
+        role = Some(line.to_owned());
+        break;
+    }
+    (name, role)
+}
+
+fn agents_md(name: &str, t: &Template) -> String {
+    let mut out = format!("# {name}\n\n");
+    if t.role.is_empty() {
+        out.push_str("(No role yet. Learn it from the user, then rewrite this file.)\n");
+    } else {
+        out.push_str(t.role);
+        out.push('\n');
+    }
+    out.push_str("\n## Standing rules\n\n");
+    for rule in t.rules {
+        out.push_str(&format!("- {rule}\n"));
+    }
+    out
+}
+
+/// Carbon's half of the instructions, rewritten on every start so an update
+/// reaches every Atom. Claude Code reads `CLAUDE.md`, which imports this and
+/// `AGENTS.md`; Codex reads `AGENTS.md` alone, so the bootstrap prompt names
+/// this file too.
+fn atom_md(name: &str, folder: &Path) -> String {
+    include_str!("atoms/ATOM.md")
+        .replace("{name}", name)
+        .replace("{folder}", &folder.display().to_string())
+}
+
+async fn write_guides(folder: &Path, name: &str) -> Result<()> {
+    tokio::fs::create_dir_all(folder.join("memory")).await?;
+    tokio::fs::write(folder.join("ATOM.md"), atom_md(name, folder)).await?;
+    tokio::fs::write(folder.join("CLAUDE.md"), "@ATOM.md\n@AGENTS.md\n").await?;
+    Ok(())
+}
+
+async fn read_identity(folder: &Path, fallback: &str) -> (String, String) {
+    let text = tokio::fs::read_to_string(folder.join("AGENTS.md"))
+        .await
+        .unwrap_or_default();
+    let (name, role) = identity(&text);
+    (
+        name.unwrap_or_else(|| fallback.to_owned()),
+        role.unwrap_or_default(),
+    )
+}
+
+/// `roster.md` beside the folders: every Atom with its session id, and the
+/// attached projects. A file rather than part of `ATOM.md`, since a session
+/// reads its instructions once and Atoms come and go while it runs.
+async fn write_roster(service: &Service) -> Result<()> {
+    let atoms = service.state.lock().await.atoms.clone();
+    let mut out = String::from(
+        "# Atoms\n\nHand a request to another Atom with `carbon session send <session id> \"…\"`.\n\n",
+    );
+    for atom in &atoms {
+        let (name, role) = read_identity(&service.folder(&atom.id), &atom.name).await;
+        let role = if role.is_empty() { "No role yet." } else { &role };
+        out.push_str(&format!("- **{name}** — {role} Session: `{}`\n", atom.session_id));
+    }
+    out.push_str("\n# Projects\n\nPass one of these to `carbon session new --project`.\n\n");
+    for project in crate::projects::list_projects().await.unwrap_or_default() {
+        out.push_str(&format!("- {} — `{}`\n", project.name, project.path));
+    }
+    tokio::fs::create_dir_all(service.root()).await?;
+    // Atomic, since Atoms read it while another write may be landing.
+    store::write_private_atomic(&service.root().join("roster.md"), out.as_bytes())?;
+    Ok(())
+}
+
+fn auto_or_first(harness: Harness) -> ApprovalPolicy {
+    let modes = &harness.controls().modes;
+    if modes.contains(&ApprovalPolicy::Auto) {
+        ApprovalPolicy::Auto
+    } else {
+        modes.first().copied().unwrap_or(ApprovalPolicy::Auto)
+    }
+}
+
+async fn default_model(harness: Harness) -> ModelId {
+    if harness == Harness::Codex {
+        crate::harness::codex::models::default_model().await
+    } else {
+        crate::models::default_model_for(harness).unwrap_or_default()
+    }
+}
+
+/// Opens the Atom's session with a first turn of its own, so the session
+/// exists before anyone messages it: routines and other Atoms address it by id.
+async fn bootstrap(service: &Service, atom: &Atom, prompt: &str) -> Result<()> {
+    let folder = service.folder(&atom.id);
+    let (name, _) = read_identity(&folder, &atom.name).await;
+    let outcome = session::manager()
+        .send_msg(
+            &atom.session_id,
+            prompt,
+            None,
+            &[],
+            &[],
+            &[],
+            atom.harness,
+            default_model(atom.harness).await,
+            None,
+            auto_or_first(atom.harness),
+            false,
+            &folder.to_string_lossy(),
+            None,
+            false,
+            None,
+            None,
+            true,
+            None,
+            false,
+            Some(&name),
+            Some(sender(atom, "Carbon")),
+            None,
+            &service.sink,
+        )
+        .await?;
+    if let Some(snapshot) = outcome.snapshot {
+        service
+            .sink
+            .emit(orchestration::SESSION_CREATED, &snapshot.index_item)?;
+    }
+    Ok(())
+}
+
+/// Marks a prompt Carbon wrote, so the transcript draws it as relayed rather
+/// than as something the user typed. The id is the Atom's own: there is no
+/// other session behind it to point at.
+fn sender(atom: &Atom, title: &str) -> MessageSender {
+    MessageSender {
+        session_id: atom.session_id.clone(),
+        title: title.to_owned(),
+        machine: None,
+    }
+}
+
+fn greeting(t: &Template) -> String {
+    let read = "Read ATOM.md and AGENTS.md in your folder: they say who you are and how Carbon runs you.";
+    if t.id == BLANK {
+        format!("{read} You have no role yet. Greet the user in one line and ask what they want you to do.")
+    } else {
+        format!("{read} Then greet the user in one or two short lines: your name and what you can do for them.")
+    }
+}
+
+/// Sends a prompt into an Atom's session on the picks its record holds. A
+/// running turn queues it, as a typed follow-up would.
+async fn deliver(service: &Service, atom: &Atom, prompt: &str, from: &str) -> Result<()> {
+    let item = store::get_session_index_item(&atom.session_id)
+        .await?
+        .context("This Atom's chat is gone. Reset it to start a new one.")?;
+    session::manager()
+        .send_msg(
+            &atom.session_id,
+            prompt,
+            None,
+            &[],
+            &[],
+            &[],
+            item.harness,
+            item.model.clone(),
+            item.effort,
+            item.permission_mode,
+            item.fast,
+            &item.cwd,
+            None,
+            false,
+            None,
+            None,
+            false,
+            None,
+            false,
+            None,
+            Some(sender(atom, from)),
+            None,
+            &service.sink,
+        )
+        .await?;
+    Ok(())
+}
+
+async fn create_atom(service: &Service, template_id: &str, harness: Harness, timezone: String) -> Result<Atom> {
+    let t = template(template_id)?;
+    ensure!(
+        crate::binpath::agent_available(harness).await,
+        "{} isn't installed on this machine.",
+        harness.label()
+    );
+    let now = Utc::now();
+    let routines = match t.routine {
+        Some((routine_name, prompt, schedule)) => {
+            let schedule = crate::automations::parse_schedule(schedule, timezone)?;
+            vec![Routine {
+                id: Uuid::now_v7().to_string(),
+                next_run: schedule.next(now)?,
+                spec: RoutineSpec {
+                    name: routine_name.into(),
+                    prompt: prompt.into(),
+                    schedule,
+                    check: None,
+                },
+                enabled: true,
+                check_hash: None,
+                last: None,
+            }]
+        }
+        None => Vec::new(),
+    };
+    let mut atom = Atom {
+        id: Uuid::now_v7().to_string(),
+        name: String::new(),
+        look: Uuid::new_v4().to_string(),
+        harness,
+        session_id: Uuid::now_v7().to_string(),
+        template: Some(t.id.into()),
+        created: now.to_rfc3339(),
+        routines,
+    };
+    // The name is picked under the state lock, or two quick creates from one
+    // template both take it and the roster's handoff targets turn ambiguous.
+    let draft = atom.clone();
+    let name = service
+        .update(move |s| {
+            let mut name = t.name.to_owned();
+            let mut n = 2;
+            while s.atoms.iter().any(|a| a.name == name) {
+                name = format!("{} {n}", t.name);
+                n += 1;
+            }
+            s.atoms.push(Atom {
+                name: name.clone(),
+                ..draft
+            });
+            s.seeded = true;
+            Ok(name)
+        })
+        .await?;
+    atom.name = name.clone();
+    let folder = service.folder(&atom.id);
+    let written = async {
+        write_guides(&folder, &name).await?;
+        tokio::fs::write(folder.join("AGENTS.md"), agents_md(&name, t)).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = written {
+        let id = atom.id.clone();
+        let _ = service
+            .update(move |s| {
+                s.atoms.retain(|a| a.id != id);
+                Ok(())
+            })
+            .await;
+        return Err(e);
+    }
+    write_roster(service).await?;
+    bootstrap(service, &atom, &greeting(t)).await?;
+    Ok(atom)
+}
+
+async fn view(service: &Service) -> Result<Inventory> {
+    let atoms = service.state.lock().await.atoms.clone();
+    let mut views = Vec::with_capacity(atoms.len());
+    for atom in atoms {
+        let folder = service.folder(&atom.id);
+        let (name, role) = read_identity(&folder, &atom.name).await;
+        views.push(AtomView {
+            id: atom.id,
+            name,
+            role,
+            look: atom.look,
+            harness: atom.harness,
+            session_id: atom.session_id,
+            folder: folder.to_string_lossy().into_owned(),
+            template: atom.template,
+            created: atom.created,
+            routines: atom.routines,
+        });
+    }
+    Ok(Inventory {
+        root: service.root().to_string_lossy().into_owned(),
+        atoms: views,
+    })
+}
+
+/// Loads the record and starts the routine clock. Never creates an Atom: the
+/// default one is made when the page first opens, so a server with no app
+/// spends nothing.
+pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
+    let mut state: State = store::read_json(&home.join("atoms.json")).await?;
+    state.seeded |= !state.atoms.is_empty();
+    SERVICE
+        .set(Service {
+            home: home.to_owned(),
+            state: Mutex::new(state),
+            sink,
+            running: Default::default(),
+        })
+        .map_err(|_| anyhow!("Atoms already started"))?;
+    let service = service()?;
+    // Rewritten so an update's guide reaches Atoms made before it.
+    for atom in service.state.lock().await.atoms.clone() {
+        let folder = service.folder(&atom.id);
+        let (name, _) = read_identity(&folder, &atom.name).await;
+        if let Err(e) = write_guides(&folder, &name).await {
+            eprintln!("[atoms guide] {e:#}");
+        }
+    }
+    let _ = write_roster(service).await;
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            tick(service).await;
+        }
+    });
+    Ok(())
+}
+
+async fn tick(service: &'static Service) {
+    let now = Utc::now();
+    let due: Vec<(String, String)> = service
+        .state
+        .lock()
+        .await
+        .atoms
+        .iter()
+        .flat_map(|a| {
+            a.routines
+                .iter()
+                .filter(|r| r.enabled && r.next_run.is_some_and(|t| t <= now))
+                .map(|r| (a.id.clone(), r.id.clone()))
+        })
+        .collect();
+    for (atom, routine) in due {
+        // A run still in flight keeps its due time, so this tick skips it and
+        // a later one fires it.
+        let Some(run) = claim_run(service, &routine) else {
+            continue;
+        };
+        // The cursor moves before the run, so a slow check is never claimed twice.
+        let claimed = service
+            .update(|s| {
+                let r = routine_mut(s, &atom, &routine)?;
+                r.next_run = r.spec.schedule.next(now)?;
+                Ok(())
+            })
+            .await;
+        if let Err(e) = claimed {
+            eprintln!("[atom routine claim] {e:#}");
+            continue;
+        }
+        tokio::spawn(async move {
+            let _run = run;
+            if let Err(e) = fire(service, &atom, &routine).await {
+                eprintln!("[atom routine] {e:#}");
+            }
+        });
+    }
+}
+
+fn routine_mut<'a>(state: &'a mut State, atom: &str, routine: &str) -> Result<&'a mut Routine> {
+    atom_mut(state, atom)?
+        .routines
+        .iter_mut()
+        .find(|r| r.id == routine)
+        .context("That routine no longer exists.")
+}
+
+/// Stable across Rust releases, unlike `DefaultHasher`, since it is saved.
+fn hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+async fn run_check(folder: &Path, command: &str) -> Result<String> {
+    let mut child = tokio::process::Command::new("/bin/sh");
+    child
+        .arg("-c")
+        .arg(command)
+        .current_dir(folder)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(CHECK_TIMEOUT, child.output())
+        .await
+        .map_err(|_| anyhow!("The check ran past 60s."))??;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        text.push_str(&format!(
+            "\n[exit {}] {}",
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(text)
+}
+
+/// One routine run: the check, when there is one, then the prompt.
+async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> {
+    let atom = service.atom(atom_id).await?;
+    let routine = atom
+        .routines
+        .iter()
+        .find(|r| r.id == routine_id)
+        .cloned()
+        .context("That routine no longer exists.")?;
+    let result: Result<(Outcome, Option<String>, Option<String>)> = async {
+        let mut prompt = routine.spec.prompt.clone();
+        let mut new_hash = None;
+        if let Some(check) = routine.spec.check.as_deref().filter(|c| !c.trim().is_empty()) {
+            let output = run_check(&service.folder(atom_id), check).await?;
+            let h = hash(&output);
+            new_hash = Some(h.clone());
+            match routine.check_hash.as_deref() {
+                None => return Ok((Outcome::Baseline, None, new_hash)),
+                Some(old) if old == h => return Ok((Outcome::Unchanged, None, new_hash)),
+                Some(_) => {}
+            }
+            let shown: String = output.chars().take(CHECK_OUTPUT).collect();
+            prompt.push_str(&format!(
+                "\n\nThe check `{check}` printed something new:\n\n```\n{shown}\n```"
+            ));
+        }
+        deliver(
+            service,
+            &atom,
+            &prompt,
+            &format!("Routine: {}", routine.spec.name),
+        )
+        .await?;
+        Ok((Outcome::Sent, None, new_hash))
+    }
+    .await;
+    let (outcome, detail, new_hash) = match result {
+        Ok(r) => r,
+        Err(e) => (Outcome::Failed, Some(format!("{e:#}")), None),
+    };
+    service
+        .update(|s| {
+            let r = routine_mut(s, atom_id, routine_id)?;
+            // A check edited mid-run has a fresh baseline coming; this run's
+            // hash is of the old command.
+            if new_hash.is_some() && r.spec.check == routine.spec.check {
+                r.check_hash = new_hash;
+            }
+            r.last = Some(RoutineRun {
+                at: Utc::now(),
+                outcome,
+                detail,
+            });
+            Ok(())
+        })
+        .await
+}
+
+/// Every Atom. The first call on a server that never had one makes the
+/// general one. `harness` is the agent the app would start a new task on.
+pub(crate) async fn list(harness: Option<Harness>, timezone: String) -> Result<Inventory, Fail> {
+    let service = service()?;
+    // Held across the create, or two pages opening at once make two.
+    let _first = FIRST.lock().await;
+    if !service.state.lock().await.seeded {
+        if let Some(harness) = harness {
+            create_atom(service, GENERAL, harness, timezone).await?;
+        }
+    }
+    Ok(view(service).await?)
+}
+
+/// A new Atom from a template; `blank` is one defined by talking to it.
+pub(crate) async fn create(template: String, harness: Harness, timezone: String) -> Result<String, Fail> {
+    Ok(create_atom(service()?, &template, harness, timezone).await?.id)
+}
+
+/// Renames by rewriting `AGENTS.md`'s heading, the one place the name is read from.
+pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
+    let service = service()?;
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(anyhow!("Enter a name.").into());
+    }
+    // First, so an id naming no Atom (or a path) never reaches the disk.
+    service.atom(&id).await?;
+    let path = service.folder(&id).join("AGENTS.md");
+    let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    let mut replaced = false;
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if !replaced && line.trim_start().starts_with("# ") {
+                replaced = true;
+                format!("# {name}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    let mut out = lines.join("\n");
+    if !replaced {
+        out = format!("# {name}\n\n{out}");
+    }
+    out.push('\n');
+    tokio::fs::write(&path, out).await.map_err(anyhow::Error::from)?;
+    let saved = name.clone();
+    service
+        .update(move |s| {
+            atom_mut(s, &id)?.name = saved;
+            Ok(())
+        })
+        .await?;
+    write_roster(service).await?;
+    Ok(())
+}
+
+/// A new face: another seed for the same character set.
+pub(crate) async fn change_look(id: String) -> Result<(), Fail> {
+    Ok(service()?
+        .update(|s| {
+            atom_mut(s, &id)?.look = Uuid::new_v4().to_string();
+            Ok(())
+        })
+        .await?)
+}
+
+/// Deletes the Atom, its chat and its folder. Sessions it started stay.
+pub(crate) async fn delete(id: String) -> Result<(), Fail> {
+    let service = service()?;
+    let atom = service.atom(&id).await?;
+    session::manager().delete(&atom.session_id).await?;
+    service
+        .update(|s| {
+            s.atoms.retain(|a| a.id != id);
+            Ok(())
+        })
+        .await?;
+    let folder = service.folder(&atom.id);
+    if folder.starts_with(service.root()) {
+        let _ = tokio::fs::remove_dir_all(folder).await;
+    }
+    write_roster(service).await?;
+    Ok(())
+}
+
+/// Starts a new chat for the Atom, optionally on another agent. Its folder,
+/// and so its role and memory, carry over; the old transcript is deleted.
+pub(crate) async fn reset(id: String, harness: Option<Harness>) -> Result<(), Fail> {
+    let service = service()?;
+    let old = service.atom(&id).await?;
+    let harness = harness.unwrap_or(old.harness);
+    if !crate::binpath::agent_available(harness).await {
+        return Err(anyhow!("{} isn't installed on this machine.", harness.label()).into());
+    }
+    let fresh = Uuid::now_v7().to_string();
+    let atom = service
+        .update(|s| {
+            let a = atom_mut(s, &id)?;
+            a.session_id = fresh;
+            a.harness = harness;
+            Ok(a.clone())
+        })
+        .await?;
+    if let Err(e) = session::manager().delete(&old.session_id).await {
+        eprintln!("[atom reset] could not delete the old chat: {e:#}");
+    }
+    write_roster(service).await?;
+    bootstrap(
+        service,
+        &atom,
+        "This is a fresh chat. Read ATOM.md and AGENTS.md in your folder, run `ls memory/`, then say in one line that you are back.",
+    )
+    .await?;
+    Ok(())
+}
+
+fn safe_relative(path: &str) -> Result<PathBuf> {
+    let p = Path::new(path);
+    let ok = path == "AGENTS.md"
+        || (p.starts_with("memory")
+            && p.components().count() == 2
+            && p.extension().is_some_and(|e| e == "md"));
+    ensure!(ok, "Only AGENTS.md and memory/*.md can be edited here.");
+    ensure!(
+        p.components()
+            .all(|c| matches!(c, std::path::Component::Normal(_))),
+        "That path leaves the Atom's folder."
+    );
+    Ok(p.to_owned())
+}
+
+/// `AGENTS.md` first, then memory newest first.
+pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
+    let service = service()?;
+    let folder = service.folder(&id);
+    service.atom(&id).await?;
+    let read = |path: PathBuf, rel: String| async move {
+        let meta = tokio::fs::metadata(&path).await.ok();
+        let modified = modified(&path).await;
+        let text = match meta {
+            Some(m) if m.len() <= MEMORY_FILE_MAX => tokio::fs::read_to_string(&path).await.ok(),
+            _ => None,
+        };
+        MemoryFile {
+            path: rel,
+            text,
+            modified,
+        }
+    };
+    let mut out = vec![read(folder.join("AGENTS.md"), "AGENTS.md".into()).await];
+    let mut facts = Vec::new();
+    if let Ok(mut dir) = tokio::fs::read_dir(folder.join("memory")).await {
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".md") {
+                facts.push(read(entry.path(), format!("memory/{name}")).await);
+            }
+        }
+    }
+    facts.sort_by(|a, b| b.modified.cmp(&a.modified));
+    out.extend(facts);
+    Ok(out)
+}
+
+/// The stamp `memory` reports for a file, `None` for one that isn't there.
+async fn modified(path: &Path) -> Option<String> {
+    let time = tokio::fs::metadata(path).await.ok()?.modified().ok()?;
+    Some(DateTime::<Utc>::from(time).to_rfc3339())
+}
+
+/// Writes `AGENTS.md` or one memory file. `None` deletes a memory file.
+/// `expected` is the stamp the reader's edit started from; a file the Atom has
+/// changed since is refused rather than overwritten.
+pub(crate) async fn write_memory(
+    id: String,
+    path: String,
+    text: Option<String>,
+    expected: Option<String>,
+) -> Result<(), Fail> {
+    let service = service()?;
+    service.atom(&id).await?;
+    let rel = safe_relative(&path)?;
+    let full = service.folder(&id).join(&rel);
+    if expected.is_some() && modified(&full).await != expected {
+        return Err(anyhow!(
+            "The Atom changed this file while you were editing. Copy your text, close the file and open it again."
+        )
+        .into());
+    }
+    match text {
+        Some(text) => {
+            tokio::fs::create_dir_all(full.parent().context("No parent folder")?)
+                .await
+                .map_err(anyhow::Error::from)?;
+            tokio::fs::write(&full, text).await.map_err(anyhow::Error::from)?;
+        }
+        None => {
+            if rel == Path::new("AGENTS.md") {
+                return Err(anyhow!("AGENTS.md can be edited, not deleted.").into());
+            }
+            tokio::fs::remove_file(&full).await.map_err(anyhow::Error::from)?;
+        }
+    }
+    if rel == Path::new("AGENTS.md") {
+        write_roster(service).await?;
+    }
+    Ok(())
+}
+
+/// Adds a routine, or replaces one's spec keeping its check baseline.
+pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: RoutineSpec) -> Result<String, Fail> {
+    if spec.name.trim().is_empty() || spec.prompt.trim().is_empty() {
+        return Err(anyhow!("Enter a name and a prompt.").into());
+    }
+    let now = Utc::now();
+    let next = spec.schedule.preview(now)?;
+    Ok(service()?
+        .update(|s| {
+            let a = atom_mut(s, &atom)?;
+            if let Some(id) = id {
+                let r = a
+                    .routines
+                    .iter_mut()
+                    .find(|r| r.id == id)
+                    .context("That routine no longer exists.")?;
+                if r.spec.check != spec.check {
+                    r.check_hash = None;
+                }
+                if r.spec.schedule != spec.schedule {
+                    r.next_run = Some(next);
+                }
+                r.spec = spec;
+                return Ok(id);
+            }
+            let id = Uuid::now_v7().to_string();
+            a.routines.push(Routine {
+                id: id.clone(),
+                spec,
+                enabled: true,
+                next_run: Some(next),
+                check_hash: None,
+                last: None,
+            });
+            Ok(id)
+        })
+        .await?)
+}
+
+pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> Result<(), Fail> {
+    let now = Utc::now();
+    Ok(service()?
+        .update(|s| {
+            let r = routine_mut(s, &atom, &id)?;
+            if enabled && !r.enabled {
+                r.next_run = r.spec.schedule.next(now)?;
+            }
+            r.enabled = enabled;
+            Ok(())
+        })
+        .await?)
+}
+
+pub(crate) async fn delete_routine(atom: String, id: String) -> Result<(), Fail> {
+    Ok(service()?
+        .update(|s| {
+            let a = atom_mut(s, &atom)?;
+            let before = a.routines.len();
+            a.routines.retain(|r| r.id != id);
+            if a.routines.len() == before {
+                bail!("That routine no longer exists.");
+            }
+            Ok(())
+        })
+        .await?)
+}
+
+/// Runs a routine now, check included, leaving its schedule alone.
+pub(crate) async fn run_routine(atom: String, id: String) -> Result<(), Fail> {
+    let service = service()?;
+    let Some(run) = claim_run(service, &id) else {
+        return Err(anyhow!("That routine is already running.").into());
+    };
+    tokio::spawn(async move {
+        let _run = run;
+        if let Err(e) = fire(service, &atom, &id).await {
+            eprintln!("[atom routine] {e:#}");
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_name_and_role_off_agents_md() {
+        let (name, role) = identity("# Atlas\n\nGeneral assistant.\n\n## Standing rules\n- x\n");
+        assert_eq!(name.as_deref(), Some("Atlas"));
+        assert_eq!(role.as_deref(), Some("General assistant."));
+    }
+
+    #[test]
+    fn the_check_hash_is_a_fixed_sha256() {
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn an_old_numeric_check_hash_reads_as_no_baseline() {
+        let r: Routine = serde_json::from_str(
+            r#"{"id":"r","name":"n","prompt":"p","check":"true","enabled":true,"nextRun":null,
+                "checkHash":17992210537947963818,
+                "schedule":{"frequency":"interval","timezone":"UTC","time":"00:00:00","date":null,"weekday":null,"every":5}}"#,
+        )
+        .unwrap();
+        assert_eq!(r.check_hash, None);
+    }
+
+    #[test]
+    fn a_record_from_before_seeding_reads_unseeded() {
+        let state: State = serde_json::from_str(r#"{"atoms":[]}"#).unwrap();
+        assert!(!state.seeded);
+    }
+
+    #[test]
+    fn a_blank_atom_has_no_role_yet() {
+        let t = template(BLANK).unwrap();
+        let (name, role) = identity(&agents_md("New Atom", t));
+        assert_eq!(name.as_deref(), Some("New Atom"));
+        assert_eq!(role, None);
+    }
+
+    #[test]
+    fn every_template_routine_parses() {
+        for t in TEMPLATES {
+            if let Some((_, _, schedule)) = t.routine {
+                crate::automations::parse_schedule(schedule, "UTC".into()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn only_agents_md_and_memory_files_are_writable() {
+        assert!(safe_relative("AGENTS.md").is_ok());
+        assert!(safe_relative("memory/2026-12-05-likes-short-replies.md").is_ok());
+        assert!(safe_relative("ATOM.md").is_err());
+        assert!(safe_relative("memory/../ATOM.md").is_err());
+        assert!(safe_relative("memory/a/b.md").is_err());
+        assert!(safe_relative("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn the_guide_names_the_atom_and_its_folder() {
+        let text = atom_md("Atlas", Path::new("/tmp/atoms/x"));
+        assert!(text.contains("Atlas"));
+        assert!(text.contains("/tmp/atoms/x"));
+    }
+}

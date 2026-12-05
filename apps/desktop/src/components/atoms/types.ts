@@ -1,0 +1,64 @@
+import type { Schedule } from "@/components/automations/types";
+import type { Harness, SessionIndexItem } from "@/types/events";
+
+/// Hand-written to match `atoms.rs`, like the automation types beside it.
+export type RoutineSpec = {
+  name: string;
+  prompt: string;
+  schedule: Schedule;
+  /** A shell command; the Atom wakes only when its output changes. */
+  check: string | null;
+};
+
+export type RoutineRun = {
+  at: string;
+  outcome: "sent" | "baseline" | "unchanged" | "failed";
+  detail: string | null;
+};
+
+export type Routine = RoutineSpec & {
+  id: string;
+  enabled: boolean;
+  nextRun: string | null;
+  last: RoutineRun | null;
+};
+
+export type Atom = {
+  id: string;
+  name: string;
+  role: string;
+  look: string;
+  harness: Harness;
+  sessionId: string;
+  folder: string;
+  template: string | null;
+  created: string;
+  routines: Routine[];
+};
+
+export type AtomInventory = { root: string; atoms: Atom[] };
+
+export type MemoryFile = { path: string; text: string | null; modified: string | null };
+
+export const TEMPLATES = [
+  { id: "blank", name: "Blank", blurb: "Tell it what to do. It writes its own role." },
+  { id: "reviewer", name: "Reviewer", blurb: "Reviews PRs and finished sessions, and sends findings back." },
+  { id: "triage", name: "Triage", blurb: "Sorts new issues and starts sessions on the ready ones." },
+  { id: "ops", name: "Ops", blurb: "Watches running sessions and nudges stuck work." },
+  { id: "briefing", name: "Briefing", blurb: "A weekday morning summary of sessions, PRs and issues." },
+  { id: "general", name: "General", blurb: "Answers questions and runs work across your projects." },
+] as const;
+
+/// True for a session that is an Atom's own chat, current or reset. Those
+/// live in the Atoms page and never in the Tasks sidebar.
+export function isAtomSession(item: Pick<SessionIndexItem, "projectPath">, root: string | null): boolean {
+  return !!root && item.projectPath.startsWith(root + "/");
+}
+
+/// What a session an Atom started looks like from the Atom's side.
+export type AtomTask = {
+  item: SessionIndexItem;
+  waiting: boolean;
+  running: boolean;
+  pr: "open" | "draft" | "merged" | null;
+};
