@@ -25,6 +25,11 @@
   "images": { "binding": "IMAGES" },
   // Plain settings Vercel holds too. Secrets are stored on the worker itself:
   // scripts/cloudflare-secrets.mjs.
-  "vars": { "CARBON_GAME_REWARD_INBOX": "crew@carbonhq.sh" },
+  "vars": {
+    "CARBON_GAME_REWARD_INBOX": "crew@carbonhq.sh",
+    "CLOUDFLARE_ACCOUNT_ID": "6ef2f63b419136eed4d57d84700cbc30",
+    "SHOWCASE_R2_BUCKET": "carbon-showcase",
+    "SHOWCASE_PUBLIC_URL": "https://pub-efeffef276894a29a728ccbb1eb53a5a.r2.dev"
+  },
   "observability": { "enabled": true }
 }

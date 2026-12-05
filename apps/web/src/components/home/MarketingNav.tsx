@@ -3,13 +3,15 @@
 import Image from "next/image";
 import { useEffect, useRef } from "react";
 import { AppleGlyph } from "@/components/AppleGlyph";
-import { SiteLinks } from "./SiteLinks";
+import { SiteLinks, type SitePage } from "./SiteLinks";
 import styles from "./marketing-nav.module.css";
 
 /// The site's top bar, transparent over the same progressive blur the homepage
 /// draws under its nav, so every page's edge reads alike. Over the white footer
 /// it takes the light look, as the homepage's nav does.
-export function MarketingNav({ currentPage }: { currentPage?: "changelog" | "roadmap" }) {
+/// `tone="light"` is for a page that is light whatever the scheme and has no
+/// footer to switch over.
+export function MarketingNav({ currentPage, tone }: { currentPage?: SitePage; tone?: "light" }) {
   const header = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function MarketingNav({ currentPage }: { currentPage?: "changelog" | "roa
   }, []);
 
   return (
-    <header ref={header} className="group sticky top-0 z-50 grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-[clamp(20px,3vw,40px)] text-[#f2f2ef] max-[760px]:h-24 max-[760px]:grid-cols-[1fr_auto] max-[760px]:grid-rows-[52px_44px] light:text-[#0e0e0e] data-[tone=light]:text-[#0e0e0e]">
+    <header ref={header} data-tone={tone} className="group sticky top-0 z-50 grid h-[68px] grid-cols-[1fr_auto_1fr] items-center px-[clamp(20px,3vw,40px)] text-[#f2f2ef] max-[760px]:h-24 max-[760px]:grid-cols-[1fr_auto] max-[760px]:grid-rows-[52px_44px] light:text-[#0e0e0e] data-[tone=light]:text-[#0e0e0e]">
       <div aria-hidden="true" className={`${styles.edge} bg-linear-to-b from-black/55 to-black/0 light:from-white/55 light:to-white/0 group-data-[tone=light]:from-white/55 group-data-[tone=light]:to-white/0`}>
         <i /><i /><i />
       </div>

@@ -14,7 +14,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   for (const file of globSync("**/page.{js,jsx,ts,tsx}", { cwd: "src/app" })) {
     const route = file.split("/").slice(0, -1).filter((segment) => !routeGroup.test(segment));
-    if (unindexedSections.has(route[0]) || route.some((segment) => nonPageSegment.test(segment))) {
+    if (unindexedSections.has(route[0]) || route.includes("admin") || route.some((segment) => nonPageSegment.test(segment))) {
       continue;
     }
 
