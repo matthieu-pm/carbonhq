@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Popover } from "radix-ui";
 import { RefreshCw, X } from "lucide-react";
 import { Cog6ToothIcon } from "@heroicons/react/16/solid";
@@ -6,6 +6,7 @@ import { Cog6ToothIcon } from "@heroicons/react/16/solid";
 import AgentIcon from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useBrowserCut } from "@/hooks/useBrowserCut";
 import { useSubscriptionUsage } from "@/hooks/useSubscriptionUsage";
 import { combinedRemaining, resetLabel, subscriptionRemaining, usageColor } from "@/lib/subscriptionUsage";
 import { cn } from "@/lib/utils";
@@ -66,6 +67,16 @@ export default function SubscriptionUsageButton({ onAccounts }: { onAccounts: ()
   const [open, setOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const heading = useId();
+  const [card, setCard] = useState<HTMLDivElement | null>(null);
+  useBrowserCut(card, open);
+  // A click on the browser page lands in Chromium, never in this document,
+  // so Radix's outside-click never fires; the webview losing focus does.
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("blur", close);
+    return () => window.removeEventListener("blur", close);
+  }, [open]);
   const { percent, count } = combinedRemaining(error ? [] : rows, now);
   const shown = percent === null ? null : Math.floor(percent);
   const excluded = rows.length - count;
@@ -89,6 +100,7 @@ export default function SubscriptionUsageButton({ onAccounts }: { onAccounts: ()
       </Tooltip>
       <Popover.Portal>
         <Popover.Content
+          ref={setCard}
           align="end" side="right" sideOffset={10} collisionPadding={12}
           aria-labelledby={heading}
           className="z-50 flex max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-24px)] origin-(--radix-popover-content-transform-origin) flex-col overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-md outline-none backdrop-blur-xl"

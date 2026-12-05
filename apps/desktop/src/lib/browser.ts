@@ -803,6 +803,23 @@ export function setBrowserHole(next: Hole | null) {
   holeFrame = requestAnimationFrame(present);
 }
 
+type Cut = { x: number; y: number; width: number; height: number; radius: number };
+let cut: Cut | null = null;
+
+/// Where a popover from outside the pane sits over the page, in CSS pixels,
+/// or `null` once it closes. Cut away like the composer, so the page stays
+/// live under it instead of freezing behind a still the way a modal does.
+export function setBrowserCut(next: Cut | null) {
+  const same =
+    next === cut ||
+    (!!next && !!cut && next.x === cut.x && next.y === cut.y && next.width === cut.width &&
+      next.height === cut.height && next.radius === cut.radius);
+  if (same) return;
+  cut = next;
+  cancelAnimationFrame(holeFrame);
+  holeFrame = requestAnimationFrame(present);
+}
+
 let sidebarRect: DOMRectReadOnly | null = null;
 
 export function setBrowserSidebarRect(rect: DOMRectReadOnly | null) {
@@ -917,6 +934,7 @@ function present() {
         radius: hole.radius * z,
         orb: hole.orb && { x: hole.orb.x * z, y: hole.orb.y * z, diameter: hole.orb.diameter * z },
       },
+      cut: cut && { x: cut.x * z, y: cut.y * z, width: cut.width * z, height: cut.height * z, radius: cut.radius * z },
     })
       .catch(() => undefined)
       .then(() => {
