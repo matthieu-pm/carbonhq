@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "@/lib/showcase";
 
 const TOKEN_KEY = "showcase-admin-token";
@@ -69,6 +69,60 @@ function Row({ project, busy, act }: { project: Project; busy: boolean; act: (ch
   );
 }
 
+/// The form for a project typed in by hand. It lands under Pending, so the
+/// screenshot is taken by Approve like any other.
+function AddDialog({ add, onClose }: { add: (fields: Record<string, string>) => Promise<string | undefined>; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const el = dialog.current!;
+    if (!el.open) el.showModal();
+  }, []);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+    setSending(true);
+    setError("");
+    const failed = await add(fields);
+    setSending(false);
+    if (failed) setError(failed);
+    else dialog.current?.close();
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+      aria-labelledby="add-project-title"
+      className="m-auto w-[min(420px,calc(100vw-32px))] rounded-xl bg-white p-0 text-[#0c0c0e] shadow-[0_24px_80px_rgb(0_0_0/22%),0_0_0_1px_rgb(0_0_0/6%)] backdrop:bg-black/25"
+    >
+      <form onSubmit={submit} className="flex flex-col gap-3 p-5">
+        <h2 id="add-project-title" className="text-[17px] font-medium">
+          Add project
+        </h2>
+        <input name="url" required autoFocus inputMode="url" aria-label="Project URL" placeholder="https://project.com" maxLength={200} className={FIELD} />
+        <input name="name" required aria-label="Name" placeholder="Name" maxLength={60} className={FIELD} />
+        <input name="credit" aria-label="Made by" placeholder="Made by (optional)" maxLength={40} className={FIELD} />
+        {error && <p role="alert" className="text-[14px] text-[#a11f15]">{error}</p>}
+        <div className="mt-1 flex justify-end gap-2">
+          <button type="button" onClick={() => dialog.current?.close()} className={QUIET}>
+            Cancel
+          </button>
+          <button type="submit" disabled={sending} className={FILLED}>
+            {sending ? "Adding…" : "Add"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 /// Approves, rejects and edits showcase projects. The token is checked by the
 /// server on every request; this page only remembers it for the tab.
 export function Admin() {
@@ -76,9 +130,10 @@ export function Admin() {
   const [listing, setListing] = useState<Listing>();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
 
-  const call = useCallback(async (secret: string, change?: object) => {
-    setError("");
+  /// Sends one request and answers the error sentence, or nothing on success.
+  const request = useCallback(async (secret: string, change?: object): Promise<string | undefined> => {
     try {
       const response = await fetch("/api/showcase/admin", {
         method: change ? "POST" : "GET",
@@ -87,19 +142,26 @@ export function Admin() {
       });
       const body = (await response.json()) as Listing & { error?: string };
       if (!response.ok) {
-        setError(body.error ?? `The server answered ${response.status}.`);
         if (response.status === 401) {
           sessionStorage.removeItem(TOKEN_KEY);
           setListing(undefined);
         }
-        return;
+        return body.error ?? `The server answered ${response.status}.`;
       }
       sessionStorage.setItem(TOKEN_KEY, secret);
       setListing(body);
     } catch {
-      setError("The server could not be reached.");
+      return "The server could not be reached.";
     }
   }, []);
+
+  const call = useCallback(
+    async (secret: string, change?: object) => {
+      setError("");
+      setError((await request(secret, change)) ?? "");
+    },
+    [request],
+  );
 
   useEffect(() => {
     const saved = sessionStorage.getItem(TOKEN_KEY);
@@ -137,7 +199,14 @@ export function Admin() {
   return (
     <main className="min-h-screen bg-[#f3f3f4] px-5 py-12 font-sans text-[#0c0c0e] antialiased">
       <div className="mx-auto max-w-[760px]">
-        <h1 className="text-[28px] leading-8 tracking-[-0.03em]">Showcase admin</h1>
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="text-[28px] leading-8 tracking-[-0.03em]">Showcase admin</h1>
+          {listing && (
+            <button type="button" onClick={() => setAdding(true)} className={FILLED}>
+              Add project
+            </button>
+          )}
+        </div>
         {error && <p role="alert" className="mt-4 rounded-[8px] bg-[#c4281c]/10 px-3 py-2 text-[14px] text-[#a11f15]">{error}</p>}
         {!listing ? (
           <form
@@ -159,6 +228,7 @@ export function Admin() {
                 Approving needs these set on the server: {listing.missing.join(", ")}.
               </p>
             )}
+            {adding && <AddDialog add={(fields) => request(token, { ...fields, action: "add" })} onClose={() => setAdding(false)} />}
             {section("Pending", listing.projects.filter((p) => p.status === "pending"), "Nothing is waiting.")}
             {section("Approved", listing.projects.filter((p) => p.status === "approved"), "Nothing is approved yet.")}
           </>
