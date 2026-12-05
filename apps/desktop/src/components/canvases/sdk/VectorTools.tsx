@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useContext, useEffect, useMemo, useRef, type RefObject } from "react";
+import { VectorEdit } from "../vectorEditState";
 import type { Document, Layer } from "@/components/canvases/document";
 import { VectorOverlay, type Tool as BoardTool, type VectorControls } from "../VectorOverlay";
 import { rotate, sub } from "../vectorEdit";
@@ -35,6 +36,7 @@ export function VectorTools({
   api: CanvasSdkApi;
 }) {
   const controls = useRef<VectorControls>(null);
+  const edit = useContext(VectorEdit)!;
   const layer = soleLayer(doc, selected);
   const pointEditing = !!layer?.path && editing === layer.id;
   const latest = useRef({ doc, tool, locked, pointEditing });
@@ -79,7 +81,7 @@ export function VectorTools({
     const dblclick = (e: MouseEvent) => {
       if (latest.current.locked) return;
       const hit = layerAt(e.target);
-      const onPoint = (e.target as Element).closest?.("[data-vpoint]");
+      const onPoint = (e.target as Element).closest?.("[data-vpoint],[data-vseg]");
       if (!onPoint && !(hit?.path && latest.current.tool === "select")) return;
       controls.current?.double(e as unknown as Parameters<VectorControls["double"]>[0], hit);
       e.stopPropagation();
@@ -120,6 +122,7 @@ export function VectorTools({
       page={page}
       editing={pointEditing}
       setEditing={(on, id) => api.edit(on ? (id ?? layer?.id ?? null) : null)}
+      edit={edit}
     />
   );
 }

@@ -44,8 +44,17 @@ import {
   Type,
   Undo2,
   Video,
+  Lasso as LassoIcon,
+  PaintBucket,
+  Spline,
+  Scissors,
+  Eraser,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { createVectorEdit, useVectorEdit, VectorEdit, type EditTool } from "../vectorEditState";
+import { mirrorOf, networkOf, setMirror, translateVertices, type Mirror, type Network } from "../vectorNetwork";
+import { networkLayer, rotate as turn, sub as minus } from "../vectorEdit";
 import { boardLayerStyle, degrees, percent, pixels, resolve, uid, type Document, type Layer } from "@/components/canvases/document";
 import {
   columnsValue,
@@ -151,12 +160,20 @@ export function EditorRoot({
   }) {
   const handle = usePrimitive(canvasEditor, { document, onDocumentChange, onUndo, onRedo, locked, canAsk, view, openLayers, onOpenLayersChange });
   const api = handle.api;
+  const [vectorEdit] = useState(createVectorEdit);
   if (apiRef) apiRef.current = api;
   return usePart(
     handle,
     "root",
     {},
-    { ...props, children: (state) => <EditorState.Provider value={{ ...state, api, locked }}>{children}</EditorState.Provider> },
+    {
+      ...props,
+      children: (state) => (
+        <EditorState.Provider value={{ ...state, api, locked }}>
+          <VectorEdit.Provider value={vectorEdit}>{children}</VectorEdit.Provider>
+        </EditorState.Provider>
+      ),
+    },
     "section",
   );
 }
@@ -177,10 +194,12 @@ export function EditorNav() {
  * `extra` adds the host's own buttons after the tools.
  */
 export function EditorStage({ history, file, extra }: { file: CanvasFile; history: { undo: boolean; redo: boolean }; extra?: ReactNode }) {
-  const { tool, api, locked } = useEditor();
+  const { tool, api, locked, doc, editing } = useEditor();
+  const pointEditing = !!editing && !!byId(doc).get(editing)?.path;
   return (
     <>
       {tool !== "Ask" && <Tools tool={tool} history={locked ? { undo: false, redo: false } : history} locked={locked} api={api} extra={extra} />}
+      {pointEditing && tool !== "Ask" && <VectorEditBar tool={tool} api={api} locked={locked} />}
       <Board file={file} />
     </>
   );
@@ -191,10 +210,10 @@ export function EditorStage({ history, file, extra }: { file: CanvasFile; histor
  * input. `actions` sit beside one selected layer's kind: what the host can do with it, like export.
  */
 export function EditorInspector({ actions }: { actions?: ReactNode }) {
-  const { doc, page, selected, api, locked } = useEditor();
+  const { doc, page, selected, api, locked, editing } = useEditor();
   return (
     <div className="cs-inspector-body" inert={locked}>
-      <Inspector key={locked ? "locked" : "editable"} doc={doc} page={page} selected={selected} api={api} actions={actions} />
+      <Inspector key={locked ? "locked" : "editable"} doc={doc} page={page} selected={selected} editing={editing} api={api} actions={actions} />
     </div>
   );
 }
@@ -322,6 +341,58 @@ function Tools({ tool, history, locked, api, extra }: { tool: Tool; history: { u
         </ToolbarButton>
       </ToolbarGroup>
       <Zoom />
+    </Toolbar>
+  );
+}
+
+const editTools: { tool: EditTool; label: string; hint?: ReactNode; Icon: LucideIcon }[] = [
+  { tool: "move", label: "Move", hint: <Shortcut keys="V" />, Icon: MousePointer2 },
+  { tool: "lasso", label: "Lasso", hint: <Shortcut keys="Q" />, Icon: LassoIcon },
+  { tool: "paint", label: "Paint", hint: <Shortcut keys="B" />, Icon: PaintBucket },
+  { tool: "bend", label: "Bend", hint: <>hold <Shortcut keys="⌘" /></>, Icon: Spline },
+  { tool: "cut", label: "Cut", Icon: Scissors },
+  { tool: "erase", label: "Erase", Icon: Eraser },
+];
+
+/** Point editing's own tools, under the main bar while a vector is open for editing, as Figma's edit bar. */
+function VectorEditBar({ tool, api, locked }: { tool: Tool; api: Api; locked: boolean }) {
+  const [state, store] = useVectorEdit();
+  return (
+    <Toolbar className="cs-toolbar cs-vector-bar" aria-label="Vector edit tools">
+      <ToggleGroup
+        value={tool === "Pen" ? [] : [state.tool]}
+        onValueChange={(v) => {
+          if (!v[0]) return;
+          store.set({ tool: v[0] as EditTool });
+          if (tool !== "select") api.setTool("select");
+        }}
+        className="cs-tool-group"
+      >
+        {editTools.map(({ tool: t, label, hint, Icon }) => (
+          <Tooltip key={t}>
+            <TooltipTrigger asChild>
+              <Toggle value={t} aria-label={label} className="cs-tool cs-tool-labelled" disabled={locked}>
+                <Icon size={15} />
+                <span>{label}</span>
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>
+              {label} {hint}
+            </TooltipContent>
+          </Tooltip>
+        ))}
+      </ToggleGroup>
+      <ToolbarSeparator className="cs-tool-sep" />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <ToolbarButton className="cs-tool" aria-label="Done" onClick={() => api.edit(null)}>
+            <X size={16} />
+          </ToolbarButton>
+        </TooltipTrigger>
+        <TooltipContent>
+          Done <Shortcut keys="⏎" />
+        </TooltipContent>
+      </Tooltip>
     </Toolbar>
   );
 }
@@ -821,7 +892,7 @@ function useRendered(api: Api, id: string, doc: Document) {
   return size;
 }
 
-function Inspector({ doc, page, selected, api, actions }: { doc: Document; page: string; selected: string[]; api: Api; actions?: ReactNode }) {
+function Inspector({ doc, page, selected, editing, api, actions }: { doc: Document; page: string; selected: string[]; editing: string | null; api: Api; actions?: ReactNode }) {
   const tree = useMemo(() => pageLayers(doc.elements, page), [doc.elements, page]);
   if (!selected.length) {
     const current = doc.pages.find(p => p.id === page);
@@ -858,8 +929,14 @@ function Inspector({ doc, page, selected, api, actions }: { doc: Document; page:
           </Field>
         )}
       </section>
-      <PositionSection doc={doc} selected={selected} api={api} />
-      {!many && <LayoutSection key={layer.id} doc={doc} layer={layer} api={api} />}
+      {!many && layer.path && editing === layer.id ? (
+        <VectorPointSection layer={layer} api={api} />
+      ) : (
+        <>
+          <PositionSection doc={doc} selected={selected} api={api} />
+          {!many && <LayoutSection key={layer.id} doc={doc} layer={layer} api={api} />}
+        </>
+      )}
       {!many && layer.kind === "Text" && <TypographySection key={"type:" + layer.id} layer={layer} doc={doc} change={api.write} />}
       {many ? (
         <MultiLayerInspector key={selected.join()} doc={doc} tree={tree} layers={selected.flatMap((id) => layers.get(id) ?? [])}
@@ -984,6 +1061,121 @@ function PositionSection({ doc, selected, api }: { doc: Document; selected: stri
           </Field>
         </>
       )}
+    </Section>
+  );
+}
+
+/** Figma's three mirroring glyphs: handles apart, in line, and in line at equal length. */
+const mirrors: { mode: Mirror; label: string; glyph: ReactNode }[] = [
+  { mode: "none", label: "No mirroring", glyph: <path d="M2 11 L7 9 L12 3" /> },
+  { mode: "angle", label: "Mirror angle", glyph: <path d="M2 12 L14 5" /> },
+  { mode: "length", label: "Mirror angle and length", glyph: <path d="M2 11 L14 5" /> },
+];
+const mirrorDot: Record<Mirror, [number, number]> = { none: [7, 9], angle: [5.4, 10], length: [8, 8] };
+/** One value when every item agrees, NaN otherwise, which the number fields draw blank. */
+const common = (values: number[]) => (values.length && values.every((v) => Math.abs(v - values[0]) < 1e-6) ? values[0] : NaN);
+
+/**
+ * The inspector while points are being edited: where the picked points sit in the layer's parent,
+ * alignment between them, their mirroring and their corner radius. With nothing picked the radius
+ * applies to every corner, as Figma's does.
+ */
+function VectorPointSection({ layer, api }: { layer: Layer; api: Api }) {
+  const [state] = useVectorEdit();
+  const net = useMemo(() => networkOf(layer.path!), [layer.path]);
+  const ids = state.vertices.filter((i) => i < net.vertices.length);
+  const { width: w, height: h } = layer.path!;
+  const angle = degrees(layer.style.rotate);
+  const toParent = (p: { x: number; y: number }) => {
+    const q = turn(minus(p, { x: w / 2, y: h / 2 }), angle);
+    return { x: layer.x + w / 2 + q.x, y: layer.y + h / 2 + q.y };
+  };
+  const toLocal = (p: { x: number; y: number }) => {
+    const q = turn({ x: p.x - layer.x - w / 2, y: p.y - layer.y - h / 2 }, -angle);
+    return { x: q.x + w / 2, y: q.y + h / 2 };
+  };
+  const write = (change: (n: Network) => void, group?: string) => {
+    const next = structuredClone(net);
+    change(next);
+    api.write((d) => update(d, layer.id, (l) => networkLayer(l, next)), group);
+  };
+  const placed = ids.map((i) => toParent(net.vertices[i]));
+  const moveTo = (axis: "x" | "y", value: (i: number) => number) =>
+    write((n) =>
+      ids.forEach((i, k) => {
+        const target = toLocal({ ...placed[k], [axis]: value(k) });
+        translateVertices(n, new Set([i]), minus(target, n.vertices[i]));
+      }),
+    );
+  const align = (axis: "x" | "y", place: Place) => {
+    const values = placed.map((p) => p[axis]);
+    const lo = Math.min(...values),
+      hi = Math.max(...values);
+    moveTo(axis, () => (place === "start" ? lo : place === "end" ? hi : (lo + hi) / 2));
+  };
+  const corners = ids.length ? ids : net.vertices.map((_, i) => i);
+  const mirrorable = ids.filter((i) => net.segments.filter((g) => g.a === i || g.b === i).length === 2);
+  const mirror = mirrorable.length && mirrorable.every((i) => mirrorOf(net, i) === mirrorOf(net, mirrorable[0])) ? mirrorOf(net, mirrorable[0]) : null;
+  const group = (axis: "x" | "y", items: typeof alignX) => (
+    <ToolbarGroup className="cs-seg">
+      {items.map(({ place, label, Icon }) => (
+        <ToolbarButton key={place} className="cs-icon" aria-label={label} disabled={ids.length < 2} onClick={() => align(axis, place)}>
+          <Icon size={15} />
+        </ToolbarButton>
+      ))}
+    </ToolbarGroup>
+  );
+  return (
+    <Section title="Points">
+      <Field label="Alignment">
+        <Toolbar className="cs-pair" aria-label="Point alignment">
+          {group("x", alignX)}
+          {group("y", alignY)}
+        </Toolbar>
+      </Field>
+      <Field label="Position">
+        <div className="cs-pair">
+          <Num label="X" value={common(placed.map((p) => p.x))} disabled={!ids.length} onCommit={(x) => moveTo("x", () => x)} />
+          <Num label="Y" value={common(placed.map((p) => p.y))} disabled={!ids.length} onCommit={(y) => moveTo("y", () => y)} />
+        </div>
+      </Field>
+      <Field label="Mirroring">
+        <ToggleGroup
+          className="cs-seg cs-mirroring"
+          aria-label="Mirroring"
+          value={mirror ? [mirror] : []}
+          onValueChange={(v) => v[0] && write((n) => mirrorable.forEach((i) => setMirror(n, i, v[0] as Mirror)))}
+        >
+          {mirrors.map(({ mode, label, glyph }) => (
+            <Tooltip key={mode}>
+              <TooltipTrigger asChild>
+                <Toggle value={mode} className="cs-icon" aria-label={label} disabled={!mirrorable.length}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
+                    {glyph}
+                    <circle cx={mirrorDot[mode][0]} cy={mirrorDot[mode][1]} r="1.6" fill="currentColor" stroke="none" />
+                  </svg>
+                </Toggle>
+              </TooltipTrigger>
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+          ))}
+        </ToggleGroup>
+      </Field>
+      <Field label="Corner radius">
+        <Num
+          label="◜"
+          value={common(corners.map((i) => net.vertices[i].radius ?? 0))}
+          min={0}
+          onCommit={(r) =>
+            write((n) =>
+              corners.forEach((i) => {
+                if (r > 0) n.vertices[i].radius = r;
+                else delete n.vertices[i].radius;
+              }),
+            )
+          }
+        />
+      </Field>
     </Section>
   );
 }

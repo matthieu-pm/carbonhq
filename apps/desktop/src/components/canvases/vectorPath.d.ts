@@ -1,7 +1,8 @@
 export type Point = { x: number; y: number };
 export type PathPoint = Point & { in: Point | null; out: Point | null };
 export type Subpath = { closed: boolean; points: PathPoint[] };
-export type VectorPath = { d: string; width: number; height: number; fillRule: "nonzero" | "evenodd" };
+/** `network`, when its hash matches `d`, is the vector network `d` was generated from; see vectorNetwork.js. */
+export type VectorPath = { d: string; width: number; height: number; fillRule: "nonzero" | "evenodd"; network?: import("./vectorNetwork").StoredNetwork };
 export function normalizePath(d: string): string;
 export function parsePath(d: string): Subpath[];
 export function serializePath(paths: Subpath[]): string;

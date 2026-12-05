@@ -1,4 +1,5 @@
 import { transformPath } from "./vectorPath.js";
+import { hasNetwork, stored, transformNetwork } from "./vectorNetwork.js";
 import { degrees, flowDisplay, resolve, type Document, type Layer, type Token } from "./document";
 
 export type Flow = "free" | "vertical" | "horizontal" | "grid";
@@ -254,12 +255,12 @@ export function flipVector(l: Layer, horizontal: boolean): Layer {
   const angle = -degrees(l.style.rotate);
   // Regular stars and polygons are horizontally symmetric. Keep their generated path editable.
   if (l.shape) return { ...l, style: { ...l.style, rotate: rotated("0deg", angle + (horizontal ? 0 : 180)) } };
-  const { d, width, height } = l.path;
-  return {
-    ...l,
-    style: { ...l.style, rotate: rotated("0deg", angle) },
-    path: { ...l.path, d: transformPath(d, horizontal ? [-1, 0, 0, 1, width, 0] : [1, 0, 0, -1, 0, height]) },
-  };
+  const { d, width, height, network } = l.path;
+  const matrix: [number, number, number, number, number, number] = horizontal ? [-1, 0, 0, 1, width, 0] : [1, 0, 0, -1, 0, height];
+  const path = network && hasNetwork(l.path)
+    ? { ...l.path, ...stored(transformNetwork(network, matrix)) }
+    : { ...l.path, d: transformPath(d, matrix) };
+  return { ...l, style: { ...l.style, rotate: rotated("0deg", angle) }, path };
 }
 
 export function gapPatch(style: Style, tokens: Token[], index: 0 | 1, value: string): Style {

@@ -1,3 +1,5 @@
+import { hasNetwork, stored, transformNetwork } from "./vectorNetwork.js";
+
 const numeric = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 const arity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7 };
 
@@ -255,10 +257,9 @@ export function rebasePath(d) {
 export function resizePath(path, width, height) {
   if (![width, height].every((n) => Number.isFinite(n) && n > 0))
     throw Error("Vector dimensions must be positive pixel lengths.");
-  return {
-    ...path,
-    d: transformPath(path.d, [width / path.width, 0, 0, height / path.height, 0, 0]),
-    width,
-    height,
-  };
+  const matrix = [width / path.width, 0, 0, height / path.height, 0, 0];
+  // The network scales with it and writes `d` again, so corner radii keep their size.
+  if (hasNetwork(path)) return { ...path, ...stored(transformNetwork(path.network, matrix)), width, height };
+  const { network: _stale, ...rest } = path;
+  return { ...rest, d: transformPath(path.d, matrix), width, height };
 }

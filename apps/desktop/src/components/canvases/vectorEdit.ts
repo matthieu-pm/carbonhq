@@ -1,5 +1,6 @@
 import { degrees, newLayer, type Layer } from "./document";
-import { parsePath, rebasePath, serializePath, type Point, type PathPoint, type Subpath } from "./vectorPath";
+import { parsePath, pathBounds, type Point, type PathPoint, type Subpath } from "./vectorPath";
+import { fromSubpaths, stored, toPath, transformNetwork, type Network } from "./vectorNetwork";
 
 export const add = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y });
 export const sub = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y });
@@ -67,7 +68,18 @@ export function split(a: PathPoint, b: PathPoint, t: number) {
   return { ...mix(incoming, outgoing, t), in: incoming, out: outgoing };
 }
 export function editedLayer(layer: Layer, paths: Subpath[]): Layer {
-  const { x, y, d, width, height } = rebasePath(serializePath(paths));
+  return networkLayer(layer, fromSubpaths(paths, layer.path?.fillRule));
+}
+
+/**
+ * The layer drawing `net`, given in the layer's current path units: the path is rebased to its
+ * own bounds and the layer moves by as much, turned by its rotation, so nothing shifts on screen.
+ */
+export function networkLayer(layer: Layer, net: Network): Layer {
+  const { x, y, w, h } = pathBounds(toPath(net).d);
+  const { d, network } = stored(transformNetwork(net, [1, 0, 0, 1, -x, -y]));
+  const width = w || 1,
+    height = h || 1;
   const half = {
     x: (width - layer.path!.width) / 2,
     y: (height - layer.path!.height) / 2,
@@ -77,7 +89,7 @@ export function editedLayer(layer: Layer, paths: Subpath[]): Layer {
     ...layer,
     ...add(layer, shift),
     shape: undefined,
-    path: { ...layer.path!, d, width, height },
+    path: { ...layer.path!, d, network, width, height },
     style: { ...layer.style, width: width + "px", height: height + "px" },
   };
 }

@@ -1,6 +1,7 @@
 import { segments, gradientStops } from "./textRuns.js";
 import { exportBoxes } from "./svgLayout.js";
 import { resolve } from "./model.js";
+import { pathFill } from "./vectorNetwork.js";
 
 const escape = (s) =>
   String(s).replace(
@@ -140,18 +141,25 @@ export function exportSvg(doc, layerId, measured) {
       common.filter = "url(#" + id + ")";
     }
     const fillAttrs = { fill: paint, "fill-opacity": f.opacity };
-    if (layer.path)
-      return element("path", {
-        ...common,
-        ...fillAttrs,
-        d: layer.path.d,
-        "fill-rule": layer.path.fillRule,
+    if (layer.path) {
+      const strokeAttrs = {
         stroke: s.color,
         "stroke-width": s.width,
         "stroke-linecap": s.cap,
         "stroke-linejoin": s.join,
         "stroke-dasharray": s.dash,
-      });
+      };
+      const filled = pathFill(layer.path);
+      if (filled.d === layer.path.d)
+        return element("path", { ...common, ...fillAttrs, d: filled.d, "fill-rule": filled.rule, ...strokeAttrs });
+      // A network fills its regions, which need not follow the stroked path.
+      return element(
+        "g",
+        common,
+        (filled.d ? element("path", { ...fillAttrs, d: filled.d, "fill-rule": filled.rule }) : "") +
+          element("path", { d: layer.path.d, fill: "none", ...strokeAttrs }),
+      );
+    }
     const rect = {
       width: w,
       height: h,
