@@ -92,6 +92,8 @@ export type CanvasEditorOptions = {
 };
 
 type State = {
+  /** Moves with every document taken in; see `derive`. */
+  rev: number;
   doc: Document;
   page: string;
   tool: Tool;
@@ -154,7 +156,15 @@ function perState<T>(read: (s: State) => T) {
 /** Every layer with a child, which is every one a fold could close. */
 const openAll = (doc: Document) => [...new Set(doc.elements.flatMap((l) => (l.parent ? [l.parent] : [])))];
 
+/**
+ * A part re-checks what it read on every store write and compares by value, and when a new document
+ * equals the drawn one it keeps the old snapshot, so a reload or a save coming back cost a walk over
+ * every layer per pan and zoom step from then on (CBN-352). Parts read `rev` before `doc`: checked in
+ * that order, a new document fails on the number and re-renders once instead.
+ */
+let revs = 0;
 const derive = (doc: Document, page: string) => ({
+  rev: ++revs,
   doc,
   positions: Object.fromEntries(doc.elements.map((l) => [l.id, { x: l.x, y: l.y }])),
   rows: rowsOf(doc, page),
@@ -666,6 +676,8 @@ export const canvasEditor = definePrimitive({
     const drafted = new Map<string, string[]>();
     let lassoed: string[] = [];
     let marked = { selected: [] as string[], building: [] as string[] };
+    let ringed = new Set<string>(),
+      ringedAt = 0;
     const unsubscribeDrafts = context.store.subscribe((_, __, changed) => {
       const s = get();
       for (const attr of ["selected", "building"] as const) {
@@ -674,6 +686,16 @@ export const canvasEditor = definePrimitive({
         for (const key of marked[attr]) if (!now.includes(key)) element(key)?.removeAttribute("data-" + attr);
         for (const key of now) element(key)?.setAttribute("data-" + attr, "");
         marked = { ...marked, [attr]: now };
+      }
+      // A ring round a lassoed or building layer keeps one screen pixel, so those few layers take
+      // the zoom themselves: on the world above them it restyled every layer per zoom step.
+      // A pan leaves the zoom alone, so it rewrites nothing.
+      if (changed.includes("building") || changed.includes("lasso") || (changed.includes("viewport") && s.viewport.zoom !== ringedAt)) {
+        ringedAt = s.viewport.zoom;
+        const now = new Set([...s.building, ...(s.lasso?.keys ?? [])]);
+        for (const key of ringed) if (!now.has(key)) element(key)?.style.removeProperty("--px");
+        for (const key of now) element(key)?.style.setProperty("--px", 1 / s.viewport.zoom + "px");
+        ringed = now;
       }
       if (!changed.some((k) => k === "moving" || k === "resizing" || k === "lasso")) return;
       const next = new Map<string, string>();
@@ -766,6 +788,7 @@ export const canvasEditor = definePrimitive({
         const s = get();
         el.toggleAttribute("data-selected", s.selected.includes(key));
         el.toggleAttribute("data-building", s.building.includes(key));
+        if (ringed.has(key)) el.style.setProperty("--px", 1 / s.viewport.zoom + "px");
         return () => {
           sizes.unobserve(el);
           observed.delete(el);
@@ -975,7 +998,8 @@ export const canvasEditor = definePrimitive({
   },
   slots: (slot) => ({
     root: slot({
-      state: (s: State) => ({ doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing, notice: s.notice }),
+      // `rev` first: the root's consumer spreads this, so it is read, and checked, before `doc`.
+      state: (s: State) => ({ rev: s.rev, doc: s.doc, page: s.page, tool: s.tool, selected: s.selected, editing: s.editing, notice: s.notice }),
       attrs: () => ({}),
       on: { keydown: (event, { api }) => api.keydown(event as KeyboardEvent) },
     }),
@@ -1070,9 +1094,16 @@ export const canvasEditor = definePrimitive({
       attrs: () => ({}),
       live: live((s: State) => ({ d: (s.drawing && draftShape(s.drawing, s.viewport.zoom)?.d) || "M0 0" })),
     }),
+    // The transform alone, never the SDK's `viewport.style`: that also sets `--canvas-zoom`, an
+    // inherited custom property, so every zoom step restyled every layer on the page (CBN-352).
     world: slot({
       attrs: () => ({ style: css({ position: "absolute", left: "0", top: "0" }) }),
-      live: live((s: State, { api }) => ({ style: api.viewport.style(s) })),
+      live: live((s: State) => ({ style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0` })),
+    }),
+    // What draws at a constant screen size reads the zoom here, beside the layers rather than above them.
+    overlays: slot({
+      attrs: () => ({}),
+      live: live((s: State) => ({ style: `--canvas-zoom:${s.viewport.zoom}` })),
     }),
     zoom: slot({
       attrs: () => ({}),
@@ -1168,7 +1199,8 @@ export const canvasEditor = definePrimitive({
       },
     }),
     tree: slot({
-      state: (s: State, { api }) => ({ rows: api.shown(s), selected: s.selected, doc: s.doc }),
+      // `rev` before `rows` and `doc`, for the reason on `derive`; the tree reads it first.
+      state: (s: State, { api }) => ({ rev: s.rev, rows: api.shown(s), selected: s.selected, doc: s.doc }),
       attrs: () => ({ "aria-label": "Layers" }),
     }),
     row: slot<{ value: string }>({
