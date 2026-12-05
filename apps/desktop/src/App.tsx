@@ -65,6 +65,7 @@ import {
   useBrowserTabs,
 } from "@/lib/browser";
 import { setLinkOpener } from "@/lib/openLink";
+import { setSurfaceOpener } from "@/lib/surfaceOpen";
 import { repoChanged } from "@/lib/prSync";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useAllSessions } from "@/hooks/useAllSessions";
@@ -1507,6 +1508,29 @@ function App() {
   };
   const openCanvasBesideRef = useRef(openCanvasBeside);
   openCanvasBesideRef.current = openCanvasBeside;
+  const openSessionCanvasRef = useRef(openSessionCanvas);
+  openSessionCanvasRef.current = openSessionCanvas;
+  const browserTabsRef = useRef(browserTabs);
+  browserTabsRef.current = browserTabs;
+  // A browser or canvas card in the transcript opens what it pictures: the
+  // canvas beside its conversation, or the Browser view on the tab showing the
+  // card's page — reopened from its URL where that tab has since closed.
+  useEffect(() => {
+    setSurfaceOpener((target) => {
+      if (target.kind === "canvas") return openSessionCanvasRef.current(target.canvas, target.sessionId, true);
+      const { sessionId, url } = target;
+      if (sessionId !== selectedSessionId) return;
+      const tabs = browserTabsRef.current ?? [];
+      const tab = url ? tabs.find((t) => t.url === url) : undefined;
+      if (tab) {
+        if (!tab.active) void activateTab(sessionId, tab.id);
+        return setBrowserWanted(sessionId);
+      }
+      if (tabs.length > 0 || !url) return showPanel("browser", sessionId);
+      void openInBrowser(sessionId, url, true).then(() => setBrowserWanted(sessionId), () => showPanel("browser", sessionId));
+    });
+    return () => setSurfaceOpener(null);
+  }, [selectedSessionId, showPanel]);
   useEffect(() => {
     const off = listen<{ sessionId: string; canvas: CanvasFile }>("session_canvas_created", ({ payload, server }) => {
       if (isCanvasChat(payload.sessionId)) return;

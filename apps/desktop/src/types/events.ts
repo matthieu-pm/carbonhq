@@ -2552,7 +2552,18 @@ structured: JsonValue | null, exitCode: number | null, durationMs: number | null
  * sends the same image twice on one line and a session of screenshots was
  * 12MB of base64 in a 14MB log.
  */
-images: Array<ImageRef>, };
+images: Array<ImageRef>, 
+/**
+ * What a `carbon browser` or `carbon canvas` call left on screen, stamped
+ * by the session layer. Persisted, since the conversation's card keeps the
+ * last picture after the turn, and the CLI's output names none of it.
+ */
+surface?: ToolSurface, };
+
+/**
+ * The browser tab or canvas a tool call acted on. See [`crate::surfaces`].
+ */
+export type ToolSurface = { "kind": "browser", frame: string | null, url: string | null, title: string | null, } | { "kind": "canvas", canvas: CanvasLink, };
 
 /**
  * A rendering hint — which icon and component to use. Nothing depends on this

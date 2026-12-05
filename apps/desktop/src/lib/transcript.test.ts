@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTranscript, drawsSameTurn, finalTextSegment, isToolGroup, segmentMedia, segmentWork, sessionMedia, type Turn } from "@/lib/transcript";
+import { surfaceView } from "@/lib/surfaceCard";
+import { buildTranscript, drawsSameTurn, finalTextSegment, isToolGroup, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -17,6 +18,11 @@ function event(seq: number, payload: AgentEventPayload): AgentEvent {
     payload,
     raw: null,
   } as AgentEvent;
+}
+
+/// A segment's trailing item, where it is an event rather than a card.
+function eventOf(item: WorkItem | null | undefined): AgentEvent | undefined {
+  return item && !isToolGroup(item) ? item : undefined;
 }
 
 function prompt(seq: number, text: string, queued: boolean): AgentEvent {
@@ -998,7 +1004,7 @@ describe("conversation checklists", () => {
     const answer = "- [x] Run checks";
     const turn = buildTranscript([text(0, "Checking"), text(1, answer), completed(2, answer)]).turns[0];
     expect(turn.finalText).toBeFalsy();
-    expect(segmentWork(turn)[0].trailing?.payload.type).toBe("task_list_updated");
+    expect(eventOf(segmentWork(turn)[0].trailing)?.payload.type).toBe("task_list_updated");
   });
 
   it("keeps examples, ordinary bullets, user checklists and child checklists out of session tasks", () => {
@@ -1012,21 +1018,21 @@ describe("conversation checklists", () => {
   it("updates the original row across turns and preserves it through collapse and replay", () => {
     const events = [prompt(0, "start", false), text(1, "Checking"), report(2, "in_progress"),
       callStarted(3, "run"), completed(4), prompt(5, "continue", false), report(6, "completed")];
-    const firstCard = (log: AgentEvent[]) => segmentWork(buildTranscript(log).turns[0])
-      .find((s) => s.trailing?.payload.type === "task_list_updated")?.trailing;
+    const firstCard = (log: AgentEvent[]) => eventOf(segmentWork(buildTranscript(log).turns[0])
+      .find((s) => eventOf(s.trailing)?.payload.type === "task_list_updated")?.trailing);
     expect(firstCard(events.slice(0, 3))?.id).toBe("e-2");
     expect(firstCard(JSON.parse(JSON.stringify(events)))).toMatchObject({
       id: "e-2", payload: { todos: [{ content: "Run checks", status: "completed" }] },
     });
     expect(buildTranscript(events).turns[1].rows).toBe(0);
     const newPlan = buildTranscript([...events, report(7, "in_progress", "Ship")]);
-    expect(segmentWork(newPlan.turns[1])[0].trailing?.id).toBe("e-7");
+    expect(eventOf(segmentWork(newPlan.turns[1])[0].trailing)?.id).toBe("e-7");
   });
 
   it("keeps the finished card when the next turn starts a plan with the same step", () => {
     const { turns } = buildTranscript([report(0, "completed"), completed(1), prompt(2, "Run again", false),
       report(3, "in_progress"), report(4, "completed")]);
-    const cards = turns.map((turn) => segmentWork(turn)[0].trailing);
+    const cards = turns.map((turn) => eventOf(segmentWork(turn)[0].trailing));
     expect(cards.map((card) => card?.id)).toEqual(["e-0", "e-3"]);
     expect(cards[0]?.payload).toMatchObject({ todos: [{ status: "completed" }] });
   });
@@ -1059,5 +1065,89 @@ describe("conversation checklists", () => {
     const { turns, todos } = buildTranscript([report(0, "in_progress"), child, event(2, { type: "task_list_updated", todos: [] })]);
     expect(todos).toBeNull();
     expect(turns.flatMap(t => t.work)).toHaveLength(0);
+  });
+});
+
+describe("browser and canvas cards", () => {
+  const shell = (seq: number, callId: string, command: string, description?: string) =>
+    event(seq, {
+      type: "tool_call_started",
+      callId,
+      name: "Bash",
+      toolType: "shell",
+      input: description ? { command, description } : { command },
+      rawInput: null,
+      title: null,
+    } as AgentEventPayload);
+  const answered = (seq: number, callId: string, surface?: ToolResult["surface"]) =>
+    event(seq, {
+      type: "tool_call_completed",
+      callId,
+      result: { text: "", isError: false, structured: null, exitCode: 0, durationMs: null, images: [], surface },
+    } as AgentEventPayload);
+  const frame = (path: string) => ({ kind: "browser" as const, frame: path, url: "https://x.dev/", title: "X" });
+
+  it("reads the commands that drive a surface and not the ones that quote it", () => {
+    const kind = (command: string) => surfaceKind(shell(0, "a", command));
+    expect(kind("carbon browser open https://x.dev")).toBe("browser");
+    expect(kind("cd /x && carbon canvas view state")).toBe("canvas");
+    expect(kind("/bin/zsh -lc 'carbon browser click @e3'")).toBe("browser");
+    expect(kind("~/.local/bin/carbon browser snapshot")).toBe("browser");
+    expect(kind("rg 'carbon browser' src")).toBeNull();
+    expect(kind("echo carbon browser")).toBeNull();
+    expect(kind("carbon browsers")).toBeNull();
+    expect(kind("carbon session ls")).toBeNull();
+    expect(surfaceKind(callStarted(0, "a", { command: "carbon browser open x" }))).toBeNull();
+  });
+
+  it("groups a run of browser steps into one card, from a single step up", () => {
+    const one = buildTranscript([prompt(0, "go", false), shell(1, "a", "carbon browser open https://x.dev")]);
+    expect(one.turns[0].work).toMatchObject([{ kind: "tool_group", surface: "browser", name: "Bash" }]);
+
+    const { turns } = buildTranscript([
+      prompt(0, "go", false),
+      shell(1, "a", "carbon browser open https://x.dev"), answered(2, "a", frame("/f1.jpg")),
+      shell(3, "b", "carbon browser click @e1"), answered(4, "b", frame("/f2.jpg")),
+      shell(5, "c", "ls"), answered(6, "c"),
+      shell(7, "d", "carbon canvas layer ls"), answered(8, "d"),
+    ]);
+    const groups = turns[0].work.filter(isToolGroup);
+    expect(groups.map((g) => [g.surface, g.calls.length])).toEqual([["browser", 2], ["canvas", 1]]);
+  });
+
+  it("keeps the card on screen when the turn folds", () => {
+    const { turns } = buildTranscript([
+      prompt(0, "go", false),
+      shell(1, "x", "ls"), answered(2, "x"),
+      shell(3, "y", "pwd"), answered(4, "y"),
+      text(5, "Opening it"),
+      shell(6, "a", "carbon browser open https://x.dev"), answered(7, "a", frame("/f.jpg")),
+      text(8, "Done"),
+      completed(9, "Done"),
+    ]);
+    const segments = segmentWork(turns[0]);
+    const card = segments[0].trailing as ToolGroup;
+    expect(card.surface).toBe("browser");
+    expect(segments[0].toolCalls).toBe(2);
+    expect(turns[0].rows).toBe(2);
+  });
+
+  it("titles the card with the newest step and pictures the newest frame", () => {
+    const calls = [
+      shell(1, "a", "carbon browser open https://x.dev", "Open the dashboard"),
+      shell(3, "b", "carbon browser click @e4"),
+    ];
+    const results = new Map<string, ToolResult>([
+      ["a", (answered(2, "a", frame("/f1.jpg")).payload as { result: ToolResult }).result],
+    ]);
+    const live = surfaceView("browser", calls, results);
+    expect(live).toMatchObject({ title: "Clicking", pending: true, frame: { path: "/f1.jpg" }, steps: 2 });
+
+    results.set("b", (answered(4, "b", frame("/f2.jpg")).payload as { result: ToolResult }).result);
+    const done = surfaceView("browser", [calls[1], calls[0]], results);
+    expect(done).toMatchObject({ title: "Open the dashboard", pending: false, frame: { path: "/f1.jpg" } });
+
+    const tab = surfaceView("browser", [shell(1, "t", "carbon browser tab new https://y.dev")], new Map());
+    expect(tab.title).toBe("Opening a tab");
   });
 });

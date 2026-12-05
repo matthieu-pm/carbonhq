@@ -63,8 +63,30 @@ export type ToolGroup = {
   /// The single target's summary when the whole run hit one, else null. Lets the
   /// row name it — "Edited src/lib/tools.ts" — instead of counting to one.
   target: string | null;
+  /// The browser or canvas every call in the run drove, which draws the run as
+  /// a card with the page on it rather than as a row. Grouped from one call.
+  surface: SurfaceKind | null;
   key: string;
 };
+
+export type SurfaceKind = "browser" | "canvas";
+
+/// `carbon browser` or `carbon canvas` run as a command: opening the line,
+/// after a shell separator, or quoted after `-c` the way Codex wraps every
+/// command. `rg 'carbon browser'` only quotes it. Kept in step with `runs` in
+/// surfaces.rs, which stamps the picture on the same calls.
+const SURFACE_COMMAND = /(?:^|[;&|(\n]\s*|\s-[A-Za-z]*c\s+['"])(?:[^\s;&|('"]*\/)?carbon\s+(browser|canvas)(?![\w-])/;
+
+/// Which surface a shell call drives, read off every string in its input
+/// since each harness shapes a command its own way.
+export function surfaceKind({ payload }: AgentEvent): SurfaceKind | null {
+  if (payload.type !== "tool_call_started" || payload.toolType !== "shell") return null;
+  for (const value of Object.values((payload.input ?? {}) as Record<string, unknown>).flat()) {
+    const match = typeof value === "string" ? SURFACE_COMMAND.exec(value.trimStart()) : null;
+    if (match) return match[1] as SurfaceKind;
+  }
+  return null;
+}
 
 /// Either a lone event or a collapsed run of same-tool calls.
 export type WorkItem = AgentEvent | ToolGroup;
@@ -98,7 +120,11 @@ export function isImageGeneration(name: string): boolean {
   return GENERATOR_TOOLS.has(name.split("__").pop() ?? "");
 }
 
-function staysVisible({ payload }: AgentEvent): boolean {
+/// A browser or canvas card stays too: its picture is what the reader wants
+/// from the stretch, as a generated image is.
+function staysVisible(item: WorkItem): boolean {
+  if (isToolGroup(item)) return item.surface !== null;
+  const { payload } = item;
   return payload.type === "user_message" || payload.type === "task_list_updated" || (payload.type === "tool_call_started" && isImageGeneration(payload.name));
 }
 
@@ -108,7 +134,7 @@ export type TurnSegment = {
   /// A call in this stretch is still awaiting its result, so it draws unfolded
   /// until that lands.
   running: boolean;
-  trailing: AgentEvent | null;
+  trailing: WorkItem | null;
   toolCalls: number;
   messages: number;
   /// Rendered rows in `items` — zero means the segment draws no summary line,
@@ -143,7 +169,7 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
       (e) => e.payload.type === "tool_call_started" && !resultByCallId.has(e.payload.callId),
     );
 
-  const push = (trailing: AgentEvent | null) => {
+  const push = (trailing: WorkItem | null) => {
     const running = trailing !== null && items.some(pending);
     let toolCalls = 0;
     let messages = 0;
@@ -163,7 +189,7 @@ export function segmentWork(turn: Turn, resultByCallId?: Map<string, ToolResult>
   };
 
   for (const item of turn.work) {
-    if (!isToolGroup(item) && staysVisible(item)) {
+    if (staysVisible(item)) {
       push(item);
       continue;
     }
@@ -451,6 +477,8 @@ function groupKey(
 ): string | null {
   const { payload } = event;
   if (payload.type !== "tool_call_started") return null;
+  const surface = surfaceKind(event);
+  if (surface) return `surface:${surface}`;
   if (payload.toolType === "subagent_spawn") return null;
   if (subagentIds.has(payload.callId)) return null;
   if (withImages.has(payload.callId) || isImageGeneration(payload.name)) return null;
@@ -509,11 +537,15 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   let passthrough: AgentEvent[] = [];
 
   const flush = () => {
-    if (runKey !== null && run.length >= GROUP_MIN) {
+    const surface = runKey?.startsWith("surface:") ? (runKey.slice(8) as SurfaceKind) : null;
+    if (runKey !== null && (run.length >= GROUP_MIN || surface)) {
       const { count, only } = countTargets(run);
+      const first = run[0].payload;
       items.push({
         kind: "tool_group",
-        name: runKey,
+        // The tool's own name, so the expanded rows and labels read as Bash.
+        name: surface && first.type === "tool_call_started" ? first.name : runKey,
+        surface,
         calls: run,
         targets: count,
         target: only,
@@ -610,7 +642,7 @@ function groupTurns(events: AgentEvent[], subagentIds: Set<string>): Turn[] {
     // Queued prompts stay on screen through a collapse, so they are not rows
     // the toggle has to account for. Without this a turn whose only extra row is
     // a queued prompt offers a toggle that reveals nothing.
-    const alwaysShown = work.filter((item) => !isToolGroup(item) && staysVisible(item)).length;
+    const alwaysShown = work.filter(staysVisible).length;
     turns.push({
       ...rest,
       finalText,

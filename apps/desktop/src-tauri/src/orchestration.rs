@@ -873,14 +873,28 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
             announce_change(&[aside.session_id.clone()], app).await;
             answer_session(&aside.session_id).await
         }
-        on_screen => {
-            #[cfg(feature = "desktop")]
-            if crate::is_server() {
-                return ask_app(on_screen).await;
+        // The step's picture of the tab is the session's, kept here where the
+        // session lives, and never handed to the CLI.
+        Request::Browser(browser) => {
+            let session = browser.session_id.clone();
+            let mut response = on_screen(Request::Browser(browser)).await?;
+            if let Response::Browser { data, .. } = &mut response {
+                crate::surfaces::keep_frame(&session, data).await;
             }
-            answer_on_screen(on_screen).await
+            Ok(response)
         }
+        other => on_screen(other).await,
     }
+}
+
+/// A request answered where the screen is: by the app when this is the Mac's
+/// server, else here.
+async fn on_screen(request: Request) -> Result<Response> {
+    #[cfg(feature = "desktop")]
+    if crate::is_server() {
+        return ask_app(request).await;
+    }
+    answer_on_screen(request).await
 }
 
 /// The Mac's server hands the app what lives in it: browser steps while the

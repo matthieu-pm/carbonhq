@@ -214,6 +214,7 @@ impl Mapper {
 
                 let streamed = self.outputs.remove(&tool_call_id).unwrap_or_default();
                 let result = ToolResult {
+                    surface: None,
                     text: result_text(&raw_output, streamed, text, has_diff),
                     is_error: status == ToolStatus::Failed,
                     structured: None,

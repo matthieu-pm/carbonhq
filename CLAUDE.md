@@ -248,6 +248,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [changelog-credits.html](apps/desktop/demo/changelog-credits.html) mounts Settings → Changelog over a faked feed (CBN-336): roadmap vote counts under items, a Contributors row of GitHub handles and a plain name, and a release shaped like a feed from before credits.
 
+[surface-card.html](apps/desktop/demo/surface-card.html) plays a turn through the real `TurnBlock` whose browser and canvas steps draw as cards (CBN-337): Play, a scrubber for the live state, and a switch to steps with no description, the way Codex sends them. Frames are drawn in the page and the canvas file is faked, growing a shape per command; a click logs what the card would open.
+
 [profiles.html](apps/desktop/demo/profiles.html) mounts profile settings and the footer switcher with saved demo profiles, for icon and color selection, keyboard access and overflow at different sidebar widths.
 
 [main-font.html](apps/desktop/demo/main-font.html) mounts the real font picker beside interface, chat and code samples. Its **Run keyboard checks** button verifies IME confirmation, WebKit's composition Enter, unmatched searches and keyboard selection.

@@ -758,6 +758,30 @@ pub struct ToolResult {
     /// 12MB of base64 in a 14MB log.
     #[serde(default)]
     pub images: Vec<ImageRef>,
+    /// What a `carbon browser` or `carbon canvas` call left on screen, stamped
+    /// by the session layer. Persisted, since the conversation's card keeps the
+    /// last picture after the turn, and the CLI's output names none of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub surface: Option<ToolSurface>,
+}
+
+/// The browser tab or canvas a tool call acted on. See [`crate::surfaces`].
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ToolSurface {
+    /// `frame` is a JPEG under the session's attachments; `None` where the
+    /// step left no tab to picture.
+    #[serde(rename_all = "camelCase")]
+    Browser {
+        frame: Option<String>,
+        url: Option<String>,
+        title: Option<String>,
+    },
+    Canvas {
+        canvas: crate::session_canvases::CanvasLink,
+    },
 }
 
 /// Who relayed a prompt into this session, for a `user_message` the user did

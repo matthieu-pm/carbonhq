@@ -61,6 +61,7 @@ pub(crate) async fn record(
     file: CanvasLink,
     sink: &Sink,
 ) -> Option<crate::store::SessionIndexItem> {
+    crate::surfaces::note_canvas(id, &file);
     match crate::store::link_canvas(id, file).await {
         Ok(Some(item)) => {
             let _ = sink.emit(crate::orchestration::SESSION_CHANGED, &item);

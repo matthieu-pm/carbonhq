@@ -2441,6 +2441,15 @@ fn repoint_events(
             };
             image.path = Some(to_dir.join(rest).to_string_lossy().into_owned());
         }
+
+        // A browser card's last picture lives beside the images, so it moves too.
+        if let AgentEventPayload::ToolCallCompleted { result, .. } = &mut event.payload {
+            if let Some(crate::events::ToolSurface::Browser { frame: Some(path), .. }) = &mut result.surface {
+                if let Ok(rest) = Path::new(path.as_str()).strip_prefix(from_dir) {
+                    *path = to_dir.join(rest).to_string_lossy().into_owned();
+                }
+            }
+        }
     }
 }
 
@@ -3452,6 +3461,7 @@ mod tests {
             event(AgentEventPayload::ToolCallCompleted {
                 call_id: "c1".into(),
                 result: ToolResult {
+                    surface: None,
                     text: "shot".into(),
                     is_error: false,
                     structured: None,

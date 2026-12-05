@@ -695,6 +695,18 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
             | BrowserAction::Check { .. }
             | BrowserAction::Uncheck { .. }
     );
+    // A step that can change what the page shows, pictured after it for the
+    // conversation's card. Tab listings, logs and recordings show nothing new.
+    let pictured = !matches!(
+        action,
+        BrowserAction::Tabs
+            | BrowserAction::Console
+            | BrowserAction::Errors
+            | BrowserAction::Close
+            | BrowserAction::TabClose { .. }
+            | BrowserAction::RecordStart { .. }
+            | BrowserAction::RecordStop { .. }
+    );
     let _driving = Driving::start(session);
     // The verb's wire name — `click`, `screenshot` — which the pane words.
     let verb = serde_json::to_value(&action).ok().and_then(|v| Some(v["action"].as_str()?.to_string()));
@@ -735,7 +747,7 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
     let run = NEXT_RUN.fetch_add(1, AtomicOrdering::Relaxed);
     RUN.scope(run, async {
         emit_driven(session, tab, verb.as_deref());
-        let answer = perform(session, action).await;
+        let mut answer = perform(session, action).await;
         if input {
             let _ = relayout();
         }
@@ -743,6 +755,9 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
         if let Some(tab) = after {
             touch(tab);
             drive(session, tab);
+            if pictured {
+                attach_frame(session, tab, &mut answer).await;
+            }
         }
         // Closes every mark this run made, wherever the agent's tab went.
         emit_driven(session, after, None);
@@ -752,6 +767,43 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
 }
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+
+/// Widest a step's picture is drawn, in CSS pixels: the card is narrower than
+/// this, and a 4K page at full size would cost the log's directory a megabyte
+/// a step.
+const FRAME_WIDTH: f64 = 1024.0;
+
+/// Puts a picture of the agent's tab, as it now stands, on a step's answer
+/// under [`crate::surfaces::FRAME_KEY`], for the socket to take off and file.
+/// Best-effort and quiet: a step never fails for its picture. Skipped while a
+/// shot holds the capture lock or the session records, since either has the
+/// page laid out at a size the reader is not looking at.
+async fn attach_frame(session: &str, tab: i32, answer: &mut Answer) {
+    let Ok((_, data)) = answer else { return };
+    if recording_of(session).is_some() {
+        return;
+    }
+    let Ok(_held) = CAPTURING.try_lock() else { return };
+    let Ok(size) = eval(tab, "({ w: innerWidth, h: innerHeight })").await else { return };
+    let (Some(w), Some(h)) = (size["w"].as_f64(), size["h"].as_f64()) else { return };
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
+    let Ok(metrics) = cdp(tab, "Page.getLayoutMetrics", json!({})).await else { return };
+    let vp = &metrics["cssVisualViewport"];
+    let clip = json!({
+        "x": vp["pageX"], "y": vp["pageY"], "width": w, "height": h,
+        "scale": (FRAME_WIDTH / w).min(1.0),
+    });
+    let params = json!({ "format": "jpeg", "quality": 70, "optimizeForSpeed": true, "clip": clip });
+    let Ok(reply) = cdp(tab, "Page.captureScreenshot", params).await else { return };
+    let Some(jpeg) = reply["data"].as_str() else { return };
+    let (url, title, _) = tab_state(tab).unwrap_or_default();
+    if !data.is_object() {
+        *data = json!({});
+    }
+    data[crate::surfaces::FRAME_KEY] = json!({ "jpeg": jpeg, "url": url, "title": title });
+}
 
 tokio::task_local! {
     /// The `run` a verb is inside, so a mark made deep in `perform` — a tab

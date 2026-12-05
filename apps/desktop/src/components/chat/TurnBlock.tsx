@@ -5,6 +5,7 @@ import AssistantMessage from "@/components/chat/AssistantMessage";
 import EventRow from "@/components/chat/EventRow";
 import MediaRow from "@/components/chat/MediaRow";
 import SubagentRow from "@/components/chat/SubagentRow";
+import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
 import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
@@ -97,11 +98,24 @@ export default memo(function TurnBlock({
   // worked on is live.
   const segments = segmentWork(turn, running ? resultByCallId : undefined);
   const answerExpanded = collapsible && openSegments[finalTextSegment(segments, turn.finalText)];
+  // What the agent did last, which a browser card stays large for.
+  const lastRow = turn.work.filter(rendersRow).at(-1);
 
   /// One work item, shared by the expanded walk and a segment's queued prompt
   /// so the two views cannot drift on how a row draws.
   const renderItem = (item: WorkItem) => {
     if (isToolGroup(item)) {
+      if (item.surface) {
+        return (
+          <SurfaceCard
+            key={item.key}
+            group={{ ...item, surface: item.surface }}
+            settled={!running || item !== lastRow}
+            resultByCallId={resultByCallId}
+            editsByCallId={editsByCallId}
+          />
+        );
+      }
       return (
         <ToolGroupRow
           key={item.key}
@@ -140,7 +154,10 @@ export default memo(function TurnBlock({
       {segments.map((seg, i) => {
         const open = !!openSegments[i];
         const toggle = () => setOpenSegments((prev) => ({ ...prev, [i]: !prev[i] }));
-        const liveTail = running && (i === segments.length - 1 || seg.trailing?.payload.type === "task_list_updated");
+        // A checklist or a browser card mid-turn leaves the work before it live,
+        // so the turn does not fold behind it while still being worked on.
+        const liveTail = running && (i === segments.length - 1 || (!!seg.trailing &&
+          (isToolGroup(seg.trailing) || seg.trailing.payload.type === "task_list_updated")));
         const fold = !liveTail && (collapsible || running) && !seg.running;
         const media = fold && !open ? segmentMedia(seg.items, turn.finalText, resultByCallId) : [];
         return (
