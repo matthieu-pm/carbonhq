@@ -805,13 +805,16 @@ export const canvasEditor = definePrimitive({
        * zoom or hover reuses the last, and a page of frames measures nothing per pan step.
        */
       nameBox(s: State, key: string) {
-        const at = [s.doc, s.page, s.layout, s.moving, s.resizing, s.reordering];
+        // `rev` rather than `doc`, so an entry holds no document alive.
+        const at = [s.rev, s.page, s.layout, s.moving, s.resizing, s.reordering];
         const last = nameBoxes.get(key);
         if (last && last.at.every((v, i) => v === at[i])) return last.frame;
         const frame = frameOf(key);
         nameBoxes.set(key, { at, frame });
         return frame;
       },
+      /** Drops a name's box once it leaves the board, culled or deleted. */
+      forgetName: (key: string) => void nameBoxes.delete(key),
       /** A drawn layer's element, for presses that start outside it, as on a frame's name. */
       element,
       /**
@@ -1192,6 +1195,7 @@ export const canvasEditor = definePrimitive({
     frameName: slot<{ value: string }>({
       props: { value: "string" },
       attrs: (s: State, { key }) => ({ "aria-hidden": "true", "data-selected": s.selected.includes(key) ? "" : undefined }),
+      bind: (_el, { api, key }) => () => api.forgetName(key),
       live: live((s: State, { api, key }) => {
         // The agent's name chip takes the same corner while it works on this frame.
         const f = s.agent && s.agentTarget === key ? undefined : api.nameBox(s, key);
