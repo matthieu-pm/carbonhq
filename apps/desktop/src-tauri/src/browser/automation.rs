@@ -165,8 +165,8 @@ fn set_paused(session: &str, paused: bool) {
 /// writer.
 pub(super) fn drop_recording(session: &str) {
     if let Some(rec) = RECORDING.lock().unwrap().remove(session) {
-        emit_recording(session, false);
-        emit_shooting(session, false, rec.shot);
+        emit_recording(session, rec.tab, false);
+        emit_shooting(session, rec.tab, false, rec.shot);
         std::thread::spawn(move || rec.recorder.discard());
     }
 }
@@ -323,16 +323,15 @@ pub(super) fn forget(tab: i32) {
     if let Some(m) = CONSOLE.lock().unwrap().as_mut() {
         m.remove(&tab);
     }
-    // A recorded tab closing uncovers the pane and unlocks its tabs, but the
-    // recording stays until `record stop`, which still hands back what was
+    // A recorded tab closing takes its cover with it, but the recording stays until `record stop`, which still hands back what was
     // filmed before the close.
     let closed = RECORDING.lock().unwrap().iter_mut().find(|(_, r)| r.tab == tab).map(|(s, r)| {
         r.closed = true;
         (s.clone(), r.shot)
     });
     if let Some((session, shot)) = closed {
-        emit_recording(&session, false);
-        emit_shooting(&session, false, shot);
+        emit_recording(&session, tab, false);
+        emit_shooting(&session, tab, false, shot);
     }
 }
 
@@ -1144,15 +1143,14 @@ async fn perform(session: &str, action: BrowserAction) -> Answer {
             let tab = driven_tab(session)?;
             let (w, h) = screenshot_size(session);
             let held = CAPTURING.lock().await;
-            // A recording already holds this session's shutter open, so the
-            // pane is covered: opening it again adds nothing, and closing it
-            // would uncover the page mid-recording.
-            let recording = recording_of(session);
-            let shot = if recording.is_some() { None } else { Some(cover(session).await) };
+            // A recording of this tab already holds its shutter open, so the
+            // tab is covered: opening it again adds nothing, and closing it
+            // would uncover the page mid-recording. Another tab gets its own.
+            let recorded = recording_of(session).filter(|(rec_tab, _)| *rec_tab == tab);
+            let shot = if recorded.is_some() { None } else { Some(cover(session, tab).await) };
             // The screenshot's size may not be the recording's — a phone shot
             // of a desktop recording — so the video holds its last frame for
             // the length of the capture rather than show the page reflowing.
-            let recorded = recording.filter(|(rec_tab, _)| *rec_tab == tab);
             if recorded.is_some() {
                 set_paused(session, true);
             }
@@ -1170,7 +1168,7 @@ async fn perform(session: &str, action: BrowserAction) -> Answer {
                 let _ = cdp(tab, "Emulation.clearDeviceMetricsOverride", json!({})).await;
             }
             if let Some(shot) = shot {
-                uncover(session, shot).await;
+                uncover(session, tab, shot).await;
             }
             drop(held);
             let bytes = bytes?;
@@ -1243,9 +1241,9 @@ async fn perform(session: &str, action: BrowserAction) -> Answer {
             // page is laid out at w×h throughout, and the pane keeps its still
             // up rather than show that layout squeezed into itself. Its number
             // is also the recording's own, which `film` checks it is still for.
-            let shot = cover(session).await;
+            let shot = cover(session, tab).await;
             RECORDING.lock().unwrap().insert(session.into(), Recording { tab, size: (w, h), shot, paused: false, layout: 0, closed: false, recorder });
-            emit_recording(session, true);
+            emit_recording(session, tab, true);
             let started = async {
                 relayout()?;
                 cdp(tab, "Emulation.setDeviceMetricsOverride", metrics(w, h)).await?;
@@ -1353,16 +1351,16 @@ async fn end_recording(session: &str, tab: i32, shot: u64) {
     let _ = cdp(tab, "Emulation.clearDeviceMetricsOverride", json!({})).await;
     let _ = relayout();
     tokio::time::sleep(SETTLE).await;
-    emit_recording(session, false);
-    emit_shooting(session, false, shot);
+    emit_recording(session, tab, false);
+    emit_shooting(session, tab, false, shot);
 }
 
 /// Tells the pane a session is recording, so it can say so over the still it
 /// holds meanwhile. Its own event rather than a reading of `browser_shooting`:
 /// a screenshot holds the same shutter for a moment, and a notice flashing
 /// up for every screenshot is the flash `Snapshot` exists to avoid.
-fn emit_recording(session: &str, recording: bool) {
-    emit("browser_recording", json!({ "sessionId": session, "recording": recording }));
+fn emit_recording(session: &str, tab: i32, recording: bool) {
+    emit("browser_recording", json!({ "sessionId": session, "tab": tab, "recording": recording }));
 }
 
 /// The PNG of the page laid out at `w`×`h`. The widget is the pane's size,
@@ -1393,14 +1391,34 @@ async fn capture(tab: i32, w: u32, h: u32, full: bool) -> Result<Vec<u8>, String
         .map_err(|e| format!("bad image data: {e}"))
 }
 
-/// Opens and closes the pane's shutter. The capture lays the page out at
-/// the asked-for size, and the widget the reader is watching is the one
-/// doing it — so the pane hides the view and draws a camera card for the
-/// length of the shot, rather than showing a page reflowing to a size
-/// nobody asked to look at. `shot` names it, so the pane's ack can name it
-/// back; see the Mac's `cover`.
-pub(super) fn emit_shooting(session: &str, shooting: bool, shot: u64) {
-    emit("browser_shooting", json!({ "sessionId": session, "shooting": shooting, "shot": shot }));
+/// Tabs under an open shutter, by shot. Read by `apply_layout`, which never
+/// puts one in the pane: the frontend hides it too, but a tab switch landing
+/// before the frontend hears of the shot would show the capture's layout.
+static COVERED: Mutex<Option<HashMap<u64, i32>>> = Mutex::new(None);
+
+/// Whether a screenshot or recording has `tab` laid out at its own size.
+#[allow(dead_code, reason = "headless has no pane to keep it out of")]
+pub(super) fn covered(tab: i32) -> bool {
+    COVERED.lock().unwrap().as_ref().is_some_and(|m| m.values().any(|&t| t == tab))
+}
+
+/// Opens and closes the pane's shutter over one tab. The capture lays the
+/// page out at the asked-for size, and the widget the reader is watching is
+/// the one doing it — so the pane hides the view and draws the page's still
+/// for the length of the shot, rather than showing a page reflowing to a
+/// size nobody asked to look at. Only while that tab is the one on screen:
+/// the reader's other tabs stay live. `shot` names it, so the pane's ack
+/// can name it back; see the Mac's `cover`.
+pub(super) fn emit_shooting(session: &str, tab: i32, shooting: bool, shot: u64) {
+    let mut covered = COVERED.lock().unwrap();
+    let map = covered.get_or_insert_with(HashMap::new);
+    if shooting {
+        map.insert(shot, tab);
+    } else {
+        map.remove(&shot);
+    }
+    drop(covered);
+    emit("browser_shooting", json!({ "sessionId": session, "tab": tab, "shooting": shooting, "shot": shot }));
 }
 
 /// Truncating write that refuses a symlink at the leaf, so a link planted

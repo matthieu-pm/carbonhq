@@ -840,7 +840,9 @@ fn apply_layout() {
     };
     for (id, view, browser) in views {
         let view: &NSView = unsafe { &*(view as *const NSView) };
-        let show = shown == Some(id);
+        // A covered tab stays out of the pane even while active: it is laid
+        // out at a shot's or recording's size, and the pane draws a still.
+        let show = shown == Some(id) && !automation::covered(id);
         if show {
             if let (Some(layout), Some(parent)) = (layout, unsafe { view.superview() }) {
                 let parent_height = parent.bounds().size.height;
@@ -2062,15 +2064,16 @@ static SHUTTER_OPEN: AtomicBool = AtomicBool::new(false);
 /// shooting anyway is exactly what the verb did before it covered anything.
 const SHUTTER: Duration = Duration::from_millis(700);
 
-/// Opens the pane's shutter and waits until the page is covered, answering
-/// the shot's number.
-async fn cover(session: &str) -> u64 {
+/// Opens the pane's shutter over `tab` and waits until the page is covered,
+/// answering the shot's number. Only that tab is covered: the reader's other
+/// tabs stay live.
+async fn cover(session: &str, tab: i32) -> u64 {
     // Numbered before the event goes out, so an ack cannot name a shot that
     // does not exist yet; `await_shutter` reads the mark before it waits, so
     // one arriving early is not missed either.
     let shot = SHUTTER_SHOT.fetch_add(1, Ordering::AcqRel) + 1;
     SHUTTER_OPEN.store(true, Ordering::Release);
-    automation::emit_shooting(session, true, shot);
+    automation::emit_shooting(session, tab, true, shot);
     await_shutter(shot).await;
     // The hide has run, but a hidden view leaves the window on its next frame
     // — so the page is given one before it is asked to reflow into a widget
@@ -2088,9 +2091,9 @@ async fn cover(session: &str) -> u64 {
 /// over inside that window puts the capture's layout on screen for a frame —
 /// the reflow, arriving at the end. The still is holding the pane meanwhile,
 /// so this costs nothing anybody can see.
-async fn uncover(session: &str, shot: u64) {
+async fn uncover(session: &str, tab: i32, shot: u64) {
     tokio::time::sleep(automation::SETTLE).await;
-    automation::emit_shooting(session, false, shot);
+    automation::emit_shooting(session, tab, false, shot);
 }
 
 /// Lets the shot numbered `shot` through. See `browser_shutter_ready`.
@@ -2394,9 +2397,11 @@ pub fn close_session(session_id: &str) {
 /// phone-wide page, so this waits for it — briefly, since the pane gives
 /// up on the answer at 400ms and a full-page capture can run for seconds;
 /// past that the pane hides over nothing, as it did before. The tab is read
-/// after the wait, so the picture is of the tab up when it is taken.
+/// after the wait, so the picture is of the tab up when it is taken. `tab`
+/// is the one the pane is covering, when it knows: a reader switching onto
+/// a tab under a recording asks for it before `browser_activate` lands.
 #[tauri::command]
-pub async fn browser_snapshot(session_id: String) -> Result<String, String> {
+pub async fn browser_snapshot(session_id: String, tab: Option<i32>) -> Result<String, String> {
     // Not while the shutter is open, and that exception is the whole reason
     // a shot can be covered by the page rather than by a blank. The lock is
     // held for the length of a shot, so a cover asked for inside one would
@@ -2413,7 +2418,10 @@ pub async fn browser_snapshot(session_id: String) -> Result<String, String> {
         )
     };
     // The reader's tab, never the agent's: this is the still the pane covers itself with.
-    let tab = active_id(&session_id).ok_or("no tab is open")?;
+    let tab = tab
+        .filter(|&t| session_of(t).as_deref() == Some(session_id.as_str()))
+        .or_else(|| active_id(&session_id))
+        .ok_or("no tab is open")?;
     // `innerWidth`, not the layout viewport's `clientWidth`: that one stops
     // at the scrollbar, and a picture a scrollbar short of the view is
     // stretched across it. The clip is in page coordinates, hence the

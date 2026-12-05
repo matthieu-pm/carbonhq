@@ -76,8 +76,10 @@ function start() {
       openErrors.delete(sessionId);
       opening.delete(sessionId);
     }
+    const before = activeTabOf(sessionId);
     tabsBySession.set(sessionId, tabs);
     fetched.add(sessionId);
+    if (activeTabOf(sessionId) !== before) coverMoved(sessionId);
     notify();
   });
   void listen<{ sessionId: string; annotations: AnnotationInput[] | null }>("browser_annotate", (e) => {
@@ -114,17 +116,19 @@ function start() {
   // reflow the capture needs happens where nobody is looking. Nothing is
   // drawn on top of that still: it is the page pixel for pixel, so the
   // whole shot is invisible, which is the point.
-  void listen<{ sessionId: string; shooting: boolean; shot: number }>("browser_shooting", (e) => {
-    const { sessionId, shooting: on } = e.payload;
-    if (on) shooting.add(sessionId);
-    else shooting.delete(sessionId);
+  void listen<{ sessionId: string; tab: number; shooting: boolean; shot: number }>("browser_shooting", (e) => {
+    const { sessionId, tab, shooting: on } = e.payload;
+    // Keyed by shot, not session: a screenshot of another tab mid-recording
+    // must neither close the recording's cover nor be swallowed by it.
+    if (on) shooting.set(e.payload.shot, { sessionId, tab });
+    else shooting.delete(e.payload.shot);
     shot = e.payload.shot;
     const winner = presenter();
-    // Nothing of this session's page is on screen, so there is no reflow to
-    // hide and nothing to wait for. Answered before `present`, which in
-    // that case does no work and would leave the shot waiting on a hide
-    // that is never going to happen.
-    if (on && (!shown || winner?.sessionId !== sessionId)) shutterReady(shot);
+    // Nothing of this tab's page is on screen, so there is no reflow to hide
+    // and nothing to wait for. Answered before `present`, which in that case
+    // does no work and would leave the shot waiting on a hide that is never
+    // going to happen.
+    if (on && (!shown || winner?.sessionId !== sessionId || activeTabOf(sessionId) !== tab)) shutterReady(shot);
     present();
     notify();
   });
@@ -158,9 +162,10 @@ function start() {
     }
     notify();
   });
-  void listen<{ sessionId: string; recording: boolean }>("browser_recording", (e) => {
-    if (e.payload.recording) recording.add(e.payload.sessionId);
-    else recording.delete(e.payload.sessionId);
+  void listen<{ sessionId: string; tab: number; recording: boolean }>("browser_recording", (e) => {
+    const { sessionId, tab, recording: on } = e.payload;
+    if (on) recording.set(sessionId, tab);
+    else if (recording.get(sessionId) === tab) recording.delete(sessionId);
     notify();
   });
   // Whether Chromium is on disk yet. The first read fails in a build without
@@ -290,9 +295,22 @@ export function activateTab(sessionId: string, id: number) {
   const held = tabsBySession.get(sessionId);
   if (held?.some((t) => t.id === id)) {
     tabsBySession.set(sessionId, held.map((t) => ({ ...t, active: t.id === id })));
+    coverMoved(sessionId);
     notify();
   }
   return invoke("browser_activate", { sessionId, id });
+}
+
+/// The session's active tab as this side holds it, ahead of Rust on a switch.
+function activeTabOf(sessionId: string): number | undefined {
+  return tabsBySession.get(sessionId)?.find((t) => t.active)?.id;
+}
+
+/// The active tab moved in a session with a tab under a shutter, so the
+/// view may need hiding behind a still, or showing again. Only then: tab
+/// lists arrive on every title and load change.
+function coverMoved(sessionId: string) {
+  if ([...shooting.values()].some((s) => s.sessionId === sessionId)) present();
 }
 
 /// Moves a tab to place `to` in its session's strip.
@@ -340,11 +358,15 @@ export function setAnnotateHandler(fn: typeof annotateHandler) {
   annotateHandler = fn;
 }
 
-/// Sessions `carbon browser record` is recording, as `browser_recording` says.
-const recording = new Set<string>();
+/// The tab `carbon browser record` is filming in each session, as
+/// `browser_recording` says. One tab: the rest of the session's browser
+/// stays the reader's.
+const recording = new Map<string, number>();
 
-export function useRecording(sessionId: string): boolean {
-  return useSyncExternalStore(subscribe, () => recording.has(sessionId));
+/// Whether `tab` is the one being recorded, so the pane draws the notice
+/// over it. Any other tab is live.
+export function useRecorded(sessionId: string, tab: number | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => tab !== undefined && recording.get(sessionId) === tab);
 }
 
 /// Tabs a `carbon browser` verb touched within `DRIVEN_HOLD`, keyed by tab id,
@@ -363,11 +385,6 @@ const RUNNING_CAP = 60_000;
 /// The sentence for a tab the agent is driving, or null where it is not.
 export function useDriven(tab: number | undefined): string | null {
   return useSyncExternalStore(subscribe, () => (tab === undefined ? null : (driven.get(tab)?.doing ?? null)));
-}
-
-/// Read at a keypress, where a hook's copy would be the last render's.
-export function isRecording(sessionId: string): boolean {
-  return recording.has(sessionId);
 }
 
 export function useAnnotating(sessionId: string): boolean {
@@ -702,15 +719,14 @@ export type Snapshot = { sessionId: string; url: string | null };
 let snapshot: Snapshot | null = null;
 let capturing = false;
 
-/// The sessions whose page `carbon browser screenshot` or `record` is laying
-/// out at another size, which is a visible reflow in the pane the reader is
-/// watching — so the view hides and the page's own still is drawn in its
+/// The tabs `carbon browser screenshot` or `record` is laying out at another
+/// size, by shot. On the tab the reader is watching that is a visible
+/// reflow — so the view hides and the page's own still is drawn in its
 /// place. The still is what makes it a cover rather than a hole: the shutter
 /// opens *before* the override lands, so what is photographed is the page as
-/// the reader last saw it, and the swap is invisible. A set, since a
-/// recording holds its session's shutter open for its whole length and
-/// another session's screenshot must not close it.
-const shooting = new Set<string>();
+/// the reader last saw it, and the swap is invisible. Any other tab is left
+/// alone: the reader keeps using it while the agent films its own.
+const shooting = new Map<number, { sessionId: string; tab: number }>();
 /// The newest shot, as `browser_shooting` numbered it.
 let shot = 0;
 
@@ -778,7 +794,9 @@ function hiding(): boolean {
   const winner = presenter();
   if (!winner) return false;
   const view = winner.rect;
-  return shooting.has(winner.sessionId) || !!(sidebarRect && sidebarRect.left < view.right &&
+  const tab = activeTabOf(winner.sessionId);
+  const covered = [...shooting.values()].some((s) => s.sessionId === winner.sessionId && s.tab === tab);
+  return covered || !!(sidebarRect && sidebarRect.left < view.right &&
     sidebarRect.right > view.left && sidebarRect.top < view.bottom && sidebarRect.bottom > view.top);
 }
 
@@ -794,7 +812,8 @@ export function useBrowserSnapshot(sessionId: string): Snapshot | null {
 function captureSnapshot(sessionId: string) {
   capturing = true;
   const timeout = new Promise<null>((r) => setTimeout(() => r(null), 400));
-  void Promise.race([invoke<string>("browser_snapshot", { sessionId }), timeout])
+  const tab = activeTabOf(sessionId) ?? null;
+  void Promise.race([invoke<string>("browser_snapshot", { sessionId, tab }), timeout])
     .catch(() => null)
     .then((url) => {
       capturing = false;

@@ -72,7 +72,7 @@ import {
   usePendingTab,
   useUrlDraft,
   useAnnotating,
-  useRecording,
+  useRecorded,
   useViewport,
   VIEWPORT_PRESETS,
   type Snapshot as BrowserSnapshot,
@@ -159,7 +159,7 @@ export default function BrowserPane({
   // Responsive with no size typed is a flag; with one, it is a viewport.
   const responsive = useResponsive(sessionId) || viewport?.preset === "responsive";
   const snapshot = useBrowserSnapshot(sessionId);
-  const recording = useRecording(sessionId);
+  const recorded = useRecorded(sessionId, current?.id);
   const key = useId();
   const stageRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -279,7 +279,7 @@ export default function BrowserPane({
         ) : (
           <Snapshot of={snapshot} />
         )}
-        {recording && !empty && <RecordingNotice />}
+        {recorded && <RecordingNotice />}
       </div>
     </div>
   );
@@ -372,10 +372,6 @@ function Chrome({
   const openError = useOpenError(sessionId);
   const inputRef = useRef<HTMLInputElement>(null);
   const annotating = useAnnotating(sessionId);
-  // The reader cannot change tabs mid-recording: the agent's next verb goes to
-  // whichever tab is active, and a switch here would send it somewhere else.
-  // The agent's own tab verbs stay open, since a flow may cross tabs.
-  const recording = useRecording(sessionId);
   const opening = useOpeningUrl(sessionId);
   const url = current?.url ?? opening ?? "";
   const loading = current ? current.loading : opening !== null;
@@ -445,8 +441,7 @@ function Chrome({
           {reorder.shown.map((tab, i) => (
             <TabButton
               key={tab.id}
-              // Not mid-recording, when the agent's tab numbers must hold still.
-              onPointerDown={recording ? undefined : (e) => reorder.start(e, i)}
+              onPointerDown={(e) => reorder.start(e, i)}
               transform={reorder.offset(i)}
               held={reorder.drag?.from === i}
               gliding={!!reorder.drag && reorder.drag.from !== i}
@@ -457,7 +452,6 @@ function Chrome({
               icon={<Favicon tab={tab} />}
               overlay={<AgentBeam tab={tab.id} top />}
               label={tab.error ? "Can't reach page" : tab.title || hostOf(tab.url)}
-              locked={recording}
               onPick={() => {
                 setPendingTab(sessionId, false);
                 if (!tab.active) void activateTab(sessionId, tab.id);
@@ -488,7 +482,6 @@ function Chrome({
                 )
               }
               label={parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab"}
-              locked={recording}
               onPick={() =>
                 blanks.active === id ? inputRef.current?.focus() : activateBlankTab(sessionId, id)
               }
@@ -502,7 +495,6 @@ function Chrome({
                 size="icon-sm"
                 className="mb-0.5 shrink-0"
                 aria-label="New tab"
-                disabled={recording}
                 onClick={newTab}
               >
                 <Plus className="size-3.5" />
@@ -723,7 +715,6 @@ function TabButton({
   title,
   icon,
   label,
-  locked = false,
   onPick,
   onClose,
   onDuplicate,
@@ -740,8 +731,6 @@ function TabButton({
   /// Drawn over the whole tab, out of the row's flow: the agent's beam.
   overlay?: React.ReactNode;
   label: string;
-  /// Neither picked nor closed, while a recording holds the strip.
-  locked?: boolean;
   onPick: () => void;
   onClose: () => void;
   /// Right-click Duplicate tab, on real tabs only.
@@ -756,29 +745,25 @@ function TabButton({
   /// The page's colour, from `tint`, on the tab joined to the URL row.
   paint?: React.CSSProperties;
 }) {
-  const pick = locked ? undefined : onPick;
   return (
-    <TabMenu onDuplicate={locked ? undefined : onDuplicate}>
-    <ContextMenuTrigger asChild disabled={!onDuplicate || locked}>
+    <TabMenu onDuplicate={onDuplicate}>
+    <ContextMenuTrigger asChild disabled={!onDuplicate}>
     <div
       role="tab"
       aria-selected={active}
-      aria-disabled={locked || undefined}
-      tabIndex={locked ? -1 : 0}
+      tabIndex={0}
       title={title}
-      onClick={pick}
-      onKeyDown={(e) => e.key === "Enter" && pick?.()}
+      onClick={onPick}
+      onKeyDown={(e) => e.key === "Enter" && onPick()}
       onPointerDown={onPointerDown}
       style={{ ...paint, transform }}
       className={cn(
         "group/tab relative flex h-7 w-40 min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-t-md px-2 text-ui",
         active
           ? "browser-tab-active bg-card text-foreground [--tab-edge:color-mix(in_oklab,var(--foreground)_10%,transparent)]"
-          : locked
-            ? "text-muted-foreground opacity-50"
-            : held
-              ? "bg-card/50 text-foreground"
-              : "text-muted-foreground hover:text-foreground",
+          : held
+            ? "bg-card/50 text-foreground"
+            : "text-muted-foreground hover:text-foreground",
         // The one in hand tracks the pointer and draws over the tabs it
         // passes; only those making room glide.
         held && "z-10",
@@ -796,7 +781,7 @@ function TabButton({
       {overlay}
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {!locked && <button
+      <button
         type="button"
         aria-label="Close tab"
         className="rounded p-0.5 opacity-0 hover:bg-muted group-hover/tab:opacity-100"
@@ -806,7 +791,7 @@ function TabButton({
         }}
       >
         <X className="size-3" />
-      </button>}
+      </button>
     </div>
     </ContextMenuTrigger>
     </TabMenu>

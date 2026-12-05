@@ -44,7 +44,6 @@ import {
   useBrowserTabs,
   useParkedTabs,
   usePendingTab,
-  useRecording,
 } from "@/lib/browser";
 import { useCanvasActivity } from "@/lib/canvasActivity";
 import type { CanvasFile } from "@/lib/canvasFile";
@@ -102,7 +101,6 @@ type Item = {
   pick: () => void;
   close?: () => void;
   duplicate?: () => void;
-  locked?: boolean;
   /// Sized by its own label rather than by the row.
   fixed?: boolean;
   rename?: Rename;
@@ -170,9 +168,6 @@ export default function ViewTabs({
     if (fullBrowser && loadedPages?.length === 0 && blanks.ids.length === 0) closeTool("browser");
   }, [fullBrowser, loadedPages, blanks.ids.length, closeTool]);
   const parkedPages = useParkedTabs(sessionId);
-  // The agent's next verb goes to whichever page is active, so the reader
-  // cannot move it mid-recording — the panel strip's own rule.
-  const recording = useRecording(sessionId);
   const { open: openFiles, active: activeFile } = useOpenFiles(sessionId);
   const files = repoTabs ? openFiles : [];
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -192,7 +187,6 @@ export default function ViewTabs({
     bump();
   };
   const newTab = () => {
-    if (recording) return;
     if (repoTabs) openTool("browser");
     else onChange("browser");
     setPendingTab(sessionId, true);
@@ -241,7 +235,6 @@ export default function ViewTabs({
       label: page.error ? "Can't reach page" : page.title || hostOf(page.url),
       active: tab === "browser" && page.active && !pending,
       overlay: <AgentBeam tab={page.id} />,
-      locked: recording,
       pick: () => {
         onChange("browser");
         setPendingTab(sessionId, false);
@@ -261,7 +254,6 @@ export default function ViewTabs({
       icon: parkedPages[id] ? <Favicon tab={parkedPages[id]} /> : <GlobeFilledIcon className={MARK} />,
       label: parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab",
       active: tab === "browser" && blanks.active === id,
-      locked: recording,
       pick: () => {
         onChange("browser");
         activateBlankTab(sessionId, id);
@@ -352,7 +344,7 @@ export default function ViewTabs({
   });
 
   // ⌘1–⌘8 by position and ⌘9 the last, every browser's numbering.
-  const pickAt = (i: number) => items[i] && !items[i].locked && items[i].pick();
+  const pickAt = (i: number) => items[i]?.pick();
   useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? items.length - 1 : slot), { enabled: active });
   // ⌘⇧[ and ⌘⇧], wrapping at the ends the way a browser's do.
   const step = (delta: number) => {
@@ -363,8 +355,7 @@ export default function ViewTabs({
   useHotkey("tab.next", () => step(1), { enabled: active });
 
   // ⌘⇧T, every browser's chord. Puts the tab back and leaves the reader where
-  // they are; a page comes back parked in a blank and loads when picked, so
-  // nothing a recording holds is moved.
+  // they are; a page comes back parked in a blank and loads when picked.
   const reopen = () => {
     const entry = popClosedTab(sessionId);
     if (!entry) return;
@@ -395,14 +386,7 @@ export default function ViewTabs({
   const closeAt = (i: number) => {
     const item = drag.shown[i];
     const last = item.key.startsWith("file:") && files.length === 1;
-    // A neighbour, but never a page a recording holds: moving the active page
-    // would send the agent's next verb somewhere else. The chat is never
-    // locked, so the scan always lands.
-    if (item.active && !last) {
-      [drag.shown[i - 1], drag.shown[i + 1], ...drag.shown]
-        .find((t) => t && t !== item && !t.locked)
-        ?.pick();
-    }
+    if (item.active && !last) (drag.shown[i - 1] ?? drag.shown[i + 1])?.pick();
     item.close?.();
     markClosedSlot(sessionId, item.key, i);
   };
@@ -410,7 +394,7 @@ export default function ViewTabs({
   useEffect(() => {
     if (!active) return;
     closeActive = () => {
-      const i = drag.shown.findIndex((item) => item.active && item.close && !item.locked);
+      const i = drag.shown.findIndex((item) => item.active && item.close);
       if (i === -1) return false;
       closeAt(i);
       return true;
@@ -459,7 +443,6 @@ export default function ViewTabs({
           overlay={item.overlay}
           label={item.label}
           active={item.active}
-          locked={item.locked}
           fixed={item.fixed}
           onPick={item.pick}
           rename={item.rename}
@@ -499,7 +482,7 @@ export default function ViewTabs({
                 {o.label}
               </DropdownMenuItem>
             ))}
-            <DropdownMenuItem disabled={recording} onSelect={repoTabs ? () => openTool("browser") : newTab}>
+            <DropdownMenuItem onSelect={repoTabs ? () => openTool("browser") : newTab}>
               <GlobeFilledIcon className={MARK} />
               Browser
               <ShortcutKeys ids={["browser.newTab"]} className="ml-auto shrink-0 pl-4" />
@@ -512,7 +495,6 @@ export default function ViewTabs({
             <button
               type="button"
               aria-label="New tab"
-              disabled={recording}
               onClick={newTab}
               className={plusClass}
             >
@@ -549,7 +531,6 @@ export function ItemTab({
   icon,
   label,
   active,
-  locked = false,
   onPick,
   onClose,
   onDuplicate,
@@ -568,8 +549,6 @@ export function ItemTab({
   overlay?: React.ReactNode;
   label: string;
   active: boolean;
-  /// Neither picked nor closed, while a recording holds the strip.
-  locked?: boolean;
   onPick: () => void;
   /// Absent on the view tabs, which are never closed.
   onClose?: () => void;
@@ -589,7 +568,6 @@ export function ItemTab({
   /// Double-click, or Enter on the active tab, edits this in place of the label.
   rename?: Rename;
 }) {
-  const pick = locked ? undefined : onPick;
   const [renaming, setRenaming] = useState(false);
   const lastClick = useRef(-Infinity);
   // Closed by the tab going inactive, not only by blur: the drag hook cancels
@@ -597,15 +575,14 @@ export function ItemTab({
   if (renaming && !active) setRenaming(false);
   // A div rather than a button, since the close control sits inside it.
   const tab = (
-    <ContextMenuTrigger asChild disabled={!onDuplicate || locked}>
+    <ContextMenuTrigger asChild disabled={!onDuplicate}>
     <div
       role="tab"
       aria-selected={active}
       aria-label={label}
-      aria-disabled={locked || undefined}
-      tabIndex={locked ? -1 : 0}
+      tabIndex={0}
       onClick={(e) => {
-        pick?.();
+        onPick();
         // Counted here rather than on `dblclick`, which WebKit never fires
         // once the drag hook has cancelled the press's pointerdown.
         // Only presses on a tab already active count, so a double-click
@@ -619,12 +596,12 @@ export function ItemTab({
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
         if (rename && active && e.key === "Enter") setRenaming(true);
-        else pick?.();
+        else onPick();
       }}
       // Middle-click closes. `auxClick`, or a press begun on one tab and
       // released on another closes the wrong one.
       onAuxClick={(e) => {
-        if (e.button !== 1 || locked || !onClose) return;
+        if (e.button !== 1 || !onClose) return;
         e.preventDefault();
         onClose();
       }}
@@ -650,9 +627,7 @@ export function ItemTab({
           ? "text-foreground"
           : active || held
           ? "bg-surface-thumb text-foreground shadow-(--shadow-button) ring-1 ring-hairline dark:shadow-none"
-          : locked
-            ? "text-muted-foreground opacity-50"
-            : "text-muted-foreground hover:text-foreground",
+          : "text-muted-foreground hover:text-foreground",
         held && "z-10",
         gliding && "transition-[color,background-color,min-width,transform]",
       )}
@@ -676,7 +651,7 @@ export function ItemTab({
       )}
       {/* No tooltip: a cross on a tab says what it does, the way it does in
           every browser. */}
-      {onClose && !locked && (
+      {onClose && (
         <button
           type="button"
           aria-label={`Close ${label}`}
@@ -699,7 +674,7 @@ export function ItemTab({
     </ContextMenuTrigger>
   );
   return (
-    <TabMenu onDuplicate={locked ? undefined : onDuplicate}>
+    <TabMenu onDuplicate={onDuplicate}>
       {hint ? (
         <Tooltip delayDuration={TIP_DELAY}>
           <TooltipTrigger asChild>{tab}</TooltipTrigger>
