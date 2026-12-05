@@ -23,7 +23,7 @@ export default function Showcase() {
       <h1 className="sr-only">Showcase: projects built with Carbon</h1>
       <Gallery initial={SEED} />
       {/* Keeps the nav readable over whatever tile drifts under it. */}
-      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-linear-to-b max-[760px]:h-44 from-[#f3f3f4] to-transparent" />
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-linear-to-b from-[#f3f3f4] to-transparent" />
       <div className="absolute inset-x-0 top-0">
         <MarketingNav currentPage="showcase" tone="light" />
       </div>

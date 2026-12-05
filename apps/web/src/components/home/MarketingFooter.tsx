@@ -1,13 +1,12 @@
 import { LINKEDIN, REPO, X_PROFILE } from "@/lib/links";
 import { FooterWordmark } from "./FooterWordmark";
+import { NAV_LINKS } from "./SiteLinks";
 import styles from "./marketing-footer.module.css";
 
 // The homepage draws this same footer in static HTML (apple-style.html), so a change here goes there too.
 const LINKS = [
   { label: "Home", href: "/" },
-  { label: "Docs", href: "/docs" },
-  { label: "Changelog", href: "/changelog" },
-  { label: "Roadmap", href: "/roadmap" },
+  ...NAV_LINKS,
   { label: "Font", href: "/font" },
 ];
 

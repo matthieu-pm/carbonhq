@@ -106,7 +106,7 @@
     .btn-line { border-color: color-mix(in srgb, currentColor 25%, transparent); color: inherit; background: transparent; }
     .nav-dark .nav .btn-solid { background: var(--text); color: var(--ink); }
 
-    /* Phone menu: the site's MobileNav (src/components/home/MobileNav.tsx) rebuilt for this static page */
+    /* Phone menu: MarketingNav (src/components/home/MarketingNav.tsx) draws the same one, so a change here goes there too */
     .nav-menu { display: none; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
     .nav-menu:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; border-radius: 8px; }
     .menu-icon { position: relative; width: 20px; height: 16px; }
@@ -1023,7 +1023,7 @@
 <div class="ap-edge top" aria-hidden="true"><i></i><i></i><i></i></div><div class="ap-edge bot" aria-hidden="true"><i></i><i></i><i></i></div>
 <header class="nav">
     <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
-    <nav class="nav-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a></nav>
+    <nav class="nav-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/showcase">Showcase</a></nav>
     <div class="nav-cta"><a class="btn btn-solid" href="/download"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download</a></div>
     <button class="nav-menu" id="menuOpen" type="button" aria-label="Open menu" aria-haspopup="dialog" aria-controls="menu" aria-expanded="false"><span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <dialog class="menu" id="menu" aria-label="Site menu">
@@ -1032,7 +1032,7 @@
                 <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
                 <button class="nav-menu" id="menuClose" type="button" aria-label="Close menu" autofocus><span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button>
             </div>
-            <nav class="menu-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a></nav>
+            <nav class="menu-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/showcase">Showcase</a></nav>
             <a class="btn btn-solid" href="/download/macos" data-download-from="nav"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a>
         </div>
     </dialog>
@@ -1304,7 +1304,7 @@
                     <nav class="pills" aria-label="Social links"><a class="pill-o" href="https://www.linkedin.com/company/carbonhq-global/">LinkedIn <span>↗</span></a><a class="pill-o" href="https://x.com/carbonhq_">X <span>↗</span></a><a class="pill-o" href="https://github.com/matthieu-pm/carbonhq">GitHub <span>↗</span></a></nav>
                 </div>
                 <nav class="links" aria-label="Footer">
-                    <a href="/">Home</a><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/font">Font</a>
+                    <a href="/">Home</a><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a><a href="/showcase">Showcase</a><a href="/font">Font</a>
                 </nav>
             </div>
             <div class="mark"><canvas class="wordmark" id="wordmark" width="1320" height="240" role="img" aria-label="Carbon"></canvas></div>
