@@ -26,6 +26,7 @@ import {
   nearest,
   networkOf,
   paintAt,
+  pathFill,
   pullHandles,
   regionAt,
   removeSegments,
@@ -64,6 +65,8 @@ type Gesture = {
   kind: "pen" | "pencil" | "move" | "handle" | "bend" | "pull" | "chain" | "marquee" | "lasso" | "erase";
   id: number;
   start: Point;
+  /** The layer the gesture began on; a selection that moved mid-drag must not take its edit. */
+  layer?: string;
   moved?: boolean;
   before?: Network;
   ids?: Set<number>;
@@ -155,17 +158,27 @@ export function VectorOverlay({
   useLayoutEffect(() => {
     if (editing) paint();
   }, [selected, editing, view]);
+  /** The layer the preview is drawn on, and what its paths held before. */
+  const previewed = useRef<{ id: string; paths: SVGPathElement[]; was: (string | null)[] } | null>(null);
   useLayoutEffect(() => {
-    if (!live || !selected) return;
+    const owner = previewed.current;
+    // Selection moved mid-drag: the old layer never takes the edit, so it gets its own path back.
+    if (owner && owner.id !== selected?.id) {
+      owner.paths.forEach((p, i) => owner.was[i] !== null && p.setAttribute("d", owner.was[i]!));
+      previewed.current = null;
+    }
+    if (!selected?.path || (!live && !previewed.current)) return;
     // The attribute, not the CSS `d` property, which Safari does not support. Strokes follow the
-    // network's path and fills its regions.
+    // network's path and fills its regions; the hit path for open subpaths is React's alone. Once
+    // the preview ends the layer gets its committed path, never the one it had before: restoring
+    // that in a cleanup ran after React had drawn the commit and put the old path back over it.
     const graphic = svg.current?.parentElement?.querySelector(`[data-layer="${CSS.escape(selected.id)}"] > svg`);
-    const paths = [...(graphic?.querySelectorAll<SVGPathElement>(":scope > path") ?? [])];
-    const was = paths.map((p) => p.getAttribute("d"));
-    for (const p of paths) p.setAttribute("d", p.hasAttribute("data-vfill") ? live.fill : live.d);
-    return () => {
-      paths.forEach((p, i) => was[i] !== null && p.setAttribute("d", was[i]!));
-    };
+    const paths = [...(graphic?.querySelectorAll<SVGPathElement>(":scope > path:not([data-vhit])") ?? [])];
+    if (live && !previewed.current) previewed.current = { id: selected.id, paths, was: paths.map((p) => p.getAttribute("d")) };
+    if (!live) previewed.current = null;
+    const fill = live?.fill ?? pathFill(selected.path).d,
+      stroke = live?.d ?? selected.path.d;
+    for (const p of paths) p.setAttribute("d", p.hasAttribute("data-vfill") ? fill : stroke);
   }, [live?.d, live?.fill, selected]);
   useEffect(() => {
     const board = svg.current?.parentElement;
@@ -334,7 +347,7 @@ export function VectorOverlay({
       const drawingTool = tool === "Pen" || tool === "Pencil";
       if (!editing && !drawingTool) return false;
       const start = (g: Omit<Gesture, "id" | "start">, at: Point) => {
-        gesture.current = { id: e.pointerId, start: at, ...g };
+        gesture.current = { id: e.pointerId, start: at, layer: selected?.id, ...g };
         cursor.current = at;
         if (e.currentTarget.hasPointerCapture(e.pointerId) || e.isTrusted) {
           const target = (e.target as Element).closest<SVGElement>("[data-vpoint],[data-vhandle],[data-vseg]");
@@ -492,6 +505,10 @@ export function VectorOverlay({
       }
       const next = preview.current;
       preview.current = null;
+      if (g.layer !== selected?.id) {
+        paint();
+        return;
+      }
       const n = net;
       if (g.kind === "move") {
         if (g.moved && next) commit(next);
