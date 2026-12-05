@@ -21,6 +21,13 @@ export async function saveRecording(sessionId: string, path: string, server: Ser
   return { ...saved, server };
 }
 
+/// Saves any MP4 on `server` — a render an agent made, a file the reader
+/// picked. `sessionId` is where it came from, for the card. Safe to repeat.
+export async function saveVideo(path: string, server: ServerId, sessionId?: string): Promise<SavedVideo & { server: ServerId }> {
+  const saved = await invoke<SavedVideo>("save_space_video", { path, sessionId: sessionId ?? null }, server);
+  return { ...saved, server };
+}
+
 export async function listVideos(server: ServerId): Promise<LocatedVideo[]> {
   const videos = await invoke<SpaceVideo[]>("list_space_videos", {}, server);
   return videos.map((video) => ({ ...video, server }));

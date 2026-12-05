@@ -1,5 +1,5 @@
-import { fileSrc, qualify, serverOfSession } from "@/lib/transport";
-import { memo, useMemo } from "react";
+import { fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components, type ThemeInput } from "streamdown";
 
 import FileLink from "@/components/chat/FileLink";
@@ -20,6 +20,7 @@ import {
   REHYPE_PLUGINS_WITH_FILE_PATHS,
 } from "@/lib/markdownPlugins";
 import { cn } from "@/lib/utils";
+import type { FileBody } from "@/types/events";
 
 type MarkdownProps = {
   children: string;
@@ -288,13 +289,25 @@ function FilePathSpan({
     const ownRecording = !!sessionId && path.endsWith(".mp4") && ["/browser", "/browser-dev"].some(
       (browser) => folder.endsWith(`${browser}/recordings/${sessionId}`),
     );
-    if (!ownRecording && !RECORDING.test(path)) return link;
+    const server = serverOfSession(sessionId);
+    if (!ownRecording && !RECORDING.test(path)) {
+      if (!sessionId || !/\.mp4$/i.test(path)) return link;
+      return (
+        <>
+          {link}
+          <AgentVideo path={qualify(path, server)} sessionId={sessionId} />
+        </>
+      );
+    }
     // A `carbon browser record` video plays where the agent names it, so
     // checking its work is watching, not finding a file.
     return (
       <>
         {link}
-        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)), ownRecording)} save={ownRecording ? { sessionId, path } : undefined} />
+        <VideoPlayer
+          src={fileSrc(qualify(path, server), ownRecording)}
+          save={ownRecording ? { sessionId, path: splitPath(path).path, server, recording: true } : undefined}
+        />
       </>
     );
   }
@@ -304,6 +317,40 @@ function FilePathSpan({
       {children}
     </span>
   );
+}
+
+/// Videos `read_file` has already let through, by the path the agent wrote,
+/// so a message re-rendered while it streams does not blink its player out.
+/// Only successes: a render named before it finished is asked for again.
+const PLAYABLE = new Map<string, string>();
+
+/// An MP4 the agent named that is no browser recording — a render, an export —
+/// played under its path with Save to Spaces beneath (CBN-344).
+///
+/// `read_file` is what lets it play: it allows exactly this file to be
+/// streamed, as opening it in the Files view does. A path holding no video
+/// draws nothing, since prose names files that were never made.
+function AgentVideo({ path, sessionId }: { path: string; sessionId: string }) {
+  const [real, setReal] = useState(() => PLAYABLE.get(path) ?? null);
+  useEffect(() => {
+    let stale = false;
+    setReal(PLAYABLE.get(path) ?? null);
+    if (PLAYABLE.has(path)) return;
+    invoke<FileBody>("read_file", { path }).then(
+      (body) => {
+        if (body.kind !== "video") return;
+        PLAYABLE.set(path, body.path);
+        if (!stale) setReal(body.path);
+      },
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [path]);
+  if (!real) return null;
+  const { server, path: onServer } = splitPath(real);
+  return <VideoPlayer src={fileSrc(real)} save={{ path: onServer, server, sessionId }} />;
 }
 
 /// The one text node a marked span holds, or `null` where it holds anything

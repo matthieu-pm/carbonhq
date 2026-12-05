@@ -66,7 +66,8 @@ use std::path::PathBuf;
 /// v29 adds the Canvas design-agent verbs: screenshots and exports, HTML writes, duplicates, structure reads, code export, fonts, text runs, comment threads, page arrangement, Figma import, generated-image persistence and the design guide.
 /// v31 adds Canvas code round trips: JSX and `--replace` on `layer html`, and `view selection`.
 /// v32 adds `canvas rename`.
-pub const PROTOCOL_VERSION: u32 = 32;
+/// v33 adds `carbon video save`.
+pub const PROTOCOL_VERSION: u32 = 33;
 
 pub mod canvas;
 
@@ -170,6 +171,7 @@ impl Request {
             Request::Pages(PageRequest::CreateDeck { .. }) => 22,
             Request::Pages(_) => 14,
             Request::Secret(_) => 15,
+            Request::Video(_) => 33,
             // v12 is when the wrapper itself arrived. A newer request inside it
             // has to stamp its own version, or a v12 app parses the wrapper and
             // then says it could not parse the line instead of naming the update.
@@ -213,7 +215,20 @@ pub enum Request {
     Canvas(canvas::CanvasRequest),
     Pages(PageRequest),
     Secret(SecretRequest),
+    Video(VideoRequest),
     OnMachine(OnMachine),
+}
+
+/// `carbon video`. The path is absolute on the server that runs the request,
+/// which copies the file: nothing of the video itself crosses this wire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum VideoRequest {
+    Save {
+        path: String,
+        #[serde(default)]
+        session_id: Option<String>,
+    },
 }
 
 /// `carbon automation`. An automation is named by its id, an id prefix or its
@@ -1116,6 +1131,11 @@ pub enum Response {
     Secret {
         data: serde_json::Value,
     },
+    /// A saved video and whether this save made it, as the app's own
+    /// `SavedVideo` spells them.
+    Video {
+        data: serde_json::Value,
+    },
     /// Every issue the session carries *after* the change, so the caller sees
     /// the result rather than a diff it has to apply to what it believed.
     Linked {
@@ -1701,6 +1721,7 @@ mod tests {
             .chain([&Request::Discover(DiscoveryRequest::Harnesses)])
             .chain([&Request::Automation(AutomationRequest::List)])
             .chain([&replace, &rename])
+            .chain([&Request::Video(VideoRequest::Save { path: "/tmp/a.mp4".into(), session_id: None })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));

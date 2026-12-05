@@ -1,9 +1,14 @@
 import { Check, Clapperboard, Loader2, Maximize, Pause, Play } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { serverOfSession } from "@/lib/transport";
+import type { ServerId } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { openVideo, saveRecording, type VideoTarget } from "@/lib/videos";
+import { openVideo, saveRecording, saveVideo, type VideoTarget } from "@/lib/videos";
+
+/// A video that can be kept in Spaces: its path on the server that holds it,
+/// and the session it came from. `recording` is a `carbon browser record`
+/// video, saved through the older command a server from before CBN-344 knows.
+export type VideoSave = { path: string; server: ServerId; sessionId?: string; recording?: boolean };
 
 /// A recording, played inline. Its own controls rather than the native ones:
 /// WebKit's washes the whole frame grey on hover, from a shadow root nothing
@@ -12,9 +17,7 @@ import { openVideo, saveRecording, type VideoTarget } from "@/lib/videos";
 export default function VideoPlayer({ src, className, save }: {
   src: string;
   className?: string;
-  /// A browser recording that can be kept in Spaces: its session, and its
-  /// path on the server that owns the session.
-  save?: { sessionId: string; path: string };
+  save?: VideoSave;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -112,22 +115,22 @@ type Saving =
   | { state: "saved"; target: VideoTarget; title: string; existed: boolean }
   | { state: "failed"; error: string };
 
-/// Keeps a recording as a video of its own in Spaces → Videos, on the server
-/// that recorded it. Retrying is safe: the same recording answers the video it
+/// Keeps a video as one of its own in Spaces → Videos, on the server that
+/// holds the file. Retrying is safe: the same bytes answer the video they
 /// already made, so a lost reply never makes a second one.
-function SaveToSpaces({ sessionId, path }: { sessionId: string; path: string }) {
+export function SaveToSpaces({ sessionId, path, server, recording, className }: VideoSave & { className?: string }) {
   const [saving, setSaving] = useState<Saving>({ state: "idle" });
   const save = () => {
     setSaving({ state: "saving" });
-    const server = serverOfSession(sessionId);
-    saveRecording(sessionId, path, server).then(
+    const saved = recording && sessionId ? saveRecording(sessionId, path, server) : saveVideo(path, server, sessionId);
+    saved.then(
       (saved) => setSaving({ state: "saved", target: { id: saved.video.id, server }, title: saved.video.title, existed: !saved.created }),
       (reason) => setSaving({ state: "failed", error: String(reason) }),
     );
   };
   const link = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none";
   return (
-    <span className="mt-1 flex flex-wrap items-center gap-1" aria-live="polite">
+    <span className={cn("mt-1 flex flex-wrap items-center gap-1", className)} aria-live="polite">
       {saving.state === "saved" ? (
         <>
           <span className="inline-flex items-center gap-1 px-1.5 text-xs text-muted-foreground">

@@ -1,5 +1,5 @@
-//! Spaces → Videos: browser recordings promoted into standalone video projects
-//! on the server that recorded them, edited in OpenMotion Studio.
+//! Spaces → Videos: browser recordings, and any other MP4 on this server,
+//! promoted into standalone video projects and edited in OpenMotion Studio.
 //!
 //! `videos/<id>/` holds `video.json`, an immutable `original.mp4`, the
 //! OpenMotion workspace under `studio/` once the editor first opens it, and
@@ -45,10 +45,11 @@ pub struct SpaceVideo {
     #[ts(type = "number")]
     pub size: u64,
     pub sha256: String,
-    /// The session it was recorded in, which may since have been deleted.
+    /// The session it was recorded or made in, which may since have been
+    /// deleted. Absent for a file imported from disk.
     pub source_session_id: Option<String>,
     pub source_title: String,
-    /// The recording's own file name, for the reader to recognise it by.
+    /// The source's own file name, for the reader to recognise it by.
     pub recording: String,
     /// Absolute on the owning server; never a session's path.
     #[serde(default)]
@@ -158,6 +159,35 @@ pub async fn save_recording_video(sink: Sink, session_id: String, path: String) 
     Ok(saved)
 }
 
+/// The canonical path of any MP4 on this server. A recording is confined to
+/// its session's directory because that command names a session's file; this
+/// one is the reader, or their agent, naming a file of their own.
+async fn mp4_path(path: &str) -> Result<PathBuf, String> {
+    let real = tokio::fs::canonicalize(path).await.map_err(|_| "That video is not on the server any more.".to_string())?;
+    // Judged on the link's target, as the Files view judges a video.
+    let mp4 = real.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+    if !mp4 || !real.is_file() {
+        return Err("Only an MP4 file can be saved to Spaces.".into());
+    }
+    Ok(real)
+}
+
+/// Copies any finished MP4 into a new video: a render an agent made, a file
+/// the reader picked. `session_id` is where it came from, for the card.
+pub async fn save_space_video(sink: Sink, path: String, session_id: Option<String>) -> Result<SavedVideo, String> {
+    let source = mp4_path(&path).await?;
+    let session_id = session_id.filter(|id| uuid::Uuid::parse_str(id).is_ok());
+    let source_title = match &session_id {
+        Some(id) => store::get_session_index_item(id).await.ok().flatten().map(|item| item.title).unwrap_or_default(),
+        None => String::new(),
+    };
+    let saved = save_file(&videos_dir().await?, &source, session_id, source_title).await?;
+    if saved.created {
+        let _ = sink.emit(VIDEOS_CHANGED, ());
+    }
+    Ok(saved)
+}
+
 pub(crate) async fn save_file(
     videos: &Path,
     source: &Path,
@@ -172,14 +202,14 @@ pub(crate) async fn save_file(
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("Could not read the recording: {e}"))?;
+    .map_err(|e| format!("Could not read the video: {e}"))?;
     let id = video_id(&sha256);
     let target = videos.join(&id);
     if let Some(video) = read_manifest(&target).await {
         return Ok(SavedVideo { video, created: false });
     }
     if target.try_exists().map_err(|e| e.to_string())? {
-        return Err("The existing video project needs repair before this recording can be saved again.".into());
+        return Err("The existing video project needs repair before this video can be saved again.".into());
     }
 
     let staging = videos.join(format!(".staging-{}", uuid::Uuid::new_v4()));
@@ -215,7 +245,7 @@ async fn stage(
     tokio::fs::create_dir_all(staging).await.map_err(|e| e.to_string())?;
     let original = staging.join(ORIGINAL);
     // `std::fs::copy` clones on APFS, so a long recording costs no space.
-    tokio::fs::copy(source, &original).await.map_err(|e| format!("Could not copy the recording: {e}"))?;
+    tokio::fs::copy(source, &original).await.map_err(|e| format!("Could not copy the video: {e}"))?;
     let (copied, _) = tokio::task::spawn_blocking({
         let original = original.clone();
         move || hash_file(&original)
@@ -224,7 +254,7 @@ async fn stage(
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     if copied != sha256 {
-        return Err("The recording changed while it was being saved. Try again once it is finished.".into());
+        return Err("The video changed while it was being saved. Try again once it is finished.".into());
     }
     let probe = tokio::task::spawn_blocking({
         let original = original.clone();
@@ -409,6 +439,23 @@ mod tests {
         let other = uuid::Uuid::new_v4().to_string();
         assert!(recording_path(&home, &other, ok.to_str().unwrap()).await.is_err());
         std::fs::remove_dir_all(home).ok();
+    }
+
+    #[tokio::test]
+    async fn any_mp4_qualifies_and_nothing_else() {
+        let dir = scratch();
+        let render = dir.join("Launch.MP4");
+        std::fs::write(&render, b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("notes.txt"), dir.join("sneaky.mp4")).unwrap();
+
+        assert_eq!(mp4_path(render.to_str().unwrap()).await.unwrap(), std::fs::canonicalize(&render).unwrap());
+        assert!(mp4_path(dir.join("notes.txt").to_str().unwrap()).await.is_err());
+        // A video name on a link is not a video: the target decides.
+        assert!(mp4_path(dir.join("sneaky.mp4").to_str().unwrap()).await.is_err());
+        assert!(mp4_path(dir.to_str().unwrap()).await.is_err());
+        assert!(mp4_path(dir.join("gone.mp4").to_str().unwrap()).await.is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

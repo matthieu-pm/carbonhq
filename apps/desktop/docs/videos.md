@@ -1,10 +1,23 @@
 # Spaces videos
 
-A recording saved from chat becomes a standalone project on the Carbon server that recorded it. The gallery and tab use the pair of server ID and video ID. Opening the card loads OpenMotion Studio directly.
+A video saved from chat becomes a standalone project on the Carbon server that holds it. The gallery and tab use the pair of server ID and video ID. Opening the card loads OpenMotion Studio directly.
+
+## What can be saved
+
+**Any MP4 on the server, through two commands** (CBN-344). `save_recording_video` takes a session's own `carbon browser record` file and nothing else. `save_space_video` takes any path whose canonical target is an `.mp4` file: a render an agent made, a file the reader picked. Both end in the same `save_file`. The recording command stays because a server from before CBN-344 knows it alone, so recordings keep saving on an older remote.
+
+Four places call the second one:
+
+- **Chat.** An `.mp4` path in an assistant message that is no recording draws `AgentVideo` in [Markdown.tsx](../src/components/chat/Markdown.tsx). It asks `read_file` first, which is what allows that one file to be streamed, the way opening it in the Files view does. A path holding no video draws nothing. Successes are cached by path so a message re-rendered while streaming keeps its player; failures are not, so a render named before it finished is asked for again. A player that cannot decode the file leaves Save to Spaces standing.
+- **Files view.** The video viewer puts Save to Spaces above an MP4, and keeps it where the file reads but will not play.
+- **Spaces → Videos.** Import videos opens the app's file picker and saves to This Mac, whose server reads the same disk. Hidden in a plain browser, which has no picker that names a path.
+- **`carbon video save <path>`** (protocol v33). The CLI resolves the path, since the server has its own working directory, and sends `CARBON_SESSION_ID` as the source. No `--machine`: the file is on the caller's machine.
+
+Collapsed work and the More tab's media grid still list recordings alone.
 
 ## Storage
 
-The server accepts a finished MP4 only from the recording directory for the supplied session in its own Carbon home. It hashes the file, stages a copy and manifest, checks the copy, then renames the staging directory into place. Identical bytes produce the same project ID on that server. Deleting the source session leaves the project intact.
+The server hashes the file, stages a copy and manifest, checks the copy, then renames the staging directory into place. Identical bytes produce the same project ID on that server. Deleting the source session leaves the project intact.
 
 Each project lives in `CARBON_HOME/videos/<id>/`. The directory holds `video.json`, the read-only `original.mp4`, the editable `studio/` workspace and `exports/<job-id>/`. The authenticated file route serves the original and finished exports. It excludes the editor workspace and daemon token.
 

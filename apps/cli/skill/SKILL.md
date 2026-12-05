@@ -639,6 +639,22 @@ starts in the project checkout, and the line `start` prints says so.
 
 Start or remove only drafts the user named. The list is theirs.
 
+## Saving a video to Spaces
+
+```bash
+carbon video save out/launch-film.mp4     # prints the video's id; --json for all of it
+```
+
+Copies a finished MP4 into Spaces → Videos, where the user can trim and edit it
+and export a new file. Run it when the user asks for a video they can edit, or
+asks you to put a render in Spaces. Otherwise name the MP4's path in your
+reply: the app plays it there and offers **Save to Spaces** under it.
+
+MP4 only, and only once the render has finished. Carbon keeps its own copy, so
+later changes to your file do not reach it, and saving the same bytes again
+answers the video already there. The file is read on this machine, so
+`--machine` does not apply.
+
 ## Scheduling a prompt
 
 ```bash

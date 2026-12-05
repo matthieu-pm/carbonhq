@@ -1673,6 +1673,7 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         write_space_image(name: String, asset_id: String, offset: u64, data: String, complete: bool) => crate::pages::images::write_space_image(sink.clone(), name, asset_id, offset, data, complete).await;
         list_space_images() => crate::pages::images::list_space_images().await;
         save_recording_video(session_id: String, path: String) => crate::videos::save_recording_video(sink.clone(), session_id, path).await;
+        save_space_video(path: String, session_id: Option<String>) => crate::videos::save_space_video(sink.clone(), path, session_id).await;
         list_space_videos() => crate::videos::list_space_videos().await;
         read_space_video(id: String) => crate::videos::read_space_video(id).await;
         delete_space_video(id: String) => crate::videos::delete_space_video(sink.clone(), id).await;
