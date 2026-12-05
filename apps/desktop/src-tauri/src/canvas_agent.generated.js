@@ -395,6 +395,296 @@ var CanvasAgent = (function(exports) {
 		return runs;
 	}
 	//#endregion
+	//#region src/components/canvases/vectorNetwork.js
+	var near = 1e-6;
+	var add$1 = (a, b) => ({
+		x: a.x + b.x,
+		y: a.y + b.y
+	});
+	var sub$1 = (a, b) => ({
+		x: a.x - b.x,
+		y: a.y - b.y
+	});
+	var scale$1 = (p, k) => ({
+		x: p.x * k,
+		y: p.y * k
+	});
+	var len = (p) => Math.hypot(p.x, p.y);
+	var unit$1 = (p) => scale$1(p, 1 / (len(p) || 1));
+	var dot$1 = (a, b) => a.x * b.x + a.y * b.y;
+	var mix$1 = (a, b, t) => add$1(a, scale$1(sub$1(b, a), t));
+	/** A short fingerprint of a path string, so a network can tell whether `d` is still its own. */
+	function pathHash(d) {
+		let h = 2166136261;
+		for (let i = 0; i < d.length; i++) {
+			h ^= d.charCodeAt(i);
+			h = Math.imul(h, 16777619);
+		}
+		return (h >>> 0).toString(36) + ":" + d.length;
+	}
+	var checked = /* @__PURE__ */ new WeakMap();
+	/**
+	* Whether the stored network belongs to this `d` and is well formed. The file is anyone's to
+	* write, so indices are checked before anything walks them.
+	*/
+	function current(path) {
+		const net = path.network;
+		if (!net || typeof net !== "object" || net.hash !== pathHash(path.d)) return false;
+		let ok = checked.get(net);
+		if (ok === void 0) {
+			const finite = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+			const count = Array.isArray(net.vertices) ? net.vertices.length : -1;
+			const index = (i, n) => Number.isInteger(i) && i >= 0 && i < n;
+			ok = count >= 0 && net.vertices.every(finite) && Array.isArray(net.segments) && net.segments.every((g) => g && index(g.a, count) && index(g.b, count) && (g.ta === null || finite(g.ta)) && (g.tb === null || finite(g.tb))) && Array.isArray(net.regions) && net.regions.every((r) => Array.isArray(r?.loops) && r.loops.every((l) => Array.isArray(l) && l.every((e) => Array.isArray(e) && index(e[0], net.segments.length))));
+			checked.set(net, ok);
+		}
+		return ok;
+	}
+	/** Whether `path.network` is the one `d` came from; a stale one is ignored everywhere. */
+	function hasNetwork(path) {
+		return current(path);
+	}
+	var fills = /* @__PURE__ */ new WeakMap();
+	/**
+	* What a vector's fill paints: the network's regions when it is current, else `d`. Both go by the
+	* layer's fill rule, so an even-odd star keeps its empty centre once edited.
+	*/
+	function pathFill(path) {
+		const net = path.network;
+		if (!current(path)) return {
+			d: path.d,
+			rule: path.fillRule
+		};
+		let fill = fills.get(net);
+		if (fill === void 0) fills.set(net, fill = toPath(net).fill);
+		return {
+			d: fill,
+			rule: path.fillRule ?? "nonzero"
+		};
+	}
+	/** A segment walked one way: from, to, and the control points at each end (null when straight). */
+	function step(net, s, rev) {
+		const g = net.segments[s];
+		return rev ? {
+			s,
+			from: g.b,
+			to: g.a,
+			c0: g.tb,
+			c1: g.ta
+		} : {
+			s,
+			from: g.a,
+			to: g.b,
+			c0: g.ta,
+			c1: g.tb
+		};
+	}
+	/** How many segment ends meet at each vertex. */
+	function degrees$2(net) {
+		const deg = net.vertices.map(() => 0);
+		for (const g of net.segments) {
+			deg[g.a]++;
+			deg[g.b]++;
+		}
+		return deg;
+	}
+	var fmt = (n) => String(Number(n.toFixed(3)));
+	var xy = (p) => fmt(p.x) + " " + fmt(p.y);
+	/**
+	* Writes a run of segments as path commands, rounding each straight corner whose vertex has a
+	* radius and exactly two segments. The radius shrinks where the corner's segments are too short,
+	* half of each being the most one corner may take, so two rounded neighbours never overlap.
+	*/
+	function emit(net, steps, closed, deg, out) {
+		if (!steps.length) return;
+		const V = net.vertices;
+		const n = steps.length;
+		const loops = closed && steps.at(-1).to === steps[0].from;
+		const curves = steps.map((st) => ({
+			c: [
+				V[st.from],
+				st.c0 ?? V[st.from],
+				st.c1 ?? V[st.to],
+				V[st.to]
+			],
+			straight: !st.c0 && !st.c1,
+			u0: 0,
+			u1: 1
+		}));
+		const corners = [];
+		for (let i = 0; i < n; i++) {
+			const a = steps[i], b = i + 1 < n ? steps[i + 1] : loops ? steps[0] : null;
+			const v = a.to, r = V[v].radius;
+			if (!b || !r || deg[v] !== 2) continue;
+			const ca = curves[i], cb = curves[(i + 1) % n];
+			const toIn = sub$1(len(sub$1(ca.c[2], V[v])) > near ? ca.c[2] : ca.c[1], V[v]), toOut = sub$1(len(sub$1(cb.c[1], V[v])) > near ? cb.c[1] : cb.c[2], V[v]);
+			if (len(toIn) < near || len(toOut) < near) continue;
+			const theta = Math.acos(Math.max(-1, Math.min(1, dot$1(unit$1(toIn), unit$1(toOut)))));
+			if (theta < .001 || theta > Math.PI - .001) continue;
+			const chord = (c) => len(sub$1(c.c[3], c.c[0]));
+			const t = Math.min(r / Math.tan(theta / 2), chord(ca) / 2, chord(cb) / 2);
+			ca.u1 = reach(ca.c, V[v], t, true);
+			cb.u0 = reach(cb.c, V[v], t, false);
+			corners[i] = {
+				k: 4 / 3 * Math.tan((Math.PI - theta) / 4) * t * Math.tan(theta / 2),
+				a: ca,
+				b: cb
+			};
+		}
+		const parts = curves.map(({ c, u0, u1 }) => part(c, u0, u1));
+		let cur = parts[0][0];
+		out.push("M" + xy(cur));
+		curves.forEach((curve, i) => {
+			const [, c0, c1, end] = parts[i];
+			const corner = corners[i];
+			if (loops && i === n - 1 && !corner && curve.straight) return;
+			out.push(curve.straight ? "L" + xy(end) : "C" + xy(c0) + " " + xy(c1) + " " + xy(end));
+			cur = end;
+			if (corner) {
+				const B = parts[(i + 1) % n][0];
+				const dirA = unit$1(derivative(...corner.a.c, corner.a.u1)), dirB = unit$1(derivative(...corner.b.c, corner.b.u0));
+				out.push("C" + xy(add$1(end, scale$1(dirA, corner.k))) + " " + xy(sub$1(B, scale$1(dirB, corner.k))) + " " + xy(B));
+				cur = B;
+			}
+		});
+		if (closed) out.push("Z");
+	}
+	/** The parameter where a cubic comes within `distance` of `corner`, searching from its end or its start. */
+	function reach(c, corner, distance, fromEnd) {
+		let lo = 0, hi = 1;
+		for (let i = 0; i < 32; i++) {
+			const mid = (lo + hi) / 2;
+			if (len(sub$1(cubic(...c, mid), corner)) > distance === fromEnd) lo = mid;
+			else hi = mid;
+		}
+		return (lo + hi) / 2;
+	}
+	/** The control points of a cubic between parameters `u0` and `u1`, by de Casteljau. */
+	function part(c, u0, u1) {
+		const split = ([a, b, d, e], t) => {
+			const ab = mix$1(a, b, t), bd = mix$1(b, d, t), de = mix$1(d, e, t);
+			const abd = mix$1(ab, bd, t), bde = mix$1(bd, de, t);
+			const m = mix$1(abd, bde, t);
+			return [[
+				a,
+				ab,
+				abd,
+				m
+			], [
+				m,
+				bde,
+				de,
+				e
+			]];
+		};
+		const left = u1 < 1 ? split(c, u1)[0] : c;
+		return u0 > 0 ? split(left, u0 / u1)[1] : left;
+	}
+	/** Splits the segments into runs that meet only at vertices with other than two segments, and closed loops. */
+	function chains(net, deg) {
+		const at = net.vertices.map(() => []);
+		net.segments.forEach((g, s) => {
+			at[g.a].push({
+				s,
+				rev: false
+			});
+			at[g.b].push({
+				s,
+				rev: true
+			});
+		});
+		const used = new Uint8Array(net.segments.length);
+		const walk = (first) => {
+			const steps = [];
+			for (let cur = first; cur;) {
+				used[cur.s] = 1;
+				const st = step(net, cur.s, cur.rev);
+				steps.push(st);
+				if (deg[st.to] !== 2) break;
+				cur = at[st.to].find((e) => !used[e.s]);
+			}
+			return steps;
+		};
+		const result = [];
+		at.forEach((list, v) => {
+			if (deg[v] === 2) return;
+			for (const e of list) if (!used[e.s]) result.push({
+				steps: walk(e),
+				closed: false
+			});
+		});
+		net.segments.forEach((_, s) => {
+			if (used[s]) return;
+			const steps = walk({
+				s,
+				rev: false
+			});
+			result.push({
+				steps,
+				closed: steps.at(-1).to === steps[0].from
+			});
+		});
+		return result;
+	}
+	/** The network's stroke path `d` and its fill path, corners rounded in both. */
+	function toPath(net) {
+		const deg = degrees$2(net);
+		const stroke = [];
+		for (const { steps, closed } of chains(net, deg)) emit(net, steps, closed, deg, stroke);
+		const fill = [];
+		for (const region of net.regions) for (const loop of region.loops) emit(net, loop.map(([s, rev]) => step(net, s, rev)), true, deg, fill);
+		return {
+			d: normalizePath(stroke.join(" ")),
+			fill: normalizePath(fill.join(" "))
+		};
+	}
+	/** The network as stored on a layer: its `d`, and the network carrying that `d`'s hash. */
+	function stored(net) {
+		const { d } = toPath(net);
+		return {
+			d,
+			network: {
+				vertices: net.vertices,
+				segments: net.segments,
+				regions: net.regions,
+				hash: pathHash(d)
+			}
+		};
+	}
+	/** Applies an affine matrix `[a, b, c, d, e, f]` to every vertex and control point. */
+	function transformNetwork(net, [a, b, c, m, e, f]) {
+		const map = (p) => p && {
+			x: a * p.x + c * p.y + e,
+			y: b * p.x + m * p.y + f
+		};
+		return {
+			...net,
+			vertices: net.vertices.map((v) => ({
+				...v,
+				...map(v)
+			})),
+			segments: net.segments.map((g) => ({
+				...g,
+				ta: map(g.ta),
+				tb: map(g.tb)
+			}))
+		};
+	}
+	function cubic(a, c0, c1, b, t) {
+		const u = 1 - t;
+		return {
+			x: u * u * u * a.x + 3 * u * u * t * c0.x + 3 * u * t * t * c1.x + t * t * t * b.x,
+			y: u * u * u * a.y + 3 * u * u * t * c0.y + 3 * u * t * t * c1.y + t * t * t * b.y
+		};
+	}
+	function derivative(a, c0, c1, b, t) {
+		const u = 1 - t;
+		return {
+			x: 3 * u * u * (c0.x - a.x) + 6 * u * t * (c1.x - c0.x) + 3 * t * t * (b.x - c1.x),
+			y: 3 * u * u * (c0.y - a.y) + 6 * u * t * (c1.y - c0.y) + 3 * t * t * (b.y - c1.y)
+		};
+	}
+	//#endregion
 	//#region src/components/canvases/vectorPath.js
 	var numeric = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 	var arity = {
@@ -653,18 +943,58 @@ var CanvasAgent = (function(exports) {
 			height: h || 1
 		};
 	}
+	/**
+	* `net` scaled by `matrix`, then corrected until its rounded outline spans the box: radii keep
+	* their size while the vertices scale, so the outline alone never lands exactly on it.
+	*/
+	function fitNetwork(net, matrix, width, height) {
+		let next = transformNetwork(net, matrix);
+		for (let i = 0; i < 8; i++) {
+			const b = pathBounds(toPath(next).d);
+			if (Math.max(Math.abs(b.x), Math.abs(b.y), Math.abs(b.w - width), Math.abs(b.h - height)) < .001) break;
+			const xs = next.vertices.map((v) => v.x), ys = next.vertices.map((v) => v.y);
+			const x0 = Math.min(...xs), y0 = Math.min(...ys), vw = Math.max(...xs) - x0, vh = Math.max(...ys) - y0;
+			const sx = vw > 1e-9 ? Math.max(.01, (vw + width - b.w) / vw) : 1, sy = vh > 1e-9 ? Math.max(.01, (vh + height - b.h) / vh) : 1;
+			next = transformNetwork(next, [
+				sx,
+				0,
+				0,
+				sy,
+				x0 - x0 * sx,
+				y0 - y0 * sy
+			]);
+			const moved = pathBounds(toPath(next).d);
+			next = transformNetwork(next, [
+				1,
+				0,
+				0,
+				1,
+				-moved.x,
+				-moved.y
+			]);
+		}
+		return next;
+	}
 	function resizePath(path, width, height) {
 		if (![width, height].every((n) => Number.isFinite(n) && n > 0)) throw Error("Vector dimensions must be positive pixel lengths.");
-		return {
+		const matrix = [
+			width / path.width,
+			0,
+			0,
+			height / path.height,
+			0,
+			0
+		];
+		if (hasNetwork(path)) return {
 			...path,
-			d: transformPath(path.d, [
-				width / path.width,
-				0,
-				0,
-				height / path.height,
-				0,
-				0
-			]),
+			...stored(fitNetwork(path.network, matrix, width, height)),
+			width,
+			height
+		};
+		const { network: _stale, ...rest } = path;
+		return {
+			...rest,
+			d: transformPath(path.d, matrix),
 			width,
 			height
 		};
@@ -3818,17 +4148,32 @@ var CanvasAgent = (function(exports) {
 				fill: paint,
 				"fill-opacity": f.opacity
 			};
-			if (layer.path) return element("path", {
-				...common,
-				...fillAttrs,
-				d: layer.path.d,
-				"fill-rule": layer.path.fillRule,
-				stroke: s.color,
-				"stroke-width": s.width,
-				"stroke-linecap": s.cap,
-				"stroke-linejoin": s.join,
-				"stroke-dasharray": s.dash
-			});
+			if (layer.path) {
+				const strokeAttrs = {
+					stroke: s.color,
+					"stroke-width": s.width,
+					"stroke-linecap": s.cap,
+					"stroke-linejoin": s.join,
+					"stroke-dasharray": s.dash
+				};
+				const filled = pathFill(layer.path);
+				if (filled.d === layer.path.d) return element("path", {
+					...common,
+					...fillAttrs,
+					d: filled.d,
+					"fill-rule": filled.rule,
+					...strokeAttrs
+				});
+				return element("g", common, (filled.d ? element("path", {
+					...fillAttrs,
+					d: filled.d,
+					"fill-rule": filled.rule
+				}) : "") + element("path", {
+					d: layer.path.d,
+					fill: "none",
+					...strokeAttrs
+				}));
+			}
 			const rect = {
 				width: w,
 				height: h,
@@ -29906,31 +30251,36 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 				rotate: rotated("0deg", angle + (horizontal ? 0 : 180))
 			}
 		};
-		const { d, width, height } = l.path;
+		const { d, width, height, network } = l.path;
+		const matrix = horizontal ? [
+			-1,
+			0,
+			0,
+			1,
+			width,
+			0
+		] : [
+			1,
+			0,
+			0,
+			-1,
+			0,
+			height
+		];
+		const path = network && hasNetwork(l.path) ? {
+			...l.path,
+			...stored(transformNetwork(network, matrix))
+		} : {
+			...l.path,
+			d: transformPath(d, matrix)
+		};
 		return {
 			...l,
 			style: {
 				...l.style,
 				rotate: rotated("0deg", angle)
 			},
-			path: {
-				...l.path,
-				d: transformPath(d, horizontal ? [
-					-1,
-					0,
-					0,
-					1,
-					width,
-					0
-				] : [
-					1,
-					0,
-					0,
-					-1,
-					0,
-					height
-				])
-			}
+			path
 		};
 	}
 	function gapPatch(style, tokens, index, value) {
@@ -30117,26 +30467,36 @@ ${namesToRegister.map(({ variableName, uniqueLocalName }) => `  reactHotLoader.r
 			out: outgoing
 		};
 	}
+	/**
+	* The layer drawing `paths`, rebased like `networkLayer`. Any network is dropped: `paths` came
+	* from `d`, which has lost painted faces and corner radii, so rebuilding one would bake that loss in.
+	*/
 	function editedLayer(layer, paths) {
 		const { x, y, d, width, height } = rebasePath(serializePath(paths));
+		const { network: _, ...path } = layer.path;
+		return moved(layer, {
+			x,
+			y
+		}, {
+			...path,
+			d,
+			width,
+			height
+		});
+	}
+	/** `layer` carrying `path`, whose origin sat at `origin` in the old path's units. */
+	function moved(layer, origin, path) {
+		const { width, height } = path;
 		const half = {
 			x: (width - layer.path.width) / 2,
 			y: (height - layer.path.height) / 2
 		};
-		const shift = sub(rotate(add({
-			x,
-			y
-		}, half), degrees$1(layer.style.rotate)), half);
+		const shift = sub(rotate(add(origin, half), degrees$1(layer.style.rotate)), half);
 		return {
 			...layer,
 			...add(layer, shift),
 			shape: void 0,
-			path: {
-				...layer.path,
-				d,
-				width,
-				height
-			},
+			path,
 			style: {
 				...layer.style,
 				width: width + "px",

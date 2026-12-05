@@ -10,6 +10,7 @@ import type { CanvasFile } from "@/lib/canvasFile";
 import { agentBuildsPoster } from "./agentRun";
 import { posterLayers } from "./poster";
 import { editablePaths } from "@/components/canvases/vectorEdit";
+import { degrees as vertexDegrees, networkOf } from "@/components/canvases/vectorNetwork";
 
 type At = { x: number; y: number };
 
@@ -1389,7 +1390,7 @@ export async function runChecks({
       const svg = elOf("Blob").querySelector("svg")!;
       const first = editablePaths(layer("Blob").path!.d)[0].points[0];
       const want = new DOMPoint(first.x, first.y).matrixTransform(svg.getScreenCTM()!);
-      const handle = document.querySelector('[aria-label="Vector controls"] [data-vpoint="0/0"]:not([data-side])');
+      const handle = document.querySelector('[aria-label="Vector controls"] [data-vpoint="0"]');
       if (!handle) return Infinity;
       const got = center(handle);
       return Math.round(Math.hypot(got.x - want.x, got.y - want.y) * 10) / 10;
@@ -1538,14 +1539,24 @@ export async function runChecks({
       ok("dragging an anchor moves the point", layer(pen.name).path!.d !== d0, layer(pen.name).path!.d);
       const middle = anchors()[1];
       if (middle) await click(middle);
-      key(board, "Backspace");
+      key(board, "Backspace", { shiftKey: true });
       await frame();
-      ok("Backspace deletes the picked point", points(pen.name) === 2, String(points(pen.name)));
-      const segment = document.querySelector('[aria-label="Vector controls"] [data-vseg="0/0"]');
-      if (segment) await click(segment);
-      ok("a press on a segment adds a point", points(pen.name) === 3, String(points(pen.name)));
-      const added = anchors()[1];
-      if (added) added.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, ...center(added) }));
+      ok("⇧Backspace deletes the picked point and heals the path", points(pen.name) === 2, String(points(pen.name)));
+      const segment = document.querySelector('[aria-label="Vector controls"] [data-vseg="0"]');
+      const dblclick = (el: Element) => {
+        const c = center(el);
+        el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: c.x, clientY: c.y }));
+      };
+      if (segment) dblclick(segment);
+      await frame();
+      const inserted = networkOf(layer(pen.name).path!).vertices.at(-1)!;
+      const box = layer(pen.name).path!;
+      ok("double-clicking a segment adds a point where it was pressed",
+        points(pen.name) === 3 && inserted.x > box.width * 0.3 && inserted.x < box.width * 0.7,
+        `${points(pen.name)} points, new one at ${inserted.x.toFixed(1)} of ${box.width}`);
+      // A new point is the network's newest vertex.
+      const added = anchors()[anchors().length - 1];
+      if (added) dblclick(added);
       await frame();
       ok("double-clicking a point makes it a curve", /C/.test(layer(pen.name).path!.d), layer(pen.name).path!.d);
       const d1 = layer(pen.name).path!.d;
@@ -1555,7 +1566,9 @@ export async function runChecks({
       ok("arrows nudge the picked point", layer(pen.name).path!.d !== d1, layer(pen.name).path!.d);
       key(board, "p");
       await frame();
-      const end = anchors()[anchors().length - 1];
+      // Pen draws on from a vertex with one segment, an end of the open path.
+      const ends = vertexDegrees(networkOf(layer(pen.name).path!));
+      const end = anchors()[ends.findIndex((n) => n === 1)];
       if (end) await click(end);
       await press(board, 420, 300);
       key(board, "Enter");

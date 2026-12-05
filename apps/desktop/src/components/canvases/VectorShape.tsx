@@ -1,10 +1,12 @@
 import { useId } from "react";
 import { degrees, layerAppearance, percent, resolve, vectorShadowFilter, type Effect, type Layer, type Token } from "./document";
+import { pathFill } from "./vectorNetwork";
 
 function Fill({ layer, effect, tokens }: { layer: Layer; effect: Effect; tokens: Token[] }) {
   const id = useId();
   const path = layer.path!;
-  const { width, height, d, fillRule } = path;
+  const { width, height } = path;
+  const { d, rule: fillRule } = pathFill(path);
   const f = Object.fromEntries(Object.entries(effect.fields).map(([k, v]) => [k, resolve(v, tokens)]));
   const opacity = percent(f.opacity || "100%");
   if (f.type === "Conic") {
@@ -14,7 +16,7 @@ function Fill({ layer, effect, tokens }: { layer: Layer; effect: Effect; tokens:
       <foreignObject width={width} height={height} clipPath={`url(#${id})`} pointerEvents="none">
         <div style={{ width: "100%", height: "100%", background }} />
       </foreignObject>
-      <path d={d} fill="transparent" fillRule={fillRule} pointerEvents="fill" />
+      <path data-vfill="" d={d} fill="transparent" fillRule={fillRule} pointerEvents="fill" />
     </>;
   }
   let paint = f.color;
@@ -46,7 +48,7 @@ function Fill({ layer, effect, tokens }: { layer: Layer; effect: Effect; tokens:
   if (definition) paint = `url(#${id})`;
   return <>
     {definition && <defs>{definition}</defs>}
-    <path d={d} fill={paint} fillOpacity={opacity} fillRule={fillRule} pointerEvents="visiblePainted" />
+    <path data-vfill="" d={d} fill={paint} fillOpacity={opacity} fillRule={fillRule} pointerEvents="visiblePainted" />
   </>;
 }
 

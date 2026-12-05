@@ -1,3 +1,5 @@
+import { hasNetwork, stored, toPath, transformNetwork } from "./vectorNetwork.js";
+
 const numeric = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 const arity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7 };
 
@@ -252,13 +254,36 @@ export function rebasePath(d) {
   const { x, y, w, h } = pathBounds(d);
   return { d: transformPath(d, [1, 0, 0, 1, -x, -y]), x, y, width: w || 1, height: h || 1 };
 }
+/**
+ * `net` scaled by `matrix`, then corrected until its rounded outline spans the box: radii keep
+ * their size while the vertices scale, so the outline alone never lands exactly on it.
+ */
+function fitNetwork(net, matrix, width, height) {
+  let next = transformNetwork(net, matrix);
+  for (let i = 0; i < 8; i++) {
+    const b = pathBounds(toPath(next).d);
+    if (Math.max(Math.abs(b.x), Math.abs(b.y), Math.abs(b.w - width), Math.abs(b.h - height)) < 1e-3) break;
+    // The outline trails the vertices by about the radii, so the vertex span takes the outline's error.
+    const xs = next.vertices.map((v) => v.x),
+      ys = next.vertices.map((v) => v.y);
+    const x0 = Math.min(...xs),
+      y0 = Math.min(...ys),
+      vw = Math.max(...xs) - x0,
+      vh = Math.max(...ys) - y0;
+    const sx = vw > 1e-9 ? Math.max(0.01, (vw + width - b.w) / vw) : 1,
+      sy = vh > 1e-9 ? Math.max(0.01, (vh + height - b.h) / vh) : 1;
+    next = transformNetwork(next, [sx, 0, 0, sy, x0 - x0 * sx, y0 - y0 * sy]);
+    const moved = pathBounds(toPath(next).d);
+    next = transformNetwork(next, [1, 0, 0, 1, -moved.x, -moved.y]);
+  }
+  return next;
+}
 export function resizePath(path, width, height) {
   if (![width, height].every((n) => Number.isFinite(n) && n > 0))
     throw Error("Vector dimensions must be positive pixel lengths.");
-  return {
-    ...path,
-    d: transformPath(path.d, [width / path.width, 0, 0, height / path.height, 0, 0]),
-    width,
-    height,
-  };
+  const matrix = [width / path.width, 0, 0, height / path.height, 0, 0];
+  // The network scales with it and writes `d` again, so corner radii keep their size.
+  if (hasNetwork(path)) return { ...path, ...stored(fitNetwork(path.network, matrix, width, height)), width, height };
+  const { network: _stale, ...rest } = path;
+  return { ...rest, d: transformPath(path.d, matrix), width, height };
 }
