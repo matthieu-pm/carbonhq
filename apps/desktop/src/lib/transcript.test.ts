@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { surfaceView } from "@/lib/surfaceCard";
-import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, newestRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, newestRow, rendersRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -1156,6 +1156,31 @@ describe("browser and canvas cards", () => {
     const ids = turns[0].work.filter(isToolGroup).map((g) =>
       g.calls.map((c) => (c.payload.type === "tool_call_started" ? c.payload.callId : "")).join(""));
     expect(ids).toEqual(["abde", "c"]);
+  });
+
+  it("places an unanswered canvas command by the name it carries", () => {
+    const board = (name: string) => ({ kind: "canvas" as const, canvas: { project: "/p", folder: "", name, archived: false } });
+    const before = [
+      prompt(0, "go", false),
+      shell(1, "a", "carbon canvas --canvas Poster layer ls"), answered(2, "a", board("Poster")),
+      shell(3, "b", 'carbon canvas create "Logo mark"'),
+      shell(4, "c", "carbon canvas --project /p --canvas 'Logo mark' layer ls"),
+    ];
+    const shape = (events: typeof before) =>
+      buildTranscript(events).turns[0].work.filter(isToolGroup).map((g) => g.calls.length);
+    expect(shape(before)).toEqual([1, 2]);
+    expect(shape([...before, answered(5, "b", board("Logo mark"))])).toEqual([1, 2]);
+  });
+
+  it("starts the cards over at a queued prompt", () => {
+    const { turns } = buildTranscript([
+      prompt(0, "go", false),
+      shell(1, "a", "carbon browser open https://x.dev"), answered(2, "a"),
+      prompt(3, "now settings", true),
+      shell(4, "b", "carbon browser click @e1"),
+    ]);
+    const kinds = turns[0].work.filter(rendersRow).map((item) => (isToolGroup(item) ? "card" : item.payload.type));
+    expect(kinds).toEqual(["card", "user_message", "card"]);
   });
 
   it("keeps the card on screen when the turn folds", () => {

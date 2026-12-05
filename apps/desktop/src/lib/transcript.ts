@@ -89,6 +89,19 @@ export function surfaceKind({ payload }: AgentEvent): SurfaceKind | null {
   return null;
 }
 
+const CANVAS_NAMED = /carbon\s+canvas\s[^;&|\n]*?(?:--canvas[\s=]+|\bcreate\s+)(?:"([^"]+)"|'([^']+)'|((?!-)[^\s"';&|]+))/;
+
+/// The canvas a `carbon canvas` command names, with `--canvas` or as the one
+/// it creates.
+function canvasName({ payload }: AgentEvent): string | null {
+  if (payload.type !== "tool_call_started") return null;
+  for (const value of Object.values((payload.input ?? {}) as Record<string, unknown>).flat()) {
+    const match = typeof value === "string" ? CANVAS_NAMED.exec(value) : null;
+    if (match) return match[1] ?? match[2] ?? match[3];
+  }
+  return null;
+}
+
 /// Either a lone event or a collapsed run of same-tool calls.
 export type WorkItem = AgentEvent | ToolGroup;
 
@@ -539,21 +552,21 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
     ),
   );
 
-  // Which canvas a call touched is only on its answer.
   const canvasByCall = new Map<string, string>();
   for (const { payload } of work) {
     if (payload.type !== "tool_call_completed" || payload.result.surface?.kind !== "canvas") continue;
-    const { project, folder, name } = payload.result.surface.canvas;
-    canvasByCall.set(payload.callId, `canvas:${project}\0${folder}\0${name}`);
+    canvasByCall.set(payload.callId, `canvas:${payload.result.surface.canvas.name}`);
   }
-  const cards = new Map<string, ToolGroup>();
-  // A canvas call with no answer yet, or one that named no canvas, is taken
-  // to be on the canvas the agent last touched.
+  let cards = new Map<string, ToolGroup>();
+  // A canvas is known by name: the answer's, else the command's own, so a
+  // call lands in the same card before and after its answer and no card moves
+  // under the reader. One that names none is on the canvas last touched.
   const UNNAMED = "canvas";
   let lastCanvas = UNNAMED;
-  const cardKey = (surface: SurfaceKind, callId: string) => {
+  const cardKey = (surface: SurfaceKind, event: AgentEvent, callId: string) => {
     if (surface === "browser") return "browser";
-    const named = canvasByCall.get(callId);
+    const asked = canvasName(event);
+    const named = canvasByCall.get(callId) ?? (asked && `canvas:${asked}`);
     if (!named) return lastCanvas;
     const unnamed = cards.get(UNNAMED);
     if (unnamed && !cards.has(named)) {
@@ -597,9 +610,15 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   };
 
   for (const event of work) {
+    // A queued prompt starts the cards over: steps taken in answer to it
+    // belong below it, not in a card above.
+    if (event.payload.type === "user_message") {
+      cards = new Map();
+      lastCanvas = UNNAMED;
+    }
     const surface = surfaceKind(event);
     if (surface && event.payload.type === "tool_call_started") {
-      const key = cardKey(surface, event.payload.callId);
+      const key = cardKey(surface, event, event.payload.callId);
       const card = cards.get(key);
       if (card) {
         card.calls.push(event);
@@ -649,7 +668,8 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   }
   flush();
 
-  for (const card of cards.values()) {
+  for (const card of items) {
+    if (!isToolGroup(card) || !card.surface) continue;
     const { count, only } = countTargets(card.calls);
     card.targets = count;
     card.target = only;
