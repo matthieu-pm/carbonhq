@@ -60,6 +60,22 @@ carbon secret command --purpose "Store the roadmap vote store on Cloudflare" \
 
 Without them the vote buttons draw nothing and the rest of the page is unchanged.
 
+The showcase (CBN-346) keeps its projects in that same Upstash store and its screenshots in the `carbon-showcase` R2 bucket, written over R2's S3 API so both hosts use one path. It needs four secrets on each host, and `SHOWCASE_PUBLIC_URL` (the bucket's public address) beside them:
+
+- `SHOWCASE_ADMIN_TOKEN`: any long random string. It opens `/showcase/admin`.
+- `SHOWCASE_BROWSER_TOKEN`: a Cloudflare API token with Browser Rendering → Edit. It takes the screenshot on approval.
+- `SHOWCASE_R2_ACCESS_KEY_ID` and `SHOWCASE_R2_SECRET_ACCESS_KEY`: an R2 API token with Object Read & Write on `carbon-showcase`.
+
+```bash
+carbon secret command --purpose "Store the showcase's secrets on Cloudflare" \
+  --field SHOWCASE_ADMIN_TOKEN --field SHOWCASE_BROWSER_TOKEN \
+  --field SHOWCASE_R2_ACCESS_KEY_ID --field SHOWCASE_R2_SECRET_ACCESS_KEY -- node apps/web/scripts/cloudflare-secrets.mjs
+```
+
+The public address is the bucket's `r2.dev` one, which Cloudflare rate-limits. Give the bucket a custom domain and change `SHOWCASE_PUBLIC_URL` once the showcase sees real traffic; stored projects keep the address they were captured under, so recapture them after.
+
+Without the store the page shows its seed project and no Add button; without the rest, submissions are taken and approval says what is missing.
+
 Plain settings sit in `wrangler.jsonc`'s `vars`. A new environment variable on Vercel needs its twin here, or the Cloudflare copy runs without it.
 
 ## What differs on Cloudflare
