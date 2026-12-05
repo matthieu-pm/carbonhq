@@ -63,8 +63,9 @@ export type ToolGroup = {
   /// The single target's summary when the whole run hit one, else null. Lets the
   /// row name it — "Edited src/lib/tools.ts" — instead of counting to one.
   target: string | null;
-  /// The browser or canvas every call in the run drove, which draws the run as
-  /// a card with the page on it rather than as a row. Grouped from one call.
+  /// The browser or canvas every call here drove, which draws them as a card
+  /// with the page on it rather than as a row. One card per browser and per
+  /// canvas in a turn, so `calls` need not be consecutive (CBN-345).
   surface: SurfaceKind | null;
   key: string;
 };
@@ -486,8 +487,6 @@ function groupKey(
 ): string | null {
   const { payload } = event;
   if (payload.type !== "tool_call_started") return null;
-  const surface = surfaceKind(event);
-  if (surface) return `surface:${surface}`;
   if (payload.toolType === "subagent_spawn") return null;
   if (subagentIds.has(payload.callId)) return null;
   if (withImages.has(payload.callId) || isImageGeneration(payload.name)) return null;
@@ -524,6 +523,11 @@ function countTargets(run: AgentEvent[]): { count: number; only: string | null }
 /// between them are re-emitted after the group — they draw nothing, so their
 /// exact position among the calls carries no meaning, and keeping `calls` pure
 /// means the row can count it directly.
+///
+/// A browser or canvas call joins the turn's one card for that browser or
+/// canvas, wherever the card was first drawn (CBN-345): the same page drawn
+/// again after every message says nothing new. A call taken into an earlier
+/// card draws no row of its own, so it does not break the run around it.
 function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   // Read off the results in the same array: a call's images arrive on the event
   // that answers it, and those sit here unrendered between the calls.
@@ -534,6 +538,31 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
         : [],
     ),
   );
+
+  // Which canvas a call touched is only on its answer.
+  const canvasByCall = new Map<string, string>();
+  for (const { payload } of work) {
+    if (payload.type !== "tool_call_completed" || payload.result.surface?.kind !== "canvas") continue;
+    const { project, folder, name } = payload.result.surface.canvas;
+    canvasByCall.set(payload.callId, `canvas:${project}\0${folder}\0${name}`);
+  }
+  const cards = new Map<string, ToolGroup>();
+  // A canvas call with no answer yet, or one that named no canvas, is taken
+  // to be on the canvas the agent last touched.
+  const UNNAMED = "canvas";
+  let lastCanvas = UNNAMED;
+  const cardKey = (surface: SurfaceKind, callId: string) => {
+    if (surface === "browser") return "browser";
+    const named = canvasByCall.get(callId);
+    if (!named) return lastCanvas;
+    const unnamed = cards.get(UNNAMED);
+    if (unnamed && !cards.has(named)) {
+      cards.delete(UNNAMED);
+      cards.set(named, unnamed);
+    }
+    lastCanvas = named;
+    return named;
+  };
 
   const items: WorkItem[] = [];
   let run: AgentEvent[] = [];
@@ -546,15 +575,12 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   let passthrough: AgentEvent[] = [];
 
   const flush = () => {
-    const surface = runKey?.startsWith("surface:") ? (runKey.slice(8) as SurfaceKind) : null;
-    if (runKey !== null && (run.length >= GROUP_MIN || surface)) {
+    if (runKey !== null && run.length >= GROUP_MIN) {
       const { count, only } = countTargets(run);
-      const first = run[0].payload;
       items.push({
         kind: "tool_group",
-        // The tool's own name, so the expanded rows and labels read as Bash.
-        name: surface && first.type === "tool_call_started" ? first.name : runKey,
-        surface,
+        name: runKey,
+        surface: null,
         calls: run,
         targets: count,
         target: only,
@@ -571,6 +597,30 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   };
 
   for (const event of work) {
+    const surface = surfaceKind(event);
+    if (surface && event.payload.type === "tool_call_started") {
+      const key = cardKey(surface, event.payload.callId);
+      const card = cards.get(key);
+      if (card) {
+        card.calls.push(event);
+        continue;
+      }
+      flush();
+      const opened: ToolGroup = {
+        kind: "tool_group",
+        // The tool's own name, so the expanded rows and labels read as Bash.
+        name: event.payload.name,
+        surface,
+        calls: [event],
+        targets: 1,
+        target: null,
+        key: `group-${event.id}`,
+      };
+      cards.set(key, opened);
+      items.push(opened);
+      continue;
+    }
+
     // Anything that draws nothing cannot break a run — derived from `RENDERS`
     // rather than kept as a second list, which drifted. It matters constantly: a
     // `tool_call_completed` lands between every pair of calls (consumed via
@@ -599,7 +649,24 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   }
   flush();
 
+  for (const card of cards.values()) {
+    const { count, only } = countTargets(card.calls);
+    card.targets = count;
+    card.target = only;
+  }
+
   return items;
+}
+
+/// The row holding the newest thing a turn did. A card's steps are spread
+/// through the turn, so it is as new as its last one.
+export function newestRow(work: WorkItem[]): WorkItem | undefined {
+  const at = (item: WorkItem) => (isToolGroup(item) ? item.calls[item.calls.length - 1].seq : item.seq);
+  let newest: WorkItem | undefined;
+  for (const item of work) {
+    if (rendersRow(item) && (!newest || at(item) > at(newest))) newest = item;
+  }
+  return newest;
 }
 
 /// Cuts the main thread into turns: each runs from a user prompt to the
