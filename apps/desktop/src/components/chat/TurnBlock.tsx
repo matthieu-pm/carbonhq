@@ -8,7 +8,7 @@ import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, segmentMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, foldedMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -159,7 +159,7 @@ export default memo(function TurnBlock({
         const liveTail = running && (i === segments.length - 1 || (!!seg.trailing &&
           (isToolGroup(seg.trailing) || seg.trailing.payload.type === "task_list_updated")));
         const fold = !liveTail && (collapsible || running) && !seg.running;
-        const media = fold && !open ? segmentMedia(seg.items, turn.finalText, resultByCallId) : [];
+        const media = fold && !open ? foldedMedia(seg, turn.finalText, resultByCallId) : [];
         return (
           <Fragment key={i}>
             {liveTail ? (

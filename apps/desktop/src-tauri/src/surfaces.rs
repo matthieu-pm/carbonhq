@@ -25,10 +25,16 @@ pub enum Kind {
     Canvas,
 }
 
-/// The newest frame and canvas per session, with when each landed.
-static FRAMES: Mutex<Option<HashMap<String, (Instant, ToolSurface)>>> = Mutex::new(None);
+/// The newest frame per session, and whether a call took it.
+static FRAMES: Mutex<Option<HashMap<String, Frame>>> = Mutex::new(None);
+/// The newest canvas per session, with when it landed.
 static CANVASES: Mutex<Option<HashMap<String, (Instant, CanvasLink)>>> = Mutex::new(None);
-/// Calls open as one of these commands, keyed by session and call id.
+/// Calls open as one of these commands, keyed by session and call id. A call
+/// that never completes stays until the session is deleted or settled.
+///
+/// Matching is by session and time alone, so a background subagent browsing
+/// beside the main thread can stamp the other's picture. Both are the same
+/// session's tab, so the picture is still true, only a step early or late.
 static OPEN: Mutex<Option<HashMap<(String, String), (Kind, Instant)>>> = Mutex::new(None);
 
 /// The key a browser answer carries its picture under, between the process
@@ -54,11 +60,26 @@ pub async fn keep_frame(session_id: &str, data: &mut Value) {
         }
     };
     let surface = ToolSurface::Browser { frame: Some(path), url, title };
-    FRAMES
-        .lock()
-        .unwrap()
-        .get_or_insert_with(HashMap::new)
-        .insert(session_id.to_string(), (Instant::now(), surface));
+    if let Some(unused) = replace_frame(session_id, surface) {
+        let _ = tokio::fs::remove_file(unused).await;
+    }
+}
+
+/// Makes `surface` the session's newest frame, answering the file of the one
+/// it replaced if no call took it: `click && click` pictures twice and a call
+/// takes only its last, which would leave the first on disk for good.
+fn replace_frame(session_id: &str, surface: ToolSurface) -> Option<String> {
+    let frame = Frame { surface, taken: false };
+    let old = FRAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(session_id.to_string(), frame)?;
+    match old {
+        Frame { taken: false, surface: ToolSurface::Browser { frame: Some(path), .. } } => Some(path),
+        _ => None,
+    }
+}
+
+struct Frame {
+    surface: ToolSurface,
+    taken: bool,
 }
 
 /// A `carbon canvas` command touched `canvas` for this session.
@@ -88,13 +109,12 @@ pub fn stamp(session_id: &str, event: &mut AgentEvent) {
                 return;
             };
             result.surface = match kind {
-                Kind::Browser => FRAMES
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .and_then(|m| m.get(session_id))
-                    .filter(|(at, _)| *at >= opened)
-                    .map(|(_, surface)| surface.clone()),
+                // Read-only verbs take no picture, so a call that ran only
+                // those shows the newest one, which is still the page.
+                Kind::Browser => FRAMES.lock().unwrap().as_mut().and_then(|m| m.get_mut(session_id)).map(|frame| {
+                    frame.taken = true;
+                    frame.surface.clone()
+                }),
                 Kind::Canvas => CANVASES
                     .lock()
                     .unwrap()
@@ -108,7 +128,8 @@ pub fn stamp(session_id: &str, event: &mut AgentEvent) {
     }
 }
 
-/// Forgets a session's state, for delete and settle.
+/// Forgets a session's state, for delete and settle. The frames themselves
+/// go with the session's attachments.
 pub fn forget(session_id: &str) {
     if let Some(m) = FRAMES.lock().unwrap().as_mut() {
         m.remove(session_id);
@@ -201,22 +222,21 @@ fn opens_command(before: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The cases `surfaceKind` in transcript.ts reads too, from the same file,
+    /// so the card and the stamp can never disagree on a command.
     #[test]
-    fn reads_commands_it_runs() {
-        assert_eq!(runs("carbon browser open https://x.dev"), Some(Kind::Browser));
-        assert_eq!(runs("cd /x && carbon canvas view state"), Some(Kind::Canvas));
-        assert_eq!(runs("/bin/zsh -lc 'carbon browser click @e3'"), Some(Kind::Browser));
-        assert_eq!(runs("~/.local/bin/carbon browser snapshot"), Some(Kind::Browser));
-        assert_eq!(runs("sleep 2; carbon browser screenshot"), Some(Kind::Browser));
-    }
-
-    #[test]
-    fn ignores_commands_that_only_mention_it() {
-        assert_eq!(runs("rg 'carbon browser' src"), None);
-        assert_eq!(runs("echo carbon browser"), None);
-        assert_eq!(runs("carbon session ls"), None);
-        assert_eq!(runs("carbon browsers"), None);
-        assert_eq!(runs("carboncanvas"), None);
+    fn reads_the_commands_it_runs_and_not_the_ones_that_quote_it() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("fixtures/surface_commands.json")).unwrap();
+        let cases = |key: &str| table[key].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        for line in cases("browser") {
+            assert_eq!(runs(&line), Some(Kind::Browser), "{line}");
+        }
+        for line in cases("canvas") {
+            assert_eq!(runs(&line), Some(Kind::Canvas), "{line}");
+        }
+        for line in cases("none") {
+            assert_eq!(runs(&line), None, "{line}");
+        }
     }
 
     #[test]
@@ -254,10 +274,8 @@ mod tests {
         stamp(session, &mut started("b", "ls"));
         let link = CanvasLink { project: "/p".into(), folder: String::new(), name: "Home".into(), archived: false };
         stamp(session, &mut started("c", "carbon canvas layer ls"));
-        FRAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(
-            session.into(),
-            (Instant::now(), ToolSurface::Browser { frame: Some("/f.jpg".into()), url: None, title: None }),
-        );
+        let shot = |path: &str| ToolSurface::Browser { frame: Some(path.into()), url: None, title: None };
+        assert_eq!(replace_frame(session, shot("/f.jpg")), None);
         note_canvas(session, &link);
 
         let mut b = completed("b");
@@ -270,12 +288,34 @@ mod tests {
         stamp(session, &mut c);
         assert!(matches!(surface(&c), Some(ToolSurface::Canvas { canvas }) if canvas.name == "Home"));
 
-        // A frame older than the call is the previous step's, not this one's.
+        // A read takes no picture, so its call shows the page as last seen.
         stamp(session, &mut started("d", "carbon browser get title"));
-        FRAMES.lock().unwrap().as_mut().unwrap().get_mut(session).unwrap().0 -= std::time::Duration::from_secs(5);
         let mut d = completed("d");
         stamp(session, &mut d);
-        assert!(surface(&d).is_none());
+        assert!(matches!(surface(&d), Some(ToolSurface::Browser { frame: Some(f), .. }) if f == "/f.jpg"));
+
+        // A taken frame stays on disk when replaced; one nobody took goes.
+        assert_eq!(replace_frame(session, shot("/g.jpg")), None);
+        assert_eq!(replace_frame(session, shot("/h.jpg")).as_deref(), Some("/g.jpg"));
+
+        // A canvas noted before the call opened is another call's.
+        stamp(session, &mut started("e", "carbon canvas layer ls"));
+        CANVASES.lock().unwrap().as_mut().unwrap().get_mut(session).unwrap().0 -= std::time::Duration::from_secs(5);
+        let mut e = completed("e");
+        stamp(session, &mut e);
+        assert!(surface(&e).is_none());
         forget(session);
+    }
+
+    /// The CLI is never handed the JPEG, even one too broken to keep.
+    #[tokio::test]
+    async fn strips_the_frame_before_the_cli_sees_it() {
+        let mut data = serde_json::json!({
+            "url": "https://example.com",
+            "frame": { "jpeg": STANDARD.encode(b"not a jpeg"), "url": "https://example.com", "title": "x" },
+        });
+        keep_frame("surfaces-strip-test", &mut data).await;
+        assert_eq!(data, serde_json::json!({ "url": "https://example.com" }));
+        assert!(FRAMES.lock().unwrap().as_ref().is_none_or(|m| !m.contains_key("surfaces-strip-test")));
     }
 }

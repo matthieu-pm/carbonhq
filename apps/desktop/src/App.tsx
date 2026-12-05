@@ -1512,14 +1512,23 @@ function App() {
   openSessionCanvasRef.current = openSessionCanvas;
   const browserTabsRef = useRef(browserTabs);
   browserTabsRef.current = browserTabs;
+  const visitSessionRef = useRef<(id: string, then: () => void) => void>(() => {});
+  visitSessionRef.current = (id, then) => goToSession(() => void selectAndLeaveCrew(id).then(then));
   // A browser or canvas card in the transcript opens what it pictures: the
   // canvas beside its conversation, or the Browser view on the tab showing the
-  // card's page — reopened from its URL where that tab has since closed.
+  // card's page — reopened from its URL where that tab has since closed. A card
+  // drawn for another session (Crew, a split) goes to that session first, since
+  // its panels are not on screen.
   useEffect(() => {
     setSurfaceOpener((target) => {
-      if (target.kind === "canvas") return openSessionCanvasRef.current(target.canvas, target.sessionId, true);
-      const { sessionId, url } = target;
-      if (sessionId !== selectedSessionId) return;
+      const { sessionId } = target;
+      if (sessionId !== selectedSessionId) {
+        return visitSessionRef.current(sessionId, () =>
+          target.kind === "canvas" ? openSessionCanvasRef.current(target.canvas, sessionId, true) : showPanel("browser", sessionId),
+        );
+      }
+      if (target.kind === "canvas") return openSessionCanvasRef.current(target.canvas, sessionId, true);
+      const { url } = target;
       const tabs = browserTabsRef.current ?? [];
       const tab = url ? tabs.find((t) => t.url === url) : undefined;
       if (tab) {

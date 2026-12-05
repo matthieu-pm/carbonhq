@@ -10,8 +10,9 @@ export type SurfaceView = {
   /// The newest picture of the agent's tab, and the page it showed.
   frame: { path: string; url: string | null; title: string | null } | null;
   canvas: CanvasLink | null;
-  /// Canvas commands answered so far, which re-reads the canvas's picture
-  /// after each one.
+  /// The newest answered canvas command, as a time: the thumbnail's cache
+  /// key, so each answer re-reads the picture. A count would repeat across
+  /// cards, and a later card would draw an earlier card's read.
   revision: number;
   steps: number;
 };
@@ -33,7 +34,7 @@ export function surfaceView(kind: SurfaceKind, calls: AgentEvent[], results: Map
   let frame: SurfaceView["frame"] = null;
   let canvas: CanvasLink | null = null;
   let revision = 0;
-  for (const { payload } of calls) {
+  for (const { payload, ts, seq } of calls) {
     if (payload.type !== "tool_call_started") continue;
     const result = results.get(payload.callId);
     if (!result) {
@@ -45,7 +46,7 @@ export function surfaceView(kind: SurfaceKind, calls: AgentEvent[], results: Map
       frame = { path: surface.frame, url: surface.url, title: surface.title };
     } else if (surface?.kind === "canvas") {
       canvas = surface.canvas;
-      revision += 1;
+      revision = Date.parse(ts) || seq;
     }
   }
 

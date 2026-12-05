@@ -894,7 +894,7 @@ async fn on_screen(request: Request) -> Result<Response> {
     if crate::is_server() {
         return ask_app(request).await;
     }
-    answer_on_screen(request).await
+    answer_on_screen(request, true).await
 }
 
 /// The Mac's server hands the app what lives in it: browser steps while the
@@ -908,9 +908,13 @@ async fn ask_app(request: Request) -> Result<Response> {
         _ => None,
     };
     if let Some(browser) = browser.clone().filter(|_| !crate::serve::host_browser()) {
-        return browse(browser).await;
+        return browse(browser, true).await;
     }
-    match crate::serve::host_call("request", serde_json::to_value(&request)?).await {
+    let mut args = serde_json::to_value(&request)?;
+    // Beside `cmd`, so an app from before frames ignores it: an app that
+    // attached one unasked would hand an older server's CLI the JPEG.
+    args[crate::surfaces::FRAME_KEY] = serde_json::Value::Bool(true);
+    match crate::serve::host_call("request", args).await {
         Some(Ok(answer)) => Ok(serde_json::from_value(answer)?),
         Some(Err(err)) => Ok(Response::error(
             err.as_str()
@@ -919,7 +923,7 @@ async fn ask_app(request: Request) -> Result<Response> {
         )),
         // No app, or it left between the two questions: the file is this
         // server's alone until the app opens again and reads it.
-        None => answer_on_screen(request).await,
+        None => answer_on_screen(request, true).await,
     }
 }
 
@@ -933,8 +937,9 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
         "canvas_view" => crate::canvas_commands::window_request(args).await,
         "secret_browser" => crate::secrets::answer_browser(args).await,
         "request" => {
+            let frame = args[crate::surfaces::FRAME_KEY] == true;
             let request: Request = serde_json::from_value(args).map_err(|e| e.to_string())?;
-            let response = answer_on_screen(request)
+            let response = answer_on_screen(request, frame)
                 .await
                 .unwrap_or_else(|e| Response::error(format!("{e:#}")));
             serde_json::to_value(response).map_err(|e| e.to_string())
@@ -978,9 +983,9 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
 
 /// Requests answered where the screen is: the browser, and the machine list —
 /// the app's own in the app, else this server's file.
-async fn answer_on_screen(request: Request) -> Result<Response> {
+async fn answer_on_screen(request: Request, frame: bool) -> Result<Response> {
     match request {
-        Request::Browser(browser) => browse(browser).await,
+        Request::Browser(browser) => browse(browser, frame).await,
         #[cfg(feature = "desktop")]
         list if !crate::is_server() => server_list::answer(list).await,
         #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -1234,7 +1239,9 @@ async fn answer_session(id: &str) -> Result<Response> {
 
 /// One `carbon browser` step: CEF's tabs in the Mac app, a headless Chromium
 /// in a server or an app built without CEF.
-async fn browse(request: carbon_proto::BrowserRequest) -> Result<Response> {
+/// `frame` asks for a picture of the tab on the answer, for the server that
+/// will take it off before the CLI sees it.
+async fn browse(request: carbon_proto::BrowserRequest, frame: bool) -> Result<Response> {
     let answered = |answer: Result<_, String>| match answer {
         Ok((output, data)) => Response::Browser { output, data },
         Err(message) => Response::error(message),
@@ -1242,11 +1249,11 @@ async fn browse(request: carbon_proto::BrowserRequest) -> Result<Response> {
     #[cfg(all(feature = "cef", target_os = "macos"))]
     if !crate::is_server() {
         return Ok(answered(
-            crate::cef::automation::run(&request.session_id, request.action).await,
+            crate::cef::automation::run(&request.session_id, request.action, frame).await,
         ));
     }
     Ok(answered(
-        crate::headless::automation::run(&request.session_id, request.action).await,
+        crate::headless::automation::run(&request.session_id, request.action, frame).await,
     ))
 }
 

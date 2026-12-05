@@ -683,7 +683,9 @@ async fn set_checked(tab: i32, at: &Locator, on: bool) -> Result<(), String> {
 ///
 /// An input verb first brings the tab's view out of hiding, off-screen —
 /// see `reveal` — and the layout is put back after, whatever the outcome.
-pub async fn run(session: &str, action: BrowserAction) -> Answer {
+/// `frame` puts a picture of the tab on the answer, for a server that files
+/// it and strips it before the CLI sees it (`surfaces::keep_frame`).
+pub async fn run(session: &str, action: BrowserAction, frame: bool) -> Answer {
     let input = matches!(
         action,
         BrowserAction::Click { .. }
@@ -696,17 +698,23 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
             | BrowserAction::Uncheck { .. }
     );
     // A step that can change what the page shows, pictured after it for the
-    // conversation's card. Tab listings, logs and recordings show nothing new.
-    let pictured = !matches!(
-        action,
-        BrowserAction::Tabs
-            | BrowserAction::Console
-            | BrowserAction::Errors
-            | BrowserAction::Close
-            | BrowserAction::TabClose { .. }
-            | BrowserAction::RecordStart { .. }
-            | BrowserAction::RecordStop { .. }
-    );
+    // conversation's card. Reads, logs and recordings show nothing new, and
+    // the card falls back to the newest picture for them.
+    let pictured = frame
+        && !matches!(
+            action,
+            BrowserAction::Tabs
+                | BrowserAction::Snapshot { .. }
+                | BrowserAction::Get { .. }
+                | BrowserAction::Is { .. }
+                | BrowserAction::Screenshot { .. }
+                | BrowserAction::Console
+                | BrowserAction::Errors
+                | BrowserAction::Close
+                | BrowserAction::TabClose { .. }
+                | BrowserAction::RecordStart { .. }
+                | BrowserAction::RecordStop { .. }
+        );
     let _driving = Driving::start(session);
     // The verb's wire name — `click`, `screenshot` — which the pane words.
     let verb = serde_json::to_value(&action).ok().and_then(|v| Some(v["action"].as_str()?.to_string()));
@@ -768,41 +776,52 @@ pub async fn run(session: &str, action: BrowserAction) -> Answer {
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 
-/// Widest a step's picture is drawn, in CSS pixels: the card is narrower than
-/// this, and a 4K page at full size would cost the log's directory a megabyte
-/// a step.
-const FRAME_WIDTH: f64 = 1024.0;
+/// Widest a step's picture is kept, in pixels: the card is narrower than
+/// this, and a Retina page at full size would cost the log's directory half a
+/// megabyte a step.
+const FRAME_WIDTH: u32 = 1024;
 
 /// Puts a picture of the agent's tab, as it now stands, on a step's answer
 /// under [`crate::surfaces::FRAME_KEY`], for the socket to take off and file.
 /// Best-effort and quiet: a step never fails for its picture. Skipped while a
 /// shot holds the capture lock or the session records, since either has the
 /// page laid out at a size the reader is not looking at.
+///
+/// The viewport is captured whole and scaled down here. A CDP `clip` would
+/// scale it in Chromium, which emulates the clipped size on the live view the
+/// reader may be watching (browser.md, Ask). And the lock is only checked,
+/// never held, so a menu's cover picture never waits on a frame.
 async fn attach_frame(session: &str, tab: i32, answer: &mut Answer) {
     let Ok((_, data)) = answer else { return };
-    if recording_of(session).is_some() {
+    if recording_of(session).is_some() || capturing() {
         return;
     }
-    let Ok(_held) = CAPTURING.try_lock() else { return };
-    let Ok(size) = eval(tab, "({ w: innerWidth, h: innerHeight })").await else { return };
-    let (Some(w), Some(h)) = (size["w"].as_f64(), size["h"].as_f64()) else { return };
-    if w < 1.0 || h < 1.0 {
-        return;
-    }
-    let Ok(metrics) = cdp(tab, "Page.getLayoutMetrics", json!({})).await else { return };
-    let vp = &metrics["cssVisualViewport"];
-    let clip = json!({
-        "x": vp["pageX"], "y": vp["pageY"], "width": w, "height": h,
-        "scale": (FRAME_WIDTH / w).min(1.0),
-    });
-    let params = json!({ "format": "jpeg", "quality": 70, "optimizeForSpeed": true, "clip": clip });
+    let params = json!({ "format": "jpeg", "quality": 80, "optimizeForSpeed": true });
     let Ok(reply) = cdp(tab, "Page.captureScreenshot", params).await else { return };
-    let Some(jpeg) = reply["data"].as_str() else { return };
+    let Some(shot) = reply["data"].as_str().map(str::to_string) else { return };
+    let Ok(Some(jpeg)) = tokio::task::spawn_blocking(move || shrink_frame(&shot)).await else { return };
     let (url, title, _) = tab_state(tab).unwrap_or_default();
     if !data.is_object() {
         *data = json!({});
     }
     data[crate::surfaces::FRAME_KEY] = json!({ "jpeg": jpeg, "url": url, "title": title });
+}
+
+/// A captured JPEG, base64 in and out, no wider than [`FRAME_WIDTH`].
+fn shrink_frame(shot: &str) -> Option<String> {
+    use base64::Engine as _;
+    use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat};
+    let engine = base64::engine::general_purpose::STANDARD;
+    let bytes = engine.decode(shot).ok()?;
+    let picture = image::load_from_memory_with_format(&bytes, ImageFormat::Jpeg).ok()?;
+    if picture.width() <= FRAME_WIDTH {
+        return Some(shot.to_string());
+    }
+    let height = (picture.height() as u64 * FRAME_WIDTH as u64 / picture.width() as u64).max(1) as u32;
+    let small = picture.resize_exact(FRAME_WIDTH, height, FilterType::Triangle).into_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 70).encode_image(&small).ok()?;
+    Some(engine.encode(out))
 }
 
 tokio::task_local! {
@@ -1658,5 +1677,31 @@ mod tests {
                 "{name} drifted from VIEWPORT_PRESETS"
             );
         }
+    }
+}
+
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    fn jpeg(width: u32, height: u32) -> String {
+        let picture = image::RgbImage::from_pixel(width, height, image::Rgb([200, 100, 50]));
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&picture).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(out)
+    }
+
+    /// A Retina capture comes back at the card's width, keeping its shape; a
+    /// narrow one passes through untouched.
+    #[test]
+    fn frames_shrink_to_the_card_width() {
+        let small = shrink_frame(&jpeg(2880, 1800)).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(small).unwrap();
+        let picture = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((picture.width(), picture.height()), (1024, 640));
+        let narrow = jpeg(800, 600);
+        assert_eq!(shrink_frame(&narrow).as_deref(), Some(narrow.as_str()));
+        assert_eq!(shrink_frame("not base64!"), None);
     }
 }

@@ -121,12 +121,12 @@ export default function SurfaceCard({
             onClick={() => setOpen((prev) => !prev)}
             aria-expanded={open}
             aria-label={open ? `Hide the ${steps}` : `Show the ${steps}`}
-            className="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="group/chevron mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ChevronRight
               className={cn(
                 "size-3.5 transition-all",
-                open ? "rotate-90 opacity-100" : "opacity-0 group-hover/surface:opacity-100 focus-visible:opacity-100",
+                open ? "rotate-90 opacity-100" : "opacity-0 group-hover/surface:opacity-100 group-focus-visible/chevron:opacity-100",
               )}
             />
           </button>
@@ -162,6 +162,7 @@ export default function SurfaceCard({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
         className="group/surface flex w-fit items-center gap-2 text-left text-chat text-muted-foreground"
       >
         <span>{verb}</span>
@@ -169,7 +170,7 @@ export default function SurfaceCard({
         <ChevronRight
           className={cn(
             "size-3 shrink-0 transition-all",
-            open ? "rotate-90 opacity-100" : "opacity-0 group-hover/surface:opacity-100",
+            open ? "rotate-90 opacity-100" : "opacity-0 group-hover/surface:opacity-100 group-focus-visible/surface:opacity-100",
           )}
         />
       </button>

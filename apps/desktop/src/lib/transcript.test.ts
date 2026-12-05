@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { surfaceView } from "@/lib/surfaceCard";
-import { buildTranscript, drawsSameTurn, finalTextSegment, isToolGroup, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -1087,16 +1088,14 @@ describe("browser and canvas cards", () => {
     } as AgentEventPayload);
   const frame = (path: string) => ({ kind: "browser" as const, frame: path, url: "https://x.dev/", title: "X" });
 
+  /// The same table `runs` in surfaces.rs reads, so the card and the stamp
+  /// can never disagree on a command.
   it("reads the commands that drive a surface and not the ones that quote it", () => {
+    const table = JSON.parse(readFileSync(new URL("../../src-tauri/src/fixtures/surface_commands.json", import.meta.url), "utf8")) as Record<"browser" | "canvas" | "none", string[]>;
     const kind = (command: string) => surfaceKind(shell(0, "a", command));
-    expect(kind("carbon browser open https://x.dev")).toBe("browser");
-    expect(kind("cd /x && carbon canvas view state")).toBe("canvas");
-    expect(kind("/bin/zsh -lc 'carbon browser click @e3'")).toBe("browser");
-    expect(kind("~/.local/bin/carbon browser snapshot")).toBe("browser");
-    expect(kind("rg 'carbon browser' src")).toBeNull();
-    expect(kind("echo carbon browser")).toBeNull();
-    expect(kind("carbon browsers")).toBeNull();
-    expect(kind("carbon session ls")).toBeNull();
+    for (const command of table.browser) expect(kind(command), command).toBe("browser");
+    for (const command of table.canvas) expect(kind(command), command).toBe("canvas");
+    for (const command of table.none) expect(kind(command), command).toBeNull();
     expect(surfaceKind(callStarted(0, "a", { command: "carbon browser open x" }))).toBeNull();
   });
 
@@ -1149,5 +1148,45 @@ describe("browser and canvas cards", () => {
 
     const tab = surfaceView("browser", [shell(1, "t", "carbon browser tab new https://y.dev")], new Map());
     expect(tab.title).toBe("Opening a tab");
+  });
+
+  /// The thumbnail caches its read on the canvas and this key, so two cards
+  /// with one command each must not share a key and draw each other's read.
+  it("keys each canvas card's picture apart", () => {
+    const board = { kind: "canvas" as const, canvas: { project: "/p", folder: "", name: "Poster", archived: false } };
+    const at = (seq: number, callId: string, ts: string) => ({ ...shell(seq, callId, "carbon canvas layer ls"), ts });
+    const results = new Map<string, ToolResult>([
+      ["a", (answered(2, "a", board).payload as { result: ToolResult }).result],
+      ["b", (answered(4, "b", board).payload as { result: ToolResult }).result],
+    ]);
+    const first = surfaceView("canvas", [at(1, "a", "2026-12-05T10:00:00Z")], results);
+    const second = surfaceView("canvas", [at(3, "b", "2026-12-05T11:00:00Z")], results);
+    expect(first.revision).not.toBe(second.revision);
+    expect(surfaceView("canvas", [at(1, "a", "")], results).revision).toBe(1);
+  });
+
+  /// The card keeps its steps behind a toggle, so a recording stopped inside
+  /// it is drawn under the folded summary, as a Bash row's was.
+  it("draws a recording stopped inside a card when the turn folds", () => {
+    const video = "/Users/me/.carbon/browser/recordings/s1/flow.mp4";
+    const { turns, resultByCallId } = buildTranscript(
+      [
+        prompt(0, "go", false),
+        shell(1, "x", "ls"), answered(2, "x"),
+        shell(3, "y", "pwd"), answered(4, "y"),
+        shell(5, "r", 'carbon browser record stop "flow"'),
+        event(6, {
+          type: "tool_call_completed",
+          callId: "r",
+          result: { text: `saved ${video}`, isError: false, structured: null, exitCode: 0, durationMs: null, images: [] },
+        } as AgentEventPayload),
+        text(7, "Done"),
+        completed(8, "Done"),
+      ],
+      false,
+    );
+    const [seg] = segmentWork(turns[0]);
+    expect((seg.trailing as ToolGroup).surface).toBe("browser");
+    expect(foldedMedia(seg, turns[0].finalText, resultByCallId)).toEqual([{ video }]);
   });
 });

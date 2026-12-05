@@ -2326,6 +2326,7 @@ impl SessionManager {
 
     pub async fn settle(&self, session_id: &str) -> Result<()> {
         let running = self.take(session_id).await;
+        crate::surfaces::forget(session_id);
         // The tabs close whatever the kill answered: the session is already
         // out of the map, so nothing would come back to close them.
         let killed = match running {

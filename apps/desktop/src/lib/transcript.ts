@@ -282,6 +282,15 @@ export function segmentMedia(
   return media;
 }
 
+/// What a folded segment draws under its summary line: its own media, and the
+/// trailing browser card's. The card stays on screen but keeps its steps behind
+/// a toggle, so a `record stop` inside it would leave the recording, which is
+/// how the reader checks the work, nowhere to be seen.
+export function foldedMedia(seg: TurnSegment, finalText: string | null, resultByCallId: Map<string, ToolResult>): Media[] {
+  const card = seg.trailing && isToolGroup(seg.trailing) ? [seg.trailing] : [];
+  return segmentMedia([...seg.items, ...card], finalText, resultByCallId);
+}
+
 /// `byYou` is the reader's own attachment, against anything the agent produced.
 export type SessionMedia = Media & { byYou: boolean };
 

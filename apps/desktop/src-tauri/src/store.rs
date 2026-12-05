@@ -3461,7 +3461,11 @@ mod tests {
             event(AgentEventPayload::ToolCallCompleted {
                 call_id: "c1".into(),
                 result: ToolResult {
-                    surface: None,
+                    surface: Some(crate::events::ToolSurface::Browser {
+                        frame: Some("/home/.carbon/attachments/parent/browser-1.jpg".into()),
+                        url: None,
+                        title: None,
+                    }),
                     text: "shot".into(),
                     is_error: false,
                     structured: None,
@@ -3505,6 +3509,16 @@ mod tests {
                 "/tmp/elsewhere.png",
             ]
         );
+
+        // The browser card's picture moves with the images.
+        assert!(matches!(
+            &events[2].payload,
+            AgentEventPayload::ToolCallCompleted { result, .. } if matches!(
+                &result.surface,
+                Some(crate::events::ToolSurface::Browser { frame: Some(f), .. })
+                    if f == "/home/.carbon/attachments/child/browser-1.jpg"
+            )
+        ));
     }
 
     /// A worktree session records the branch the CLI is about to make, not the
