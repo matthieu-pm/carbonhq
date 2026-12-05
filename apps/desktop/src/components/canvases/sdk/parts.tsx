@@ -408,6 +408,8 @@ function Board({ file }: { file: CanvasFile }) {
   })), [children, doc.tokens]);
   const board = useRef<HTMLDivElement>(null);
   const area = useDrawnArea(api, board);
+  const layers = useRef<HTMLDivElement>(null);
+  useCrispLayers(api, layers);
   // Only the top-level layers near the screen are drawn, as Paper draws its canvas; a layer
   // being worked on stays, so its overlays and drags always have an element to measure.
   // The walk over the page runs when the view moves or the document changes; a selection only
@@ -458,7 +460,7 @@ function Board({ file }: { file: CanvasFile }) {
           <World>
             <ControlledVideo.Provider value={tool === "select" && soleLayer(doc, selected)?.kind === "Video" ? selected[0] : null}>
               {/* A layer of their own, so a change to the overlays above never repaints every layer. */}
-              <div className="cs-layers">
+              <div ref={layers} className="cs-layers">
               {drawn.map((layer) => (
                 <LayerNode key={layer.id} layer={layer} doc={doc} childMap={children} editing={editing} api={api} />
               ))}
@@ -481,6 +483,37 @@ function Board({ file }: { file: CanvasFile }) {
     },
     "div",
   );
+}
+
+/**
+ * Redraws the layers at the zoom the camera settled on. Their own compositing layer (`will-change:
+ * transform`) keeps the bitmap it was first drawn at, so a zoom stretched it and vectors went soft;
+ * dropping the hint for a frame makes the browser draw a fresh one at the current scale.
+ */
+function useCrispLayers(api: Api, layers: RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    let drawnAt = api.camera.get().zoom,
+      timer: ReturnType<typeof setTimeout> | undefined,
+      frame = 0;
+    const off = api.camera.subscribe(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const zoom = api.camera.get().zoom;
+        const el = layers.current;
+        if (!el || zoom === drawnAt) return;
+        drawnAt = zoom;
+        el.style.willChange = "auto";
+        // Two frames: the first paints without the layer, the second brings it back at this scale.
+        frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => (el.style.willChange = ""))));
+      }, 150);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      if (layers.current) layers.current.style.willChange = "";
+    };
+  }, [api, layers]);
 }
 
 /**

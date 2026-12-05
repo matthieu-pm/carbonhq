@@ -73,6 +73,8 @@ async function run(report: (line: string) => void, api: CanvasSdkApi) {
     pointer("pointerdown", a, target);
     await tick();
     pointer("pointermove", b, target);
+    // A frame between move and up, as a hand gives one: the preview has to paint and then give way.
+    await tick();
     pointer("pointerup", b, target);
     target.dispatchEvent(new MouseEvent("click", { clientX: b.x, clientY: b.y, bubbles: true, cancelable: true }));
     await tick();
@@ -185,6 +187,10 @@ async function run(report: (line: string) => void, api: CanvasSdkApi) {
   await drag(h, { x: h.x + 6, y: h.y + 5 }, elem('[data-vhandle="0:a"]'));
   const after = screen(pts()[0].out!);
   check(Math.hypot(after.x - h.x - 6, after.y - h.y - 5) < 0.1, "Handle drag");
+  await tick();
+  const drawnStroke = elem(`[data-layer="${rotated.id}"] > svg > path:not([data-vfill])`).getAttribute("d");
+  const savedPath = session.get().doc!.elements.find((l) => l.id === rotated.id)!.path!.d;
+  check(drawnStroke === savedPath, "The stroke draws the edit once the drag ends" + (drawnStroke === savedPath ? "" : ` · drawn ${drawnStroke} · saved ${savedPath}`));
   const inn = pts()[0].in!,
     out = pts()[0].out!,
     p0 = pts()[0];
@@ -260,6 +266,16 @@ async function run(report: (line: string) => void, api: CanvasSdkApi) {
   await drag(overlap, overlap);
   check(net(crossing.id).regions.length === 3, "Paint fills the face again");
   await key("Escape");
+
+  // A zoom that settles redraws the layers at the new scale: their compositing hint drops for a
+  // frame, which is all a screenshot cannot show, since a capture always draws afresh.
+  const layers = document.querySelector<HTMLElement>(".cs-layers")!;
+  api.viewport.setViewport({ x: 0, y: 0, zoom: 6 });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const dropped = layers.style.willChange;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))));
+  check(dropped === "auto" && layers.style.willChange === "", "A settled zoom redraws the layers at the new scale");
+  api.viewport.setViewport({ x: 0, y: 0, zoom: 1 });
 }
 function Demo() {
   const [lines, setLines] = useState<string[]>([]),

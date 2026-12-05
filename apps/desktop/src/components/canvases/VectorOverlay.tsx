@@ -26,6 +26,7 @@ import {
   nearest,
   networkOf,
   paintAt,
+  pathFill,
   pullHandles,
   regionAt,
   removeSegments,
@@ -155,17 +156,19 @@ export function VectorOverlay({
   useLayoutEffect(() => {
     if (editing) paint();
   }, [selected, editing, view]);
+  const previewing = useRef(false);
   useLayoutEffect(() => {
-    if (!live || !selected) return;
+    if (!selected?.path || (!live && !previewing.current)) return;
+    previewing.current = !!live;
     // The attribute, not the CSS `d` property, which Safari does not support. Strokes follow the
-    // network's path and fills its regions.
+    // network's path and fills its regions. Once the preview ends the layer gets its committed
+    // path, never the one it had before: a cleanup restoring that ran after React had drawn the
+    // commit and put the old path back over it.
     const graphic = svg.current?.parentElement?.querySelector(`[data-layer="${CSS.escape(selected.id)}"] > svg`);
-    const paths = [...(graphic?.querySelectorAll<SVGPathElement>(":scope > path") ?? [])];
-    const was = paths.map((p) => p.getAttribute("d"));
-    for (const p of paths) p.setAttribute("d", p.hasAttribute("data-vfill") ? live.fill : live.d);
-    return () => {
-      paths.forEach((p, i) => was[i] !== null && p.setAttribute("d", was[i]!));
-    };
+    const fill = live?.fill ?? pathFill(selected.path).d,
+      stroke = live?.d ?? selected.path.d;
+    for (const p of graphic?.querySelectorAll<SVGPathElement>(":scope > path") ?? [])
+      p.setAttribute("d", p.hasAttribute("data-vfill") ? fill : stroke);
   }, [live?.d, live?.fill, selected]);
   useEffect(() => {
     const board = svg.current?.parentElement;
