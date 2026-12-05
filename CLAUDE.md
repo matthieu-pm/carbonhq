@@ -276,6 +276,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [automation-editor.html](apps/desktop/demo/automation-editor.html) mounts the automation editor (CBN-211) on the build-output cleanup, for the repeating interval with its minutes/hours unit and the permission stance. Saves are logged on the page; the next-run preview is faked.
 
+[atoms.html](apps/desktop/demo/atoms.html) mounts the Atoms page (CBN-355) over four faked Atoms: one with a task waiting on you, a Triage routine on a check, an unread Briefing and a blank Atom with no role yet. Chat and composer are stand-ins, and actions are logged under the page. **No Atoms** shows the empty page.
+
 [project-sidebar.html](apps/desktop/demo/project-sidebar.html) mounts the real sidebar over faked projects (CBN-295): a pinned project with two folders, a question waiting in one project and a turn running in another, so folding them shows the mark, set-aside and stale chats, an Other run and two drafts. The hover card, the ⋯ menu with its P/E/A keys and Edit project all work, saves land in memory and on the page log, and naming a project “fail” shows a refused save. Add folder opens a native picker, which a browser cannot, so test that in the app. **Run fold check** closes and reopens carbonhq and reads the height of its chats every 40ms, since a screenshot cannot catch the fold animation (CBN-311) mid-flight.
 
 [canvas-library.html](apps/desktop/demo/canvas-library.html) mounts the canvas dashboard and its tab strip over a faked project (CBN-333), for each card's preview of its first page: a two-page canvas, a huge page, an empty one, and any real canvases copied into `node_modules/.cache/canvas-library` beside an `index.json` listing their names. It also renames a canvas from a card's ⋯ menu, a double-clicked tab or the editor header (CBN-335); the faked library refuses a name already taken, so renaming to Empty shows the refusal.
@@ -389,6 +391,7 @@ Detail per subsystem lives in [apps/desktop/docs/](apps/desktop/docs/). **Read t
 - [rendering-code.md](apps/desktop/docs/rendering-code.md) — Shiki/@pierre/diffs, WASM engine, worker pool, transcript backfill and paging.
 - [composer.md](apps/desktop/docs/composer.md) — Composer: drafts, slash commands per harness, @file index, attachments, contenteditable editor.
 - [harnesses.md](apps/desktop/docs/harnesses.md) — Codex, fx and grok: what runs, wire quirks, MCP, effort ladders, plan mode, todos.
+- [atoms.md](apps/desktop/docs/atoms.md) — Atoms: always-on bots, their folders and memory, routines and checks, handoff, keeping their chats out of the sidebar.
 
 ## Known issues
 

@@ -1,0 +1,346 @@
+import { useCallback, useEffect, useState } from "react";
+import { Clock3, FolderOpen, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+
+import { ScheduleFields } from "@/components/automations/AutomationEditor";
+import { cadence, stamp, type Schedule } from "@/components/automations/types";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input, inputClassName } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { invoke, LOCAL } from "@/lib/transport";
+import { cn } from "@/lib/utils";
+import type { Atom, AtomTask, MemoryFile, Routine, RoutineSpec } from "./types";
+
+type Tab = "tasks" | "routines" | "memory";
+
+/// The Atom's right panel: what it started, what wakes it, what it knows.
+export default function AtomPanel({ atom, tasks, act, onOpenSession }: {
+  atom: Atom;
+  tasks: AtomTask[];
+  act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
+  onOpenSession: (id: string) => void;
+}) {
+  const [tab, setTab] = useState<Tab>("tasks");
+  return (
+    <aside aria-label="Atom details" className="flex w-80 shrink-0 flex-col border-l border-border">
+      <div role="tablist" className="flex h-11 shrink-0 items-center gap-1 px-2">
+        {(["tasks", "routines", "memory"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={cn(
+              "rounded-md px-2.5 py-1 text-ui capitalize text-muted-foreground hover:text-foreground",
+              tab === t && "bg-sidebar-accent text-foreground",
+            )}
+          >
+            {t}
+            {t === "tasks" && tasks.length > 0 && <span className="ml-1 text-muted-foreground">{tasks.length}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        {tab === "tasks" && <Tasks tasks={tasks} onOpenSession={onOpenSession} />}
+        {tab === "routines" && <Routines atom={atom} act={act} />}
+        {tab === "memory" && <Memory atom={atom} />}
+      </div>
+    </aside>
+  );
+}
+
+function Tasks({ tasks, onOpenSession }: { tasks: AtomTask[]; onOpenSession: (id: string) => void }) {
+  if (!tasks.length) {
+    return (
+      <p className="px-1 py-2 text-ui text-muted-foreground">
+        Sessions this Atom starts show here, and in the Tasks sidebar.
+      </p>
+    );
+  }
+  return (
+    <ul className="grid gap-0.5">
+      {tasks.map(({ item, waiting, running, pr }) => (
+        <li key={item.sessionId}>
+          <button
+            type="button"
+            onClick={() => onOpenSession(item.sessionId)}
+            className="flex w-full items-start gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-muted/50"
+          >
+            <span
+              className={cn(
+                "mt-1.5 size-1.5 shrink-0 rounded-full",
+                waiting ? "bg-accent-command" : running ? "bg-foreground" : item.status === "completed" ? "bg-accent-add" : "bg-muted-foreground/40",
+              )}
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-ui">{item.title}</span>
+              <span className="block truncate text-ui text-muted-foreground">
+                {waiting ? "Waiting on you" : running ? "Running" : item.status === "completed" ? "Done, unread" : "Idle"}
+                {pr && ` · PR ${pr}`}
+                {item.branch && ` · ${item.branch}`}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const outcomeLabel = { sent: "Sent", baseline: "Baseline taken", unchanged: "No change", failed: "Failed" };
+
+function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
+  const [editing, setEditing] = useState<Routine | "new" | null>(null);
+  const [error, setError] = useState("");
+  const run = async (command: string, args: Record<string, unknown>) => {
+    setError("");
+    try {
+      await act(command, { atom: atom.id, ...args });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between px-1">
+        <p className="text-ui text-muted-foreground">Prompts sent on a schedule.</p>
+        <Button variant="ghost" size="icon-sm" aria-label="New routine" onClick={() => setEditing("new")}><Plus /></Button>
+      </div>
+      {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
+      {atom.routines.length === 0 && <p className="px-1 text-ui text-muted-foreground">No routines yet.</p>}
+      {atom.routines.map((r) => (
+        <section key={r.id} className="rounded-lg border border-border bg-card px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-ui font-medium">{r.name}</span>
+            <Switch
+              aria-label={r.enabled ? "Pause" : "Resume"}
+              checked={r.enabled}
+              onCheckedChange={(enabled) => void run("atom_enable_routine", { id: r.id, enabled })}
+            />
+          </div>
+          <p className="text-ui text-muted-foreground">
+            {cadence(r.schedule)}
+            {r.check && " · when the check changes"}
+          </p>
+          <p className="flex items-center gap-1 text-ui text-muted-foreground">
+            <Clock3 className="size-3 shrink-0" />
+            {!r.enabled ? "Paused" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished"}
+          </p>
+          {r.last && (
+            <p className={cn("truncate text-ui", r.last.outcome === "failed" ? "text-destructive" : "text-muted-foreground")}>
+              Last: {outcomeLabel[r.last.outcome]}{r.last.detail && ` · ${r.last.detail}`}
+            </p>
+          )}
+          <div className="mt-1 flex justify-end gap-0.5">
+            <Button variant="ghost" size="icon-sm" aria-label="Run now" onClick={() => void run("atom_run_routine", { id: r.id })}><Play /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Edit" onClick={() => setEditing(r)}><Pencil /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={() => void run("atom_delete_routine", { id: r.id })}><Trash2 /></Button>
+          </div>
+        </section>
+      ))}
+      {editing && (
+        <RoutineEditor
+          routine={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSave={async (spec) => {
+            await act("atom_save_routine", { atom: atom.id, id: editing === "new" ? null : editing.id, spec });
+            setEditing(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+type AtomPanelAct = <T>(command: string, args: Record<string, unknown>) => Promise<T>;
+
+function RoutineEditor({ routine, onClose, onSave }: {
+  routine: Routine | null;
+  onClose: () => void;
+  onSave: (spec: RoutineSpec) => Promise<void>;
+}) {
+  const [spec, setSpec] = useState<RoutineSpec>(() => routine ? {
+    name: routine.name, prompt: routine.prompt, schedule: routine.schedule, check: routine.check,
+  } : {
+    name: "",
+    prompt: "",
+    check: null,
+    schedule: {
+      frequency: "daily",
+      time: "09:00:00",
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      date: null,
+      weekday: null,
+      every: null,
+    },
+  });
+  const [preview, setPreview] = useState<{ schedule: Schedule; at?: string; error?: string }>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const schedule = spec.schedule;
+  useEffect(() => {
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void invoke<string>("preview_automation", { schedule }, LOCAL).then(
+        (at) => live && setPreview({ schedule, at }),
+        (e) => live && setPreview({ schedule, error: String(e) }),
+      );
+    }, 120);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [schedule]);
+  const next = preview?.schedule === schedule ? preview.at : null;
+  return (
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      <DialogContent aria-describedby={undefined} className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogTitle>{routine ? "Edit routine" : "New routine"}</DialogTitle>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSaving(true);
+            setError("");
+            onSave({ ...spec, check: spec.check?.trim() || null }).catch((err) => {
+              setError(String(err));
+              setSaving(false);
+            });
+          }}
+        >
+          <label className="grid gap-1.5 text-ui font-medium">
+            Name
+            <Input autoFocus required value={spec.name} onChange={(e) => setSpec({ ...spec, name: e.target.value })} />
+          </label>
+          <label className="grid gap-1.5 text-ui font-medium">
+            Prompt
+            <textarea
+              required
+              rows={3}
+              className={inputClassName + " h-auto resize-y"}
+              value={spec.prompt}
+              onChange={(e) => setSpec({ ...spec, prompt: e.target.value })}
+            />
+          </label>
+          <label className="grid gap-1.5 text-ui font-medium">
+            Only when this changes (optional)
+            <Input
+              className="font-mono"
+              placeholder="gh pr list --state open --json number"
+              value={spec.check ?? ""}
+              onChange={(e) => setSpec({ ...spec, check: e.target.value })}
+            />
+            <span className="font-normal text-muted-foreground">
+              A shell command run in the Atom's folder. The Atom wakes only when its output differs from the last run.
+            </span>
+          </label>
+          <ScheduleFields schedule={schedule} onChange={(patch) => setSpec({ ...spec, schedule: { ...schedule, ...patch } })} />
+          <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
+            <Clock3 className="size-4 shrink-0" />
+            {next ? "Next run · " + stamp(next, schedule.timezone) : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
+          </p>
+          {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+            <Button disabled={saving || !next}>{routine ? "Save changes" : "Create routine"}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Memory({ atom }: { atom: Atom }) {
+  const [files, setFiles] = useState<MemoryFile[] | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setFiles(await invoke<MemoryFile[]>("atom_memory", { id: atom.id }, LOCAL));
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [atom.id]);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  const write = async (path: string, text: string | null) => {
+    await invoke("atom_write_memory", { id: atom.id, path, text }, LOCAL);
+    await load();
+  };
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-center justify-between px-1">
+        <p className="text-ui text-muted-foreground">Its role, rules and saved facts.</p>
+        <Button variant="ghost" size="icon-sm" aria-label="Show folder" onClick={() => void revealItemInDir(atom.folder + "/AGENTS.md")}>
+          <FolderOpen />
+        </Button>
+      </div>
+      {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
+      {files?.length === 1 && <p className="px-1 text-ui text-muted-foreground">No saved facts yet. It saves them as it learns.</p>}
+      {files?.map((f) => (
+        <MemoryRow
+          key={f.path}
+          file={f}
+          open={open === f.path}
+          onToggle={() => setOpen(open === f.path ? null : f.path)}
+          onSave={(text) => write(f.path, text)}
+          onDelete={f.path === "AGENTS.md" ? undefined : () => write(f.path, null)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
+  file: MemoryFile;
+  open: boolean;
+  onToggle: () => void;
+  onSave: (text: string) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const label = file.path === "AGENTS.md" ? "Role and rules" : file.path.replace(/^memory\//, "").replace(/\.md$/, "");
+  const firstLine = file.text?.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.trim();
+  return (
+    <section className="rounded-lg border border-border bg-card">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="w-full px-3 py-2 text-left">
+        <span className="block truncate text-ui font-medium">{label}</span>
+        {!open && firstLine && <span className="block truncate text-ui text-muted-foreground">{firstLine}</span>}
+      </button>
+      {open && (
+        <div className="grid gap-2 px-3 pb-3">
+          {file.text === null ? (
+            <p className="text-ui text-muted-foreground">Too large to show here. Open the folder to read it.</p>
+          ) : (
+            <textarea
+              rows={10}
+              className={inputClassName + " h-auto resize-y font-mono text-xs"}
+              value={draft ?? file.text}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+          )}
+          {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
+          <div className="flex justify-end gap-1">
+            {onDelete && (
+              <Button variant="ghost" size="sm" onClick={() => void onDelete().catch((e) => setError(String(e)))}>Delete</Button>
+            )}
+            <Button
+              size="sm"
+              disabled={draft === null || draft === file.text}
+              onClick={() => void onSave(draft ?? "").then(() => setDraft(null), (e) => setError(String(e)))}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

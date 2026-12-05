@@ -45,7 +45,7 @@ import type { ApprovalPolicy, Attachment, Effort, Harness, Model, ModelId, Sessi
 /// A conversation's place is fixed once it exists, and a canvas has no branch to
 /// pick, so the row's project, branch and worktree controls never render. Their
 /// props are required all the same.
-const NO_PLACE = {
+export const NO_PLACE = {
   projects: [], branches: null, branch: null, pendingBranch: null, useWorktree: false,
   onSelectProject: () => {}, onAttachProject: () => {}, onSelectBranch: () => {}, onOpenBranches: () => {},
   onConfirmBranchSwitch: () => {}, onCancelBranchSwitch: () => {}, onToggleWorktree: () => {},

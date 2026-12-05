@@ -1,0 +1,145 @@
+import { useState } from "react";
+import ReactDOM from "react-dom/client";
+
+import AtomsPage from "@/components/atoms/AtomsPage";
+import type { Atom, AtomInventory, AtomTask, MemoryFile } from "@/components/atoms/types";
+import { Button } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import DemoThemeBar from "@/demo/ThemeBar";
+import type { SessionIndexItem, SessionStatus } from "@/types/events";
+import "../App.css";
+
+const ROOT = "/Users/me/.carbon/atoms";
+const schedule = (time: string, frequency: "daily" | "weekdays" | "interval" = "weekdays", every: number | null = null) =>
+  ({ frequency, time, timezone: "Europe/Paris", date: null, weekday: null, every });
+const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+const ATOMS: Atom[] = [
+  {
+    id: "a1", name: "Atlas", role: "General assistant. Answers questions and runs work across your projects.",
+    look: "atlas-look", harness: "claude_code", sessionId: "s-atlas", folder: `${ROOT}/a1`, template: "general",
+    created: soon(-600), routines: [],
+  },
+  {
+    id: "a2", name: "Triage", role: "Watches Linear and GitHub issues, sorts them, and starts sessions on the ready ones.",
+    look: "triage-look", harness: "claude_code", sessionId: "s-triage", folder: `${ROOT}/a2`, template: "triage",
+    created: soon(-500),
+    routines: [{
+      id: "r1", name: "Triage new issues", enabled: true, nextRun: soon(40), check: "gh issue list --json number,updatedAt",
+      prompt: "Look for issues opened or changed since your last triage.", schedule: schedule("09:00:00", "interval", 30),
+      last: { at: soon(-30), outcome: "unchanged", detail: null },
+    }],
+  },
+  {
+    id: "a3", name: "Briefing", role: "Writes a morning briefing: yesterday's sessions, open PRs and today's issues.",
+    look: "briefing-look", harness: "codex", sessionId: "s-brief", folder: `${ROOT}/a3`, template: "briefing",
+    created: soon(-400),
+    routines: [{
+      id: "r2", name: "Morning briefing", enabled: true, nextRun: soon(900), check: null,
+      prompt: "Write my morning briefing.", schedule: schedule("08:30:00"),
+      last: { at: soon(-500), outcome: "sent", detail: null },
+    }],
+  },
+  {
+    id: "a4", name: "New Atom", role: "", look: "blank-look", harness: "claude_code", sessionId: "s-blank",
+    folder: `${ROOT}/a4`, template: "blank", created: soon(-5), routines: [],
+  },
+];
+
+const item = (sessionId: string, title: string, status: SessionStatus, branch: string) =>
+  ({ sessionId, title, status, branch, projectPath: "/Users/me/carbon", cwd: "/Users/me/carbon" }) as SessionIndexItem;
+const TASKS: Record<string, AtomTask[]> = {
+  a1: [
+    { item: item("c1", "Fix the login redirect loop", "in_progress", "worktree-amber-fox"), waiting: true, running: true, pr: null },
+    { item: item("c2", "Add retry to the HTTP client", "completed", "worktree-calm-bay"), waiting: false, running: false, pr: "open" },
+    { item: item("c3", "Update the changelog", "in_progress", "worktree-tidy-oak"), waiting: false, running: true, pr: null },
+  ],
+  a2: [{ item: item("c4", "CBN-412 Sidebar flicker", "idle", "worktree-soft-elm"), waiting: false, running: false, pr: "merged" }],
+};
+const STATUS: Record<string, SessionStatus> = { "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
+
+const MEMORY: Record<string, MemoryFile[]> = {
+  a1: [
+    { path: "AGENTS.md", modified: soon(-60), text: "# Atlas\n\nGeneral assistant. Answers questions and runs work across your projects.\n\n## Standing rules\n\n- Keep replies under five lines.\n" },
+    { path: "memory/2026-12-04-prefers-worktrees.md", modified: soon(-900), text: "Matthieu wants every change in its own worktree and PR, never on main." },
+    { path: "memory/2026-12-01-azerty.md", modified: soon(-3000), text: "Types on AZERTY: avoid ⌥ letter shortcuts." },
+  ],
+};
+
+const log: string[] = [];
+Object.assign(window, {
+  __TAURI_INTERNALS__: {
+    invoke: async (command: string, args?: { cmd?: string; args?: Record<string, unknown> }) => {
+      const cmd = command === "server_invoke" ? args?.cmd : command;
+      const params = (command === "server_invoke" ? args?.args : args) as Record<string, unknown> | undefined;
+      if (cmd === "atom_memory") return MEMORY[params!.id as string] ?? [MEMORY.a1[0]];
+      if (cmd === "preview_automation") return soon(60);
+      if (cmd === "agent_availability") return [{ harness: "grok", available: false }];
+      if (cmd?.startsWith("atom_")) {
+        log.push(`${cmd} ${JSON.stringify(params)}`);
+        window.dispatchEvent(new Event("demo-log"));
+        return cmd === "atom_create" ? "a4" : null;
+      }
+      return null;
+    },
+  },
+});
+
+function Demo() {
+  const [selected, setSelected] = useState<string | null>("a1");
+  const [lines, setLines] = useState<string[]>([]);
+  const [empty, setEmpty] = useState(false);
+  const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : ATOMS };
+  return (
+    <TooltipProvider>
+      <div className="flex h-screen flex-col bg-background text-foreground">
+        <header className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
+          <span className="font-medium">Atoms (CBN-355)</span>
+          <span className="text-muted-foreground">Chat and composer are stand-ins; actions are logged below.</span>
+          <Button size="sm" variant="secondary" onClick={() => setEmpty(!empty)}>{empty ? "With Atoms" : "No Atoms"}</Button>
+        </header>
+        <div className="flex min-h-0 flex-1">
+          <AtomsPage
+            inventory={inventory}
+            error=""
+            act={async <T,>(command: string, args: Record<string, unknown>) => {
+              log.push(`${command} ${JSON.stringify(args)}`);
+              setLines([...log]);
+              return (command === "atom_create" ? "a4" : null) as T;
+            }}
+            timezone={() => "Europe/Paris"}
+            harness="claude_code"
+            agents={["claude_code", "codex", "grok"]}
+            selectedId={selected}
+            onSelect={setSelected}
+            tasks={(atom) => TASKS[atom.id] ?? []}
+            status={(id) => STATUS[id] ?? "idle"}
+            asking={new Set()}
+            chat={(atom) => (
+              <div className="m-auto max-w-md px-6 text-center text-ui text-muted-foreground">
+                {atom.name}'s transcript draws here: the real Chat, pointed at {atom.sessionId}.
+              </div>
+            )}
+            composer={(atom) => (
+              <div className="mx-auto mb-3 w-full max-w-3xl px-4">
+                <div className="rounded-2xl border border-border bg-composer px-4 py-3 text-ui text-muted-foreground">
+                  Message {atom.name}…
+                </div>
+              </div>
+            )}
+            onOpenSession={(id) => {
+              log.push(`open ${id}`);
+              setLines([...log]);
+            }}
+          />
+        </div>
+        <ul className="max-h-24 overflow-y-auto border-t border-border px-4 py-1 font-mono text-xs">
+          {lines.map((line, i) => <li key={i}>{line}</li>)}
+        </ul>
+        <DemoThemeBar />
+      </div>
+    </TooltipProvider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")!).render(<Demo />);

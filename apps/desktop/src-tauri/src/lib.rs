@@ -27,6 +27,7 @@ pub mod apps;
 pub mod attachments;
 pub mod auto_continue;
 #[cfg(any(feature = "serve", feature = "desktop"))]
+mod atoms;
 mod automations;
 pub mod binpath;
 #[cfg(all(feature = "cef", target_os = "macos"))]
