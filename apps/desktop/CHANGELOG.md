@@ -33,6 +33,20 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.31.18 · 2026-12-05 · beta
+
+### New
+
+- **See the page the agent is on.** When an agent uses the browser or a canvas, the conversation shows a card with a picture of it. Click the card to open that page or canvas.
+- **Rename canvases** from the dashboard, a tab, the editor or `carbon canvas rename`. Open tabs and links follow the new name.
+- **Fold groups and frames in the canvas Layers panel.** Arrow keys fold, ⌥-click folds a whole subtree, and Collapse all sits in the header.
+
+### Improved
+
+- **Canvas cards on the dashboard show the first page** instead of a pen icon.
+- **Other browser tabs stay usable while an agent records or screenshots one.** Only the agent's tab is covered.
+- **A sidebar project's chats fold as one block**, with a fade instead of each row sliding.
+
 ## 0.31.17 · 2026-12-04 · beta
 
 ### Improved
