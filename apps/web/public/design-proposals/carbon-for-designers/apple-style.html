@@ -106,6 +106,41 @@
     .btn-line { border-color: color-mix(in srgb, currentColor 25%, transparent); color: inherit; background: transparent; }
     .nav-dark .nav .btn-solid { background: var(--text); color: var(--ink); }
 
+    /* Phone menu: the site's MobileNav (src/components/home/MobileNav.tsx) rebuilt for this static page */
+    .nav-menu { display: none; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+    .nav-menu:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; border-radius: 8px; }
+    .menu-icon { position: relative; width: 20px; height: 16px; }
+    .menu-icon i { position: absolute; inset: 7px 0 auto; height: 2px; border-radius: 2px; background: currentColor; transition: transform 180ms ease, opacity 140ms ease; }
+    .menu-icon i:first-child { transform: translateY(-6px); }
+    .menu-icon i:last-child { transform: translateY(6px); }
+    .menu[open] .menu-icon i:first-child { transform: rotate(45deg); }
+    .menu[open] .menu-icon i:nth-child(2) { opacity: 0; }
+    .menu[open] .menu-icon i:last-child { transform: rotate(-45deg); }
+    .menu { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+            overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink);
+            opacity: 0; transition: opacity 180ms ease, display 180ms allow-discrete, overlay 180ms allow-discrete; }
+    .nav-dark .menu { background: var(--dark); color: var(--text); }
+    .menu[open] { opacity: 1; }
+    .menu::backdrop { background: transparent; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    html:has(.menu[open]) { overflow: hidden; }
+    .menu-layout { display: flex; min-height: 100%; flex-direction: column;
+                   padding: env(safe-area-inset-top) 10px max(20px, env(safe-area-inset-bottom)) clamp(20px, 3vw, 40px); box-sizing: border-box; }
+    .menu-head { display: flex; height: var(--nav-height); align-items: center; justify-content: space-between; flex: none; }
+    .nav-dark .menu .nav-wordmark { filter: invert(1); }
+    .menu-links { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding-block: 24px; }
+    .menu-links a { display: flex; min-height: 48px; align-items: center; margin-inline-start: -10px; padding-inline: 10px; border-radius: 6px;
+                    color: inherit; text-decoration: none; font-size: 26px; letter-spacing: -.035em; }
+    .menu-links a:focus-visible { background: color-mix(in srgb, currentColor 9%, transparent); outline: none; }
+    .menu .btn { justify-content: center; height: 44px; margin-right: 10px; }
+    @starting-style {
+        .menu[open] { opacity: 0; }
+        .menu[open] .menu-icon i:first-child { transform: translateY(-6px); }
+        .menu[open] .menu-icon i:nth-child(2) { opacity: 1; }
+        .menu[open] .menu-icon i:last-child { transform: translateY(6px); }
+    }
+    @media (prefers-reduced-motion: reduce) { .menu, .menu-icon i { transition: none; } }
+
     /* Hero footer row, like the reference's intro copy and buttons, kept small so the headline leads */
     .hero-foot { position: absolute; left: clamp(20px, 3vw, 40px); right: clamp(20px, 3vw, 40px); bottom: clamp(20px, 3vw, 36px); z-index: 1;
                  display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; font-size: 15px; line-height: 1.35; }
@@ -330,7 +365,9 @@
                   font-weight: 500; font-size: clamp(26px, 3.2vw, 58px); line-height: 1; letter-spacing: -.04em; color: var(--ink); white-space: nowrap; will-change: opacity, transform; }
     .start-side.left { right: calc(50% + min(100vw, 100vh) * .24 + clamp(20px, 3vw, 48px)); text-align: right; align-items: flex-end; }
     .start-side.right { left: calc(50% + min(100vw, 100vh) * .24 + clamp(20px, 3vw, 48px)); }
-    @media (max-width: 860px) { .start-side { font-size: 22px; } .start-side.left { top: 18%; right: auto; left: var(--margin); align-items: flex-start; text-align: left; } .start-side.right { top: 82%; left: var(--margin); } }
+    /* a narrow screen keeps the phrases beside the orb, both shrunk with the width (the orb's radius, 13.5vw, is repeated in script);
+       a landscape phone overrides this further down */
+    @media (max-width: 860px) { .start-side { font-size: 3.4vw; } .start-side.left { right: calc(50% + 16vw); } .start-side.right { left: calc(50% + 16vw); } }
     .start-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; }
     .start .eyebrow-l { grid-column: 1 / 4; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute-l); }
     .start-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -372,14 +409,13 @@
                     opacity: .75; transform: scale(.65); transform-origin: 50% 100%;
                     transition: opacity .3s, transform .4s cubic-bezier(.22, .8, .25, 1); }
     .ways .way p { transition: opacity .3s; }
-    .ways .way:hover h3 { opacity: 1; transform: none; }
-    .ways .way:hover p { opacity: .7; }
+    @media (hover: hover) { .ways .way:hover h3 { opacity: 1; transform: none; } .ways .way:hover p { opacity: .7; } }
     /* secondary buttons and the email field rest on the light field border, and go near-black while their column is hovered */
     .ways .btn-outline { border-color: #d9dae0; transition: border-color .3s, background-color .2s, color .2s; }
     .ways .mail-row input { transition: border-color .3s; }
-    .ways .way:hover .btn-outline, .ways .way:hover .mail-row input { border-color: var(--ink); }
+    @media (hover: hover) { .ways .way:hover .btn-outline, .ways .way:hover .mail-row input { border-color: var(--ink); } }
     .ways .way:not(.way-primary) .btn-outline { color: rgba(12, 12, 13, .75); }   /* button text fades with its title… */
-    .ways .way:not(.way-primary):hover .btn-outline { color: var(--ink); }        /* …and comes up with it on hover */
+    @media (hover: hover) { .ways .way:not(.way-primary):hover .btn-outline { color: var(--ink); } }   /* …and comes up with it on hover */
     .ways .way:not(.way-primary) .btn-outline:hover { color: var(--paper); }
     .way .hint { display: block; margin-top: 10px; font-size: 13px; color: var(--mute-l); }
     .btn-lg { height: 48px; padding: 0 22px; font-size: 16px; }
@@ -545,7 +581,6 @@
                opacity: 0; transform: scale(.97); transition: opacity .3s ease, transform .45s cubic-bezier(.2, .8, .2, 1), visibility 0s .3s; }
     .agents-on .ap-pane { opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition-delay: .4s; }
     .ap-pane iframe { display: block; width: 100%; height: 100%; border: 0; }
-    .ap-preview-nav { display: none; }
     .hero.agents-on[data-preview-view]:not([data-preview-view="Design"]) .dark-scene :is(.build, .orbit) { visibility: hidden; pointer-events: none; }
     .dark-scene .build, .dark-scene .orbit { z-index: 1; }
     .agents-on .dark-scene .build { translate: 0 calc(-50% - var(--oh) / 2 - 3vh + 80px); }   /* 80px lower, clear of the pane's top bar; the orbs stay where they were */
@@ -787,30 +822,30 @@
         :root { --nav-height: 68px; }
         .reveal { height: 375svh; }
         #design-demo { top: calc(230svh + 4px); }
+        /* The desktop composition at the window's own shape (the product window draws at 1800 × 1140), as large as the
+           screen allows: title and orbit sit where desktop puts them over the window, as fractions of its size. */
         .dark-scene {
-            --scene-width: min(100% - 2 * var(--margin), max(160px, 64svh - 112px), 540px);
-            display: flex; flex-direction: column; align-items: center; justify-content: center;
-            gap: 12px; padding-block: var(--nav-height) 16px;
+            --pw: min(100vw, (100svh - var(--nav-height)) * 1800 / 1140);
+            --ph: calc(var(--pw) * 1140 / 1800);
+            --py: calc(50% + var(--nav-height) / 2 - var(--ph) / 2);
         }
-        .dark-scene .build { position: static; translate: none; flex: none; font-size: clamp(29px, 8.6vw, 52px); }
-        .agents-on .dark-scene .build { translate: none; }
-        .dark-scene .ap-pane { position: relative; inset: auto; order: 2; flex: none; width: var(--scene-width);
-                               mask: none; -webkit-mask: none; border-radius: 12px; }
-        .ap-pane iframe { height: auto; aspect-ratio: 1800 / 1140; }
-        .ap-preview-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; background: #19191b; }
-        .ap-preview-nav button { min-height: 44px; padding: 0; border: 0; border-radius: 7px; color: #b7b7bf;
-                                 background: transparent; font: 500 13px var(--landing-font); cursor: pointer; }
-        .ap-preview-nav button[aria-current="page"] { background: #38383c; color: var(--text); }
-        .ap-preview-nav button:focus-visible { outline: 2px solid var(--sky); outline-offset: -2px; }
-        .dark-scene .orbit { position: relative; inset: auto; order: 3; flex: none; width: var(--scene-width); translate: none; }
-        .hero:not(.agents-on) :is(.ap-pane, .orbit) { position: absolute; }
+        .dark-scene .ap-pane { left: calc(50% - var(--pw) / 2); right: auto; top: var(--py); bottom: auto; width: var(--pw); height: var(--ph); }
+        /* laid out at a desktop's width and shrunk, or the window falls back to its narrow layout with no sidebar;
+           --pz is set from script, since calc cannot divide a length by a length */
+        .ap-pane iframe { width: 1440px; height: 912px; transform: scale(var(--pz, .27)); transform-origin: 0 0; }
+        .dark-scene .build { font-size: max(26px, var(--pw) * .065); }
+        .agents-on .dark-scene .build { translate: 0 calc(-50% + var(--nav-height) / 2 - var(--ph) * .323); }
+        .dark-scene .orbit { width: calc(var(--pw) * .65); top: calc(var(--py) + var(--ph) * .46 - var(--pw) * .65 * 200 / 720); }
         .ap-quotes { display: grid; min-height: 0; }
         .ap-quotes figure { position: relative; grid-area: 1 / 1; }
         .ap-voices { flex-wrap: wrap; gap: 6px; margin-top: 28px; }
         .ap-track { gap: 14px; padding-inline: 8vw; }
-        .ap-tile { height: clamp(350px, 65svh, 520px); border-radius: 22px; }
+        .ap-tile { height: auto; border-radius: 22px; }
         .ap-cap { padding: 22px 20px 0; font-size: 18px; }
-        .ap-vis { margin: 18px 12px 12px; border-radius: 14px; }
+        /* the desktop tile's visual (892 × 446) shrunk to the tile; zoom rather than transform so the tile takes its
+           shrunk height, and margins divided by it so they stay phone-sized. --tz is set from script. */
+        .ap-vis { flex: none; width: 892px; height: 446px; zoom: var(--tz, .35);
+                  margin: calc(18px / var(--tz, .35)) calc(12px / var(--tz, .35)) calc(12px / var(--tz, .35)); border-radius: calc(14px / var(--tz, .35)); }
         .ap-dots { gap: 0; padding: 0 4px; }
         .ap-dots button, .ap-dots button.on { display: grid; place-items: center; width: 44px; height: 44px; background: transparent; }
         .ap-dots button::before { content: ''; width: 8px; height: 8px; border-radius: 999px; background: #5a5b66;
@@ -824,36 +859,35 @@
         .bt-f.bt-fa .at { padding-right: 0; font-size: clamp(17px, 4.7vw, 20px); }
         .handback { height: 245svh; margin-top: -50svh; }
         .hb-stage { height: 100svh; }
-        .light { margin-top: -55svh; background: linear-gradient(transparent 55svh, var(--paper) 55svh); }
+        .light { margin-top: -55svh; background: linear-gradient(transparent calc(55svh - 1px), var(--paper) calc(55svh - 1px)); }   /* 1px over the hand-back, or a subpixel seam shows the dark page between them */
+        /* the desktop's three columns stacked, each under its own molecule: the stage grows to hold them and pins at the top
+           while the morph plays, then scrolls on; --mol-d (the molecule's height) is set from script */
         .start { height: auto; }
-        .start-story { height: 235svh; }
-        .start-stage { height: 100svh; }
-        .ways { position: static; grid-template-rows: none; gap: 0; padding-block: 0 42px; }
-        .ways .way, .ways.shown .way { grid-column: 1 / -1; grid-row: auto; grid-template-rows: auto; justify-items: stretch; text-align: left;
-                                      padding: 24px 0; border-top: 1px solid var(--rule); opacity: 1; visibility: visible;
-                                      transform: none; pointer-events: auto; transition: none; }
-        .ways .way::before { content: none; }
-        .ways .way p { min-height: 0; }
-        .ways .way h3, .ways .way:hover h3 { font-size: clamp(22px, 1.9vw, 28px); letter-spacing: -.025em; line-height: 1.1; transform: none; }   /* stacked and left-aligned: no grow on hover */
-        .ways .way .act { margin-top: 16px; min-width: 0; }
-        .ways .mail-row { width: 100%; max-width: 420px; justify-content: flex-start; }
-        .ways .way .hint { text-align: left; }
-        .footer { min-height: 0; padding-top: 64px; }
+        .start-story { height: auto; }
+        .start-story::after { content: ""; display: block; height: 135svh; }
+        .start-stage { height: auto; min-height: 100svh; }
+        .start-side { top: 50svh; }
+        .ways, .ways.shown { position: relative; top: auto; grid-template-rows: none; row-gap: 0; padding-block: calc(var(--nav-height) + 8px) 48px; }
+        .ways .way { grid-column: 1 / -1; grid-row: auto; grid-template: auto / minmax(0, 1fr); padding-top: calc(var(--mol-d, 160px) + 44px); }
+        .ways .way::before { top: calc(var(--mol-d, 160px) + 24px); }
+        .ways .way { visibility: visible; pointer-events: auto; }   /* reachable by VoiceOver and taps before the morph has played; fades in with opacity */
+        .ways .way .act { justify-self: stretch; }
+        .ways .mail { max-width: 380px; margin-inline: auto; }
+        /* desktop's footer in one column: headline and pills, the links lower and to the right, the three-part line wrapping in place */
+        .footer { min-height: 100svh; padding-top: 64px; }
         .footer .top > * { grid-column: 1 / -1; }
-        .footer .links { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 0 24px; width: 100%; margin: 24px 0 0; }
+        .footer .links { margin: 48px calc(15.6vw - var(--margin)) 0 0; font-size: 22px; }
         .footer .links a { display: flex; align-items: center; min-height: 44px; }
-        .footer .bottom { grid-template-columns: 1fr; gap: 8px; padding-inline: var(--margin); }
-        .footer .bottom > * { justify-self: start; }
+        .footer .bottom { gap: 12px; font-size: 12px; padding-inline: max(var(--wm-l, 0px), var(--margin)) max(var(--wm-r, 0px), var(--margin)); }
         .footer .bottom > :first-child { padding-inline-start: 0; }
+        .footer .bottom > :nth-child(3) { text-align: right; }
     }
     @media (max-width: 760px) {
-        :root { --nav-height: 96px; }
-        .nav { display: grid; height: var(--nav-height); grid-template-columns: 1fr auto; grid-template-rows: 52px auto; }
-        .nav .logo { justify-self: start; }
-        .nav-cta { grid-column: 2; grid-row: 1; }
-        .nav-links { grid-column: 1 / -1; justify-content: center; gap: clamp(14px, 6vw, 28px); }
-        .nav-links a { display: flex; align-items: center; min-height: 44px; }
-        .nav .btn, .hero-foot .btn { height: 44px; }
+        :root { --nav-height: 60px; }
+        .nav { height: var(--nav-height); padding-right: 10px; }
+        .nav-links, .nav-cta { display: none; }
+        .nav-menu { display: grid; }
+        .hero-foot .btn { height: 44px; }
         .headline { font-size: 12.2vw; }
         .hero-foot .actions { flex-wrap: wrap; }
         .hero-foot .actions .btn { flex: none; padding-inline: 14px; white-space: nowrap; }
@@ -862,13 +896,7 @@
         .headline { font-size: min(9.2vw, 15svh); }
         .hero-foot { flex-direction: row; align-items: flex-end; gap: 8px; }
         .hero-foot .actions { margin-top: 8px; }
-        .dark-scene .build { font-size: clamp(25px, 6.5svh, 36px); }
-        .agents-on .dark-scene { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto;
-                                 align-content: center; justify-items: center; gap: 12px; padding-inline: var(--margin); }
-        .agents-on .dark-scene .build { grid-area: 1 / 1; align-self: end; }
-        .agents-on .dark-scene .orbit { grid-area: 2 / 1; align-self: start; width: min(100%, 200px); }
-        .agents-on .dark-scene .ap-pane { grid-area: 1 / 2 / 3; width: min(100%, 76svh, 380px); }
-        .start-side.left, .start-side.right { top: 50%; font-size: 22px; }
+        .start-side.left, .start-side.right { top: 50svh; font-size: 22px; }
         .start-side.left { left: auto; right: calc(50% + 24svh + var(--margin)); text-align: right; align-items: flex-end; }
         .start-side.right { left: calc(50% + 24svh + var(--margin)); }
     }
@@ -946,7 +974,6 @@
         mask-composite: intersect;
     }
     .ap-hosts { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
-    .ap-hosts i { display: none; }
     .ap-hosts .ap-pin { padding: 6px 10px 7px; border-radius: 10px; background: #121212e0; text-shadow: none; }
     .ap-hosts .ap-pin small { margin: 2px 0 0; }
     .ap-hosts .is-running small { color: #aab4ff; }
@@ -966,7 +993,7 @@
         @keyframes apPinFade { from { opacity: 0; } }
     }
 
-    /* Phones: each scene turns portrait and its atoms are re-placed for the narrow frame (see the scene geometry) */
+    /* Phones: each scene turns portrait and its atoms are re-placed for the narrow frame (see the scene geometry); labels stay where desktop puts them */
     @media (max-width: 640px) {
         .ap-scene { width: calc(100vw - 16px); }
         .ap-pin small { font-size: 11px; }
@@ -975,40 +1002,9 @@
         .ap-cast-say { margin: 4px 12px 0; max-width: none; font-size: 13px; }
 
         .ap-globe .ap-scene-stage { aspect-ratio: 360 / 300; }
-        .ap-hosts {
-            position: static;
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 14px 12px;
-            padding: 0 12px;
-            pointer-events: auto;
-        }
-        .ap-hosts .ap-pin {
-            position: static;
-            display: flex;
-            gap: 9px;
-            align-items: flex-start;
-            translate: none;
-            text-align: left;
-            white-space: normal;
-            text-shadow: none;
-        }
-        .ap-hosts i {
-            display: block;
-            flex: none;
-            width: 9px;
-            height: 9px;
-            margin-top: 4px;
-            border-radius: 50%;
-            background: #f1f1f4;
-        }
-        .ap-hosts .is-running i { background: #8a9aff; box-shadow: 0 0 0 4px #8a9aff30; }
-        .ap-hosts .is-asleep i { background: #55565f; }
-        .ap-hosts .is-soon i { background: transparent; box-shadow: inset 0 0 0 1.5px #7d8094; }
-        .ap-hosts small { margin: 2px 0 0; }
+        .ap-hosts .ap-pin { padding: 4px 8px 5px; border-radius: 8px; }
 
         .ap-cast .ap-pin { max-width: 160px; white-space: normal; }
-        .ap-cast [data-pin="build"] { max-width: 132px; }
     }
 </style>
 <link rel="stylesheet" href="/design-proposals/carbon-for-designers/demos/dev-fonts.css">
@@ -1029,6 +1025,17 @@
     <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
     <nav class="nav-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a></nav>
     <div class="nav-cta"><a class="btn btn-solid" href="/download"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download</a></div>
+    <button class="nav-menu" id="menuOpen" type="button" aria-label="Open menu" aria-haspopup="dialog" aria-controls="menu" aria-expanded="false"><span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    <dialog class="menu" id="menu" aria-label="Site menu">
+        <div class="menu-layout">
+            <div class="menu-head">
+                <a class="logo" href="/" aria-label="Carbon home"><img class="nav-wordmark" src="/design-proposals/carbon-for-designers/wordmark.svg" width="1320" height="240" alt=""></a>
+                <button class="nav-menu" id="menuClose" type="button" aria-label="Close menu" autofocus><span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button>
+            </div>
+            <nav class="menu-links" aria-label="Main"><a href="/docs">Docs</a><a href="/changelog">Changelog</a><a href="/roadmap">Roadmap</a></nav>
+            <a class="btn btn-solid" href="/download/macos" data-download-from="nav"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a>
+        </div>
+    </dialog>
 </header>
 
 <div class="reveal" id="reveal">
@@ -1051,9 +1058,6 @@
     <div class="dark-scene" id="darkScene">
         <div class="ap-pane" id="apPane">
             <iframe id="apProto" title="Interactive Carbon product preview"></iframe>
-            <nav class="ap-preview-nav" aria-label="Product preview views">
-                <button type="button">Home</button><button type="button">Spaces</button><button type="button" aria-current="page">Design</button><button type="button">Issues</button>
-            </nav>
         </div>
         <h2 class="build" aria-label="Build what's next"><span class="mask"><span class="line"><span class="build-prefix">Build</span> <span class="swap2" id="swap2" aria-hidden="true"><span class="w-a">what's next</span><span class="w-b">with agents</span></span></span></span></h2>
         <div class="orbit" id="orbit">
@@ -1207,11 +1211,11 @@
                 <canvas class="ap-scene-cv" aria-hidden="true"></canvas>
             </div>
             <ul class="ap-hosts" aria-label="Where the task runs">
-                <li class="ap-pin is-asleep" data-pin="book"><i></i><span><strong>MacBook</strong><small>Lid closed</small></span></li>
-                <li class="ap-pin" data-pin="mini"><i></i><span><strong>Mac mini</strong><small>Online</small></span></li>
-                <li class="ap-pin is-running" data-pin="linux"><i></i><span><strong>Linux server</strong><small>Running the upload tests</small></span></li>
-                <li class="ap-pin is-soon" data-pin="ipad"><i></i><span><strong>iPad</strong><small>Coming soon</small></span></li>
-                <li class="ap-pin is-soon" data-pin="iphone"><i></i><span><strong>iPhone</strong><small>Coming soon</small></span></li>
+                <li class="ap-pin is-asleep" data-pin="book"><span><strong>MacBook</strong><small>Lid closed</small></span></li>
+                <li class="ap-pin" data-pin="mini"><span><strong>Mac mini</strong><small>Online</small></span></li>
+                <li class="ap-pin is-running" data-pin="linux"><span><strong>Linux server</strong><small>Running the upload tests</small></span></li>
+                <li class="ap-pin is-soon" data-pin="ipad"><span><strong>iPad</strong><small>Coming soon</small></span></li>
+                <li class="ap-pin is-soon" data-pin="iphone"><span><strong>iPhone</strong><small>Coming soon</small></span></li>
             </ul>
         </div>
     </section>
@@ -1262,33 +1266,33 @@
                     <div class="start-side left" id="sideL" aria-hidden="true"><span>Your agents.</span><span>Your subscriptions.</span></div>
                     <div class="start-side right" id="sideR" aria-hidden="true"><span>Mix and</span><span>match freely.</span></div>
                     <canvas class="start-cv" id="startCv"></canvas>
+                    <section class="ways g12" id="ways">
+                        <div class="way way-primary">
+                            <h3>Download the app</h3>
+                            <p>Every agent, every project, one window.</p>
+                            <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos" data-download-from="cta"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a></div>
+                        </div>
+                        <div class="way">
+                            <h3>Install the CLI</h3>
+                            <p>Keep your agents running while you design</p>
+                            <div class="act">
+                                <button type="button" class="btn btn-outline btn-lg" id="copyCli">Copy install command</button>
+                            </div>
+                        </div>
+                        <div class="way">
+                            <h3>Get the newsletter</h3>
+                            <p>New releases, workflows, and sneak peeks</p>
+                            <div class="act">
+                                <input id="mailWebsite" name="website" type="text" autocomplete="off" hidden>
+                                <form class="mail" id="mailForm" action="/api/newsletter" method="post" toolname="subscribe_carbon_newsletter" tooldescription="Fill in the Carbon newsletter signup for the user to review and submit.">
+                                    <div class="mail-row"><input id="mailIn" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@studio.com" aria-label="Email address" aria-describedby="mailHint" toolparamdescription="Email address to receive Carbon product updates." required><button type="submit" class="btn btn-outline btn-lg">Subscribe</button></div>
+                                </form>
+                                <small class="hint" id="mailHint" role="status"></small>
+                            </div>
+                        </div>
+                    </section>
                 </div>
             </div>
-            <section class="ways g12" id="ways">
-                <div class="way way-primary">
-                    <h3>Download the app</h3>
-                    <p>Every agent, every project, one window.</p>
-                    <div class="act"><a class="btn btn-solid btn-lg" href="/download/macos" data-download-from="cta"><svg class="download-icon" aria-hidden="true"><use href="#apple-download"></use></svg>Download for macOS</a></div>
-                </div>
-                <div class="way">
-                    <h3>Install the CLI</h3>
-                    <p>Keep your agents running while you design</p>
-                    <div class="act">
-                        <button type="button" class="btn btn-outline btn-lg" id="copyCli">Copy install command</button>
-                    </div>
-                </div>
-                <div class="way">
-                    <h3>Get the newsletter</h3>
-                    <p>New releases, workflows, and sneak peeks</p>
-                    <div class="act">
-                        <input id="mailWebsite" name="website" type="text" autocomplete="off" hidden>
-                        <form class="mail" id="mailForm" action="/api/newsletter" method="post" toolname="subscribe_carbon_newsletter" tooldescription="Fill in the Carbon newsletter signup for the user to review and submit.">
-                            <div class="mail-row"><input id="mailIn" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@studio.com" aria-label="Email address" aria-describedby="mailHint" toolparamdescription="Email address to receive Carbon product updates." required><button type="submit" class="btn btn-outline btn-lg">Subscribe</button></div>
-                        </form>
-                        <small class="hint" id="mailHint" role="status"></small>
-                    </div>
-                </div>
-            </section>
         </section>
 
 
@@ -1496,6 +1500,19 @@
 </script>
 
 <script>
+    // ── Phone menu ──
+    const menu = document.getElementById('menu'), menuOpen = document.getElementById('menuOpen');
+    menuOpen.addEventListener('click', () => { menu.showModal(); menuOpen.setAttribute('aria-expanded', 'true'); window.lenis?.stop(); });
+    document.getElementById('menuClose').addEventListener('click', () => menu.close());
+    menu.addEventListener('click', event => { if (event.target.closest('a')) menu.close(); });
+    menu.addEventListener('close', () => { menuOpen.setAttribute('aria-expanded', 'false'); window.lenis?.start(); });
+    matchMedia('(min-width: 761px)').addEventListener('change', event => { if (event.matches) menu.close(); });
+
+    // ── Highlights on a narrow screen: each tile's desktop visual, zoomed to the tile's width ──
+    const apTrack = document.getElementById('apTrack');
+    const sizeTiles = () => apTrack.style.setProperty('--tz', (apTrack.querySelector('.ap-tile').clientWidth - 24) / 892);
+    addEventListener('resize', sizeTiles); sizeTiles();
+
     // ── Nav turns light once the page is dark ──
     const nav = document.querySelector('.nav');
     function navTone() {
@@ -1744,12 +1761,9 @@
         // 01 linear (180°), 02 trigonal planar (120°), 03 tetrahedral (109.5°, the hero's molecule).
         const SEQ = [-1, 0, 'mol'], STEPS = SEQ.length - 1, CATCH = .1;     // orb → "Get started" → the three molecules
         const sideL = document.getElementById('sideL'), sideR = document.getElementById('sideR'), waysEl = document.getElementById('ways');
-        const placeWays = () => {
-            if (compactLayout.matches) pin.after(waysEl);
-            else stage.append(waysEl);
-        };
-        compactLayout.addEventListener('change', placeWays);
-        placeWays();
+        const wayEls = [...waysEl.querySelectorAll('.way')];
+        // A narrow screen shrinks the orb with the width so the phrases fit beside it, as .start-side's CSS does; a landscape phone doesn't.
+        const narrowOrb = matchMedia('(max-width: 860px)'), landscapePhone = matchMedia('(min-width: 560px) and (max-width: 1024px) and (max-height: 500px)');
         // the lines above the columns are as wide as the "Download the app" title
         const ruleW = () => waysEl.style.setProperty('--rule-w', waysEl.querySelector('.way-primary h3').offsetWidth + 'px');
         document.fonts.ready.then(ruleW); addEventListener('resize', ruleW);
@@ -1767,7 +1781,8 @@
         // Rendered here by tracing each cell straight into the scene (spheres and cylinders), so it's cheap enough per frame.
         // Literally the hero scaled down, dots included: the hero prints its molecule with 7px dots at about
         // .31 × screen height per 3.3 units, so here the dot spacing shrinks by the same factor as the molecule.
-        const UNIT = 34, REACH = 3.4;                            // CSS px per unit here, molecule radius in units
+        const UNIT = 34, REACH = 3.4, MOL_R = 3.32 * UNIT;       // CSS px per unit here, molecule radius in units, drawn radius in px
+        let molK = 1, molD = '';                                 // phones: the molecules' scale, and the slot height it gives (--mol-d)
         const MAG = [212, 19, 111], DOTINK = [12, 12, 13];
         const KEYL = nrm([-5, 6, 6]), RIML = nrm([5, -2, -4]);
         let cells = [], rows = [], pool = [], hits = [], CELL = 2, POOL_LEN = 0, cellsFor = 0;
@@ -1808,9 +1823,11 @@
             const molDt = molLast ? Math.min(.05, t - molLast) : 0; molLast = t;
             const dpr = W / innerWidth, vw = innerWidth, mg = Math.min(40, Math.max(20, vw * .03)), cw = Math.min(vw, 1440) - 2 * mg, x0 = (vw - Math.min(vw, 1440)) / 2 + mg;
             if (cellsFor !== innerWidth * 10000 + innerHeight) buildCells();
-            const cy = H / 2 + (molY * dpr - H / 2) * lift;
-            const scale = dpr * (compactLayout.matches ? Math.min(1, cw / (6.6 * REACH * UNIT)) : 1);
-            const centers = MOLS.map((_, mi) => (x0 + cw * (mi * 2 + 1) / 6) * dpr);
+            const compact = compactLayout.matches, cy = H / 2 + (molY * dpr - H / 2) * lift;
+            const scale = dpr * (compact ? molK : 1);
+            // phones stack the columns, so each molecule sits centred in the slot at the top of its option
+            const centers = MOLS.map((_, mi) => compact ? W / 2 : (x0 + cw * (mi * 2 + 1) / 6) * dpr);
+            const cys = MOLS.map((_, mi) => compact ? (waysEl.offsetTop + wayEls[mi].offsetTop + MOL_R * molK) * dpr : cy);
             for (const dot of hits) { dot.z = -9; dot.r = 0; dot.c = DOTINK; }
             hits.length = 0;
             MOLS.forEach((dirs, mi) => {
@@ -1869,22 +1886,22 @@
                     dot.c = mag ? magenta : ink;
                 }
             });
-            return { centers, cy, scale };
+            return { centers, cys, scale };
         }
         let P = 0, idleTimer = 0;
-        function buildTargets(W, H) {
-            tw = W; th = H;
+        function buildTargets(W, H, sy) {
+            tw = W; th = sy;
             targets = LINES.map(L => {
                 const c = document.createElement('canvas'); c.width = W; c.height = H; const o = c.getContext('2d', { willReadFrequently: true });
-                let fs = Math.min(W * .1, H * .16); o.font = `500 ${fs}px ${landingFont}`;
+                let fs = Math.min(W * .1, sy * 2 * .16); o.font = `500 ${fs}px ${landingFont}`;
                 const w = o.measureText(L.t).width; if (w > W * .86) fs *= W * .86 / w;
                 o.font = `500 ${fs}px ${landingFont}`; if ('letterSpacing' in o) o.letterSpacing = (-.04 * fs) + 'px';
-                o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(L.t, W / 2, H / 2);   // centred, like the orb; the molecules form on the same line
+                o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(L.t, W / 2, sy);   // centred, like the orb; the molecules form on the same line
                 const bounds = o.measureText(L.t), step = Math.max(3, Math.round(fs / 22)), pts = [];
                 const left = Math.max(0, Math.floor((W / 2 - bounds.actualBoundingBoxLeft - 2) / step) * step);
-                const top = Math.max(0, Math.floor((H / 2 - bounds.actualBoundingBoxAscent - 2) / step) * step);
+                const top = Math.max(0, Math.floor((sy - bounds.actualBoundingBoxAscent - 2) / step) * step);
                 const right = Math.min(W, Math.ceil(W / 2 + bounds.actualBoundingBoxRight + 2));
-                const bottom = Math.min(H, Math.ceil(H / 2 + bounds.actualBoundingBoxDescent + 2));
+                const bottom = Math.min(H, Math.ceil(sy + bounds.actualBoundingBoxDescent + 2));
                 const width = right - left, height = bottom - top;
                 const d = o.getImageData(left, top, width, height).data;
                 for (let y = 0; y < height; y += step) for (let x = 0; x < width; x += step) if (d[(y * width + x) * 4 + 3] > 128) pts.push([left + x, top + y]);
@@ -1896,14 +1913,19 @@
             if (r.bottom > 0 && r.top < vh) {
                 const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(w * dpr), H = Math.round(h * dpr);
                 if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-                if (!targets || tw !== W || th !== H) buildTargets(W, H);
+                // the screen's centre: the stage's on desktop; on phones the stage outgrows the screen, and the phrases sit at 50svh
+                const compact = compactLayout.matches, sy = compact ? sideL.offsetTop * dpr : H / 2;
+                if (!targets || tw !== W || th !== sy) buildTargets(W, H, sy);
                 const q = clamp(-r.top / (r.height - vh)), qb = clamp(q / BEATS);   // beats play over the first part, then it holds
                 const dt = Math.min(.05, (now - last) / 1000);
                 P += (qb * STEPS - P) * (1 - Math.exp(-dt / CATCH));             // catch up with the scroll
                 const formed = P > STEPS - .06;
                 // centre molecules + options as one group: molecule radius (3.32 units) + 40px + the options' height
-                if (compactLayout.matches) molY = vh * .47;
-                else {
+                if (compact) {
+                    molK = Math.min(1, innerWidth * .42 / (2 * MOL_R), sideL.offsetTop * 2 * .3 / (2 * MOL_R));
+                    const d = Math.round(2 * MOL_R * molK) + 'px';
+                    if (d !== molD) waysEl.style.setProperty('--mol-d', molD = d);
+                } else {
                     const molR = 3.32 * UNIT, groupH = 2 * molR + 40 + waysEl.offsetHeight;
                     molY = Math.max(molR + 84, (vh - groupH) / 2 + molR);
                     waysEl.style.setProperty('--ways-top0', (vh / 2 + molR + 40) + 'px');
@@ -1918,14 +1940,14 @@
                 sideL.style.transform = `translateX(${-sideK * 40}px)`; sideR.style.transform = `translateX(${sideK * 40}px)`;
                 const t = now / 1000;
                 const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-                const R = Math.min(W, H) * .24, cx = W / 2, cy = H / 2, ang = t / 12 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+                const R = narrowOrb.matches && !landscapePhone.matches ? W * .135 : Math.min(W, sy * 2) * .24, cx = W / 2, cy = sy, ang = t / 12 * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
                 const molecule = to === 'mol' ? molPool(W, H, t) : null;
                 // Once the last staggered dot settles, only occupied cells can contribute.
                 const settled = molecule && POOL_LEN >= N && m * 1.4 - 96 / 97 * .4 >= 1;
                 const list = molecule ? [] : null;
                 if (settled) {
                     for (const dot of hits) {
-                        if (dot.r >= .2) list.push([molecule.centers[dot.mi] + dot.px * molecule.scale, molecule.cy + dot.py * molecule.scale, dot.r, dot.c, dot.z, dot.index]);
+                        if (dot.r >= .2) list.push([molecule.centers[dot.mi] + dot.px * molecule.scale, molecule.cys[dot.mi] + dot.py * molecule.scale, dot.r, dot.c, dot.z, dot.index]);
                     }
                 }
                 const count = settled ? 0 : molecule ? Math.max(N, POOL_LEN) : N;
@@ -1935,7 +1957,7 @@
                     const e = ease(clamp(m * 1.4 - (i % 97) / 97 * .4));
                     const B = molecule ? pool[POOL_LEN >= N ? i : Math.floor(i * POOL_LEN / N)] : null;
                     const bx = B ? molecule.centers[B.mi] + B.px * molecule.scale : 0;
-                    const by = B ? molecule.cy + B.py * molecule.scale : 0;
+                    const by = B ? molecule.cys[B.mi] + B.py * molecule.scale : 0;
                     if (B && e === 1) {
                         if (B.r >= .2) list.push([bx, by, B.r, B.c, B.z, i]);
                         continue;
@@ -2114,11 +2136,14 @@
     });
     // frame one part of Carbon's UI to fill the host. Measured, applied, then measured again and corrected,
     // so it lands exactly whatever transforms or offsets the copied markup brings with it
+    // On-screen boxes, read back in the frame's own pixels: a phone zooms the frames down (see .ap-vis), and
+    // getBoundingClientRect reports the zoomed size where clientWidth does not.
+    const scaleOf = el => el.getBoundingClientRect().width / el.offsetWidth || 1;
     function crop(host, root, parts, pad) {
         const W = host.clientWidth, H = host.clientHeight; if (!W || !H) return 0;
-        const hb = host.getBoundingClientRect();
+        const hb = host.getBoundingClientRect(), s = scaleOf(host);
         const union = () => { const rs = parts.map(p => p.getBoundingClientRect()); const x = Math.min(...rs.map(r => r.left)), y = Math.min(...rs.map(r => r.top));
-            return { x: x - hb.left, y: y - hb.top, w: Math.max(...rs.map(r => r.right)) - x, h: Math.max(...rs.map(r => r.bottom)) - y }; };
+            return { x: (x - hb.left) / s, y: (y - hb.top) / s, w: (Math.max(...rs.map(r => r.right)) - x) / s, h: (Math.max(...rs.map(r => r.bottom)) - y) / s }; };
         Object.assign(root.style, { position: 'absolute', left: '0', top: '0', transformOrigin: '0 0', transform: 'none' });
         let k = 1, tx = 0, ty = 0; const set = () => root.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
         let r = union(); k = Math.min((W - pad * 2) / r.w, (H - pad * 2) / r.h); set();
@@ -2126,7 +2151,7 @@
         r = union(); tx += (W - r.w) / 2 - r.x; ty += (H - r.h) / 2 - r.y; set();
         return k;
     }
-    const relTo = vis => el => { const r = el.getBoundingClientRect(), v = vis.getBoundingClientRect(); return { x: r.left - v.left - vis.clientLeft, y: r.top - v.top - vis.clientTop, w: r.width, h: r.height }; };   // inside the frame's border, where the overlay starts
+    const relTo = vis => el => { const r = el.getBoundingClientRect(), v = vis.getBoundingClientRect(), s = scaleOf(vis); return { x: (r.left - v.left) / s - vis.clientLeft, y: (r.top - v.top) / s - vis.clientTop, w: r.width / s, h: r.height / s }; };   // inside the frame's border, where the overlay starts
     const add = (ov, html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); const el = d.firstChild; ov.appendChild(el); return el; };
     const place = (el, x, y, o = 1, extra = '') => { el.style.transform = `translate(${x}px, ${y}px) ${extra}`; el.style.opacity = o; };
     const you = ov => add(ov, `<div class="fx-cur"><svg viewBox="0 0 24 24"><path d="M4 3l15 7.2-6.4 1.6L9.6 18z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>`);
@@ -2192,9 +2217,10 @@
                 const W = vis.clientWidth, H = vis.clientHeight;
                 // the next edit: a random part that's on screen, circled or pinned; a new look, or (if it was changed before) sometimes asked back
                 // the exact box of a part: text by its glyphs (a Range), the art by its own edges; clipped to what shows in the frame
-                const boxOf = key => { const el = S.els[key], vr = vis.getBoundingClientRect(), v = { left: vr.left + vis.clientLeft, top: vr.top + vis.clientTop };
+                const boxOf = key => { const el = S.els[key], vr = vis.getBoundingClientRect(), s = scaleOf(vis);
                     let r; if (key === 'head' || key === 'link') { const rg = document.createRange(); rg.selectNodeContents(el); r = rg.getBoundingClientRect(); } else r = el.getBoundingClientRect();
-                    const x0 = Math.max(r.left - v.left, 6), y0 = Math.max(r.top - v.top, 6), x1 = Math.min(r.right - v.left, W - 6), y1 = Math.min(r.bottom - v.top, H - 6);
+                    const at = (a, b, c) => (a - b) / s - c;
+                    const x0 = Math.max(at(r.left, vr.left, vis.clientLeft), 6), y0 = Math.max(at(r.top, vr.top, vis.clientTop), 6), x1 = Math.min(at(r.right, vr.left, vis.clientLeft), W - 6), y1 = Math.min(at(r.bottom, vr.top, vis.clientTop), H - 6);
                     return { x: x0, y: y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) }; };
                 const plan = t0 => {
                     const recent = S.recent || [], tired = recent.length >= 2 && recent[0] === recent[1] ? recent[0] : null;   // never the same part three times running
@@ -2302,31 +2328,26 @@
             host.shadowRoot && host.shadowRoot.querySelector('[data-theme]') ? go() : host.addEventListener('demo-ready', go, { once: true }); });
 
         const proto = document.getElementById('apProto'), heroEl = document.getElementById('hero');
-        const previewButtons = [...document.querySelectorAll('.ap-preview-nav button')];
+        const previewViews = ['Home', 'Spaces', 'Design', 'Issues'];
         let previewView = 'Design';
         const showPreviewView = view => {
             previewView = view;
             heroEl.dataset.previewView = view;
-            previewButtons.forEach(button => {
-                if (button.textContent === view) button.setAttribute('aria-current', 'page');
-                else button.removeAttribute('aria-current');
-            });
         };
         const sendPreviewView = () => proto.contentWindow?.postMessage({ type: 'carbon-preview-select', view: previewView }, location.origin);
-        previewButtons.forEach(button => button.addEventListener('click', () => {
-            showPreviewView(button.textContent);
-            sendPreviewView();
-        }));
         addEventListener('message', event => {
             if (event.source !== proto.contentWindow || event.origin !== location.origin) return;
             if (event.data?.type === 'carbon-preview-ready') {
                 proto.dataset.ready = '';
                 sendPreviewView();
             }
-            if (event.data?.type === 'carbon-preview-change' && previewButtons.some(button => button.textContent === event.data.view)) {
+            if (event.data?.type === 'carbon-preview-change' && previewViews.includes(event.data.view)) {
                 showPreviewView(event.data.view);
             }
         });
+        const apPane = document.getElementById('apPane');
+        const sizePreview = () => apPane.style.setProperty('--pz', apPane.clientWidth / 1440);
+        addEventListener('resize', sizePreview); sizePreview();
         const mountPreview = () => {
             if (!heroEl.classList.contains('dark-on')) return;
             proto.src = '/preview/product-window';
@@ -2619,7 +2640,7 @@
         // ── Orchestrate: three agents at three depths, the work printed along curved trails, a new session budding off ──
         const CAST = {
             wide: { plan: [.15, .36, .16, 'b'], build: [.49, .47, .33, 'b'], review: [.84, .28, .13, 'b'], spawn: [.76, .75, .07, 'r'] },
-            tall: { plan: [.24, .12, .13, 'r'], build: [.67, .42, .22, 'l'], review: [.78, .87, .11, 'l'], spawn: [.17, .7, .06, 'r'] },
+            tall: { plan: [.25, .08, .12, 'b'], build: [.62, .4, .2, 'b'], review: [.74, .8, .1, 'b'], spawn: [.2, .69, .055, 'b'] },   // labels under each globe, as on desktop
         };
         // each agent's colour, lit and in shade
         const CAST_TINT = { plan: ['#9aa8ff', '#4d5bd6'], build: ['#f3c9b6', '#c06f52'], review: ['#d6a8ff', '#8150cc'] };
@@ -2694,7 +2715,7 @@
         const SUN = norm([.9, .35, .05]), TILT = .2, ANG = .3, TURN = .6;
         const HOSTS = {
             wide: { book: [-.5, .66, 'l'], mini: [-.06, .8, 't'], linux: [.34, .63, 'r'], ipad: [.6, .7, 't'], iphone: [.74, .56, 'b'] },
-            tall: { book: [-.42, .56], mini: [-.08, .74], linux: [.3, .6], ipad: [.52, .7], iphone: [.6, .5] },
+            tall: { book: [-.42, .51, 'b'], mini: [-.3, .81, 't'], linux: [-.1, .7, 'r'], ipad: [.3, .81, 't'], iphone: [.4, .51, 'b'] },   // three rows, all within the canvas's edge fade
         };
         function globe(g, w, h, t, pins) {
             const wide = w / h > 1.4, H = wide ? HOSTS.wide : HOSTS.tall;
@@ -2707,8 +2728,8 @@
                 const v = view(...b, ca, sa, cT, sT);
                 P[k] = { b, x: cx + v[0] * R, y: cy - v[1] * R, z: v[2], side };
                 const pin = pins?.get(k);
-                if (pin && wide) {
-                    const d = 18, p = P[k];
+                if (pin) {
+                    const d = wide ? 18 : 14, p = P[k];
                     if (side === 'l') place(pin, p.x - d, p.y, side); else if (side === 'r') place(pin, p.x + d, p.y, side);
                     else if (side === 't') place(pin, p.x, p.y - d + 2, side); else place(pin, p.x, p.y + d - 2, side);
                 }
