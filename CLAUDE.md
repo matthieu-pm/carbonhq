@@ -250,6 +250,10 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [surface-card.html](apps/desktop/demo/surface-card.html) plays a turn through the real `TurnBlock` whose browser and canvas steps draw as cards (CBN-337): Play, a scrubber for the live state, and a switch to steps with no description, the way Codex sends them. Frames are drawn in the page and the canvas file is faked, growing a shape per command; a click logs what the card would open.
 
+[subagent-card.html](apps/desktop/demo/subagent-card.html) plays a turn through the real `TurnBlock` whose subagent spawns draw as one progress card (CBN-356): three agents with one keeping a todo list, a lone agent, and a card whose agents failed and were stopped, with a 360px width for the narrow layout. Stop really ends the lanes, the way the CLI's `stopped` completion would; a lane click logs the panel it would open.
+
+**Back-to-back agent spawns share one card, a lane each** ([SubagentCard](apps/desktop/src/components/chat/SubagentCard.tsx), [subagentCard.ts](apps/desktop/src/lib/subagentCard.ts)). Grouped in `groupTools` under the `AGENTS` key, so a lone spawn is a card too; fx spawns and backgrounded shell tasks keep their rows. The track counts the agent's own todo list when it keeps one, else one part for the run, and a cleanly finished agent fills it whatever its list says, since agents leave the last item unticked. The clock runs off each spawn's `ts` to the newest `subagent_completed`, so a reopened session never reads hours of work.
+
 [profiles.html](apps/desktop/demo/profiles.html) mounts profile settings and the footer switcher with saved demo profiles, for icon and color selection, keyboard access and overflow at different sidebar widths.
 
 [main-font.html](apps/desktop/demo/main-font.html) mounts the real font picker beside interface, chat and code samples. Its **Run keyboard checks** button verifies IME confirmation, WebKit's composition Enter, unmatched searches and keyboard selection.

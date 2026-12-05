@@ -2907,6 +2907,7 @@ function App() {
     onRespondPermission: handleRespondPermission,
     onAnswerQuestions: handleAnswerQuestions,
     onSendNow: handleInterrupt,
+    onStopTask: (sessionId, taskId) => void handleStopTask(taskId, sessionId),
   };
 
   const canvasItems = useMemo(() => {

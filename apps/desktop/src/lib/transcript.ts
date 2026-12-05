@@ -21,6 +21,11 @@ export type SubagentRun = {
   status: string | null;
   lastTool: string | null;
   done: boolean;
+  /// `subagent_completed.status` — `completed`, `failed` or `stopped` as
+  /// captured. Null for a run that never said, which reads as finished.
+  outcome: string | null;
+  /// When the run said it finished, for the card's elapsed time.
+  endedAt: string | null;
   /// The spawning call answered while the run was still open, so the harness
   /// put the work in the background. Not "in flight": a dev server started
   /// this way never ends, and a row shimmering for it reads as a call stuck.
@@ -54,7 +59,8 @@ export type ToolGroup = {
   kind: "tool_group";
   /// The tool every call in the run shares — the grouping key.
   name: string;
-  /// The spawning events, in `seq` order. Never fewer than `GROUP_MIN`.
+  /// The spawning events, in `seq` order. Never fewer than `GROUP_MIN`, except a
+  /// surface card or an agents card, which draw from one call.
   calls: AgentEvent[];
   /// Distinct targets across the run, which is what the label counts — three
   /// edits to one file is "Edited 1 file", not 3. Falls back to the call count
@@ -67,6 +73,9 @@ export type ToolGroup = {
   /// with the page on it rather than as a row. One card per browser and per
   /// canvas in a turn, so `calls` need not be consecutive (CBN-345).
   surface: SurfaceKind | null;
+  /// Back-to-back subagent spawns, drawn as one progress card with a lane per
+  /// agent (CBN-356). A lone spawn is a group too, so every agent draws the card.
+  agents: boolean;
   key: string;
 };
 
@@ -136,6 +145,13 @@ export function isImageGeneration(name: string): boolean {
 
 /// A browser or canvas card stays too: its picture is what the reader wants
 /// from the stretch, as a generated image is.
+/// A spawn the subagent card draws a lane for. fx is left out because it reports
+/// nothing about a child, so its spawning row is the whole run (`inline`), and a
+/// backgrounded `Bash` is a shell call, so it never matches.
+export function isAgentSpawn({ payload, harness }: AgentEvent): boolean {
+  return payload.type === "tool_call_started" && payload.toolType === "subagent_spawn" && harness !== "fx";
+}
+
 function staysVisible(item: WorkItem): boolean {
   if (isToolGroup(item)) return item.surface !== null;
   const { payload } = item;
@@ -484,9 +500,14 @@ type OpenTurn = Omit<Turn, "work" | "rows"> & {
   lastWasAssistantText: boolean;
 };
 
+/// The run key back-to-back agent spawns share. Not a tool name, so no real tool
+/// can collide with it.
+const AGENTS = "\0agents";
+
 /// The grouping key: same tool name, and only for calls that render as a
-/// `ToolCall` row. A subagent spawn draws a `SubagentRow` instead, so folding
-/// several into a "Task 4 calls" row would hide the panel links they exist for.
+/// `ToolCall` row. Agent spawns share `AGENTS` and become the subagent card;
+/// any other run (a background shell task) draws a `SubagentRow`, so folding
+/// several into a "Bash 4 calls" row would hide the panel links they exist for.
 ///
 /// A call that came back with pictures is left out for the same reason. "Read 3
 /// files" is an honest summary of three files and no summary at all of three
@@ -500,6 +521,7 @@ function groupKey(
 ): string | null {
   const { payload } = event;
   if (payload.type !== "tool_call_started") return null;
+  if (isAgentSpawn(event)) return AGENTS;
   if (payload.toolType === "subagent_spawn") return null;
   if (subagentIds.has(payload.callId)) return null;
   if (withImages.has(payload.callId) || isImageGeneration(payload.name)) return null;
@@ -588,12 +610,24 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
   let passthrough: AgentEvent[] = [];
 
   const flush = () => {
-    if (runKey !== null && run.length >= GROUP_MIN) {
+    if (runKey === AGENTS) {
+      items.push({
+        kind: "tool_group",
+        name: run[0].payload.type === "tool_call_started" ? run[0].payload.name : "Task",
+        surface: null,
+        agents: true,
+        calls: run,
+        targets: run.length,
+        target: null,
+        key: `group-${run[0].id}`,
+      });
+    } else if (runKey !== null && run.length >= GROUP_MIN) {
       const { count, only } = countTargets(run);
       items.push({
         kind: "tool_group",
         name: runKey,
         surface: null,
+        agents: false,
         calls: run,
         targets: count,
         target: only,
@@ -630,6 +664,7 @@ function groupTools(work: AgentEvent[], subagentIds: Set<string>): WorkItem[] {
         // The tool's own name, so the expanded rows and labels read as Bash.
         name: event.payload.name,
         surface,
+        agents: false,
         calls: [event],
         targets: 1,
         target: null,
@@ -834,6 +869,11 @@ function groupTurns(events: AgentEvent[], subagentIds: Set<string>): Turn[] {
 /// load, which is a lot of noise for "this didn't finish".
 const EMPTY_TASKS: ReadonlySet<string> = new Set();
 
+/// Whether a call's result is the stand-in for one it will never get.
+export function isAbandoned(result: ToolResult | undefined): boolean {
+  return result === ABANDONED;
+}
+
 const ABANDONED: ToolResult = {
   text: "No result — the session ended before this call finished.",
   isError: false,
@@ -1013,6 +1053,8 @@ function build(
         status: null,
         lastTool: null,
         done: false,
+        outcome: null,
+        endedAt: null,
         background: false,
         usage: null,
         inline: event.harness === "fx",
@@ -1045,6 +1087,8 @@ function build(
       case "subagent_completed":
         run.taskId = event.payload.agentId || null;
         run.done = true;
+        run.outcome = event.payload.status || null;
+        run.endedAt = event.ts;
         run.usage = event.payload.usage;
         break;
       default:
@@ -1094,7 +1138,8 @@ function build(
   return {
     events: mainThread,
     // `subagentById` is keyed by the spawning call's id, so its key set is
-    // exactly the calls that render as a `SubagentRow` and must not group.
+    // exactly the calls that render as a subagent card or `SubagentRow` and
+    // must not join an ordinary tool group.
     turns: groupTurns(conversation, new Set(subagentById.keys())),
     todos,
     needsEarlierTasks,
