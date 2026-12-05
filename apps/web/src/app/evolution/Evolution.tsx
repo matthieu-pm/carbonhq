@@ -4,9 +4,13 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Maximize, Minimize, RotateCcw } fr
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { DownloadButton } from "@/components/DownloadButton";
 import { Newsletter } from "@/components/home/Newsletter";
-import { Wordmark } from "@/components/Wordmark";
-import { carbonSans, chapters, dayOf, DAYS, films, formatDay, livePages, marks, START, website } from "./data";
-import { ChapterSlide, Compare, FilmGallery, FontSpecimen, ScaledFrame, Timeline } from "./Parts";
+import { OrbMark, Wordmark } from "@/components/Wordmark";
+import { SITE } from "@/lib/links";
+import {
+  agentReady, carbonSans, changelogRoadmap, chapters, dayOf, DAYS, DISCORD, films, formatDay, livePages, marks,
+  sansPosters, shareCards, siteDesign, START, website,
+} from "./data";
+import { ChapterSlide, Compare, DiscordLogo, FilmGallery, FontSpecimen, PosterWall, ScaledFrame, Timeline } from "./Parts";
 import styles from "./evolution.module.css";
 
 export type ReleaseCard = { version: string; date: string; highlights: string[] };
@@ -19,9 +23,15 @@ type Stop = {
   render: (state: { near: boolean; active: boolean }) => ReactNode;
 };
 
-// Counted on 3 December: commits on main since 13 November, and lines added since beta.5.
-const COMMITS = 224;
-const LINES_ADDED = "135k";
+// Counted on 5 December: commits on main since 13 November, and lines added since beta.5.
+const COMMITS = 299;
+const LINES_ADDED = "155k";
+// Read from the live site: votes are counted there, and a local build has no vote store to draw them from.
+// The roadmap opens on the first cards that take votes.
+const LOG_PAGES = [
+  { path: "/roadmap", frame: "/roadmap#inspect", label: "Roadmap" },
+  { path: "/changelog", frame: "/changelog", label: "Changelog" },
+] as const;
 
 export function Evolution({ emails, releases }: { emails: Email[]; releases: ReleaseCard[] }) {
   const track = useRef<HTMLDivElement>(null);
@@ -36,17 +46,18 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [page, setPage] = useState<(typeof livePages)[number]["path"]>("/");
   const [email, setEmail] = useState(0);
+  const [logPage, setLogPage] = useState<(typeof LOG_PAGES)[number]["path"]>("/roadmap");
 
   const stops: Stop[] = [
     {
       id: "friday-13th", name: "Friday 13th", date: "2026-11-13",
       render: () => (
         <div className={styles.cover}>
-          <p className={styles.eyebrow}>Friday 13 November → Thursday 3 December 2026</p>
+          <p className={styles.eyebrow}>Friday 13 November → Saturday 5 December 2026</p>
           <h1>Three weeks of Carbon.</h1>
           <p className={styles.lede}>
-            What changed since Friday the 13th: the app, the website, a newsletter, a typeface
-            and {films.length} films.
+            What changed since Friday the 13th: the app, the website, a newsletter, a typeface, posters,
+            a Discord and {films.length} films.
           </p>
           <dl className={styles.stats}>
             <div><dt>Commits</dt><dd>{COMMITS}</dd></div>
@@ -118,12 +129,14 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
             <p className={styles.eyebrow}>Website · Homepage</p>
             <h2>A new homepage.</h2>
             <p className={styles.lede}>
-              On the 13th the site said “Run every agent harness in one app.” over blue stripes. Today it says
-              “Your agents. One place to build.” above a preview that matches the current app.
+              On the 13th the site said “Run every agent harness in one app.” over blue stripes. By 3 December it
+              said “Your agents. One place to build.” above a preview that matches the current app.
             </p>
             <p className={styles.note}>Drag the line to compare.</p>
           </div>
-          <Compare before="/evolution/home-before.jpg" after="/evolution/home-after.jpg" />
+          <Compare
+            before={{ src: "/evolution/home-before.jpg", date: "2026-11-13", alt: "The homepage on 13 November: Run every agent harness in one app." }}
+            after={{ src: "/evolution/home-after.jpg", date: "2026-12-03", alt: "The homepage on 3 December: Your agents. One place to build." }} />
         </div>
       ),
     },
@@ -240,7 +253,114 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       ),
     },
     {
-      id: "releases", name: "Releases", date: "2026-12-02",
+      id: "posters", name: "Posters", date: "2026-12-03", tone: "dark",
+      render: () => (
+        <div className={styles.posterSlide}>
+          <div className={styles.filmHead}>
+            <p className={styles.eyebrow}>Posters · Carbon Sans</p>
+            <h2>Ten posters for the type.</h2>
+          </div>
+          <PosterWall posters={sansPosters} cards={shareCards} />
+        </div>
+      ),
+    },
+    { id: "projects", name: "Projects", date: "2026-12-03", render: () => <ChapterSlide chapter={chapters.projects} /> },
+    {
+      id: "new-site", name: "New website", date: "2026-12-04",
+      render: () => (
+        <div className={styles.split} data-wide-media>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Website · Redesign</p>
+            <h2>Carbon is code.</h2>
+            <p className={styles.lede}>
+              On 4 December the homepage was redrawn: white, one big line of type, and the orb as a molecule.
+            </p>
+            <Timeline items={siteDesign} />
+          </div>
+          <Compare
+            before={{ src: "/evolution/home-after.jpg", date: "2026-12-03", alt: "The homepage on 3 December: Your agents. One place to build." }}
+            after={{ src: "/evolution/home-dec5.jpg", date: "2026-12-05", alt: "The homepage on 5 December: Carbon is code." }} />
+        </div>
+      ),
+    },
+    {
+      id: "agent-ready", name: "Agent-ready", date: "2026-12-04",
+      render: () => (
+        <div className={styles.split}>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Website · Agent-ready</p>
+            <h2>A site agents can read.</h2>
+            <p className={styles.lede}>
+              In one afternoon carbonhq.sh learned to talk to agents: Markdown on request, an MCP server for the
+              docs, WebMCP tools on the page, and discovery files where agents look for them.
+            </p>
+            <p className={styles.note}>Carbon’s own browser speaks WebMCP since v0.31.17.</p>
+          </div>
+          <dl className={styles.endpoints}>
+            {agentReady.map(({ path, text }) => (
+              <div key={path}>
+                <dt>{path.startsWith("/") ? <a href={path} target="_blank" rel="noreferrer">{path}</a> : path}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ),
+    },
+    {
+      id: "changelog-roadmap", name: "Changelog & roadmap", date: "2026-12-04",
+      render: ({ near }) => (
+        <div className={styles.split} data-wide-media>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Website · Changelog and roadmap</p>
+            <h2>Vote, then get credited.</h2>
+            <p className={styles.lede}>
+              The roadmap takes votes on what is not shipped yet, and the changelog can name who built a release
+              and how many people asked for it.
+            </p>
+            <Timeline items={changelogRoadmap} />
+          </div>
+          <div className={styles.browser}>
+            <div className={styles.addressBar}>
+              <div role="group" aria-label="Choose a page">
+                {LOG_PAGES.map(({ path, label }) => (
+                  <button key={path} type="button" aria-pressed={logPage === path} onClick={() => setLogPage(path)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <a href={SITE + logPage} target="_blank" rel="noreferrer">Open <ArrowUpRight aria-hidden="true" /></a>
+            </div>
+            {near && (
+              <ScaledFrame width={1440} label="Live changelog and roadmap">
+                <iframe key={logPage} title={`Carbon website: ${logPage}`}
+                  src={SITE + LOG_PAGES.find(({ path }) => path === logPage)!.frame} />
+              </ScaledFrame>
+            )}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "discord", name: "Discord", date: "2026-12-04", tone: "dark",
+      render: () => (
+        <div className={styles.cover} data-variant="discord">
+          <p className={styles.eyebrow}>Community · Friday 4 December</p>
+          <h1>Join the <span className={styles.brandWord}><OrbMark />crew</span> <span className={styles.brandWord}>on <DiscordLogo className={styles.discordMark} />Discord.</span></h1>
+          <p className={styles.lede}>
+            Ask questions, share what you build with your agents, and tell us what should come next.
+          </p>
+          <div className={styles.actions}>
+            <a className={styles.primary} href={DISCORD} target="_blank" rel="noreferrer">
+              <DiscordLogo /> Join the Discord
+            </a>
+          </div>
+          <p className={styles.hint}>{DISCORD.replace("https://", "")}</p>
+        </div>
+      ),
+    },
+    {
+      id: "releases", name: "Releases", date: "2026-12-04",
       render: () => (
         <div className={styles.releases}>
           <div>
@@ -262,10 +382,10 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       ),
     },
     {
-      id: "today", name: "Today", date: "2026-12-03",
+      id: "today", name: "Today", date: "2026-12-05",
       render: () => (
         <div className={styles.cover} data-variant="outro">
-          <p className={styles.eyebrow}>Thursday 3 December</p>
+          <p className={styles.eyebrow}>Saturday 5 December</p>
           <h1>Friday the 13th turned out fine.</h1>
           <p className={styles.lede}>Carbon v{releases.at(-1)?.version} is out now.</p>
           <div className={styles.actions}>
@@ -455,7 +575,7 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       <footer className={styles.footer}>
         <button type="button" className={styles.icon} aria-label="Previous stop" aria-disabled={index === 0}
           onClick={() => go(heading.current - 1)}><ArrowLeft aria-hidden="true" /></button>
-        <div ref={ruler} className={styles.ruler} role="group" aria-label="Days from 13 November to 3 December">
+        <div ref={ruler} className={styles.ruler} role="group" aria-label="Days from 13 November to 5 December">
           <span className={styles.rail} aria-hidden />
           <span className={styles.marker} aria-hidden />
           {Array.from({ length: DAYS }, (_, day) => {
