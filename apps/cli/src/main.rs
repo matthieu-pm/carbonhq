@@ -17,6 +17,7 @@ mod draft;
 mod pages;
 mod secret;
 mod task;
+mod video;
 mod recovery;
 mod machine;
 mod setup;
@@ -95,6 +96,9 @@ enum Command {
     /// Request a one-use secret hand-off through Carbon's private card.
     #[command(subcommand, arg_required_else_help = true)]
     Secret(secret::SecretCommand),
+    /// Save a finished MP4 to Spaces → Videos for the user to edit.
+    #[command(subcommand, arg_required_else_help = true)]
+    Video(video::VideoCommand),
     /// Drive this session's browser: open pages, read them, click and type.
     Browser(BrowserCommand),
     /// Publish one of this session's dev servers as a public link, list the
@@ -530,6 +534,7 @@ fn run() -> Result<(), String> {
         Command::Canvas(args) => canvas::run(args),
         Command::Pages(command) => pages::run(command),
         Command::Secret(command) => secret::run(command),
+        Command::Video(command) => video::run(command),
         Command::Browser(args) => browser(args),
         Command::Share(args) => share(args),
         Command::Machine(command) => machine::run(command),

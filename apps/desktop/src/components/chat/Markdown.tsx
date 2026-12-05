@@ -1,5 +1,5 @@
-import { fileSrc, qualify, serverOfSession } from "@/lib/transport";
-import { memo, useMemo } from "react";
+import { fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components, type ThemeInput } from "streamdown";
 
 import FileLink from "@/components/chat/FileLink";
@@ -20,6 +20,7 @@ import {
   REHYPE_PLUGINS_WITH_FILE_PATHS,
 } from "@/lib/markdownPlugins";
 import { cn } from "@/lib/utils";
+import type { FileBody } from "@/types/events";
 
 type MarkdownProps = {
   children: string;
@@ -288,13 +289,25 @@ function FilePathSpan({
     const ownRecording = !!sessionId && path.endsWith(".mp4") && ["/browser", "/browser-dev"].some(
       (browser) => folder.endsWith(`${browser}/recordings/${sessionId}`),
     );
-    if (!ownRecording && !RECORDING.test(path)) return link;
+    const server = serverOfSession(sessionId);
+    if (!ownRecording && !RECORDING.test(path)) {
+      if (!sessionId || !/\.mp4$/i.test(path)) return link;
+      return (
+        <>
+          {link}
+          <AgentVideo path={qualify(path, server)} sessionId={sessionId} />
+        </>
+      );
+    }
     // A `carbon browser record` video plays where the agent names it, so
     // checking its work is watching, not finding a file.
     return (
       <>
         {link}
-        <VideoPlayer src={fileSrc(qualify(path, serverOfSession(sessionId)), ownRecording)} save={ownRecording ? { sessionId, path } : undefined} />
+        <VideoPlayer
+          src={fileSrc(qualify(path, server), ownRecording)}
+          save={ownRecording ? { sessionId, path: splitPath(path).path, server, recording: true } : undefined}
+        />
       </>
     );
   }
@@ -304,6 +317,54 @@ function FilePathSpan({
       {children}
     </span>
   );
+}
+
+/// Videos `read_file` has already let through, by the path the agent wrote,
+/// so a message re-rendered while it streams does not blink its player out.
+/// Only successes: a path named before its file existed is asked for again.
+const PLAYABLE = new Map<string, string>();
+
+/// An MP4 the agent named that is no browser recording — a render, an export —
+/// played under its path with Save to Spaces beneath (CBN-344).
+///
+/// `read_file` is what lets it play: it allows exactly this file to be
+/// streamed, as opening it in the Files view does. A path holding no video
+/// draws nothing, since prose names files that were never made.
+function AgentVideo({ path, sessionId }: { path: string; sessionId: string }) {
+  const [real, setReal] = useState(() => PLAYABLE.get(path) ?? null);
+  // Counts the one retry a failed load gets, and remounts the player for it.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    setReal(PLAYABLE.get(path) ?? null);
+    if (PLAYABLE.has(path)) return;
+    invoke<FileBody>("read_file", { path }).then(
+      (body) => {
+        if (body.kind !== "video") return;
+        PLAYABLE.set(path, body.path);
+        if (!stale) setReal(body.path);
+      },
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [path, attempt]);
+  if (!real) return null;
+  // A server's grant lives in its memory, so a restarted one refuses a video
+  // this cache still calls playable, and a render named mid-write fails on
+  // its half. Forgetting the entry asks again: once now, then on each mount.
+  const onFail = () => {
+    PLAYABLE.delete(path);
+    if (attempt > 0) return;
+    // Off screen until the file is allowed again, or the retry races its grant.
+    setReal(null);
+    setAttempt(1);
+  };
+  const { server, path: onServer } = splitPath(real);
+  // The target decides: a `.mp4` link onto a MOV plays, and the editor would refuse it.
+  const save = /\.mp4$/i.test(onServer) ? { path: onServer, server, sessionId } : undefined;
+  return <VideoPlayer key={attempt} src={fileSrc(real)} save={save} onFail={onFail} />;
 }
 
 /// The one text node a marked span holds, or `null` where it holds anything

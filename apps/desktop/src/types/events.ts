@@ -2438,11 +2438,12 @@ export type SpaceImage = { name: string, path: string, modified: number, project
  */
 export type SpaceVideo = { id: string, title: string, created: string, durationMs: number, width: number, height: number, size: number, sha256: string, 
 /**
- * The session it was recorded in, which may since have been deleted.
+ * The session it was recorded or made in, which may since have been
+ * deleted. Absent for a file imported from disk.
  */
 sourceSessionId: string | null, sourceTitle: string, 
 /**
- * The recording's own file name, for the reader to recognise it by.
+ * The source's own file name, for the reader to recognise it by.
  */
 recording: string, 
 /**

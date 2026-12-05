@@ -231,7 +231,7 @@ export default function FilesView({
       {list}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <FileViewer file={file} />
+        <FileViewer file={file} sessionId={sessionId} />
       </div>
     </div>
   );

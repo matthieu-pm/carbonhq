@@ -845,6 +845,10 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
         Request::Pages(request) => Ok(Response::Pages {
             data: crate::pages::request(request, app).await.map_err(anyhow::Error::msg)?,
         }),
+        Request::Video(carbon_proto::VideoRequest::Save { path, session_id }) => {
+            let saved = crate::videos::save_space_video(app.clone(), path, session_id).await.map_err(anyhow::Error::msg)?;
+            Ok(Response::Video { data: serde_json::to_value(saved)? })
+        }
         Request::CreateDraft(create) => create_draft(create, None, app).await,
         Request::ListDrafts(list) => list_drafts(list).await,
         Request::RemoveDraft(draft) => remove_draft(&draft.id, app).await,

@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { fileSrc, invoke } from "@/lib/transport";
+import { fileSrc, invoke, splitPath } from "@/lib/transport";
 import { DEFAULT_VIRTUAL_FILE_METRICS, getFiletypeFromFileName } from "@pierre/diffs";
 import { File, Virtualizer, useVirtualizer } from "@pierre/diffs/react";
 
 import Note from "@/components/changes/Note";
+import { SaveToSpaces } from "@/components/chat/VideoPlayer";
 import { useCodeThemeWithMode } from "@/hooks/useCodeTheme";
 import { useHighlighter } from "@/hooks/useHighlighter";
 import type { OpenFile } from "@/hooks/useOpenFiles";
@@ -36,9 +37,12 @@ type VirtualizedInstance = {
 /// either.
 export default function FileViewer({
   file,
+  sessionId,
 }: {
   /// Null where nothing is open, which is the view's own empty state.
   file: OpenFile | null;
+  /// The session these files belong to, named on a video saved to Spaces.
+  sessionId?: string;
 }) {
   const { pair, resolvedMode } = useCodeThemeWithMode();
   const path = file?.path ?? "";
@@ -161,18 +165,20 @@ export default function FileViewer({
   // the `--diffs-line-height` its rows are drawn at.
   return (
     <Virtualizer className="min-h-0 flex-1 overflow-auto text-code">
-      <Body file={file} contents={contents} options={options} ready={ready} />
+      <Body file={file} sessionId={sessionId} contents={contents} options={options} ready={ready} />
     </Virtualizer>
   );
 }
 
 function Body({
   file,
+  sessionId,
   contents,
   options,
   ready,
 }: {
   file: OpenFile;
+  sessionId?: string;
   contents: { name: string; contents: string } | null;
   options: Parameters<typeof File>[0]["options"];
   ready: boolean;
@@ -203,7 +209,7 @@ function Body({
   }
 
   if (file.state.body.kind === "video") {
-    return <Video body={file.state.body} />;
+    return <Video body={file.state.body} sessionId={sessionId} />;
   }
 
   // Plain text while the grammar loads, not an empty box: a grammar fetch runs
@@ -295,23 +301,42 @@ function useKeepTopLine(lineHeight: number) {
 /// A failure belongs to the read it happened under, so a re-read — the file
 /// changing, the turn ending — tries the player again rather than keeping the
 /// note up over a file that may be fine now.
-function Video({ body }: { body: { path: string } }) {
-  const [failed, setFailed] = useState<{ for: object; message: string } | null>(null);
-  if (failed?.for === body) return <Note text={failed.message} error />;
+function Video({ body, sessionId }: { body: { path: string }; sessionId?: string }) {
+  const [failed, setFailed] = useState<{ for: object; message: string; there: boolean } | null>(null);
+  const { server, path } = splitPath(body.path);
+  // The editor takes MP4 alone, so a MOV or WebM plays and is not offered.
+  // Above the video, since a tall one would push it out of the pane.
+  const save = /\.mp4$/i.test(path) && (
+    <div className="flex shrink-0 items-center border-b border-border bg-background px-3 py-1.5">
+      <SaveToSpaces key={body.path} className="mt-0" path={path} server={server} sessionId={sessionId} />
+    </div>
+  );
+  if (failed?.for === body) {
+    // A file this player cannot decode is still one the editor may take.
+    return (
+      <>
+        {failed.there && save}
+        <Note text={failed.message} error />
+      </>
+    );
+  }
 
   // The media error cannot tell a missing file from a codec it lacks, so ask
   // the file again: a refusal there is the real reason, and a file that still
   // reads is one this player cannot decode.
   const onError = () => {
     invoke<FileBody>("read_file", { path: body.path }).then(
-      () => setFailed({ for: body, message: "This video's format can't be played here." }),
-      (e) => setFailed({ for: body, message: String(e) }),
+      () => setFailed({ for: body, message: "This video's format can't be played here.", there: true }),
+      (e) => setFailed({ for: body, message: String(e), there: false }),
     );
   };
 
   return (
-    <div className="flex min-h-full items-center justify-center bg-black">
-      <video src={fileSrc(body.path)} controls className="max-h-full max-w-full" onError={onError} />
+    <div className="flex min-h-full flex-col bg-black">
+      {save}
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <video src={fileSrc(body.path)} controls className="max-h-full max-w-full" onError={onError} />
+      </div>
     </div>
   );
 }
