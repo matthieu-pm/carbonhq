@@ -82,7 +82,7 @@
     .dark-on .build .line { transform: translateY(0); transition-delay: .15s; }
     /* Canvas overhangs the screen by 140px on every side so the blur never shows an edge */
     .hill { position: absolute; left: -140px; top: -140px; z-index: 2; width: calc(100% + 280px); height: calc(100% + 280px);
-            display: block; pointer-events: none; filter: blur(28px); }
+            display: block; pointer-events: none; }
 
     /* ───────── Page: section order follows carbonhq.sh, styled in the new designer direction ───────── */
     :root { --dark: #121212; --cell: #18181a; --line: #2a2a2f; --text: #f2f2ef; --mute: #7d8094; --sky: #8a9aff; }
@@ -1361,8 +1361,45 @@
         const f = clamp(t) * (RAMP.length - 1), i = Math.min(RAMP.length - 2, f | 0), k = f - i;
         return RAMP[i].map((v, j) => Math.round(lerp(v, RAMP[i + 1][j], k)));
     }
-    const BANDS = 58, CORE = .42, OVER = 140, RES = .5;   // canvas drawn at half resolution; the blur hides it
+    const BANDS = 58, CORE = .42, OVER = 140, RES = .25;   // canvas drawn at quarter resolution; the blur hides it
     const bandColors = Array.from({ length: BANDS }, (_, k) => `rgb(${rampAt(k / (BANDS - 1)).join(',')})`);
+
+    // The blur is done on the pixels, not with CSS filter: Safari blurs only the part of a canvas on screen,
+    // so its edges blurred into transparency and the hero showed through the dark. Three box passes per axis
+    // approximate a gaussian; edges clamp, so nothing fades out at the canvas's border.
+    function boxWidths(sigma) {
+        const ideal = Math.sqrt(4 * sigma * sigma + 1);
+        let lo = Math.floor(ideal); if (lo % 2 === 0) lo--;
+        const m = Math.round((12 * sigma * sigma - 3 * lo * lo - 12 * lo - 9) / (-4 * lo - 4));
+        return [0, 1, 2].map(i => i < m ? lo : lo + 2);
+    }
+    function boxPass(src, dst, w, h, r, horizontal) {
+        const lines = horizontal ? h : w, len = horizontal ? w : h, step = horizontal ? 4 : w * 4, k = 1 / (2 * r + 1);
+        for (let l = 0; l < lines; l++) {
+            const start = horizontal ? l * w * 4 : l * 4, last = start + (len - 1) * step;
+            for (let c = 0; c < 4; c++) {
+                let sum = src[start + c] * (r + 1);
+                for (let i = 1; i <= r; i++) sum += src[Math.min(start + i * step, last) + c];
+                for (let i = 0; i < len; i++) {
+                    dst[start + i * step + c] = sum * k;
+                    sum += src[Math.min(start + (i + r + 1) * step, last) + c] - src[Math.max(start + (i - r) * step, start) + c];
+                }
+            }
+        }
+    }
+    let blurScratch = new Uint8ClampedArray(0);
+    function blurCanvas(ctx, w, h, sigma) {
+        const image = ctx.getImageData(0, 0, w, h), data = image.data;
+        // empty pixels read as transparent black, which would blur a grey rim into the white outer band
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3] === 0) data[i] = data[i + 1] = data[i + 2] = 255;
+        if (blurScratch.length !== data.length) blurScratch = new Uint8ClampedArray(data.length);
+        for (const width of boxWidths(sigma)) {
+            const r = (width - 1) / 2;
+            boxPass(data, blurScratch, w, h, r, true);
+            boxPass(blurScratch, data, w, h, r, false);
+        }
+        ctx.putImageData(image, 0, 0);
+    }
     const hillFrames = new WeakMap();
     let p = 0, p2 = 1.35;
 
@@ -1374,20 +1411,18 @@
         const previous = hillFrames.get(hill);
         if (previous?.width === cw && previous.height === ch && previous.progress === progress) return;
         hillFrames.set(hill, { width: cw, height: ch, progress });
-        const hctx = hill.getContext('2d');
+        const hctx = hill.getContext('2d', { willReadFrequently: true });
         const W = Math.round(cw * RES), H = Math.round(ch * RES);
         if (hill.width !== W || hill.height !== H) { hill.width = W; hill.height = H; }
         hctx.setTransform(RES, 0, 0, RES, 0, 0);
         if (p >= 1.3) {
-            hill.style.filter = 'none';
             hctx.fillStyle = '#121212'; hctx.fillRect(0, 0, cw, ch);
             return;
         }
         const vw = cw - OVER * 2, vh = ch - OVER * 2;
-        // blur capped at ~40px (the most measured in the reference), so it never spreads past the
-        // 140px overhang and lets the white page glow through at the edges; none once fully dark
+        // blur capped at ~40px (the most measured in the reference); none once fully dark
         const qb = Math.min(.6, Math.max(0, p - .2));
-        hill.style.filter = `blur(${(28 + 33 * qb * qb).toFixed(1)}px)`;
+        const blur = 28 + 33 * qb * qb;
         hctx.clearRect(0, 0, cw, ch);
         // Starts hidden: same growth curve as the reference, minus its resting height,
         // so the hill begins just below the screen and rises from the first scroll
@@ -1405,6 +1440,7 @@
             for (let i = 0; i < profile.length; i++) hctx.lineTo(i * 8, base - hk * profile[i]);
             hctx.lineTo(cw, ch); hctx.closePath(); hctx.fill();
         }
+        blurCanvas(hctx, W, H, blur * RES);
         // the last stretch goes fully solid, so the hand-over to the next section has no seam
         const solid = clamp((p - 1.15) / .15);
         if (solid > 0) { hctx.fillStyle = `rgba(18,18,18,${solid})`; hctx.fillRect(0, 0, cw, ch); }
@@ -1466,7 +1502,12 @@
         const vh = heroHeight();
         if (!vh) return;
         const hb = handback.getBoundingClientRect();
-        const pastReveal = scrollY >= vh * HERO_LEAD + vh * .85;
+        // A narrow screen is covered edge to edge well before .85, so its nav turns once the hill's mid-blue
+        // band (half way down the ramp) is above the nav's centre, read off drawHill's band heights.
+        const hillP = clamp((scrollY - vh * HERO_LEAD) / vh, 0, 1.35);
+        const hillOverNav = compactLayout.matches
+            && (-.12 + 3.66 * Math.pow(hillP, 1.7)) * (1 - (1 - CORE) * .5) >= 1 - nav.offsetHeight / 2 / vh;
+        const pastReveal = scrollY >= vh * HERO_LEAD + vh * .85 || hillOverNav;
         const backToLight = hb.top <= 0 && (1.35 - clamp(-hb.top / vh, 0, 1.35)) < .35;
         const onLight = hb.bottom <= nav.offsetHeight;
         document.body.classList.toggle('nav-dark', pastReveal && !backToLight && !onLight);
