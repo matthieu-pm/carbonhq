@@ -1,15 +1,15 @@
 {
-  "version": "0.31.17",
-  "notes": "### Improved\n\n- **Faster while agents work.** Streaming sessions no longer redraw the whole sidebar and chat on every event, and opening a session paints sooner.\n- **A new conversation shows in its project the moment you send it**, before the agent has started.\n- **Projects fold with an animation** when you open or close them in the sidebar.\n- **Finished secret requests clear themselves** 15 seconds after they settle.\n- **The built-in browser supports WebMCP**, so pages can offer their tools to agents.",
-  "pub_date": "2026-12-04T18:02:52.012Z",
+  "version": "0.31.18",
+  "notes": "### New\n\n- **See the page the agent is on.** When an agent uses the browser or a canvas, the conversation shows a card with a picture of it. Click the card to open that page or canvas.\n- **Rename canvases** from the dashboard, a tab, the editor or `carbon canvas rename`. Open tabs and links follow the new name.\n- **Fold groups and frames in the canvas Layers panel.** Arrow keys fold, ⌥-click folds a whole subtree, and Collapse all sits in the header.\n\n### Improved\n\n- **Canvas cards on the dashboard show the first page** instead of a pen icon.\n- **Other browser tabs stay usable while an agent records or screenshots one.** Only the agent's tab is covered.\n- **A sidebar project's chats fold as one block**, with a fade instead of each row sliding.",
+  "pub_date": "2026-12-05T13:46:11.010Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm9USHoxbnBlcU90UmZOYXdCemRjcHNpcThCYk05V2ZNWFFSTVYwQllYemJ4MjVKbmpkcG5qakxsNHhjVTN0M1B0NFZMSlJQaUFJbGdIUnZtNm9qdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDA3MzQ0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE3Cnd6OGNDbGlXZGdpS1N0MXlVYzdzM3YvR29FbGRTNDNkU2pXRWZZVGxOZEQwOFdhWE1TRitIbWtYN1daTjYxd0pBaUdiL1BsZlVkWWhqNnBBMFBaZEFBPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.17/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmcyNEdsbitxUWY3QS96alNub041MGlobmxQTGlPSm5tbW9MOG1VL1d6ZS9CaTdJYXpMWlFCOFhJNmNIRXZBQW84RlRSUkxldDRQaGgvUENHZHVqQVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDc4MzQzCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE4CjQ0dGw4eGhMQ01EMWNsakVoNkNuVWlnSk93QVUzR1V3YWZ5Wk1SMVpKbXJnK3NqNW1EckhaeDhCZW9FQ0F1ZzJTWWt0NFVKcEI4WUhTVVFKWTNkc0R3PT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.18/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm9USHoxbnBlcU90UmZOYXdCemRjcHNpcThCYk05V2ZNWFFSTVYwQllYemJ4MjVKbmpkcG5qakxsNHhjVTN0M1B0NFZMSlJQaUFJbGdIUnZtNm9qdkFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDA3MzQ0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE3Cnd6OGNDbGlXZGdpS1N0MXlVYzdzM3YvR29FbGRTNDNkU2pXRWZZVGxOZEQwOFdhWE1TRitIbWtYN1daTjYxd0pBaUdiL1BsZlVkWWhqNnBBMFBaZEFBPT0K",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.17/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmcyNEdsbitxUWY3QS96alNub041MGlobmxQTGlPSm5tbW9MOG1VL1d6ZS9CaTdJYXpMWlFCOFhJNmNIRXZBQW84RlRSUkxldDRQaGgvUENHZHVqQVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDc4MzQzCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMxLjE4CjQ0dGw4eGhMQ01EMWNsakVoNkNuVWlnSk93QVUzR1V3YWZ5Wk1SMVpKbXJnK3NqNW1EckhaeDhCZW9FQ0F1ZzJTWWt0NFVKcEI4WUhTVVFKWTNkc0R3PT0K",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.31.18/Carbon_universal.app.tar.gz"
     }
   }
 }
