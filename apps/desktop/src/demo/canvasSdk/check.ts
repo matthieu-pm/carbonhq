@@ -270,7 +270,8 @@ export async function runChecks({
   await step("frame name", async () => {
     const names = () => [...document.querySelectorAll<HTMLElement>(".cs-frame-name > span")];
     const name = () => names().find((n) => n.textContent === "Detail")!;
-    const tops = doc().elements.filter((l) => l.page === layer("Detail").page && !l.parent && l.kind === "Frame" && !l.group);
+    // Culled frames draw no name, so only those on the board count.
+    const tops = doc().elements.filter((l) => l.page === layer("Detail").page && !l.parent && l.kind === "Frame" && !l.group && document.querySelector(`[data-layer="${l.id}"]`));
     ok("every top-level frame has a name", names().length === tops.length, `${names().length} names, ${tops.length} frames`);
     const at = () => {
       const n = name().getBoundingClientRect(),
@@ -291,6 +292,13 @@ export async function runChecks({
     key(board, "z", { metaKey: true });
     await frame();
     ok("undo puts the frame back", layer("Detail").x === before.x && layer("Detail").y === before.y);
+    api().agent.start({ name: "Claude", color: "#d97757" });
+    api().agent.target(layer("Detail").id);
+    await frame();
+    const hidden = getComputedStyle(name().parentElement!).display === "none";
+    api().agent.stop();
+    await frame();
+    ok("the agent's chip takes the name's place while it works on the frame", hidden && getComputedStyle(name().parentElement!).display !== "none");
   });
 
   await step("align", async () => {
@@ -461,7 +469,8 @@ export async function runChecks({
   await step("editor regressions", async () => {
     const original = disk.read();
     const title = layer("Title").id;
-    for (const [target, text] of [[elOf("Hero"), "Click another layer"], [board, "Click empty board"]] as const) {
+    const homeName = [...document.querySelectorAll(".cs-frame-name > span")].find((n) => n.textContent === "Home")!;
+    for (const [target, text] of [[elOf("Hero"), "Click another layer"], [board, "Click empty board"], [homeName, "Click a frame name"]] as const) {
       elOf("Title").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await frame();
       document.execCommand("insertText", false, text);

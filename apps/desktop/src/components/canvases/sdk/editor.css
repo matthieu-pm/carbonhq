@@ -345,7 +345,6 @@ button.cs-fold:hover { color: var(--foreground); }
   /* Mid grey, not a theme colour: it sits on the page's own fill, which any canvas may set. */
   color: rgb(140 140 140);
   pointer-events: auto;
-  cursor: default;
   user-select: none;
 }
 .cs-frame-name[data-selected] > span { color: var(--select); }
