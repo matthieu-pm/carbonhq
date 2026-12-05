@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { cloudflareSelf } from "@/lib/self-fetch";
+import { pipeline, upstash } from "@/lib/upstash";
 import { THEMES, VOTABLE } from "@/app/roadmap/items";
 
 /// Vote ids are each item's art id: unique across the roadmap, and steadier than its title.
@@ -9,31 +10,8 @@ export const VOTABLE_IDS: readonly string[] = THEMES.flatMap((theme) =>
 
 export type Tally = { counts: Record<string, number>; voted: string[] };
 
-/// Upstash's REST endpoint, under the names the Vercel Marketplace or Upstash's own console give it.
-function store() {
-  const url = (process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL)?.trim();
-  const token = (process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN)?.trim();
-  return url && token ? { url: url.replace(/\/$/, ""), token } : undefined;
-}
-
 export function votesConfigured() {
-  return store() !== undefined;
-}
-
-async function pipeline(commands: (string | number)[][]): Promise<unknown[]> {
-  const redis = store();
-  if (!redis) throw new Error("Roadmap votes have no store configured.");
-  const response = await fetch(`${redis.url}/pipeline`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${redis.token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(commands),
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`Upstash answered ${response.status}.`);
-  const replies = (await response.json()) as { result?: unknown; error?: string }[];
-  const failed = replies.find((reply) => reply.error);
-  if (failed) throw new Error(`Upstash refused a command: ${failed.error}`);
-  return replies.map((reply) => reply.result);
+  return upstash() !== undefined;
 }
 
 const key = (id: string) => `roadmap:votes:${id}`;
@@ -52,7 +30,7 @@ export function voterId(request: Request): string | undefined {
   const network = ip.includes(":") ? ip.split(":").slice(0, 4).join(":") : ip;
   // The store's token salts the hash, so the stored ids cannot be reversed by
   // hashing every IPv4 address. Rotating the token lets everyone vote once more.
-  return createHash("sha256").update(`${store()?.token ?? ""}:${network}`).digest("hex").slice(0, 32);
+  return createHash("sha256").update(`${upstash()?.token ?? ""}:${network}`).digest("hex").slice(0, 32);
 }
 
 /// Every votable item's count, and which of them this voter has voted for.

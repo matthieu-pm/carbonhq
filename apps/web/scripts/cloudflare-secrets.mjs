@@ -10,6 +10,10 @@
 //
 //   carbon secret command --purpose "Store the roadmap vote store on Cloudflare" \
 //     --field KV_REST_API_URL --field KV_REST_API_TOKEN -- node apps/web/scripts/cloudflare-secrets.mjs
+//
+//   carbon secret command --purpose "Store the showcase's secrets on Cloudflare" \
+//     --field SHOWCASE_ADMIN_TOKEN --field SHOWCASE_BROWSER_TOKEN \
+//     --field SHOWCASE_R2_ACCESS_KEY_ID --field SHOWCASE_R2_SECRET_ACCESS_KEY -- node apps/web/scripts/cloudflare-secrets.mjs
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -17,6 +21,7 @@ import path from "node:path";
 const GROUPS = {
   Resend: ["RESEND_API_KEY", "RESEND_NEWSLETTER_SEGMENT_ID", "RESEND_WELCOME_TEMPLATE_ID"],
   "Roadmap votes (Upstash)": ["KV_REST_API_URL", "KV_REST_API_TOKEN"],
+  Showcase: ["SHOWCASE_ADMIN_TOKEN", "SHOWCASE_BROWSER_TOKEN", "SHOWCASE_R2_ACCESS_KEY_ID", "SHOWCASE_R2_SECRET_ACCESS_KEY"],
 };
 
 const names = [];

@@ -21,9 +21,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   Circle,
-  Columns3,
   Frame,
-  Grid2x2,
   Group,
   Hand,
   Maximize,
@@ -35,9 +33,7 @@ import {
   Redo2,
   RotateCw,
   Slash,
-  Rows3,
   Square,
-  SquareDashed,
   SquareDashedMousePointer,
   Star as StarIcon,
   Triangle,
@@ -55,6 +51,8 @@ import {
 import { createVectorEdit, useVectorEdit, VectorEdit, type EditTool } from "../vectorEditState";
 import { mirrorOf, networkOf, setMirror, translateVertices, type Mirror, type Network } from "../vectorNetwork";
 import { networkLayer, rotate as turn, sub as minus } from "../vectorEdit";
+import { GridOutline18 } from "@/components/icons/nucleo";
+import { FlowFreeIcon, FlowHorizontalIcon, FlowVerticalIcon } from "@/components/icons/FlowIcons";
 import { boardLayerStyle, degrees, percent, pixels, resolve, uid, type Document, type Layer } from "@/components/canvases/document";
 import {
   columnsValue,
@@ -90,7 +88,7 @@ import "../editor.css";
 import "./editor.css";
 
 const glyph = { Frame, Vector: PenTool, Rectangle: Square, Text: Type, Video, React: Atom };
-const flowGlyph: Record<Flow, LucideIcon> = { free: Frame, vertical: Rows3, horizontal: Columns3, grid: Grid2x2 };
+const flowGlyph = { free: FlowFreeIcon, vertical: FlowVerticalIcon, horizontal: FlowHorizontalIcon, grid: GridOutline18 } satisfies Record<Flow, unknown>;
 type ToolItem = { tool: Tool; label: string; key: string; Icon: LucideIcon };
 // A slot with several tools shows the one last picked, and a menu for the rest.
 const toolSlots: { label: string; items: ToolItem[] }[] = [
@@ -873,7 +871,7 @@ function Row({ layer, row }: { layer: Layer; row: ShownRow }) {
           ) : (
             <span className="cs-fold" aria-hidden />
           )}
-          <Icon size={13} aria-hidden />
+          <Icon width={13} height={13} aria-hidden />
           <span>{layer.name}</span>
         </>
       ),
@@ -1180,12 +1178,12 @@ function VectorPointSection({ layer, api }: { layer: Layer; api: Api }) {
   );
 }
 
-const flows: { flow: Flow; label: string; Icon: LucideIcon }[] = [
-  { flow: "free", label: "Freeform", Icon: SquareDashed },
-  { flow: "vertical", label: "Vertical", Icon: Rows3 },
-  { flow: "horizontal", label: "Horizontal", Icon: Columns3 },
-  { flow: "grid", label: "Grid", Icon: Grid2x2 },
-];
+const flows = [
+  { flow: "free", label: "Freeform", Icon: flowGlyph.free },
+  { flow: "vertical", label: "Vertical", Icon: flowGlyph.vertical },
+  { flow: "horizontal", label: "Horizontal", Icon: flowGlyph.horizontal },
+  { flow: "grid", label: "Grid", Icon: flowGlyph.grid },
+] satisfies { flow: Flow; label: string; Icon: unknown }[];
 const places: Place[] = ["start", "center", "end"];
 
 function LayoutSection({ doc, layer, api }: { doc: Document; layer: Layer; api: Api }) {
@@ -1215,7 +1213,7 @@ function LayoutSection({ doc, layer, api }: { doc: Document; layer: Layer; api: 
           <ToggleGroup className="cs-seg cs-flow" value={[flow]} onValueChange={(v) => v[0] && api.setFlow(layer.id, v[0] as Flow)} aria-label="Flow">
             {flows.map(({ flow: f, label, Icon }) => (
               <Toggle key={f} value={f} className="cs-icon" aria-label={label} title={label}>
-                <Icon size={15} />
+                <Icon width={15} height={15} />
               </Toggle>
             ))}
           </ToggleGroup>

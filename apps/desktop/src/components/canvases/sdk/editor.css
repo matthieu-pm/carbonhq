@@ -653,3 +653,5 @@ button.cs-fold:hover { color: var(--foreground); }
 /* The layers paint apart from the overlays above them: a selection box or a handle changing
    would otherwise repaint every layer on a large page. */
 .cs-layers { position: absolute; left: 0; top: 0; will-change: transform; }
+/* The host's pinned summary under Page brings its own sections and rules. */
+.cs-inspector-idle { padding: 2px; }

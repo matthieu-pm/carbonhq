@@ -13,9 +13,9 @@ import type { FileEdit, ToolResult } from "@/types/events";
 
 const CanvasThumbnail = lazy(() => import("@/components/canvases/sdk/CanvasThumbnail"));
 
-/// A run of `carbon browser` or `carbon canvas` calls, drawn as the page the
-/// agent is working on (CBN-337): what it is doing, where, and the newest
-/// picture of it.
+/// A turn's `carbon browser` calls, or its calls on one canvas, drawn as the
+/// page the agent is working on (CBN-337): what it is doing, where, and the
+/// newest picture of it.
 ///
 /// Large while the agent is still on the page, so the reader can watch it.
 /// Once the agent has moved on — written something, used another tool, or

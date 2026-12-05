@@ -104,12 +104,16 @@ function script(described: boolean): Beat[] {
   msg("I'll resume in the signed-in tab and check the server before creating channels, so I can avoid duplicates.");
   step("carbon browser open https://chat.example.com/channels/acme", "Open the community server", page(1));
   step("carbon browser snapshot -i", "Read the channel list", page(2));
+  msg("No #launch yet. Opening the channel form.");
   step("carbon browser click @e12", "Checking channel creation options in the server", page(3, true), 1400);
   step("carbon browser fill @e31 launch", "Name the channel", page(4, true));
   msg("The channel form is open and named. Now the poster.");
   step("carbon canvas create \"Launch poster\"", "Create the poster canvas", board);
   step("carbon canvas layer add rect", "Add the headline block", board);
+  step("ls assets", "Look for the logo", null);
   step("carbon canvas layer add rect", "Add the date block", board);
+  // Back to the browser after other work: the one card at the top takes it.
+  step("carbon browser snapshot -i", "Check the form is still filled in", page(4, true));
   msg("Both are ready: #launch is filled in and waiting for your click, and the poster has its first blocks.");
   say(300, {
     type: "turn_completed", status: "success", stopReason: "end_turn",

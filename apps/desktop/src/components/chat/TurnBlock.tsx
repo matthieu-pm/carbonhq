@@ -8,7 +8,7 @@ import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, rendersRow, foldedMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, newestRow, rendersRow, foldedMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -99,7 +99,7 @@ export default memo(function TurnBlock({
   const segments = segmentWork(turn, running ? resultByCallId : undefined);
   const answerExpanded = collapsible && openSegments[finalTextSegment(segments, turn.finalText)];
   // What the agent did last, which a browser card stays large for.
-  const lastRow = turn.work.filter(rendersRow).at(-1);
+  const lastRow = newestRow(turn.work);
 
   /// One work item, shared by the expanded walk and a segment's queued prompt
   /// so the two views cannot drift on how a row draws.
