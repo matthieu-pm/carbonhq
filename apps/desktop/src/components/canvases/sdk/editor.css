@@ -249,6 +249,17 @@ button.cs-fold:hover { color: var(--foreground); }
 .cs-tool[aria-pressed="true"] { background: var(--ring); color: white; }
 .cs-tool:disabled { opacity: 0.35; }
 .cs-tool-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
+/* Point editing's bar sits under the main one, which stays for Pen and the history buttons. */
+.cs-vector-bar { top: 58px; }
+.cs-tool-labelled {
+  display: inline-flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.cs-mirroring { display: flex; width: 100%; }
+.cs-mirroring .cs-icon { flex: 1; }
 .cs-zoom {
   min-width: 44px;
   padding: 0 6px;

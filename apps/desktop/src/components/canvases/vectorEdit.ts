@@ -1,5 +1,6 @@
 import { degrees, newLayer, type Layer } from "./document";
-import { parsePath, rebasePath, serializePath, type Point, type PathPoint, type Subpath } from "./vectorPath";
+import { parsePath, pathBounds, rebasePath, serializePath, type Point, type PathPoint, type Subpath } from "./vectorPath";
+import { stored, toPath, transformNetwork, type Network } from "./vectorNetwork";
 
 export const add = (a: Point, b: Point) => ({ x: a.x + b.x, y: a.y + b.y });
 export const sub = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y });
@@ -66,18 +67,39 @@ export function split(a: PathPoint, b: PathPoint, t: number) {
   b.in = right;
   return { ...mix(incoming, outgoing, t), in: incoming, out: outgoing };
 }
+/**
+ * The layer drawing `paths`, rebased like `networkLayer`. Any network is dropped: `paths` came
+ * from `d`, which has lost painted faces and corner radii, so rebuilding one would bake that loss in.
+ */
 export function editedLayer(layer: Layer, paths: Subpath[]): Layer {
   const { x, y, d, width, height } = rebasePath(serializePath(paths));
+  const { network: _, ...path } = layer.path!;
+  return moved(layer, { x, y }, { ...path, d, width, height });
+}
+
+/**
+ * The layer drawing `net`, given in the layer's current path units: the path is rebased to its
+ * own bounds and the layer moves by as much, turned by its rotation, so nothing shifts on screen.
+ */
+export function networkLayer(layer: Layer, net: Network): Layer {
+  const { x, y, w, h } = pathBounds(toPath(net).d);
+  const { d, network } = stored(transformNetwork(net, [1, 0, 0, 1, -x, -y]));
+  return moved(layer, { x, y }, { ...layer.path!, d, network, width: w || 1, height: h || 1 });
+}
+
+/** `layer` carrying `path`, whose origin sat at `origin` in the old path's units. */
+function moved(layer: Layer, origin: Point, path: NonNullable<Layer["path"]>): Layer {
+  const { width, height } = path;
   const half = {
     x: (width - layer.path!.width) / 2,
     y: (height - layer.path!.height) / 2,
   };
-  const shift = sub(rotate(add({ x, y }, half), degrees(layer.style.rotate)), half);
+  const shift = sub(rotate(add(origin, half), degrees(layer.style.rotate)), half);
   return {
     ...layer,
     ...add(layer, shift),
     shape: undefined,
-    path: { ...layer.path!, d, width, height },
+    path,
     style: { ...layer.style, width: width + "px", height: height + "px" },
   };
 }

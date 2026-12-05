@@ -1,7 +1,8 @@
 import {
   useEffect,
-  useLayoutEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useSyncExternalStore,
@@ -12,23 +13,31 @@ import { type Layer } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
 import type { CanvasCamera } from "./canvasCamera";
 import type { ShapeTool } from "./shapeTools";
-import { serializePath, type Point, type Subpath } from "./vectorPath";
-import {
-  anchor,
-  editablePaths,
-  dragHandle,
-  editedLayer,
-  drawnVector,
-  length,
-  rotate,
-  snap,
-  split,
-  sub,
-  togglePoint,
-  translate,
-} from "./vectorEdit";
+import { pathBounds, serializePath, type Point, type Subpath } from "./vectorPath";
+import { anchor, drawnVector, length, networkLayer, rotate, snap, sub } from "./vectorEdit";
 import { placeAnchor, shapeAnchor } from "./penTool";
 import { pencilFit } from "./pencilFit";
+import {
+  bend,
+  cutSegment,
+  deleteVertices,
+  detachVertex,
+  healVertices,
+  nearest,
+  networkOf,
+  paintAt,
+  pullHandles,
+  regionAt,
+  removeSegments,
+  segmentsAlong,
+  setHandle,
+  splitSegment,
+  toggleSmooth,
+  toPath,
+  translateVertices,
+  type Network,
+} from "./vectorNetwork";
+import type { EditTool, VectorEditStore } from "./vectorEditState";
 
 /** The tool names the overlay speaks; the SDK editor maps its own onto these. */
 export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Ask" | ShapeTool | "Frame" | "Rectangle" | "Text";
@@ -42,6 +51,7 @@ export type VectorControls = {
   key(e: React.KeyboardEvent): boolean;
   double(e: React.MouseEvent, layer?: Layer): void;
 };
+/** A new path being drawn with Pen or Pencil, before it is a layer. */
 type Draft = {
   paths: Subpath[];
   index: number;
@@ -49,20 +59,55 @@ type Draft = {
   origin: Point;
   angle: number;
   pencil: boolean;
-  source?: string;
 };
 type Gesture = {
+  kind: "pen" | "pencil" | "move" | "handle" | "bend" | "pull" | "chain" | "marquee" | "lasso" | "erase";
   id: number;
   start: Point;
-  mode: "pen" | "pencil" | "point" | "in" | "out" | "marquee";
-  path: number;
-  index: number;
-  closing?: boolean;
+  moved?: boolean;
+  before?: Network;
+  ids?: Set<number>;
+  vertex?: number;
+  segment?: number;
+  end?: "a" | "b";
+  t?: number;
+  free?: boolean;
+  points?: Point[];
+  hits?: Set<number>;
   background?: boolean;
-  before: Subpath[];
+  additive?: boolean;
+  index?: number;
+  closing?: boolean;
 };
-const id = (s: number, i: number) => s + "/" + i;
-const blue = "var(--ce-vector-accent,#498bff)";
+/** Where Pen in point editing is drawing from: a vertex, or a first point not yet joined to anything. */
+type Chain = { from: number | Point; out: Point | null };
+
+const blue = "var(--ce-vector-accent,#0d99ff)";
+const grey = "var(--ce-vector-handle,#b3b3b3)";
+const red = "var(--ce-vector-erase,#f24822)";
+const cursors: Record<EditTool, string> = { move: "", lasso: "crosshair", paint: "cell", bend: "crosshair", cut: "crosshair", erase: "crosshair" };
+
+function segmentPath(net: Network, s: number) {
+  const g = net.segments[s],
+    a = net.vertices[g.a],
+    b = net.vertices[g.b];
+  return serializePath([{ closed: false, points: [{ ...a, in: null, out: g.ta }, { ...b, in: g.tb, out: null }] }]);
+}
+function inPolygon(poly: Point[], p: Point) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i],
+      b = poly[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Pen and Pencil drawing, and Figma-style point editing on a vector's network: points and handles
+ * drag, and the edit bar's tools lasso, paint regions, bend, cut and erase. The board hands it
+ * presses through `controls` before the layers see them.
+ */
 export function VectorOverlay({
   controls,
   camera,
@@ -74,6 +119,7 @@ export function VectorOverlay({
   page,
   editing,
   setEditing,
+  edit,
 }: {
   controls: Ref<VectorControls>;
   camera: Pick<CanvasCamera, "get" | "subscribe">;
@@ -85,37 +131,51 @@ export function VectorOverlay({
   page: string;
   editing: boolean;
   setEditing: (value: boolean, id?: string) => void;
+  edit: VectorEditStore;
 }) {
   const svg = useRef<SVGSVGElement>(null),
     draft = useRef<Draft | null>(null),
-    gesture = useRef<Gesture | null>(null);
-  const selection = useRef(new Set<string>()),
-    preview = useRef<Subpath[] | null>(null),
-    cursor = useRef<Point | null>(null);
+    gesture = useRef<Gesture | null>(null),
+    preview = useRef<Network | null>(null),
+    cursor = useRef<Point | null>(null),
+    chain = useRef<Chain | null>(null),
+    hover = useRef<string | null>(null),
+    active = useRef<{ s: number; end: "a" | "b" } | null>(null);
   const [, paint] = useReducer((x) => x + 1, 0);
   const view = useSyncExternalStore(camera.subscribe, camera.get),
     z = view.zoom;
-  const paths =
-    draft.current?.paths ??
-    preview.current ??
-    (editing && selected?.path ? editablePaths(selected.path.d) : []);
+  const picks = useSyncExternalStore(edit.subscribe, edit.get);
+  const net = useMemo(() => (editing && selected?.path ? networkOf(selected.path) : null), [editing, selected?.path]);
+  const shown = preview.current ?? net;
+  const outline = useMemo(() => (net ? toPath(net) : null), [net]);
+  const live = preview.current ? toPath(preview.current) : null;
+  const drawn = live ?? outline;
+  const mode: EditTool | "pen" = tool === "Pen" ? "pen" : picks.tool;
+
   useLayoutEffect(() => {
     if (editing) paint();
   }, [selected, editing, view]);
-  const livePath = preview.current && serializePath(preview.current);
   useLayoutEffect(() => {
-    if (!livePath || !selected) return;
-    // The attribute, not the CSS `d` property, which Safari does not support. Every path the
-    // layer draws follows, its fills and its strokes alike.
-    const paths = [
-      ...(svg.current?.parentElement?.querySelectorAll<SVGPathElement>(`[data-layer="${CSS.escape(selected.id)}"] > svg > path`) ?? []),
-    ];
+    if (!live || !selected) return;
+    // The attribute, not the CSS `d` property, which Safari does not support. Strokes follow the
+    // network's path and fills its regions.
+    const graphic = svg.current?.parentElement?.querySelector(`[data-layer="${CSS.escape(selected.id)}"] > svg`);
+    const paths = [...(graphic?.querySelectorAll<SVGPathElement>(":scope > path") ?? [])];
     const was = paths.map((p) => p.getAttribute("d"));
-    for (const p of paths) p.setAttribute("d", livePath);
+    for (const p of paths) p.setAttribute("d", p.hasAttribute("data-vfill") ? live.fill : live.d);
     return () => {
       paths.forEach((p, i) => was[i] !== null && p.setAttribute("d", was[i]!));
     };
-  }, [livePath, selected]);
+  }, [live?.d, live?.fill, selected]);
+  useEffect(() => {
+    const board = svg.current?.parentElement;
+    if (!board) return;
+    board.style.cursor = editing && mode !== "pen" ? cursors[mode] : "";
+    return () => {
+      board.style.cursor = "";
+    };
+  }, [editing, mode]);
+
   const box = () => svg.current!.parentElement!.getBoundingClientRect();
   function frame() {
     const board = svg.current?.parentElement;
@@ -149,27 +209,46 @@ export function VectorOverlay({
     const r = box();
     return new DOMPoint(e.clientX - r.left, e.clientY - r.top).matrixTransform(frame().inverse());
   };
+  const pick = (vertices: Iterable<number>, segments: Iterable<number> = []) => {
+    active.current = null;
+    edit.set({ vertices: [...new Set(vertices)], segments: [...new Set(segments)] });
+  };
+  /** What a drag or a nudge moves: the picked vertices and the ends of the picked segments. */
+  const moving = (n: Network) => {
+    const { vertices, segments } = edit.get();
+    return new Set([...vertices, ...segments.flatMap((s) => (n.segments[s] ? [n.segments[s].a, n.segments[s].b] : []))]);
+  };
   function reset() {
     draft.current = null;
     gesture.current = null;
     preview.current = null;
     cursor.current = null;
-    selection.current.clear();
+    chain.current = null;
+    hover.current = null;
     paint();
   }
-  function commit(next: Subpath[], group?: string) {
+  function leave() {
+    reset();
+    pick([]);
+    setEditing(false);
+  }
+  function commit(next: Network, group?: string) {
     if (!selected) return;
+    const id = selected.id;
+    // networkLayer rebases the path on its bounds; a pending Pen chain is in the old units.
+    const { x, y } = pathBounds(toPath(next).d),
+      c = chain.current,
+      shift = (p: Point) => ({ x: p.x - x, y: p.y - y });
+    if (c && (x || y)) chain.current = { from: typeof c.from === "number" ? c.from : shift(c.from), out: c.out && shift(c.out) };
     session.change(
       (d) => ({
         ...d,
-        elements: d.elements.flatMap((l) =>
-          l.id !== selected.id ? [l] : next.length ? [editedLayer(l, next)] : [],
-        ),
+        elements: d.elements.flatMap((l) => (l.id !== id ? [l] : next.segments.length ? [networkLayer(l, next)] : [])),
       }),
       group,
     );
-    if (!next.length) {
-      setEditing(false);
+    if (!next.segments.length) {
+      leave();
       select(null);
     }
   }
@@ -179,13 +258,9 @@ export function VectorOverlay({
       const path = g.paths[g.index];
       if (g.pencil) g.paths[g.index] = pencilFit(path.points, z);
       if (g.paths[g.index].points.length >= 2) {
-        if (g.source) {
-          if (g.source === selected?.id) commit(g.paths);
-        } else {
-          const result = drawnVector(page, g.parent, g.paths, g.index, g.pencil);
-          session.change((d) => ({ ...d, elements: [...d.elements, result] }));
-          select(result.id);
-        }
+        const result = drawnVector(page, g.parent, g.paths, g.index, g.pencil);
+        session.change((d) => ({ ...d, elements: [...d.elements, result] }));
+        select(result.id);
       }
     }
     reset();
@@ -194,45 +269,61 @@ export function VectorOverlay({
   }
   useEffect(() => {
     if (draft.current && tool !== (draft.current.pencil ? "Pencil" : "Pen")) finish(false);
+    if (tool !== "Pen") chain.current = null;
     if (editing && tool !== "Pen" && tool !== "Select") setEditing(false);
   }, [tool]);
   useEffect(() => {
-    if (draft.current?.source && draft.current.source !== selected?.id) reset();
-    selection.current.clear();
-    preview.current = null;
-  }, [selected?.id]);
+    reset();
+    pick([]);
+    if (editing) edit.set({ tool: "move" });
+  }, [selected?.id, editing]);
+
+  const chainPoint = (c: Chain, n: Network): Point => (typeof c.from === "number" ? n.vertices[c.from] : c.from);
   function move(e: Event) {
     const g = gesture.current;
-    if (!g && !draft.current) return;
     if (g && g.id !== e.pointerId) return;
     const p = local(e);
     cursor.current = p;
     const drawing = draft.current;
     if (!g) {
-      if (e.shiftKey && drawing) cursor.current = snap(drawing.paths[drawing.index].points.at(-1)!, p);
-      paint();
+      if (drawing && e.shiftKey) cursor.current = snap(drawing.paths[drawing.index].points.at(-1)!, p);
+      else if (chain.current && net && e.shiftKey) cursor.current = snap(chainPoint(chain.current, net), p);
+      hover.current = net && mode === "paint" ? regionAt(net, p) : null;
+      if (drawing || chain.current || mode === "paint") paint();
       return;
     }
     if (drawing) {
       const pts = drawing.paths[drawing.index].points,
-        pt = pts[g.index];
-      if (g.mode === "pencil") {
+        pt = pts[g.index!];
+      if (g.kind === "pencil") {
         if (length(sub(pts.at(-1)!, p)) * z >= 0.5) pts.push(anchor(p));
       } else if (length(sub(g.start, p)) * z > 2) {
         shapeAnchor(pt, p, e.shiftKey, e.altKey);
       }
-    } else if (g.mode !== "marquee") {
-      const next = structuredClone(g.before),
-        pt = next[g.path].points[g.index];
-      if (g.mode === "point") {
-        next.forEach(
-          (s, j) =>
-            (s.points = s.points.map((v, i) =>
-              selection.current.has(id(j, i)) ? translate(v, sub(p, g.start)) : v,
-            )),
-        );
-      } else if (g.mode === "in" || g.mode === "out")
-        dragHandle(pt, g.mode, e.shiftKey ? snap(pt, p) : p, e.altKey);
+      paint();
+      return;
+    }
+    if (length(sub(g.start, p)) * z > 2) g.moved = true;
+    const next = g.before && structuredClone(g.before);
+    if (g.kind === "lasso" || g.kind === "erase") {
+      const last = g.points!.at(-1)!;
+      g.points!.push(p);
+      if (g.kind === "erase" && net) for (const s of segmentsAlong(net, [last, p], 6 / z)) g.hits!.add(s);
+    } else if (next && g.moved) {
+      if (g.kind === "move") translateVertices(next, g.ids!, sub(e.shiftKey ? snap(g.start, p) : p, g.start));
+      else if (g.kind === "handle") {
+        const v = next.vertices[next.segments[g.segment!][g.end!]];
+        setHandle(next, g.segment!, g.end!, e.shiftKey ? snap(v, p) : p, g.free || e.altKey);
+      } else if (g.kind === "bend") bend(next, g.segment!, g.t!, p);
+      else if (g.kind === "pull") pullHandles(next, g.vertex!, p);
+      else if (g.kind === "chain") {
+        // Dragging while placing a point shapes it: the next segment leaves toward the pointer,
+        // the one just drawn arrives opposite, unless ⌥ breaks them apart.
+        const v = next.vertices[g.vertex!];
+        chain.current = { from: g.vertex!, out: { x: p.x, y: p.y } };
+        next.segments[g.segment!].tb = e.altKey ? next.segments[g.segment!].tb : { x: 2 * v.x - p.x, y: 2 * v.y - p.y };
+        next.vertices[g.vertex!].mirror = e.altKey ? "none" : "length";
+      }
       preview.current = next;
     }
     paint();
@@ -240,43 +331,19 @@ export function VectorOverlay({
   useImperativeHandle(controls, () => ({
     down(e, world, position, parent, angle, hit) {
       if (gesture.current) return true;
-      if (!editing && tool !== "Pen" && tool !== "Pencil") return false;
-      const target = (e.target as Element).closest<SVGElement>("[data-vpoint],[data-vseg]");
-      const [s, i] = (target?.dataset.vpoint ?? target?.dataset.vseg ?? "0/0").split("/").map(Number);
-      let p = local(e);
-      let mode: Gesture["mode"] = "point",
-        index = i,
-        path = s,
-        closing = false;
-      if (
-        editing &&
-        !draft.current &&
-        target?.dataset.vpoint &&
-        tool === "Pen" &&
-        !paths[s].closed &&
-        (i === 0 || i === paths[s].points.length - 1) &&
-        !target.dataset.side
-      ) {
-        const next = structuredClone(paths);
-        if (!i) {
-          next[s].points.reverse().forEach((v) => {
-            [v.in, v.out] = [v.out, v.in];
-          });
+      const drawingTool = tool === "Pen" || tool === "Pencil";
+      if (!editing && !drawingTool) return false;
+      const start = (g: Omit<Gesture, "id" | "start">, at: Point) => {
+        gesture.current = { id: e.pointerId, start: at, ...g };
+        cursor.current = at;
+        if (e.currentTarget.hasPointerCapture(e.pointerId) || e.isTrusted) {
+          const target = (e.target as Element).closest<SVGElement>("[data-vpoint],[data-vhandle],[data-vseg]");
+          (target ?? e.currentTarget).setPointerCapture(e.pointerId);
         }
-        draft.current = {
-          paths: next,
-          index: s,
-          parent: null,
-          origin: world,
-          angle: 0,
-          pencil: false,
-          source: selected!.id,
-        };
-        cursor.current = p;
         paint();
         return true;
-      }
-      if ((!editing && (tool === "Pen" || tool === "Pencil")) || draft.current) {
+      };
+      if (!editing || draft.current) {
         const g = (draft.current ??= {
           paths: [{ points: [], closed: false }],
           index: 0,
@@ -285,90 +352,129 @@ export function VectorOverlay({
           angle,
           pencil: tool === "Pencil",
         });
-        p = local(e);
+        const p = local(e);
         const pts = g.paths[g.index].points;
-        if (g.pencil) {
-          pts.push(anchor(p));
-          index = 0;
-        } else ({ index, closing } = placeAnchor(pts, p, z, e.shiftKey));
-        path = g.index;
-        mode = g.pencil ? "pencil" : "pen";
-      } else if (editing && selected?.path) {
-        if (target?.dataset.vpoint) {
-          const key = id(s, i);
-          if (e.shiftKey && selection.current.has(key) && !target.dataset.side) {
-            selection.current.delete(key);
+        let index = 0,
+          closing = false;
+        if (g.pencil) pts.push(anchor(p));
+        else ({ index, closing } = placeAnchor(pts, p, z, e.shiftKey));
+        return start({ kind: g.pencil ? "pencil" : "pen", index, closing }, p);
+      }
+      const n = net;
+      if (!n || !selected?.path) return false;
+      const target = (e.target as Element).closest<SVGElement>("[data-vpoint],[data-vhandle],[data-vseg]");
+      const vertex = target?.dataset.vpoint !== undefined ? Number(target.dataset.vpoint) : null;
+      const segment = target?.dataset.vseg !== undefined ? Number(target.dataset.vseg) : null;
+      const [hs, hend] = target?.dataset.vhandle?.split(":") ?? [];
+      const p = local(e);
+      const kind: EditTool | "pen" = tool === "Pen" ? "pen" : e.metaKey && edit.get().tool === "move" ? "bend" : edit.get().tool;
+      const own = !hit || hit.id === selected.id || hit.id === selected.parent;
+      const inBox = p.x >= 0 && p.y >= 0 && p.x <= selected.path.width && p.y <= selected.path.height;
+      if (hs !== undefined && kind !== "cut" && kind !== "erase" && kind !== "paint") {
+        active.current = { s: Number(hs), end: hend as "a" | "b" };
+        return start({ kind: "handle", before: n, segment: Number(hs), end: hend as "a" | "b", free: e.altKey || kind === "bend" }, p);
+      }
+      const at = (s: number) => nearest(n, s, p).t;
+      switch (kind) {
+        case "pen": {
+          const c = chain.current;
+          const next = structuredClone(n);
+          const vertexOf = (from: number | Point) => {
+            if (typeof from === "number") return from;
+            next.vertices.push({ x: from.x, y: from.y });
+            return next.vertices.length - 1;
+          };
+          if (vertex !== null) {
+            if (!c) chain.current = { from: vertex, out: null };
+            else {
+              // A press on a vertex joins the chain to it and ends the chain, as Figma closes a shape.
+              const from = vertexOf(c.from);
+              if (from !== vertex) next.segments.push({ a: from, b: vertex, ta: c.out, tb: null });
+              chain.current = null;
+              commit(next);
+              pick([vertex]);
+            }
             paint();
             return true;
           }
-          if (!selection.current.has(key)) {
-            if (!e.shiftKey) selection.current.clear();
-            selection.current.add(key);
-          }
-          mode = (target.dataset.side as "in" | "out") || "point";
-        } else if (target?.dataset.vseg) {
-          const pts = paths[s].points,
-            a = pts[i],
-            b = pts[(i + 1) % pts.length];
-          let from = 0,
-            to = 1;
-          const at = (t: number) => length(sub(split({ ...a }, { ...b }, t), p));
-          let best = 0,
-            dist = Infinity;
-          for (let n = 0; n <= 48; n++) {
-            const d = at(n / 48);
-            if (d < dist) {
-              dist = d;
-              best = n / 48;
-            }
-          }
-          from = Math.max(0, best - 1 / 48);
-          to = Math.min(1, best + 1 / 48);
-          for (let n = 0; n < 20; n++) {
-            const l = (2 * from + to) / 3,
-              r = (from + 2 * to) / 3;
-            if (at(l) < at(r)) to = r;
-            else from = l;
-          }
-          pts.splice(i + 1, 0, split(a, b, (from + to) / 2));
-          selection.current = new Set([id(s, i + 1)]);
-          commit(paths);
-          return true;
-        } else if (
-          (!hit || hit.id === selected.id || hit.id === selected.parent) &&
-          p.x >= 0 &&
-          p.y >= 0 &&
-          p.x <= selected.path.width &&
-          p.y <= selected.path.height
-        ) {
-          mode = "marquee";
-          if (!e.shiftKey) selection.current.clear();
-        } else {
-          reset();
-          setEditing(false);
-          if (tool === "Pen") {
-            setTool("Select");
-            select(hit?.id ?? null);
+          if (segment !== null && !c) {
+            const m = splitSegment(next, segment, at(segment));
+            commit(next);
+            pick([m]);
             return true;
           }
+          if (!c) {
+            chain.current = { from: { x: p.x, y: p.y }, out: null };
+            paint();
+            return true;
+          }
+          const placed = e.shiftKey ? snap(chainPoint(c, n), p) : p;
+          const from = vertexOf(c.from);
+          const v = next.vertices.length;
+          next.vertices.push({ x: placed.x, y: placed.y });
+          const s = next.segments.length;
+          next.segments.push({ a: from, b: v, ta: c.out, tb: null });
+          chain.current = { from: v, out: null };
+          preview.current = next;
+          return start({ kind: "chain", before: next, vertex: v, segment: s }, placed);
+        }
+        case "paint": {
+          const next = paintAt(n, p, selected?.path?.fillRule);
+          // Paint splits segments where they cross, which renumbers the points.
+          if (next) {
+            pick([]);
+            commit(next);
+          }
+          return true;
+        }
+        case "cut": {
+          const next = structuredClone(n);
+          if (vertex !== null) {
+            const ids = detachVertex(next, vertex);
+            commit(next);
+            pick(ids);
+          } else if (segment !== null) {
+            const ids = cutSegment(next, segment, at(segment));
+            commit(next);
+            pick(ids);
+          }
+          return true;
+        }
+        case "erase":
+          return start({ kind: "erase", points: [p], hits: segmentsAlong(n, [p], 6 / z) }, p);
+        case "bend":
+          if (vertex !== null) return start({ kind: "pull", before: n, vertex }, p);
+          if (segment !== null) return start({ kind: "bend", before: n, segment, t: at(segment) }, p);
+          return start({ kind: "marquee", background: !own, additive: e.shiftKey }, p);
+        case "lasso":
+        case "move": {
+          if (kind === "lasso" && vertex === null && segment === null) return start({ kind: "lasso", points: [p], additive: e.shiftKey }, p);
+          // A press on a point or a segment picks it, with Lasso as with Move.
+          if (vertex !== null || segment !== null) {
+            let vs = new Set(edit.get().vertices),
+              ss = new Set(edit.get().segments);
+            const has = vertex !== null ? vs.has(vertex) : ss.has(segment!);
+            if (e.shiftKey && has) {
+              if (vertex !== null) vs.delete(vertex);
+              else ss.delete(segment!);
+              pick(vs, ss);
+              return true;
+            }
+            if (!has) {
+              if (!e.shiftKey) [vs, ss] = [new Set(), new Set()];
+              if (vertex !== null) vs.add(vertex);
+              else ss.add(segment!);
+              pick(vs, ss);
+            }
+            return start({ kind: "move", before: n, ids: moving(n), vertex: vertex ?? undefined, segment: segment ?? undefined, additive: e.shiftKey }, p);
+          }
+          if (own && inBox) return start({ kind: "marquee", background: !hit || hit.id !== selected.id, additive: e.shiftKey }, p);
+          // A press elsewhere ends point editing and goes on to whatever it landed on.
+          leave();
           return false;
         }
-      } else return false;
-      gesture.current = {
-        id: e.pointerId,
-        start: p,
-        mode,
-        path,
-        index,
-        closing,
-        before: paths,
-        background: !hit || hit.id !== selected?.id,
-      };
-      cursor.current = p;
-      if (e.currentTarget.hasPointerCapture(e.pointerId) || e.isTrusted)
-        (target ?? e.currentTarget).setPointerCapture(e.pointerId);
-      paint();
-      return true;
+      }
+      return false;
     },
     move,
     up(e) {
@@ -376,54 +482,89 @@ export function VectorOverlay({
       if (!g || g.id !== e.pointerId) return;
       move(e);
       gesture.current = null;
-      if (g.closing) {
-        draft.current!.paths[g.path].closed = true;
-        finish();
-      } else if (g.mode === "pencil") finish();
-      else if (g.mode === "marquee") {
+      if (g.kind === "pen" || g.kind === "pencil") {
+        if (g.closing) {
+          draft.current!.paths[draft.current!.index].closed = true;
+          finish();
+        } else if (g.kind === "pencil") finish();
+        paint();
+        return;
+      }
+      const next = preview.current;
+      preview.current = null;
+      const n = net;
+      if (g.kind === "move") {
+        if (g.moved && next) commit(next);
+        else if (!g.additive) pick(g.vertex !== undefined ? [g.vertex] : [], g.segment !== undefined ? [g.segment] : []);
+      } else if (g.kind === "handle" || g.kind === "bend") {
+        if (g.moved && next) commit(next);
+      } else if (g.kind === "pull") {
+        const changed = next ?? structuredClone(g.before!);
+        if (!g.moved) toggleSmooth(changed, g.vertex!);
+        commit(changed);
+        pick([g.vertex!]);
+      } else if (g.kind === "chain") {
+        commit(next ?? g.before!);
+        pick([g.vertex!]);
+      } else if (g.kind === "marquee" && n) {
         const matrix = frame(),
           start = matrix.transformPoint(g.start),
           end = matrix.transformPoint(local(e));
         if (g.background && length(sub(start, end)) < 2 && !e.shiftKey) {
-          reset();
-          setEditing(false);
+          leave();
           setTool("Select");
           select(null);
           return;
         }
-        paths.forEach((s, j) =>
-          s.points.forEach((a, i) => {
-            const p = matrix.transformPoint(a);
-            if ((p.x - start.x) * (p.x - end.x) <= 0 && (p.y - start.y) * (p.y - end.y) <= 0)
-              selection.current.add(id(j, i));
-          }),
-        );
-      } else if (preview.current) {
-        if (length(sub(local(e), g.start)) > 0) commit(preview.current);
-        else if (g.mode === "point" && !e.shiftKey) selection.current = new Set([id(g.path, g.index)]);
-        preview.current = null;
+        const found = n.vertices.flatMap((v, i) => {
+          const q = matrix.transformPoint(v);
+          return (q.x - start.x) * (q.x - end.x) <= 0 && (q.y - start.y) * (q.y - end.y) <= 0 ? [i] : [];
+        });
+        pick(g.additive ? [...edit.get().vertices, ...found] : found, g.additive ? edit.get().segments : []);
+      } else if (g.kind === "lasso" && n) {
+        const found = g.points!.length > 2 ? n.vertices.flatMap((v, i) => (inPolygon(g.points!, v) ? [i] : [])) : [];
+        pick(g.additive ? [...edit.get().vertices, ...found] : found, g.additive ? edit.get().segments : []);
+      } else if (g.kind === "erase" && n && g.hits!.size) {
+        const changed = structuredClone(n);
+        removeSegments(changed, g.hits!);
+        commit(changed);
+        pick([]);
       }
       paint();
     },
     cancel(pointer) {
-      if (gesture.current?.id === pointer) reset();
+      if (gesture.current?.id === pointer) {
+        gesture.current = null;
+        preview.current = null;
+        if (draft.current) reset();
+        paint();
+      }
     },
     double(e, layer) {
-      const key = (e.target as Element).closest<SVGElement>("[data-vpoint]")?.dataset.vpoint;
-      if (editing && key) {
-        selection.current = new Set([key]);
-        const [s, i] = key.split("/").map(Number);
-        togglePoint(paths[s], i);
-        commit(paths);
+      const target = (e.target as Element).closest<SVGElement>("[data-vpoint],[data-vseg]");
+      if (editing && net && target?.dataset.vpoint !== undefined) {
+        const v = Number(target.dataset.vpoint),
+          next = structuredClone(net);
+        toggleSmooth(next, v);
+        commit(next);
+        pick([v]);
+      } else if (editing && net && target?.dataset.vseg !== undefined) {
+        const s = Number(target.dataset.vseg),
+          next = structuredClone(net);
+        const m = splitSegment(next, s, nearest(next, s, local(e)).t);
+        commit(next);
+        pick([m]);
       } else if (layer?.path && tool === "Select") {
         select(layer.id);
         setEditing(true, layer.id);
-        selection.current.clear();
       }
     },
     key(e) {
-      if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      if (draft.current) {
+      if (e.ctrlKey || e.altKey) return false;
+      if (e.metaKey) {
+        if (!editing || !net || e.key.toLowerCase() !== "a") return false;
+        pick(net.vertices.map((_, i) => i));
+      } else if (draft.current) {
         if (e.key === "Enter" || e.key === "Escape") finish();
         else if (e.key === "Backspace") {
           const g = draft.current;
@@ -431,22 +572,24 @@ export function VectorOverlay({
           if (!g.paths[g.index].points.length) reset();
           paint();
         } else return false;
-      } else if (editing) {
-        if (e.key === "Enter" || e.key === "Escape") {
-          reset();
-          setEditing(false);
+      } else if (editing && net) {
+        const { vertices, segments } = edit.get();
+        const letter = e.key.toLowerCase();
+        if (e.key === "Escape" && chain.current) {
+          chain.current = null;
+          paint();
+        } else if (e.key === "Enter" || e.key === "Escape") {
+          leave();
           setTool("Select");
         } else if (e.key === "Backspace" || e.key === "Delete") {
-          if (selection.current.size) {
-            commit(
-              paths
-                .map((s, j) => ({
-                  ...s,
-                  points: s.points.filter((_, i) => !selection.current.has(id(j, i))),
-                }))
-                .filter((s) => s.points.length >= 2),
-            );
-            selection.current.clear();
+          // Swallowed with nothing picked: passed on, the board deletes the layer being edited.
+          if (vertices.length || segments.length) {
+            const next = structuredClone(net);
+            // ⇧ deletes and heals: the path closes over the gap and keeps its fill.
+            if (e.shiftKey) healVertices(next, vertices);
+            else deleteVertices(next, vertices, segments);
+            pick([]);
+            commit(next);
           }
         } else if (e.key.startsWith("Arrow")) {
           const step = e.shiftKey ? 10 : 1,
@@ -456,15 +599,19 @@ export function VectorOverlay({
             };
           const m = frame();
           const delta = rotate(screenDelta, (-Math.atan2(m.b, m.a) * 180) / Math.PI);
-          if (selection.current.size)
-            commit(
-              paths.map((s, j) => ({
-                ...s,
-                points: s.points.map((p, i) => (selection.current.has(id(j, i)) ? translate(p, delta) : p)),
-              })),
-              "vector-nudge:" + selected?.id + ":" + [...selection.current].join(","),
-            );
-        } else return false;
+          const ids = moving(net);
+          if (ids.size) {
+            const next = structuredClone(net);
+            translateVertices(next, ids, delta);
+            commit(next, "vector-nudge:" + selected?.id + ":" + [...ids].join(","));
+          }
+        } else if (!e.shiftKey && tool !== "Pen" && (letter === "q" || letter === "b")) {
+          edit.set({ tool: letter === "q" ? "lasso" : "paint" });
+        } else {
+          // V picks Move here and goes on to the board, which picks the Move tool.
+          if (letter === "v" && !e.shiftKey) edit.set({ tool: "move" });
+          return false;
+        }
       } else if (e.key === "Enter" && selected?.path) {
         setTool("Select");
         setEditing(true);
@@ -473,119 +620,126 @@ export function VectorOverlay({
       return true;
     },
   }));
+
   const g = draft.current,
     matrix = svg.current ? frame() : new DOMMatrix(),
-    active = g?.paths[g.index],
-    last = active?.points.at(-1);
-  const marquee =
-    gesture.current?.mode === "marquee" && cursor.current
-      ? { start: matrix.transformPoint(gesture.current.start), end: matrix.transformPoint(cursor.current) }
-      : null;
-  const penHover = g && !gesture.current && cursor.current && last;
-  const close =
-    penHover && active!.points.length > 1 && length(sub(active!.points[0], cursor.current!)) * z <= 8;
+    activeDraft = g?.paths[g.index],
+    last = activeDraft?.points.at(-1);
+  const box2 = (a: Point, b: Point) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) });
+  const gest = gesture.current;
+  const marquee = gest?.kind === "marquee" && cursor.current ? box2(matrix.transformPoint(gest.start), matrix.transformPoint(cursor.current)) : null;
+  const lasso = gest?.kind === "lasso" ? gest.points!.map((p) => matrix.transformPoint(p)) : null;
+  const penHover = g && !gest && cursor.current && last;
+  const close = penHover && activeDraft!.points.length > 1 && length(sub(activeDraft!.points[0], cursor.current!)) * z <= 8;
+  const c = chain.current;
+  const chainFrom = c && shown ? chainPoint(c, shown) : null;
+  const picked = new Set(picks.vertices),
+    pickedSegments = new Set(picks.segments);
+  const r = 4 / z;
   return (
     <svg
       ref={svg}
       aria-label="Vector controls"
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        pointerEvents: "none",
-        overflow: "hidden",
-      }}
+      data-edit-tool={editing ? mode : undefined}
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "hidden" }}
     >
-      <g transform={matrix.toString()} stroke={blue} fill="none" strokeWidth={1.5 / z}>
-        {!!paths.length && <path d={serializePath(paths)} />}
-        {penHover && (
-          <path
-            d={serializePath([
-              {
-                closed: false,
-                points: [last!, close ? active!.points[0] : anchor(cursor.current!)],
-              },
-            ])}
-          />
-        )}
-        {editing &&
-          !g &&
-          paths.map((s, j) =>
-            s.points.map((p, i) => {
-              const key = id(j, i),
-                next = (i + 1) % s.points.length;
-              const segment = s.closed || i + 1 < s.points.length;
-              return (
-                segment && (
-                  <path
-                    key={key}
-                    className="ce-vector-segment"
-                    data-vseg={key}
-                    d={serializePath([{ closed: false, points: [p, s.points[next]] }])}
-                    stroke="transparent"
-                    strokeWidth={10 / z}
-                    pointerEvents="stroke"
-                  />
-                )
-              );
-            }),
-          )}
-        {!g?.pencil &&
-          paths.map((s, j) =>
-            s.points.map((p, i) => {
-              const key = id(j, i),
-                chosen = selection.current.has(key);
-              return (
-                <g key={key}>
-                  {(["in", "out"] as const).map((side) => {
-                    const k = i + (side === "in" ? -1 : 1),
-                      n = s.closed ? (k + s.points.length) % s.points.length : k,
-                      h = p[side];
-                    if (!h || (!chosen && !g && !selection.current.has(id(j, n)))) return null;
-                    return (
-                      <g key={side}>
-                        <line x1={p.x} y1={p.y} x2={h.x} y2={h.y} />
-                        <circle
-                          data-vpoint={key}
-                          data-side={side}
-                          cx={h.x}
-                          cy={h.y}
-                          r={3.5 / z}
-                          fill="white"
-                          pointerEvents="all"
-                          cursor="move"
-                        />
-                      </g>
-                    );
-                  })}
-                  <rect
-                    data-vpoint={key}
-                    className="ce-vector-anchor"
-                    x={p.x - 3.5 / z}
-                    y={p.y - 3.5 / z}
-                    width={7 / z}
-                    height={7 / z}
-                    fill={chosen ? blue : "white"}
-                    pointerEvents="all"
-                    cursor="move"
-                  />
-                  {close && i === 0 && j === g?.index && <circle cx={p.x} cy={p.y} r={8 / z} />}
+      <g transform={matrix.toString()} fill="none" strokeWidth={1 / z}>
+        {g && (
+          <g stroke={blue}>
+            <path d={serializePath(g.paths)} />
+            {penHover && (
+              <path d={serializePath([{ closed: false, points: [last!, close ? activeDraft!.points[0] : anchor(cursor.current!)] }])} />
+            )}
+            {!g.pencil &&
+              activeDraft!.points.map((p, i) => (
+                <g key={i}>
+                  {(["in", "out"] as const).map(
+                    (side) =>
+                      p[side] && (
+                        <g key={side}>
+                          <line x1={p.x} y1={p.y} x2={p[side]!.x} y2={p[side]!.y} stroke={grey} />
+                          <rect x={p[side]!.x - r * 0.75} y={p[side]!.y - r * 0.75} width={r * 1.5} height={r * 1.5} transform={`rotate(45 ${p[side]!.x} ${p[side]!.y})`} fill="white" />
+                        </g>
+                      ),
+                  )}
+                  <circle cx={p.x} cy={p.y} r={r} fill="white" strokeWidth={1.5 / z} />
+                  {close && i === 0 && <circle cx={p.x} cy={p.y} r={8 / z} />}
                 </g>
-              );
-            }),
-          )}
+              ))}
+          </g>
+        )}
+        {editing && shown && !g && (
+          <>
+            {drawn && <path d={drawn.d} stroke={blue} />}
+            {hover.current && !gest && <path d={hover.current} fill={blue} fillOpacity={0.18} stroke={blue} strokeDasharray={`${4 / z} ${3 / z}`} />}
+            {shown.segments.map((_, s) => (
+              <path
+                key={"seg" + s}
+                className="ce-vector-segment"
+                data-vseg={s}
+                d={segmentPath(shown, s)}
+                stroke={gest?.hits?.has(s) ? red : pickedSegments.has(s) ? blue : "transparent"}
+                strokeWidth={(gest?.hits?.has(s) || pickedSegments.has(s) ? 2 : 10) / z}
+                pointerEvents="stroke"
+              />
+            ))}
+            {chainFrom && cursor.current && (
+              <path
+                d={serializePath([{ closed: false, points: [{ ...chainFrom, in: null, out: c!.out }, anchor(cursor.current)] }])}
+                stroke={blue}
+              />
+            )}
+            {c && typeof c.from !== "number" && <circle cx={c.from.x} cy={c.from.y} r={r} fill={blue} stroke="white" strokeWidth={1.5 / z} />}
+            {shown.segments.map((sg, s) =>
+              (["a", "b"] as const).map((end) => {
+                const h = end === "a" ? sg.ta : sg.tb;
+                const v = sg[end],
+                  other = end === "a" ? sg.b : sg.a;
+                if (!h || (!picked.has(v) && !picked.has(other) && !pickedSegments.has(s))) return null;
+                const p = shown.vertices[v];
+                const on = active.current?.s === s && active.current.end === end;
+                return (
+                  <g key={s + end}>
+                    <line x1={p.x} y1={p.y} x2={h.x} y2={h.y} stroke={on ? blue : grey} />
+                    <rect
+                      data-vhandle={s + ":" + end}
+                      className="ce-vector-handle"
+                      x={h.x - r * 0.75}
+                      y={h.y - r * 0.75}
+                      width={r * 1.5}
+                      height={r * 1.5}
+                      transform={`rotate(45 ${h.x} ${h.y})`}
+                      fill={on ? blue : "white"}
+                      stroke={blue}
+                      pointerEvents="all"
+                      cursor="move"
+                    />
+                  </g>
+                );
+              }),
+            )}
+            {shown.vertices.map((p, i) => (
+              <circle
+                key={"v" + i}
+                data-vpoint={i}
+                className="ce-vector-anchor"
+                cx={p.x}
+                cy={p.y}
+                r={r}
+                fill={picked.has(i) ? blue : "white"}
+                stroke={picked.has(i) ? "white" : blue}
+                strokeWidth={1.5 / z}
+                pointerEvents="all"
+                cursor={mode === "move" || mode === "lasso" ? "move" : undefined}
+              />
+            ))}
+          </>
+        )}
       </g>
-      {marquee && (
-        <rect
-          x={Math.min(marquee.start.x, marquee.end.x)}
-          y={Math.min(marquee.start.y, marquee.end.y)}
-          width={Math.abs(marquee.end.x - marquee.start.x)}
-          height={Math.abs(marquee.end.y - marquee.start.y)}
-          stroke={blue}
-          fill={blue}
-          fillOpacity={0.12}
-        />
+      {marquee && <rect {...marquee} stroke={blue} fill={blue} fillOpacity={0.12} />}
+      {lasso && <polygon points={lasso.map((p) => p.x + "," + p.y).join(" ")} stroke={blue} fill={blue} fillOpacity={0.12} strokeDasharray="4 3" />}
+      {gest?.kind === "erase" && (
+        <polyline points={gest.points!.map((p) => matrix.transformPoint(p)).map((p) => p.x + "," + p.y).join(" ")} stroke={red} strokeWidth={2} fill="none" strokeLinecap="round" />
       )}
     </svg>
   );
