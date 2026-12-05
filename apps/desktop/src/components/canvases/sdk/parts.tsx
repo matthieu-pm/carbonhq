@@ -69,6 +69,7 @@ import {
 import { canvasEditor, guideSlots, handles, hugePage, type CanvasEditorOptions, type Tool } from "./primitive";
 import { captureBoard } from "./captureBoard";
 import { intersects, paintBounds, type Area } from "./paintBounds";
+import { nextArea } from "./drawnArea";
 import { VectorTools } from "./VectorTools";
 import { changeShapeCount } from "../shapeTools";
 import { ancestorsOf, byId, childrenOf, inFlow, sized, soleLayer, update, type ShownRow } from "./doc";
@@ -538,20 +539,7 @@ function useDrawnArea(api: Api, board: RefObject<HTMLDivElement | null>) {
       if (!(w > 0 && h > 0)) return;
       const zoomed = api.viewport.get().zoom !== zoom;
       zoom = api.viewport.get().zoom;
-      const fresh = { left: v.left - w / 2, top: v.top - h / 2, right: v.right + w / 2, bottom: v.bottom + h / 2 };
-      setArea((a) => {
-        if (!a) return fresh;
-        const covers = a.left <= v.left && a.top <= v.top && a.right >= v.right && a.bottom >= v.bottom;
-        // Far larger than needed, as after zooming in from a fitted view: let go, or nothing is ever
-        // culled. Not mid-zoom: unmounting thousands of layers took a frame of 100ms or more per zoom
-        // step, for layers already off screen, so a zoom lets go once the camera is still (CBN-352).
-        // A pan lets go at once, since a huge page drawn whole pans at a few frames a second.
-        if (covers) return (settled || !zoomed) && (a.right - a.left > 3 * w || a.bottom - a.top > 3 * h) ? fresh : a;
-        // A zoom keeps what it drew while it grows, so a fast out-and-in mounts each layer once.
-        return zoomed
-          ? { left: Math.min(a.left, fresh.left), top: Math.min(a.top, fresh.top), right: Math.max(a.right, fresh.right), bottom: Math.max(a.bottom, fresh.bottom) }
-          : fresh;
-      });
+      setArea((a) => nextArea(a, v, { zoomed, settled }));
     };
     // A microtask rather than a frame: a hidden pane runs no frames, and checks pan in one. A
     // transition, so React draws a zoom-out's thousands of new layers over several frames rather

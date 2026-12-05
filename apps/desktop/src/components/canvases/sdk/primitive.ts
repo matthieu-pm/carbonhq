@@ -676,7 +676,8 @@ export const canvasEditor = definePrimitive({
     const drafted = new Map<string, string[]>();
     let lassoed: string[] = [];
     let marked = { selected: [] as string[], building: [] as string[] };
-    let ringed = new Set<string>();
+    let ringed = new Set<string>(),
+      ringedAt = 0;
     const unsubscribeDrafts = context.store.subscribe((_, __, changed) => {
       const s = get();
       for (const attr of ["selected", "building"] as const) {
@@ -688,7 +689,9 @@ export const canvasEditor = definePrimitive({
       }
       // A ring round a lassoed or building layer keeps one screen pixel, so those few layers take
       // the zoom themselves: on the world above them it restyled every layer per zoom step.
-      if (changed.some((k) => k === "viewport" || k === "building" || k === "lasso")) {
+      // A pan leaves the zoom alone, so it rewrites nothing.
+      if (changed.includes("building") || changed.includes("lasso") || (changed.includes("viewport") && s.viewport.zoom !== ringedAt)) {
+        ringedAt = s.viewport.zoom;
         const now = new Set([...s.building, ...(s.lasso?.keys ?? [])]);
         for (const key of ringed) if (!now.has(key)) element(key)?.style.removeProperty("--px");
         for (const key of now) element(key)?.style.setProperty("--px", 1 / s.viewport.zoom + "px");

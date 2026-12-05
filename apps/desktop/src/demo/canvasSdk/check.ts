@@ -1773,7 +1773,14 @@ export async function runChecks({
       const key = (k: string) => board.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
       type Sampled = { frames: { name: string; line?: number }[]; stacks: { frameId: number; parentId?: number }[]; samples: { stackId?: number }[] };
       const Sampler = (window as unknown as { Profiler?: new (o: object) => { stop(): Promise<Sampled> } }).Profiler;
-      const sampler = Sampler && new Sampler({ sampleInterval: 1, maxBufferSize: 200000 });
+      // Only the probe's preview server sends the Document-Policy that allows profiling; elsewhere
+      // the constructor throws, and the step measures without a profile.
+      let sampler: InstanceType<NonNullable<typeof Sampler>> | undefined;
+      try {
+        sampler = Sampler && new Sampler({ sampleInterval: 1, maxBufferSize: 200000 });
+      } catch {
+        sampler = undefined;
+      }
       const start = api().viewport.get();
       ok("large: zoom, wheel flick", true, await zoomGesture((out) => [0, 1, 2].forEach(() => wheel(out ? 100 : -100))));
       api().viewport.setViewport(start);
