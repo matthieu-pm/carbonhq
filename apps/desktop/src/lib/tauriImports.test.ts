@@ -40,6 +40,14 @@ describe("Tauri imports", () => {
         names: ["invoke"],
       },
       { source: 'const s = `${import("@tauri-apps/api/core")}`', names: ["import()"] },
+      {
+        source: 'const s = `${/[{]/.test(value)}import("@tauri-apps/api/core")`;',
+        names: [],
+      },
+      {
+        source: 'const n = 1 / 2;\nimport { invoke } from "@tauri-apps/api/core";',
+        names: ["invoke"],
+      },
     ];
     for (const entry of cases) {
       expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);

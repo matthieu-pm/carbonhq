@@ -174,7 +174,7 @@ function blankComments(stmt: string): string {
   return out;
 }
 
-/// Comments and string literals are not code. Returns `i` when `i` is code.
+/// Comments, strings and regular expressions are not code. Returns `i` when `i` is code.
 function skipNonCode(source: string, i: number): number {
   const c = source[i];
   const next = source[i + 1];
@@ -188,7 +188,7 @@ function skipNonCode(source: string, i: number): number {
     return Math.min(source.length, i + 2);
   }
   if (c === "'" || c === '"') return skipString(source, i);
-  return i;
+  return skipRegexLiteral(source, i);
 }
 
 function skipTemplateSpecifier(source: string, i: number): number {
@@ -202,6 +202,108 @@ function skipTemplateSpecifier(source: string, i: number): number {
     i++;
   }
   return i;
+}
+
+/// A `/…/` is a regular expression when the previous token cannot end an
+/// expression. Braces inside it are pattern text, so they must not move the
+/// `${…}` depth.
+const EXPR_KEYWORDS = new Set([
+  "await",
+  "case",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "extends",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+function skipRegexLiteral(source: string, i: number): number {
+  if (source[i] !== "/" || source[i + 1] === "/" || source[i + 1] === "*") return i;
+  if (!expectsRegex(source, i)) return i;
+  let j = i + 1;
+  let inClass = false;
+  let classStart = false;
+  while (j < source.length) {
+    const c = source[j];
+    if (c === "\\") {
+      j += 2;
+      classStart = false;
+      continue;
+    }
+    if (c === "\n" || c === "\r") return i;
+    if (inClass) {
+      if (classStart) classStart = c === "^";
+      else if (c === "]") inClass = false;
+      j++;
+      continue;
+    }
+    if (c === "[") {
+      inClass = true;
+      classStart = true;
+      j++;
+      continue;
+    }
+    if (c === "/") {
+      j++;
+      const seen = new Set<string>();
+      while (j < source.length && "dgimsuyv".includes(source[j]) && !seen.has(source[j])) {
+        seen.add(source[j]);
+        j++;
+      }
+      return j;
+    }
+    j++;
+  }
+  return i;
+}
+
+function expectsRegex(source: string, i: number): boolean {
+  let j = i - 1;
+  while (j >= 0) {
+    const c = source[j];
+    if (c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f") {
+      j--;
+      continue;
+    }
+    if (c === "/" && source[j - 1] === "*") {
+      j -= 2;
+      while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+      j--;
+      continue;
+    }
+    const lineStart = source.lastIndexOf("\n", j) + 1;
+    const lineComment = source.lastIndexOf("//", j);
+    if (lineComment >= lineStart) {
+      j = lineComment - 1;
+      continue;
+    }
+    break;
+  }
+  if (j < 0) return true;
+  const c = source[j];
+  if ((c === "+" || c === "-") && source[j - 1] === c) return false;
+  if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`" || c === "}") {
+    const word = identEndingAt(source, j);
+    return word !== null && EXPR_KEYWORDS.has(word);
+  }
+  return true;
+}
+
+function identEndingAt(source: string, j: number): string | null {
+  if (!/[A-Za-z0-9_$]/.test(source[j])) return null;
+  let start = j;
+  while (start > 0 && /[A-Za-z0-9_$]/.test(source[start - 1])) start--;
+  return source.slice(start, j + 1);
 }
 
 function skipString(source: string, i: number): number {
