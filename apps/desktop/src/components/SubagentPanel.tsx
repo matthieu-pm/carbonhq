@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { ChevronRight, Square } from "lucide-react";
 
-import BotAvatar from "@/components/BotAvatar";
+import SubagentAvatar from "@/components/SubagentAvatar";
 import EventRow from "@/components/chat/EventRow";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { compactTokens } from "@/lib/format";
 import { checklistHistory } from "@/lib/todos";
+import { runAvatarState } from "@/lib/subagentAvatars";
 import { subagentBrief } from "@/lib/tools";
 import type { SubagentRun } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
@@ -184,7 +185,7 @@ function RunRow({
             />
           )}
 
-          <BotAvatar seed={run.id} working={!run.done && live} />
+          <SubagentAvatar seed={run.id} state={runAvatarState(run, live)} />
 
           <span
             className={cn(
