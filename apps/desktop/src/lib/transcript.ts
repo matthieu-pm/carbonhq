@@ -386,13 +386,26 @@ export type MessageItem =
 /// out: it names the refused tool call, which this view never shows.
 const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted"]);
 
+/// Carbon's MCP proxy asking for a sign-in, worded as `report` in proxy.rs
+/// writes it, so keep the two in step. Sent once per server each time the
+/// agent starts, so an always-on chat would repeat it at every restart; a
+/// task's chat folds it away with the turn. Matched whole, so a server that
+/// failed some other way still says so.
+const MCP_SIGN_IN = /^MCP server ‘[^’]+’: Sign in to this server in Settings → MCP\.$/;
+
+/// Whether an event is the MCP sign-in notice the messages view leaves out.
+function isMcpSignIn({ payload }: AgentEvent): boolean {
+  return payload.type === "notice" && MCP_SIGN_IN.test(payload.text.trim());
+}
+
 /// A turn's rows with every tool call taken out, in the order they happened.
 ///
 /// Every assistant message stays, each in its own place, so nothing folds.
 /// What a tool made stays too: images in a result, a `record stop`'s video,
 /// and a generated image. A recording a message names is left to that message,
 /// which plays it under the path, or it would play twice. Reasoning and the
-/// checklist go with the tools, being the agent's working, not its words.
+/// checklist go with the tools, being the agent's working, not its words, and
+/// so does the MCP sign-in notice.
 export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>): MessageItem[] {
   // Surface cards gather calls from across the turn, so a flat walk of `work`
   // is out of order; `seq` puts it back.
@@ -414,7 +427,7 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
     const stop = recordStopId(event);
     if (payload.type === "assistant_text") {
       items.push({ kind: "text", key: event.id, text: payload.text });
-    } else if (MESSAGE_EVENTS.has(payload.type)) {
+    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpSignIn(event)) {
       items.push({ kind: "event", key: event.id, event });
     } else if (payload.type === "tool_call_completed") {
       addMedia(event.id, payload.result.images.map((image) => ({ image })));

@@ -1439,6 +1439,34 @@ describe("messageView", () => {
     expect(rows(log)).toEqual(["event notice", "event user_message", "event error", "text Answered both."]);
   });
 
+  /// Sent at every agent start, so an always-on chat would repeat it; any
+  /// other MCP failure, and any other notice, still shows.
+  it("hides the MCP sign-in notice and nothing else", () => {
+    const notice = (seq: number, text: string) => event(seq, { type: "notice", text, model: null } as AgentEventPayload);
+    const log = [
+      prompt(0, "go", false),
+      notice(1, "MCP server ‘notion’: Sign in to this server in Settings → MCP."),
+      notice(2, "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session."),
+      notice(3, "MCP server ‘figma’: Sign in to this server in Settings → MCP."),
+      event(4, { type: "error", message: "Boom" } as AgentEventPayload),
+      notice(5, "The model refused this request."),
+      text(6, "Hi."),
+      completed(7, "Hi."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    expect(messageView(turns[0], resultByCallId).flatMap((item) =>
+      item.kind === "event" && item.event.payload.type === "notice" ? [item.event.payload.text] : item.kind === "event" ? [item.event.payload.type] : [],
+    )).toEqual([
+      "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session.",
+      "error",
+      "The model refused this request.",
+    ]);
+    // The task view still has every notice to fold and draw.
+    const notices = turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "notice");
+    expect(notices).toHaveLength(4);
+    expect(segmentWork(turns[0])[0].rows).toBe(5);
+  });
+
   it("ends a failed turn on the red row, without the text it repeats", () => {
     const log = [prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), text(3, "Not logged in"), failed(4, "Not logged in")];
     expect(rows(log)).toEqual(["event turn_completed"]);
