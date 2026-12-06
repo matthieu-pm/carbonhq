@@ -44,7 +44,7 @@ struct Atom {
     /// Fallback only: the live name is `AGENTS.md`'s heading, which the Atom
     /// may rewrite itself while it learns its role.
     name: String,
-    /// Seed for the crew character drawn as its face.
+    /// An explicit model or a seed for an automatically assigned look.
     look: String,
     harness: Harness,
     session_id: String,
@@ -562,7 +562,7 @@ async fn create_atom(service: &Service, template_id: &str, harness: Harness, tim
     let mut atom = Atom {
         id: Uuid::now_v7().to_string(),
         name: String::new(),
-        look: Uuid::new_v4().to_string(),
+        look: format!("auto-{}", Uuid::new_v4()),
         harness,
         session_id: Uuid::now_v7().to_string(),
         template: Some(t.id.into()),
@@ -945,9 +945,20 @@ pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
 
 /// A new face: another seed for the same character set.
 pub(crate) async fn change_look(id: String) -> Result<(), Fail> {
+    set_look(id, format!("auto-{}", Uuid::new_v4())).await
+}
+
+/// Looks are opaque to the server so a client can add artwork independently.
+pub(crate) async fn set_look(id: String, look: String) -> Result<(), Fail> {
+    if look.is_empty()
+        || look.len() > 64
+        || !look.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(anyhow!("Invalid Atom look.").into());
+    }
     Ok(service()?
         .update(|s| {
-            atom_mut(s, &id)?.look = Uuid::new_v4().to_string();
+            atom_mut(s, &id)?.look = look;
             Ok(())
         })
         .await?)

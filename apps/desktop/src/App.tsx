@@ -265,6 +265,7 @@ function App() {
     sessions,
     sessionIndexItems,
     statusBySession,
+    workingBySession,
     askingSessions,
     archivedShown,
     archivedRequested,
@@ -3601,6 +3602,7 @@ function App() {
             onSelect={setSelectedAtomId}
             tasks={atomTasks}
             status={atomStatus}
+            thinking={(id) => !!workingBySession[id]}
             asking={askingSessions}
             chat={atomChat}
             composer={atomComposer}

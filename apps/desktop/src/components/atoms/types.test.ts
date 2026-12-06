@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isAtomSession } from "./types";
+import { atomPresence, isAtomSession } from "./types";
 
 const id = "01a2485b-e7bc-7623-9b50-40e739b2304f";
 
@@ -16,5 +16,26 @@ describe("isAtomSession", () => {
   it("leaves an ordinary project alone", () => {
     expect(isAtomSession({ projectPath: "/Users/a/code/atoms" }, "/Users/a/.carbon/atoms")).toBe(false);
     expect(isAtomSession({ projectPath: "/Users/a/code/atoms/not-an-id" }, null)).toBe(false);
+  });
+});
+
+describe("atomPresence", () => {
+  const running = [{ waiting: false, running: true }];
+  const asking = [{ waiting: true, running: true }];
+
+  it("prioritizes an open question on either chat", () => {
+    expect(atomPresence("in_progress", true, true, running)).toBe("blocked");
+    expect(atomPresence("completed", false, false, asking)).toBe("blocked");
+  });
+
+  it("follows the Atom's turn before its delegated work", () => {
+    expect(atomPresence("in_progress", true, false, running)).toBe("thinking");
+    expect(atomPresence("in_progress", false, false, running)).toBe("working");
+    expect(atomPresence("idle", false, false, running)).toBe("waiting");
+  });
+
+  it("drops a stale thinking signal once the turn settles", () => {
+    expect(atomPresence("completed", true, false, [])).toBe("done");
+    expect(atomPresence("idle", true, false, [])).toBe("idle");
   });
 });

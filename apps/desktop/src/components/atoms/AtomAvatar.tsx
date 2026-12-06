@@ -1,0 +1,83 @@
+import { memo, useLayoutEffect, useRef } from "react";
+
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { avatarSeed } from "@/lib/avatarSeed";
+import { atomLook } from "./looks";
+import { molecule } from "./molecule";
+import type { AtomPresence } from "./types";
+import "./AtomAvatar.css";
+
+export const ATOM_PRESENCE_LABEL = {
+  idle: "Idle", thinking: "Thinking", working: "Working", waiting: "Waiting for a task to finish",
+  blocked: "Blocked · needs your input", done: "Done",
+} satisfies Record<AtomPresence, string>;
+
+/// A saved look uses the same model in the roster and chat header.
+export default memo(function AtomAvatar({ look, presence, size }: {
+  look: string; presence: AtomPresence; size: number;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const target = useRef(presence);
+  const repaint = useRef<() => void>(undefined);
+  const model = atomLook(look);
+  const seed = look === model ? 0 : avatarSeed(look);
+
+  useLayoutEffect(() => {
+    target.current = presence;
+    repaint.current?.();
+  }, [presence]);
+
+  useLayoutEffect(() => {
+    const host = canvas.current;
+    const ctx = host?.getContext("2d");
+    if (!host || !ctx) return;
+    const paint = molecule(model, seed, target.current, size);
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = true;
+    let frame = 0;
+    let last = 0;
+
+    const draw = (now: number) => {
+      frame = 0;
+      if (!visible || document.hidden) { last = 0; return; }
+      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      last = now;
+      const pixels = Math.round(size * devicePixelRatio);
+      if (host.width !== pixels || host.height !== pixels) {
+        host.width = host.height = pixels;
+      }
+      ctx.clearRect(0, 0, pixels, pixels);
+      const moving = paint(ctx, target.current, dt, motion.matches);
+      if (moving) frame = requestAnimationFrame(draw);
+      else last = 0;
+    };
+    function wake() {
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; wake(); });
+    observer.observe(host);
+    motion.addEventListener("change", wake);
+    window.addEventListener("resize", wake);
+    document.addEventListener("visibilitychange", wake);
+    repaint.current = wake;
+    draw(performance.now());
+    return () => {
+      repaint.current = undefined;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      motion.removeEventListener("change", wake);
+      window.removeEventListener("resize", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [model, seed, size]);
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <canvas ref={canvas} role="img" aria-label={ATOM_PRESENCE_LABEL[presence]} data-presence={presence} data-model={model}
+          className="atom-avatar shrink-0" style={{ width: size, height: size }} />
+      </TooltipTrigger>
+      <TooltipContent>{ATOM_PRESENCE_LABEL[presence]}</TooltipContent>
+    </Tooltip>
+  );
+});
