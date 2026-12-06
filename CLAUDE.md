@@ -4,26 +4,33 @@ File give Claude Code (claude.ai/code) guidance for work with code in this repo.
 
 ## Working practices
 
-**Product work = Linear issue, before first edit.** Feature, bug fix, UX change, refactor. Plan freely without one; create the issue in Linear before editing code. Existing issue = use that one.
+**Product work = GitHub issue, before first edit.** Feature, bug fix, UX change, refactor. Plan freely without one; create the issue before editing code. Existing issue = use that one.
+
+**Issues live on GitHub, in `matthieu-pm/carbonhq`, never in Linear.** Linear's free workspace is full and take no new issue. `CBN-`/`DRA-` ids across this file and the code = Linear history, still fine to cite, never to add to. Create with `gh issue create -R matthieu-pm/carbonhq --assignee matthieu-pm --label <bug|enhancement> --body-file <file>`. Assign every issue to `matthieu-pm`.
 
 **Housekeeping take no issue.** CLAUDE.md, plan note, tooling config — thing changing how we work, not what ship. Issue there = noise.
 
 **Minor update take no issue either.** Tooltip wording, copy tweak, one-line prompt change. Several small thing landing in one PR = one issue at most, never one each.
 
-**Description over ~1000 character open with `## TLDR for human`, closed by `---`.** One line per thing worked on, even when only one. Shorter description need none.
+**Issue and PR body follow one shape.** Title = plain sentence saying what change, no prefix. Body:
 
-**Keep the Linear issue's status current.** Use the team's workflow for work in progress, review and completion. Put the Linear identifier and URL in the PR body, since the worktree branch is `worktree-<name>` minted by the CLI and carries no issue id. Mark the issue complete after the PR merges. **Exception: work pushed straight to `main`.** Mark the issue complete after the push.
+1. Over ~1000 character → open with `## TLDR for human`, one line per thing worked on even when only one, closed by `---`. Shorter body need none.
+2. What change and why, for a person — short sentences, one term per concept.
+3. `## Done when` — what a reader check to call it finished. Issue only.
+4. Agent detail (file list, plan, repro log) last, folded in `<details><summary>Agent notes</summary> … </details>`, so it never crowd the human part.
+
+A bare `@name` notifies that GitHub user: write one only to ping a real login on purpose.
+
+**Keep the issue's state current.** PR body carry `Closes #N`, since the worktree branch is `worktree-<name>` minted by the CLI and carries no issue id; merging then closes the issue. **Exception: work pushed straight to `main`.** Close it after the push with `gh issue close N -R matthieu-pm/carbonhq --comment "<commit or summary>"`.
 
 **Default road = work → test → ready PR.**
 
 1. Do the work, then test it for real — run it, not just compile it.
 2. Commit, push, open the PR **ready**.
 
-**Create issues in Carbon's Linear team and project. Assign every issue to Matthieu.** GitHub repository `matthieu-pm/carbonhq` still holds the code and PRs.
+**A session working an issue links it**: `carbon issue link matthieu-pm/carbonhq#N --title "<title>" --url "<issue-url>"` — full `owner/repo#N`, never bare `#N`.
 
-**A session working a Linear issue links it**: `carbon issue link TEAM-123 --title "<title>" --url "<linear-issue-url>"`. Use the issue's actual Linear identifier.
-
-Linear unavailable or not connected → say so, then carry on with the work. Tell the reader at the end which issue still needs creating.
+`gh` unavailable or not signed in → say so, then carry on with the work. Tell the reader at the end which issue still needs creating.
 
 **Don't commit unprompted.** Stage + describe change, then wait — even when finished and passing. Asked = approval for that commit only, not ones after. Same for `git push`, branches, anything rewriting history.
 
