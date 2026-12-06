@@ -161,6 +161,15 @@ export default function AtomsPage(props: AtomsPageProps) {
   );
 }
 
+/// Gives a cut-off label its full text on hover, and a label that fits none,
+/// so a title already shown whole grows no tooltip. Read at hover time, since
+/// whether it fits moves with the window.
+function titleIfTruncated(event: React.PointerEvent<HTMLElement>) {
+  const el = event.currentTarget;
+  if (el.scrollWidth > el.clientWidth) el.title = el.textContent ?? "";
+  else el.removeAttribute("title");
+}
+
 function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProps & {
   atom: Atom; childTasks: AtomTask[]; presence: AtomPresence;
 }) {
@@ -185,17 +194,20 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
           <div role="status" className="mx-auto mb-2 w-full max-w-3xl px-4">
             <div className="rounded-xl border border-border bg-card px-3 py-2 shadow-(--shadow-card)">
               <p className="mb-1 text-ui font-medium">Waiting on you</p>
-              <ul className="grid gap-0.5">
+              {/* `minmax(0, 1fr)`, not the implicit `auto` track: a nowrap title
+                  gives the row a min-content of its full length, and an `auto`
+                  track grows to it past the card whatever `truncate` says. */}
+              <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
                 {waiting.map((t) => (
-                  <li key={t.item.sessionId}>
+                  <li key={t.item.sessionId} className="min-w-0">
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-muted/50"
+                      className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-muted/50"
                       onClick={() => props.onOpenSession(t.item.sessionId)}
                     >
                       <span className="size-1.5 shrink-0 rounded-full bg-accent-command" />
-                      <span className="min-w-0 flex-1 truncate">{t.item.title}</span>
-                      <span className="text-muted-foreground">Open</span>
+                      <span className="min-w-0 flex-1 truncate" onPointerEnter={titleIfTruncated}>{t.item.title}</span>
+                      <span className="shrink-0 text-muted-foreground">Open</span>
                     </button>
                   </li>
                 ))}
