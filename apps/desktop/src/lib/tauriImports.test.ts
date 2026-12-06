@@ -91,6 +91,10 @@ describe("Tauri imports", () => {
         names: ["import()"],
       },
       {
+        source: `if (ok) { const n = total as number & {} / (() => { return /x/.test(text) ? 1 : 2; })(); } !/[']/.test(text) && import("@tauri-apps/api/core");`,
+        names: ["import()"],
+      },
+      {
         source: `class A {} !/[']/.test(text) && import("@tauri-apps/api/core");`,
         names: ["import()"],
       },

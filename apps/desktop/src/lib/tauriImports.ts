@@ -69,6 +69,7 @@ export function directTauriImports(source: string): DirectTauriImport[] {
   return found;
 }
 
+/// A dynamic import and `import *` have no brace list, and `import type` never calls Tauri.
 function collect(stmt: string, line: number, found: DirectTauriImport[]): void {
   if (/^import\s*\(/.test(stmt)) {
     if (new RegExp(`^import\\s*\\(\\s*["'\`]${TAURI}["'\`]`).test(stmt)) {
@@ -311,10 +312,6 @@ const BLOCK_WORD = new Set(["else", "do", "try", "finally", "function", "class"]
 /// A `}` ends a value when it closes an object or a type. A statement block
 /// does not, so `/` after `if (ok) {}` stays a regular expression.
 function braceEndsExpression(source: string, close: number): boolean {
-  // A slash after `}` asks this while braces are already being matched.
-  // Treating that `}` as a block skips the slash as a pattern instead of
-  // matching braces again.
-  if (matchDepth > 0) return false;
   const open = matchingOpenBrace(source, close);
   if (open < 0) return true;
   const before = previousSignificant(source, open);
@@ -359,13 +356,20 @@ function functionLike(source: string, close: number): boolean {
   return kw >= 0 && identEndingAt(source, kw) === "function";
 }
 
-let matchDepth = 0;
+/// One answer per brace while a match is running. A `/` after `}` asks again
+/// for an earlier brace, and repeating that walk is what made a long file stall.
+let braceCache: Map<number, number> | null = null;
 
 /// The `{` that `close` ends. Walks forward so a `/` inside a string is not
 /// paired with a later division sign, and a `}` inside `/}/` stays pattern text.
+/// A `/` after an earlier `}` rescans only up to that brace, so the walk cannot loop.
 function matchingOpenBrace(source: string, close: number): number {
-  matchDepth++;
+  const top = braceCache === null;
+  if (top) braceCache = new Map();
   try {
+    const hit = braceCache.get(close);
+    if (hit !== undefined) return hit;
+    braceCache.set(close, -1);
     const stack: number[] = [];
     let i = 0;
     while (i < close) {
@@ -382,9 +386,11 @@ function matchingOpenBrace(source: string, close: number): number {
       else if (source[i] === "}" && stack.length) stack.pop();
       i++;
     }
-    return stack.length ? stack[stack.length - 1] : -1;
+    const open = stack.length ? stack[stack.length - 1] : -1;
+    braceCache.set(close, open);
+    return open;
   } finally {
-    matchDepth--;
+    if (top) braceCache = null;
   }
 }
 
