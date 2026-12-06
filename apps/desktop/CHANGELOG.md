@@ -33,6 +33,17 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.3 · 2026-12-06 · beta · notify
+
+### Fixed
+
+- **Every install gets updates.** There is no stable release yet, so the Beta updates setting is gone and Carbon always checks the beta channel. Before, turning it off meant no updates at all.
+- **Settings → Changelog shows the latest release** each time you open it, instead of the list from when the app started.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.2 · 2026-12-06 · beta · notify
 
 ### New
