@@ -1671,9 +1671,10 @@ body.session-drag * {
   z-index: 1;
 }
 
-/* Unlayered, so the rule above outweighs Tailwind's `z-10` on the tab in hand. */
+/* Unlayered, so the rule above outweighs Tailwind's `z-10` on the tab in hand;
+   above the lit tab too, or a tab dragged across it slides under its fill. */
 .tab-strip[data-held] {
-  z-index: 10;
+  z-index: 20;
 }
 
 .tab-strip::before {
@@ -1770,4 +1771,11 @@ body.session-drag * {
   &::after {
     background: none;
   }
+}
+
+/* A page's ink only once the tab draws its own fill: mid-glide it sits on the
+   frame, where a dark page's white label would vanish in light mode. */
+.tab-strip[data-lit][data-tinted]:not([data-morphing]) {
+  --foreground: var(--tab-fg);
+  --muted-foreground: var(--tab-muted);
 }

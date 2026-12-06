@@ -114,6 +114,18 @@ type Item = {
 /// lit tab wears the card too and still runs into the row.
 const CARD_FILL = { ["--tab-fill" as string]: "var(--card)" } as React.CSSProperties;
 
+/// A lit tab's fill and page ink, under names of its own: App.css lets the ink
+/// in only once the tab draws its fill, so mid-glide a white label never sits
+/// on the light frame.
+function litStyle(fill: React.CSSProperties) {
+  const vars = fill as Record<string, string | undefined>;
+  return {
+    ["--tab-fill" as string]: vars["--tab-fill"],
+    ["--tab-fg" as string]: vars["--foreground"],
+    ["--tab-muted" as string]: vars["--muted-foreground"],
+  } as React.CSSProperties;
+}
+
 /// The titlebar as a browser's tab strip.
 ///
 /// One row the reader arranges however they like: the session's chat, its
@@ -423,11 +435,13 @@ export default function ViewTabs({
   return (
     // Aligned on every row, not a lone tab alone: aligned only when alone, the
     // row slid across on every switch between one tab and several.
-    <TabStrip listRef={drag.list} visible={active} alignX={alignX}>
+    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset>
       {drag.shown.map((item, i) => (
         <ItemTab
           // Per session, so a rename left open does not follow the reader.
-          key={item.key === "chat" ? `chat:${sessionId}` : item.key}
+          // Per session, so a switch remounts the row rather than gliding the
+          // lit tab as if the reader had picked one.
+          key={`${item.key}:${sessionId}`}
           icon={item.icon}
           overlay={item.overlay}
           fill={item.fill}
@@ -605,8 +619,9 @@ export function ItemTab({
       onPointerDown={onPointerDown}
       // Its ink and `--tab-fill` alone: `tab-strip` paints the fill, under the
       // edge its border carries.
-      style={{ transform, ...(lit && fill ? { ...fill, background: undefined } : null) }}
+      style={{ transform, ...(lit && fill ? litStyle(fill) : null) }}
       data-lit={lit ? "" : undefined}
+      data-tinted={lit && (fill as Record<string, unknown> | undefined)?.["--foreground"] ? "" : undefined}
       data-held={strip && held ? "" : undefined}
       className={cn(
         "group relative flex cursor-default items-center gap-1.5 pl-2 text-ui select-none",

@@ -45,10 +45,13 @@ function waterFrames(a: { left: number; width: number }, b: { left: number; widt
 /// The row starts 10px before its first tab, padded back, so the lit tab's
 /// left flare is not clipped. That strip can reach over the sidebar toggle,
 /// so the row passes pointers through and only its children take them.
+const aligned = (alignX: number) => `max(-10px, calc(${alignX}px - 10px - var(--tabs-lead)))`;
+
 export default function TabStrip({
   listRef,
   visible = true,
   alignX = 0,
+  railInset = false,
   label,
   children,
 }: {
@@ -58,6 +61,9 @@ export default function TabStrip({
   /// header's own flow. Worked out in CSS from `--tabs-lead`, never measured:
   /// a layout read per render forced a full layout on every session switch.
   alignX?: number;
+  /// Snap to the rail's edge when the main rail is narrow (`--view-tabs-inset`).
+  /// The view strip alone does, as before this row was shared.
+  railInset?: boolean;
   label?: string;
   children: ReactNode;
 }) {
@@ -83,12 +89,17 @@ export default function TabStrip({
     const now = box.querySelector<HTMLElement>(":scope > [data-lit]:not(.tab-ghost)");
     const before = lit.current;
     lit.current = now;
+    // A tab taken in hand mid-trip leaves the slot the shape is flying to.
+    if (box.querySelector("[data-held]")) {
+      settle();
+      return;
+    }
     if (!now || !before || now === before) return;
     const running = morph.current;
     // From wherever the shape is mid-trip, or the tab left; one closed has
     // nowhere to come from.
     const from = running ? shape : before.isConnected ? before : null;
-    if (!from || box.querySelector("[data-held]") || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!from || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       settle();
       return;
     }
@@ -107,7 +118,12 @@ export default function TabStrip({
     now.setAttribute("data-morphing", "");
     shape.setAttribute("data-on", "");
     const anim = shape.animate(
-      waterFrames({ left: a.left - row.left, width: a.width }, { left: b.left - row.left, width: b.width }),
+      // The row clips but can still be scrolled, by focus landing on a clipped
+      // tab; `left` is laid out in the scrolled content.
+      waterFrames(
+        { left: a.left - row.left + box.scrollLeft, width: a.width },
+        { left: b.left - row.left + box.scrollLeft, width: b.width },
+      ),
       { duration: MORPH_MS, easing: "linear", fill: "forwards" },
     );
     morph.current = { anim, target: now };
@@ -139,7 +155,11 @@ export default function TabStrip({
       )}
       style={{
         marginLeft:
-          alignX > 0 ? `var(--view-tabs-inset, max(-10px, calc(${alignX}px - 10px - var(--tabs-lead))))` : "-10px",
+          alignX > 0
+            ? railInset
+              ? `var(--view-tabs-inset, ${aligned(alignX)})`
+              : aligned(alignX)
+            : "-10px",
       }}
     >
       <InStrip.Provider value>{children}</InStrip.Provider>
