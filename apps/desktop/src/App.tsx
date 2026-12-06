@@ -939,12 +939,13 @@ function App() {
 
   // The chat derives this too, but the panel and the header count need it here
   // and the memo makes the second pass free.
-  const { subagents, resultByCallId, todos: sessionTodos } = useMemo(
+  const { subagents, commandTaskIds, resultByCallId, todos: sessionTodos } = useMemo(
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
     () => buildTranscript(selectedSession?.events ?? [], busy, liveTaskIds),
     [selectedSession?.events, busy, liveTaskIds],
   );
+  const hasBackgroundTasks = backgroundTasks.some((task) => !commandTaskIds.has(task.taskId));
 
   // What the composer's handoff row draws itself from, and — one line down —
   // which branch the pull requests are looked up by. Read on the same falling
@@ -1541,7 +1542,7 @@ function App() {
   // sections having something is enough to draw it.
   const hasMoreTab =
     subagents.length > 0 ||
-    backgroundTasks.length > 0 ||
+    hasBackgroundTasks ||
     sessionTodos !== null ||
     sessionAttachments.length > 0;
 
@@ -3613,7 +3614,7 @@ function App() {
     </EmbeddedCanvas.Provider>,
     more: <MorePanel todos={sessionTodos} live={busy} media={sessionAttachments} sessionId={shownSession.sessionId}
       subagents={{ runs: subagents, selectedId: selectedSubagentId, resultByCallId,
-        live: busy || backgroundTasks.length > 0, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
+        live: busy || hasBackgroundTasks, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
     pr: <PrPanel branch={prBranch} cwd={shownSession.cwd} {...pullRequests} />,
     docs: <DocsPanel sessionId={selectedSessionId} active={visibleTool("docs")} />,
     plan: <PlanPanel sessionId={selectedSessionId} />,

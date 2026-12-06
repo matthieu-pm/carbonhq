@@ -264,10 +264,11 @@ function ChatImpl({
     if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX);
   };
 
-  const { events, turns, subagentById, resultByCallId, editsByCallId, pendingAsks, needsEarlierTasks } = useMemo(
+  const { events, turns, subagentById, commandTaskIds, resultByCallId, editsByCallId, pendingAsks, needsEarlierTasks } = useMemo(
     () => buildTranscript(session?.events ?? [], busy, liveTaskIds),
     [session?.events, busy, liveTaskIds],
   );
+  const shownTaskCount = backgroundTaskCount - [...commandTaskIds].filter((id) => liveTaskIds?.has(id)).length;
 
   const cards = useLingeringCards(pendingAsks);
   const reviewState = useIssueReview(session?.sessionId ?? null, active);
@@ -836,9 +837,9 @@ function ChatImpl({
               onSendNow={session.harness === "fx" && active ? onSendNow : undefined}
             />
 
-            {backgroundTaskCount > 0 && (
+            {shownTaskCount > 0 && (
               <BackgroundTasksIndicator
-                count={backgroundTaskCount}
+                count={shownTaskCount}
                 agentIds={[...subagentById.values()]
                   .filter((run) => !run.done && run.taskId !== null && liveTaskIds?.has(run.taskId))
                   .map((run) => run.id)}

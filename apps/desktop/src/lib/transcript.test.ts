@@ -440,7 +440,7 @@ describe("subagent runs", () => {
 
   it("carries the task id the stop control needs, not the spawning call's", () => {
     const { subagents } = buildTranscript(
-      [callStarted(0, "toolu_1"), started(1, "toolu_1", "a34397eb")],
+      [callStarted(0, "toolu_1", {}, "Task"), started(1, "toolu_1", "a34397eb")],
       true,
     );
 
@@ -455,9 +455,9 @@ describe("subagent runs", () => {
   it("lists the newest run first", () => {
     const { subagents, subagentById } = buildTranscript(
       [
-        callStarted(0, "toolu_1"),
+        callStarted(0, "toolu_1", {}, "Task"),
         started(1, "toolu_1", "task-a"),
-        callStarted(2, "toolu_2"),
+        callStarted(2, "toolu_2", {}, "Task"),
         started(3, "toolu_2", "task-b"),
       ],
       true,
@@ -473,7 +473,7 @@ describe("subagent runs", () => {
   it("leaves the task id null until a lifecycle event names it", () => {
     const { subagents } = buildTranscript(
       [
-        callStarted(0, "toolu_1"),
+        callStarted(0, "toolu_1", {}, "Task"),
         lifecycle(1, "toolu_1", {
           type: "assistant_text",
           block: null,
@@ -607,7 +607,7 @@ describe("a call whose background task the child still holds", () => {
   /// finished" in the gap before the report-back turn brings its result.
   it("stays pending after the turn ends", () => {
     const { resultByCallId } = buildTranscript(
-      [prompt(0, "go", false), callStarted(1, "c1"), spawn(2, "c1", "t1"), completed(3)],
+      [prompt(0, "go", false), callStarted(1, "c1", {}, "Task"), spawn(2, "c1", "t1"), completed(3)],
       false,
       new Set(["t1"]),
     );
@@ -619,7 +619,7 @@ describe("a call whose background task the child still holds", () => {
   /// child still holds is the exception: the prompt proves nothing about it.
   it("survives a later prompt too", () => {
     const { resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2), prompt(3, "next", false)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2), prompt(3, "next", false)],
       true,
       new Set(["t1"]),
     );
@@ -639,7 +639,7 @@ describe("a call whose background task the child still holds", () => {
       } as AgentEventPayload);
 
     const { subagentById } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), answered(2, "c1"), callStarted(3, "c2"), spawn(4, "c2", "t2")],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), answered(2, "c1"), callStarted(3, "c2", {}, "Task"), spawn(4, "c2", "t2")],
       true,
       new Set(["t1", "t2"]),
     );
@@ -652,7 +652,7 @@ describe("a call whose background task the child still holds", () => {
   /// answered, the child died.
   it("does not read an abandoned run as background", () => {
     const { subagentById, resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2)],
       false,
     );
 
@@ -663,7 +663,7 @@ describe("a call whose background task the child still holds", () => {
   /// And with the task gone, the ordinary rule is back.
   it("is abandoned once the task drains", () => {
     const { resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2)],
       false,
     );
 
@@ -689,7 +689,7 @@ describe("a call whose background task the child still holds", () => {
         },
       } as AgentEventPayload);
 
-    const log = [callStarted(0, "c1"), spawn(1, "c1", "t1"), answered(2, "c1")];
+    const log = [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), answered(2, "c1")];
 
     expect(buildTranscript(log, true, new Set(["t1"])).subagentById.get("c1")?.done).toBe(false);
     expect(buildTranscript(log, true, new Set()).subagentById.get("c1")?.done).toBe(true);
@@ -748,7 +748,7 @@ describe("a call whose background task the child still holds", () => {
       const { subagentById } = buildTranscript([fxCall(0, "c1"), fxSpawn(1, "c1")], true);
       expect(subagentById.get("c1")?.inline).toBe(true);
 
-      const claude = buildTranscript([callStarted(0, "c2"), spawn(1, "c2", "t1")], true);
+      const claude = buildTranscript([callStarted(0, "c2", {}, "Task"), spawn(1, "c2", "t1")], true);
       expect(claude.subagentById.get("c2")?.inline).toBe(false);
     });
 
@@ -758,6 +758,58 @@ describe("a call whose background task the child still holds", () => {
     it("names no task, so nothing offers to stop it", () => {
       const { subagentById } = buildTranscript([fxCall(0, "c1"), fxSpawn(1, "c1")], true);
       expect(subagentById.get("c1")?.taskId).toBeNull();
+    });
+  });
+
+  /// Claude Code registers a foreground `Bash` as a task once it runs a few
+  /// seconds. That is a command, not a subagent: one session read "47 done"
+  /// where it had spawned one agent.
+  describe("from a foreground command", () => {
+    const bash = (seq: number, callId: string, input: Record<string, unknown> = {}): AgentEvent =>
+      event(seq, { type: "tool_call_started", callId, name: "Bash", toolType: "shell", input, rawInput: null, title: null } as AgentEventPayload);
+    const result = (seq: number, callId: string, structured: Record<string, unknown> | null = null): AgentEvent =>
+      event(seq, {
+        type: "tool_call_completed",
+        callId,
+        result: { text: "", isError: false, structured, exitCode: null, durationMs: null, images: [] },
+      } as AgentEventPayload);
+
+    it("is no run, and groups with the commands around it", () => {
+      const log = [
+        prompt(0, "go", false),
+        bash(1, "b1"), spawn(2, "b1", "t1"), result(3, "b1"),
+        bash(4, "b2"), result(5, "b2"),
+        bash(6, "b3"), spawn(7, "b3", "t3"), result(8, "b3"),
+        completed(9),
+      ];
+      const { subagents, subagentById, commandTaskIds, turns } = buildTranscript(log, false);
+
+      expect(subagents).toHaveLength(0);
+      expect(subagentById.size).toBe(0);
+      expect(commandTaskIds).toEqual(new Set(["t1", "t3"]));
+      const groups = turns[0].work.filter(isToolGroup);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].calls).toHaveLength(3);
+    });
+
+    it("is no run while it is still running", () => {
+      const { subagents, commandTaskIds } = buildTranscript(
+        [bash(0, "b1"), spawn(1, "b1", "t1")], true, new Set(["t1"]));
+      expect(subagents).toHaveLength(0);
+      expect(commandTaskIds).toEqual(new Set(["t1"]));
+    });
+
+    it("is a run once the CLI moves it to the background", () => {
+      const { subagentById, commandTaskIds } = buildTranscript(
+        [bash(0, "b1"), spawn(1, "b1", "t1"), result(2, "b1", { backgroundTaskId: "t1" })], true, new Set(["t1"]));
+      expect(subagentById.get("b1")?.background).toBe(true);
+      expect(commandTaskIds.size).toBe(0);
+    });
+
+    it("leaves a command asked to run in the background a run", () => {
+      const { subagentById } = buildTranscript(
+        [bash(0, "b1", { run_in_background: true }), spawn(1, "b1", "t1")], true, new Set(["t1"]));
+      expect(subagentById.has("b1")).toBe(true);
     });
   });
 });
