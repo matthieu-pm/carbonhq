@@ -39,6 +39,11 @@ describe("agent binaries", () => {
     expect(bareAgentSpawns(source)).toEqual([{ line: 7, name: "pi" }]);
   });
 
+  it("still sees a call after a character literal that holds a quote", () => {
+    const source = `let quote = '"'; let child = Command::new("claude");`;
+    expect(bareAgentSpawns(source)).toEqual([{ line: 1, name: "claude" }]);
+  });
+
   it("spawns claude, codex, pi, fx, grok and gh through binpath", () => {
     const hits = rustFiles(rustDir).flatMap((path) =>
       bareAgentSpawns(readFileSync(path, "utf8")).map(

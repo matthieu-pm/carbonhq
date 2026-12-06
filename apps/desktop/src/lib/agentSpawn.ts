@@ -64,6 +64,8 @@ function skipNonCode(source: string, i: number): number {
   }
   const raw = rawStringEnd(source, i);
   if (raw !== -1) return raw;
+  const charLit = charOrLifetimeEnd(source, i);
+  if (charLit !== -1) return charLit;
   if (c === '"') {
     i++;
     while (i < source.length) {
@@ -78,6 +80,31 @@ function skipNonCode(source: string, i: number): number {
     return i;
   }
   return i;
+}
+
+/// End of a `'x'`, `'"'`, `'\n'` or `'lifetime` starting at `i`, or -1.
+/// A character's quote must not open a string and hide the rest of the line.
+function charOrLifetimeEnd(source: string, i: number): number {
+  if (source[i] !== "'") return -1;
+  if (i > 0 && /[A-Za-z0-9_]/.test(source[i - 1])) return -1;
+  const next = source[i + 1];
+  if (next === undefined) return -1;
+  if (/[A-Za-z_]/.test(next)) {
+    let j = i + 2;
+    while (j < source.length && /[A-Za-z0-9_]/.test(source[j])) j++;
+    return j;
+  }
+  if (next === "\\") {
+    let j = i + 2;
+    if (source[j] === "x") j = i + 5;
+    else if (source[j] === "u" && source[j + 1] === "{") {
+      j += 2;
+      while (j < source.length && source[j] !== "}") j++;
+      j++;
+    } else j++;
+    return source[j] === "'" ? j + 1 : -1;
+  }
+  return source[i + 2] === "'" ? i + 3 : -1;
 }
 
 /// End index of a raw string starting at `i`, or -1 when `i` is not one.
