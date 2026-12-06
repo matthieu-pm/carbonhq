@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
-import BotAvatar from "@/components/BotAvatar";
+import SubagentAvatar from "@/components/SubagentAvatar";
 
+import { runAvatarState } from "@/lib/subagentAvatars";
 import type { SubagentRun } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +38,7 @@ export default function SubagentRow({
       onClick={() => onOpen(run.id)}
       className="group flex w-full cursor-pointer items-center gap-2 text-left text-chat"
     >
-      <BotAvatar seed={run.id} working={!run.done} />
+      <SubagentAvatar seed={run.id} state={runAvatarState(run)} />
 
       <span
         className={cn(

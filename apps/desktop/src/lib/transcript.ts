@@ -1,4 +1,4 @@
-import { streamsSubagent } from "@/lib/botAvatars";
+import { streamsSubagent } from "@/lib/subagentAvatars";
 import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
 import { activeMessageEvents } from "@/lib/messageEdit";

@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 
-import BotAvatar from "@/components/BotAvatar";
-import { streamsSubagent } from "@/lib/botAvatars";
+import SubagentAvatar from "@/components/SubagentAvatar";
+import { streamsSubagent } from "@/lib/subagentAvatars";
 import { streamingLabel, toolLabel } from "@/lib/tools";
 import { streamingCall } from "@/lib/streaming";
 
@@ -37,7 +37,7 @@ export default function StreamingToolCall({
       {/* A div, not a disabled button: there is nothing under this row to open,
           and a button that never does anything is a focus stop that lies. */}
       <div className="flex w-full items-center gap-2 text-left text-chat">
-        {callId && streamsSubagent(name) && <BotAvatar seed={callId} working />}
+        {callId && streamsSubagent(name) && <SubagentAvatar seed={callId} state="starting" />}
         <span className="shrink-0 shimmer-text text-foreground/80">{label}</span>
 
         {target && (

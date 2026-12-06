@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Check, Users } from "lucide-react";
 
-import BotAvatar from "@/components/BotAvatar";
+import SubagentAvatar from "@/components/SubagentAvatar";
 import { Button } from "@/components/ui/button";
 import Spinner from "@/components/ui/spinner";
-import { botAvatar } from "@/lib/botAvatars";
+import { subagentAvatar } from "@/lib/subagentAvatars";
 import { compactTokens } from "@/lib/format";
 import { cardSummary, clock, isLive, laneOf, laneParts, type Lane } from "@/lib/subagentCard";
 import type { SubagentRun, ToolGroup } from "@/lib/transcript";
@@ -90,7 +90,7 @@ function useNow(ticking: boolean): number {
 }
 
 const LaneRow = memo(function LaneRow({ lane, now, onOpen }: { lane: Lane; now: number; onOpen: (id: string) => void }) {
-  const color = useMemo(() => botAvatar(lane.id).color, [lane.id]);
+  const color = useMemo(() => subagentAvatar(lane.id).color, [lane.id]);
   const [showError, setShowError] = useState(false);
   const live = isLive(lane);
   // An ended lane with no end on record says no time at all rather than
@@ -112,7 +112,7 @@ const LaneRow = memo(function LaneRow({ lane, now, onOpen }: { lane: Lane; now: 
         className="subagent-lane grid w-full cursor-pointer grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/50 @lg:grid-cols-[2rem_minmax(0,1.2fr)_minmax(0,1fr)_auto]"
       >
         <span className="subagent-badge grid size-8 place-items-center rounded-lg">
-          <BotAvatar seed={lane.id} working={live} />
+          <SubagentAvatar seed={lane.id} state={lane.state} />
         </span>
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-ui font-medium">{lane.name}</span>
