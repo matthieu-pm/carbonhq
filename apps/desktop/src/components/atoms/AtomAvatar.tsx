@@ -2,7 +2,8 @@ import { memo, useLayoutEffect, useRef } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { avatarSeed } from "@/lib/avatarSeed";
-import { atomLook } from "./looks";
+import { useTheme } from "@/hooks/useTheme";
+import { ATOM_COLORS, atomColor, atomLook } from "./looks";
 import { molecule } from "./molecule";
 import type { AtomPresence } from "./types";
 import "./AtomAvatar.css";
@@ -20,7 +21,9 @@ export default memo(function AtomAvatar({ look, presence, size }: {
   const target = useRef(presence);
   const repaint = useRef<() => void>(undefined);
   const model = atomLook(look);
-  const seed = look === model ? 0 : avatarSeed(look);
+  const tint = atomColor(look);
+  const { resolvedMode } = useTheme();
+  const seed = look === model || tint ? 0 : avatarSeed(look);
 
   useLayoutEffect(() => {
     target.current = presence;
@@ -31,7 +34,7 @@ export default memo(function AtomAvatar({ look, presence, size }: {
     const host = canvas.current;
     const ctx = host?.getContext("2d");
     if (!host || !ctx) return;
-    const paint = molecule(model, seed, target.current, size);
+    const paint = molecule(model, seed, target.current, size, tint && ATOM_COLORS[tint], !!tint && resolvedMode === "dark");
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     let visible = true;
     let frame = 0;
@@ -69,13 +72,13 @@ export default memo(function AtomAvatar({ look, presence, size }: {
       window.removeEventListener("resize", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [model, seed, size]);
+  }, [model, seed, size, tint, resolvedMode]);
 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <canvas ref={canvas} role="img" aria-label={ATOM_PRESENCE_LABEL[presence]} data-presence={presence} data-model={model}
-          className="atom-avatar shrink-0" style={{ width: size, height: size }} />
+          className={tint ? "shrink-0" : "atom-avatar shrink-0"} style={{ width: size, height: size }} />
       </TooltipTrigger>
       <TooltipContent>{ATOM_PRESENCE_LABEL[presence]}</TooltipContent>
     </Tooltip>

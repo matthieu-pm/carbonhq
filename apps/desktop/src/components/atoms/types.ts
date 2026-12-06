@@ -41,15 +41,6 @@ export type AtomInventory = { root: string; atoms: Atom[] };
 
 export type MemoryFile = { path: string; text: string | null; modified: string | null };
 
-export const TEMPLATES = [
-  { id: "blank", name: "Blank", blurb: "Tell it what to do. It writes its own role." },
-  { id: "reviewer", name: "Reviewer", blurb: "Reviews PRs and finished sessions, and sends findings back." },
-  { id: "triage", name: "Triage", blurb: "Sorts new issues and starts sessions on the ready ones." },
-  { id: "ops", name: "Ops", blurb: "Watches running sessions and nudges stuck work." },
-  { id: "briefing", name: "Briefing", blurb: "A weekday morning summary of sessions, PRs and issues." },
-  { id: "general", name: "General", blurb: "Answers questions and runs work across your projects." },
-] as const;
-
 /// An Atom's folder on any server: `<home>/atoms/<v7 id>`. Read off the shape
 /// because every server runs Atoms and `root` names only This Mac's home.
 const ATOM_FOLDER = /\/atoms\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/;

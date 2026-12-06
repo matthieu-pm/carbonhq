@@ -740,7 +740,7 @@ function App() {
   const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
   const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
-  const atoms = useAtoms(atomsOpen, harness, indexSide === false);
+  const atoms = useAtoms(atomsOpen, indexSide === false);
   // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
   const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
   const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
@@ -2092,19 +2092,25 @@ function App() {
   // ⌘-click, or no session to hold one, goes to the system browser.
   useEffect(() => {
     setLinkOpener((url, { external }) => {
-      if (!selectedSessionId) {
+      const originAtom = visibleAtom.current;
+      const sessionId = originAtom ?? selectedSessionId;
+      if (!sessionId) {
         void openUrl(url).catch(console.error);
         return;
       }
       // The session is named outright: the read lands after an await, and by
       // then the reader may be on another session whose pane must stay put.
-      const sessionId = selectedSessionId;
       const gen = navGen.current;
       void reachableUrl(sessionId, url).then(
         (reached) => {
           if (external) return void openUrl(reached).catch(console.error);
           void openInBrowser(sessionId, reached, true)
             .then(() => {
+              if (originAtom) {
+                if (visibleAtom.current !== originAtom || gen !== navGen.current) return;
+                setFullPage(null);
+                void handleSelectSessionIndexItem(originAtom);
+              }
               setBrowserWanted(sessionId);
               trackBrowserOpen(reached);
             })
@@ -2122,7 +2128,7 @@ function App() {
       );
     });
     return () => setLinkOpener(null);
-  }, [selectedSessionId, navGen, setError]);
+  }, [selectedSessionId, navGen, setError, setFullPage, handleSelectSessionIndexItem]);
 
   const openBrowserChat = useCallback(() => {
     setViewTab("chat");
@@ -2804,6 +2810,7 @@ function App() {
   // Steps the picker's own row in its own order, rather than toggling between
   // two — a toggle written when there were two silently never reached pi.
   const enabledAgents = useEnabledAgents(activeServer);
+  const atomAgents = useEnabledAgents(LOCAL);
   useHotkey("harness.next", () => setHarness(nextHarness(harness, enabledAgents)), {
     enabled: composingNewSession,
   });
@@ -3100,7 +3107,7 @@ function App() {
       void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
         .then(async (ok) => {
           if (!ok) return;
-          if (indexSide !== false) await atoms.refresh(false);
+          if (indexSide !== false) await atoms.refresh();
           setAtomPicks((prev) => {
             const next = { ...prev };
             delete next[atom.sessionId];
@@ -3626,9 +3633,8 @@ function App() {
             inventory={atoms.inventory}
             error={atoms.error}
             act={atoms.act}
-            timezone={atoms.timezone}
             harness={harness}
-            agents={enabledAgents}
+            agents={atomAgents}
             selectedId={shownAtom?.id ?? null}
             onSelect={setSelectedAtomId}
             tasks={atomTasks}
@@ -3690,6 +3696,7 @@ function App() {
         />
       )}}
       panelLeft={panelSide === "left"}
+      animatePanel={atomsOpen && !!shownAtom}
       panelOpen={atomsOpen ? !!shownAtom && atomDetailsOpen : issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}
       summaryDocked={summary.docks}
@@ -3866,7 +3873,7 @@ function App() {
         atomsOpen && shownAtom ? (
           <AtomPanel key={shownAtom.id} atom={shownAtom} tasks={atomTasks(shownAtom)} open={atomDetailsOpen}
             presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
-            session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={enabledAgents}
+            session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
             favorite={atomFavorites.favorites.includes(shownAtom.id)} onToggleFavorite={() => atomFavorites.toggle(shownAtom.id)}
             onClose={() => setAtomDetailsOpen(false)} side={panelSide} act={atoms.act} onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} />
         ) : issuesOpen ? (

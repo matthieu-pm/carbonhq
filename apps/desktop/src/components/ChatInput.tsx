@@ -1131,7 +1131,7 @@ export default function ChatInput({
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label="Conversation tools"
-                      className="z-50 max-w-[calc(100vw-24px)] rounded-xl border border-edge-surface bg-popover p-1.5 text-popover-foreground shadow-(--shadow-surface)">
+                      className="z-50 max-w-[calc(100vw-24px)] rounded-xl border border-edge-surface bg-popover backdrop-blur-xl p-1.5 text-popover-foreground shadow-(--shadow-surface)">
                       {toolbar}
                     </Popover.Content>
                   </Popover.Portal>

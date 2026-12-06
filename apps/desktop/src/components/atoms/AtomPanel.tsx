@@ -64,7 +64,7 @@ export default function AtomPanel({ tasks, onOpenSession, open, side, session, .
   const [alphabetical, setAlphabetical] = useState(false);
   const filter = query.trim().toLocaleLowerCase();
   return (
-    <aside id="atom-details" aria-label="Atom details" style={style} className={cn("relative min-w-0 shrink-0 flex-col overflow-y-auto bg-sidebar", open ? "flex" : "hidden")}>
+    <aside id="atom-details" aria-label="Atom details" style={style} className="relative flex min-w-0 shrink-0 flex-col overflow-y-auto bg-sidebar">
       {handle}
       <AtomProfile {...profile} />
       <Tabs.Root defaultValue="activity" className="px-4 pb-4">

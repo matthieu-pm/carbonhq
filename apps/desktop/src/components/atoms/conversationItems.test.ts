@@ -31,3 +31,8 @@ it("omits superseded turns", () => {
   ];
   expect(conversationItems(events, "/project").map(item => item.target)).toEqual(["https://new.example.com"]);
 });
+
+it("recognizes an absolute file path at the start of a message", () => {
+  const events = [event(1, { type: "assistant_text", block: null, text: "/Users/me/report.pdf is ready." })];
+  expect(conversationItems(events, "/project")).toEqual([{ kind: "file", target: "/Users/me/report.pdf", label: "report.pdf" }]);
+});

@@ -134,7 +134,15 @@ function Demo() {
     }
     log.push(`${command} ${JSON.stringify(args)}`);
     setLines([...log]);
-    return (command === "atom_create" ? "a4" : null) as T;
+    if (command === "atom_create") {
+      const id = crypto.randomUUID();
+      const atom: Atom = { id, name: String(args.name), look: String(args.look), harness: args.harness as Atom["harness"],
+        role: "", routines: [], template: null, folder: ROOT + "/" + id, sessionId: crypto.randomUUID(), created: soon(0) };
+      setAtoms(prev => [...(empty ? [] : prev), atom]);
+      setEmpty(false);
+      return id as T;
+    }
+    return null as T;
   };
   return (
     <TooltipProvider>
@@ -156,6 +164,7 @@ function Demo() {
               </div>
             }
             panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" agents={["claude_code","codex","grok"]} presence={preview} onClose={() => setDetailsOpen(false)} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />}
+            animatePanel
             panelOpen={!!atom && detailsOpen}
             footer={null}
             pageOpen
@@ -164,7 +173,6 @@ function Demo() {
               inventory={inventory}
               error=""
               act={act}
-              timezone={() => "Europe/Paris"}
               harness="claude_code"
               agents={["claude_code", "codex", "grok"]}
               selectedId={selected}

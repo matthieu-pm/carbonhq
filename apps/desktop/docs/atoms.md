@@ -1,6 +1,6 @@
 # Atoms
 
-Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. One general Atom, Atlas, is made the first time the page opens. Users add specialists from templates (Reviewer, Triage, Ops, Briefing) or start a blank one and define it by talking to it. The design follows Dray's bots, Grok Bot's specialists and Hermes Agent's profiles.
+Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. A fresh roster is empty. Choose New Atom to give it a name, shape, color and agent. It learns its role from the conversation.
 
 ## What an Atom is
 
@@ -12,7 +12,7 @@ Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. On
 - `<home>/atoms/roster.md`: every Atom with its role and session id, then the attached projects. It is a file, not part of `ATOM.md`, because a session reads its instructions once and Atoms come and go while it runs. It is rebuilt each minute as well as on every Atom change, since an Atom renames itself and projects are attached with no call into Atoms, and written only when it differs. The same pass sets each Atom's chat title to its live name, because `carbon session send` signs a handoff with that title.
 - Memory edits from the page refuse links, at `memory/` or the file, and anything but a plain file (`plain_file`), or the editor could reach files outside the folder. A save holds one lock across its stamp check and its atomic write.
 
-**The session exists before anyone messages it.** Creating an Atom sends a first turn of its own (greet, or ask for a role on a blank one). Routines and other Atoms address the Atom by session id, and an id with no session behind it would refuse them. The first turn costs one model call per Atom. That is why `atom_list` only makes Atlas when the open page passes a harness. A reader who never opens Atoms pays nothing. It does so once per home: the first create sets `seeded` in `atoms.json`, so deleting every Atom leaves the empty page instead of a fresh Atlas on the next poll.
+**The session exists before anyone messages it.** Creating an Atom sends a first turn asking what the user wants it to do. Routines and other Atoms can then address its session by id. Listing Atoms only reads the roster.
 
 **Reset mints a new session id and deletes the old transcript.** The folder, and so role, memory and routines, carries over. Switch agent is a reset onto another harness, since a session's harness is fixed at creation. The sessions the Atom started move with it, in this order: the new chat starts, `store::reparent_children` files every child under it, `tasks::reparent` hands it every task whose result hasn't been sent yet, and only then is the old chat deleted. Out of that order, its tasks leave the Tasks tab, their results go to a deleted chat, and the delete takes every hidden child with it. Deleting an Atom detaches its children first (`store::detach_children`) for that last reason.
 

@@ -24,7 +24,7 @@ export function conversationItems(events: AgentEvent[], folder: string): Convers
       : payload.type === "assistant_text" ? payload.text : payload.type === "turn_completed" ? payload.finalText : null;
     if (!text) continue;
     const cwd = payload.type === "user_message" ? payload.cwd ?? folder : folder;
-    for (const part of withPaths(highlightSegments(text))) {
+    for (const part of withPaths(highlightSegments(text, { commands: false }))) {
       if ((part.kind === "link" || part.kind === "url") && part.href) {
         if (!items.has(part.href)) items.set(part.href, { kind: "link", label: part.inner ?? part.text, target: part.href });
         continue;

@@ -116,10 +116,6 @@ enum Outcome {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     atoms: Vec<Atom>,
-    /// Set by the first create, so deleting every Atom leaves none rather than
-    /// the page making the general one again on its next poll.
-    #[serde(default)]
-    seeded: bool,
 }
 
 /// What the page draws per Atom: the record joined with what its folder says.
@@ -156,98 +152,6 @@ pub(crate) struct MemoryFile {
     modified: Option<String>,
 }
 
-struct Template {
-    id: &'static str,
-    name: &'static str,
-    role: &'static str,
-    rules: &'static [&'static str],
-    routine: Option<(&'static str, &'static str, &'static str)>,
-}
-
-const GENERAL: &str = "general";
-const BLANK: &str = "blank";
-
-const TEMPLATES: &[Template] = &[
-    Template {
-        id: GENERAL,
-        name: "Atlas",
-        role: "General assistant. Answers questions and runs work across your projects.",
-        rules: &[
-            "Answer directly when you can. Start a Carbon session when the work needs a repo.",
-            "Hand a request to another Atom when its role fits better.",
-        ],
-        routine: None,
-    },
-    Template {
-        id: "reviewer",
-        name: "Reviewer",
-        role: "Reviews pull requests and finished sessions, and sends findings back.",
-        rules: &[
-            "Read the diff and the issue it is against before judging it.",
-            "Lead with bugs, then risks, then nits. Skip praise.",
-            "Send findings to the session that did the work with `carbon session send`.",
-        ],
-        routine: None,
-    },
-    Template {
-        id: "triage",
-        name: "Triage",
-        role: "Watches Linear and GitHub issues, sorts them, and starts sessions on the ready ones.",
-        rules: &[
-            "An issue is ready when it says what done looks like. Ask on the issue when it doesn't.",
-            "Start one session per ready issue with `carbon session new --task --project <path> --issue <ID> \"<prompt>\"`.",
-            "Never close or reassign an issue without asking.",
-        ],
-        routine: Some((
-            "Triage new issues",
-            "Look for issues opened or changed since your last triage. Sort them, start sessions on the ready ones, and tell me what you did.",
-            "weekdays 09:00",
-        )),
-    },
-    Template {
-        id: "ops",
-        name: "Ops",
-        role: "Watches running sessions, dev servers and CI, and nudges stuck work.",
-        rules: &[
-            "A session is stuck when it has waited on a question or a failing check for a long time.",
-            "Nudge a stuck session with `carbon session send`. Tell me before stopping anything.",
-        ],
-        routine: Some((
-            "Check on running work",
-            "Run `carbon session ls --all` and look for sessions that are stuck or failing. Nudge what you can and tell me about the rest.",
-            "every 1h from 09:00",
-        )),
-    },
-    Template {
-        id: "briefing",
-        name: "Briefing",
-        role: "Writes a morning briefing: yesterday's sessions, open PRs and today's issues.",
-        rules: &[
-            "Keep the briefing under fifteen lines.",
-            "Lead with what needs me today.",
-        ],
-        routine: Some((
-            "Morning briefing",
-            "Write my morning briefing: what my sessions did yesterday, which PRs are open or waiting on me, and which issues are due or new.",
-            "weekdays 08:30",
-        )),
-    },
-    Template {
-        id: BLANK,
-        name: "New Atom",
-        role: "",
-        rules: &[],
-        routine: None,
-    },
-];
-
-fn template(id: &str) -> Result<&'static Template> {
-    TEMPLATES
-        .iter()
-        .find(|t| t.id == id)
-        .with_context(|| format!("No template named {id}."))
-}
-
 struct Service {
     home: PathBuf,
     state: Mutex<State>,
@@ -275,7 +179,6 @@ fn claim_run(service: &'static Service, routine: &str) -> Option<Running> {
         .then(|| Running(service, routine.to_owned()))
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
-static FIRST: Mutex<()> = Mutex::const_new(());
 static ROSTER: Mutex<()> = Mutex::const_new(());
 /// Held across a memory save's stamp check and its write, so two clients
 /// saving one revision can't both pass the check.
@@ -353,19 +256,8 @@ fn identity(agents_md: &str) -> (Option<String>, Option<String>) {
     (name, role)
 }
 
-fn agents_md(name: &str, t: &Template) -> String {
-    let mut out = format!("# {name}\n\n");
-    if t.role.is_empty() {
-        out.push_str("(No role yet. Learn it from the user, then rewrite this file.)\n");
-    } else {
-        out.push_str(t.role);
-        out.push('\n');
-    }
-    out.push_str("\n## Standing rules\n\n");
-    for rule in t.rules {
-        out.push_str(&format!("- {rule}\n"));
-    }
-    out
+fn agents_md(name: &str) -> String {
+    format!("# {name}\n\n(No role yet. Learn it from the user, then rewrite this file.)\n\n## Standing rules\n")
 }
 
 /// Carbon's half of the instructions, rewritten on every start so an update
@@ -499,15 +391,6 @@ fn sender(atom: &Atom, title: &str) -> MessageSender {
     }
 }
 
-fn greeting(t: &Template) -> String {
-    let read = "Read ATOM.md and AGENTS.md in your folder: they say who you are and how Carbon runs you.";
-    if t.id == BLANK {
-        format!("{read} You have no role yet. Greet the user in one line and ask what they want you to do.")
-    } else {
-        format!("{read} Then greet the user in one or two short lines: your name and what you can do for them.")
-    }
-}
-
 /// Sends a prompt into an Atom's session on the picks its record holds. A
 /// running turn queues it, as a typed follow-up would.
 /// Hands a routine's prompt to the session's durable inbox, the way a task's
@@ -532,67 +415,38 @@ async fn deliver(atom: &Atom, prompt: &str, from: &str, occurrence: &str) -> Res
     Ok(())
 }
 
-async fn create_atom(service: &Service, template_id: &str, harness: Harness, timezone: String) -> Result<Atom> {
-    let t = template(template_id)?;
+async fn create_atom(service: &Service, name: String, look: String, harness: Harness) -> Result<Atom> {
+    let name = name.trim();
+    ensure!(!name.is_empty() && !name.chars().any(char::is_control), "Enter a name on one line.");
+    validate_look(&look)?;
     ensure!(
         crate::binpath::agent_available(harness).await,
         "{} isn't installed on this machine.",
         harness.label()
     );
-    let now = Utc::now();
-    let routines = match t.routine {
-        Some((routine_name, prompt, schedule)) => {
-            let schedule = crate::automations::parse_schedule(schedule, timezone)?;
-            vec![Routine {
-                id: Uuid::now_v7().to_string(),
-                next_run: schedule.next(now)?,
-                spec: RoutineSpec {
-                    name: routine_name.into(),
-                    prompt: prompt.into(),
-                    schedule,
-                    check: None,
-                },
-                enabled: true,
-                check_hash: None,
-                last: None,
-            }]
-        }
-        None => Vec::new(),
-    };
     let mut atom = Atom {
         id: Uuid::now_v7().to_string(),
-        name: String::new(),
-        look: format!("auto-{}", Uuid::new_v4()),
+        name: name.to_owned(),
+        look,
         harness,
         session_id: Uuid::now_v7().to_string(),
-        template: Some(t.id.into()),
-        created: now.to_rfc3339(),
-        routines,
+        template: None,
+        created: Utc::now().to_rfc3339(),
+        routines: Vec::new(),
     };
-    // The name is picked under the state lock, or two quick creates from one
-    // template both take it and the roster's handoff targets turn ambiguous.
-    let draft = atom.clone();
-    let name = service
-        .update(move |s| {
-            let mut name = t.name.to_owned();
-            let mut n = 2;
-            while s.atoms.iter().any(|a| a.name == name) {
-                name = format!("{} {n}", t.name);
-                n += 1;
-            }
-            s.atoms.push(Atom {
-                name: name.clone(),
-                ..draft
-            });
-            s.seeded = true;
-            Ok(name)
-        })
-        .await?;
-    atom.name = name.clone();
+    service.update(|s| {
+        let mut n = 2;
+        while s.atoms.iter().any(|a| a.name == atom.name) {
+            atom.name = format!("{name} {n}");
+            n += 1;
+        }
+        s.atoms.push(atom.clone());
+        Ok(())
+    }).await?;
     let folder = service.folder(&atom.id);
     let written = async {
-        write_guides(&folder, &name).await?;
-        tokio::fs::write(folder.join("AGENTS.md"), agents_md(&name, t)).await?;
+        write_guides(&folder, &atom.name).await?;
+        tokio::fs::write(folder.join("AGENTS.md"), agents_md(&atom.name)).await?;
         anyhow::Ok(())
     }
     .await;
@@ -607,7 +461,7 @@ async fn create_atom(service: &Service, template_id: &str, harness: Harness, tim
         return Err(e);
     }
     write_roster(service).await?;
-    bootstrap(service, &atom, &greeting(t)).await?;
+    bootstrap(service, &atom, "Read ATOM.md and AGENTS.md in your folder. Greet the user in one line and ask what they want you to do.").await?;
     Ok(atom)
 }
 
@@ -636,12 +490,9 @@ async fn view(service: &Service) -> Result<Inventory> {
     })
 }
 
-/// Loads the record and starts the routine clock. Never creates an Atom: the
-/// default one is made when the page first opens, so a server with no app
-/// spends nothing.
+/// Loads the saved Atoms and starts their routine clock.
 pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
-    let mut state: State = store::read_json(&home.join("atoms.json")).await?;
-    state.seeded |= !state.atoms.is_empty();
+    let state: State = store::read_json(&home.join("atoms.json")).await?;
     SERVICE
         .set(Service {
             home: home.to_owned(),
@@ -884,23 +735,16 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
         .await
 }
 
-/// Every Atom. The first call on a server that never had one makes the
-/// general one. `harness` is the agent the app would start a new task on.
-pub(crate) async fn list(harness: Option<Harness>, timezone: String) -> Result<Inventory, Fail> {
-    let service = service()?;
-    // Held across the create, or two pages opening at once make two.
-    let _first = FIRST.lock().await;
-    if !service.state.lock().await.seeded {
-        if let Some(harness) = harness {
-            create_atom(service, GENERAL, harness, timezone).await?;
-        }
-    }
-    Ok(view(service).await?)
+/// An empty roster stays empty until the user creates its first Atom.
+pub(crate) async fn list() -> Result<Inventory, Fail> {
+    Ok(view(service()?).await?)
 }
 
-/// A new Atom from a template; `blank` is one defined by talking to it.
-pub(crate) async fn create(template: String, harness: Harness, timezone: String) -> Result<String, Fail> {
-    Ok(create_atom(service()?, &template, harness, timezone).await?.id)
+/// Saves the chosen identity before the first greeting reads it.
+pub(crate) async fn create(name: Option<String>, look: Option<String>, harness: Harness) -> Result<String, Fail> {
+    let name = name.unwrap_or_else(|| "New Atom".into());
+    let look = look.unwrap_or_else(|| format!("auto-{}", Uuid::new_v4()));
+    Ok(create_atom(service()?, name, look, harness).await?.id)
 }
 
 /// Renames by rewriting `AGENTS.md`'s heading, the one place the name is read from.
@@ -948,14 +792,18 @@ pub(crate) async fn change_look(id: String) -> Result<(), Fail> {
     set_look(id, format!("auto-{}", Uuid::new_v4())).await
 }
 
+fn validate_look(look: &str) -> Result<()> {
+    ensure!(
+        !look.is_empty() && look.len() <= 64
+            && look.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "Invalid Atom look."
+    );
+    Ok(())
+}
+
 /// Looks are opaque to the server so a client can add artwork independently.
 pub(crate) async fn set_look(id: String, look: String) -> Result<(), Fail> {
-    if look.is_empty()
-        || look.len() > 64
-        || !look.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return Err(anyhow!("Invalid Atom look.").into());
-    }
+    validate_look(&look)?;
     Ok(service()?
         .update(|s| {
             atom_mut(s, &id)?.look = look;
@@ -1295,26 +1143,16 @@ mod tests {
     }
 
     #[test]
-    fn a_record_from_before_seeding_reads_unseeded() {
-        let state: State = serde_json::from_str(r#"{"atoms":[]}"#).unwrap();
-        assert!(!state.seeded);
+    fn an_existing_roster_can_still_be_loaded() {
+        let state: State = serde_json::from_str(r#"{"atoms":[],"seeded":true}"#).unwrap();
+        assert!(state.atoms.is_empty());
     }
 
     #[test]
-    fn a_blank_atom_has_no_role_yet() {
-        let t = template(BLANK).unwrap();
-        let (name, role) = identity(&agents_md("New Atom", t));
-        assert_eq!(name.as_deref(), Some("New Atom"));
+    fn a_new_atom_has_its_chosen_name_and_no_role() {
+        let (name, role) = identity(&agents_md("Scout"));
+        assert_eq!(name.as_deref(), Some("Scout"));
         assert_eq!(role, None);
-    }
-
-    #[test]
-    fn every_template_routine_parses() {
-        for t in TEMPLATES {
-            if let Some((_, _, schedule)) = t.routine {
-                crate::automations::parse_schedule(schedule, "UTC".into()).unwrap();
-            }
-        }
     }
 
     #[test]

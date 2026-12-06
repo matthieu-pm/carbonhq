@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Atom, CircleDot } from "lucide-react";
+import AtomGlyph from "@/components/atoms/AtomGlyph";
+import { ATOM_COLORS } from "@/components/atoms/looks";
+import { CircleDot } from "lucide-react";
 
 import { FilesGlyph18, House3Glyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 
@@ -85,7 +87,7 @@ export default function Rail({
       </RailButton>
       {onAtoms && (
         <RailButton label="Atoms" shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
-          <Atom />
+          <AtomGlyph model="carbon" color={ATOM_COLORS.blue} whiteInk size={24} />
         </RailButton>
       )}
       {spaces && (

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Plus, Search, Star, X } from "lucide-react";
+import { Check, ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import "./atoms-workspace.css";
@@ -8,14 +8,17 @@ import { useSidebarResize } from "@/components/ResizeHandle";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Input, inputClassName } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { LOCAL } from "@/lib/transport";
-import { cn } from "@/lib/utils";
 import type { Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
+import AgentIcon from "@/components/AgentIcon";
+import { acpLabel } from "@/lib/acpAgents";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
-import { atomPresence, TEMPLATES, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
+import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 
 export type AtomsPageProps = {
   sidebarCollapsed: boolean;
@@ -26,7 +29,6 @@ export type AtomsPageProps = {
   inventory: AtomInventory | null;
   error: string;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
-  timezone: () => string;
   /// The agent a new task would start on, offered first for a new Atom.
   harness: Harness;
   agents: Harness[];
@@ -202,21 +204,25 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
   );
 }
 
-function NewAtomDialog({ act, timezone, harness, agents, onClose, onCreated }: AtomsPageProps & {
+function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPageProps & {
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
   const availability = useAgentAvailability(LOCAL);
   const missing = (h: Harness) => availability?.some((a) => a.harness === h && !a.available) ?? false;
-  const [template, setTemplate] = useState<string>("blank");
-  const [agent, setAgent] = useState<Harness>(agents.includes(harness) ? harness : agents[0]);
+  const [name, setName] = useState("");
+  const [look, setLook] = useState("carbon-blue");
+  const [pick, setPick] = useState(harness);
+  const agent = agents.includes(pick) && !missing(pick) ? pick : agents.find(h => !missing(h));
+  const agentName = (h: Harness) => AGENT_NAMES[h] ?? acpLabel(h, LOCAL);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const create = async () => {
+    if (!name.trim() || !agent || busy) return;
     setBusy(true);
     setError("");
     try {
-      onCreated(await act<string>("atom_create", { template, harness: agent, timezone: timezone() }));
+      onCreated(await act<string>("atom_create", { name: name.trim(), look, harness: agent }));
     } catch (e) {
       setError(String(e));
       setBusy(false);
@@ -224,43 +230,38 @@ function NewAtomDialog({ act, timezone, harness, agents, onClose, onCreated }: A
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent aria-describedby={undefined} className="max-w-lg" dismissible={!busy} showClose={!busy}>
+      <DialogContent aria-describedby={undefined} className="max-h-[90dvh] max-w-sm overflow-y-auto" dismissible={!busy} showClose={!busy}>
         <DialogTitle>New Atom</DialogTitle>
-        <div role="radiogroup" aria-label="Template" className="grid grid-cols-2 gap-2">
-          {TEMPLATES.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="radio"
-              aria-checked={template === t.id}
-              onClick={() => setTemplate(t.id)}
-              className={cn(
-                "rounded-md border border-border px-3 py-2 text-left hover:bg-muted/40",
-                template === t.id && "border-ring bg-muted/40",
-              )}
-            >
-              <span className="block text-sm font-medium">{t.name}</span>
-              <span className="block text-ui text-muted-foreground">{t.blurb}</span>
-            </button>
-          ))}
-        </div>
-        <label className="grid gap-1.5 text-ui font-medium">
-          Agent
-          <select className={inputClassName} value={agent} onChange={(e) => setAgent(e.target.value as Harness)}>
-            {agents.map((h) => (
-              <option key={h} value={h} disabled={missing(h)}>
-                {AGENT_NAMES[h] ?? h}{missing(h) ? " (not installed)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-        {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button disabled={busy || !agent || missing(agent)} onClick={() => void create()}>
-            {busy ? "Starting…" : "Create"}
-          </Button>
-        </div>
+        <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void create(); }}>
+          <fieldset disabled={busy} className="grid min-w-0 gap-4">
+            <AtomAppearance look={look} onChange={setLook}>
+              <Input required autoFocus aria-label="Atom name" placeholder="Name your Atom" className="text-center"
+                value={name} onChange={event => setName(event.target.value)} />
+            </AtomAppearance>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-ui font-medium">Agent</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" aria-label={agent ? "Agent: " + agentName(agent) : "Select agent"}>
+                    {agent && <AgentIcon harness={agent} brand server={LOCAL} />}
+                    {agent ? agentName(agent) : "Select agent"}<ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-max">
+                  {agents.map(h => <DropdownMenuItem key={h} disabled={missing(h)} onSelect={() => setPick(h)}>
+                    <AgentIcon harness={h} brand server={LOCAL} />{agentName(h)}
+                    {missing(h) ? <span className="text-muted-foreground">Not installed</span> : h === agent && <Check className="ml-auto" />}
+                  </DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </fieldset>
+          {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={busy || !agent || !name.trim()}>{busy ? "Creating…" : "Create"}</Button>
+          </div>
+        </form>
       </DialogContent>
     </Dialog>
   );

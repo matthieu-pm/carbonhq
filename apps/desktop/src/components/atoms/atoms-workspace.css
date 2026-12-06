@@ -141,3 +141,17 @@
 .atom-library-list { overflow: hidden; border: 1px solid var(--hairline); border-radius: 12px; background: var(--card); }
 .atom-library-row { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 12px; text-align: start; font-size: var(--text-ui); }
 .atom-library-row:hover, .atom-library-row:focus-visible { background: var(--sidebar-accent); }
+
+.atom-panel-slide {
+  display: grid;
+  flex: none;
+  grid-template-columns: 0fr;
+  transition: grid-template-columns 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.atom-panel-slide[data-open="true"] { grid-template-columns: 1fr; }
+.atom-panel-slide > div > div { transition: transform 180ms ease-out, opacity 140ms ease-out; }
+.atom-panel-slide[data-open="false"] > div > div { transform: translateX(14px); opacity: 0; }
+.atom-panel-slide[data-left="true"][data-open="false"] > div > div { transform: translateX(-14px); }
+@media (prefers-reduced-motion: reduce) {
+  .atom-panel-slide, .atom-panel-slide > div > div { transition: none; }
+}

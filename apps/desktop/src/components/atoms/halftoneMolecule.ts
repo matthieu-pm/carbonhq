@@ -35,7 +35,7 @@ function bondWalk(bonds: readonly (readonly [number, number])[], root: number) {
 }
 
 /** Trace the visible surface at each print dot. Bonds and spheres share a depth buffer. */
-export function halftoneMolecule(look: AtomLook, size: number) {
+export function halftoneMolecule(look: AtomLook, size: number, color?: string, dark = false) {
   const model = MODELS[look];
   const basePitch = ["carbon", "spindle", "octa"].includes(look) ? 0.9 : -0.34;
   const colored = model.points.map((_, i) => model.cores.includes(i));
@@ -49,7 +49,7 @@ export function halftoneMolecule(look: AtomLook, size: number) {
 
   const root = model.cores[0];
   const walk = bondWalk(model.bonds, root);
-  const baseInks = ["#0c0c0d", model.color];
+  const baseInks = [dark ? "#f3f3f2" : "#0c0c0d", color ?? model.color];
   const palette = [...baseInks];
   for (let level = 1; level <= LAMP_STEPS; level++) {
     for (const ink of baseInks) {
@@ -169,7 +169,7 @@ export function halftoneMolecule(look: AtomLook, size: number) {
     const cell = ctx.canvas.width / grid;
     for (let ink = 0; ink < (lamp ? palette.length : 2); ink++) {
       ctx.fillStyle = ink === 0 && fold
-        ? `color-mix(in srgb, ${baseInks[0]}, ${model.color} ${fold * 100}%)`
+        ? `color-mix(in srgb, ${baseInks[0]}, ${baseInks[1]} ${fold * 100}%)`
         : palette[ink];
       ctx.beginPath();
       for (let i = 0; i < depth.length; i++) {
