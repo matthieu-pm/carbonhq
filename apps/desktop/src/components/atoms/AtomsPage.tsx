@@ -39,6 +39,8 @@ export type AtomsPageProps = {
   status: (sessionId: string) => SessionStatus;
   thinking: (sessionId: string) => boolean;
   asking: ReadonlySet<string>;
+  /// Tasks whose cards the chat already draws, so the strip leaves them out.
+  carded?: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
   composer: (atom: Atom) => ReactNode;
   onOpenSession: (id: string) => void;
@@ -164,7 +166,10 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
-  const waiting = tasks.filter((t) => t.waiting);
+  // A task whose card is drawn in the chat needs no row here. What is left is
+  // what has no card to draw: a secret request, or a card in a session the
+  // task started, which stays with the task.
+  const waiting = tasks.filter((t) => t.waiting && !props.carded?.has(t.item.sessionId));
   return (
     <AtomConversation value={conversation}>
       <section aria-label={atom.name} className="atom-conversation flex min-w-0 flex-1 flex-col">
