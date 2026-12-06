@@ -44,6 +44,55 @@ describe("agent binaries", () => {
     expect(bareAgentSpawns(source)).toEqual([{ line: 1, name: "claude" }]);
   });
 
+  it("sees a raw string argument", () => {
+    const source = [
+      `Command::new(r"claude")`,
+      `Command::new(r#"codex"#)`,
+      `Command::new(r##"grok"##)`,
+    ].join("\n");
+    expect(bareAgentSpawns(source)).toEqual([
+      { line: 1, name: "claude" },
+      { line: 2, name: "codex" },
+      { line: 3, name: "grok" },
+    ]);
+  });
+
+  it("sees a call with whitespace or comments between its tokens", () => {
+    const source = [
+      `Command::new ("claude")`,
+      `Command::new(/* choose CLI */ "codex")`,
+      `Command :: new ( "pi" )`,
+      `Command // the type\n  ::new /* ctor */ (\n    // agent\n    "fx",\n)`,
+    ].join("\n");
+    expect(bareAgentSpawns(source)).toEqual([
+      { line: 1, name: "claude" },
+      { line: 2, name: "codex" },
+      { line: 3, name: "pi" },
+      { line: 4, name: "fx" },
+    ]);
+  });
+
+  it("ignores spawns inside byte strings", () => {
+    const source = [
+      `let example = br#"a" Command::new("claude")"#;`,
+      `let plain = b"Command::new(\\"codex\\")";`,
+      `let raw = br"Command::new("pi")";`,
+      `let deep = br##"a"# Command::new("grok")"##;`,
+      `let quote = b'"'; Command::new("gh");`,
+    ].join("\n");
+    expect(bareAgentSpawns(source)).toEqual([{ line: 5, name: "gh" }]);
+  });
+
+  it("ignores names that are not plain string arguments", () => {
+    const source = [
+      `Commands::new("claude")`,
+      `Command::new_with("claude")`,
+      `Command::new(b"claude")`,
+      `Command::new(CLAUDE)`,
+    ].join("\n");
+    expect(bareAgentSpawns(source)).toEqual([]);
+  });
+
   it("spawns claude, codex, pi, fx, grok and gh through binpath", () => {
     const hits = rustFiles(rustDir).flatMap((path) =>
       bareAgentSpawns(readFileSync(path, "utf8")).map(
