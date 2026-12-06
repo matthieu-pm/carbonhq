@@ -88,7 +88,7 @@ const MODELS: Model[] = [
   { id: "sonnet", label: "Sonnet 5.5", efforts: ["low", "medium", "high"], defaultEffort: "high", arg: "sonnet", provider: "", acceptsImages: true, secondary: false },
 ] as Model[];
 
-const WIDTHS = { Full: null, "600px": 600, "360px": 360 } as const;
+const WIDTHS = { Full: null, "600px": 600, "480px": 480, "360px": 360, "320px": 320 } as const;
 
 function Demo() {
   const editor = useRef<HTMLDivElement>(null);

@@ -64,6 +64,17 @@
 @media (prefers-reduced-motion: reduce) {
   .atom-composer .composer-input-row button:active:not(:disabled) { scale: none; }
 }
+/* Below 420px the + and mic/send left the text a strip on every line, so the text
+   takes the full row and the buttons drop under it. Keyed on the card's width,
+   never on what is typed, so typing can't move the buttons. The card, not its
+   wrapper, is the container: its backdrop-filter already makes the stacking
+   context and containing block a container would, so the slash menu beside it
+   keeps painting over the chat. */
+.atom-composer .composer-card { container: atom-composer / inline-size; }
+@container atom-composer (max-width: 420px) {
+  .atom-composer .composer-input-row { flex-wrap: wrap; }
+  .atom-composer .composer-text { order: -1; flex-basis: 100%; }
+}
 
 .atom-conversation :is(.chat-turn, .chat-live-rows) { gap: 4px; }
 .atom-conversation .chat-turn > .user-message:not(:last-child) { margin-bottom: 6px; }
