@@ -85,6 +85,21 @@ export function usesFlow(layer?: Layer) {
   return !!flowDisplay(layer?.style.display);
 }
 
+function fillPaint(color: string, opacity: string) {
+  return opacity === "100%" ? color : `color-mix(in srgb, ${color} ${opacity}, transparent)`;
+}
+
+const paintedFills = new Set(["Image", "Linear", "Radial", "Conic"]);
+
+/** A text layer's colour when its only fill is solid, else undefined. */
+export function solidTextColor(layer: Layer, tokens: Token[]) {
+  const fills = layer.effects.filter((e) => e.enabled && e.kind === "Fill");
+  if (layer.kind !== "Text" || fills.length !== 1) return;
+  const f = Object.fromEntries(Object.entries(fills[0].fields).map(([k, v]) => [k, resolve(v, tokens)]));
+  if (paintedFills.has(f.type)) return;
+  return fillPaint(f.color, percent(f.opacity || "100%"));
+}
+
 export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
   const css = Object.fromEntries(
     Object.entries(layer.style).map(([k, v]) => [
@@ -107,8 +122,7 @@ export function layerAppearance(layer: Layer, tokens: Token[]): CSSProperties {
       case "Fill":
         {
           const opacity = percent(f.opacity || "100%");
-          const paint = (color: string) =>
-            opacity === "100%" ? color : `color-mix(in srgb, ${color} ${opacity}, transparent)`;
+          const paint = (color: string) => fillPaint(color, opacity);
           const stops = [
             paint(f.color) + " " + (f.startAt || "0%"),
             ...(effect.stops ?? []).map((stop) => paint(resolve(stop.color, tokens)) + " " + stop.at),
