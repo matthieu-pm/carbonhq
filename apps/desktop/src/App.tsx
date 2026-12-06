@@ -123,9 +123,10 @@ import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
 import AutomationsPage from "@/components/automations/AutomationsPage";
+import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomsPage, { atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { atomPreview, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
+import { atomPreview, atomPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -750,6 +751,7 @@ function App() {
   }, [atomSessionKey]);
   const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
   const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
+  const atomFavorites = useAtomFavorites();
   const [atomDetailsOpen, setAtomDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
   const toggleAtomDetails = () => setAtomDetailsOpen(open => !open);
   useHotkey("panel.toggle", toggleAtomDetails, { enabled: atomsOpen && !settingsOpen && !!shownAtom, page: true });
@@ -3618,6 +3620,8 @@ function App() {
       page={<>
         {atomsOpen && (
           <AtomsPage
+            detailsOpen={atomDetailsOpen} onToggleDetails={toggleAtomDetails}
+            favorites={atomFavorites.favorites} onToggleFavorite={atomFavorites.toggle}
             sidebarCollapsed={collapsed}
             inventory={atoms.inventory}
             error={atoms.error}
@@ -3861,7 +3865,10 @@ function App() {
         // changes and a pull request belonging to work the reader had left.
         atomsOpen && shownAtom ? (
           <AtomPanel key={shownAtom.id} atom={shownAtom} tasks={atomTasks(shownAtom)} open={atomDetailsOpen}
-            side={panelSide} act={atoms.act} onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} />
+            presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
+            session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={enabledAgents}
+            favorite={atomFavorites.favorites.includes(shownAtom.id)} onToggleFavorite={() => atomFavorites.toggle(shownAtom.id)}
+            onClose={() => setAtomDetailsOpen(false)} side={panelSide} act={atoms.act} onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} />
         ) : issuesOpen ? (
           <RightPanel
             side={panelSide}

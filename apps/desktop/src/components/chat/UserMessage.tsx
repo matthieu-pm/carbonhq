@@ -403,7 +403,7 @@ export default function UserMessage({
         // The relay's sender line stays off, since the row above says it.
         body && <div className="sent-actions flex items-center gap-1">
           <MessageActions text={body} ts={ts} />
-          {!atom && <SentMessageEditAction eventId={eventId} own={!from} />}
+          {!inAtom && <SentMessageEditAction eventId={eventId} own={!from} />}
         </div>
       )}
     </div>

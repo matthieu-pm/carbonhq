@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
+import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AppShell from "@/components/layout/AppShell";
 import { SidebarToggle } from "@/components/Sidebar";
@@ -116,6 +117,7 @@ function Demo() {
   const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : atoms };
   const atom = inventory.atoms.find(a => a.id === selected) ?? inventory.atoms[0];
   const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
+  const favorites = useAtomFavorites();
   const [detailsOpen, setDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
   const toggleSidebar = () => setCollapsed(open => !open);
   const toggleDetails = () => setDetailsOpen(open => !open);
@@ -153,11 +155,11 @@ function Demo() {
                 {atom && <PanelToggle label={detailsOpen ? "Hide Atom details" : "Show Atom details"} expanded={detailsOpen} onToggle={toggleDetails} />}
               </div>
             }
-            panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" act={act} onOpenSession={openSession} />}
+            panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" agents={["claude_code","codex","grok"]} presence={preview} onClose={() => setDetailsOpen(false)} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />}
             panelOpen={!!atom && detailsOpen}
             footer={null}
             pageOpen
-            page={<AtomsPage
+            page={<AtomsPage detailsOpen={detailsOpen} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
               sidebarCollapsed={collapsed}
               inventory={inventory}
               error=""

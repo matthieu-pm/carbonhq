@@ -6,8 +6,13 @@ import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 
 function SourceMark({ href }: { href: string }) {
-  const url = URL.canParse(href) ? new URL(href) : null;
-  if (!url || !["http:", "https:"].includes(url.protocol)) return null;
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (!["http:", "https:"].includes(url.protocol)) return null;
   const host = url.hostname;
   if (host === "github.com" && /^\/[^/]+\/[^/]+\/pull\/\d+(?:\/|$)/.test(url.pathname)) {
     return <GitPullRequest aria-hidden className="atom-source-mark" />;

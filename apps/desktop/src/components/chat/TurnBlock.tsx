@@ -179,7 +179,7 @@ export default memo(function TurnBlock({
         return (
           <Fragment key={i}>
             {liveTail ? (
-              <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
+              seg.items.some(rendersRow) && <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
             ) : (
               <>
                 {fold && seg.rows > 0 && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
