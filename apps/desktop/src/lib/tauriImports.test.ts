@@ -19,7 +19,30 @@ function sources(dir: string): string[] {
 }
 
 describe("Tauri imports", () => {
-  it("imports invoke, listen and convertFileSrc from @/lib/transport", () => {
+  it("finds a banned import and ignores text that only looks like one", () => {
+    const cases: { source: string; names: string[] }[] = [
+      { source: `import { invoke } from "@tauri-apps/api/core";`, names: ["invoke"] },
+      { source: `import { listen } from "@tauri-apps/api/event";`, names: ["listen"] },
+      { source: `import { convertFileSrc } from "@tauri-apps/api/core";`, names: ["convertFileSrc"] },
+      { source: `import { invoke as importedInvoke } from "@tauri-apps/api/core";`, names: ["invoke"] },
+      { source: `import { listen as tauriListen } from "@tauri-apps/api/event";`, names: ["listen"] },
+      { source: `import * as core from "@tauri-apps/api/core";`, names: ["*"] },
+      { source: `const loaded = await import("@tauri-apps/api/event");`, names: ["import()"] },
+      { source: `import { emit } from "@tauri-apps/api/event";`, names: [] },
+      { source: `import { mockIPC, mockConvertFileSrc } from "@tauri-apps/api/mocks";`, names: [] },
+      { source: `import type { Event } from "@tauri-apps/api/event";`, names: [] },
+      { source: `import { type invoke, emit } from "@tauri-apps/api/core";`, names: [] },
+      { source: `// import { invoke } from "@tauri-apps/api/core";`, names: [] },
+      { source: `const example = 'import { invoke } from "@tauri-apps/api/core";';`, names: [] },
+    ];
+    for (const entry of cases) {
+      expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);
+    }
+    const renamed = `import {\n  invoke as importedInvoke\n} from "@tauri-apps/api/core";`;
+    expect(directTauriImports(renamed)).toEqual([{ line: 1, name: "invoke" }]);
+  });
+
+  it("imports invoke and listen from @/lib/transport, and fileSrc for files", () => {
     const hits = sources(srcDir)
       .filter((path) => !isTransportModule(path))
       .flatMap((path) =>
@@ -29,7 +52,7 @@ describe("Tauri imports", () => {
       );
     expect(
       hits,
-      "Import invoke, listen and convertFileSrc from @/lib/transport. A direct Tauri import skips the background server, so a remote session never sees the call, and convertFileSrc is not confined to the server's /file route.",
+      "Import invoke and listen from @/lib/transport. Replace convertFileSrc with fileSrc. A direct Tauri import skips the background server, so a remote session never sees the call, and a file URL is not confined to the server's /file route.",
     ).toEqual([]);
   });
 });
