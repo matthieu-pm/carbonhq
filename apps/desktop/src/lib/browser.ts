@@ -1,6 +1,6 @@
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
 import { DOING } from "@/lib/browserVerbs";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
@@ -1045,3 +1045,30 @@ export function trackBrowserOpen(url: string) {
   const target = browserTarget(url);
   if (target) void invoke("track_feature", { feature: "browser_open", target }).catch(() => {});
 }
+
+/// The URL row painted in the page's colour, with the ink tokens flipped to
+/// suit it — a black page in light mode would otherwise draw grey on black.
+/// The lit titlebar tab above the row wears it too, as `--tab-fill`.
+///
+/// Neutral pages only: black, white and the greys between. A coloured page
+/// keeps the card, so the toolbar stays chrome rather than turning brand
+/// orange under the reader's controls.
+export function tint(background: string | null | undefined): CSSProperties | undefined {
+  if (!background) return undefined;
+  const [r, g, b] = background.match(/\d+/g)?.map(Number) ?? [];
+  if (r === undefined || g === undefined || b === undefined) return undefined;
+  if (Math.max(r, g, b) - Math.min(r, g, b) > NEUTRAL_SPREAD) return undefined;
+  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 140;
+  return {
+    background,
+    ["--card" as string]: background,
+    ["--tab-fill" as string]: background,
+    ["--foreground" as string]: dark ? "white" : "black",
+    ["--muted-foreground" as string]: dark ? "rgb(255 255 255 / 0.6)" : "rgb(0 0 0 / 0.55)",
+  };
+}
+
+/// How far apart a colour's channels may sit and still read as grey. Wide
+/// enough for warm or cool off-whites and near-blacks, which pages use as
+/// their neutral; narrow enough that any brand colour misses.
+const NEUTRAL_SPREAD = 24;

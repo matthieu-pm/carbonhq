@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { spaceTabIcon, spaceTabTitle } from "@/components/spaces/sections";
 import { ItemTab } from "@/components/layout/ViewTabs";
+import TabStrip from "@/components/layout/TabStrip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { useDigitHotkey, useHotkey } from "@/hooks/useHotkey";
@@ -15,7 +16,6 @@ import {
   type SpaceTabsState,
 } from "@/lib/spaceTabs";
 import type { Project } from "@/types/events";
-import { cn } from "@/lib/utils";
 
 const MARK = "size-3.5 shrink-0 text-muted-foreground";
 
@@ -51,15 +51,7 @@ export default function SpaceTabs({ state, projects, active, onClose, alignX = 0
   const lone = tabs.length === 1;
 
   return (
-    <div
-      ref={drag.list}
-      role="tablist"
-      className={cn("-mx-1 min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden px-1", active ? "flex" : "hidden")}
-      style={{
-        marginLeft:
-          alignX > 0 ? `max(-0.25rem, calc(${alignX}px - 0.25rem - var(--tabs-lead)))` : "-0.25rem",
-      }}
-    >
+    <TabStrip listRef={drag.list} visible={active} alignX={alignX}>
       {drag.shown.map((tab, i) => {
         const Icon = spaceTabIcon(tab);
         return (
@@ -74,7 +66,6 @@ export default function SpaceTabs({ state, projects, active, onClose, alignX = 0
             transform={drag.offset(i)}
             held={drag.drag?.from === i}
             gliding={!!drag.drag && drag.drag.from !== i}
-            plain={lone}
           />
         );
       })}
@@ -99,6 +90,6 @@ export default function SpaceTabs({ state, projects, active, onClose, alignX = 0
           </span>
         </span>
       )}
-    </div>
+    </TabStrip>
   );
 }

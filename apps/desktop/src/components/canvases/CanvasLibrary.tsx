@@ -21,6 +21,7 @@ import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { ChevronDownOutline12, PenNib2Outline18 } from "@/components/icons/nucleo";
 import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
 import { ItemTab, TitleInput } from "@/components/layout/ViewTabs";
+import TabStrip from "@/components/layout/TabStrip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -135,7 +136,8 @@ function CanvasTab({ file, active, onPick, onClose, onRename }: {
   return (
     <ItemTab
       icon={working ? <TabActivityOrb description="Agent is using this design" /> : <PenNib2Outline18 className="size-3.5" />}
-      overlay={<TabActivityBeam active={working} />}
+      // On the top edge: the lit tab's foot runs into the sheet.
+      overlay={<TabActivityBeam active={working} top />}
       label={file.name}
       hint={canvasPath(file)}
       active={active}
@@ -167,12 +169,7 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
     { page: true },
   );
   return (
-    <div
-      role="tablist"
-      aria-label="Canvas tabs"
-      className="-mx-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1"
-      style={{ marginLeft: alignX ? `max(-0.25rem, calc(${alignX}px - 0.25rem - var(--tabs-lead)))` : "-0.25rem" }}
-    >
+    <TabStrip label="Canvas tabs" alignX={alignX}>
       <ItemTab
         fixed
         icon={<LayoutGrid className="size-3.5" />}
@@ -193,7 +190,7 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
           />
         );
       })}
-    </div>
+    </TabStrip>
   );
 }
 

@@ -510,6 +510,14 @@
      reads as dirt against near-white. */
   --shadow-button: 0 1px 3px oklch(0 0 0 / 12%);
   --shadow-sheet: 0 0 0 1px var(--hairline), 0 -1px 3px oklch(0 0 0 / 5%);
+  /* The lit titlebar tab carries the sheet's edge round it, feet included:
+     the hairline as its border and the sheet's soft upward drop as a
+     `drop-shadow`, which follows the flared feet. WebKit rounds a
+     drop-shadow's blur to whole pixels, so 1px and 2px read as the sheet's 3px. */
+  --tab-shadow: drop-shadow(0 0 1px oklch(0 0 0 / 4%)) drop-shadow(0 -1px 2px oklch(0 0 0 / 4%));
+  --tab-edge-top: var(--hairline);
+  --tab-edge-side: var(--hairline);
+  --tab-edge-foot: var(--hairline);
 
   /* GitHub's green, one rung up. The pair in `:root` is GitHub's *dark* button
      and it is the one thing there that is neither the theme's nor the mode's —
@@ -1606,7 +1614,7 @@ body.session-drag * {
 
 @container main-rail (max-width: 650px) {
   [role="tablist"] {
-    --view-tabs-inset: -0.25rem;
+    --view-tabs-inset: -10px;
   }
   .toolbar-divider {
     position: static;
@@ -1632,4 +1640,134 @@ body.session-drag * {
 @media (prefers-reduced-motion: reduce) {
   .sidebar-fold-in { animation: none; }
   .sidebar-fold-out { display: none; }
+}
+
+/* A titlebar tab, drawn the way a browser draws its own (CBN-357, after Dray's
+   strip). At rest it is flat on the frame, and hover lays the sidebar row's
+   hover fill behind it as a 28px pill on the strip's centre line.
+
+   Lit, it is a piece of the sheet: the sheet's colour under a rounded top,
+   running down to the header's floor, which is the sheet's top, with a concave
+   flare at each foot. The fill is opaque — `--background` under the sheet's
+   veil — because the frame is a scrim and nothing painted on a scrim lifts
+   back off it; exact wherever the body is opaque, short only a glass window's
+   wallpaper tint.
+
+   Its edge is a 1px border, top and sides, every tab carrying it transparent
+   so lighting one moves nothing. Light draws the sheet's hairline round it,
+   feet included. Dark lights it from above, as Chromium's dark tab is:
+   brightest along the top, dimmer down the sides, gone before the feet. */
+.tab-strip {
+  --tab-r: 10px;
+  border: 1px solid transparent;
+  border-bottom-width: 0;
+  /* Down to the floor, below the strip's other controls; this lifts the label
+     back onto their centre line. */
+  height: calc(var(--titlebar-h) - 2px);
+  align-self: flex-end;
+  padding-bottom: 3px;
+  isolation: isolate;
+  /* Over the gliding lit shape (`.tab-ghost`), which passes under labels. */
+  z-index: 1;
+}
+
+/* Unlayered, so the rule above outweighs Tailwind's `z-10` on the tab in hand. */
+.tab-strip[data-held] {
+  z-index: 10;
+}
+
+.tab-strip::before {
+  content: "";
+  position: absolute;
+  /* 28px, the strip's other hover pills, centred with the label. */
+  inset: calc(var(--titlebar-h) / 2 - 17px) 1px calc(var(--titlebar-h) / 2 - 14px);
+  z-index: -1;
+  /* The lit tab's curve less the inset, so the two read as one shape. */
+  border-radius: calc(var(--tab-r) - 2px);
+  pointer-events: none;
+  transition: background-color 150ms ease-out;
+}
+
+.tab-strip:not([data-lit]):is(:hover, [data-held])::before {
+  background: color-mix(in oklab, var(--sidebar-accent) 50%, transparent);
+}
+
+.tab-strip[data-lit] {
+  z-index: 10;
+  filter: var(--tab-shadow, none);
+  border-radius: var(--tab-r) var(--tab-r) 0 0;
+  /* Fill, then the edge, then fill again under the border: where the edge
+     fades out, the border must still be tab and not the strip showing through. */
+  background:
+    linear-gradient(var(--tab-fill, var(--surface-sheet)) 0 0) padding-box,
+    linear-gradient(var(--background) 0 0) padding-box,
+    linear-gradient(
+        var(--tab-edge-top, oklch(1 0 0 / 18%)),
+        var(--tab-edge-side, oklch(1 0 0 / 8%)) 45%,
+        var(--tab-edge-foot, transparent) 72%
+      )
+      border-box,
+    linear-gradient(var(--tab-fill, var(--surface-sheet)) 0 0) border-box,
+    linear-gradient(var(--background) 0 0) border-box;
+}
+
+/* The flares: a square outside each foot holding a quarter circle of frame,
+   edged in the foot's colour, the rest the tab's fill. Two layers, as the
+   tab's own fill is, so a translucent sheet still has its floor under it.
+   Off the padding box, so each arc's line lands in the border's own column. */
+.tab-strip[data-lit]::before,
+.tab-strip[data-lit]::after {
+  content: "";
+  position: absolute;
+  inset: auto;
+  bottom: 0;
+  z-index: 0;
+  width: var(--tab-r);
+  height: var(--tab-r);
+  border-radius: 0;
+  pointer-events: none;
+  --edge: transparent calc(var(--tab-r) - 1.5px), var(--tab-edge-foot, transparent) calc(var(--tab-r) - 1px),
+    var(--tab-edge-foot, transparent) calc(var(--tab-r) - 0.5px), var(--tab-fill, var(--surface-sheet)) var(--tab-r);
+  --floor: transparent calc(var(--tab-r) - 0.5px), var(--background) var(--tab-r);
+}
+
+.tab-strip[data-lit]::before {
+  right: 100%;
+  background:
+    radial-gradient(circle at 0 0, var(--edge)),
+    radial-gradient(circle at 0 0, var(--floor));
+}
+
+.tab-strip[data-lit]::after {
+  left: 100%;
+  background:
+    radial-gradient(circle at 100% 0, var(--edge)),
+    radial-gradient(circle at 100% 0, var(--floor));
+}
+
+/* The lit shape on its way between two tabs (`TabStrip`), under every label
+   in the row. The tab it heads for draws no shape of its own until it lands. */
+.tab-strip.tab-ghost[data-lit] {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  visibility: hidden;
+  /* Squashed from its feet, which stay on the sheet. */
+  transform-origin: bottom;
+}
+
+.tab-strip.tab-ghost[data-on] {
+  visibility: visible;
+}
+
+.tab-strip[data-lit][data-morphing] {
+  filter: none;
+  background: none;
+
+  &::before,
+  &::after {
+    background: none;
+  }
 }

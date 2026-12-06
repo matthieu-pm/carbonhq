@@ -250,6 +250,8 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [surface-card.html](apps/desktop/demo/surface-card.html) plays a turn through the real `TurnBlock` whose browser and canvas steps draw as cards (CBN-337): Play, a scrubber for the live state, and a switch to steps with no description, the way Codex sends them. Frames are drawn in the page and the canvas file is faked, growing a shape per command; a click logs what the card would open.
 
+[titlebar-tabs.html](apps/desktop/demo/titlebar-tabs.html) mounts the real shell, header and `TabStrip` with chat, tool and browser tabs (white, black and brand-coloured pages), the sidebar docked or shut, windowed (stand-in traffic lights in the `--traffic-lights-w` the toolbar keeps clear) or fullscreen, and a lone tab (CBN-357). `?zoom=4` blows the shell up with CSS `zoom` to judge the lit tab's edges and feet pixel by pixel, and `?slow=40` stretches the lit tab's glide between tabs so a screenshot can catch it mid-trip.
+
 [profiles.html](apps/desktop/demo/profiles.html) mounts profile settings and the footer switcher with saved demo profiles, for icon and color selection, keyboard access and overflow at different sidebar widths.
 
 [main-font.html](apps/desktop/demo/main-font.html) mounts the real font picker beside interface, chat and code samples. Its **Run keyboard checks** button verifies IME confirmation, WebKit's composition Enter, unmatched searches and keyboard selection.
