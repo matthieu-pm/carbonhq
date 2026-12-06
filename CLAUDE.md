@@ -274,7 +274,7 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [floating-composer.html](apps/desktop/demo/floating-composer.html) mounts the floating composer (CBN-158) over a stand-in Files column with the real `ChatInput` in its floating mode: fold, minimise to the round button, the session menu with its R/P/A keys, a new task's card with no session behind it, a narrow column, and **Run resize check**, which drags the top-left corner with synthetic pointer events and reports the size before and after.
 
-[bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent bot and every crew character (CBN-167) at four sizes with a state switch, above the real conversation rows, subagent panel, pinned summary and Crew. The crew characters fade in over a few seconds on load while their fur is prepared, so take a screenshot after that.
+[bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent bot and every crew shape (CBN-370) at 96px and four small sizes with a state switch, above the real conversation rows, subagent panel, pinned summary and Crew.
 
 [activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried — the shipped logo orb (G, CBN-222: the orb logo's own 25×25 pixels on a canvas, moved per state in [orbPixels.ts](apps/desktop/src/lib/orbPixels.ts)), the AICSS lattice orb it replaced (F, CBN-173) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
 

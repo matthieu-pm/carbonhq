@@ -20,3 +20,9 @@ minimumReleaseAgeExclude:
   - '@pierre/diffs@1.6.1'
   - '@pierre/highlights@0.2.0'
   - '@pierre/theming@1.0.2'
+
+patchedDependencies:
+  # Crew avatars (CBN-370): tall pill eyes in place of round ones. The library
+  # exposes no eye shape, so this edits three constants in its eye stroke.
+  # Re-apply by hand on any bump.
+  bot-avatars@0.2.2: patches/bot-avatars@0.2.2.patch

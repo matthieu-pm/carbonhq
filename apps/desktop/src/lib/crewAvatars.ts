@@ -1,27 +1,29 @@
-import type { BotAvatarState, BotAvatarType } from "bot-avatars";
-
 import { avatarSeed } from "./avatarSeed";
+import { CREW_COLORS, CREW_SHAPES } from "./crewShapes";
 
-// Our own copy, not the library's `botAvatarTypes`: a reorder or a new shape
-// upstream would hand every existing crew session a different character.
-// Append only.
-export const CREW_AVATAR_TYPES: readonly BotAvatarType[] = [
-  "clover", "flower", "triangle", "square", "blob", "ghost", "circle", "drop", "star",
-  "droid", "mech", "alien", "hexagon", "cat", "cloud", "pill", "pebble", "puddle",
-];
+export type CrewAvatarState = "default" | "working" | "done" | "sleeping";
 
-/// A crew session's character, fixed by its id so it survives retitles and reloads.
-/// `seed` staggers blinks so a stack of siblings does not blink in unison.
+/// A crew session's face, fixed by its id so it survives retitles and reloads.
+/// `seed` (0–1) staggers blinks and hops so a stack of siblings never moves in unison.
 export function crewAvatar(sessionId: string) {
-  const hash = avatarSeed(sessionId);
+  // From the hash's high bits, never `% n`: FNV-1a's lowest bit is the parity of
+  // the text, the same for an id with and without a suffix, so two even list
+  // lengths left half the shape and colour pairs unreachable.
+  const pick = <T,>(list: readonly T[], text: string) => list[Math.floor((avatarSeed(text) / 2 ** 32) * list.length)];
   return {
-    type: CREW_AVATAR_TYPES[hash % CREW_AVATAR_TYPES.length],
+    shape: pick(CREW_SHAPES, sessionId),
+    color: pick(CREW_COLORS, `${sessionId}:color`),
     seed: avatarSeed(`${sessionId}:seed`) / 2 ** 32,
   };
 }
 
-/// Busy hops, a finished member sleeps, and one waiting on the reader looks around.
-export function crewAvatarState({ busy, asking }: { busy: boolean; asking: boolean }): BotAvatarState {
+/// A question looks around, a running turn works, an unread finish spins, and a seen one sleeps.
+export function crewAvatarState({ busy, asking, unread = false }: {
+  busy: boolean;
+  asking: boolean;
+  unread?: boolean;
+}): CrewAvatarState {
   if (asking) return "default";
-  return busy ? "working" : "sleeping";
+  if (busy) return "working";
+  return unread ? "done" : "sleeping";
 }
