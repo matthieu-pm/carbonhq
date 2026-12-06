@@ -33,6 +33,30 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.0 · 2026-12-06 · beta · notify
+
+### New
+
+- **Atoms.** Always-on assistant and specialist bots that keep running after you quit. Each has its own folder, memory, an endless chat and routines, and can start sessions or hand work to another Atom. Open them from the new rail item above Spaces.
+- **Subagents as a card.** Subagents started together draw as one card in the conversation, a lane each with a live status line and their todo progress. Stop all sits in the header, and a lane opens the subagent panel.
+- **Figma-style vector editing.** Point editing has an edit bar with Move, Lasso, Paint, Bend, Cut and Erase, and a Points inspector for alignment, mirroring and corner radius. Paint fills or clears the region you click.
+  [1 voter](https://carbonhq.sh/roadmap#vector)
+- **Save any MP4 to Spaces → Videos**, from an agent's message, the Files view, an Import button, or `carbon video save`.
+
+### Improved
+
+- **Browser-style tabs in the titlebar.** The View, Canvas, Spaces and Issues strips glide between tabs.
+- **Canvas zoom is over 100× cheaper per step** on large pages, and vectors stay sharp once a zoom settles.
+- **Frame names show on the canvas.** Press one to select and drag its frame. The selection no longer lags a step behind while you pan or zoom.
+- **The canvas inspector shows the pinned summary** when nothing is selected.
+- **The what's new card shows the release you just installed.**
+- **The context meter stays visible during a session's first turn.**
+- **The usage card draws whole over the browser page.**
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.31.18 · 2026-12-05 · beta · notify
 
 ### New
