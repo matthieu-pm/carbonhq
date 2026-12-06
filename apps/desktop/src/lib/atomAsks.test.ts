@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { atomAskSessions, atomChildAsks, openAsks, sameChildAsks } from "@/lib/atomAsks";
+import { atomAskSessions, atomChildAsks, openAsks, sameChildAsks, stripTasks, uncoveredAsks } from "@/lib/atomAsks";
 import type { AgentEvent, AgentEventPayload, SessionIndexItem } from "@/types/events";
 
 const item = (sessionId: string, parentSessionId: string | null, extra: Partial<SessionIndexItem> = {}) =>
@@ -98,5 +98,56 @@ describe("sameChildAsks", () => {
   it("moves when a card is answered or renamed", () => {
     expect(sameChildAsks(a, [])).toBe(false);
     expect(sameChildAsks(a, [{ ...a[0], title: "Renamed" }])).toBe(false);
+  });
+});
+
+describe("the Waiting on you strip", () => {
+  // atom → task (visible) → hidden grandchild, as `carbon session new --hidden` makes one.
+  const tree = [item("atom", null), item("task", "atom"), item("grandchild", "task", { hidden: true })];
+  const tasks = [{ item: tree[1], waiting: true }];
+  const logs: Record<string, AgentEvent[]> = {
+    task: [permission("task", 0, "p")],
+    grandchild: [permission("grandchild", 0, "g")],
+  };
+  // The path App takes: the chat's cards, then what they leave uncovered, then the strip.
+  const strip = (live: Record<string, { requestId: string }[]>, secrets: string[] = []) => {
+    const cards = atomChildAsks("atom", tree, live, (id) => logs[id]);
+    return { cards, rows: stripTasks(tasks, uncoveredAsks(tree, live, new Set(secrets), cards)).map((t) => t.item.sessionId) };
+  };
+
+  it("lists a task with its own card when a hidden grandchild is asking too", () => {
+    const { cards, rows } = strip({ task: [{ requestId: "p" }], grandchild: [{ requestId: "g" }] });
+    expect(cards.map((c) => c.ask.requestId)).toEqual(["p"]);
+    expect(rows).toEqual(["task"]);
+  });
+
+  it("leaves out a task whose only wait is its own card, drawn in the chat", () => {
+    const { cards, rows } = strip({ task: [{ requestId: "p" }] });
+    expect(cards).toHaveLength(1);
+    expect(rows).toEqual([]);
+  });
+
+  it("lists a task waiting on a secret request", () => {
+    expect(strip({}, ["task"]).rows).toEqual(["task"]);
+  });
+
+  it("lists a task beside its own card when it also waits on a secret", () => {
+    expect(strip({ task: [{ requestId: "p" }] }, ["task"]).rows).toEqual(["task"]);
+  });
+
+  it("lists a task whose hidden grandchild asks while the task has no card", () => {
+    const { cards, rows } = strip({ grandchild: [{ requestId: "g" }] });
+    expect(cards).toEqual([]);
+    expect(rows).toEqual(["task"]);
+  });
+
+  it("lists a task whose card is live but not drawn, its log not loaded yet", () => {
+    const live = { task: [{ requestId: "p" }] };
+    const cards = atomChildAsks("atom", tree, live, () => undefined);
+    expect(stripTasks(tasks, uncoveredAsks(tree, live, new Set(), cards))).toEqual(tasks);
+  });
+
+  it("lists every waiting task where no chat draws cards", () => {
+    expect(stripTasks(tasks, undefined)).toEqual(tasks);
   });
 });

@@ -39,7 +39,7 @@ Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. A 
 - **The live set decides, not the log.** A card shows only while `asksBySession` holds it, so a task that exits first takes its card out of the Atom.
 - **A plan is saved under the task.** The ask is the only copy of a plan's text, so the Atom's `Chat` saves each child plan under the child's id while the card shows (`savePlans` in [plan.ts](../src/lib/plan.ts)). Approved from the Atom, the task's Plan tab still has it, even if the task was never opened.
 
-What has no card to draw — a secret request, or a card in a session the task started — still shows in the "Waiting on you" strip over the composer.
+What has no card to draw — a secret request, or a card in a session the task started — still shows in the "Waiting on you" strip over the composer. The strip lists a task by what is still uncovered (`uncoveredAsks`), never by whether it has a card: a task with its own card inline and a hidden session below it asking gets a row too, or the strip would hide the only sign of the hidden one.
 
 **Atoms live on This Mac's server only.** Every call goes to `LOCAL`. A poll that reads what the last one did keeps the old object, since each new one re-renders all of `App`. That keeps "always on while the app is on" true: the server outlives the window, so routines keep firing after Quit and stop with Quit and stop sessions.
 

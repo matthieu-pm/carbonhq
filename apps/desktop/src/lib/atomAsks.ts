@@ -1,3 +1,4 @@
+import { withHiddenAsks } from "@/lib/crew";
 import { buildTranscript, type PendingAsk } from "@/lib/transcript";
 import type { AgentEvent, SessionIndexItem } from "@/types/events";
 
@@ -62,4 +63,34 @@ export function atomChildAsks(
 export function sameChildAsks(a: readonly ChildAsk[], b: readonly ChildAsk[]) {
   return a.length === b.length && a.every((x, i) =>
     x.sessionId === b[i].sessionId && x.title === b[i].title && x.ask.requestId === b[i].ask.requestId);
+}
+
+/// The sessions still waiting on something the Atom's chat draws no card for:
+/// a secret request, a live ask whose card is not drawn (its log not loaded
+/// yet), or a hidden session below asking — which lights its visible parent,
+/// as the sidebar does. The "Waiting on you" strip lists a task only when it
+/// is in here, so a task whose every ask is drawn inline is not listed twice,
+/// and one with an inline card *and* a hidden descendant asking still is.
+export function uncoveredAsks(
+  items: SessionIndexItem[],
+  live: LiveAsks,
+  secrets: ReadonlySet<string>,
+  cards: readonly ChildAsk[],
+): Set<string> {
+  const drawn = new Set(cards.map((card) => `${card.sessionId}\n${card.ask.requestId}`));
+  const waiting = new Set(secrets);
+  for (const [sessionId, asks] of Object.entries(live)) {
+    if (asks?.some((ask) => !drawn.has(`${sessionId}\n${ask.requestId}`))) waiting.add(sessionId);
+  }
+  return withHiddenAsks(items, waiting);
+}
+
+/// The strip's rows: the tasks `uncoveredAsks` names, so a task whose every
+/// wait is already a card in the Atom's chat is left out. No set means no chat
+/// draws cards for this Atom, and every waiting task is listed.
+export function stripTasks<T extends { item: { sessionId: string }; waiting: boolean }>(
+  tasks: readonly T[],
+  uncovered: ReadonlySet<string> | undefined,
+): T[] {
+  return tasks.filter((task) => (uncovered ? uncovered.has(task.item.sessionId) : task.waiting));
 }

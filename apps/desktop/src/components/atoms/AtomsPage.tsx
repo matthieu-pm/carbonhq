@@ -15,6 +15,7 @@ import type { Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
 import AgentIcon from "@/components/AgentIcon";
 import { acpLabel } from "@/lib/acpAgents";
+import { stripTasks } from "@/lib/atomAsks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
@@ -39,8 +40,8 @@ export type AtomsPageProps = {
   status: (sessionId: string) => SessionStatus;
   thinking: (sessionId: string) => boolean;
   asking: ReadonlySet<string>;
-  /// Tasks whose cards the chat already draws, so the strip leaves them out.
-  carded?: ReadonlySet<string>;
+  /// Tasks still waiting on something the chat draws no card for (`uncoveredAsks`).
+  uncovered?: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
   composer: (atom: Atom) => ReactNode;
   onOpenSession: (id: string) => void;
@@ -175,10 +176,10 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
-  // A task whose card is drawn in the chat needs no row here. What is left is
-  // what has no card to draw: a secret request, or a card in a session the
-  // task started, which stays with the task.
-  const waiting = tasks.filter((t) => t.waiting && !props.carded?.has(t.item.sessionId));
+  // A task whose every wait is a card in the chat needs no row here. One still
+  // waiting on something else — a secret request, or a card in a session the
+  // task started, which stays with the task — keeps its row beside its card.
+  const waiting = stripTasks(tasks, props.uncovered);
   return (
     <AtomConversation value={conversation}>
       <section aria-label={atom.name} className="atom-conversation flex min-w-0 flex-1 flex-col">

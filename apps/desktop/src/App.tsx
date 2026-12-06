@@ -228,7 +228,8 @@ import { usePlan } from "@/lib/plan";
 import { startsNewList, type Todo } from "@/lib/todos";
 import { sessionBranch } from "@/lib/pr";
 import { crewAnchor, crewRows, crewSeen, inSidebar, withHiddenAsks } from "@/lib/crew";
-import { atomAskSessions, atomChildAsks, sameChildAsks, type ChildAsk } from "@/lib/atomAsks";
+import { atomAskSessions, atomChildAsks, sameChildAsks, uncoveredAsks, type ChildAsk } from "@/lib/atomAsks";
+import { usePendingSecretSessions } from "@/lib/secrets";
 import { panelMove } from "@/lib/sidebarAuto";
 import { playCelebration, playNotification } from "@/lib/sound";
 import {
@@ -773,7 +774,11 @@ function App() {
   const childAsksRef = useRef<ChildAsk[]>([]);
   if (!sameChildAsks(childAsksRef.current, freshChildAsks)) childAsksRef.current = freshChildAsks;
   const atomChildCards = childAsksRef.current;
-  const carded = useMemo(() => new Set(atomChildCards.map((c) => c.sessionId)), [atomChildCards]);
+  const pendingSecrets = usePendingSecretSessions();
+  const atomUncovered = useMemo(
+    () => atomComposerKey ? uncoveredAsks(atomItems, asksBySession, pendingSecrets, atomChildCards) : undefined,
+    [atomComposerKey, atomItems, asksBySession, pendingSecrets, atomChildCards],
+  );
   visibleAtom.current = atomComposerKey;
   // An Atom's agent and server are its own, never the Tasks view's, so its picker reads its own list.
   const atomHarness = atomComposerKey
@@ -3666,7 +3671,7 @@ function App() {
             status={atomStatus}
             thinking={(id) => atoms.activity.get(id)?.thinking ?? false}
             asking={askingSessions}
-            carded={carded}
+            uncovered={atomUncovered}
             chat={atomChat}
             composer={atomComposer}
             onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
