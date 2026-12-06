@@ -33,6 +33,25 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.2 · 2026-12-06 · beta · notify
+
+### New
+
+- **Create your own Atom.** Start a blank Atom with a name, a look and an agent. A fresh install begins with an empty roster, and existing Atoms keep their identities and routines.
+- **Reply to an Atom's message.** Each message offers Copy and Reply, and the quote stays with your draft when you switch conversations.
+- **Activity and Library beside each Atom.** The conversation's Atom pill slides open its tasks and routines, and a Library that searches its memory, files, links and media.
+
+### Improved
+
+- **Favorite Atoms sit in a grid** above the roster, and both sidebars collapse and resize.
+- **Atom conversations read better.** Messages in a row group together, and inline code and links stand out.
+- **The Atoms rail icon follows the roster**, showing blocked Atoms first, then active work.
+- **Crew avatars are redrawn** as flat shapes with pill eyes, and a finished run you haven't opened spins in place.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.1 · 2026-12-06 · beta · notify
 
 ### New
