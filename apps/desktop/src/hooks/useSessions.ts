@@ -2098,6 +2098,16 @@ const refreshModels = () => {
     .finally(() => setModelsGeneration((n) => n + 1));
 };
 
+/// Reads one server's list for one harness into the cache `canvasModelFor`
+/// reads, leaving the Tasks pick alone. For a composer whose server and agent
+/// are its own, like an Atom's, which the effect above never reads for.
+/// `refresh` drops that server's cached lists first.
+const loadModelsFor = async (server: ServerId, harness: Harness, refresh = false) => {
+  if (refresh) await invoke("refresh_models", {}, server).catch(() => {});
+  const list = await invoke<Model[]>("list_models", { harness }, server).catch(() => null);
+  if (list) setModelsByHarness((prev) => ({ ...prev, [modelsKey(server, harness)]: list }));
+};
+
 /// Re-reads the current harness's model list without dropping the backend
 /// cache. What an fx provider switch wants: the new provider's list is already
 /// keyed under its own name server-side, so a bump reads it — cached from a
@@ -3119,6 +3129,9 @@ const markSessionUnread = (sessionId: string) => {
 /// `allowedInSpace` is what refuses a session neither can name — see its own
 /// note for why that direction.
 const canAnnounce = (sessionId: string): boolean => {
+  // An Atom belongs to no project, so no profile could ever hold it; it is
+  // the reader's own assistant, shown in every one.
+  if (quietRef.current.has(sessionId)) return true;
   const space = activeSpace(
     projectsRef.current,
     readLocalStorage<string | null>(SPACE_KEY, null),
@@ -3536,6 +3549,6 @@ const fastNote = fastNotice(selectedSession?.events ?? []);
 
 const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

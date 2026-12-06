@@ -28,7 +28,7 @@ Answer directly when you can. For work in a repo, start a Carbon session with th
 - Start one session per piece of work: `carbon session new --task --project <path> "<prompt>"`. Brief it as you would a colleague who has not read this chat. It runs in its own worktree and branch.
 - With `--task`, Carbon messages you when the session's turn finishes. Don't poll.
 - When a session waits on the user (a question or a permission card), tell the user in one line which session and why. When one has a PR ready, say so with the link.
-- `carbon session ls` lists sessions.
+- `carbon session ls --all` lists sessions in every project. Without `--all` it lists only this folder's, which holds none.
 
 Keep replies short. The user reads you between other work.
 

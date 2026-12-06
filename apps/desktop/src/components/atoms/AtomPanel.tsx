@@ -1,9 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Clock3, FolderOpen, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
 import { cadence, stamp, type Schedule } from "@/components/automations/types";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, inputClassName } from "@/components/ui/input";
@@ -13,6 +23,32 @@ import { cn } from "@/lib/utils";
 import type { Atom, AtomTask, MemoryFile, Routine, RoutineSpec } from "./types";
 
 type Tab = "tasks" | "routines" | "memory";
+
+/// Asks before a delete nothing can undo. `children` draws the button that asks.
+function ConfirmDelete({ what, onConfirm, children }: {
+  what: string;
+  onConfirm: () => void;
+  children: (ask: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {children(() => setOpen(true))}
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {what}?</AlertDialogTitle>
+            <AlertDialogDescription>This can't be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction destructive onClick={onConfirm}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
 
 /// The Atom's right panel: what it started, what wakes it, what it knows.
 export default function AtomPanel({ atom, tasks, act, onOpenSession }: {
@@ -111,7 +147,7 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
       {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
       {atom.routines.length === 0 && <p className="px-1 text-ui text-muted-foreground">No routines yet.</p>}
       {atom.routines.map((r) => (
-        <section key={r.id} className="rounded-lg border border-border bg-card px-3 py-2">
+        <section key={r.id} className="rounded-xl border border-border bg-card px-3 py-2">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-ui font-medium">{r.name}</span>
             <Switch
@@ -136,7 +172,9 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
           <div className="mt-1 flex justify-end gap-0.5">
             <Button variant="ghost" size="icon-sm" aria-label="Run now" onClick={() => void run("atom_run_routine", { id: r.id })}><Play /></Button>
             <Button variant="ghost" size="icon-sm" aria-label="Edit" onClick={() => setEditing(r)}><Pencil /></Button>
-            <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={() => void run("atom_delete_routine", { id: r.id })}><Trash2 /></Button>
+            <ConfirmDelete what={`the routine “${r.name}”`} onConfirm={() => void run("atom_delete_routine", { id: r.id })}>
+              {(ask) => <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={ask}><Trash2 /></Button>}
+            </ConfirmDelete>
           </div>
         </section>
       ))}
@@ -228,7 +266,7 @@ function RoutineEditor({ routine, onClose, onSave }: {
             Only when this changes (optional)
             <Input
               className="font-mono"
-              placeholder="gh pr list --state open --json number"
+              placeholder="gh pr list -R owner/repo --state open --json number"
               value={spec.check ?? ""}
               onChange={(e) => setSpec({ ...spec, check: e.target.value })}
             />
@@ -304,51 +342,69 @@ function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
   onSave: (text: string, base: string | null) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  // The file's stamp when editing began, so a save can't silently undo an edit the Atom made since.
-  const [base, setBase] = useState<string | null>(null);
-  const [error, setError] = useState("");
   const label = file.path === "AGENTS.md" ? "Role and rules" : file.path.replace(/^memory\//, "").replace(/\.md$/, "");
   const firstLine = file.text?.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.trim();
   return (
-    <section className="rounded-lg border border-border bg-card">
+    <section className="rounded-xl border border-border bg-card">
       <button type="button" aria-expanded={open} onClick={onToggle} className="w-full px-3 py-2 text-left">
         <span className="block truncate text-ui font-medium">{label}</span>
         {!open && firstLine && <span className="block truncate text-ui text-muted-foreground">{firstLine}</span>}
       </button>
-      {open && (
-        <div className="grid gap-2 px-3 pb-3">
-          {file.text === null ? (
-            <p className="text-ui text-muted-foreground">Too large to show here. Open the folder to read it.</p>
-          ) : (
-            <textarea
-              rows={10}
-              className={inputClassName + " h-auto resize-y font-mono text-xs"}
-              value={draft ?? file.text}
-              onChange={(e) => {
-                if (draft === null) setBase(file.modified);
-                setDraft(e.target.value);
-              }}
-            />
-          )}
-          {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
-          <div className="flex justify-end gap-1">
-            {onDelete && (
-              <Button variant="ghost" size="sm" onClick={() => void onDelete().catch((e) => setError(String(e)))}>Delete</Button>
-            )}
-            <Button
-              size="sm"
-              disabled={draft === null || draft === file.text}
-              onClick={() => void onSave(draft ?? "", base).then(() => {
-                setDraft(null);
-                setError("");
-              }, (e) => setError(String(e)))}
-            >
-              Save
-            </Button>
-          </div>
-        </div>
-      )}
+      {open && <MemoryEditor file={file} onSave={onSave} onDelete={onDelete} />}
     </section>
+  );
+}
+
+/// Mounted only while its row is open, so closing the row drops the draft and
+/// the stamp it started from: after a conflict, reopening starts clean.
+function MemoryEditor({ file, onSave, onDelete }: {
+  file: MemoryFile;
+  onSave: (text: string, base: string | null) => Promise<void>;
+  onDelete?: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // The file's stamp when editing began, so a save can't silently undo an edit the Atom made since.
+  const [base, setBase] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  // Typing is held while a save is out, or its success would clear text typed after it.
+  const [saving, setSaving] = useState(false);
+  return (
+    <div className="grid gap-2 px-3 pb-3">
+      {file.text === null ? (
+        <p className="text-ui text-muted-foreground">Too large to show here. Open the folder to read it.</p>
+      ) : (
+        <textarea
+          rows={10}
+          readOnly={saving}
+          className={inputClassName + " h-auto resize-y font-mono text-xs"}
+          value={draft ?? file.text}
+          onChange={(e) => {
+            if (draft === null) setBase(file.modified);
+            setDraft(e.target.value);
+          }}
+        />
+      )}
+      {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
+      <div className="flex justify-end gap-1">
+        {onDelete && (
+          <ConfirmDelete what={`“${file.path.replace(/^memory\//, "")}”`} onConfirm={() => void onDelete().catch((e) => setError(String(e)))}>
+            {(ask) => <Button variant="ghost" size="sm" onClick={ask}>Delete</Button>}
+          </ConfirmDelete>
+        )}
+        <Button
+          size="sm"
+          disabled={saving || draft === null || draft === file.text}
+          onClick={() => {
+            setSaving(true);
+            void onSave(draft ?? "", base).then(() => {
+              setDraft(null);
+              setError("");
+            }, (e) => setError(String(e))).finally(() => setSaving(false));
+          }}
+        >
+          Save
+        </Button>
+      </div>
+    </div>
   );
 }
