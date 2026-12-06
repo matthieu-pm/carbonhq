@@ -3,13 +3,14 @@ import { ChevronRight } from "lucide-react";
 
 import AssistantMessage from "@/components/chat/AssistantMessage";
 import EventRow from "@/components/chat/EventRow";
+import GeneratedImage from "@/components/chat/GeneratedImage";
 import MediaRow from "@/components/chat/MediaRow";
 import SubagentCard from "@/components/chat/SubagentCard";
 import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, newestRow, rendersRow, foldedMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, messageView, newestRow, rendersRow, foldedMedia, segmentWork, type MessageItem, type SubagentRun, type TranscriptView, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +31,8 @@ type TurnBlockProps = {
   /// outside left them at the between-turn gap, and the content that replaced
   /// them jumped up by the difference.
   footer?: ReactNode;
+  /// Every step, or only what the agent said and made — see `TranscriptView`.
+  view?: TranscriptView;
 };
 
 /// How many rendered rows a turn must have before it collapses behind its
@@ -67,9 +70,47 @@ function segmentLabel(seg: Pick<TurnSegment, "toolCalls" | "messages" | "rows">)
   return parts.join(" · ") || plural(seg.rows, "step");
 }
 
+/// One turn, drawn the way its chat's `view` asks.
+export default memo(function TurnBlock(props: TurnBlockProps) {
+  return props.view === "messages" ? <MessageTurn {...props} /> : <WorkTurn {...props} />;
+}, drawsTheSame);
+
+/// A turn as an Atom draws it: the prompt, then each message and each thing a
+/// tool made, in order. No tool row, no summary line, nothing folds.
+function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer }: TurnBlockProps) {
+  const renderItem = (item: MessageItem) => {
+    switch (item.kind) {
+      case "text":
+        return <AssistantMessage key={item.key} text={item.text} />;
+      case "media":
+        return <MediaRow key={item.key} media={item.media} />;
+      case "generation":
+        return <GeneratedImage key={item.key} result={resultByCallId.get(item.callId)} />;
+      case "event":
+        return (
+          <EventRow
+            key={item.key}
+            event={item.event}
+            resultByCallId={resultByCallId}
+            editsByCallId={editsByCallId}
+            onOpenSession={onOpenSession}
+          />
+        );
+    }
+  };
+
+  return (
+    <div className="chat-turn flex flex-col gap-3">
+      {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
+      {messageView(turn, resultByCallId).map(renderItem)}
+      {footer}
+    </div>
+  );
+}
+
 /// One turn: the user's prompt, a collapsed summary of the work, and the final
 /// answer. Expanding reveals the intermediate steps.
-export default memo(function TurnBlock({
+function WorkTurn({
   turn,
   subagentById,
   resultByCallId,
@@ -205,7 +246,7 @@ export default memo(function TurnBlock({
       )}
     </div>
   );
-}, drawsTheSame);
+}
 
 function SummaryToggle({
   label,
@@ -331,6 +372,7 @@ function LiveWork({
 function drawsTheSame(a: TurnBlockProps, b: TurnBlockProps): boolean {
   return (
     a.footer === b.footer &&
+    a.view === b.view &&
     a.onOpenSubagent === b.onOpenSubagent &&
     a.onStopTask === b.onStopTask &&
     a.onOpenSession === b.onOpenSession &&

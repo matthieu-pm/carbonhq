@@ -365,6 +365,86 @@ export function sessionMedia(events: AgentEvent[]): SessionMedia[] {
   return media.reverse();
 }
 
+/// What a turn draws, chosen by the chat it sits in. `work` is a task's: every
+/// step, folded once the turn ends. `messages` is an Atom's (#281): what the
+/// agent said and made, never the tools it ran to get there.
+export type TranscriptView = "work" | "messages";
+
+/// One row of a turn drawn as `messages`.
+export type MessageItem =
+  | { kind: "text"; key: string; text: string }
+  /// A queued prompt, an error, a notice or the red failure row, drawn by
+  /// `EventRow` as a task's turn draws it.
+  | { kind: "event"; key: string; event: AgentEvent }
+  /// Pictures and recordings the tools made, run together between messages.
+  | { kind: "media"; key: string; media: Media[] }
+  /// An image generation, drawn by its result alone, or its placeholder while
+  /// the call runs.
+  | { kind: "generation"; key: string; callId: string };
+
+/// Rows that are neither a tool nor its by-product. `permission_denied` is left
+/// out: it names the refused tool call, which this view never shows.
+const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted"]);
+
+/// A turn's rows with every tool call taken out, in the order they happened.
+///
+/// Every assistant message stays, each in its own place, so nothing folds.
+/// What a tool made stays too: images in a result, a `record stop`'s video,
+/// and a generated image. A recording a message names is left to that message,
+/// which plays it under the path, or it would play twice. Reasoning and the
+/// checklist go with the tools, being the agent's working, not its words.
+export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>): MessageItem[] {
+  // Surface cards gather calls from across the turn, so a flat walk of `work`
+  // is out of order; `seq` puts it back.
+  const events = turn.work.flatMap((item) => (isToolGroup(item) ? item.calls : [item])).sort(bySeq);
+  const texts = events.flatMap(({ payload }) => (payload.type === "assistant_text" ? [payload.text] : []));
+  if (turn.finalText !== null && !texts.includes(turn.finalText)) texts.push(turn.finalText);
+  const seen = new Set(texts.flatMap((text) => [...text.matchAll(RECORDING_IN_TEXT)].map(([path]) => path)));
+
+  const items: MessageItem[] = [];
+  const addMedia = (key: string, media: Media[]) => {
+    if (media.length === 0) return;
+    const last = items.at(-1);
+    if (last?.kind === "media") last.media.push(...media);
+    else items.push({ kind: "media", key, media });
+  };
+
+  for (const event of events) {
+    const { payload } = event;
+    const stop = recordStopId(event);
+    if (payload.type === "assistant_text") {
+      items.push({ kind: "text", key: event.id, text: payload.text });
+    } else if (MESSAGE_EVENTS.has(payload.type)) {
+      items.push({ kind: "event", key: event.id, event });
+    } else if (payload.type === "tool_call_completed") {
+      addMedia(event.id, payload.result.images.map((image) => ({ image })));
+    } else if (payload.type === "tool_call_started" && isImageGeneration(payload.name)) {
+      const result = resultByCallId.get(payload.callId);
+      if (!result || result.images.some((image) => image.path || image.url)) {
+        items.push({ kind: "generation", key: event.id, callId: payload.callId });
+      }
+    } else if (stop) {
+      const videos: Media[] = [];
+      for (const [path] of (resultByCallId.get(stop)?.text ?? "").matchAll(RECORDING_IN_TEXT)) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        videos.push({ video: path });
+      }
+      addMedia(event.id, videos);
+    }
+  }
+
+  // A turn that ended without its last words in the log still ends on them.
+  const final = turn.finalText;
+  if (final !== null && !events.some(({ payload }) => payload.type === "assistant_text" && payload.text === final)) {
+    items.push({ kind: "text", key: `${turn.key}-final`, text: final });
+  }
+  if (turn.completed?.payload.type === "turn_completed" && drawsFailure(turn.completed.payload)) {
+    items.push({ kind: "event", key: turn.completed.id, event: turn.completed });
+  }
+  return items;
+}
+
 export type Turn = {
   /// The user's prompt opening this turn, absent only for a transcript that
   /// starts mid-conversation.
