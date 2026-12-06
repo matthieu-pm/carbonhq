@@ -46,7 +46,8 @@ export default function PermissionRequest({
   /// the input carries no conventional field to show.
   argument: string | null;
   options: PermissionOption[];
-  onRespond: (optionId: string) => void;
+  /// Resolves false after a real failure, so the buttons come back for a retry.
+  onRespond: (optionId: string) => void | Promise<boolean>;
   /// Opens the panel's Plan tab. Present on a plan approval alone, where the
   /// argument is pages of markdown rather than a command: a `<pre>` of it is
   /// the one shape this card cannot draw, so it points at the reader instead.
@@ -59,9 +60,9 @@ export default function PermissionRequest({
   /// and waiting on the decision that retires both.
   answered?: boolean;
 }) {
-  // Never cleared: the reply is one-shot in the backend, so a second click has
-  // nothing to answer. This keeps the buttons from inviting one during the round
-  // trip that mints the decision event.
+  // Held through the round trip that mints the decision event, so the buttons
+  // never invite a second answer. Cleared only on a real failure, which left
+  // the request open; a closed request answers `true` and stays held.
   const [sent, setSent] = useState<string | null>(null);
 
   return (
@@ -142,7 +143,9 @@ export default function PermissionRequest({
               disabled={sent !== null || answered}
               onClick={() => {
                 setSent(option.id);
-                onRespond(option.id);
+                void Promise.resolve(onRespond(option.id)).then((delivered) => {
+                  if (delivered === false) setSent(null);
+                });
               }}
             >
               {option.label}

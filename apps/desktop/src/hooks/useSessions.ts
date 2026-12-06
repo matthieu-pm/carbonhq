@@ -40,7 +40,7 @@ import { stanceFor } from "@/lib/permission";
 import type { ProjectMark } from "@/lib/projectAppearance";
 import { isProvisional, nextMainSeq, provisionalId, retireOldestProvisional } from "@/lib/provisional";
 import { questionDrafts } from "@/lib/questionDrafts";
-import { answerOnce } from "@/lib/askClaims";
+import { deliverAnswer } from "@/lib/askClaims";
 import { usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
 import { mergeMissed, missedEvents, replayedQueueIds, resetToTail, type LiveState, type SessionRecovery } from "@/lib/resync";
 import { forgetTranscript, keepTranscript, takeTranscript } from "@/lib/keptTranscripts";
@@ -1405,29 +1405,15 @@ const handleRespondPermission = async (
   sessionId: string,
   requestId: string,
   optionId: string,
-) => {
-  const fail = failUnlessLeft();
-  try {
-    await answerOnce(sessionId, requestId, () => invoke("respond_permission", { sessionId, requestId, optionId }));
-  } catch (e) {
-    fail(e);
-  }
-};
+) =>
+  deliverAnswer(sessionId, requestId, () => invoke("respond_permission", { sessionId, requestId, optionId }), failUnlessLeft());
 
 const handleAnswerQuestions = async (
   sessionId: string,
   requestId: string,
   answers: Record<string, string>,
-) => {
-  const fail = failUnlessLeft();
-  try {
-    await answerOnce(sessionId, requestId, () => invoke("answer_questions", { sessionId, requestId, answers }));
-    return true;
-  } catch (e) {
-    fail(e);
-    return false;
-  }
-};
+) =>
+  deliverAnswer(sessionId, requestId, () => invoke("answer_questions", { sessionId, requestId, answers }), failUnlessLeft());
 
 // Restores the user's own defaults, not the app's. Selecting a session overwrote
 // the live controls with that session's settings, so every field they can change

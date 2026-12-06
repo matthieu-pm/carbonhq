@@ -52,7 +52,8 @@ type ChatProps = {
   /// Answers a permission request. The agent is blocked until this fires, so it
   /// is the one callback here whose absence stalls a session rather than
   /// degrading a view.
-  onRespondPermission: (sessionId: string, requestId: string, optionId: string) => void;
+  /// Resolves false after a real failure, which the card re-enables on.
+  onRespondPermission: (sessionId: string, requestId: string, optionId: string) => void | Promise<boolean>;
   /// Stops one background task in this session, for the subagent card's Stop all.
   onStopTask?: (sessionId: string, taskId: string) => void;
   /// Answers an `AskUserQuestion`. Blocks the agent the same way, and an empty

@@ -35,12 +35,46 @@ export function useAskClaimed(sessionId: string, requestId: string) {
   return useSyncExternalStore(subscribe, () => askClaimed(sessionId, requestId));
 }
 
-/// The server's two ways of saying a request is no longer open: another client
-/// answered it first (the pending entry is gone), or its child exited and took
-/// the question with it. Neither is the reader's mistake, so neither is an error
-/// to show. Matched on text, since that is all `invoke` carries back.
-export const askClosed = (error: unknown) =>
-  /no pending permission request|no running session/.test(String(error));
+/// Every way `respond_permission` and `answer_questions` say the ask is no
+/// longer open: another answer took the pending entry, or the child that asked
+/// is gone. Each is an `anyhow` message, which `Fail` serializes as its text,
+/// so the text is all the frontend has. Every path here takes the entry before
+/// it writes, so a retry could only ever answer "no pending" — nothing is lost
+/// by closing the card. Errors that leave the ask open (an unknown option, a
+/// steer Codex refused, a dropped server connection) are left out on purpose:
+/// those must show and let the reader try again.
+const CLOSED: RegExp[] = [
+  // session.rs `live`: the slot holds no child.
+  /^no running session /,
+  // session.rs `Session::respond_permission` / `answer_questions` and
+  // pi/desk.rs `compose`: an earlier answer took the entry.
+  /^no pending permission request /,
+  // codex/questions.rs `respond`.
+  /^no pending Codex question /,
+  // codex/questions.rs `submit_async`: the entry went, or the session was deleted.
+  /^This question was dismissed\.$/,
+  /^session no longer exists$/,
+  // pi/desk.rs `compose` and session.rs `answer_questions`: the desk closed
+  // during teardown, before it was unregistered.
+  /^that pi session is no longer running$/,
+  // pi/rpc.rs `PiClient::send`, after the desk took the entry.
+  /^pi's stdin is closed$/,
+  /^pi's stdin writer has stopped$/,
+  // codex/rpc.rs `RpcClient::send`, shared by Codex, fx, grok and ACP agents.
+  /^the agent connection is closed$/,
+  /^the agent's input pipe is closed$/,
+  // session.rs `write_line` to Claude Code's stdin once the child has exited.
+  /^Broken pipe \(os error 32\)$/,
+];
+
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
+
+/// Whether an answer failed only because its ask had already closed.
+export const askClosed = (error: unknown) => {
+  const message = messageOf(error);
+  return CLOSED.some((pattern) => pattern.test(message));
+};
 
 /// What became of an answer: delivered, dropped as a second answer to an ask
 /// already answered here, or refused because the ask had already closed.
@@ -69,5 +103,23 @@ export async function answerOnce(
     claimed.delete(key);
     changed();
     throw error;
+  }
+}
+
+/// An answer from a card, as its handler sends it: true when the card has
+/// nothing left to do (sent, already answered, or closed), false after a real
+/// failure, which `onError` shows and the card re-enables on for a retry.
+export async function deliverAnswer(
+  sessionId: string,
+  requestId: string,
+  send: () => Promise<unknown>,
+  onError: (error: unknown) => void,
+): Promise<boolean> {
+  try {
+    await answerOnce(sessionId, requestId, send);
+    return true;
+  } catch (error) {
+    onError(error);
+    return false;
   }
 }

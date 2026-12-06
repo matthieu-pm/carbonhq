@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { answerOnce, askClaimed, askClosed } from "@/lib/askClaims";
+import { answerOnce, askClaimed, askClosed, deliverAnswer } from "@/lib/askClaims";
 
 // Each test takes its own request id: the claim set is module-level by design.
 let n = 0;
@@ -64,9 +64,70 @@ describe("answerOnce", () => {
 });
 
 describe("askClosed", () => {
-  it("matches only the server's two closed-request errors", () => {
-    expect(askClosed("no pending permission request abc")).toBe(true);
-    expect(askClosed(new Error("no running session abc"))).toBe(true);
-    expect(askClosed("unknown permission option x")).toBe(false);
+  // The exact text each backend path returns, as `Fail` serializes it.
+  const closed: [string, string][] = [
+    ["session.rs live", "no running session 01a24c58-9700-725b-af49-52203859f570"],
+    ["session.rs / pi desk, entry taken", "no pending permission request 39612b39-b9c5-4d7d-b946-539d68cbbcc2"],
+    ["codex questions respond", "no pending Codex question 39612b39-b9c5-4d7d-b946-539d68cbbcc2"],
+    ["codex questions submit_async, entry gone", "This question was dismissed."],
+    ["codex questions submit_async, session deleted", "session no longer exists"],
+    ["pi desk compose / session.rs answer_questions", "that pi session is no longer running"],
+    ["pi rpc send", "pi's stdin is closed"],
+    ["pi rpc send, writer gone", "pi's stdin writer has stopped"],
+    ["codex rpc send (Codex, fx, grok, ACP)", "the agent connection is closed"],
+    ["codex rpc send, pipe gone", "the agent's input pipe is closed"],
+    ["Claude Code write_line after exit", "Broken pipe (os error 32)"],
+  ];
+
+  it.each(closed)("reads %s as closed", (_, message) => {
+    expect(askClosed(message)).toBe(true);
+    expect(askClosed(new Error(message))).toBe(true);
+  });
+
+  it.each([
+    "unknown permission option once",
+    "this option carries no decision to send",
+    "that request did not come from a pi dialog",
+    "this control is not wired for this harness",
+    "connection lost",
+    "ws://127.0.0.1:7320 is not connected",
+    "turn/steer failed: expected turn id does not match",
+  ])("leaves a real failure open: %s", (message) => {
+    expect(askClosed(message)).toBe(false);
+  });
+
+  it("matches the whole message, not a phrase inside another", () => {
+    expect(askClosed("could not parse: no running session list")).toBe(false);
+  });
+});
+
+describe("deliverAnswer", () => {
+  it("closes a pi card whose session tore down, with no error shown", async () => {
+    const id = fresh();
+    const onError = vi.fn();
+    const send = vi.fn().mockRejectedValue("that pi session is no longer running");
+    expect(await deliverAnswer("task", id, send, onError)).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("shows a real failure and re-enables the card for a retry", async () => {
+    const id = fresh();
+    const onError = vi.fn();
+    const send = vi.fn().mockRejectedValueOnce("connection lost").mockResolvedValue(undefined);
+    expect(await deliverAnswer("task", id, send, onError)).toBe(false);
+    expect(onError).toHaveBeenCalledWith("connection lost");
+    expect(askClaimed("task", id)).toBe(false);
+    expect(await deliverAnswer("task", id, send, onError)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers true for the second copy, which has nothing left to do", async () => {
+    const id = fresh();
+    const send = vi.fn().mockResolvedValue(undefined);
+    const onError = vi.fn();
+    await deliverAnswer("task", id, send, onError);
+    expect(await deliverAnswer("task", id, send, onError)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
   });
 });
