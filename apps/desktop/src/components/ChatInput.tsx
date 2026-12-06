@@ -1146,7 +1146,7 @@ export default function ChatInput({
                   </Popover.Portal>
                 </Popover.Root>
               )}
-              <div className={cn("relative min-w-0 flex-1", quote ? "order-first basis-full" : stacked && !isNewTask && "basis-full")}>
+              <div className={cn("composer-text relative min-w-0 flex-1", quote ?"order-first basis-full" : stacked && !isNewTask && "basis-full")}>
                 <RichInput
                   // **One editor per session, because the undo stack lives in
                   // the editor.** Kept across a session switch, ⌘Z in the
