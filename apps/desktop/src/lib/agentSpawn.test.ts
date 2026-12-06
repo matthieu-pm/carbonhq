@@ -20,6 +20,25 @@ function rustFiles(dir: string): string[] {
 }
 
 describe("agent binaries", () => {
+  it("reports each bare name on its line", () => {
+    const names = ["claude", "codex", "pi", "fx", "grok", "gh"];
+    const source = names.map((name) => `Command::new("${name}")`).join("\n");
+    expect(bareAgentSpawns(source)).toEqual(names.map((name, index) => ({ line: index + 1, name })));
+  });
+
+  it("ignores comments, strings and git", () => {
+    const source = [
+      `// Command::new("claude")`,
+      `/* outer /* inner */ Command::new("claude") */`,
+      `let documented = r#"Command::new("claude")"#;`,
+      `let quoted = "Command::new(\\"codex\\")";`,
+      `Command::new("git")`,
+      `Command::new(claude())`,
+      `Command::new("pi")`,
+    ].join("\n");
+    expect(bareAgentSpawns(source)).toEqual([{ line: 7, name: "pi" }]);
+  });
+
   it("spawns claude, codex, pi, fx, grok and gh through binpath", () => {
     const hits = rustFiles(rustDir).flatMap((path) =>
       bareAgentSpawns(readFileSync(path, "utf8")).map(
