@@ -69,16 +69,16 @@ export default function AtomPanel({ tasks, onOpenSession, open, side, session, .
     <aside id="atom-details" aria-label="Atom details" style={style} className="@container relative flex min-w-0 shrink-0 flex-col overflow-y-auto overflow-x-hidden bg-sidebar">
       {handle}
       <AtomProfile {...profile} />
-      <Tabs.Root defaultValue="activity" className="px-4 pb-4 @max-xs:px-2">
+      <Tabs.Root defaultValue="activity" className="px-4 pb-4 @max-[18rem]:px-2">
         <Tabs.List aria-label="Atom details" className="mb-4 flex flex-wrap justify-center gap-1">
-          <Tabs.Trigger className="atom-detail-tab" value="activity">Activity</Tabs.Trigger>
-          <Tabs.Trigger className="atom-detail-tab" value="library">Library</Tabs.Trigger>
+          <Tabs.Trigger className="atom-detail-tab max-w-full truncate" value="activity" title="Activity">Activity</Tabs.Trigger>
+          <Tabs.Trigger className="atom-detail-tab max-w-full truncate" value="library" title="Library">Library</Tabs.Trigger>
         </Tabs.List>
         {/* `grid-cols-1` is minmax(0, 1fr). The implicit column grew to the
             widest truncated line and pushed the panel's content past its edge. */}
         <Tabs.Content value="activity" className="grid grid-cols-1 gap-4">
           <Routines atom={profile.atom} act={profile.act} />
-          <section><h3 className="atom-section-label">Tasks</h3><Tasks tasks={tasks} onOpenSession={onOpenSession} /></section>
+          <section><h3 className="atom-section-label" title="Tasks">Tasks</h3><Tasks tasks={tasks} onOpenSession={onOpenSession} /></section>
         </Tabs.Content>
         <Tabs.Content value="library" className="grid grid-cols-1 gap-4">
           <div className="flex flex-wrap items-center gap-1">
@@ -141,6 +141,8 @@ function Tasks({ tasks, onOpenSession }: { tasks: AtomTask[]; onOpenSession: (id
 const outcomeLabel = { sent: "Sent", baseline: "Baseline taken", unchanged: "No change", failed: "Failed" };
 const lastRun = (last: NonNullable<Routine["last"]>) =>
   `Last: ${outcomeLabel[last.outcome]}${last.detail ? ` · ${last.detail}` : ""}`;
+const cadenceLine = (r: Routine) => cadence(r.schedule) + (r.check ? " · when the check changes" : "");
+const nextRunLine = (r: Routine) => !r.enabled ? "Paused" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
 
 function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
   const [editing, setEditing] = useState<Routine | "new" | null>(null);
@@ -155,12 +157,12 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
   };
   return (
     <div className="grid grid-cols-1 gap-2">
-      <h3 className="atom-section-label">Routines</h3>
-      <button type="button" className="atom-library-list atom-library-row" onClick={() => setEditing("new")}><Clock3 className="size-4" />Create a routine</button>
+      <h3 className="atom-section-label" title="Routines">Routines</h3>
+      <button type="button" className="atom-library-list atom-library-row" onClick={() => setEditing("new")}><Clock3 className="size-4 shrink-0" /><span className="min-w-0 @max-[6rem]:truncate" title="Create a routine">Create a routine</span></button>
       {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
       {atom.routines.map((r) => (
-        <section key={r.id} className="rounded-xl border border-border bg-card px-3 py-2">
-          <div className="flex items-center gap-2">
+        <section key={r.id} className="rounded-xl border border-border bg-card px-3 py-2 @max-[18rem]:px-2 @max-[6rem]:px-1">
+          <div className="flex items-center gap-2 @max-[6rem]:flex-wrap">
             <span className="min-w-0 flex-1 truncate text-ui font-medium" title={r.name}>{r.name}</span>
             <Switch
               aria-label={r.enabled ? "Pause" : "Resume"}
@@ -168,13 +170,13 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
               onCheckedChange={(enabled) => void run("atom_enable_routine", { id: r.id, enabled })}
             />
           </div>
-          <p className="text-ui text-muted-foreground">
-            {cadence(r.schedule)}
-            {r.check && " · when the check changes"}
-          </p>
+          {/* These wrap at normal widths and truncate only below 18rem, which a
+              320px panel never reaches even with a classic scrollbar. Narrower,
+              a wrapped line is one word wide and still overflows. */}
+          <p className="text-ui text-muted-foreground @max-[18rem]:truncate" title={cadenceLine(r)}>{cadenceLine(r)}</p>
           <p className="flex items-center gap-1 text-ui text-muted-foreground">
-            <Clock3 className="size-3 shrink-0" />
-            {!r.enabled ? "Paused" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished"}
+            <Clock3 className="size-3 shrink-0 @max-[6rem]:hidden" />
+            <span className="min-w-0 @max-[18rem]:truncate" title={nextRunLine(r)}>{nextRunLine(r)}</span>
           </p>
           {r.last && (
             <p className={cn("truncate text-ui", r.last.outcome === "failed" ? "text-destructive" : "text-muted-foreground")} title={lastRun(r.last)}>
@@ -329,7 +331,7 @@ function Memory({ atom, filter, alphabetical, visible }: { atom: Atom; filter: s
   return (
     <div className="grid grid-cols-1 gap-2">
       <div className="flex items-center justify-between px-1">
-        <h3 className="atom-section-label">Memory</h3>
+        <h3 className="atom-section-label" title="Memory">Memory</h3>
         <Button variant="ghost" size="icon-sm" aria-label="Show folder" onClick={() => void revealItemInDir(atom.folder + "/AGENTS.md")}>
           <FolderOpen />
         </Button>

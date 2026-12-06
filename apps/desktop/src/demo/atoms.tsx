@@ -114,6 +114,40 @@ const LONG_SESSION = {
 };
 
 const log: string[] = [];
+
+/// Reads the open details panel for #271: whether anything still overflows it,
+/// and how the routine's schedule and next-run rows fit, cut and title themselves.
+function panelWidthCheck(): string {
+  const panel = document.getElementById("atom-details");
+  if (!panel) return "width check: open the details panel first";
+  const fit = (el: HTMLElement | null) => {
+    if (!el) return "not on the page";
+    const cut = el.scrollWidth > el.clientWidth;
+    const ellipsis = getComputedStyle(el).textOverflow === "ellipsis";
+    const title = el.title === el.textContent ? "full title" : el.title ? "PARTIAL title" : "NO title";
+    return `scroll ${el.scrollWidth}/client ${el.clientWidth}, ${cut ? (ellipsis ? "cut with ellipsis" : "CUT WITHOUT ELLIPSIS") : "fits"}, ${title}`;
+  };
+  const card = panel.querySelector<HTMLElement>("[role=tabpanel] section.rounded-xl");
+  const untitled = [...panel.querySelectorAll<HTMLElement>("*")].filter(el =>
+    el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis" && el.title !== el.textContent);
+  const name = (el: HTMLElement) => el.getAttribute("aria-label") ?? `${el.tagName.toLowerCase()} “${el.textContent?.slice(0, 20)}”`;
+  const edge = panel.getBoundingClientRect().left + panel.clientWidth + 0.5;
+  const all = [...panel.querySelectorAll<HTMLElement>("*")].filter(el => el.getClientRects().length);
+  const past = all.filter(el => el.getBoundingClientRect().right > edge && !el.closest(".overflow-hidden, .truncate, .atom-library-list")).map(name);
+  // Text spilling out of a box with visible overflow widens the panel without widening any box.
+  const spilling = all.filter(el => el.scrollWidth > el.clientWidth && el.clientWidth > 0
+    && getComputedStyle(el).overflowX === "visible" && el.children.length === 0).map(name);
+  return [
+    `width check @ panel ${panel.clientWidth}px`,
+    `panel scroll ${panel.scrollWidth}/client ${panel.clientWidth}`,
+    `past the edge: ${past.length ? past.slice(0, 4).join(", ") : "none"}`,
+    `text spilling out: ${spilling.length ? spilling.slice(0, 4).join(", ") : "none"}`,
+    `schedule: ${fit(card?.querySelector<HTMLElement>(":scope > p") ?? null)}`,
+    `next run: ${fit(card?.querySelector<HTMLElement>(":scope > p > span") ?? null)}`,
+    `cut lines without a full title: ${untitled.length}`,
+  ].join(" | ");
+}
+
 Object.assign(window, {
   __TAURI_INTERNALS__: {
     invoke: async (command: string, args?: { cmd?: string; args?: Record<string, unknown> }) => {
@@ -182,6 +216,7 @@ function Demo() {
           <span className="font-medium">Atoms (CBN-355)</span>
           <span className="text-muted-foreground">Chat and composer are stand-ins; actions are logged below.</span>
           <Button size="sm" variant="secondary" onClick={() => setEmpty(!empty)}>{empty ? "With Atoms" : "No Atoms"}</Button>
+          <Button size="sm" variant="secondary" onClick={() => { log.push(panelWidthCheck()); setLines([...log]); }}>Run width check</Button>
         </header>
         <div className="flex min-h-0 flex-1">
           <AppShell

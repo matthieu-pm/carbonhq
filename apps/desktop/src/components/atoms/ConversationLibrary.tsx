@@ -39,7 +39,7 @@ export default function ConversationLibrary({ atom, session, filter, alphabetica
   if (alphabetical) matches.sort((a, b) => a.label.localeCompare(b.label));
   return (
     <section className="grid grid-cols-1 gap-1">
-      <h3 className="atom-section-label">Conversation</h3>
+      <h3 className="atom-section-label" title="Conversation">Conversation</h3>
       {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
       {matches.length ? <ul className="atom-library-list">
         {matches.map(item => {
