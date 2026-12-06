@@ -37,6 +37,7 @@ export default function PermissionRequest({
   options,
   onRespond,
   onViewPlan,
+  answered = false,
 }: {
   /// The agent's own summary of the call. Filled in upstream when the harness
   /// sends none, so it is never empty.
@@ -54,6 +55,9 @@ export default function PermissionRequest({
   /// is one question rather than two — a card carrying a plan is exactly the
   /// card whose description was written as one.
   onViewPlan?: () => void;
+  /// Answered from another copy of this card — the task's own, or its Atom's —
+  /// and waiting on the decision that retires both.
+  answered?: boolean;
 }) {
   // Never cleared: the reply is one-shot in the backend, so a second click has
   // nothing to answer. This keeps the buttons from inviting one during the round
@@ -120,6 +124,7 @@ export default function PermissionRequest({
             View plan
           </Button>
         )}
+        {answered && sent === null && <span role="status" className="mr-1 text-ui text-muted-foreground">Answered</span>}
         {[...options]
           .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind])
           .map((option) => (
@@ -134,7 +139,7 @@ export default function PermissionRequest({
               // the label that says what is being granted.
               className="h-auto min-h-7 max-w-full py-1 text-left wrap-anywhere whitespace-normal"
               variant={optionVariant(option.kind)}
-              disabled={sent !== null}
+              disabled={sent !== null || answered}
               onClick={() => {
                 setSent(option.id);
                 onRespond(option.id);
