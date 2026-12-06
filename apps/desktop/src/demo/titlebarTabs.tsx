@@ -18,8 +18,8 @@ import DemoThemeBar from "@/demo/ThemeBar";
 import "../App.css";
 
 /// The titlebar's tab strips (CBN-357): a lit tab that is a piece of the sheet,
-/// flat tabs with a hover pill, a lone tab, browser pages wearing their own
-/// colour, and the row beside a docked or shut sidebar.
+/// flat tabs with a hover pill, a lone tab, browser pages with different
+/// backgrounds, and the row beside a docked or shut sidebar.
 
 const MARK = "size-3.5 shrink-0 text-muted-foreground";
 
@@ -68,7 +68,6 @@ function Strip({ tabs, setTabs, active, setActive, alignX }: {
           label={t.label}
           active={t.key === active}
           fixed={t.fixed}
-          fill={t.page ? tint(t.page) ?? { ["--tab-fill" as string]: "var(--card)" } : undefined}
           onPick={() => setActive(t.key)}
           onClose={t.closable ? () => setTabs(tabs.filter((x) => x.key !== t.key)) : undefined}
           onPointerDown={(e) => drag.start(e, i)}

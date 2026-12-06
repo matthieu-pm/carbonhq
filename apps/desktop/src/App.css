@@ -207,6 +207,8 @@
      arrived and a white hairline on a white page turned out to be no hairline. */
   --hairline: oklch(1 0 0 / 6%);
   --hairline-strong: oklch(1 0 0 / 8%);
+  --tab-edge-top: color-mix(in oklab, var(--foreground) 18%, transparent);
+  --tab-edge-side: color-mix(in oklab, var(--foreground) 8%, transparent);
 
   --accent-thinking: oklch(0.62 0.04 264);
   /* A slash command, wherever one is shown as text. Carries far more chroma
@@ -1722,16 +1724,16 @@ body.session-drag * {
   /* Fill, then the edge, then fill again under the border: where the edge
      fades out, the border must still be tab and not the strip showing through. */
   background:
-    linear-gradient(var(--tab-fill, var(--surface-sheet)) 0 0) padding-box,
-    linear-gradient(var(--background) 0 0) padding-box,
+    linear-gradient(var(--surface-sheet), var(--surface-sheet)) padding-box,
+    linear-gradient(var(--background), var(--background)) padding-box,
     linear-gradient(
-        var(--tab-edge-top, oklch(1 0 0 / 18%)),
-        var(--tab-edge-side, oklch(1 0 0 / 8%)) 45%,
+        var(--tab-edge-top),
+        var(--tab-edge-side) 45%,
         var(--tab-edge-foot, transparent) 72%
       )
       border-box,
-    linear-gradient(var(--tab-fill, var(--surface-sheet)) 0 0) border-box,
-    linear-gradient(var(--background) 0 0) border-box;
+    linear-gradient(var(--surface-sheet), var(--surface-sheet)) border-box,
+    linear-gradient(var(--background), var(--background)) border-box;
 }
 
 /* The flares: a square outside each foot holding a quarter circle of frame,
@@ -1750,7 +1752,7 @@ body.session-drag * {
   border-radius: 0;
   pointer-events: none;
   --edge: transparent calc(var(--tab-r) - 1.5px), var(--tab-edge-foot, transparent) calc(var(--tab-r) - 1px),
-    var(--tab-edge-foot, transparent) calc(var(--tab-r) - 0.5px), var(--tab-fill, var(--surface-sheet)) var(--tab-r);
+    var(--tab-edge-foot, transparent) calc(var(--tab-r) - 0.5px), var(--surface-sheet) var(--tab-r);
   --floor: transparent calc(var(--tab-r) - 0.5px), var(--background) var(--tab-r);
 }
 
@@ -1793,11 +1795,4 @@ body.session-drag * {
   &::after {
     background: none;
   }
-}
-
-/* A page's ink only once the tab draws its own fill: mid-glide it sits on the
-   frame, where a dark page's white label would vanish in light mode. */
-.tab-strip[data-lit][data-tinted]:not([data-morphing]) {
-  --foreground: var(--tab-fg);
-  --muted-foreground: var(--tab-muted);
 }
