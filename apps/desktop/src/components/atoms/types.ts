@@ -49,10 +49,14 @@ export const TEMPLATES = [
   { id: "general", name: "General", blurb: "Answers questions and runs work across your projects." },
 ] as const;
 
-/// True for a session that is an Atom's own chat, current or reset. Those
-/// live in the Atoms page and never in the Tasks sidebar.
+/// An Atom's folder on any server: `<home>/atoms/<v7 id>`. Read off the shape
+/// because every server runs Atoms and `root` names only This Mac's home.
+const ATOM_FOLDER = /\/atoms\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/// True for a session that is an Atom's own chat, current or reset, on this
+/// server or another. Those live in the Atoms page and never in the Tasks sidebar.
 export function isAtomSession(item: Pick<SessionIndexItem, "projectPath">, root: string | null): boolean {
-  return !!root && item.projectPath.startsWith(root + "/");
+  return (!!root && item.projectPath.startsWith(root + "/")) || ATOM_FOLDER.test(item.projectPath);
 }
 
 /// What a session an Atom started looks like from the Atom's side.

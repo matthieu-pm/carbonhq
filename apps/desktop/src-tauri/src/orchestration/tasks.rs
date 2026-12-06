@@ -365,6 +365,30 @@ pub(crate) async fn prompt(
     Ok(Some(SubmissionGuard { _locked: locked }))
 }
 
+/// Hands every task `old` delegated and has not been sent the result of to
+/// `new`, for an Atom's reset, so results land in the chat the Atom carries on
+/// in. A delivered one stays: its result already sits in `old`'s inbox. The new
+/// log starts fresh, so the acknowledgement scan starts at its beginning.
+pub(crate) async fn reparent(old: &str, new: &str) -> Result<usize> {
+    let mut locked = Locked::load().await?;
+    let mut moved = 0;
+    for record in locked.registry.tasks.values_mut() {
+        let summary = &mut record.summary;
+        if summary.parent_session_id == old
+            && summary.completion_delivery.is_none()
+            && !summary.completion_acknowledged
+        {
+            summary.parent_session_id = new.into();
+            record.ack_offset = 0;
+            moved += 1;
+        }
+    }
+    if moved > 0 {
+        locked.save().await?;
+    }
+    Ok(moved)
+}
+
 /// Only tracked creation needs a slot before its process has been inserted.
 pub(crate) async fn tracked_create(session: &str) -> Result<bool> {
     Ok(Locked::load()

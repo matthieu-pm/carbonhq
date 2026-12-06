@@ -1204,6 +1204,45 @@ pub async fn hidden_children(parent_id: &str) -> Result<Vec<SessionIndexItem>> {
         .collect())
 }
 
+/// Files every session `old` started under `new`, answering their ids. Only for
+/// an Atom's reset, where one owner carries on under a new chat id: unlike a
+/// detach, the history stays true, since the same Atom made them.
+pub async fn reparent_children(old: &str, new: &str) -> Result<Vec<String>> {
+    let _guard = INDEX_LOCK.lock().await;
+    let mut sessions = read_index().await?;
+    let mut moved = Vec::new();
+    for item in sessions.iter_mut() {
+        if item.parent_session_id.as_deref() == Some(old) && item.session_id != new {
+            item.parent_session_id = Some(new.to_owned());
+            moved.push(item.session_id.clone());
+        }
+    }
+    if !moved.is_empty() {
+        write_session_index(sessions).await?;
+    }
+    Ok(moved)
+}
+
+/// Detaches every session `parent` started, the way [`detach_session`] does one,
+/// answering their ids. For deleting an Atom: deleting a session takes its
+/// hidden children with it, worktrees and all, and an Atom's are real work.
+pub async fn detach_children(parent: &str) -> Result<Vec<String>> {
+    let _guard = INDEX_LOCK.lock().await;
+    let mut sessions = read_index().await?;
+    let mut detached = Vec::new();
+    for item in sessions.iter_mut() {
+        if item.parent_session_id.as_deref() == Some(parent) && item.session_id != parent {
+            item.parent_session_id = None;
+            item.hidden = false;
+            detached.push(item.session_id.clone());
+        }
+    }
+    if !detached.is_empty() {
+        write_session_index(sessions).await?;
+    }
+    Ok(detached)
+}
+
 /// Moves every hidden descendant of `parent_id` to `archived`, answering their
 /// ids. Written without [`set_session_flags`]' reporting: one press settles a
 /// parent, however many hidden children follow it.

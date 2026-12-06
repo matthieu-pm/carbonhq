@@ -294,6 +294,7 @@ function App() {
     error,
     setError,
     handleModelChange,
+    loadModelsFor,
     setPermissionMode,
     handleAttachProject,
     handleSelectProject,
@@ -729,6 +730,28 @@ function App() {
   const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
   const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
+  const atoms = useAtoms(atomsOpen, harness, indexSide === false);
+  // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
+  const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
+  const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
+  useEffect(() => {
+    setQuietSessions(atomSessionKey.split("\n").filter(Boolean));
+    // The setter writes a ref; the key is what changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atomSessionKey]);
+  const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
+  const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
+  const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
+  // The composer on screen while the Atoms page is up; dictation and pastes aim here.
+  const atomComposerKey = atomsOpen && !settingsOpen && shownAtom ? shownAtom.sessionId : null;
+  // An Atom's agent and server are its own, never the Tasks view's, so its picker reads its own list.
+  const atomHarness = atomComposerKey
+    ? (atomItems.find((i) => i.sessionId === atomComposerKey)?.harness ?? shownAtom?.harness ?? null)
+    : null;
+  useEffect(() => {
+    if (atomHarness) void loadModelsFor(LOCAL, atomHarness);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atomHarness]);
   const toggleCanvasControls = () => setCanvasControlsOpen(open => !open);
   useHotkey("panel.toggle", toggleCanvasControls, { enabled: canvasEditorOpen, page: true });
   const openCanvasHome = () => {
@@ -791,13 +814,14 @@ function App() {
     // and still lands where it was spoken. Drafts are per session, so it is
     // waiting there on the way back.
     // The canvas composer is the one on screen while a canvas is open.
-    target: canvasComposerKey ?? composerKey,
+    target: canvasComposerKey ?? atomComposerKey ?? composerKey,
     onText: (text, session) => {
       appendToDraft(session, text);
       if (canvasComposerKey) {
         if (session === canvasComposerKey) focusCanvasComposer();
         return;
       }
+      if (atomComposerKey) return;
       // Straight back to typing: the words landed in a draft the reader is
       // most likely about to add to or send. Only where they are still looking
       // at the session they spoke into — a dictation outlives the screen it
@@ -923,19 +947,7 @@ function App() {
   // The space is applied here: this list is what the sidebar draws, what the
   // chords walk and what the PR marks and the ready notice are read from, so
   // narrowing it once is the whole of "another space is running, out of sight".
-  const atoms = useAtoms(atomsOpen, harness, indexSide === false);
-  // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
-  const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
-  const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
-  useEffect(() => {
-    setQuietSessions(atomSessionKey.split("\n").filter(Boolean));
-    // The setter writes a ref; the key is what changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [atomSessionKey]);
   const atomRoot = atoms.inventory?.root ?? null;
-  const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
-  const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
-  const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
   const visibleSessions = useMemo(
     () => sessionIndexItems.filter((i) => sessionInSpace(projects, space, i.projectPath) && !isAtomSession(i, atomRoot)),
     [sessionIndexItems, projects, space, atomRoot],
@@ -2362,17 +2374,21 @@ function App() {
     // Claimed by bumping before the lookups, so any move landing during them —
     // a click, a second notice — wins and this gives up.
     const nav = ++navGen.current;
-    // An Atom's chat lives on its page, never in the Tasks view.
-    const atom = atoms.inventory?.atoms.find((a) => a.sessionId === id);
+    const isAtom = (sessionId: string) => atoms.inventory?.atoms.find((a) => a.sessionId === sessionId);
+    const direct = isAtom(id);
+    const item = direct ? null : await indexItem(id);
+    const parent = item?.hidden && item.parentSessionId ? await indexItem(item.parentSessionId) : null;
+    if (nav !== navGen.current) return;
+    const target = parent?.sessionId ?? id;
+    // An Atom's chat lives on its page, never in the Tasks view. A hidden child
+    // of one goes there too: the page's "Waiting on you" strip is where it shows.
+    const atom = direct ?? isAtom(target);
     if (atom) {
       setSelectedAtomId(atom.id);
       openAtoms();
       return;
     }
-    const item = await indexItem(id);
-    const parent = item?.hidden && item.parentSessionId ? await indexItem(item.parentSessionId) : null;
-    if (nav !== navGen.current) return;
-    await openFromNotice(parent?.sessionId ?? id);
+    await openFromNotice(target);
   };
 
   // A ref, since the listener is registered once and the handler reads state.
@@ -3060,12 +3076,18 @@ function App() {
         harness: model.harness, modelId: model.modelId, effort: model.effort, permissionMode: model.permissionMode,
         fast: model.fast, projectPath: item.projectPath, branch: null, useWorktree: false,
       };
+      // The picks clear only once the list the composer reads has the send's
+      // record, or the next send in that gap passes the old model back.
       void handleSendMsg(text, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
-        .then((ok) => ok && setAtomPicks((prev) => {
-          const next = { ...prev };
-          delete next[atom.sessionId];
-          return next;
-        }));
+        .then(async (ok) => {
+          if (!ok) return;
+          if (indexSide !== false) await atoms.refresh(false);
+          setAtomPicks((prev) => {
+            const next = { ...prev };
+            delete next[atom.sessionId];
+            return next;
+          });
+        });
     };
     return (
       <ChatInput
@@ -3081,7 +3103,7 @@ function App() {
         onSend={send}
         onStop={() => stopAtom(atom)}
         dictating={recorder.state !== "idle"}
-        dictation={activeServer === LOCAL && dictateControl}
+        dictation={dictateControl}
         onCancelRecording={cancelRecording}
         error={error}
         onDismissError={() => setError(null)}
@@ -3093,8 +3115,9 @@ function App() {
             fast={model.fast} fastNote={fastNotice(events)}
             onFastChange={(fast) => pick({ fast })}
             onModelChange={(modelId, effort) => pick({ modelId, effort })}
-            onRefreshModels={refreshModels} onReloadModels={reloadModels}
-            onSeedProvider={seedFxModels} loadingModels={loadingModels}
+            onRefreshModels={() => void loadModelsFor(LOCAL, model.harness, true)}
+            onReloadModels={() => void loadModelsFor(LOCAL, model.harness)}
+            onSeedProvider={seedFxModels} loadingModels={false}
             permissionMode={model.permissionMode} onPermissionModeChange={(permissionMode) => pick({ permissionMode })}
             onAttach={() => void pickAttachments(attachmentKey(atom.sessionId, atom.folder))}
             contextUsage={contextUsageOf(events)}

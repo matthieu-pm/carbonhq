@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomsPage from "@/components/atoms/AtomsPage";
@@ -89,6 +89,12 @@ function Demo() {
   const [selected, setSelected] = useState<string | null>("a1");
   const [lines, setLines] = useState<string[]>([]);
   const [empty, setEmpty] = useState(false);
+  // Memory and routine calls go through the mocked bridge rather than `act`.
+  useEffect(() => {
+    const sync = () => setLines([...log]);
+    window.addEventListener("demo-log", sync);
+    return () => window.removeEventListener("demo-log", sync);
+  }, []);
   const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : ATOMS };
   return (
     <TooltipProvider>

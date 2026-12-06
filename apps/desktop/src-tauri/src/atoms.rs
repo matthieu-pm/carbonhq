@@ -29,6 +29,11 @@ type Instant = DateTime<Utc>;
 /// A check prints into the prompt it wakes, so its output is cut to this.
 const CHECK_OUTPUT: usize = 4000;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a check's stdout and stderr each keep; enough to hash and to show.
+const CHECK_CAPTURE: usize = 64 * 1024;
+/// How much of a check's output a routine's last run shows on the page.
+const CHECK_SHOWN: usize = 300;
+const RESET_PROMPT: &str = "This is a fresh chat. Read ATOM.md and AGENTS.md in your folder, run `ls memory/`, then say in one line that you are back.";
 /// A memory file larger than this is listed but not sent to the page.
 const MEMORY_FILE_MAX: u64 = 256 * 1024;
 
@@ -190,7 +195,7 @@ const TEMPLATES: &[Template] = &[
         role: "Watches Linear and GitHub issues, sorts them, and starts sessions on the ready ones.",
         rules: &[
             "An issue is ready when it says what done looks like. Ask on the issue when it doesn't.",
-            "Start one session per ready issue with `carbon session new --issue <ID>`.",
+            "Start one session per ready issue with `carbon session new --task --project <path> --issue <ID> \"<prompt>\"`.",
             "Never close or reassign an issue without asking.",
         ],
         routine: Some((
@@ -209,7 +214,7 @@ const TEMPLATES: &[Template] = &[
         ],
         routine: Some((
             "Check on running work",
-            "Run `carbon session ls` and look for sessions that are stuck or failing. Nudge what you can and tell me about the rest.",
+            "Run `carbon session ls --all` and look for sessions that are stuck or failing. Nudge what you can and tell me about the rest.",
             "every 1h from 09:00",
         )),
     },
@@ -271,6 +276,10 @@ fn claim_run(service: &'static Service, routine: &str) -> Option<Running> {
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static FIRST: Mutex<()> = Mutex::const_new(());
+static ROSTER: Mutex<()> = Mutex::const_new(());
+/// Held across a memory save's stamp check and its write, so two clients
+/// saving one revision can't both pass the check.
+static MEMORY_WRITE: Mutex<()> = Mutex::const_new(());
 
 fn service() -> Result<&'static Service> {
     SERVICE
@@ -397,6 +406,13 @@ async fn write_roster(service: &Service) -> Result<()> {
     );
     for atom in &atoms {
         let (name, role) = read_identity(&service.folder(&atom.id), &atom.name).await;
+        // The chat's title is what `carbon session send` signs a handoff with,
+        // so it follows the name an Atom gives itself in `AGENTS.md`.
+        if let Ok(Some(item)) = store::get_session_index_item(&atom.session_id).await {
+            if item.title != name {
+                let _ = store::rename_session(&atom.session_id, &name).await;
+            }
+        }
         let role = if role.is_empty() { "No role yet." } else { &role };
         out.push_str(&format!("- **{name}** — {role} Session: `{}`\n", atom.session_id));
     }
@@ -404,9 +420,14 @@ async fn write_roster(service: &Service) -> Result<()> {
     for project in crate::projects::list_projects().await.unwrap_or_default() {
         out.push_str(&format!("- {} — `{}`\n", project.name, project.path));
     }
+    let _one_writer = ROSTER.lock().await;
+    let path = service.root().join("roster.md");
+    if tokio::fs::read_to_string(&path).await.ok().as_deref() == Some(out.as_str()) {
+        return Ok(());
+    }
     tokio::fs::create_dir_all(service.root()).await?;
     // Atomic, since Atoms read it while another write may be landing.
-    store::write_private_atomic(&service.root().join("roster.md"), out.as_bytes())?;
+    store::write_private_atomic(&path, out.as_bytes())?;
     Ok(())
 }
 
@@ -489,36 +510,24 @@ fn greeting(t: &Template) -> String {
 
 /// Sends a prompt into an Atom's session on the picks its record holds. A
 /// running turn queues it, as a typed follow-up would.
-async fn deliver(service: &Service, atom: &Atom, prompt: &str, from: &str) -> Result<()> {
-    let item = store::get_session_index_item(&atom.session_id)
+/// Hands a routine's prompt to the session's durable inbox, the way a task's
+/// result arrives. A plain send can sit in the in-memory queue behind a running
+/// turn, and a server stopping then loses it while the check's hash, saved as
+/// sent, hides the change from every later run. `occurrence` names this run, so
+/// a retry of it is recognised rather than sent twice.
+async fn deliver(atom: &Atom, prompt: &str, from: &str, occurrence: &str) -> Result<()> {
+    store::get_session_index_item(&atom.session_id)
         .await?
         .context("This Atom's chat is gone. Reset it to start a new one.")?;
+    let id = format!("atom-routine-{occurrence}");
+    let receipt = carbon_proto::OperationReceipt {
+        request_id: id.clone(),
+        operation_id: id,
+        session_id: atom.session_id.clone(),
+        worktree_name: None,
+    };
     session::manager()
-        .send_msg(
-            &atom.session_id,
-            prompt,
-            None,
-            &[],
-            &[],
-            &[],
-            item.harness,
-            item.model.clone(),
-            item.effort,
-            item.permission_mode,
-            item.fast,
-            &item.cwd,
-            None,
-            false,
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,
-            Some(sender(atom, from)),
-            None,
-            &service.sink,
-        )
+        .accept_inbox(&receipt, &format!("[{from}]\n\n{prompt}"), Some(sender(atom, from)))
         .await?;
     Ok(())
 }
@@ -652,12 +661,37 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     }
     let _ = write_roster(service).await;
     tokio::spawn(async move {
+        restore_chats(service).await;
+        let mut ticks = 0u32;
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             tick(service).await;
+            ticks = ticks.wrapping_add(1);
+            // An Atom renames itself and projects are attached without any
+            // call here, so the roster is rebuilt each minute; unchanged, it
+            // is not written.
+            if ticks % 12 == 0 {
+                if let Err(e) = write_roster(service).await {
+                    eprintln!("[atoms roster] {e:#}");
+                }
+            }
         }
     });
     Ok(())
+}
+
+/// Starts a chat for every Atom whose session is missing. Create and reset
+/// record the new id before its first turn makes the session, so a server
+/// stopped between the two leaves an Atom routines and handoffs can't reach.
+async fn restore_chats(service: &'static Service) {
+    for atom in service.state.lock().await.atoms.clone() {
+        if matches!(store::get_session_index_item(&atom.session_id).await, Ok(None)) {
+            eprintln!("[atoms] restoring the missing chat of {}", atom.id);
+            if let Err(e) = bootstrap(service, &atom, RESET_PROMPT).await {
+                eprintln!("[atoms restore] {e:#}");
+            }
+        }
+    }
 }
 
 async fn tick(service: &'static Service) {
@@ -681,17 +715,26 @@ async fn tick(service: &'static Service) {
         let Some(run) = claim_run(service, &routine) else {
             continue;
         };
-        // The cursor moves before the run, so a slow check is never claimed twice.
+        // The cursor moves before the run, so a slow check is never claimed
+        // twice. Due is asked again under the lock: the reader may have paused
+        // or moved it since the list above was read.
         let claimed = service
             .update(|s| {
                 let r = routine_mut(s, &atom, &routine)?;
+                if !r.enabled || !r.next_run.is_some_and(|t| t <= now) {
+                    return Ok(false);
+                }
                 r.next_run = r.spec.schedule.next(now)?;
-                Ok(())
+                Ok(true)
             })
             .await;
-        if let Err(e) = claimed {
-            eprintln!("[atom routine claim] {e:#}");
-            continue;
+        match claimed {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                eprintln!("[atom routine claim] {e:#}");
+                continue;
+            }
         }
         tokio::spawn(async move {
             let _run = run;
@@ -718,26 +761,70 @@ fn hash(text: &str) -> String {
         .collect()
 }
 
+/// Reads a pipe to its end, keeping only the first `CHECK_CAPTURE` bytes: the
+/// rest is drained, so a chatty check never blocks on a full pipe or fills memory.
+async fn read_capped(mut pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = pipe.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(kept);
+        }
+        let room = CHECK_CAPTURE.saturating_sub(kept.len());
+        kept.extend_from_slice(&buf[..n.min(room)]);
+    }
+}
+
 async fn run_check(folder: &Path, command: &str) -> Result<String> {
-    let mut child = tokio::process::Command::new("/bin/sh");
-    child
+    use std::process::Stdio;
+    let mut command_line = tokio::process::Command::new("/bin/sh");
+    command_line
         .arg("-c")
         .arg(command)
         .current_dir(folder)
-        .stdin(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // launchd's PATH holds no `gh` or Homebrew, so the release server's
+        // checks would fail where a dev build's pass.
+        .env("PATH", crate::binpath::child_path(Vec::new()))
         .kill_on_drop(true);
-    let output = tokio::time::timeout(CHECK_TIMEOUT, child.output())
-        .await
-        .map_err(|_| anyhow!("The check ran past 60s."))??;
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    if !output.status.success() {
-        text.push_str(&format!(
-            "\n[exit {}] {}",
-            output.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    // Its own group, so a timeout kills what the shell started too, not the shell alone.
+    #[cfg(unix)]
+    command_line.process_group(0);
+    let mut child = command_line.spawn()?;
+    let group = child.id();
+    let stdout = child.stdout.take().context("No stdout")?;
+    let stderr = child.stderr.take().context("No stderr")?;
+    let run = async {
+        let (out, err) = tokio::join!(read_capped(stdout), read_capped(stderr));
+        let status = child.wait().await?;
+        anyhow::Ok((status, out?, err?))
+    };
+    let (status, out, err) = match tokio::time::timeout(CHECK_TIMEOUT, run).await {
+        Ok(done) => done?,
+        Err(_) => {
+            #[cfg(unix)]
+            if let Some(pid) = group {
+                // SAFETY: signals a process group this function created.
+                unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+            }
+            bail!("The check ran past 60s.");
+        }
+    };
+    // A failing check is a failure, never output to compare: taken as the
+    // baseline, "command not found" reads as unchanged on every run after.
+    if !status.success() {
+        let said: String = String::from_utf8_lossy(&err)
+            .trim()
+            .chars()
+            .take(CHECK_SHOWN)
+            .collect();
+        bail!("The check exited with {}: {said}", status.code().unwrap_or(-1));
     }
-    Ok(text)
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// One routine run: the check, when there is one, then the prompt.
@@ -757,7 +844,11 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
             let h = hash(&output);
             new_hash = Some(h.clone());
             match routine.check_hash.as_deref() {
-                None => return Ok((Outcome::Baseline, None, new_hash)),
+                // Shown, so a reader can see the check prints what they meant it to.
+                None => {
+                    let shown: String = output.trim().chars().take(CHECK_SHOWN).collect();
+                    return Ok((Outcome::Baseline, Some(shown).filter(|s| !s.is_empty()), new_hash));
+                }
                 Some(old) if old == h => return Ok((Outcome::Unchanged, None, new_hash)),
                 Some(_) => {}
             }
@@ -766,13 +857,8 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
                 "\n\nThe check `{check}` printed something new:\n\n```\n{shown}\n```"
             ));
         }
-        deliver(
-            service,
-            &atom,
-            &prompt,
-            &format!("Routine: {}", routine.spec.name),
-        )
-        .await?;
+        let occurrence = format!("{routine_id}-{}", Utc::now().timestamp_millis());
+        deliver(&atom, &prompt, &format!("Routine: {}", routine.spec.name), &occurrence).await?;
         Ok((Outcome::Sent, None, new_hash))
     }
     .await;
@@ -871,6 +957,8 @@ pub(crate) async fn change_look(id: String) -> Result<(), Fail> {
 pub(crate) async fn delete(id: String) -> Result<(), Fail> {
     let service = service()?;
     let atom = service.atom(&id).await?;
+    // First, or the delete takes every hidden session it started with it.
+    store::detach_children(&atom.session_id).await?;
     session::manager().delete(&atom.session_id).await?;
     service
         .update(|s| {
@@ -904,16 +992,20 @@ pub(crate) async fn reset(id: String, harness: Option<Harness>) -> Result<(), Fa
             Ok(a.clone())
         })
         .await?;
+    write_roster(service).await?;
+    bootstrap(service, &atom, RESET_PROMPT).await?;
+    // Only once the new chat exists: the sessions the Atom started move to it,
+    // or they leave its Tasks tab, their results go to a deleted chat, and the
+    // delete below takes every hidden one with it.
+    if let Err(e) = store::reparent_children(&old.session_id, &atom.session_id).await {
+        eprintln!("[atom reset] could not move its sessions: {e:#}");
+    }
+    if let Err(e) = orchestration::tasks::reparent(&old.session_id, &atom.session_id).await {
+        eprintln!("[atom reset] could not move its tasks: {e:#}");
+    }
     if let Err(e) = session::manager().delete(&old.session_id).await {
         eprintln!("[atom reset] could not delete the old chat: {e:#}");
     }
-    write_roster(service).await?;
-    bootstrap(
-        service,
-        &atom,
-        "This is a fresh chat. Read ATOM.md and AGENTS.md in your folder, run `ls memory/`, then say in one line that you are back.",
-    )
-    .await?;
     Ok(())
 }
 
@@ -932,16 +1024,39 @@ fn safe_relative(path: &str) -> Result<PathBuf> {
     Ok(p.to_owned())
 }
 
-/// `AGENTS.md` first, then memory newest first.
+/// Refuses a path through a link, at the `memory` folder or the file, and
+/// anything there but a plain file. A link would let the editor read, write or
+/// delete files outside the Atom's folder.
+async fn plain_file(folder: &Path, rel: &Path) -> Result<()> {
+    let mut at = folder.to_owned();
+    for part in rel.components() {
+        at.push(part);
+        match tokio::fs::symlink_metadata(&at).await {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                bail!("{} is a link. Edit it in the folder instead.", rel.display())
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let meta = tokio::fs::symlink_metadata(&at).await?;
+    ensure!(meta.is_file(), "{} isn't a plain file.", rel.display());
+    Ok(())
+}
+
+/// `AGENTS.md` first, then memory newest first. Links are left out, see [`plain_file`].
 pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
     let service = service()?;
     let folder = service.folder(&id);
     service.atom(&id).await?;
-    let read = |path: PathBuf, rel: String| async move {
+    let read = |folder: PathBuf, rel: String| async move {
+        let path = folder.join(&rel);
+        let plain = plain_file(&folder, Path::new(&rel)).await.is_ok();
         let meta = tokio::fs::metadata(&path).await.ok();
         let modified = modified(&path).await;
         let text = match meta {
-            Some(m) if m.len() <= MEMORY_FILE_MAX => tokio::fs::read_to_string(&path).await.ok(),
+            Some(m) if plain && m.len() <= MEMORY_FILE_MAX => tokio::fs::read_to_string(&path).await.ok(),
             _ => None,
         };
         MemoryFile {
@@ -950,13 +1065,19 @@ pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
             modified,
         }
     };
-    let mut out = vec![read(folder.join("AGENTS.md"), "AGENTS.md".into()).await];
+    let mut out = vec![read(folder.clone(), "AGENTS.md".into()).await];
     let mut facts = Vec::new();
-    if let Ok(mut dir) = tokio::fs::read_dir(folder.join("memory")).await {
+    // A real folder only: `symlink_metadata` reports a link as a link, never a folder.
+    let listable = tokio::fs::symlink_metadata(folder.join("memory"))
+        .await
+        .is_ok_and(|m| m.is_dir());
+    let dir = if listable { tokio::fs::read_dir(folder.join("memory")).await.ok() } else { None };
+    if let Some(mut dir) = dir {
         while let Ok(Some(entry)) = dir.next_entry().await {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".md") {
-                facts.push(read(entry.path(), format!("memory/{name}")).await);
+            let link = entry.file_type().await.map_or(true, |t| t.is_symlink());
+            if name.ends_with(".md") && !link {
+                facts.push(read(folder.clone(), format!("memory/{name}")).await);
             }
         }
     }
@@ -983,7 +1104,10 @@ pub(crate) async fn write_memory(
     let service = service()?;
     service.atom(&id).await?;
     let rel = safe_relative(&path)?;
-    let full = service.folder(&id).join(&rel);
+    let folder = service.folder(&id);
+    let full = folder.join(&rel);
+    let _one_writer = MEMORY_WRITE.lock().await;
+    plain_file(&folder, &rel).await?;
     if expected.is_some() && modified(&full).await != expected {
         return Err(anyhow!(
             "The Atom changed this file while you were editing. Copy your text, close the file and open it again."
@@ -995,7 +1119,8 @@ pub(crate) async fn write_memory(
             tokio::fs::create_dir_all(full.parent().context("No parent folder")?)
                 .await
                 .map_err(anyhow::Error::from)?;
-            tokio::fs::write(&full, text).await.map_err(anyhow::Error::from)?;
+            // Replaced whole, so an Atom reading it never sees half a file.
+            store::write_private_atomic(&full, text.as_bytes()).map_err(anyhow::Error::from)?;
         }
         None => {
             if rel == Path::new("AGENTS.md") {
@@ -1101,6 +1226,42 @@ mod tests {
         let (name, role) = identity("# Atlas\n\nGeneral assistant.\n\n## Standing rules\n- x\n");
         assert_eq!(name.as_deref(), Some("Atlas"));
         assert_eq!(role.as_deref(), Some("General assistant."));
+    }
+
+    fn scratch() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("carbon-atoms-test-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(dir.join("memory")).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_check_keeps_only_the_first_64k_of_its_output() {
+        let dir = scratch();
+        let out = run_check(&dir, "head -c 300000 /dev/zero | tr '\\0' x").await.unwrap();
+        assert_eq!(out.len(), CHECK_CAPTURE);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failing_check_is_an_error_never_output() {
+        let dir = scratch();
+        let err = run_check(&dir, "echo nope >&2; exit 3").await.unwrap_err();
+        assert_eq!(err.to_string(), "The check exited with 3: nope");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn memory_edits_refuse_links() {
+        let dir = scratch();
+        let outside = dir.join("outside.md");
+        std::fs::write(&outside, "secret").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("memory/link.md")).unwrap();
+        assert!(plain_file(&dir, Path::new("memory/link.md")).await.is_err());
+        std::fs::write(dir.join("memory/fact.md"), "x").unwrap();
+        assert!(plain_file(&dir, Path::new("memory/fact.md")).await.is_ok());
+        assert!(plain_file(&dir, Path::new("memory/new.md")).await.is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

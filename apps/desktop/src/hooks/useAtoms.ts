@@ -31,8 +31,9 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
         ? null
         : await invoke<SessionIndexItem[]>("list_session_index_items", { archived: false }, LOCAL).catch(() => null);
       if (generation.current === read) {
-        setInventory(next);
-        if (items) setActive(items);
+        // Kept when unchanged: each new object re-renders all of App, every 3s.
+        setInventory((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        if (items) setActive((prev) => (JSON.stringify(prev) === JSON.stringify(items) ? prev : items));
         setError("");
       }
     } catch (e) {

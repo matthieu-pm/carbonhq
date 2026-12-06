@@ -233,7 +233,7 @@ function AtomView({ atom, ...props }: AtomsPageProps & { atom: Atom }) {
             <AlertDialogDescription>
               {confirm?.kind === "delete"
                 ? "Its chat, role, memory and routines are deleted. Sessions it started stay."
-                : "The chat starts over and the old transcript is deleted. Its role, memory and routines stay."}
+                : "The chat starts over and the old transcript is deleted. Its role, memory, routines and the sessions it started stay."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -320,7 +320,7 @@ function NewAtomDialog({ act, timezone, harness, agents, onClose, onCreated }: A
               aria-checked={template === t.id}
               onClick={() => setTemplate(t.id)}
               className={cn(
-                "rounded-lg border border-border px-3 py-2 text-left hover:bg-muted/40",
+                "rounded-md border border-border px-3 py-2 text-left hover:bg-muted/40",
                 template === t.id && "border-ring bg-muted/40",
               )}
             >
