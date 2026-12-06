@@ -15,6 +15,9 @@ export type StreamingBlock = {
     /// repeats as its `callId` and is matched on to retire this preview.
     name: string | null,
     callId: string | null,
+    /// When the block opened: its `block_start`'s `ts`, which the committed
+    /// reply carries as `startedAt`, so an Atom chat stamps both the same.
+    ts: string,
 }
 
 /// sessionId → the one in-flight block (the CLI streams start→deltas→stop
@@ -100,5 +103,15 @@ export function useStreamingKind(
     if (block.type === "tool_use") return block.name ? "tool" : null;
     if (!block.text) return null;
     return block.type === "thinking" ? "thinking" : "text";
+  });
+}
+
+/// When the session's streaming reply opened, once it draws any text, or null.
+/// For the time line an Atom chat puts above the preview. A string fixed for
+/// the block's life, so growth re-renders nothing.
+export function useStreamingSince(sessionId: string | null): string | null {
+  return useSyncExternalStore(changed.subscribe, () => {
+    const block = sessionId ? shown[sessionId] : undefined;
+    return block?.type === "text" && block.text ? block.ts : null;
   });
 }

@@ -434,6 +434,7 @@ impl Mapper {
                 let history = self.event(AgentEventPayload::AssistantText {
                     block: Some(block_ref(&id)),
                     text,
+                    started_at: None,
                 });
                 let card = questions.filter(|qs| self.current.is_none() && !qs.is_empty())
                     .map(|qs| super::questions::async_card(&id, history.id.clone(), qs));
@@ -1497,7 +1498,7 @@ mod tests {
             AgentEventPayload::Delta(DeltaEvent::BlockStop { .. })
         ));
         match &done[1].payload {
-            AgentEventPayload::AssistantText { block, text } => {
+            AgentEventPayload::AssistantText { block, text, .. } => {
                 assert_eq!(text, "ok");
                 assert_eq!(block.as_ref().unwrap().message_id, "msg_1");
             }

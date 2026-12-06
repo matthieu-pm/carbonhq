@@ -1,6 +1,7 @@
 import { streamsSubagent } from "@/lib/subagentAvatars";
 import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
+import { stampTime } from "@/lib/format";
 import { activeMessageEvents } from "@/lib/messageEdit";
 import type { AgentEvent, FileEdit, ImageRef, ToolResult, Usage } from "@/types/events";
 import type { JsonValue } from "@/types/serde_json/JsonValue";
@@ -468,6 +469,91 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
     items.push({ kind: "event", key: turn.completed.id, event: turn.completed });
   }
   return items;
+}
+
+/// One row a messages view draws, with when it happened and the turn it sits in.
+export type ShownRow = { key: string; ts: string; turn: string };
+
+/// Every row a messages view draws, in order: what `messageView` keeps of each
+/// turn, its typed prompt included. Built from that function's output, so a
+/// relayed prompt or anything else it leaves out is left out here too. A reply
+/// is timed from when it began streaming where the log recorded that, so it
+/// keeps the time its preview was stamped with.
+export function messageRows(turns: readonly Turn[], resultByCallId: Map<string, ToolResult>): ShownRow[] {
+  const rows: ShownRow[] = [];
+  for (const turn of turns) {
+    const items = messageView(turn, resultByCallId);
+    const tsById = new Map<string, string>();
+    for (const event of [turn.prompt, ...turn.work.flatMap((item) => (isToolGroup(item) ? item.calls : [item])), turn.completed]) {
+      if (event) tsById.set(event.id, (event.payload.type === "assistant_text" && event.payload.startedAt) || event.ts);
+    }
+    for (const item of items) {
+      // The last words a log never committed land with the turn's close.
+      const ts = tsById.get(item.key) ?? (item.key === `${turn.key}-final` ? turn.completed?.ts : undefined);
+      rows.push({ key: item.key, ts: ts ?? "", turn: turn.key });
+    }
+  }
+  return rows;
+}
+
+/// How long a quiet spell must last before the next message gets its time.
+export const STAMP_GAP_MS = 60 * 60 * 1000;
+
+/// Which rows a time line goes above, by key, with the stamp it shows: the first
+/// row, the first of each local calendar day, and any row coming `STAMP_GAP_MS`
+/// or more after the row before it. A row with no readable time is skipped
+/// whole, so it neither breaks a gap nor opens one.
+export function timeStamps(rows: readonly ShownRow[]): Map<string, string> {
+  const stamps = new Map<string, string>();
+  let last: Date | null = null;
+  for (const row of rows) {
+    const at = Date.parse(row.ts);
+    if (Number.isNaN(at)) continue;
+    const date = new Date(at);
+    if (!last || at - last.getTime() >= STAMP_GAP_MS || date.toDateString() !== last.toDateString()) {
+      stamps.set(row.key, row.ts);
+    }
+    last = date;
+  }
+  return stamps;
+}
+
+/// A time line per row key: the row's own time and the words drawn for it.
+export type RowStamps = ReadonlyMap<string, { ts: string; label: string }>;
+
+/// The key a streaming reply's preview row is stamped under, in its turn.
+export const previewKey = (turnKey: string) => `${turnKey}-preview`;
+
+/// The time lines a chat draws, grouped by the turn whose rows they sit above.
+/// None for a task's chat: only an Atom's, drawn as `messages`, has them. `now`
+/// decides Today and Yesterday.
+///
+/// `preview` is a reply still streaming at the end of `previewTurn`, timed from
+/// when its block opened. It is placed like any row, so a reply arriving hours
+/// after the last message has its line while it streams. The committed message
+/// replaces it in the same commit and takes the line over: its `startedAt` is
+/// the same `block_start` time, so the label does not change at the swap or
+/// on replay.
+export function transcriptStamps(
+  view: TranscriptView,
+  turns: readonly Turn[],
+  resultByCallId: Map<string, ToolResult>,
+  now: Date,
+  { preview, locale }: { preview?: { turn: string; ts: string }; locale?: string } = {},
+): Map<string, RowStamps> | null {
+  if (view !== "messages") return null;
+  const rows = messageRows(turns, resultByCallId);
+  if (preview) rows.push({ key: previewKey(preview.turn), ts: preview.ts, turn: preview.turn });
+  const stamps = timeStamps(rows);
+  const byTurn = new Map<string, Map<string, { ts: string; label: string }>>();
+  for (const row of rows) {
+    const ts = stamps.get(row.key);
+    if (ts === undefined) continue;
+    let turn = byTurn.get(row.turn);
+    if (!turn) byTurn.set(row.turn, (turn = new Map()));
+    turn.set(row.key, { ts, label: stampTime(ts, now, locale) });
+  }
+  return byTurn;
 }
 
 export type Turn = {

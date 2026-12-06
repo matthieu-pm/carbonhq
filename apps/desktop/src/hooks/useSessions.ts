@@ -2516,6 +2516,7 @@ useEffect(() => {
                     // for the committed event that arrives at the end.
                     name: payload.blockType.type === "tool_use" ? payload.blockType.name : null,
                     callId: payload.blockType.type === "tool_use" ? payload.blockType.id : null,
+                    ts: agentEvent.ts || new Date().toISOString(),
                 });
             } else if (payload.delta == "text_delta") {
                 appendStreamingText(sessionId, payload.block.index, payload.text);

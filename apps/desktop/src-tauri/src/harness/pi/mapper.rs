@@ -429,6 +429,7 @@ impl Mapper {
                     out.push(self.event(AgentEventPayload::AssistantText {
                         block: block_ref,
                         text,
+                        started_at: None,
                     }));
                 }
                 ContentBlock::Thinking { thinking } => {
