@@ -50,6 +50,8 @@ type ChatProps = {
   /// is the one callback here whose absence stalls a session rather than
   /// degrading a view.
   onRespondPermission: (sessionId: string, requestId: string, optionId: string) => void;
+  /// Stops one background task in this session, for the subagent card's Stop all.
+  onStopTask?: (sessionId: string, taskId: string) => void;
   /// Answers an `AskUserQuestion`. Blocks the agent the same way, and an empty
   /// map is a real answer — the reader skipped every question.
   onAnswerQuestions: (
@@ -202,6 +204,7 @@ function ChatImpl({
   onOpenPlan,
   onRespondPermission,
   onAnswerQuestions,
+  onStopTask,
   busy = false,
   working = null,
   backgroundTaskCount = 0,
@@ -689,9 +692,13 @@ function ChatImpl({
 
   // The shell hands these down as fresh arrows on every render, which would
   // defeat `TurnBlock`'s memo; the rows only need whichever is current.
-  const callbacks = useRef({ onOpenSubagent, onOpenSession });
-  callbacks.current = { onOpenSubagent, onOpenSession };
+  const callbacks = useRef({ onOpenSubagent, onOpenSession, onStopTask, sessionId });
+  callbacks.current = { onOpenSubagent, onOpenSession, onStopTask, sessionId };
   const openSubagent = useCallback((id: string) => callbacks.current.onOpenSubagent(id), []);
+  const stopTask = useCallback((taskId: string) => {
+    const { onStopTask, sessionId } = callbacks.current;
+    if (sessionId) onStopTask?.(sessionId, taskId);
+  }, []);
   const openSession = useCallback((id: string) => callbacks.current.onOpenSession(id), []);
 
   // With no session there is no transcript to draw; AppShell centers the
@@ -736,6 +743,7 @@ function ChatImpl({
                   resultByCallId={resultByCallId}
                   editsByCallId={editsByCallId}
                   onOpenSubagent={openSubagent}
+                  onStopTask={stopTask}
                   onOpenSession={openSession}
                   // Both cover the wait for output, and on every harness but fx
                   // never at once — `waitingTurn` requires no streaming text

@@ -3,7 +3,7 @@ import { FileText, Plus } from "lucide-react";
 
 import BranchSelector from "@/components/composer/BranchSelector";
 import BranchSwitchDialog from "@/components/composer/BranchSwitchDialog";
-import ContextMeter from "@/components/composer/ContextMeter";
+import ContextMeter, { LiveContextMeter } from "@/components/composer/ContextMeter";
 import ModelSelector from "@/components/composer/ModelSelector";
 import AgentModeSelector from "@/components/composer/AgentModeSelector";
 import { isAcp } from "@/lib/acpAgents";
@@ -274,9 +274,11 @@ export default function ComposerToolbar({
 
       {/* `ml-auto` rather than a spacer, so a long branch name still gets the
           whole middle of the row and this stays pinned to the right edge. */}
-      {contextUsage && (
+      {(contextUsage || sessionId) && (
         <div className="ml-auto">
-          <ContextMeter used={contextUsage.used} max={contextUsage.max} />
+          {!contextUsage && sessionId && harness === "claude_code"
+            ? <LiveContextMeter key={`${server}:${sessionId}`} sessionId={sessionId} server={server} busy={busy} />
+            : <ContextMeter reading={contextUsage} />}
         </div>
       )}
 
