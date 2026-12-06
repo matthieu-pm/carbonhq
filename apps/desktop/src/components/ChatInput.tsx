@@ -231,6 +231,11 @@ const MAX_ROWS = 10;
 // the window before it starts scrolling.
 const NEW_TASK_MAX_ROWS = 20;
 
+const SWAP_ICON =
+  "col-start-1 row-start-1 transition-[opacity,filter,scale] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-[0px] motion-reduce:transition-opacity";
+const SWAP_IN = "scale-100 opacity-100 blur-[0px]";
+const SWAP_OUT = "scale-[0.25] opacity-0 blur-[4px]";
+
 // The file is the source, so editing the logo needs no change here — but an
 // <img> paints the file's own fill and this has to take the page's text color.
 // So it is a mask over a `currentColor` background: the SVG supplies the shape,
@@ -807,6 +812,7 @@ export default function ChatInput({
               size="icon-sm"
               disabled={stopping ? !onStop : !canSend}
               onClick={stopping ? onStop : undefined}
+              aria-label={stopping ? "Stop" : "Send"}
               title={stopping ? "Stop" : held ? held : busy ? "Send — queued onto this turn" : "Send"}
               // The one filled button that keeps `--primary`. Everywhere but
               // Default light the two tokens are the same value, so this says
@@ -823,22 +829,22 @@ export default function ChatInput({
                   Send was tried and read as a flinch — the two icons are one
                   control changing its mind, and a swap that goes out slower
                   than it comes back stops looking like one movement. */}
+              {/* great-ui's contextual icon swap, exactly: 0.25 → 1 with a 4px
+                  blur. Reduced motion keeps the fade, which still says the
+                  button changed jobs. */}
               <span className="grid size-4 place-items-center">
                 <ArrowUp
                   strokeWidth={2}
                   className={cn(
-                    "col-start-1 row-start-1 transition-all duration-200 ease-out motion-reduce:transition-none",
-                    stopping
-                      ? "scale-50 rotate-90 opacity-0"
-                      : "scale-100 rotate-0 opacity-100",
+                    SWAP_ICON,
+                    stopping ? SWAP_OUT : SWAP_IN,
                   )}
                 />
                 <Square
                   className={cn(
-                    "col-start-1 row-start-1 fill-current transition-all duration-200 ease-out motion-reduce:transition-none",
-                    stopping
-                      ? "scale-100 rotate-0 opacity-100"
-                      : "scale-50 -rotate-90 opacity-0",
+                    SWAP_ICON,
+                    "fill-current",
+                    stopping ? SWAP_IN : SWAP_OUT,
                   )}
                 />
               </span>
@@ -1127,7 +1133,10 @@ export default function ChatInput({
               {compactToolbar && (
                 <Popover.Root>
                   <Popover.Trigger asChild>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools" className="shrink-0 bg-muted text-muted-foreground"><Plus /></Button>
+                    {/* Ghost's hover thins the fill toward the page, which on a filled tile reads as
+                        the button backing away, so hover and open step the fill toward the text instead. */}
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools"
+                      className="shrink-0 bg-muted text-muted-foreground hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] dark:hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] aria-expanded:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)]"><Plus /></Button>
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label="Conversation tools"
