@@ -24,15 +24,15 @@ import {
 } from "@/components/ui/tooltip";
 import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
+import { useToday } from "@/hooks/useToday";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
 import { useStreamingBlock, useStreamingKind } from "@/hooks/useStreamingBlock";
 import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
-import { buildTranscript, messageView, type PendingAsk, type TranscriptView } from "@/lib/transcript";
+import { buildTranscript, messageView, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
 import { useAskClaimed } from "@/lib/askClaims";
 import type { ChildAsk } from "@/lib/atomAsks";
 import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
-import { messageTime } from "@/lib/format";
 import { loadOlder } from "@/lib/olderPages";
 import { firstMount, grow, mountedTurns } from "@/lib/turnWindow";
 import type { SessionSnapshot } from "@/types/events";
@@ -91,7 +91,6 @@ type ChatProps = {
   /// two toggles, and the rail overlays the transcript at every width anyway — so
   /// this is about how crowded the pane *is*, not whether the rail fits.
   crowded?: boolean;
-  showDates?: boolean;
   /// Whether the checkpoint rail may draw at all. Off for a split pane that
   /// shares its column: at half height the rail sits over the text.
   rail?: boolean;
@@ -313,7 +312,6 @@ function ChatImpl({
   queuedMessages = [],
   onSendNow,
   crowded = false,
-  showDates = false,
   rail = true,
   active = true,
   tail,
@@ -552,6 +550,12 @@ function ChatImpl({
   const shownTurns = mountedTurns(turns, mounted).filter((turn) =>
     !messagesOnly || turn === streamingTurn || turn === waitingTurn || messageView(turn, resultByCallId).length > 0);
   const backfilling = tail == null && mounted > 0;
+  // Placed over the rows actually drawn, so whatever the messages view hides
+  // neither opens a gap nor breaks one. The oldest mounted row always gets one,
+  // and loses it once backfill mounts an older row close enough above it.
+  // Re-renders at midnight, when Today and Yesterday move on.
+  useToday();
+  const stampsByTurn = transcriptStamps(view, shownTurns, resultByCallId, new Date());
 
   // Where the oldest mounted turn sat before a step lands, for the
   // compensation below. A node, not the scroller's height: anything else
@@ -848,9 +852,6 @@ function ChatImpl({
                 data-turn={turn.key}
                 ref={i === shownTurns.length - 1 ? lastTurnRef : undefined}
               >
-                {showDates && turn.prompt?.ts && new Date(shownTurns[i - 1]?.prompt?.ts ?? "").toDateString() !== new Date(turn.prompt.ts).toDateString() && (
-                  <time className="mb-4 block text-center text-xs text-muted-foreground" dateTime={turn.prompt.ts}>{messageTime(turn.prompt.ts)}</time>
-                )}
                 <TurnBlock
                   turn={turn}
                   subagentById={subagentById}
@@ -860,6 +861,7 @@ function ChatImpl({
                   onStopTask={stopTask}
                   onOpenSession={openSession}
                   view={view}
+                  stamps={stampsByTurn?.get(turn.key)}
                   // Both cover the wait for output, and on every harness but fx
                   // never at once — `waitingTurn` requires no streaming text
                   // there. Inside the block so they sit at the gap the committed

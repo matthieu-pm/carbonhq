@@ -10,7 +10,7 @@ import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, messageView, newestRow, rendersRow, foldedMedia, segmentWork, type MessageItem, type SubagentRun, type TranscriptView, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, messageView, newestRow, rendersRow, foldedMedia, segmentWork, type MessageItem, type RowStamps, type SubagentRun, type TranscriptView, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +33,8 @@ type TurnBlockProps = {
   footer?: ReactNode;
   /// Every step, or only what the agent said and made — see `TranscriptView`.
   view?: TranscriptView;
+  /// Time lines above this turn's rows, by row key. Messages view only.
+  stamps?: RowStamps;
 };
 
 /// How many rendered rows a turn must have before it collapses behind its
@@ -77,7 +79,15 @@ export default memo(function TurnBlock(props: TurnBlockProps) {
 
 /// A turn as an Atom draws it: the prompt the user typed, then each message and
 /// each thing a tool made, in order. No tool row, no summary line, nothing folds.
-function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer }: TurnBlockProps) {
+function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer, stamps }: TurnBlockProps) {
+  const stampFor = (key: string) => {
+    const stamp = stamps?.get(key);
+    return stamp && (
+      <time key={`${key}-stamp`} className="block py-1 text-center text-xs text-muted-foreground" dateTime={stamp.ts}>
+        {stamp.label}
+      </time>
+    );
+  };
   const renderItem = (item: MessageItem) => {
     switch (item.kind) {
       case "prompt":
@@ -103,7 +113,7 @@ function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, foote
 
   return (
     <div className="chat-turn flex flex-col gap-3">
-      {messageView(turn, resultByCallId).map(renderItem)}
+      {messageView(turn, resultByCallId).flatMap((item) => [stampFor(item.key), renderItem(item)])}
       {footer}
     </div>
   );
@@ -374,11 +384,23 @@ function drawsTheSame(a: TurnBlockProps, b: TurnBlockProps): boolean {
   return (
     a.footer === b.footer &&
     a.view === b.view &&
+    sameStamps(a.stamps, b.stamps) &&
     a.onOpenSubagent === b.onOpenSubagent &&
     a.onStopTask === b.onStopTask &&
     a.onOpenSession === b.onOpenSession &&
     drawsSameTurn(a, b)
   );
+}
+
+/// Compared by content: the parent builds a fresh map for every render.
+function sameStamps(a: RowStamps | undefined, b: RowStamps | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, stamp] of a) {
+    const other = b.get(key);
+    if (other?.ts !== stamp.ts || other.label !== stamp.label) return false;
+  }
+  return true;
 }
 
 /// `prompt` is always a `user_message` here — the grouping only opens a turn on
