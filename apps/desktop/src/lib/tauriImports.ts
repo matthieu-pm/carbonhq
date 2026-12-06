@@ -279,11 +279,12 @@ function endsExpression(source: string, j: number): boolean {
   if ((c === "+" || c === "-") && source[j - 1] === c) return true;
   if (c === "!") {
     const prev = previousSignificant(source, j);
-    if (prev < 0 || source[prev] === "}") return false;
+    if (prev < 0) return false;
+    if (source[prev] === "}" && !braceEndsExpression(source, prev)) return false;
     if (source[prev] === ")" && closesControlHeader(source, prev)) return false;
     return endsExpression(source, prev);
   }
-  if (c === "}") return false;
+  if (c === "}") return braceEndsExpression(source, j);
   if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`") {
     const word = identEndingAt(source, j);
     return word === null || !EXPR_KEYWORDS.has(word);
@@ -299,7 +300,61 @@ function closesControlHeader(source: string, close: number): boolean {
   const before = previousSignificant(source, open);
   if (before < 0) return false;
   const word = identEndingAt(source, before);
-  return word !== null && CONTROL_HEADER.has(word);
+  if (word === null || !CONTROL_HEADER.has(word)) return false;
+  // `.catch(` is a method. The keyword only heads a statement on its own.
+  const dot = previousSignificant(source, before - word.length + 1);
+  return !(dot >= 0 && source[dot] === ".");
+}
+
+const BLOCK_WORD = new Set(["else", "do", "try", "finally", "function", "class"]);
+
+/// A `}` ends a value when it closes an object or a type. A statement block
+/// does not, so `/` after `if (ok) {}` stays a regular expression.
+function braceEndsExpression(source: string, close: number): boolean {
+  const open = matchingOpenBrace(source, close);
+  if (open < 0) return true;
+  const before = previousSignificant(source, open);
+  if (before < 0) return false;
+  if (source[before] === ">" && source[before - 1] === "=") return false;
+  if (source[before] === ")" && (closesControlHeader(source, before) || functionLike(source, before))) {
+    return false;
+  }
+  const word = identEndingAt(source, before);
+  return word === null || !BLOCK_WORD.has(word);
+}
+
+function functionLike(source: string, close: number): boolean {
+  const open = matchingOpenParen(source, close);
+  if (open < 0) return false;
+  const name = previousSignificant(source, open);
+  if (name < 0) return false;
+  const word = identEndingAt(source, name);
+  if (word === "function") return true;
+  if (word === null) return false;
+  const kw = previousSignificant(source, name - word.length + 1);
+  return kw >= 0 && identEndingAt(source, kw) === "function";
+}
+
+function matchingOpenBrace(source: string, close: number): number {
+  let depth = 0;
+  for (let j = close; j >= 0; j--) {
+    const c = source[j];
+    if (c === "'" || c === '"' || c === "`") {
+      j = openingQuote(source, j);
+      continue;
+    }
+    if (c === "/" && source[j - 1] === "*") {
+      j -= 2;
+      while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+      continue;
+    }
+    if (c === "}") depth++;
+    else if (c === "{") {
+      depth--;
+      if (depth === 0) return j;
+    }
+  }
+  return -1;
 }
 
 function matchingOpenParen(source: string, close: number): number {
