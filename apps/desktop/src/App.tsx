@@ -3859,7 +3859,7 @@ function App() {
         <TerminalPane key={terminalSession} sessionId={terminalSession} hide={hideDock}
           refresh={panelRefresh} sideOpen={!!dock.active} fullHost={fullTerminalHost} fullId={fullTerminal?.id}
           fullTabs={dock.fullTerminals} controls={terminalControls} expandTerminal={expandTerminal}
-          rail={sideRail} contentHost={setSideHost} views={dock.side}
+          browserSession={browserSessionId} rail={sideRail} contentHost={setSideHost} views={dock.side}
           selectedView={dock.active === "terminal" ? null : dock.active} terminals={dock.terminals}
           showView={showPanel} expandView={expandView} closeView={closeView}
           showTerminal={showTerminal} onTerminalList={(tabs) => {

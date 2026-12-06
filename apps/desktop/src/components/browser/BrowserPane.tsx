@@ -8,7 +8,6 @@ import {
   Copy,
   Globe,
   MoreHorizontal,
-  Plus,
   RotateCcw,
   RotateCw,
   Share2,
@@ -18,27 +17,18 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import AgentBeam from "@/components/browser/AgentBeam";
 import BrowserDownloads, { BrowserDownloadNotice } from "@/components/browser/BrowserDownloads";
 import Favicon, { hostOf } from "@/components/browser/Favicon";
-import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
 import RecordingNotice from "@/components/browser/RecordingNotice";
-import ShortcutKeys from "@/components/ShortcutKeys";
-import TabMenu from "@/components/browser/TabMenu";
-import { ContextMenuTrigger } from "@/components/ui/context-menu";
 import Spinner from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopied } from "@/hooks/useCopied";
-import { useDragReorder } from "@/hooks/useDragReorder";
 import {
-  activateTab,
   claimPresenter,
   releaseAfterPaint,
-  closeTab,
   downloadChromium,
   listLocalServers,
-  moveTab,
   navigate,
   normalizeUrl,
   openDevTools,
@@ -51,13 +41,9 @@ import {
   annotate,
   removeCustomDevice,
   saveCustomDevice,
-  setPendingTab,
   setUrlDraft,
   useOpeningUrl,
-  activateBlankTab,
-  closeBlankTab,
   useBlankTabs,
-  useParkedTabs,
   setResponsive,
   useOpenError,
   useResponsive,
@@ -234,9 +220,7 @@ export default function BrowserPane({
     <div className="flex min-h-0 flex-1 flex-col">
       <Chrome
         sessionId={sessionId}
-        tabs={tabs}
         current={current}
-        pending={pending}
         mode={mode}
         onExpand={onExpand}
         onCollapse={onCollapse}
@@ -356,17 +340,13 @@ function LoadBar({ loading }: { loading: boolean }) {
 /// all but the same colour in dark, where `--background` is the step.
 function Chrome({
   sessionId,
-  tabs,
   current,
-  pending,
   mode,
   onExpand,
   onCollapse,
 }: {
   sessionId: string;
-  tabs: BrowserTab[];
   current: BrowserTab | null;
-  pending: boolean;
   mode: "panel" | "full";
   onExpand?: () => void;
   onCollapse?: () => void;
@@ -378,17 +358,10 @@ function Chrome({
   const url = current?.url ?? opening ?? "";
   const loading = current ? current.loading : opening !== null;
   const blanks = useBlankTabs(sessionId);
-  const parkedPages = useParkedTabs(sessionId);
   const draftKey = `${sessionId}:${blanks.active !== null ? `blank:${blanks.active}` : `page:${current?.id}`}`;
   // Per tab, as a browser's are: each new tab keeps what was typed into it.
   const draft = useUrlDraft(draftKey);
   const setDraft = (value: string | null) => setUrlDraft(draftKey, value);
-  const reorder = useDragReorder(
-    tabs,
-    (tab) => tab.id,
-    (tab, _delta, to) => moveTab(sessionId, tab.id, to),
-    "x",
-  );
 
   // A new tab is for typing into.
   useEffect(() => {
@@ -423,92 +396,11 @@ function Chrome({
       .catch(() => undefined);
   };
 
-  const newTab = () => {
-    setPendingTab(sessionId, true);
-  };
-
   const swap = mode === "panel" ? onExpand : onCollapse;
   const rowTint = tint(current?.background);
 
   return (
     <div className="shrink-0">
-      {/* The full view's tabs are the titlebar's own row (`ViewTabs`). */}
-      {mode === "panel" && (tabs.length > 0 || blanks.ids.length > 0) && (
-        // Scrolls, but draws no bar: a strip of tabs is read by its tabs, and
-        // a bar under them takes the height the tabs' own bottom edge needs.
-        <div
-          ref={reorder.list}
-          className="flex h-7.5 items-end gap-1 overflow-x-auto bg-sidebar px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {reorder.shown.map((tab, i) => (
-            <TabButton
-              key={tab.id}
-              onPointerDown={(e) => reorder.start(e, i)}
-              transform={reorder.offset(i)}
-              held={reorder.drag?.from === i}
-              gliding={!!reorder.drag && reorder.drag.from !== i}
-              active={tab.active && !pending}
-              // The active tab joins the URL row, so it wears the same colour.
-              paint={tab.active && !pending ? tint(tab.background) : undefined}
-              title={tab.error ? `${tab.error} — ${tab.url}` : tab.url}
-              icon={<Favicon tab={tab} />}
-              overlay={<AgentBeam tab={tab.id} top />}
-              label={tab.error ? "Can't reach page" : tab.title || hostOf(tab.url)}
-              onPick={() => {
-                setPendingTab(sessionId, false);
-                if (!tab.active) void activateTab(sessionId, tab.id);
-              }}
-              onClose={() => void closeTab(sessionId, tab.id)}
-              onDuplicate={
-                tab.url
-                  ? () => {
-                      setPendingTab(sessionId, false);
-                      void openInBrowser(sessionId, tab.url, true).catch(() => undefined);
-                    }
-                  : undefined
-              }
-            />
-          ))}
-          {blanks.ids.map((id) => (
-            <TabButton
-              key={`blank:${id}`}
-              active={blanks.active === id}
-              // No page under it, so no fill: the URL row it joins is bare too.
-              paint={{ ["--card" as string]: "transparent" }}
-              title={parkedPages[id]?.url ?? "New tab"}
-              icon={
-                parkedPages[id] ? (
-                  <Favicon tab={parkedPages[id]} />
-                ) : (
-                  <GlobeFilledIcon className="size-4 shrink-0 text-muted-foreground" />
-                )
-              }
-              label={parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab"}
-              onPick={() =>
-                blanks.active === id ? inputRef.current?.focus() : activateBlankTab(sessionId, id)
-              }
-              onClose={() => closeBlankTab(sessionId, id)}
-            />
-          ))}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="mb-0.5 shrink-0"
-                aria-label="New tab"
-                onClick={newTab}
-              >
-                <Plus className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side={TIP_SIDE}>
-              New tab
-              <ShortcutKeys ids={["browser.newTab"]} />
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      )}
       {/* The page's own colour where it has reported one, the way a browser
           tints its toolbar; bare with no page at all. Three zones, the address
           held in the middle by two equal sides, so it sits at the row's centre
@@ -709,94 +601,6 @@ function Chrome({
         <p className={cn("px-3 pb-1.5 text-ui text-destructive", current && "bg-card")}>{openError}</p>
       )}
     </div>
-  );
-}
-
-function TabButton({
-  active,
-  title,
-  icon,
-  label,
-  onPick,
-  onClose,
-  onDuplicate,
-  onPointerDown,
-  transform,
-  held = false,
-  gliding = false,
-  paint,
-  overlay,
-}: {
-  active: boolean;
-  title: string;
-  icon: React.ReactNode;
-  /// Drawn over the whole tab, out of the row's flow: the agent's beam.
-  overlay?: React.ReactNode;
-  label: string;
-  onPick: () => void;
-  onClose: () => void;
-  /// Right-click Duplicate tab, on real tabs only.
-  onDuplicate?: () => void;
-  /// Drag-to-reorder, on real tabs only.
-  onPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  transform?: string;
-  /// The tab in hand, mid-drag.
-  held?: boolean;
-  /// A tab sliding aside for the one in hand.
-  gliding?: boolean;
-  /// The page's colour, from `tint`, on the tab joined to the URL row.
-  paint?: React.CSSProperties;
-}) {
-  return (
-    <TabMenu onDuplicate={onDuplicate}>
-    <ContextMenuTrigger asChild disabled={!onDuplicate}>
-    <div
-      role="tab"
-      aria-selected={active}
-      tabIndex={0}
-      title={title}
-      onClick={onPick}
-      onKeyDown={(e) => e.key === "Enter" && onPick()}
-      onPointerDown={onPointerDown}
-      style={{ ...paint, transform }}
-      className={cn(
-        "group/tab relative flex h-7 w-40 min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-t-md px-2 text-ui",
-        active
-          ? "browser-tab-active bg-card text-foreground [--tab-edge:color-mix(in_oklab,var(--foreground)_10%,transparent)]"
-          : held
-            ? "bg-card/50 text-foreground"
-            : "text-muted-foreground hover:text-foreground",
-        // The one in hand tracks the pointer and draws over the tabs it
-        // passes; only those making room glide.
-        held && "z-10",
-        gliding && "transition-transform duration-150 ease-out",
-      )}
-    >
-      {/* The outline, stopping where the foot's curve takes over: the flares
-          carry it round into the toolbar, as Chrome's tab does. */}
-      {active && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 bottom-2 rounded-t-md border-x border-t border-(--tab-edge)"
-        />
-      )}
-      {overlay}
-      {icon}
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <button
-        type="button"
-        aria-label="Close tab"
-        className="rounded p-0.5 opacity-0 hover:bg-muted group-hover/tab:opacity-100"
-        onClick={(e) => {
-          e.stopPropagation();
-          onClose();
-        }}
-      >
-        <X className="size-3" />
-      </button>
-    </div>
-    </ContextMenuTrigger>
-    </TabMenu>
   );
 }
 
