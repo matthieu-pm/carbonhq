@@ -11,16 +11,56 @@ export function directTauriImports(source: string): DirectTauriImport[] {
     return [];
   }
   const found: DirectTauriImport[] = [];
+  // `code` is ordinary source. `tpl` is the text of a template literal.
+  // `interp` is a `${…}` expression, which is code again.
+  const stack: ({ kind: "code" } | { kind: "tpl" } | { kind: "interp"; depth: number })[] = [
+    { kind: "code" },
+  ];
   let i = 0;
   while (i < source.length) {
+    const frame = stack[stack.length - 1];
+    if (frame.kind === "tpl") {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === "`") {
+        stack.pop();
+        i++;
+        continue;
+      }
+      if (source[i] === "$" && source[i + 1] === "{") {
+        stack.push({ kind: "interp", depth: 0 });
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
     const skipped = skipNonCode(source, i);
     if (skipped !== i) {
       i = skipped;
       continue;
     }
+    if (source[i] === "`") {
+      stack.push({ kind: "tpl" });
+      i++;
+      continue;
+    }
+    if (frame.kind === "interp") {
+      if (source[i] === "{") frame.depth++;
+      else if (source[i] === "}") {
+        if (frame.depth === 0) {
+          stack.pop();
+          i++;
+          continue;
+        }
+        frame.depth--;
+      }
+    }
     if (keywordAt(source, i, "import")) {
       const end = statementEnd(source, i + "import".length);
-      collect(source.slice(i, end), lineAt(source, i), found);
+      collect(blankComments(source.slice(i, end)), lineAt(source, i), found);
       i = end;
       continue;
     }
@@ -31,18 +71,18 @@ export function directTauriImports(source: string): DirectTauriImport[] {
 
 function collect(stmt: string, line: number, found: DirectTauriImport[]): void {
   if (/^import\s*\(/.test(stmt)) {
-    if (new RegExp(`^import\\s*\\(\\s*["']${TAURI}["']`).test(stmt)) {
+    if (new RegExp(`^import\\s*\\(\\s*["'\`]${TAURI}["'\`]`).test(stmt)) {
       found.push({ line, name: "import()" });
     }
     return;
   }
-  if (!new RegExp(`from\\s+["']${TAURI}["']`).test(stmt)) return;
+  if (!new RegExp(`from\\s+["'\`]${TAURI}["'\`]`).test(stmt)) return;
   if (/^import\s+type\b/.test(stmt)) return;
   if (/^import\s*\*\s*as\b/.test(stmt)) {
     found.push({ line, name: "*" });
     return;
   }
-  const brace = stmt.match(/\{([\s\S]*)\}/);
+  const brace = stmt.match(/\{([^}]*)\}/);
   if (!brace) return;
   for (const part of brace[1].split(",")) {
     const trimmed = part.trim();
@@ -52,16 +92,31 @@ function collect(stmt: string, line: number, found: DirectTauriImport[]): void {
   }
 }
 
-/// Index just past this import. Strings and comments do not end it.
+/// Index just past this import. A specifier with no semicolon ends the
+/// statement, so the next import is not swallowed into this one.
 function statementEnd(source: string, i: number): number {
   let depth = 0;
+  let expectSpecifier = false;
   while (i < source.length) {
+    if (expectSpecifier && (source[i] === "'" || source[i] === '"' || source[i] === "`")) {
+      const end = source[i] === "`" ? skipTemplateSpecifier(source, i) : skipString(source, i);
+      return finishSpecifier(source, end);
+    }
     const skipped = skipNonCode(source, i);
     if (skipped !== i) {
       i = skipped;
       continue;
     }
+    if (source[i] === "`") {
+      i = skipTemplateSpecifier(source, i);
+      continue;
+    }
     const c = source[i];
+    if (depth === 0 && keywordAt(source, i, "from")) {
+      expectSpecifier = true;
+      i += "from".length;
+      continue;
+    }
     if (c === "(" || c === "{" || c === "[") depth++;
     else if (c === ")" || c === "}" || c === "]") {
       depth--;
@@ -74,6 +129,49 @@ function statementEnd(source: string, i: number): number {
     i++;
   }
   return i;
+}
+
+function finishSpecifier(source: string, end: number): number {
+  let j = end;
+  while (j < source.length && (source[j] === " " || source[j] === "\t")) j++;
+  if (keywordAt(source, j, "assert") || keywordAt(source, j, "with")) return statementEnd(source, j);
+  return source[j] === ";" ? j + 1 : end;
+}
+
+function blankComments(stmt: string): string {
+  let out = "";
+  let i = 0;
+  while (i < stmt.length) {
+    const c = stmt[i];
+    const next = stmt[i + 1];
+    if (c === "/" && (next === "/" || next === "*")) {
+      const start = i;
+      if (next === "/") {
+        while (i < stmt.length && stmt[i] !== "\n") i++;
+      } else {
+        i += 2;
+        while (i < stmt.length && !(stmt[i] === "*" && stmt[i + 1] === "/")) i++;
+        i = Math.min(stmt.length, i + 2);
+      }
+      out += " ".repeat(i - start);
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const end = skipString(stmt, i);
+      out += stmt.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "`") {
+      const end = skipTemplateSpecifier(stmt, i);
+      out += stmt.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 /// Comments and string literals are not code. Returns `i` when `i` is code.
@@ -89,7 +187,20 @@ function skipNonCode(source: string, i: number): number {
     while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
     return Math.min(source.length, i + 2);
   }
-  if (c === "'" || c === '"' || c === "`") return skipString(source, i);
+  if (c === "'" || c === '"') return skipString(source, i);
+  return i;
+}
+
+function skipTemplateSpecifier(source: string, i: number): number {
+  i++;
+  while (i < source.length) {
+    if (source[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (source[i] === "`") return i + 1;
+    i++;
+  }
   return i;
 }
 

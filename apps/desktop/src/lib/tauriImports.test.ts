@@ -34,6 +34,12 @@ describe("Tauri imports", () => {
       { source: `import { type invoke, emit } from "@tauri-apps/api/core";`, names: [] },
       { source: `// import { invoke } from "@tauri-apps/api/core";`, names: [] },
       { source: `const example = 'import { invoke } from "@tauri-apps/api/core";';`, names: [] },
+      { source: `import { /* server call */ invoke } from "@tauri-apps/api/core";`, names: ["invoke"] },
+      {
+        source: 'import { useState } from "react"\nimport { invoke } from "@tauri-apps/api/core"',
+        names: ["invoke"],
+      },
+      { source: 'const s = `${import("@tauri-apps/api/core")}`', names: ["import()"] },
     ];
     for (const entry of cases) {
       expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);
