@@ -72,6 +72,15 @@ function segmentLabel(seg: Pick<TurnSegment, "toolCalls" | "messages" | "rows">)
   return parts.join(" · ") || plural(seg.rows, "step");
 }
 
+/// The muted, centered time line an Atom chat draws above a message.
+export function TimeStamp({ ts, label }: { ts: string; label: string }) {
+  return (
+    <time className="block py-1 text-center text-xs text-muted-foreground" dateTime={ts}>
+      {label}
+    </time>
+  );
+}
+
 /// One turn, drawn the way its chat's `view` asks.
 export default memo(function TurnBlock(props: TurnBlockProps) {
   return props.view === "messages" ? <MessageTurn {...props} /> : <WorkTurn {...props} />;
@@ -82,11 +91,7 @@ export default memo(function TurnBlock(props: TurnBlockProps) {
 function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer, stamps }: TurnBlockProps) {
   const stampFor = (key: string) => {
     const stamp = stamps?.get(key);
-    return stamp && (
-      <time key={`${key}-stamp`} className="block py-1 text-center text-xs text-muted-foreground" dateTime={stamp.ts}>
-        {stamp.label}
-      </time>
-    );
+    return stamp && <TimeStamp key={`${key}-stamp`} {...stamp} />;
   };
   const renderItem = (item: MessageItem) => {
     switch (item.kind) {

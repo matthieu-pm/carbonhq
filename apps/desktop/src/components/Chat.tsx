@@ -13,7 +13,7 @@ import SecretRequests from "@/components/chat/SecretRequests";
 import Reasoning from "@/components/chat/Reasoning";
 import WorkingIndicator, { OrbLine } from "@/components/chat/WorkingIndicator";
 import StreamingToolCall from "@/components/chat/StreamingToolCall";
-import TurnBlock from "@/components/chat/TurnBlock";
+import TurnBlock, { TimeStamp } from "@/components/chat/TurnBlock";
 import { SentMessageEditorProvider } from "@/components/chat/SentMessageEditor";
 import { Button } from "@/components/ui/button";
 import ShortcutKeys from "@/components/ShortcutKeys";
@@ -26,10 +26,10 @@ import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useToday } from "@/hooks/useToday";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
-import { useStreamingBlock, useStreamingKind } from "@/hooks/useStreamingBlock";
+import { arrivalOf, useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
 import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
-import { buildTranscript, messageView, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
+import { buildTranscript, messageView, previewKey, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
 import { useAskClaimed } from "@/lib/askClaims";
 import type { ChildAsk } from "@/lib/atomAsks";
 import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
@@ -553,9 +553,15 @@ function ChatImpl({
   // Placed over the rows actually drawn, so whatever the messages view hides
   // neither opens a gap nor breaks one. The oldest mounted row always gets one,
   // and loses it once backfill mounts an older row close enough above it.
-  // Re-renders at midnight, when Today and Yesterday move on.
+  // A reply still streaming is placed too, timed from when it opened.
+  // Re-renders at midnight or on a zone change, when every label may move.
   useToday();
-  const stampsByTurn = transcriptStamps(view, shownTurns, resultByCallId, new Date());
+  const streamingSince = useStreamingSince(messagesOnly ? (session?.sessionId ?? null) : null);
+  const stampsByTurn = transcriptStamps(view, shownTurns, resultByCallId, new Date(), {
+    preview: streamingTurn && streamingSince ? { turn: streamingTurn.key, ts: streamingSince } : undefined,
+    arrivalOf,
+  });
+  const previewStamp = streamingTurn && stampsByTurn?.get(streamingTurn.key)?.get(previewKey(streamingTurn.key));
 
   // Where the oldest mounted turn sat before a step lands, for the
   // compensation below. A node, not the scroller's height: anything else
@@ -872,6 +878,7 @@ function ChatImpl({
                   footer={
                     turn !== streamingTurn && turn !== waitingTurn ? undefined : (
                       <>
+                        {turn === streamingTurn && previewStamp && <TimeStamp {...previewStamp} />}
                         {turn === streamingTurn && (
                           <StreamingPreview sessionId={session.sessionId} />
                         )}

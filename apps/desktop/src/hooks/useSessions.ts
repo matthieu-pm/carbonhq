@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
-import { appendStreamingText, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
+import { appendStreamingText, noteArrival, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
 import { useComposerPrefs, type EffortByModel } from "@/hooks/useComposerPrefs";
 import { forgetDocs } from "@/hooks/useDocs";
 import { forgetIssues } from "@/hooks/useIssues";
@@ -2249,6 +2249,9 @@ useEffect(() => {
                   : null;
             const preview = supersedes && peekStreamingBlock(agentEvent.sessionId);
             const retiring = !!preview && supersedes(preview);
+            // The message keeps the time its preview was stamped with, so the
+            // swap cannot move a time line's minute under the reader.
+            if (retiring && preview.type === "text" && payload.type === "assistant_text") noteArrival(agentEvent.id, preview.ts);
 
             // The preview lives outside React now, so the two writes no longer
             // batch on their own: its retirement renders synchronously while
@@ -2516,6 +2519,7 @@ useEffect(() => {
                     // for the committed event that arrives at the end.
                     name: payload.blockType.type === "tool_use" ? payload.blockType.name : null,
                     callId: payload.blockType.type === "tool_use" ? payload.blockType.id : null,
+                    ts: agentEvent.ts || new Date().toISOString(),
                 });
             } else if (payload.delta == "text_delta") {
                 appendStreamingText(sessionId, payload.block.index, payload.text);

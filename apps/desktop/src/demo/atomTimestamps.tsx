@@ -1,16 +1,20 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import ReactDOM from "react-dom/client";
 
 import Chat from "@/components/Chat";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
+import { appendStreamingText, noteArrival, retireStreamingBlock, startStreamingBlock } from "@/hooks/useStreamingBlock";
 import type { AgentEvent, AgentEventPayload, SessionSnapshot } from "@/types/events";
 import "../App.css";
 
 /// The real `Chat` over one conversation spanning a year, drawn as an Atom's
 /// (`messages`) beside a task's (`work`), for the time lines between messages
 /// (#284). Days are counted back from the real today, so Today and Yesterday
-/// read true whenever the page is opened.
+/// read true whenever the page is opened. **Stream a late reply** sends a
+/// prompt two hours back and streams its reply now through the real preview
+/// store; **Commit** lands it the way `useSessions` does, in one `flushSync`.
 
 const today = new Date();
 /// A local time `daysAgo` days back, as an event carries it.
@@ -88,8 +92,7 @@ const events: AgentEvent[] = [
   done(at(0, 10, 45), "Any time."),
 ];
 
-const session: SessionSnapshot = {
-  events,
+const base = {
   olderBefore: null,
   sessionId: "atom",
   harness: "claude_code",
@@ -106,17 +109,20 @@ const session: SessionSnapshot = {
   fast: false,
   status: "idle",
   forkFrom: null,
-} as unknown as SessionSnapshot;
+};
+const snapshot = (log: AgentEvent[]) => ({ ...base, events: log }) as unknown as SessionSnapshot;
+const REPLY = "The nightly build passed. Two flaky tests retried and went green, and the bundle is 4% smaller.";
 
 const noop = () => {};
 
-function Pane({ title, view }: { title: string; view: "messages" | "work" }) {
+function Pane({ title, view, session, busy }: { title: string; view: "messages" | "work"; session: SessionSnapshot; busy: boolean }) {
   return (
     <section className="flex min-w-0 flex-1 flex-col rounded-lg border border-border bg-background">
       <h2 className="border-b border-border px-4 py-2 text-sm font-medium">{title}</h2>
       <div className="h-[46rem]">
         <Chat
           session={session}
+          busy={busy}
           view={view}
           rail={false}
           crowded
@@ -134,16 +140,57 @@ function Pane({ title, view }: { title: string; view: "messages" | "work" }) {
 
 function Demo() {
   const [both, setBoth] = useState(true);
+  const [log, setLog] = useState(events);
+  const [phase, setPhase] = useState<"idle" | "streaming" | "committed">("idle");
+  const stream = useRef<{ timer: ReturnType<typeof setInterval>; ts: string } | null>(null);
+
+  const start = () => {
+    const now = new Date();
+    setLog((prev) => [...prev, prompt(new Date(now.getTime() - 2 * 3_600_000).toISOString(), "Watch the nightly build and report back.")]);
+    const ts = now.toISOString();
+    startStreamingBlock("atom", { index: 0, type: "text", text: "", name: null, callId: null, ts });
+    const words = REPLY.split(" ");
+    let i = 0;
+    const timer = setInterval(() => {
+      if (i < words.length) appendStreamingText("atom", 0, (i ? " " : "") + words[i++]);
+    }, 120);
+    stream.current = { timer, ts };
+    setPhase("streaming");
+  };
+  const commit = () => {
+    const open = stream.current;
+    if (!open) return;
+    clearInterval(open.timer);
+    const reply = say(new Date().toISOString(), REPLY);
+    flushSync(() => {
+      setLog((prev) => [...prev, reply]);
+      noteArrival(reply.id, open.ts);
+      retireStreamingBlock("atom");
+      setPhase("committed");
+    });
+    stream.current = null;
+  };
+
+  const session = snapshot(log);
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-4 p-6">
       <DemoThemeBar />
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={both} onChange={(e) => setBoth(e.target.checked)} />
-        Show the task chat beside it
-      </label>
+      <div className="flex items-center gap-4 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={both} onChange={(e) => setBoth(e.target.checked)} />
+          Show the task chat beside it
+        </label>
+        <button type="button" className="rounded-md border border-border px-2 py-1 disabled:opacity-50" disabled={phase !== "idle"} onClick={start}>
+          Stream a late reply
+        </button>
+        <button type="button" className="rounded-md border border-border px-2 py-1 disabled:opacity-50" disabled={phase !== "streaming"} onClick={commit}>
+          Commit
+        </button>
+        <span className="text-muted-foreground">{phase}</span>
+      </div>
       <div className="flex gap-4">
-        <Pane title="Atom chat (messages)" view="messages" />
-        {both && <Pane title="Task chat (work)" view="work" />}
+        <Pane title="Atom chat (messages)" view="messages" session={session} busy={phase === "streaming"} />
+        {both && <Pane title="Task chat (work)" view="work" session={session} busy={phase === "streaming"} />}
       </div>
     </div>
   );

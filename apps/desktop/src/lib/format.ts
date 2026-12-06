@@ -68,17 +68,18 @@ export function messageTime(iso: string): string {
 /// The time line an Atom chat draws between messages — "Today 12:51 PM",
 /// "Yesterday 3:20 PM", "Tue, Nov 3 12:51 PM", with the year outside this one.
 /// `now` decides Today and Yesterday, so a caller re-renders past midnight.
-export function stampTime(iso: string, now: Date = new Date()): string {
+/// `locale` is the system's unless given; tests pin it.
+export function stampTime(iso: string, now: Date = new Date(), locale?: string): string {
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return "";
 
   const date = new Date(at);
-  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   const days = daysApart(date, now);
   if (days === 0) return `Today ${time}`;
   if (days === 1) return `Yesterday ${time}`;
 
-  const day = date.toLocaleDateString(undefined, {
+  const day = date.toLocaleDateString(locale, {
     weekday: "short",
     month: "short",
     day: "numeric",

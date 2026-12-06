@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { stampTime } from "@/lib/format";
-import { buildTranscript, messageRows, timeStamps, transcriptStamps, type ShownRow } from "@/lib/transcript";
+import { buildTranscript, messageRows, previewKey, timeStamps, transcriptStamps, type ShownRow } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload } from "@/types/events";
 
 /// Fixed, so Today and Yesterday name known days: Sunday 6 Dec 2026, 3pm local.
 const NOW = new Date(2026, 11, 6, 15, 0);
+/// Pinned, so the literal labels below hold on a machine set to any locale.
+const LOCALE = "en-US";
 
 /// A local time as the ISO string an event carries.
 const at = (month: number, day: number, hour: number, minute = 0, year = 2026) =>
@@ -46,26 +48,26 @@ describe("timeStamps", () => {
 
 describe("stampTime", () => {
   it("names today and yesterday", () => {
-    expect(stampTime(at(11, 6, 12, 51), NOW)).toBe("Today 12:51 PM");
-    expect(stampTime(at(11, 5, 15, 20), NOW)).toBe("Yesterday 3:20 PM");
+    expect(stampTime(at(11, 6, 12, 51), NOW, LOCALE)).toBe("Today 12:51 PM");
+    expect(stampTime(at(11, 5, 15, 20), NOW, LOCALE)).toBe("Yesterday 3:20 PM");
   });
 
   it("gives the weekday and date further back this year", () => {
-    expect(stampTime(at(10, 3, 12, 51), NOW)).toBe("Tue, Nov 3 12:51 PM");
+    expect(stampTime(at(10, 3, 12, 51), NOW, LOCALE)).toBe("Tue, Nov 3 12:51 PM");
   });
 
   it("adds the year outside this one", () => {
-    expect(stampTime(at(10, 3, 12, 51, 2025), NOW)).toBe("Mon, Nov 3, 2025 12:51 PM");
+    expect(stampTime(at(10, 3, 12, 51, 2025), NOW, LOCALE)).toBe("Mon, Nov 3, 2025 12:51 PM");
   });
 
   it("follows now across midnight", () => {
     const ts = at(11, 6, 23, 30);
-    expect(stampTime(ts, NOW)).toBe("Today 11:30 PM");
-    expect(stampTime(ts, new Date(2026, 11, 7, 0, 1))).toBe("Yesterday 11:30 PM");
+    expect(stampTime(ts, NOW, LOCALE)).toBe("Today 11:30 PM");
+    expect(stampTime(ts, new Date(2026, 11, 7, 0, 1), LOCALE)).toBe("Yesterday 11:30 PM");
   });
 
   it("draws nothing for a stamp it cannot read", () => {
-    expect(stampTime("", NOW)).toBe("");
+    expect(stampTime("", NOW, LOCALE)).toBe("");
   });
 });
 
@@ -77,8 +79,8 @@ function event(ts: string, payload: AgentEventPayload): AgentEvent {
 const prompt = (ts: string, text: string) =>
   event(ts, { type: "user_message", text, images: [], issues: [], mcpServers: [], baseline: null, queued: false, from: null, cwd: null } as AgentEventPayload);
 /// A prompt another session or a routine sent, which the messages view hides.
-const relayed = (ts: string, text: string) =>
-  event(ts, { type: "user_message", text, images: [], issues: [], mcpServers: [], baseline: null, queued: false,
+const relayed = (ts: string, text: string, queued = false) =>
+  event(ts, { type: "user_message", text, images: [], issues: [], mcpServers: [], baseline: null, queued,
     from: { sessionId: "sender", title: "Routine: Briefing", machine: null }, cwd: null } as AgentEventPayload);
 const say = (ts: string, text: string) => event(ts, { type: "assistant_text", block: null, text } as AgentEventPayload);
 const tool = (ts: string, callId: string) =>
@@ -91,7 +93,7 @@ const done = (ts: string, finalText: string | null) =>
 /// Every stamp a chat draws, as "message text → label", oldest first.
 function drawn(log: AgentEvent[], view: "work" | "messages" = "messages"): string[] | null {
   const { turns, resultByCallId } = buildTranscript(log, false);
-  const byTurn = transcriptStamps(view, turns, resultByCallId, NOW);
+  const byTurn = transcriptStamps(view, turns, resultByCallId, NOW, { locale: LOCALE });
   if (!byTurn) return null;
   const text = new Map(log.map((e) => [e.id, "text" in e.payload ? e.payload.text : e.payload.type]));
   return messageRows(turns, resultByCallId).flatMap((r) => {
@@ -145,7 +147,7 @@ describe("transcriptStamps", () => {
   it("stamps the last words a turn never committed with the turn's close", () => {
     const log = [prompt(at(11, 6, 9), "go"), done(at(11, 6, 11), "late answer")];
     const { turns, resultByCallId } = buildTranscript(log, false);
-    const byTurn = transcriptStamps("messages", turns, resultByCallId, NOW);
+    const byTurn = transcriptStamps("messages", turns, resultByCallId, NOW, { locale: LOCALE });
     expect([...(byTurn?.get(turns[0].key)?.values() ?? [])].map((s) => s.label)).toEqual(["Today 9:00 AM", "Today 11:00 AM"]);
   });
 
@@ -186,6 +188,45 @@ describe("transcriptStamps", () => {
       done(at(11, 6, 0, 20), "overnight report"),
     ];
     expect(drawn(log)).toEqual(["late → Yesterday 11:40 PM", "overnight report → Today 12:20 AM"]);
+  });
+
+  it("keeps a relay queued into a running turn from moving the clock", () => {
+    // Counted, the relay at 9:30 would leave 10:10 only 40 minutes after it.
+    const log = [
+      prompt(at(11, 6, 9), "go"),
+      say(at(11, 6, 9, 5), "starting"),
+      relayed(at(11, 6, 9, 30), "delivery", true),
+      say(at(11, 6, 10, 10), "finished"),
+    ];
+    expect(drawn(log)).toEqual(["go → Today 9:00 AM", "finished → Today 10:10 AM"]);
+  });
+
+  it("stamps a reply still streaming hours after the last message", () => {
+    const log = [prompt(at(11, 6, 9), "go"), say(at(11, 6, 9, 1), "thinking it over")];
+    const { turns, resultByCallId } = buildTranscript(log, true);
+    const turn = turns[0].key;
+    const late = transcriptStamps("messages", turns, resultByCallId, NOW, { locale: LOCALE, preview: { turn, ts: at(11, 6, 11, 30) } });
+    expect(late?.get(turn)?.get(previewKey(turn))?.label).toBe("Today 11:30 AM");
+    const soon = transcriptStamps("messages", turns, resultByCallId, NOW, { locale: LOCALE, preview: { turn, ts: at(11, 6, 9, 20) } });
+    expect(soon?.get(turn)?.has(previewKey(turn))).toBe(false);
+  });
+
+  it("hands a preview's line to its committed reply unchanged", () => {
+    // The block opened at 11:30:50 and committed at 11:31:10, across a minute.
+    const opened = new Date(2026, 11, 6, 11, 30, 50).toISOString();
+    const start = [prompt(at(11, 6, 9), "go")];
+    const streaming = buildTranscript(start, true);
+    const turn = streaming.turns[0].key;
+    const before = transcriptStamps("messages", streaming.turns, streaming.resultByCallId, NOW, { locale: LOCALE, preview: { turn, ts: opened } });
+
+    const reply = say(new Date(2026, 11, 6, 11, 31, 10).toISOString(), "here it is");
+    const committed = buildTranscript([...start, reply], true);
+    const arrivals = new Map([[reply.id, opened]]);
+    const after = transcriptStamps("messages", committed.turns, committed.resultByCallId, NOW, { locale: LOCALE, arrivalOf: (id) => arrivals.get(id) });
+
+    expect(before?.get(turn)?.get(previewKey(turn))?.label).toBe("Today 11:30 AM");
+    expect(after?.get(turn)?.get(reply.id)?.label).toBe("Today 11:30 AM");
+    expect(after?.get(turn)?.has(previewKey(turn))).toBe(false);
   });
 
   it("draws none in a task's chat", () => {
