@@ -30,7 +30,16 @@ Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. A 
 
 **An Atom's finished turn raises no Done notice.** Routines and handoffs end turns all day, and the rail's dot already says one is unread. `setQuietSessions` hands `announce` the Atom chat ids; a question an Atom asks still announces, in every profile, since an Atom belongs to no project. Clicking a notice for an Atom, or for a hidden session one started, opens the Atoms page, never the Tasks view.
 
-**Sessions an Atom starts are ordinary sessions.** They show in the sidebar and in the Atom's Tasks tab, joined on `parentSessionId`. A card waiting in one lights the Atom's row, the rail button and a "Waiting on you" strip over the composer. PR state comes from the sidebar's own marks.
+**Sessions an Atom starts are ordinary sessions.** They show in the sidebar and in the Atom's Tasks tab, joined on `parentSessionId`. A card waiting in one lights the Atom's row and the rail button. PR state comes from the sidebar's own marks.
+
+**A task's permission cards and questions are answered in the Atom's chat** (#273). The Atom's `Chat` draws them after its own cards, under the task's title, which opens the task. They are the same components the task draws, read out of the task's own log (`atomChildAsks` in [atomAsks.ts](../src/lib/atomAsks.ts)), so the task loads with the Atom's chat while it holds one. Three rules:
+
+- **Direct children only.** A session the task started has the task as its parent, so its cards stay with the task.
+- **One card, two copies, one answer.** Both answer through `answerOnce` ([askClaims.ts](../src/lib/askClaims.ts)): the first click claims the ask and the other copy greys to Answered until the decision retires both. The server's single-shot reply backs it for other clients. Every error a backend path returns once the ask has closed — answered elsewhere, or its child gone, on any harness — reads as closed, never as an error; `CLOSED` in askClaims.ts lists each with its source, and a new one belongs there. A real failure still shows, and the card re-enables for a retry.
+- **The live set decides, not the log.** A card shows only while `asksBySession` holds it, so a task that exits first takes its card out of the Atom.
+- **A plan is saved under the task.** The ask is the only copy of a plan's text, so the Atom's `Chat` saves each child plan under the child's id while the card shows (`savePlans` in [plan.ts](../src/lib/plan.ts)). Approved from the Atom, the task's Plan tab still has it, even if the task was never opened.
+
+What has no card to draw — a secret request, or a card in a session the task started — still shows in the "Waiting on you" strip over the composer. The strip lists a task by what is still uncovered (`uncoveredAsks`), never by whether it has a card: a task with its own card inline and a hidden session below it asking gets a row too, or the strip would hide the only sign of the hidden one.
 
 **Atoms live on This Mac's server only.** Every call goes to `LOCAL`. A poll that reads what the last one did keeps the old object, since each new one re-renders all of `App`. That keeps "always on while the app is on" true: the server outlives the window, so routines keep firing after Quit and stop with Quit and stop sessions.
 

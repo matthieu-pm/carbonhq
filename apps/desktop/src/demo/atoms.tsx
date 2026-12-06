@@ -81,6 +81,8 @@ const TASKS: Record<string, AtomTask[]> = {
     { item: item("c1", "Fix the login redirect loop", "in_progress", "worktree-amber-fox"), waiting: true, running: true, pr: null },
     { item: item("c2", "Add retry to the HTTP client", "completed", "worktree-calm-bay"), waiting: false, running: false, pr: "open" },
     { item: item("c3", "Update the changelog", "in_progress", "worktree-tidy-oak"), waiting: false, running: true, pr: null },
+    // Long enough to overflow the "Waiting on you" strip at any width.
+    { item: item("c6", "Migrate every remaining settings panel to the shared form primitives and remove the old validation helpers they still import", "in_progress", "worktree-long-reed"), waiting: true, running: true, pr: null },
   ],
   a5: [{ item: item("c5", "Research", "in_progress", "main"), waiting: false, running: true, pr: null }],
   a2: [{ item: item("c4", "CBN-412 Sidebar flicker", "idle", "worktree-soft-elm"), waiting: false, running: false, pr: "merged" }],

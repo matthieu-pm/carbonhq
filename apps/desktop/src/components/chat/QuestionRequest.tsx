@@ -29,6 +29,7 @@ export default function QuestionRequest({
   questions,
   onAnswer,
   autoFocus = true,
+  answered = false,
 }: {
   /// What the half-filled form is saved under, so a session switch that
   /// unmounts the card does not take the reader's picks with it.
@@ -41,10 +42,14 @@ export default function QuestionRequest({
   /// Whether the card takes focus on mount. False for a split pane that is
   /// not the focused one — see the effect below.
   autoFocus?: boolean;
+  /// Answered from another copy of this card — the task's own, or its Atom's —
+  /// and waiting on the decision that retires both.
+  answered?: boolean;
 }) {
   // One-shot, like the permission card: the reply can only be consumed once, so
   // a second submit during the round trip has nothing to answer.
-  const [sent, setSent] = useState(false);
+  const [own, setSent] = useState(false);
+  const sent = own || answered;
   const formRef = useRef<HTMLFormElement>(null);
 
   // Read once: after mount the form owns its state and the store only follows.
@@ -250,6 +255,7 @@ export default function QuestionRequest({
             are a mobile floor, and on a one-word option or a "Skip" they are
             most of the height doing nothing. */}
         <QuestionnaireActions className="flex min-h-0 items-center justify-end gap-2 sm:min-h-0">
+          {answered && !own && <span role="status" className="mr-auto text-ui text-muted-foreground">Answered</span>}
           {/* Pushes the rest right; with it hidden `justify-end` already has. */}
           <QuestionnairePrevious size="sm" disabled={sent} className="mr-auto min-h-0" />
           <QuestionnaireSkip size="sm" disabled={sent} onClick={persist} className="min-h-0" />

@@ -228,6 +228,8 @@ import { usePlan } from "@/lib/plan";
 import { startsNewList, type Todo } from "@/lib/todos";
 import { sessionBranch } from "@/lib/pr";
 import { crewAnchor, crewRows, crewSeen, inSidebar, withHiddenAsks } from "@/lib/crew";
+import { atomAskSessions, atomChildAsks, sameChildAsks, uncoveredAsks, type ChildAsk } from "@/lib/atomAsks";
+import { usePendingSecretSessions } from "@/lib/secrets";
 import { panelMove } from "@/lib/sidebarAuto";
 import { playCelebration, playNotification } from "@/lib/sound";
 import {
@@ -270,6 +272,7 @@ function App() {
     sessionIndexItems,
     statusBySession,
     askingSessions,
+    asksBySession,
     archivedShown,
     archivedRequested,
     setShowArchived,
@@ -757,6 +760,25 @@ function App() {
   // The composer on screen while the Atoms page is up; dictation and pastes aim here.
   const atomComposerKey = atomsOpen && !settingsOpen && shownAtom ? shownAtom.sessionId : null;
   const visibleAtom = useRef(atomComposerKey);
+  // The open cards of the tasks the shown Atom started, drawn in its chat
+  // (#273). A card is read out of the task's own log, so the tasks holding one
+  // load with the Atom's chat below. Held while the same cards are open, or
+  // the memoized chat would re-render on every event from every session.
+  const atomAskKey = atomComposerKey ? atomAskSessions(atomComposerKey, atomItems, asksBySession).join("\n") : "";
+  const freshChildAsks = useMemo(
+    () => atomComposerKey
+      ? atomChildAsks(atomComposerKey, atomItems, asksBySession, (id) => sessions.find((s) => s.sessionId === id)?.events)
+      : [],
+    [atomComposerKey, atomItems, asksBySession, sessions],
+  );
+  const childAsksRef = useRef<ChildAsk[]>([]);
+  if (!sameChildAsks(childAsksRef.current, freshChildAsks)) childAsksRef.current = freshChildAsks;
+  const atomChildCards = childAsksRef.current;
+  const pendingSecrets = usePendingSecretSessions();
+  const atomUncovered = useMemo(
+    () => atomComposerKey ? uncoveredAsks(atomItems, asksBySession, pendingSecrets, atomChildCards) : undefined,
+    [atomComposerKey, atomItems, asksBySession, pendingSecrets, atomChildCards],
+  );
   visibleAtom.current = atomComposerKey;
   // An Atom's agent and server are its own, never the Tasks view's, so its picker reads its own list.
   const atomHarness = atomComposerKey
@@ -1167,7 +1189,7 @@ function App() {
   // lands finds nothing, and the key would never change to try again.
   const atomChatId = atomsOpen && !settingsOpen && shownAtom
     && atomItems.some((i) => i.sessionId === shownAtom.sessionId) ? shownAtom.sessionId : null;
-  const onScreenKey = [canvasChatId, atomChatId, mainGroup ? memberKey : "", crewShown, crewUp ? crewAnchorId : null]
+  const onScreenKey = [canvasChatId, atomChatId, atomChatId ? atomAskKey : "", mainGroup ? memberKey : "", crewShown, crewUp ? crewAnchorId : null]
     .filter(Boolean)
     .join("\n");
   useEffect(() => {
@@ -3084,6 +3106,7 @@ function App() {
     void invoke("interrupt_session", { sessionId: atom.sessionId }, LOCAL).catch((e) => setError(String(e)));
   const atomChat = (atom: Atom) => (
     <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false} showDates
+      childAsks={atom.sessionId === atomComposerKey ? atomChildCards : undefined}
       onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
       onOpenPlan={() => openAtomPanel(atom, "plan")}
       onOpenSubagentPanel={() => openAtomPanel(atom, "more")}
@@ -3648,6 +3671,7 @@ function App() {
             status={atomStatus}
             thinking={(id) => atoms.activity.get(id)?.thinking ?? false}
             asking={askingSessions}
+            uncovered={atomUncovered}
             chat={atomChat}
             composer={atomComposer}
             onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
