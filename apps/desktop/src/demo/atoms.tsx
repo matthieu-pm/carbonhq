@@ -60,6 +60,18 @@ const ATOMS: Atom[] = [
     id: "a6", name: "Ops", role: "Runs project checks.", look: "twin", harness: "claude_code",
     sessionId: "s-ops", folder: `${ROOT}/a6`, template: "ops", created: soon(-10), routines: [],
   },
+  // Long content for judging the details panel at its narrowest (#271).
+  {
+    id: "a7", name: "Infrastructure-and-release-pipeline-watcher-for-carbonhq-desktop",
+    role: "Watches every release pipeline, notarization run and Cloudflare deploy across /Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout.",
+    look: "halo", harness: "claude_code", sessionId: "s-long", folder: `${ROOT}/a7`, template: "ops", created: soon(-3),
+    routines: [{
+      id: "r3", name: "Check-the-notarization-queue-and-the-cloudflare-failover-deploy-every-morning", enabled: true,
+      nextRun: soon(120), check: "gh run list -R matthieu-pm/carbonhq --workflow release-cli.yml --json status,conclusion,headBranch",
+      prompt: "Report failures.", schedule: schedule("07:45:00", "interval", 15),
+      last: { at: soon(-15), outcome: "failed", detail: "gh: command exited 1 · HTTP 403: API rate limit exceeded for installation ID 48213377 (https://docs.github.com/rest/overview/rate-limits-for-the-rest-api)" },
+    }],
+  },
 ];
 
 const item = (sessionId: string, title: string, status: SessionStatus, branch: string) =>
@@ -72,8 +84,14 @@ const TASKS: Record<string, AtomTask[]> = {
   ],
   a5: [{ item: item("c5", "Research", "in_progress", "main"), waiting: false, running: true, pr: null }],
   a2: [{ item: item("c4", "CBN-412 Sidebar flicker", "idle", "worktree-soft-elm"), waiting: false, running: false, pr: "merged" }],
+  a7: [
+    { item: item("c6", "Investigate-why-the-notarization-step-hangs-on-the-arm64-runner-after-stapling-the-dmg", "in_progress",
+      "worktree-request-01a24c3c-bae1-7112-89bb-5680693280fa"), waiting: true, running: true, pr: "open" },
+    { item: item("c7", "Move the Cloudflare failover deploy onto the shared R2 bucket and drop the per-branch preview workers", "completed",
+      "worktree-extremely-long-branch-name-for-the-cloudflare-failover"), waiting: false, running: false, pr: "merged" },
+  ],
 };
-const STATUS: Record<string, SessionStatus> = { "s-ops": "in_progress", "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
+const STATUS: Record<string, SessionStatus> = { "s-long": "in_progress", "s-ops": "in_progress", "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
 
 const MEMORY: Record<string, MemoryFile[]> = {
   a1: [
@@ -81,6 +99,18 @@ const MEMORY: Record<string, MemoryFile[]> = {
     { path: "memory/2026-12-04-prefers-worktrees.md", modified: soon(-900), text: "Matthieu wants every change in its own worktree and PR, never on main." },
     { path: "memory/2026-12-01-azerty.md", modified: soon(-3000), text: "Types on AZERTY: avoid ⌥ letter shortcuts." },
   ],
+  a7: [
+    { path: "AGENTS.md", modified: soon(-60), text: "# Infrastructure-and-release-pipeline-watcher-for-carbonhq-desktop\n\nWatches every release pipeline.\n" },
+    { path: "memory/2026-12-05-notarization-credentials-live-in-the-keychain-profile-named-carbon-notary-not-in-env.md", modified: soon(-120),
+      text: "/Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout/apps/desktop/src-tauri/tauri.conf.json holds the signing identity." },
+  ],
+};
+const LONG_SESSION = {
+  olderBefore: null,
+  events: [{ id: "l1", sessionId: "s-long", seq: 1, ts: "", turnId: null, subagent: null, harness: "claude_code", payload: {
+    type: "assistant_text", block: null,
+    text: "See `/Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout/apps/desktop/src-tauri/src/harness/claude_code/notarization-and-stapling-report-2026-12-05.md` and [the failing release run on GitHub Actions for the arm64 notarization step](https://github.com/matthieu-pm/carbonhq/actions/runs/123456789).",
+  } }],
 };
 
 const log: string[] = [];
@@ -91,6 +121,7 @@ Object.assign(window, {
       const params = (command === "server_invoke" ? args?.args : args) as Record<string, unknown> | undefined;
       if (cmd === "atom_memory") return MEMORY[params!.id as string] ?? [MEMORY.a1[0]];
       if (cmd === "preview_automation") return soon(60);
+      if (cmd === "get_session_by_id") return params!.sessionId === "s-long" ? LONG_SESSION : null;
       if (cmd === "agent_availability") return [{ harness: "grok", available: false }];
       if (cmd?.startsWith("atom_")) {
         log.push(`${cmd} ${JSON.stringify(params)}`);
