@@ -38,8 +38,8 @@ export default function ConversationLibrary({ atom, session, filter, alphabetica
   const matches = items.filter(item => (item.label + " " + (item.target.startsWith("data:") ? "" : item.target)).toLocaleLowerCase().includes(filter));
   if (alphabetical) matches.sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <section className="grid gap-1">
-      <h3 className="atom-section-label">Conversation</h3>
+    <section className="grid grid-cols-1 gap-1">
+      <h3 className="atom-section-label" title="Conversation">Conversation</h3>
       {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
       {matches.length ? <ul className="atom-library-list">
         {matches.map(item => {
@@ -53,7 +53,7 @@ export default function ConversationLibrary({ atom, session, filter, alphabetica
               {item.kind === "image" && item.target.startsWith("/")
                 ? <img alt="" loading="lazy" src={fileSrc(item.target)} className="size-5 shrink-0 rounded object-cover" />
                 : <Icon className="size-4 shrink-0 text-muted-foreground" />}
-              <span className="truncate">{item.label}</span></button>
+              <span className="truncate" title={item.label}>{item.label}</span></button>
           </li>;
         })}
       </ul> : !error && <p className="atom-panel-empty">{needsHistory && history === null ? "Loading conversation…" : filter ? "No matching conversation items." : "No shared items yet."}</p>}

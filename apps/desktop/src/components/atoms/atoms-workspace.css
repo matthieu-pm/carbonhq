@@ -138,6 +138,11 @@
 .atom-detail-tab { border-radius: 999px; padding: 4px 10px; font-size: var(--text-ui); color: var(--muted-foreground); }
 .atom-detail-tab[data-state="active"] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
 .atom-section-label, .atom-panel-empty { padding: 4px 6px; font-size: var(--text-ui); color: var(--muted-foreground); }
+/* Only on a window too small for the details panel's minimum: a heading's one
+   word is wider than the panel, and visible overflow widened it. */
+@container (max-width: 6rem) {
+  .atom-section-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .atom-library-list { overflow: hidden; border: 1px solid var(--hairline); border-radius: 12px; background: var(--card); }
 .atom-library-row { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 12px; text-align: start; font-size: var(--text-ui); }
 .atom-library-row:hover, .atom-library-row:focus-visible { background: var(--sidebar-accent); }

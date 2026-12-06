@@ -56,7 +56,7 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
   };
   return (
     <>
-      <div className="flex items-center justify-between px-3 pt-2">
+      <div className="flex items-center justify-between px-3 pt-2 @max-[18rem]:px-1 @max-[6rem]:px-0">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label={`Settings for ${atom.name}`}><Settings /></Button>
@@ -85,18 +85,19 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
         </DropdownMenu>
         <HeaderIconButton label="Close Atom details" onClick={onClose}><X /></HeaderIconButton>
       </div>
-      <div className="flex flex-col items-center gap-2 px-4 pb-3 pt-2">
+      <div className="flex flex-col items-center gap-2 px-4 pb-3 pt-2 @max-[18rem]:px-2">
         <Tooltip>
           <TooltipTrigger asChild>
             <button type="button" aria-label="Edit avatar" onClick={() => setChoosingLook(true)}
-              className="group relative grid size-16 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring">
-              <span className="pointer-events-none"><AtomAvatar look={atom.look} presence={presence} size={64} /></span>
+              className="group relative grid size-16 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring @max-[6rem]:size-10 @max-[6rem]:overflow-hidden">
+              {/* Below 6rem the box itself shrinks: a scaled 64px box still widened the panel's scroll area. */}
+              <span className="pointer-events-none @max-[6rem]:origin-top-left @max-[6rem]:scale-[0.625]"><AtomAvatar look={atom.look} presence={presence} size={64} /></span>
               <span className="absolute inset-0 grid place-items-center rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"><Pencil className="size-4" /></span>
             </button>
           </TooltipTrigger>
           <TooltipContent>Edit avatar</TooltipContent>
         </Tooltip>
-        <h2 className="max-w-full truncate text-base font-medium">{atom.name}</h2>
+        <h2 className="max-w-full truncate text-base font-medium" title={atom.name}>{atom.name}</h2>
       </div>
       {error && <p role="alert" className="px-4 text-ui text-destructive">{error}</p>}
       {choosingLook && (
