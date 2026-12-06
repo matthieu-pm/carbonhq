@@ -1048,7 +1048,6 @@ export function trackBrowserOpen(url: string) {
 
 /// The URL row painted in the page's colour, with the ink tokens flipped to
 /// suit it — a black page in light mode would otherwise draw grey on black.
-/// The lit titlebar tab above the row wears it too, as `--tab-fill`.
 ///
 /// Neutral pages only: black, white and the greys between. A coloured page
 /// keeps the card, so the toolbar stays chrome rather than turning brand
@@ -1062,7 +1061,6 @@ export function tint(background: string | null | undefined): CSSProperties | und
   return {
     background,
     ["--card" as string]: background,
-    ["--tab-fill" as string]: background,
     ["--foreground" as string]: dark ? "white" : "black",
     ["--muted-foreground" as string]: dark ? "rgb(255 255 255 / 0.6)" : "rgb(0 0 0 / 0.55)",
   };

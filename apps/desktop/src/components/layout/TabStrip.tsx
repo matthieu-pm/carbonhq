@@ -79,7 +79,7 @@ export default function TabStrip({
 
   // The lit tab's shape glides from the tab left to the one picked. A stand-in
   // makes the trip and hands over on arrival, so at rest every tab still draws
-  // its own lit state and a drag, a page's colour or a resize needs nothing
+  // its own lit state and a drag or a resize needs nothing
   // from here. Every render queries the row, which costs no layout; geometry
   // is read only on a change.
   useLayoutEffect(() => {
@@ -112,9 +112,6 @@ export default function TabStrip({
       return;
     }
     settle();
-    const fill = now.style.getPropertyValue("--tab-fill");
-    if (fill) shape.style.setProperty("--tab-fill", fill);
-    else shape.style.removeProperty("--tab-fill");
     now.setAttribute("data-morphing", "");
     shape.setAttribute("data-on", "");
     const anim = shape.animate(

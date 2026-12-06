@@ -45,7 +45,6 @@ import {
   useBrowserTabs,
   useParkedTabs,
   usePendingTab,
-  tint,
 } from "@/lib/browser";
 import { useCanvasActivity } from "@/lib/canvasActivity";
 import type { CanvasFile } from "@/lib/canvasFile";
@@ -107,24 +106,7 @@ type Item = {
   fixed?: boolean;
   rename?: Rename;
   overlay?: React.ReactNode;
-  fill?: React.CSSProperties;
 };
-
-/// A page whose colour the URL row does not take keeps the card there, so its
-/// lit tab wears the card too and still runs into the row.
-const CARD_FILL = { ["--tab-fill" as string]: "var(--card)" } as React.CSSProperties;
-
-/// A lit tab's fill and page ink, under names of its own: App.css lets the ink
-/// in only once the tab draws its fill, so mid-glide a white label never sits
-/// on the light frame.
-function litStyle(fill: React.CSSProperties) {
-  const vars = fill as Record<string, string | undefined>;
-  return {
-    ["--tab-fill" as string]: vars["--tab-fill"],
-    ["--tab-fg" as string]: vars["--foreground"],
-    ["--tab-muted" as string]: vars["--muted-foreground"],
-  } as React.CSSProperties;
-}
 
 /// The titlebar as a browser's tab strip.
 ///
@@ -255,7 +237,6 @@ export default function ViewTabs({
       active: tab === "browser" && page.active && !pending,
       // On the top edge: the lit tab's foot runs into the URL row.
       overlay: <AgentBeam tab={page.id} top />,
-      fill: tint(page.background) ?? CARD_FILL,
       pick: () => {
         onChange("browser");
         setPendingTab(sessionId, false);
@@ -275,7 +256,6 @@ export default function ViewTabs({
       icon: parkedPages[id] ? <Favicon tab={parkedPages[id]} /> : <GlobeFilledIcon className={MARK} />,
       label: parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab",
       active: tab === "browser" && blanks.active === id,
-      fill: CARD_FILL,
       pick: () => {
         onChange("browser");
         activateBlankTab(sessionId, id);
@@ -444,7 +424,6 @@ export default function ViewTabs({
           key={`${item.key}:${sessionId}`}
           icon={item.icon}
           overlay={item.overlay}
-          fill={item.fill}
           label={item.label}
           active={item.active}
           fixed={item.fixed}
@@ -544,14 +523,10 @@ export function ItemTab({
   hint,
   rename,
   overlay,
-  fill,
 }: {
   icon: React.ReactNode;
   /// Drawn over the whole tab, out of the row's flow: the agent's beam.
   overlay?: React.ReactNode;
-  /// A browser page's own colour, worn while lit in a titlebar strip so the
-  /// tab runs into its page's URL row (`tint`).
-  fill?: React.CSSProperties;
   label: string;
   active: boolean;
   onPick: () => void;
@@ -617,11 +592,8 @@ export function ItemTab({
         onClose();
       }}
       onPointerDown={onPointerDown}
-      // Its ink and `--tab-fill` alone: `tab-strip` paints the fill, under the
-      // edge its border carries.
-      style={{ transform, ...(lit && fill ? litStyle(fill) : null) }}
+      style={{ transform }}
       data-lit={lit ? "" : undefined}
-      data-tinted={lit && (fill as Record<string, unknown> | undefined)?.["--foreground"] ? "" : undefined}
       data-held={strip && held ? "" : undefined}
       className={cn(
         "group relative flex cursor-default items-center gap-1.5 pl-2 text-ui select-none",
