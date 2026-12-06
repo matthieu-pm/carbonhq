@@ -309,7 +309,7 @@ export function CanvasComposer({
           onSeedProvider={picker.onSeedProvider} loadingModels={picker.loadingModels}
           permissionMode={picker.permissionMode} onPermissionModeChange={permissionMode => picker.onPick({ permissionMode })}
           onAttach={attachFiles} contextUsage={picker.contextUsage}
-          isNewSession={false} busy={busy} sessionId={active.id}
+          isNewSession={false} busy={busy} sessionId={active.draft ? null : active.id}
           extra={<HeaderIconButton label="Generate an image" onClick={() => setGenerating(true)}><ImagePlus className="size-4" /></HeaderIconButton>}
         />}
       />
