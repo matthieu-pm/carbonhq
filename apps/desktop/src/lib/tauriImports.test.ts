@@ -87,6 +87,10 @@ describe("Tauri imports", () => {
         names: ["import()"],
       },
       {
+        source: `if (ok) { const label = "Path: /tmp"; const n = 10 / 2; } !/[']/.test(text) && import("@tauri-apps/api/core");`,
+        names: ["import()"],
+      },
+      {
         source: `class A {} !/[']/.test(text) && import("@tauri-apps/api/core");`,
         names: ["import()"],
       },

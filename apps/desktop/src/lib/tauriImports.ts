@@ -311,6 +311,10 @@ const BLOCK_WORD = new Set(["else", "do", "try", "finally", "function", "class"]
 /// A `}` ends a value when it closes an object or a type. A statement block
 /// does not, so `/` after `if (ok) {}` stays a regular expression.
 function braceEndsExpression(source: string, close: number): boolean {
+  // A slash after `}` asks this while braces are already being matched.
+  // Treating that `}` as a block skips the slash as a pattern instead of
+  // matching braces again.
+  if (matchDepth > 0) return false;
   const open = matchingOpenBrace(source, close);
   if (open < 0) return true;
   const before = previousSignificant(source, open);
@@ -357,74 +361,72 @@ function functionLike(source: string, close: number): boolean {
 
 let matchDepth = 0;
 
+/// The `{` that `close` ends. Walks forward so a `/` inside a string is not
+/// paired with a later division sign, and a `}` inside `/}/` stays pattern text.
 function matchingOpenBrace(source: string, close: number): number {
   matchDepth++;
   try {
-    let depth = 0;
-    for (let j = close; j >= 0; j--) {
-      const c = source[j];
-      if (c === "'" || c === '"' || c === "`") {
-        j = openingQuote(source, j);
+    const stack: number[] = [];
+    let i = 0;
+    while (i < close) {
+      const skipped = skipNonCode(source, i);
+      if (skipped !== i) {
+        i = skipped;
         continue;
       }
-      if (c === "/" && source[j - 1] === "*") {
-        j -= 2;
-        while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+      if (source[i] === "`") {
+        i = scanTemplateBraces(source, i, close, stack);
         continue;
       }
-      const pattern = patternSlashOpen(source, j);
-      if (pattern >= 0) {
-        j = pattern;
-        continue;
-      }
-      if (c === "}") depth++;
-      else if (c === "{") {
-        depth--;
-        if (depth === 0) return j;
-      }
+      if (source[i] === "{") stack.push(i);
+      else if (source[i] === "}" && stack.length) stack.pop();
+      i++;
     }
-    return -1;
+    return stack.length ? stack[stack.length - 1] : -1;
   } finally {
     matchDepth--;
   }
 }
 
-/// Index of the opening `/` when `j` is the closing `/` of a regular
-/// expression. A `}` inside `/}/` is pattern text, so it must not move the
-/// brace depth. Nested calls skip the expression check, which would match
-/// braces again.
-function patternSlashOpen(source: string, j: number): number {
-  if (source[j] !== "/" || source[j - 1] === "/" || source[j - 1] === "*") return -1;
-  const open = regexOpenBefore(source, j);
-  if (open < 0) return -1;
-  if (matchDepth > 1 || expectsRegex(source, open)) return open;
-  return -1;
-}
-
-function regexOpenBefore(source: string, slash: number): number {
-  let j = slash - 1;
-  let inClass = false;
-  while (j >= 0) {
-    if (escaped(source, j)) {
-      j--;
+function scanTemplateBraces(source: string, i: number, limit: number, stack: number[]): number {
+  i++;
+  while (i < limit && i < source.length) {
+    if (source[i] === "\\") {
+      i += 2;
       continue;
     }
-    const c = source[j];
-    if (c === "\n" || c === "\r") return -1;
-    if (inClass) {
-      if (c === "[") inClass = false;
-      j--;
+    if (source[i] === "`") return i + 1;
+    if (source[i] === "$" && source[i + 1] === "{") {
+      i += 2;
+      let depth = 0;
+      while (i < limit && i < source.length) {
+        const skipped = skipNonCode(source, i);
+        if (skipped !== i) {
+          i = skipped;
+          continue;
+        }
+        if (source[i] === "`") {
+          i = scanTemplateBraces(source, i, limit, stack);
+          continue;
+        }
+        if (source[i] === "{") {
+          stack.push(i);
+          depth++;
+        } else if (source[i] === "}") {
+          if (depth === 0) {
+            i++;
+            break;
+          }
+          stack.pop();
+          depth--;
+        }
+        i++;
+      }
       continue;
     }
-    if (c === "]") {
-      inClass = true;
-      j--;
-      continue;
-    }
-    if (c === "/") return j;
-    j--;
+    i++;
   }
-  return -1;
+  return i;
 }
 
 function matchingOpenParen(source: string, close: number): number {
