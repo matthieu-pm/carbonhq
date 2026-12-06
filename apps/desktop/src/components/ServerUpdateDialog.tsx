@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import Spinner from "@/components/ui/spinner";
 import { serverName } from "@/lib/servers";
 import { invoke, LOCAL } from "@/lib/transport";
-import type { UpdateChannel } from "@/types/events";
+import { UPDATE_CHANNEL } from "@/lib/updateChannel";
 
 /// How long the install waits on servers updating before it goes ahead. Each
 /// server carries on with its own update either way; this only bounds how
@@ -23,7 +23,7 @@ const SERVER_WAIT_MS = 120_000;
 /// release out on their own channel — all of them or none. On a beta app only
 /// beta servers count; on stable, every one. With none it is the install,
 /// straight away.
-export function useInstallWithServers(channel: UpdateChannel, install: () => Promise<unknown>) {
+export function useInstallWithServers(install: () => Promise<unknown>) {
   const [behind, setBehind] = useState<string[] | null>(null);
   const [updating, setUpdating] = useState(false);
   // A server whose update failed, said before the restart takes the dialog
@@ -32,14 +32,14 @@ export function useInstallWithServers(channel: UpdateChannel, install: () => Pro
   const primary = useRef<HTMLButtonElement>(null);
 
   const request = useCallback(() => {
-    invoke<string[]>("servers_behind", { beta: channel === "beta" }, LOCAL)
+    invoke<string[]>("servers_behind", { beta: UPDATE_CHANNEL === "beta" }, LOCAL)
       .then((ids) => {
         setFailed([]);
         if (ids.length) setBehind(ids);
         else void install();
       })
       .catch(() => install());
-  }, [channel, install]);
+  }, [install]);
 
   const restart = () => {
     setBehind(null);

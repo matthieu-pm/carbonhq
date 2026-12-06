@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { invoke, listen } from "@/lib/transport";
 
-import { useLocalStorage } from "@/hooks/useLocalStorage";
-import type { InstallError, UpdateChannel, UpdateStatus } from "@/types/events";
+import { UPDATE_CHANNEL } from "@/lib/updateChannel";
+import type { InstallError, UpdateStatus } from "@/types/events";
 
 // How old the last good check may get. Well under a day, so a failed check or
 // two still leaves the app checking at least daily.
@@ -60,20 +60,9 @@ export function updateFailure(manual: ManualCheck): string | null {
 /// `null` is the resting state and covers every failure: a check that can't
 /// reach the manifest emits nothing, so no network is silent rather than an
 /// error the reader can do nothing about.
-///
-/// The channel is held here and handed *out*, rather than read a second time by
-/// the settings row that writes it. `useLocalStorage` is per-component, so a
-/// second copy would set its own value while this one kept the old — and since
-/// `channel` is what re-arms the effect below, the change would take on the
-/// next launch and not before. The same trap `useTheme` became a module store
-/// to escape; one owner and a prop is enough for two surfaces.
 export function useUpdater() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [manual, setManual] = useState<ManualCheck>("idle");
-  const [channel, setChannel] = useLocalStorage<UpdateChannel>(
-    "ade.updateChannel",
-    "stable",
-  );
 
   // Read inside the check's own promise, which resolves long after the closure
   // that started it was made — on a run that finds something, only once the
@@ -85,12 +74,6 @@ export function useUpdater() {
   // fetch the same bundle twice. StrictMode's double effect makes that the
   // normal case in dev rather than a race worth waving at.
   const inFlight = useRef(false);
-
-  // Read at invoke time rather than closed over: a check's `finally` may fire
-  // under a later effect generation, and it needs the channel picked *now* to
-  // know whether the one it just asked about has gone stale.
-  const channelRef = useRef(channel);
-  channelRef.current = channel;
 
   // The check itself is built inside the effect, so a caller outside reaches it
   // through a ref rather than the effect being pulled apart to expose it.
@@ -115,9 +98,8 @@ export function useUpdater() {
     const check = (byHand = false) => {
       if (inFlight.current) return;
       inFlight.current = true;
-      const used = channelRef.current;
       if (byHand) setManual("checking");
-      void invoke("check_update", { channel: used })
+      void invoke("check_update", { channel: UPDATE_CHANNEL })
         .then(() => {
           nextCheckAt.current = Date.now() + CHECK_INTERVAL_MS;
           if (!byHand) return;
@@ -135,12 +117,6 @@ export function useUpdater() {
         })
         .finally(() => {
           inFlight.current = false;
-          // A channel flipped mid-check was swallowed by the guard above —
-          // the re-armed effect's own check() found this one still out and
-          // returned — so the answer that just settled is for the wrong
-          // manifest. Ask again for the one picked now; reading the ref makes
-          // this correct even though `check` belongs to an older effect.
-          if (channelRef.current !== used) check();
         });
     };
 
@@ -161,7 +137,7 @@ export function useUpdater() {
       clearInterval(timer);
       window.removeEventListener("focus", checkIfStale);
     };
-  }, [channel]);
+  }, []);
 
   // Both verdicts retire themselves. Neither is a state the app should still be
   // in when the reader next looks at the sidebar.
@@ -193,10 +169,5 @@ export function useUpdater() {
   // asked for from the menu bar are one thing with one in-flight guard.
   const checkNow = useCallback(() => checkRef.current(true), []);
 
-  // Changing the channel re-arms the effect above, so the new manifest is
-  // checked the moment the switch moves — or, when a check is mid-flight, the
-  // moment it settles (its `finally` re-asks for the channel picked now). A
-  // bundle already downloaded is kept unless the new channel offers something
-  // newer than it.
-  return { status, manual, install, checkNow, channel, setChannel };
+  return { status, manual, install, checkNow };
 }

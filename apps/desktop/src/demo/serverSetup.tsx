@@ -973,8 +973,6 @@ function Demo() {
             updateBlocked={false}
             onCheckUpdates={() => {}}
             onInstallUpdate={() => {}}
-            updateChannel="stable"
-            onUpdateChannelChange={() => {}}
             cwd={picked.scenario.cwd ?? "/Users/you/code/carbon"}
           />
           {picked.scenario.attach && (

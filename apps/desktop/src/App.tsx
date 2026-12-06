@@ -587,10 +587,8 @@ function App() {
     manual: updateManual,
     install: installAppUpdate,
     checkNow: checkForUpdates,
-    channel: updateChannel,
-    setChannel: setUpdateChannel,
   } = useUpdater();
-  const { request: installUpdate, dialog: serverUpdateDialog } = useInstallWithServers(updateChannel, installAppUpdate);
+  const { request: installUpdate, dialog: serverUpdateDialog } = useInstallWithServers(installAppUpdate);
 
   // Every session the app has started this run, not the open one: the install
   // relaunches the app, so any live child is one this would kill mid-turn. A
@@ -4217,8 +4215,6 @@ function App() {
       updateBlocked={anyRunning}
       onCheckUpdates={checkForUpdates}
       onInstallUpdate={installUpdate}
-      updateChannel={updateChannel}
-      onUpdateChannelChange={setUpdateChannel}
       // Where the Accounts tab runs its probes and opens its terminal: the
       // selected session's directory, the picked project otherwise. Empty is
       // ordinary — a new task has no session yet. This Mac's alone: the tab
