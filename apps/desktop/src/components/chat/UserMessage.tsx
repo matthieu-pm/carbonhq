@@ -11,6 +11,7 @@ import MessageActions from "@/components/chat/MessageActions";
 import SentMessageEditAction, { SentMessageInlineEditor, useSentMessageEditing } from "@/components/chat/SentMessageEditor";
 import { useChatSession, useSessionPath } from "@/hooks/useChatSession";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { isAtomSession } from "@/components/atoms/types";
 import { parseAtomReply } from "@/lib/atomReply";
 import { absolutePath } from "@/lib/filePath";
 import { basename } from "@/lib/format";
@@ -116,7 +117,8 @@ export default function UserMessage({
   const cwd = writtenIn ?? sessionCwd;
   const atom = useContext(AtomConversation);
   const original = stripSenderPrefix(text, from);
-  const reply = atom && !from ? parseAtomReply(original) : null;
+  const inAtom = !!atom || isAtomSession({ projectPath: sessionCwd ?? "" }, null);
+  const reply = inAtom && !from ? parseAtomReply(original) : null;
   const body = withLineBreaks(reply?.message ?? original);
   // The prompt's own links are what bound an issue tag's title, and they are
   // persisted — so a message replayed after a restart reads exactly as it did
@@ -157,6 +159,7 @@ export default function UserMessage({
     <div
       className={cn(
         "user-message group/message flex flex-col items-end gap-1.5",
+        !from && !reply?.quote && body && !images.length && !annotations.length && "own-text-message",
         uploading !== null && "opacity-55",
       )}
     >
@@ -169,8 +172,9 @@ export default function UserMessage({
           type="button"
           onClick={() => onOpenSession?.(from.sessionId)}
           disabled={!onOpenSession}
-          className="flex max-w-[85%] cursor-pointer items-center gap-1 text-ui text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground"
+          className="message-sender flex max-w-[85%] cursor-pointer items-center gap-1 text-ui text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground"
         >
+          {atom && <span className="shrink-0">Message from</span>}
           <SessionAvatar sessionId={from.sessionId} name={from.title} />
           <span className="truncate">
             {from.title}
@@ -196,7 +200,7 @@ export default function UserMessage({
         }))}
       />
 
-      {reply && <blockquote aria-label="Quoted message" className="atom-quoted-message">{reply.quote}</blockquote>}
+      {reply?.quote && <blockquote aria-label="Quoted message" className="atom-quoted-message">{reply.quote}</blockquote>}
       {body && (
         // `none` in dark, where the bubble already reads as raised by being
         // lighter than the transcript behind it. In light every surface sits
@@ -232,7 +236,7 @@ export default function UserMessage({
               // their delimiters. First, so the marks are read before the
               // coloured runs — they share no character, so the order is only
               // about keeping the coloured cases below reading as they did.
-              const mark = inlineMark(segment, i);
+              const mark = inlineMark(segment, i, !!atom);
               if (mark) return mark;
 
               if (segment.kind === "mention") {

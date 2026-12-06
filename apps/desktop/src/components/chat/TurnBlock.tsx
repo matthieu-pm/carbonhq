@@ -300,7 +300,7 @@ function LiveWork({
           The fade is the design: the oldest row shown is the next to leave. */}
       <div
         className={cn(
-          "transition-[height] duration-300 ease-out",
+          "chat-live-window transition-[height] duration-300 ease-out",
           windowed && "overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_3rem)]",
         )}
         style={windowed ? { height: view.height } : undefined}

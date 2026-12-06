@@ -92,6 +92,7 @@ export function atomPreview(events: readonly AgentEvent[] = []) {
       : payload.type === "assistant_text" || payload.type === "user_message" ? payload.text : null;
     if (!text?.trim()) continue;
     const reply = payload.type === "user_message" && !payload.from ? parseAtomReply(text) : null;
-    return (reply?.message || text).trim().slice(0, 160);
+    const preview = (reply?.message ?? text).trim();
+    if (preview) return preview.slice(0, 160);
   }
 }

@@ -111,7 +111,7 @@ export default function AtomsPage(props: AtomsPageProps) {
           </span>
         </button>
         {!pinned && <Button variant="ghost" size="icon-xs" type="button" aria-label={`Pin ${item.name} to favorites`}
-          className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full bg-background text-muted-foreground opacity-0 group-hover/atom:opacity-100 focus-visible:opacity-100"
+          className="absolute right-1 top-1/2 -translate-y-1/2 bg-background text-muted-foreground opacity-0 group-hover/atom:opacity-100 focus-visible:opacity-100"
           onClick={() => toggleFavorite(item.id)}><Star /></Button>}
       </li>
     );
@@ -134,7 +134,7 @@ export default function AtomsPage(props: AtomsPageProps) {
                 <HeaderIconButton label="Close search" onClick={closeSearch}><X /></HeaderIconButton>
               </> : <>
                 <h1 className="mr-auto text-sm font-medium">Atoms</h1>
-                <Button ref={searchButton} variant="ghost" size="icon-sm" className="rounded-full" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
+                <Button ref={searchButton} variant="ghost" size="icon-sm" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
                 <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
               </>}
             </div>
@@ -148,7 +148,7 @@ export default function AtomsPage(props: AtomsPageProps) {
           </nav>
         </SidebarFrame>
       </SlidingSidebar>
-      <div className="flex min-w-0 flex-1">
+      <div className="content-backdrop flex min-w-0 flex-1">
         {error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
         ) : selected ? (
@@ -180,7 +180,8 @@ export default function AtomsPage(props: AtomsPageProps) {
 function AtomView({ atom, childTasks: tasks, presence, favorite, onToggleFavorite, ...props }: AtomsPageProps & {
   atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; favorite: boolean; onToggleFavorite: () => void;
 }) {
-  const conversation = useMemo(() => ({ sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
+  const editor = useRef<HTMLDivElement>(null);
+  const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
   const waiting = tasks.filter((t) => t.waiting);
   const [confirm, setConfirm] = useState<{ kind: "reset" | "delete"; harness?: Harness } | null>(null);
   const [choosingLook, setChoosingLook] = useState(false);

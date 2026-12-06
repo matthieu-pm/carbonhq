@@ -23,7 +23,7 @@
 
 .atom-attention { position: absolute; right: 0; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-command); }
 
-.atom-conversation { container-type: inline-size; --atom-column: 54rem; background: var(--background); }
+.atom-conversation { container-type: inline-size; --atom-column: 54rem; }
 .atom-conversation .atom-identity { max-width: 80%; gap: 6px; height: 34px; padding: 3px 12px 3px 6px; border-radius: 18px; background: var(--card); box-shadow: inset 0 0 0 1px var(--hairline); }
 .atom-conversation .chat-messages { max-width: calc(var(--atom-column) + 2rem); padding-inline: 1rem; gap: 12px; }
 .atom-composer form { max-width: var(--atom-column); }
@@ -36,7 +36,7 @@
   overflow-wrap: anywhere;
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
-.atom-conversation .assistant-prose { background: var(--card); border-bottom-left-radius: 5px; }
+.atom-conversation .assistant-prose { background: var(--card); }
 .atom-conversation .user-bubble { background: color-mix(in oklab, var(--foreground) 12%, var(--card)); }
 .atom-quoted-message {
   max-width: min(72%, 16rem);
@@ -80,4 +80,54 @@
   .atom-conversation .sent-actions { flex-wrap: wrap; justify-content: end; max-width: 100%; }
   .atom-conversation .sent-actions .message-time { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .atom-conversation .user-bubble { max-width: 94%; }
+}
+
+.atom-link {
+  color: inherit;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.18em;
+}
+.atom-link:hover, .atom-link:focus-visible { text-decoration-color: currentColor; }
+.atom-source-mark {
+  display: inline-block;
+  vertical-align: -0.12em;
+  width: 0.95em;
+  height: 0.95em;
+  margin-inline-end: 0.28em;
+}
+.atom-conversation :is(.assistant-prose [data-streamdown="inline-code"], .user-bubble code) {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-radius: 4px;
+  padding: 0.04em 0.28em;
+  color: var(--muted-foreground);
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+.atom-conversation .message-sender { justify-self: center; align-self: center; }
+
+/* Live rows each have a measuring wrapper. Settled rows are direct siblings. */
+.atom-conversation .chat-live-window:has(+ .assistant-message) > .chat-live-rows > :last-child > .assistant-message > .assistant-prose,
+.atom-conversation .assistant-message:has(+ .assistant-message) > .assistant-prose,
+.atom-conversation .chat-live-rows > :has(+ div > .assistant-message):not([inert]) > .assistant-message > .assistant-prose {
+  border-bottom-left-radius: 5px;
+}
+.atom-conversation .chat-live-window:has(> .chat-live-rows > :last-child > .assistant-message) + .assistant-message > .assistant-prose,
+.atom-conversation .assistant-message + .assistant-message > .assistant-prose,
+.atom-conversation .chat-live-rows > :not([inert]):has(> .assistant-message) + div > .assistant-message > .assistant-prose {
+  border-top-left-radius: 5px;
+}
+.atom-conversation .own-text-message:has(+ .own-text-message) > .user-bubble,
+.atom-conversation [data-turn]:has(+ [data-turn] > .chat-turn:first-child > .own-text-message:first-child) > .chat-turn > .own-text-message:last-child {
+  --atom-user-bottom: 5px;
+}
+.atom-conversation .own-text-message + .own-text-message,
+.atom-conversation [data-turn]:has(> .chat-turn > .own-text-message:last-child) + [data-turn] > .chat-turn:first-child > .own-text-message:first-child {
+  --atom-user-top: 5px;
+}
+.atom-conversation .own-text-message > .user-bubble {
+  border-top-right-radius: var(--atom-user-top, 15px);
+  border-bottom-right-radius: var(--atom-user-bottom, 15px);
 }

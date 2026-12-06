@@ -7,7 +7,12 @@ describe("Atom replies", () => {
     expect(parseAtomReply(formatAtomReply(quote, message))).toEqual({ quote, message });
   });
 
-  it.each(["Ordinary prompt", "> An ordinary blockquote\n\nContinue", "Replying to:\nplain text\n\nContinue"])("preserves ordinary prompt text %j", text => {
+  it("preserves a reply envelope pasted as plain text", () => {
+    const pasted = formatAtomReply("old quote", "old reply");
+    expect(parseAtomReply(formatAtomReply(null, pasted))).toEqual({ quote: null, message: pasted });
+  });
+
+  it.each(["Ordinary prompt", "Replying to:\n> pasted text\n\nContinue", "> An ordinary blockquote\n\nContinue", "Replying to:\nplain text\n\nContinue"])("preserves ordinary prompt text %j", text => {
     expect(parseAtomReply(text)).toBeNull();
   });
 });

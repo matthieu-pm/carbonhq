@@ -416,12 +416,18 @@ function App() {
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
-      const sending = handleSendMsg(message, attachments, null, undefined, annotations);
+      const quote = readAtomReply(selectedSessionId);
+      const inAtom = !!selectedSessionId && isAtomSession({ projectPath: composerCwd ?? "" }, atomRoot);
+      const prompt = quote || inAtom ? formatAtomReply(quote, message) : message;
+      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
       if (!(await sending) && nav === navGen.current) {
-        if (!readDraft(selectedSessionId)) writeDraft(selectedSessionId, message);
+        if (!readDraft(selectedSessionId) && !readAtomReply(selectedSessionId)) {
+          writeDraft(selectedSessionId, message);
+          if (selectedSessionId && quote) setAtomReply(selectedSessionId, quote);
+        }
         restoreAttachments(trayKey, attachments);
         restoreAnnotations(trayKey, annotations);
       }
@@ -750,6 +756,8 @@ function App() {
   const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
   // The composer on screen while the Atoms page is up; dictation and pastes aim here.
   const atomComposerKey = atomsOpen && !settingsOpen && shownAtom ? shownAtom.sessionId : null;
+  const visibleAtom = useRef(atomComposerKey);
+  visibleAtom.current = atomComposerKey;
   // An Atom's agent and server are its own, never the Tasks view's, so its picker reads its own list.
   const atomHarness = atomComposerKey
     ? (atomItems.find((i) => i.sessionId === atomComposerKey)?.harness ?? shownAtom?.harness ?? null)
@@ -3084,8 +3092,9 @@ function App() {
       };
       // The picks clear only once the list the composer reads has the send's
       // record, or the next send in that gap passes the old model back.
+      const nav = navGen.current;
       const quote = readAtomReply(atom.sessionId);
-      const prompt = quote ? formatAtomReply(quote, text) : text;
+      const prompt = formatAtomReply(quote, text);
       void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
         .then(async (ok) => {
           if (!ok) return;
@@ -3103,7 +3112,7 @@ function App() {
           const tray = attachmentKey(atom.sessionId, atom.folder);
           restoreAttachments(tray, attachments);
           restoreAnnotations(tray, annotations);
-          setError(String(error));
+          if (nav === navGen.current && visibleAtom.current === atom.sessionId) setError(String(error));
         });
     };
     return (
@@ -3329,7 +3338,7 @@ function App() {
       onCancelRecording={cancelRecording}
       dictating={recorder.state !== "idle"}
       dictation={activeServer === LOCAL && dictateControl}
-      away={!!canvasComposerKey}
+      away={!!canvasComposerKey || !!atomComposerKey}
       queuedCount={queuedMessages.length}
       busy={busy}
       sessionId={composerKey}

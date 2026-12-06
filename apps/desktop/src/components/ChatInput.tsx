@@ -38,6 +38,8 @@ import {
   type PendingAnnotation,
 } from "@/hooks/useAnnotations";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { parseAtomReply } from "@/lib/atomReply";
+import { isAtomSession } from "@/components/atoms/types";
 import { setAtomReply, useAtomReply } from "@/hooks/useAtomReply";
 import { useDraft } from "@/hooks/useDraft";
 import { useFileSearch } from "@/hooks/useFileSearch";
@@ -301,8 +303,8 @@ export default function ChatInput({
   onRemoveWorktree,
   floating = false,
 }: ChatInputProps) {
-  const atomSession = useContext(AtomConversation)?.sessionId ?? null;
-  const quote = useAtomReply(atomSession);
+  const atom = useContext(AtomConversation);
+  const quote = useAtomReply(draftKey);
   const [message, setMessage] = useDraft(draftKey);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
@@ -674,7 +676,11 @@ export default function ChatInput({
       // without them.
       void onCancelQueued().then((cancelled) => {
         if (!cancelled) return;
-        const restored = before ? `${before}\n${cancelled.text}` : cancelled.text;
+        const inAtom = !!atom || isAtomSession({ projectPath: cwd ?? "" }, null);
+        const reply = inAtom && !cancelled.from ? parseAtomReply(cancelled.text) : null;
+        const body = reply?.message ?? cancelled.text;
+        if (draftKey && reply?.quote) setAtomReply(draftKey, reply.quote);
+        const restored = before ? `${before}\n${body}` : body;
         setMessage(restored);
         // Taking a prompt back is the start of editing it, so the caret lands
         // where the writing resumes rather than where it sat before the send.
@@ -861,7 +867,7 @@ export default function ChatInput({
     for (const name of usedCommands(trimmed, commands)) recordCommand(name);
 
     onSend(trimmed, attachments, annotations);
-    if (atomSession && quote) setAtomReply(atomSession, null);
+    if (draftKey && quote) setAtomReply(draftKey, null);
     setMessage("");
     // The box is empty, so the caret has nowhere else to be — and left where it
     // was it would name a position past the end of whatever is typed next.
@@ -1081,11 +1087,11 @@ export default function ChatInput({
             {/* Inside the card and above the text, so an attachment reads as part
                 of the message being composed rather than as a separate control.
                 Padded on the same edges as the textarea below it. */}
-            {atomSession && quote && (
+            {draftKey && quote && (
               <div className="mx-2 mt-2 flex min-w-0 items-center gap-2 rounded-lg border border-hairline py-px pl-2.5 text-ui text-muted-foreground">
                 <span aria-label="Replying to" className="min-w-0 flex-1 truncate">{quote}</span>
                 <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove quote"
-                  onClick={() => { setAtomReply(atomSession, null); editorRef.current?.focus(); }}><X /></Button>
+                  onClick={() => { setAtomReply(draftKey, null); editorRef.current?.focus(); }}><X /></Button>
               </div>
             )}
             {annotations.length > 0 && (
@@ -1121,7 +1127,7 @@ export default function ChatInput({
               {compactToolbar && (
                 <Popover.Root>
                   <Popover.Trigger asChild>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools" className="shrink-0 rounded-full bg-muted text-muted-foreground"><Plus /></Button>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools" className="shrink-0 bg-muted text-muted-foreground"><Plus /></Button>
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label="Conversation tools"
@@ -1144,6 +1150,7 @@ export default function ChatInput({
                   // back from `App`, which has no route to this element.
                   innerRef={(el) => {
                     editorRef.current = el;
+                    if (atom) atom.editor.current = el;
                     (canvasInputRef ?? registerComposer)(el);
                   }}
                   value={message}
