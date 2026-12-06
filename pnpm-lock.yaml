@@ -160,9 +160,6 @@ importers:
       marked:
         specifier: 18.1.0
         version: 18.1.0
-      open-bot-avatar:
-        specifier: 0.2.1
-        version: 0.2.1
       posthog-js:
         specifier: ^1.438.13
         version: 1.438.13(@types/react@19.3.0)(react@19.3.1)
