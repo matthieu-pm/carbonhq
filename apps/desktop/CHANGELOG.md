@@ -33,6 +33,25 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.1 · 2026-12-06 · beta · notify
+
+### New
+
+- **Pick a look for each Atom** from a set of animated halftone portraits.
+
+### Improved
+
+- **An Atom shows it is working** while it runs tools or thinks, not only while it writes.
+- **Titlebar tabs follow your theme.**
+
+### Fixed
+
+- **An Atom no longer looks busy after the local server reconnects.**
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.0 · 2026-12-06 · beta · notify
 
 ### New
