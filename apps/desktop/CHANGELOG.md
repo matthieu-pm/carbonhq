@@ -33,6 +33,22 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.6 · 2026-12-07 · beta · notify
+
+### Improved
+
+- **Atom chats show the conversation, not the work.** Tool calls are gone from an Atom's chat, and every message the Atom writes shows in full, in order, never folded behind a tool count. Pictures and recordings its tools made still show where they were made, and so do approval cards and questions.
+- **Only what you typed shows as your message.** Messages from other sessions and Atoms, task results, routine prompts and the greeting Carbon sends when an Atom is created no longer fill the chat. The Atom's replies to them still show.
+- **Time lines in Atom chats.** A centered date and time sits above the first message of each day and above any message that comes an hour or more after the one before it. Recent ones read Today and Yesterday.
+
+### Fixed
+
+- **No more MCP notices at every Atom restart.** The "Sign in to this server" and "Connection failed" notices for MCP servers no longer repeat in an Atom's chat each time it starts.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.5 · 2026-12-06 · beta · notify
 
 ### New
