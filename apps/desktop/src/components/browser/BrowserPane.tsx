@@ -75,6 +75,7 @@ import {
   useRecordedSince,
   useViewport,
   VIEWPORT_PRESETS,
+  tint,
   type Snapshot as BrowserSnapshot,
   type BrowserTab,
   type Device,
@@ -911,31 +912,6 @@ function MoreMenu({
     </Tooltip>
   );
 }
-
-/// The URL row painted in the page's colour, with the ink tokens flipped to
-/// suit it — a black page in light mode would otherwise draw grey on black.
-///
-/// Neutral pages only: black, white and the greys between. A coloured page
-/// keeps the card, so the toolbar stays chrome rather than turning brand
-/// orange under the reader's controls.
-function tint(background: string | null | undefined): React.CSSProperties | undefined {
-  if (!background) return undefined;
-  const [r, g, b] = background.match(/\d+/g)?.map(Number) ?? [];
-  if (r === undefined || g === undefined || b === undefined) return undefined;
-  if (Math.max(r, g, b) - Math.min(r, g, b) > NEUTRAL_SPREAD) return undefined;
-  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 140;
-  return {
-    background,
-    ["--card" as string]: background,
-    ["--foreground" as string]: dark ? "white" : "black",
-    ["--muted-foreground" as string]: dark ? "rgb(255 255 255 / 0.6)" : "rgb(0 0 0 / 0.55)",
-  };
-}
-
-/// How far apart a colour's channels may sit and still read as grey. Wide
-/// enough for warm or cool off-whites and near-blacks, which pages use as
-/// their neutral; narrow enough that any brand colour misses.
-const NEUTRAL_SPREAD = 24;
 
 const BAR = "flex h-8 shrink-0 items-center gap-1.5 border-b border-border bg-card px-2 text-ui";
 

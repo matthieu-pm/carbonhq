@@ -5,13 +5,13 @@ import GitHubIcon from "@/components/GitHubIcon";
 import LinearIcon from "@/components/LinearIcon";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { ItemTab } from "@/components/layout/ViewTabs";
+import TabStrip from "@/components/layout/TabStrip";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { useDigitHotkey, useHotkey } from "@/hooks/useHotkey";
 import type { ShortcutId } from "@/lib/shortcuts";
 import { readIssueTracker } from "@/lib/issueTracker";
-import { cn } from "@/lib/utils";
 import {
   activateIssueTab,
   addListTab,
@@ -54,16 +54,7 @@ export default function IssueTabs({ state, alignX = 0, visible = true }: { state
   const lone = tabs.length === 1;
 
   return (
-    <div
-      ref={drag.list}
-      role="tablist"
-      className={cn("-mx-1 min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden px-1", visible ? "flex" : "hidden")}
-      // `ViewTabs`' own sum: start where the sheet does, from `--tabs-lead`.
-      style={{
-        marginLeft:
-          alignX > 0 ? `max(-0.25rem, calc(${alignX}px - 0.25rem - var(--tabs-lead)))` : "-0.25rem",
-      }}
-    >
+    <TabStrip listRef={drag.list} visible={visible} alignX={alignX}>
       {drag.shown.map((tab, i) => (
         <ItemTab
           key={tab.id}
@@ -85,7 +76,6 @@ export default function IssueTabs({ state, alignX = 0, visible = true }: { state
           transform={drag.offset(i)}
           held={drag.drag?.from === i}
           gliding={!!drag.drag && drag.drag.from !== i}
-          plain={lone}
         />
       ))}
       <Tooltip delayDuration={700}>
@@ -109,7 +99,7 @@ export default function IssueTabs({ state, alignX = 0, visible = true }: { state
           </span>
         </span>
       )}
-    </div>
+    </TabStrip>
   );
 }
 

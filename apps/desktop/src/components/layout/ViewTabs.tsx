@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
 import AgentBeam from "@/components/browser/AgentBeam";
 import Favicon, { hostOf } from "@/components/browser/Favicon";
 import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
+import TabStrip, { useInStrip } from "@/components/layout/TabStrip";
 import FileIcon from "@/components/FileIcon";
 import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
 import Orb from "@/components/Orb";
@@ -44,6 +45,7 @@ import {
   useBrowserTabs,
   useParkedTabs,
   usePendingTab,
+  tint,
 } from "@/lib/browser";
 import { useCanvasActivity } from "@/lib/canvasActivity";
 import type { CanvasFile } from "@/lib/canvasFile";
@@ -105,7 +107,24 @@ type Item = {
   fixed?: boolean;
   rename?: Rename;
   overlay?: React.ReactNode;
+  fill?: React.CSSProperties;
 };
+
+/// A page whose colour the URL row does not take keeps the card there, so its
+/// lit tab wears the card too and still runs into the row.
+const CARD_FILL = { ["--tab-fill" as string]: "var(--card)" } as React.CSSProperties;
+
+/// A lit tab's fill and page ink, under names of its own: App.css lets the ink
+/// in only once the tab draws its fill, so mid-glide a white label never sits
+/// on the light frame.
+function litStyle(fill: React.CSSProperties) {
+  const vars = fill as Record<string, string | undefined>;
+  return {
+    ["--tab-fill" as string]: vars["--tab-fill"],
+    ["--tab-fg" as string]: vars["--foreground"],
+    ["--tab-muted" as string]: vars["--muted-foreground"],
+  } as React.CSSProperties;
+}
 
 /// The titlebar as a browser's tab strip.
 ///
@@ -213,7 +232,7 @@ export default function ViewTabs({
       icon: view === "design" && designWorking
         ? <TabActivityOrb description="Agent is using this design" />
         : <SessionToolIcon tab={view} />,
-      overlay: view === "design" ? <TabActivityBeam active={designWorking} /> : undefined,
+      overlay: view === "design" ? <TabActivityBeam active={designWorking} top /> : undefined,
       label: PANEL_LABELS[view],
       active: tab === view,
       pick: () => onChange(view),
@@ -234,7 +253,9 @@ export default function ViewTabs({
       icon: <Favicon tab={page} />,
       label: page.error ? "Can't reach page" : page.title || hostOf(page.url),
       active: tab === "browser" && page.active && !pending,
-      overlay: <AgentBeam tab={page.id} />,
+      // On the top edge: the lit tab's foot runs into the URL row.
+      overlay: <AgentBeam tab={page.id} top />,
+      fill: tint(page.background) ?? CARD_FILL,
       pick: () => {
         onChange("browser");
         setPendingTab(sessionId, false);
@@ -254,6 +275,7 @@ export default function ViewTabs({
       icon: parkedPages[id] ? <Favicon tab={parkedPages[id]} /> : <GlobeFilledIcon className={MARK} />,
       label: parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab",
       active: tab === "browser" && blanks.active === id,
+      fill: CARD_FILL,
       pick: () => {
         onChange("browser");
         activateBlankTab(sessionId, id);
@@ -306,19 +328,7 @@ export default function ViewTabs({
     "x",
   );
 
-  // The row is pushed right to start where the sheet does. Worked
-  // out in CSS from what sits before the row — the header names that as
-  // `--tabs-lead` — rather than measured: a layout read on every render forced
-  // a full layout each time, and switching sessions renders many times over.
-  // The row's `px-1` puts the tab 4px in from its edge; `-mx-1` is the floor.
-  // Every row, not a lone title alone: aligned only when alone, the row slid
-  // across on every switch between one tab and several.
   const lone = drag.shown.length === 1;
-  const align = {
-    marginLeft:
-      alignX > 0 ? `var(--view-tabs-inset, max(-0.25rem, calc(${alignX}px - 0.25rem - var(--tabs-lead))))` : "-0.25rem",
-    // AppShell transitions this only when toggling the sidebar, so a drag never trails the pointer.
-  };
 
   // The browser view with nothing in the row lit for it — its tab shut by ⌘W
   // or by the agent, leaving only new tabs nobody is on, or nothing at all —
@@ -423,24 +433,18 @@ export default function ViewTabs({
     "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground disabled:opacity-50";
 
   return (
-    // Clips rather than scrolls: past every tab's icon floor there is nothing
-    // left to give, and a scrolling row hides tabs the reader cannot see.
-    // Full height and inset, so the clip lands past the active tab's shadow
-    // and ring rather than on them.
-    <div
-      ref={drag.list}
-      role="tablist"
-      className={cn("-mx-1 min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden px-1", active ? "flex" : "hidden")}
-      style={align}
-    >
+    // Aligned on every row, not a lone tab alone: aligned only when alone, the
+    // row slid across on every switch between one tab and several.
+    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset>
       {drag.shown.map((item, i) => (
         <ItemTab
-          // Remounted when the chat turns between a lone title and a tab, or
-          // its min-width eases across the change and the switch drags.
-          // Per session too, so a rename left open does not follow the reader.
-          key={item.key === "chat" ? `chat:${lone}:${sessionId}` : item.key}
+          // Per session, so a rename left open does not follow the reader.
+          // Per session, so a switch remounts the row rather than gliding the
+          // lit tab as if the reader had picked one.
+          key={`${item.key}:${sessionId}`}
           icon={item.icon}
           overlay={item.overlay}
+          fill={item.fill}
           label={item.label}
           active={item.active}
           fixed={item.fixed}
@@ -452,9 +456,6 @@ export default function ViewTabs({
           transform={drag.offset(i)}
           held={drag.drag?.from === i}
           gliding={!!drag.drag && drag.drag.from !== i}
-          // The chat alone is a title, not a tab: nothing beside it to pick
-          // between, so no pill to say which is picked.
-          plain={lone}
         />
       ))}
       {/* Last, after every tab, where a browser keeps it. Past the items, so
@@ -519,7 +520,7 @@ export default function ViewTabs({
           </span>
         </span>
       )}
-    </div>
+    </TabStrip>
   );
 }
 
@@ -539,14 +540,18 @@ export function ItemTab({
   held = false,
   gliding = false,
   fixed = false,
-  plain = false,
+  plain: plainAsked = false,
   hint,
   rename,
   overlay,
+  fill,
 }: {
   icon: React.ReactNode;
   /// Drawn over the whole tab, out of the row's flow: the agent's beam.
   overlay?: React.ReactNode;
+  /// A browser page's own colour, worn while lit in a titlebar strip so the
+  /// tab runs into its page's URL row (`tint`).
+  fill?: React.CSSProperties;
   label: string;
   active: boolean;
   onPick: () => void;
@@ -559,11 +564,14 @@ export function ItemTab({
   held?: boolean;
   gliding?: boolean;
   /// Sized by its own label rather than by the row: Browser, Diff and Files.
+  /// Ignored in a titlebar strip, where every tab is one width.
   fixed?: boolean;
   /// A delayed tooltip naming the chords that move through this tab's row —
   /// the only place the header says they exist.
   hint?: React.ReactNode;
   /// Drawn as its icon and label alone, with no pill and sized to its label.
+  /// Ignored in a titlebar strip, where a lone tab is still a tab, the way a
+  /// browser draws one page.
   plain?: boolean;
   /// Double-click, or Enter on the active tab, edits this in place of the label.
   rename?: Rename;
@@ -573,6 +581,9 @@ export function ItemTab({
   // Closed by the tab going inactive, not only by blur: the drag hook cancels
   // the press on another tab, so focus never leaves the field.
   if (renaming && !active) setRenaming(false);
+  const strip = useInStrip();
+  const plain = plainAsked && !strip;
+  const lit = strip && active;
   // A div rather than a button, since the close control sits inside it.
   const tab = (
     <ContextMenuTrigger asChild disabled={!onDuplicate}>
@@ -606,26 +617,36 @@ export function ItemTab({
         onClose();
       }}
       onPointerDown={onPointerDown}
-      style={{ transform }}
+      // Its ink and `--tab-fill` alone: `tab-strip` paints the fill, under the
+      // edge its border carries.
+      style={{ transform, ...(lit && fill ? litStyle(fill) : null) }}
+      data-lit={lit ? "" : undefined}
+      data-tinted={lit && (fill as Record<string, unknown> | undefined)?.["--foreground"] ? "" : undefined}
+      data-held={strip && held ? "" : undefined}
       className={cn(
-        "group relative flex cursor-default items-center gap-1.5 h-7 rounded-md pl-2 text-ui select-none",
+        "group relative flex cursor-default items-center gap-1.5 pl-2 text-ui select-none",
+        strip ? "tab-strip" : "h-7 rounded-md",
         "transition-[color,background-color,min-width] duration-150 ease-out",
         onClose ? "pr-1" : "pr-2",
-        fixed || plain
+        // In a titlebar strip every tab is one width, lit or not, short label
+        // or long, and all give way together, as a browser's do.
+        strip
+          ? cn("basis-44", icon ? "min-w-6" : "min-w-[100px]")
+          : fixed || plain
           ? "shrink-0"
-          : // The chat has no icon to shrink to, so it stops at 100px.
+          : // A tab with no icon to shrink to stops at 100px.
             cn(
               "basis-44",
               active ? "min-w-44" : icon ? "min-w-6" : "min-w-[100px]",
             ),
         // Only a tab sized by the row; a container's width ignores its
         // content, which would collapse a fixed one to its padding.
-        onClose && !fixed && "@container",
-        // Raised out of the darker strip, the way a browser's active tab is:
-        // the segmented control's thumb, which is that same picture small.
-        plain
+        (strip || (onClose && !fixed)) && "@container",
+        // Off the strip, raised out of it as the segmented control's thumb
+        // is: the browser tab's picture small.
+        plain || lit
           ? "text-foreground"
-          : active || held
+          : !strip && (active || held)
           ? "bg-surface-thumb text-foreground shadow-(--shadow-button) ring-1 ring-hairline dark:shadow-none"
           : "text-muted-foreground hover:text-foreground",
         held && "z-10",
@@ -642,7 +663,7 @@ export function ItemTab({
         className={cn(
           "min-w-0 flex-1 overflow-hidden whitespace-nowrap @max-[40px]:hidden",
           // Only where the row can cut it: a fixed label is never short of room.
-          !fixed && !plain &&
+          (strip || (!fixed && !plain)) &&
             "mask-[linear-gradient(to_right,black_calc(100%-1.25rem),transparent)]",
         )}
       >
@@ -662,9 +683,9 @@ export function ItemTab({
           }}
           className={cn(
             "shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground transition-colors hover:text-foreground @max-[100px]:hidden",
-            // Always on the active tab, on hover elsewhere: a row of
-            // crosses is a row of things to press by accident.
-            active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+            // A row of crosses is a row of things to press by accident: on
+            // hover alone, the lit tab's too, as a browser's strip does.
+            active && !strip ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
           )}
         >
           <X className="size-3" strokeWidth={2} />
