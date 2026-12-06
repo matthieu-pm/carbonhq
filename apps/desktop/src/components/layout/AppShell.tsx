@@ -220,7 +220,7 @@ export default function AppShell({
 }
 
 /// Keeps the body mounted through an exit so a reversal continues from its current position.
-function SlidingSidebar({
+export function SlidingSidebar({
   open,
   ready,
   children,

@@ -1,6 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Ellipsis, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
+import { HeaderIconButton } from "@/components/layout/IssueTabs";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import "./atoms-workspace.css";
+import { SidebarFrame, SlidingSidebar } from "@/components/layout/AppShell";
+import { useSidebarResize } from "@/components/ResizeHandle";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import {
   AlertDialog,
@@ -29,12 +34,13 @@ import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Harness, SessionStatus } from "@/types/events";
+import { AtomConversation } from "@/components/atoms/AtomConversation";
 import AtomAvatar from "./AtomAvatar";
 import AtomLookPicker from "./AtomLookPicker";
-import AtomPanel from "./AtomPanel";
 import { atomPresence, TEMPLATES, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 
 export type AtomsPageProps = {
+  sidebarCollapsed: boolean;
   inventory: AtomInventory | null;
   error: string;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
@@ -45,6 +51,7 @@ export type AtomsPageProps = {
   selectedId: string | null;
   onSelect: (id: string) => void;
   tasks: (atom: Atom) => AtomTask[];
+  preview?: (sessionId: string) => string | undefined;
   status: (sessionId: string) => SessionStatus;
   thinking: (sessionId: string) => boolean;
   asking: ReadonlySet<string>;
@@ -62,6 +69,7 @@ export function atomNeedsYou(atom: Atom, tasks: AtomTask[], status: SessionStatu
 /// The Atoms page: the list, the selected Atom's chat, and its panel.
 export default function AtomsPage(props: AtomsPageProps) {
   const { inventory, error, selectedId, onSelect } = props;
+  const { style, handle } = useSidebarResize({ reserveChatSpace: !props.sidebarCollapsed });
   const atoms = inventory?.atoms ?? [];
   const roster = atoms.map((atom) => {
     const tasks = props.tasks(atom);
@@ -75,56 +83,86 @@ export default function AtomsPage(props: AtomsPageProps) {
   const selected = roster.find((row) => row.atom.id === selectedId) ?? roster[0];
   const atom = selected?.atom;
   const [creating, setCreating] = useState(false);
+  const [favorites, setFavorites] = useLocalStorage<string[]>("carbon.atoms.favorites", []);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const filter = query.trim().toLocaleLowerCase();
+  const matches = roster.filter(({ atom }) => (atom.name + " " + atom.role).toLocaleLowerCase().includes(filter));
+  const toggleFavorite = (id: string) => setFavorites(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]);
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+    requestAnimationFrame(() => searchButton.current?.focus());
+  };
+
+  function entry({ atom: item, presence, needs }: typeof roster[number], pinned: boolean) {
+    return (
+      <li key={item.id} className="group/atom relative min-w-0">
+        <button type="button" className={pinned ? "atom-tile" : "atom-list-row"}
+          aria-current={item.id === atom?.id ? "page" : undefined} onClick={() => onSelect(item.id)}>
+          <span className="relative flex shrink-0">
+            <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
+            {needs && <span aria-label="Needs you" className="atom-attention" />}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate">{item.name}</span>
+            {!pinned && <span className="block truncate text-xs text-muted-foreground">{props.preview?.(item.sessionId) || item.role || AGENT_NAMES[item.harness]}</span>}
+          </span>
+        </button>
+        {!pinned && <Button variant="ghost" size="icon-xs" type="button" aria-label={`Pin ${item.name} to favorites`}
+          className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full bg-background text-muted-foreground opacity-0 group-hover/atom:opacity-100 focus-visible:opacity-100"
+          onClick={() => toggleFavorite(item.id)}><Star /></Button>}
+      </li>
+    );
+  }
+  const pinned = matches.filter(({ atom }) => favorites.includes(atom.id));
+  const others = matches.filter(({ atom }) => !favorites.includes(atom.id));
   useEffect(() => {
     if (atom && atom.id !== selectedId) onSelect(atom.id);
   }, [atom, selectedId, onSelect]);
   return (
-    <main aria-label="Atoms" className="content-backdrop flex min-w-0 flex-1">
-      <nav aria-label="Atoms list" className="flex w-56 shrink-0 flex-col border-r border-border">
-        <div className="flex h-11 items-center justify-between px-3">
-          <h1 className="text-sm font-semibold">Atoms</h1>
-          <Button variant="ghost" size="icon-sm" aria-label="New Atom" onClick={() => setCreating(true)}>
-            <Plus />
-          </Button>
-        </div>
-        <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
-          {roster.map(({ atom: a, needs, presence }) => (
-            <li key={a.id}>
-              <button
-                type="button"
-                aria-current={a.id === atom?.id ? "page" : undefined}
-                onClick={() => onSelect(a.id)}
-                className={cn(
-                  "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent/50",
-                  a.id === atom?.id && "bg-sidebar-accent hover:bg-sidebar-accent",
-                )}
-              >
-                <AtomAvatar look={a.look} size={28} presence={presence} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{a.name}</span>
-                  <span className="block truncate text-ui text-muted-foreground">
-                    {a.role || "No role yet"}
-                  </span>
-                </span>
-                {needs && <span aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-accent-command" />}
-              </button>
-            </li>
-          ))}
-          {!inventory && !error && <li className="px-2 py-1.5 text-ui text-muted-foreground">Loading…</li>}
-        </ul>
-      </nav>
-      {error && !inventory ? (
-        <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
-      ) : selected ? (
-        <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} />
-      ) : inventory ? (
-        <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
-          <p className="text-ui text-muted-foreground">
-            Atoms are always-on assistants. They answer questions, run work in your projects, and keep watch on it.
-          </p>
-          <Button size="sm" onClick={() => setCreating(true)}><Plus />New Atom</Button>
-        </div>
-      ) : null}
+    <main aria-label="Atoms" className="flex min-w-0 flex-1">
+      <SlidingSidebar open={!props.sidebarCollapsed} ready>
+        <SidebarFrame>
+          <nav aria-label="Atoms list" style={style} className="relative flex min-w-0 shrink-0 flex-col">
+            <div className="flex h-12 shrink-0 items-center gap-1 px-3">
+              {searching ? <>
+                <Input autoFocus aria-label="Search Atoms" placeholder="Search Atoms" value={query}
+                  onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") closeSearch(); }}
+                  className="h-7 min-w-0 flex-1" />
+                <HeaderIconButton label="Close search" onClick={closeSearch}><X /></HeaderIconButton>
+              </> : <>
+                <h1 className="mr-auto text-sm font-medium">Atoms</h1>
+                <Button ref={searchButton} variant="ghost" size="icon-sm" className="rounded-full" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
+                <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
+              </>}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+              {pinned.length > 0 && <ul aria-label="Favorite Atoms" className="atom-favorites">{pinned.map(row => entry(row, true))}</ul>}
+              {others.length > 0 && <ul aria-label="Other Atoms" className="grid gap-0.5">{others.map(row => entry(row, false))}</ul>}
+              {filter && !matches.length && <p role="status" className="px-2 py-2 text-ui text-muted-foreground">No matching Atoms</p>}
+              {!inventory && !error && <p className="px-2 py-2 text-ui text-muted-foreground">Loading…</p>}
+            </div>
+            {handle}
+          </nav>
+        </SidebarFrame>
+      </SlidingSidebar>
+      <div className="flex min-w-0 flex-1">
+        {error && !inventory ? (
+          <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
+        ) : selected ? (
+          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence}
+            favorite={favorites.includes(selected.atom.id)} onToggleFavorite={() => toggleFavorite(selected.atom.id)} />
+        ) : inventory ? (
+          <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
+            <p className="text-ui text-muted-foreground">
+              Atoms are always-on assistants. They answer questions, run work in your projects, and keep watch on it.
+            </p>
+            <Button size="sm" onClick={() => setCreating(true)}><Plus />New Atom</Button>
+          </div>
+        ) : null}
+      </div>
       {creating && (
         <NewAtomDialog
           {...props}
@@ -139,9 +177,10 @@ export default function AtomsPage(props: AtomsPageProps) {
   );
 }
 
-function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProps & {
-  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence;
+function AtomView({ atom, childTasks: tasks, presence, favorite, onToggleFavorite, ...props }: AtomsPageProps & {
+  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; favorite: boolean; onToggleFavorite: () => void;
 }) {
+  const conversation = useMemo(() => ({ sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
   const waiting = tasks.filter((t) => t.waiting);
   const [confirm, setConfirm] = useState<{ kind: "reset" | "delete"; harness?: Harness } | null>(null);
   const [choosingLook, setChoosingLook] = useState(false);
@@ -156,26 +195,25 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
     }
   };
   return (
-    <>
-      <section aria-label={atom.name} className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-4">
-          <AtomAvatar look={atom.look} size={22} presence={presence} />
-          <span className="min-w-0 flex-1 truncate text-sm">
-            <span className="font-medium">{atom.name}</span>
-            <span className="text-muted-foreground"> · {AGENT_NAMES[atom.harness] ?? atom.harness}</span>
-          </span>
+    <AtomConversation value={conversation}>
+      <section aria-label={atom.name} className="atom-conversation flex min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 justify-center px-4 py-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Atom actions"><Ellipsis /></Button>
+              <Button variant="ghost" size="sm" className="atom-identity" aria-label={`Actions for ${atom.name}`}>
+                <AtomAvatar look={atom.look} size={24} presence={presence} />
+                <span className="truncate">{atom.name}</span><ChevronDown className="size-3 text-muted-foreground" />
+              </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="center" className="w-max min-w-0 max-w-(--radix-dropdown-menu-content-available-width)">
+              <DropdownMenuItem onSelect={onToggleFavorite}><Star className={favorite ? "fill-current" : undefined} />{favorite ? "Remove from favorites" : "Pin to favorites"}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename…</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setChoosingLook(true)}>Choose look…</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setConfirm({ kind: "reset" })}>Reset chat…</DropdownMenuItem>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>Switch agent</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
+                <DropdownMenuSubContent className="w-max min-w-0">
                   {props.agents.filter((h) => h !== atom.harness).map((h) => (
                     <DropdownMenuItem key={h} onSelect={() => setConfirm({ kind: "reset", harness: h })}>
                       {AGENT_NAMES[h] ?? h}
@@ -214,9 +252,8 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
             </div>
           </div>
         )}
-        <div className="shrink-0">{props.composer(atom)}</div>
+        <div className="atom-composer shrink-0">{props.composer(atom)}</div>
       </section>
-      <AtomPanel atom={atom} tasks={tasks} act={props.act} onOpenSession={props.onOpenSession} />
       {choosingLook && (
         <AtomLookPicker look={atom.look} onClose={() => setChoosingLook(false)}
           onPick={(look) => props.act<void>("atom_set_look", { id: atom.id, look })} />
@@ -264,7 +301,7 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </AtomConversation>
   );
 }
 

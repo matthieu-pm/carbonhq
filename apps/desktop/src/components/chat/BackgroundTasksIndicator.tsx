@@ -1,4 +1,4 @@
-import Orb from "@/components/Orb";
+import { ChatActivityMark } from "@/components/chat/WorkingIndicator";
 import BotAvatar from "@/components/BotAvatar";
 
 /// Standing notice that async subagents are still working — driven by the
@@ -33,7 +33,7 @@ export default function BackgroundTasksIndicator({
     >
       {agentIds.length ? <span className="flex shrink-0 -space-x-1">
         {agentIds.slice(0, 3).map((id) => <BotAvatar key={id} seed={id} working />)}
-      </span> : <Orb state="background" variant="spiral" />}
+      </span> : <ChatActivityMark state="background" variant="spiral" />}
 
       <span className="shimmer-text text-chat">
         {count} Background Task{count === 1 ? "" : "s"}

@@ -232,6 +232,23 @@ export function MountOnce({ when, children }: { when: boolean; children: React.R
 /// whether there is room to stand beside the chat.
 export const PANEL_MIN = 320;
 
+export function usePanelResize(open: boolean, side: PanelSide, widthKey?: string) {
+  // 32rem, the width this pane opened at before it could be dragged.
+  return useResizable({
+    // ponytail: one key per session, never pruned; ~60 bytes each, sweep on
+    // delete if localStorage ever gets tight.
+    storageKey: widthKey ? `ade.rightPanelWidth.${widthKey}` : "ade.rightPanelWidth",
+    initial: 512,
+    min: PANEL_MIN,
+    edge: side === "left" ? "right" : "left",
+    label: "Resize the panel",
+    // Dropped while closed, for the sidebar's reason: this pane hides rather
+    // than unmounting, so it would go on holding width the sidebar could not
+    // bid for while nothing of it is on screen.
+    pane: open ? "panel" : undefined,
+  });
+}
+
 export default function RightPanel({
   open,
   tab,
@@ -245,20 +262,7 @@ export default function RightPanel({
   side = "right",
   children,
 }: RightPanelProps) {
-  // 32rem, the width this pane opened at before it could be dragged.
-  const { style, handle } = useResizable({
-    // ponytail: one key per session, never pruned; ~60 bytes each, sweep on
-    // delete if localStorage ever gets tight.
-    storageKey: widthKey ? `ade.rightPanelWidth.${widthKey}` : "ade.rightPanelWidth",
-    initial: 512,
-    min: PANEL_MIN,
-    edge: side === "left" ? "right" : "left",
-    label: "Resize the panel",
-    // Dropped while closed, for the sidebar's reason: this pane hides rather
-    // than unmounting, so it would go on holding width the sidebar could not
-    // bid for while nothing of it is on screen.
-    pane: open ? "panel" : undefined,
-  });
+  const { style, handle } = usePanelResize(open, side, widthKey);
 
   // A swipe over the pane steps its tabs, wrapping, the way ⌘⇧[ ] does.
   const asideRef = useRef<HTMLElement>(null);

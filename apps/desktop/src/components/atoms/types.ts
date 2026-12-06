@@ -1,5 +1,6 @@
+import { parseAtomReply } from "@/lib/atomReply";
 import type { Schedule } from "@/components/automations/types";
-import type { Harness, SessionIndexItem, SessionStatus } from "@/types/events";
+import type { AgentEvent, Harness, SessionIndexItem, SessionStatus } from "@/types/events";
 
 /// Hand-written to match `atoms.rs`, like the automation types beside it.
 export type RoutineSpec = {
@@ -80,4 +81,17 @@ export function atomPresence(
   if (status === "in_progress") return thinking ? "thinking" : "working";
   if (tasks.some((task) => task.running)) return "waiting";
   return status === "completed" ? "done" : "idle";
+}
+
+/** The latest visible chat text for the one-line roster preview. */
+export function atomPreview(events: readonly AgentEvent[] = []) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { payload, subagent } = events[i];
+    if (subagent) continue;
+    const text = payload.type === "turn_completed" ? payload.finalText
+      : payload.type === "assistant_text" || payload.type === "user_message" ? payload.text : null;
+    if (!text?.trim()) continue;
+    const reply = payload.type === "user_message" && !payload.from ? parseAtomReply(text) : null;
+    return (reply?.message || text).trim().slice(0, 160);
+  }
 }

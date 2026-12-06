@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Clock3, FolderOpen, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
+import { usePanelResize, type PanelSide } from "@/components/RightPanel";
+import TabButton from "@/components/TabButton";
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
 import { cadence, stamp, type Schedule } from "@/components/automations/types";
 import {
@@ -51,31 +53,32 @@ function ConfirmDelete({ what, onConfirm, children }: {
 }
 
 /// The Atom's right panel: what it started, what wakes it, what it knows.
-export default function AtomPanel({ atom, tasks, act, onOpenSession }: {
+export default function AtomPanel({ atom, tasks, act, onOpenSession, open, side }: {
+  open: boolean;
+  side: PanelSide;
   atom: Atom;
   tasks: AtomTask[];
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
   onOpenSession: (id: string) => void;
 }) {
+  const { style, handle } = usePanelResize(open, side);
   const [tab, setTab] = useState<Tab>("tasks");
   return (
-    <aside aria-label="Atom details" className="flex w-80 shrink-0 flex-col border-l border-border">
-      <div role="tablist" className="flex h-11 shrink-0 items-center gap-1 px-2">
+    <aside aria-label="Atom details" style={style} className="relative flex min-w-0 shrink-0 flex-col bg-sidebar">
+      {handle}
+      <div role="tablist" className="flex h-[34px] shrink-0 items-center gap-0.5 overflow-x-auto px-2 pt-1.5">
         {(["tasks", "routines", "memory"] as const).map((t) => (
-          <button
+          <TabButton
             key={t}
-            type="button"
+            active={tab === t}
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={cn(
-              "rounded-md px-2.5 py-1 text-ui capitalize text-muted-foreground hover:text-foreground",
-              tab === t && "bg-sidebar-accent text-foreground",
-            )}
+            className="shrink-0 capitalize"
           >
             {t}
             {t === "tasks" && tasks.length > 0 && <span className="ml-1 text-muted-foreground">{tasks.length}</span>}
-          </button>
+          </TabButton>
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">

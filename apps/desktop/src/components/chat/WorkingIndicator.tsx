@@ -1,5 +1,7 @@
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useContext, useState, type ComponentProps, type ReactNode } from "react";
 
+import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
+import { AtomConversation } from "@/components/atoms/AtomConversation";
 import Orb from "@/components/Orb";
 import { compactTokens } from "@/lib/format";
 
@@ -22,10 +24,11 @@ export default function WorkingIndicator({
   // Picked once per mount, so it's one word per wait rather than one per render.
   // The indicator unmounts as soon as content takes over, so each wait still
   // draws its own word.
+  const atom = useContext(AtomConversation);
   const [label] = useState(() => LABELS[Math.floor(Math.random() * LABELS.length)]);
 
   return (
-    <OrbLine state="working" label={label}>
+    <OrbLine state="working" label={atom ? ATOM_PRESENCE_LABEL[atom.presence] : label}>
       {/* Dimmer than the label and deliberately unshimmered: the count is the
           one part of this row that is really moving, so it doesn't need the
           animation to say so, and pairing the two just made the row noisy. */}
@@ -52,11 +55,18 @@ export function OrbLine({
 }) {
   return (
     <div className="flex items-center gap-2" aria-live="polite">
-      <Orb state={state} />
+      <ChatActivityMark state={state} />
 
       <span className="shimmer-text text-chat">{label}</span>
 
       {children}
     </div>
   );
+}
+
+export function ChatActivityMark({ state, variant }: Pick<ComponentProps<typeof Orb>, "state" | "variant">) {
+  const atom = useContext(AtomConversation);
+  return atom
+    ? <AtomAvatar look={atom.look} presence={atom.presence} size={26} />
+    : <Orb state={state} variant={variant} />;
 }

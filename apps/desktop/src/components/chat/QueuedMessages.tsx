@@ -1,6 +1,8 @@
 import { CornerDownLeft } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useContext, type CSSProperties } from "react";
 
+import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { parseAtomReply } from "@/lib/atomReply";
 import ClampedBody from "@/components/chat/ClampedBody";
 import AnnotationPill from "@/components/chat/AnnotationPill";
 import ImageRow from "@/components/chat/ImageRow";
@@ -54,6 +56,7 @@ export default function QueuedMessages({
   // send" with this icon, so a character here would be a second spelling of one
   // key a few pixels away. The registry keeps the character for the Settings
   // tab, where a `Kbd` is a text chip.
+  const atom = useContext(AtomConversation);
   const chord = useChord("queue.send");
 
   if (!messages.length) return null;
@@ -64,7 +67,9 @@ export default function QueuedMessages({
         // Same strip the delivered bubble makes: a relayed prompt waits here
         // carrying the line written for the receiving agent, and it must not
         // read one way queued and another way sent.
-        const body = withLineBreaks(stripSenderPrefix(message.text, message.from));
+        const original = stripSenderPrefix(message.text, message.from);
+        const reply = atom && !message.from ? parseAtomReply(original) : null;
+        const body = withLineBreaks(reply?.message ?? original);
         const brand = commandBrand(body);
 
         return (
@@ -88,6 +93,7 @@ export default function QueuedMessages({
 
               {/* Guarded like the delivered bubble's: a prompt can be an
                   attachment and nothing else. */}
+              {reply && <blockquote aria-label="Quoted message" className="atom-quoted-message">{reply.quote}</blockquote>}
               {body && (
                 <div
                   className="user-bubble max-w-[85%] rounded-xl bg-card px-3 py-2 text-chat text-card-foreground"

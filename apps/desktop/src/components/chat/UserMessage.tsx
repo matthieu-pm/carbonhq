@@ -1,5 +1,5 @@
 import { Image } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useContext, type CSSProperties } from "react";
 
 import SessionAvatar from "@/components/SessionAvatar";
 import AnnotationPill from "@/components/chat/AnnotationPill";
@@ -10,6 +10,8 @@ import { inlineMark } from "@/components/chat/InlineMark";
 import MessageActions from "@/components/chat/MessageActions";
 import SentMessageEditAction, { SentMessageInlineEditor, useSentMessageEditing } from "@/components/chat/SentMessageEditor";
 import { useChatSession, useSessionPath } from "@/hooks/useChatSession";
+import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { parseAtomReply } from "@/lib/atomReply";
 import { absolutePath } from "@/lib/filePath";
 import { basename } from "@/lib/format";
 import {
@@ -112,7 +114,10 @@ export default function UserMessage({
   // the one this message named.
   const { cwd: sessionCwd } = useChatSession();
   const cwd = writtenIn ?? sessionCwd;
-  const body = withLineBreaks(stripSenderPrefix(text, from));
+  const atom = useContext(AtomConversation);
+  const original = stripSenderPrefix(text, from);
+  const reply = atom && !from ? parseAtomReply(original) : null;
+  const body = withLineBreaks(reply?.message ?? original);
   // The prompt's own links are what bound an issue tag's title, and they are
   // persisted — so a message replayed after a restart reads exactly as it did
   // live, where the composer's in-memory record of what it typed would be gone.
@@ -151,7 +156,7 @@ export default function UserMessage({
   return (
     <div
       className={cn(
-        "group/message flex flex-col items-end gap-1.5",
+        "user-message group/message flex flex-col items-end gap-1.5",
         uploading !== null && "opacity-55",
       )}
     >
@@ -191,6 +196,7 @@ export default function UserMessage({
         }))}
       />
 
+      {reply && <blockquote aria-label="Quoted message" className="atom-quoted-message">{reply.quote}</blockquote>}
       {body && (
         // `none` in dark, where the bubble already reads as raised by being
         // lighter than the transcript behind it. In light every surface sits
@@ -391,9 +397,9 @@ export default function UserMessage({
       ) : (
         // Markdown and sigils copied raw — what was typed, not what was drawn.
         // The relay's sender line stays off, since the row above says it.
-        body && <div className="flex items-center gap-1">
+        body && <div className="sent-actions flex items-center gap-1">
           <MessageActions text={body} ts={ts} />
-          <SentMessageEditAction eventId={eventId} own={!from} />
+          {!atom && <SentMessageEditAction eventId={eventId} own={!from} />}
         </div>
       )}
     </div>

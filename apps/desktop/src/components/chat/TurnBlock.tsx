@@ -164,7 +164,7 @@ export default memo(function TurnBlock({
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="chat-turn flex flex-col gap-3">
       {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
 
       {segments.map((seg, i) => {
@@ -310,7 +310,7 @@ function LiveWork({
           // The slide runs only while windowed: opening the fold drops the clip
           // at once, and rows still sliding back down would spill over the
           // summary above for the length of it.
-          className={cn("relative flex flex-col gap-3", windowed && "transition-transform duration-300 ease-out")}
+          className={cn("chat-live-rows relative flex flex-col gap-3", windowed && "transition-transform duration-300 ease-out")}
           style={windowed ? { transform: `translateY(${-view.offset}px)` } : undefined}
         >
           {rows.map((item, i) => (

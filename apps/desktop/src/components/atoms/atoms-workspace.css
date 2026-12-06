@@ -1,0 +1,83 @@
+.atom-favorites {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.atom-tile, .atom-list-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  border-radius: 10px;
+  font-size: var(--text-ui);
+  transition: background-color 120ms ease-out;
+}
+
+.atom-tile { flex-direction: column; gap: 3px; padding: 6px 3px; }
+.atom-tile > span:last-child { max-width: 100%; }
+.atom-list-row { gap: 9px; padding: 6px; text-align: start; }
+.atom-tile:hover, .atom-list-row:hover { background: color-mix(in oklab, var(--sidebar-accent) 50%, transparent); }
+.atom-tile[aria-current], .atom-list-row[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
+
+.atom-attention { position: absolute; right: 0; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-command); }
+
+.atom-conversation { container-type: inline-size; --atom-column: 54rem; background: var(--background); }
+.atom-conversation .atom-identity { max-width: 80%; gap: 6px; height: 34px; padding: 3px 12px 3px 6px; border-radius: 18px; background: var(--card); box-shadow: inset 0 0 0 1px var(--hairline); }
+.atom-conversation .chat-messages { max-width: calc(var(--atom-column) + 2rem); padding-inline: 1rem; gap: 12px; }
+.atom-composer form { max-width: var(--atom-column); }
+.atom-conversation .assistant-prose, .atom-conversation .user-bubble {
+  width: fit-content;
+  max-width: 72%;
+  min-width: 0;
+  border-radius: 15px;
+  padding: 9px 13px;
+  overflow-wrap: anywhere;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.atom-conversation .assistant-prose { background: var(--card); border-bottom-left-radius: 5px; }
+.atom-conversation .user-bubble { background: color-mix(in oklab, var(--foreground) 12%, var(--card)); }
+.atom-quoted-message {
+  max-width: min(72%, 16rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  padding: 3px 9px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.atom-conversation .composer-card { border-radius: 22px; }
+.atom-conversation .composer-input-row { padding: 6px 8px; }
+
+.atom-conversation :is(.chat-turn, .chat-live-rows) { gap: 4px; }
+.atom-conversation .chat-turn > .user-message:not(:last-child) { margin-bottom: 6px; }
+
+.atom-conversation .assistant-message { flex-direction: row; align-items: center; gap: 4px; }
+
+/* Dense placement puts the trailing actions in the free cell beside the text.
+   Images and attachment notices occupy full rows in their original order. */
+.atom-conversation .user-message:has(> .sent-actions) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) fit-content(72%);
+  grid-auto-flow: row dense;
+  align-items: center;
+  justify-items: end;
+  gap: 4px;
+}
+.atom-conversation .user-message > * { grid-column: 1 / -1; }
+.atom-conversation .user-message > .user-bubble { grid-column: 2; }
+.atom-conversation .user-message:has(> .sent-actions) > .user-bubble { max-width: 100%; }
+.atom-conversation .user-message > .sent-actions { grid-column: 1; }
+
+@container (max-width: 600px) {
+  .atom-conversation .assistant-prose { max-width: calc(100% - 56px); }
+  .atom-conversation .user-message:has(> .sent-actions) {
+    grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 60px));
+  }
+  .atom-conversation .sent-actions { flex-wrap: wrap; justify-content: end; max-width: 100%; }
+  .atom-conversation .sent-actions .message-time { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .atom-conversation .user-bubble { max-width: 94%; }
+}
