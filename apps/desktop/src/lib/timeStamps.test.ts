@@ -162,13 +162,13 @@ describe("transcriptStamps", () => {
   });
 
   it("measures gaps from the last visible row, across a hidden delivery", () => {
-    // A delivery at 10:30 sits between a reply at 10:00 and the next visible row.
-    // Counted, it would put 11:05 only 35 minutes after it and leave it unstamped.
+    // A delivery at 10:40 sits between a reply at 10:00 and the next visible row.
+    // Counted, it would put 11:05 only 25 minutes after it and leave it unstamped.
     const after = (minute: number) => [
       prompt(at(11, 6, 9, 55), "go"),
       say(at(11, 6, 10), "first"),
       done(at(11, 6, 10), "first"),
-      relayed(at(11, 6, 10, 30), "delivery"),
+      relayed(at(11, 6, 10, 40), "delivery"),
       say(at(11, 6, 11, minute - 60), "next"),
       done(at(11, 6, 11, minute - 60), "next"),
     ];
