@@ -16,7 +16,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { PaneState } from "@/hooks/useSessions";
 import { BOT_AVATARS, botAvatar } from "@/lib/botAvatars";
-import { CREW_AVATAR_TYPES, crewAvatar } from "@/lib/crewAvatars";
+import { crewAvatar, type CrewAvatarState } from "@/lib/crewAvatars";
+import { CREW_COLORS, CREW_SHAPES } from "@/lib/crewShapes";
 import type { SubagentRun } from "@/lib/transcript";
 import type { SessionIndexItem } from "@/types/events";
 import "../App.css";
@@ -38,10 +39,12 @@ const seeds = BOT_AVATARS.map(({ definition }) => {
   while (botAvatar(`${definition.id}-${i}`).definition.id !== definition.id) i++;
   return `${definition.id}-${i}`;
 });
-const crewSeeds = CREW_AVATAR_TYPES.map((type) => {
+// One id per shape, each landing on a different colour, so the grid shows the palette too.
+const crewSeeds = CREW_SHAPES.map(({ id }, n) => {
   let i = 0;
-  while (crewAvatar(`${type}-${i}`).type !== type) i++;
-  return `${type}-${i}`;
+  const want = CREW_COLORS[n % CREW_COLORS.length];
+  while (crewAvatar(`${id}-${i}`).shape.id !== id || crewAvatar(`${id}-${i}`).color !== want) i++;
+  return `${id}-${i}`;
 });
 const pane = (): PaneState => ({ session: null, busy: false, working: null,
   backgroundTaskCount: 0, liveTaskIds: new Set(), compacting: false, apiRetry: null, queuedMessages: [] });
@@ -67,7 +70,7 @@ function Demo() {
   const [streaming, setStreaming] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [crewOpen, setCrewOpen] = useState<ReadonlySet<string>>(new Set());
-  const [crewState, setCrewState] = useState<"default" | "working" | "sleeping">("working");
+  const [crewState, setCrewState] = useState<CrewAvatarState>("working");
   const runs: SubagentRun[] = names.map((description, i) => ({
     id: seeds[i], taskId: `task-${i}`, label: description, description, status: null, lastTool: null,
     done: i === 1 || !working, outcome: null, endedAt: null, background: i === 2 && working, usage: null, events: [], inline: false,
@@ -97,20 +100,23 @@ function Demo() {
       </section>
       <section aria-label="Crew session characters" className="mb-5 rounded-xl border border-border bg-card p-4">
         <div className="mb-3 flex items-center justify-between gap-4">
-          <h2 className="text-xs font-medium text-muted-foreground">Crew sessions (bot-avatars) at 48, 24, 20 and 16px</h2>
+          <h2 className="text-xs font-medium text-muted-foreground">Crew sessions at 48, 24, 20 and 16px</h2>
           <div className="flex gap-1">
-            {(["default", "working", "sleeping"] as const).map((state) => <Button key={state} size="xs"
+            {(["default", "working", "done", "sleeping"] as const).map((state) => <Button key={state} size="xs"
               variant={crewState === state ? "default" : "outline"} onClick={() => setCrewState(state)}>{state}</Button>)}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-9">
-          {CREW_AVATAR_TYPES.map((type, i) => <div key={type}
+        <div className="mb-3 flex flex-wrap justify-center gap-4 rounded-lg bg-surface-raised p-4">
+          {crewSeeds.map((id) => <CrewAvatar key={id} sessionId={id} state={crewState} size={96} />)}
+        </div>
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-7">
+          {CREW_SHAPES.map(({ id }, i) => <div key={id}
             className="flex flex-col items-center gap-1.5 rounded-lg bg-surface-raised px-2 py-2">
             <CrewAvatar sessionId={crewSeeds[i]} state={crewState} size={48} />
             <span className="flex items-end gap-1.5">
               {[24, 20, 16].map((size) => <CrewAvatar key={size} sessionId={crewSeeds[i]} state={crewState} size={size} />)}
             </span>
-            <span className="text-xs text-muted-foreground">{type}</span>
+            <span className="text-xs text-muted-foreground">{id}</span>
           </div>)}
         </div>
       </section>

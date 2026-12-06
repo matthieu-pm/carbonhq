@@ -87,7 +87,7 @@ export default function Crew({
             setDoneExpanded(!expanded);
           }}>
           <span className="flex shrink-0 -space-x-1">
-            {done.slice(0, 3).map((row) => <CrewAvatar key={row.item.sessionId} sessionId={row.item.sessionId} state="sleeping" />)}
+            {done.slice(0, 3).map((row) => <CrewAvatar key={row.item.sessionId} sessionId={row.item.sessionId} state={crewAvatarState(row)} />)}
           </span>
           <span className="flex-1">{done.length} done</span>
         </button>

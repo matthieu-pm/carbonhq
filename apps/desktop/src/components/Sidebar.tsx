@@ -1621,7 +1621,8 @@ function SessionRowImpl({
 
         {/* Outside the title, whose `truncate` would clip the hop and the fur. */}
         {item.parentSessionId && <CrewAvatar sessionId={item.sessionId} size={20}
-          state={crewAvatarState({ busy: status === "in_progress", asking })} className="mr-1" />}
+          state={crewAvatarState({ busy: status === "in_progress", asking, unread: status === "completed" })}
+          className="mr-1" />}
 
         {/* The hover buttons float over this title's tail, and a mask fades
             the text out under them. A mask rather than a filled backdrop: the
