@@ -941,9 +941,8 @@ function App() {
     [sessionIndexItems, projects, space, atomRoot],
   );
 
-  // The home cards count both sides of the index, under the same scope; read
-  // only with no session selected, the one state that draws them.
-  const allSessions = useAllSessions(sessionIndexItems, indexSide, selectedSessionId === null);
+  const [activityOpen, setActivityOpen] = useLocalStorage("carbon.newTask.activityOpen", false);
+  const allSessions = useAllSessions(sessionIndexItems, indexSide, activityOpen && selectedSessionId === null);
   const homeSessions = useMemo(
     () => allSessions.filter((i) => sessionInSpace(projects, space, i.projectPath) && !isAtomSession(i, atomRoot)),
     [allSessions, projects, space, atomRoot],
@@ -3360,6 +3359,7 @@ function App() {
         </>
       }
       held={sendHeld}
+      activity={{ open: activityOpen, toggle: () => setActivityOpen((open) => !open) }}
       draftHint={
         openDraftId ? (
           <span className={cn("transition-colors duration-300", draftNudge && "text-foreground")}>
@@ -3623,7 +3623,7 @@ function App() {
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
-      home={
+      home={{ open: activityOpen, cards: (
         <HomeCards
           sessions={homeSessions}
           statusBySession={statusBySession}
@@ -3631,7 +3631,7 @@ function App() {
           prFor={prMarks.prFor}
           onOpenSession={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
         />
-      }
+      )}}
       panelLeft={panelSide === "left"}
       panelOpen={issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}

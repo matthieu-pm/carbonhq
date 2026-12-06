@@ -41,7 +41,7 @@ type AppShellProps = {
   /// Drawn under the composer in the centered state: the new-task home's
   /// cards. The pair is centered as one block, and scrolls where it runs past
   /// the window.
-  home?: ReactNode;
+  home?: { open: boolean; cards: ReactNode };
   /// Drawn over the centered column — the drop zone, since a sidebar row let
   /// go on the empty state opens the session whole and the zone has to say so
   /// where the pointer is.
@@ -57,6 +57,33 @@ type AppShellProps = {
   float?: ReactNode;
   children: ReactNode;
 };
+
+function ActivityPanel({ open, children }: { open: boolean; children: ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [present, setPresent] = useState(open);
+
+  useLayoutEffect(() => {
+    if (open) {
+      setPresent(true);
+      return;
+    }
+    // Keep the cards through the exit, then release their usage poll.
+    let canceled = false;
+    const transitions = panel.current?.getAnimations() ?? [];
+    void Promise.allSettled(transitions.map((animation) => animation.finished)).then(() => {
+      if (!canceled) setPresent(false);
+    });
+    return () => { canceled = true; };
+  }, [open]);
+
+  return (
+    <div ref={panel} id="new-task-activity" className="new-task-activity" data-open={open} inert={!open}>
+      <div className="min-h-0 overflow-clip">
+        {(open || present) && <div className="pt-12">{children}</div>}
+      </div>
+    </div>
+  );
+}
 
 /// Owns every bit of app geometry: the viewport lock, which panes scroll, and where
 /// the composer sits. Panes below this get height from their parent and never set
@@ -148,12 +175,9 @@ export default function AppShell({
               className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto"
               {...{ [DROP_ATTR]: EMPTY_VIEW }}
             >
-              {/* `children` is deliberately dropped: there is no transcript to
-                show. Alone, the composer sits a little above centre; with the
-                home cards under it the block is centred whole. */}
-              <div className={cn("my-auto w-full shrink-0", home ? "py-8" : "pt-2 pb-22")}>
+              <div className="my-auto w-full shrink-0 py-8">
                 {footer}
-                {home && <div className="pt-8">{home}</div>}
+                {home && <ActivityPanel open={home.open}>{home.cards}</ActivityPanel>}
               </div>
               {overlay}
             </div>

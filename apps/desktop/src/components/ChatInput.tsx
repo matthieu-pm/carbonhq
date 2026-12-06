@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowUp, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
 
 import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
@@ -155,6 +155,7 @@ type ChatInputProps = {
   /// Drawn under the new-task composer, below the send hint. Informational
   /// only, unlike `notice`: it never blocks sending.
   agentUpdate?: ReactNode;
+  activity?: { open: boolean; toggle: () => void };
   /// Beside the new-task composer's send hint: how to save the text as a
   /// draft, or that the draft on screen saves itself.
   draftHint?: ReactNode;
@@ -276,6 +277,7 @@ export default function ChatInput({
   notice,
   pending,
   agentUpdate,
+  activity,
   draftHint,
   held = null,
   modelTakesImages = true,
@@ -903,7 +905,7 @@ export default function ChatInput({
   }
 
   return (
-    <div className={floating ? undefined : "px-4 pb-4"}>
+    <div className={cn(!floating && "px-4 pb-4", isNewTask && activity && "pb-0")}>
       <form
         className={floating ? undefined : "mx-auto max-w-3xl"}
         onSubmit={(e) => {
@@ -1279,11 +1281,11 @@ export default function ChatInput({
           // on each `/`.
           <div
             className={cn(
-              "flex min-h-8 items-center justify-between gap-3 px-1 pt-2",
+              "flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-2",
               menuOpen && "invisible",
             )}
           >
-            <div className="flex shrink-0 items-center gap-1 text-ui text-muted-foreground/60">
+            <div className="flex min-w-0 flex-wrap items-center gap-1 text-ui text-muted-foreground/60">
               {held ?? (
                 <>
                   <CornerDownLeft className="size-3" strokeWidth={2} /> to send
@@ -1291,7 +1293,23 @@ export default function ChatInput({
                 </>
               )}
             </div>
-            {agentUpdate}
+            <div className="ml-auto flex min-w-0 items-center gap-2">
+              {agentUpdate}
+              {activity && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="text-ui font-normal text-muted-foreground"
+                  aria-controls="new-task-activity"
+                  aria-expanded={activity.open}
+                  onClick={activity.toggle}
+                >
+                  Activity
+                  <ChevronDown aria-hidden className={cn("activity-chevron size-3", activity.open && "rotate-180")} />
+                </Button>
+              )}
+            </div>
           </div>
         ) : (
           <div className={floating ? "px-1.5 pb-1.5" : "pt-1.5"}>{toolbar}</div>
