@@ -1,15 +1,15 @@
 {
-  "version": "0.32.2",
-  "notes": "### New\n\n- **Create your own Atom.** Start a blank Atom with a name, a look and an agent. A fresh install begins with an empty roster, and existing Atoms keep their identities and routines.\n- **Reply to an Atom's message.** Each message offers Copy and Reply, and the quote stays with your draft when you switch conversations.\n- **Activity and Library beside each Atom.** The conversation's Atom pill slides open its tasks and routines, and a Library that searches its memory, files, links and media.\n\n### Improved\n\n- **Favorite Atoms sit in a grid** above the roster, and both sidebars collapse and resize.\n- **Atom conversations read better.** Messages in a row group together, and inline code and links stand out.\n- **The Atoms rail icon follows the roster**, showing blocked Atoms first, then active work.\n- **Crew avatars are redrawn** as flat shapes with pill eyes, and a finished run you haven't opened spins in place.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-06T11:50:48.013Z",
+  "version": "0.32.3",
+  "notes": "### Fixed\n\n- **Every install gets updates.** There is no stable release yet, so the Beta updates setting is gone and Carbon always checks the beta channel. Before, turning it off meant no updates at all.\n- **Settings → Changelog shows the latest release** each time you open it, instead of the list from when the app started.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-06T12:40:17.338Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm8rSm9ldHE0bVN6UVNRUkhtU0dZWUY0cmFMZFdSd1Q4MnpaeDhodktsRENJeWFGT2toMGp4Zk83N3RKQjVkM2NyYk5MYnJySlJDSWtFY0I2c0k4ekFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTU3ODMwCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjIKbUlrSklVeGpueGV1U2VGTjhxcmxNcmNXWTJacTVpRUNuOWFETEcrejBNelVha3MxVTREYUo4U3NQMHJXNlVub3dOV2JVdG5ZYzNXRzArYm5aV0d1QUE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.2/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpid3kreUdKenZ0OW1uRWRvTFVYRGF3b091VU14bFptRlNrT3lRWWY1S3l5QnpwZStDMnBscDdwdmJnZlFuZmw2M2JYeERNdnpySTdRSmwzRU41MkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYwNzg3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjMKdjZBUmtWRjBQSy96QnIza0FBd0E2Y0c4cTQ4SldMWWpsZTJjY0oxQ3hFSmQyRmpzdkZuQXBaSS9yVWx4aTN5Tm1hZWNQWWIxNGhybDNudW5RaHpUQXc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.3/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm8rSm9ldHE0bVN6UVNRUkhtU0dZWUY0cmFMZFdSd1Q4MnpaeDhodktsRENJeWFGT2toMGp4Zk83N3RKQjVkM2NyYk5MYnJySlJDSWtFY0I2c0k4ekFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTU3ODMwCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjIKbUlrSklVeGpueGV1U2VGTjhxcmxNcmNXWTJacTVpRUNuOWFETEcrejBNelVha3MxVTREYUo4U3NQMHJXNlVub3dOV2JVdG5ZYzNXRzArYm5aV0d1QUE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.2/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpid3kreUdKenZ0OW1uRWRvTFVYRGF3b091VU14bFptRlNrT3lRWWY1S3l5QnpwZStDMnBscDdwdmJnZlFuZmw2M2JYeERNdnpySTdRSmwzRU41MkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYwNzg3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjMKdjZBUmtWRjBQSy96QnIza0FBd0E2Y0c4cTQ4SldMWWpsZTJjY0oxQ3hFSmQyRmpzdkZuQXBaSS9yVWx4aTN5Tm1hZWNQWWIxNGhybDNudW5RaHpUQXc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.3/Carbon_universal.app.tar.gz"
     }
   }
 }
