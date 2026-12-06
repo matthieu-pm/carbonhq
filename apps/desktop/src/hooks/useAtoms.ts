@@ -27,7 +27,11 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
     setActivity(prev => [...prev.keys()].some(id => !ids.has(id))
       ? new Map([...prev].filter(([id]) => ids.has(id))) : prev);
     if (!ids.size) return;
-    const off = listen<AgentEvent>("agent_event", ({ server, payload: event }) => {
+    // Tool completions can be missed while disconnected. A new connection starts with live_state.
+    const reconnect = listen("live_state", ({ server }) => {
+      if (server === LOCAL) setActivity(prev => prev.size ? new Map() : prev);
+    });
+    const events = listen<AgentEvent>("agent_event", ({ server, payload: event }) => {
       if (server !== LOCAL || !ids.has(event.sessionId) || event.subagent) return;
       if (event.payload.type === "delta" && event.payload.delta !== "block_start") return;
       setActivity(prev => {
@@ -36,7 +40,10 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
         return next === current ? prev : new Map(prev).set(event.sessionId, next);
       });
     });
-    return () => { void off.then(remove => remove()); };
+    return () => {
+      void reconnect.then(remove => remove());
+      void events.then(remove => remove());
+    };
   }, [sessionKey]);
   const refresh = useCallback(async (create = false) => {
     const read = ++generation.current;
