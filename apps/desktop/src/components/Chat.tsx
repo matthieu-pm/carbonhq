@@ -28,7 +28,7 @@ import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
 import { useStreamingBlock, useStreamingKind } from "@/hooks/useStreamingBlock";
 import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
-import { buildTranscript, type PendingAsk } from "@/lib/transcript";
+import { buildTranscript, messageView, type PendingAsk, type TranscriptView } from "@/lib/transcript";
 import { useAskClaimed } from "@/lib/askClaims";
 import type { ChildAsk } from "@/lib/atomAsks";
 import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
@@ -106,6 +106,9 @@ type ChatProps = {
   /// Open cards of the sessions this one started, drawn after its own. The
   /// Atom page passes them; a card answered here is answered in the task too.
   childAsks?: readonly ChildAsk[];
+  /// Every step, or only what the agent said and made. The Atom page passes
+  /// `messages`; see `TranscriptView`.
+  view?: TranscriptView;
 };
 
 /// How long an answered permission card holds its place before going.
@@ -315,6 +318,7 @@ function ChatImpl({
   active = true,
   tail,
   childAsks,
+  view = "work",
 }: ChatProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -466,15 +470,22 @@ function ChatImpl({
   // is no way to tell its stalled preview from its slow one.
   const orbRidesPreview = session?.harness === "fx";
 
+  // A messages view draws a text block alone, so a tool or thinking block
+  // streaming is a wait like any other. And it waits on more than `working`
+  // says: that clears once a tool block opens, which a task's turn covers with
+  // the tool's own shimmering row, and here nothing would show the tool running.
+  const messagesOnly = view === "messages";
+  const previewKind = messagesOnly && streamingKind !== "text" ? null : streamingKind;
+
   const waitingTurn =
     busy &&
-    working &&
+    (working || messagesOnly) &&
     !compacting &&
     !apiRetry &&
     cards.length === 0 &&
     lastTurn &&
     !lastTurn.completed &&
-    (!streamingKind || orbRidesPreview)
+    (!previewKind || orbRidesPreview)
       ? lastTurn
       : null;
 
@@ -489,7 +500,7 @@ function ChatImpl({
   // the next thing is a `user_message`, which opens the next turn before any
   // delta arrives. So this is non-null whenever a text preview is.
   const streamingTurn =
-    streamingKind && lastTurn && !lastTurn.completed ? lastTurn : null;
+    previewKind && lastTurn && !lastTurn.completed ? lastTurn : null;
 
   // A new session resets the pin, or the previous session's scroll position
   // would decide whether this one follows. Must run before the pin effect below,
@@ -536,7 +547,10 @@ function ChatImpl({
       : mount.sessionId === session?.sessionId
         ? Math.max(0, turns.findIndex((turn) => turn.key === mount.key))
         : firstMount(turns.length);
-  const shownTurns = mountedTurns(turns, mounted);
+  // A turn with no prompt and only tools draws nothing here, and an empty
+  // wrapper would still take a gap in the column.
+  const shownTurns = mountedTurns(turns, mounted).filter((turn) =>
+    !messagesOnly || turn.prompt || turn === streamingTurn || turn === waitingTurn || messageView(turn, resultByCallId).length > 0);
   const backfilling = tail == null && mounted > 0;
 
   // Where the oldest mounted turn sat before a step lands, for the
@@ -845,6 +859,7 @@ function ChatImpl({
                   onOpenSubagent={openSubagent}
                   onStopTask={stopTask}
                   onOpenSession={openSession}
+                  view={view}
                   // Both cover the wait for output, and on every harness but fx
                   // never at once — `waitingTurn` requires no streaming text
                   // there. Inside the block so they sit at the gap the committed

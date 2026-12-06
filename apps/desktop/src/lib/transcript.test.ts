@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { surfaceView } from "@/lib/surfaceCard";
-import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, newestRow, rendersRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, messageView, newestRow, rendersRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -1309,5 +1309,210 @@ describe("browser and canvas cards", () => {
     const [seg] = segmentWork(turns[0]);
     expect((seg.trailing as ToolGroup).surface).toBe("browser");
     expect(foldedMedia(seg, turns[0].finalText, resultByCallId)).toEqual([{ video }]);
+  });
+});
+
+describe("messageView", () => {
+  function result(seq: number, callId: string, body = "", images = 0, isError = false): AgentEvent {
+    return event(seq, {
+      type: "tool_call_completed",
+      callId,
+      result: {
+        text: body,
+        isError,
+        structured: null,
+        exitCode: null,
+        durationMs: null,
+        images: Array.from({ length: images }, (_, i) => ({
+          path: `/archived/${callId}-${i}.png`,
+          url: null,
+          mimeType: "image/png",
+        })),
+      },
+    } as AgentEventPayload);
+  }
+
+  /// Each row as one readable string, so a test states the whole turn at once.
+  function rows(log: AgentEvent[], live = false, turn = 0): string[] {
+    const { turns, resultByCallId } = buildTranscript(log, live);
+    return messageView(turns[turn], resultByCallId).map((item) => {
+      switch (item.kind) {
+        case "text":
+          return `text ${item.text}`;
+        case "event":
+          return `event ${item.event.payload.type}`;
+        case "generation":
+          return `generation ${item.callId}`;
+        case "media":
+          return `media ${item.media.map((m) => ("image" in m ? m.image.path : m.video)).join(" ")}`;
+      }
+    });
+  }
+
+  const video = "/Users/me/.carbon/browser/recordings/s1/flow.mp4";
+  const stop = { command: 'carbon browser record stop "flow"' };
+
+  it("drops every tool call and keeps each message in its place", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Looking first."),
+      callStarted(2, "a", { command: "ls" }),
+      result(3, "a"),
+      callStarted(4, "b", { command: "pwd" }),
+      result(5, "b"),
+      callStarted(6, "c", { command: "date" }),
+      result(7, "c"),
+      text(8, "Halfway there."),
+      callStarted(9, "d", { file_path: "/x" }, "Read"),
+      result(10, "d"),
+      text(11, "Done."),
+      completed(12, "Done."),
+    ];
+    expect(rows(log)).toEqual(["text Looking first.", "text Halfway there.", "text Done."]);
+  });
+
+  it("keeps progress messages while the turn still runs", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Starting."),
+      callStarted(2, "a"),
+      result(3, "a"),
+      text(4, "Still going."),
+      callStarted(5, "b"),
+    ];
+    expect(rows(log, true)).toEqual(["text Starting.", "text Still going."]);
+  });
+
+  it("keeps pictures and recordings where the tools made them", () => {
+    const log = [
+      prompt(0, "go", false),
+      callStarted(1, "a"),
+      result(2, "a", "", 1),
+      callStarted(3, "b"),
+      result(4, "b", "", 1),
+      text(5, "Two screenshots."),
+      callStarted(6, "c", stop),
+      result(7, "c", `saved ${video}`),
+      text(8, "All done."),
+      completed(9, "All done."),
+    ];
+    expect(rows(log)).toEqual([
+      "media /archived/a-0.png /archived/b-0.png",
+      "text Two screenshots.",
+      `media ${video}`,
+      "text All done.",
+    ]);
+  });
+
+  /// The message plays a recording it names itself, with Save to Spaces.
+  it("leaves a recording a message names to that message", () => {
+    const log = [
+      prompt(0, "go", false),
+      callStarted(1, "c", stop),
+      result(2, "c", `saved ${video}`),
+      text(3, `Here it is: ${video}`),
+      completed(4, `Here it is: ${video}`),
+    ];
+    expect(rows(log)).toEqual([`text Here it is: ${video}`]);
+  });
+
+  it("draws a generated image, and its placeholder while it runs, but not a failed one", () => {
+    const gen = (seq: number, callId: string) => callStarted(seq, callId, { prompt: "a cat" }, "generate_image");
+    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "", 1), text(3, "Here."), completed(4, "Here.")]))
+      .toEqual(["generation g", "text Here."]);
+    expect(rows([prompt(0, "go", false), gen(1, "g")], true)).toEqual(["generation g"]);
+    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "refused", 0, true), completed(3)])).toEqual([]);
+  });
+
+  it("drops reasoning, the checklist and tool refusals but keeps errors, notices and queued prompts", () => {
+    const log = [
+      prompt(0, "go", false),
+      event(1, { type: "reasoning", block: null, text: "Let me think", encrypted: false } as AgentEventPayload),
+      event(2, { type: "task_list_updated", todos: [{ content: "one", status: "pending" }] } as AgentEventPayload),
+      event(3, { type: "permission_denied", message: "Permission to run rm denied" } as AgentEventPayload),
+      event(4, { type: "notice", text: "Heads up" } as AgentEventPayload),
+      prompt(5, "also this", true),
+      event(6, { type: "error", message: "Boom" } as AgentEventPayload),
+      text(7, "Answered both."),
+      completed(8, "Answered both."),
+    ];
+    expect(rows(log)).toEqual(["event notice", "event user_message", "event error", "text Answered both."]);
+  });
+
+  /// Sent at every agent start, so an always-on chat would repeat them; an
+  /// MCP server that stopped mid-session, and any other notice, still shows.
+  it("hides the MCP sign-in and connection notices and nothing else", () => {
+    const notice = (seq: number, text: string) => event(seq, { type: "notice", text, model: null } as AgentEventPayload);
+    const log = [
+      prompt(0, "go", false),
+      notice(1, "MCP server ‘notion’: Sign in to this server in Settings → MCP."),
+      notice(2, "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session."),
+      notice(3, "MCP server ‘figma’: Sign in to this server in Settings → MCP."),
+      notice(4, "MCP server ‘linear’ stopped. Start a new session to reconnect."),
+      event(5, { type: "error", message: "Boom" } as AgentEventPayload),
+      notice(6, "The model refused this request."),
+      text(7, "Hi."),
+      completed(8, "Hi."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    expect(messageView(turns[0], resultByCallId).flatMap((item) =>
+      item.kind === "event" && item.event.payload.type === "notice" ? [item.event.payload.text] : item.kind === "event" ? [item.event.payload.type] : [],
+    )).toEqual([
+      "MCP server ‘linear’ stopped. Start a new session to reconnect.",
+      "error",
+      "The model refused this request.",
+    ]);
+    // The task view still has every notice to fold and draw.
+    const notices = turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "notice");
+    expect(notices).toHaveLength(5);
+    expect(segmentWork(turns[0])[0].rows).toBe(6);
+  });
+
+  it("ends a failed turn on the red row, without the text it repeats", () => {
+    const log = [prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), text(3, "Not logged in"), failed(4, "Not logged in")];
+    expect(rows(log)).toEqual(["event turn_completed"]);
+  });
+
+  it("still ends on the last words when the log holds no message for them", () => {
+    expect(rows([prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), completed(3, "Finished.")]))
+      .toEqual(["text Finished."]);
+  });
+
+  /// `Chat` drops such a turn rather than drawing an empty wrapper with a gap.
+  it("draws nothing for a turn that only ran tools", () => {
+    expect(rows([callStarted(1, "a"), result(2, "a"), completed(3)])).toEqual([]);
+  });
+
+  /// Cards draw below the turns from `pendingAsks`, whatever the view.
+  it("leaves open asks to the cards", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Need to write."),
+      callStarted(2, "w", { file_path: "/x" }, "Write"),
+      event(3, { type: "permission_requested", requestId: "r1", toolName: "Write" } as AgentEventPayload),
+    ];
+    const { pendingAsks } = buildTranscript(log, true);
+    expect(pendingAsks.map((ask) => ask.requestId)).toEqual(["r1"]);
+    expect(rows(log, true)).toEqual(["text Need to write."]);
+  });
+
+  /// The task view reads the same turns, so this view must leave them as built.
+  it("leaves the turn the task view draws untouched", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Looking."),
+      callStarted(2, "a"),
+      result(3, "a", "", 1),
+      callStarted(4, "b"),
+      result(5, "b", "", 1),
+      text(6, "Done."),
+      completed(7, "Done."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    const before = JSON.stringify({ turns, segments: segmentWork(turns[0]) });
+    messageView(turns[0], resultByCallId);
+    expect(JSON.stringify({ turns, segments: segmentWork(turns[0]) })).toEqual(before);
+    expect(turns[0].work.some(isToolGroup)).toBe(false);
+    expect(segmentWork(turns[0])[0].toolCalls).toBe(2);
   });
 });

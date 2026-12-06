@@ -3105,7 +3105,7 @@ function App() {
   const stopAtom = (atom: Atom) =>
     void invoke("interrupt_session", { sessionId: atom.sessionId }, LOCAL).catch((e) => setError(String(e)));
   const atomChat = (atom: Atom) => (
-    <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false} showDates
+    <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false} showDates view="messages"
       childAsks={atom.sessionId === atomComposerKey ? atomChildCards : undefined}
       onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
       onOpenPlan={() => openAtomPanel(atom, "plan")}
