@@ -8,6 +8,7 @@ import Spinner from "@/components/ui/spinner";
 import {
   fetchChangelog,
   forChannel,
+  lastChangelog,
   type ChangelogItem,
   type Contributor,
   type Release,
@@ -141,12 +142,13 @@ function formatDate(date: string): string {
 /// Every release, newest first, as carbonhq.sh/changelog draws it. The beta
 /// channel sees betas too.
 export default function ChangelogSettings() {
-  const [releases, setReleases] = useState<Release[] | null>(null);
+  const [releases, setReleases] = useState<Release[] | null>(lastChangelog);
   const [failed, setFailed] = useState(false);
 
+  // A failed refresh leaves a copy already on screen rather than replacing it.
   const load = useCallback(() => {
     setFailed(false);
-    fetchChangelog().then(setReleases, () => setFailed(true));
+    fetchChangelog().then(setReleases, () => setFailed(lastChangelog() === null));
   }, []);
   useEffect(load, [load]);
 
