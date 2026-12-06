@@ -18,7 +18,7 @@ Before publishing another beta, verify first launch with an isolated `CARBON_HOM
 
 **GitHub Releases hosts the artifacts.** The website's macOS buttons go through `/download/macos`, which redirects to the stable manifest's matching DMG, or the published `0.32.2` prerelease installer until stable is available. The beta is ad-hoc signed and lacks Apple notarization. In-app updates use the separately signed `Carbon_universal.app.tar.gz` and its signature in `beta.json`. An in-app update needs a newer version. If both `R2_BUCKET` and `DOWNLOADS_URL` are configured in Actions, the workflow also mirrors the artifacts to R2 and rewrites the updater URLs. Set `DOWNLOADS_URL` on the web deployment to use the mirror's stable DMG there too. The signature covers the bytes and remains valid at either URL.
 
-**The channel is chosen per check, in Rust** ([updater.rs](../src-tauri/src/updater.rs)), so switching channels need no rebuild. It is owned by [useUpdater](../src/hooks/useUpdater.ts) and handed down as a prop — `useLocalStorage` is per-component, so a second copy in the dialog write a value the hook never sees, and `channel` is what re-arm the checking effect.
+**The channel is chosen per check, in Rust** ([updater.rs](../src-tauri/src/updater.rs)), so switching channels need no rebuild. **Every app checks beta for now** (CBN-373): no stable release exists, so a reader on stable was offered nothing. The pick is `UPDATE_CHANNEL` in [updateChannel.ts](../src/lib/updateChannel.ts), with no setting; the changelog and the server update dialog read it too. Bring back a setting once stable ships.
 
 **Install is blocked while any session is mid-turn**, and the button waits rather than warning, since swapping the bundle relaunch the app. The button checks `statusBySession`; the guard lives there, not in `install_update`. Agent children belong to the background server and can outlive the window. The server restarts onto the new binary once idle, using the executable stamp described in [server and transport](server-and-transport.md).
 
@@ -32,7 +32,7 @@ Before publishing another beta, verify first launch with an isolated `CARBON_HOM
 
 **The scheduled check judges staleness off the wall clock.** It runs at launch, then an hourly tick and window focus check again once the last good check is 6h old. Timers stop while the Mac sleeps, so a bare 6h interval could go days on a laptop that sleeps most of the time. A failed check is due again an hour later, not at once, or every window focus while offline would fire another. The rail button's tooltip also carries an install failure, since the sidebar row saying it is hidden while the sidebar is collapsed.
 
-**Except when the user asks.** "Check for Updates…" is a question, so it is answered either way and both answers retire after 4s. The menu item **emit to the frontend** rather than checking in Rust, because the channel lives in frontend local storage; that also mean a manual check reuse the scheduled path and its in-flight guard. The verdict is read off `check_update` resolving with no `update_status` having arrived.
+**Except when the user asks.** "Check for Updates…" is a question, so it is answered either way and both answers retire after 4s. The menu item **emit to the frontend** rather than checking in Rust, because the channel is the frontend's; that also mean a manual check reuse the scheduled path and its in-flight guard. The verdict is read off `check_update` resolving with no `update_status` having arrived.
 
 # Changelog
 

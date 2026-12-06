@@ -85,7 +85,7 @@ function Demo() {
       <div className="min-h-screen bg-background p-8 text-foreground">
         <DemoThemeBar />
         <div className="mx-auto mt-6 max-w-[640px]">
-          <ChangelogSettings channel="beta" />
+          <ChangelogSettings />
         </div>
       </div>
     </TooltipProvider>
