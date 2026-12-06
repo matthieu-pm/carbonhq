@@ -1,6 +1,7 @@
 import { version as APP_VERSION } from "../../src-tauri/tauri.conf.json";
 
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
+import { UPDATE_CHANNEL } from "@/lib/updateChannel";
 import type { UpdateChannel } from "@/types/events";
 
 /// What carbonhq.sh/changelog.json answers, parsed from CHANGELOG.md by the
@@ -108,8 +109,7 @@ export function announcement(
 /// recorded here. Every failure is silence: a changelog that cannot be reached
 /// is not news.
 export async function checkChangelog(): Promise<{ release: Release; seen: string } | null> {
-  const channel = readLocalStorage<UpdateChannel>("ade.updateChannel", "stable");
-  const all = forChannel(await fetchChangelog(), channel);
+  const all = forChannel(await fetchChangelog(), UPDATE_CHANNEL);
   const seen = readLocalStorage<string | null>(SEEN_KEY, null);
   const next = announcement(all, APP_VERSION, seen);
   if (next.release && next.seen) return { release: next.release, seen: next.seen };

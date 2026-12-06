@@ -8,9 +8,9 @@ import type { ExternalApp } from "@/types/events";
 /// bundle path.
 ///
 /// One value for the whole app, not one per session: which editor you use is a
-/// fact about you, the same standing preference `ade.diffStyle` and
-/// `ade.updateChannel` are. Keyed per session it would have to be *learned*
-/// again on every new session, which is where it is least likely to be right.
+/// fact about you, the same standing preference `ade.diffStyle` is. Keyed per
+/// session it would have to be *learned* again on every new session, which is
+/// where it is least likely to be right.
 export const OPEN_DIR_KEY = "ade.openWith";
 
 /// Which app a *filename* in the transcript opens in, by bundle path.

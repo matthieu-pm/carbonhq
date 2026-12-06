@@ -83,7 +83,6 @@ import { cn } from "@/lib/utils";
 import type {
   ExternalApp,
   Project,
-  UpdateChannel,
   UpdateStatus,
 } from "@/types/events";
 
@@ -131,8 +130,6 @@ export default function SettingsPage({
   updateBlocked,
   onCheckUpdates,
   onInstallUpdate,
-  updateChannel,
-  onUpdateChannelChange,
   cwd,
 }: {
   open: boolean;
@@ -158,9 +155,8 @@ export default function SettingsPage({
   onRemoveSpace: (name: string) => void;
   onMoveSpace: (name: string, delta: number) => void;
   onMoveProject: (path: string, delta: number) => void;
-  /// Owned by `App` for the reason the update channel is: the effect that acts
-  /// on this lives there, and a second `useLocalStorage` copy here would write
-  /// a value that effect never sees.
+  /// Owned by `App`: the effect that acts on this lives there, and a second
+  /// `useLocalStorage` copy here would write a value that effect never sees.
   autoHidePanel: boolean;
   onAutoHidePanelChange: (next: boolean) => void;
   panelSide: PanelSide;
@@ -177,8 +173,6 @@ export default function SettingsPage({
   onInstallUpdate: () => void;
   /// Owned by `useUpdater`, for the reason its own doc comment gives: a second
   /// `useLocalStorage` here would write a value the checking effect never sees.
-  updateChannel: UpdateChannel;
-  onUpdateChannelChange: (next: UpdateChannel) => void;
   /// Where the Accounts tab asks its questions: every probe runs here and the
   /// login terminal opens here, since a CLI resolves its own config against the
   /// directory it is started in.
@@ -274,10 +268,6 @@ export default function SettingsPage({
                 onCheck={onCheckUpdates}
                 onInstall={onInstallUpdate}
               />
-              <BetaUpdatesRow
-                channel={updateChannel}
-                onChange={onUpdateChannelChange}
-              />
               <SettingRow
                 id="changelog"
                 label="What's new"
@@ -298,7 +288,7 @@ export default function SettingsPage({
             </Section>
           </>
         ),
-        changelog: <ChangelogSettings channel={updateChannel} />,
+        changelog: <ChangelogSettings />,
       })}
     </SettingsTabs>
   );
@@ -580,68 +570,6 @@ function SegmentedRadio<T extends string>({
         </button>
       ))}
     </div>
-  );
-}
-
-/// Which manifest updates come from.
-///
-/// A button that arms a confirm, the disconnect row's shape exactly — and not a
-/// switch, which was the first draft. The change wants confirming, because it
-/// makes the app start downloading a different build on its own; a switch that
-/// must be confirmed cannot move on click, and a switch that does not move
-/// reads as broken. A button carries the ask honestly: its label names the act
-/// (Turn on / Turn off), which also says which channel is live.
-///
-/// Sits in About because that tab is where the app talks about itself: which
-/// build you are running, and what it reports back.
-///
-/// The description is one line, and deliberately not the mechanism. An earlier
-/// draft spent a second sentence on the fact that switching back is not a
-/// downgrade — true, and nobody asked: the reader wants to know what they get,
-/// not how the updater compares versions. `useUpdater`'s own comments hold
-/// that. It also stays put while the confirm is up.
-function BetaUpdatesRow({
-  channel,
-  onChange,
-}: {
-  channel: UpdateChannel;
-  onChange: (next: UpdateChannel) => void;
-}) {
-  const id = useId();
-  /// The channel the reader is about to move to, or null at rest. Resets with
-  /// the page, since the tab bodies are switched rather than hidden.
-  const [confirming, setConfirming] = useState<UpdateChannel | null>(null);
-
-  return (
-    <SettingRow
-      id={id}
-      label="Beta updates"
-      description="Get new versions early, before they're fully tested."
-    >
-      {confirming ? (
-        // "Confirm", not the verb again — the button just pressed said that,
-        // and the same word twice reads as the press not having landed.
-        <CancelOrConfirm
-          verb="Confirm"
-          destructive={false}
-          autoFocus
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => {
-            onChange(confirming);
-            setConfirming(null);
-          }}
-        />
-      ) : (
-        <Button
-          id={id}
-          variant="outline"
-          size="sm"
-          onClick={() => setConfirming(channel === "beta" ? "stable" : "beta")}
-        >
-          {channel === "beta" ? "Turn off" : "Turn on"}
-        </Button>
-      )}
-    </SettingRow>
   );
 }
 
