@@ -162,6 +162,7 @@ pub fn commit(block: OpenBlock, mut event: impl FnMut(AgentEventPayload) -> Agen
         _ => event(AgentEventPayload::AssistantText {
             block: Some(block_ref(&block.id)),
             text: block.text,
+            started_at: None,
         }),
     };
     vec![stop, committed]

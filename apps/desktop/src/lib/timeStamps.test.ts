@@ -82,7 +82,8 @@ const prompt = (ts: string, text: string) =>
 const relayed = (ts: string, text: string, queued = false) =>
   event(ts, { type: "user_message", text, images: [], issues: [], mcpServers: [], baseline: null, queued,
     from: { sessionId: "sender", title: "Routine: Briefing", machine: null }, cwd: null } as AgentEventPayload);
-const say = (ts: string, text: string) => event(ts, { type: "assistant_text", block: null, text } as AgentEventPayload);
+const say = (ts: string, text: string, startedAt?: string) =>
+  event(ts, { type: "assistant_text", block: null, text, startedAt } as AgentEventPayload);
 const tool = (ts: string, callId: string) =>
   event(ts, { type: "tool_call_started", callId, name: "Bash", toolType: "other", input: {}, rawInput: null, title: null } as AgentEventPayload);
 const toolDone = (ts: string, callId: string) =>
@@ -211,26 +212,60 @@ describe("transcriptStamps", () => {
     expect(soon?.get(turn)?.has(previewKey(turn))).toBe(false);
   });
 
-  it("hands a preview's line to its committed reply unchanged", () => {
-    // The block opened at 11:30:50 and committed at 11:31:10, across a minute.
-    const opened = new Date(2026, 11, 6, 11, 30, 50).toISOString();
-    const start = [prompt(at(11, 6, 9), "go")];
-    const streaming = buildTranscript(start, true);
-    const turn = streaming.turns[0].key;
-    const before = transcriptStamps("messages", streaming.turns, streaming.resultByCallId, NOW, { locale: LOCALE, preview: { turn, ts: opened } });
-
-    const reply = say(new Date(2026, 11, 6, 11, 31, 10).toISOString(), "here it is");
-    const committed = buildTranscript([...start, reply], true);
-    const arrivals = new Map([[reply.id, opened]]);
-    const after = transcriptStamps("messages", committed.turns, committed.resultByCallId, NOW, { locale: LOCALE, arrivalOf: (id) => arrivals.get(id) });
-
-    expect(before?.get(turn)?.get(previewKey(turn))?.label).toBe("Today 11:30 AM");
-    expect(after?.get(turn)?.get(reply.id)?.label).toBe("Today 11:30 AM");
-    expect(after?.get(turn)?.has(previewKey(turn))).toBe(false);
-  });
-
   it("draws none in a task's chat", () => {
     const log = [prompt(at(11, 5, 9), "go"), done(at(11, 5, 9, 1), "ok"), prompt(at(11, 6, 9), "again"), done(at(11, 6, 9, 1), "ok")];
     expect(drawn(log, "work")).toBeNull();
+  });
+});
+
+/// A local time with seconds, for cases that sit seconds either side of a line.
+const sec = (day: number, hour: number, minute: number, second: number) => new Date(2026, 11, day, hour, minute, second).toISOString();
+
+/// The stamps a reply streaming from `opened` draws live, with the preview
+/// standing in under the reply's text: what the reader sees before it commits.
+function drawnStreaming(log: AgentEvent[], opened: string, text: string): string[] {
+  const { turns, resultByCallId } = buildTranscript(log, true);
+  const turn = turns.at(-1)!.key;
+  const byTurn = transcriptStamps("messages", turns, resultByCallId, NOW, { locale: LOCALE, preview: { turn, ts: opened } })!;
+  const names = new Map(log.map((e) => [e.id, "text" in e.payload ? e.payload.text : e.payload.type]));
+  names.set(previewKey(turn), text);
+  const rows = [...messageRows(turns, resultByCallId).map((r) => r.key), previewKey(turn)];
+  return rows.flatMap((key) => {
+    const stamp = [...byTurn.values()].find((m) => m.has(key))?.get(key);
+    return stamp ? [`${names.get(key)} → ${stamp.label}`] : [];
+  });
+}
+
+describe("a streamed reply's time, live and replayed", () => {
+  // The server writes the block's opening time onto the committed reply as
+  // `startedAt`; the preview is stamped from that same time. Replay reads the
+  // persisted log, so each case checks streaming, commit and reload agree.
+  const opened = sec(6, 9, 59, 50);
+  /// `null` for a reply with no start time; `undefined` would take the default.
+  const reply = (startedAt: string | null = opened) => say(sec(6, 10, 0, 10), "reply", startedAt ?? undefined);
+
+  it("draws no line on a reply that began 59m50s after the last message, live or replayed", () => {
+    const before = [prompt(at(11, 6, 9), "go")];
+    expect(drawnStreaming(before, opened, "reply")).toEqual(["go → Today 9:00 AM"]);
+    expect(drawn([...before, reply()])).toEqual(["go → Today 9:00 AM"]);
+  });
+
+  it("measures the next message's gap from when the reply began, live or replayed", () => {
+    // 10:59:55 is 60m05s after the reply began, but only 59m45s after it committed.
+    const log = [prompt(at(11, 6, 9), "go"), reply(), done(sec(6, 10, 0, 10), "reply"), prompt(sec(6, 10, 59, 55), "next")];
+    expect(drawn(log)).toEqual(["go → Today 9:00 AM", "next → Today 10:59 AM"]);
+  });
+
+  it("keeps a reply begun before midnight on the old day, so the new day's line stays put", () => {
+    const begun = sec(5, 23, 59, 50);
+    const before = [prompt(sec(5, 23, 50, 0), "late")];
+    expect(drawnStreaming(before, begun, "reply")).toEqual(["late → Yesterday 11:50 PM"]);
+    const log = [...before, say(sec(6, 0, 0, 10), "reply", begun), done(sec(6, 0, 0, 10), "reply"), prompt(sec(6, 0, 1, 0), "next")];
+    expect(drawn(log)).toEqual(["late → Yesterday 11:50 PM", "next → Today 12:01 AM"]);
+  });
+
+  it("reads a reply with no start time, from an older log or a harness that streams nothing, by its own time", () => {
+    const log = [prompt(at(11, 6, 9), "go"), reply(null), done(sec(6, 10, 0, 10), "reply")];
+    expect(drawn(log)).toEqual(["go → Today 9:00 AM", "reply → Today 10:00 AM"]);
   });
 });

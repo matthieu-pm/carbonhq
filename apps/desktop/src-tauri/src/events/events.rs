@@ -220,6 +220,14 @@ pub enum AgentEventPayload {
         #[serde(default)]
         block: Option<BlockRef>,
         text: String,
+        /// When the reply began streaming: the `ts` of the `block_start` its
+        /// preview opened with, set by `reply_start::stamp`. `None` for a reply
+        /// nothing streamed and for logs from before it, which are read by `ts`.
+        /// An Atom chat times a reply by this, so its time line is the same
+        /// while it streams, once committed and on replay (#284).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        started_at: Option<String>,
     },
     /// `encrypted` records that a reasoning step happened but its content is
     /// unreadable, which is how Codex reports reasoning it won't disclose.

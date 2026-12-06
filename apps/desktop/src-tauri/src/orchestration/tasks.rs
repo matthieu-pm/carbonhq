@@ -486,6 +486,7 @@ fn apply(record: &mut Record, event: &AgentEvent, completion_events: &HashMap<St
         AgentEventPayload::AssistantText {
             block: Some(block),
             text,
+            ..
         } => {
             if record.message_id.as_deref() != Some(&block.message_id) {
                 record.message_id = Some(block.message_id.clone());
@@ -499,7 +500,7 @@ fn apply(record: &mut Record, event: &AgentEvent, completion_events: &HashMap<St
                 .collect::<Vec<_>>()
                 .join("");
         }
-        AgentEventPayload::AssistantText { block: None, text } => {
+        AgentEventPayload::AssistantText { block: None, text, .. } => {
             record.message_id = None;
             record.text_blocks.clear();
             record.text = text.clone();
@@ -1227,6 +1228,7 @@ mod tests {
                         index: 0,
                     }),
                     text: text.into(),
+                    started_at: None,
                 }),
                 &HashMap::new(),
             );

@@ -26,7 +26,7 @@ import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useToday } from "@/hooks/useToday";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
-import { arrivalOf, useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
+import { useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
 import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
 import { buildTranscript, messageView, previewKey, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
@@ -559,7 +559,6 @@ function ChatImpl({
   const streamingSince = useStreamingSince(messagesOnly ? (session?.sessionId ?? null) : null);
   const stampsByTurn = transcriptStamps(view, shownTurns, resultByCallId, new Date(), {
     preview: streamingTurn && streamingSince ? { turn: streamingTurn.key, ts: streamingSince } : undefined,
-    arrivalOf,
   });
   const previewStamp = streamingTurn && stampsByTurn?.get(streamingTurn.key)?.get(previewKey(streamingTurn.key));
 

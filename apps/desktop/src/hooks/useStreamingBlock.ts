@@ -15,8 +15,8 @@ export type StreamingBlock = {
     /// repeats as its `callId` and is matched on to retire this preview.
     name: string | null,
     callId: string | null,
-    /// When the block opened, from its `block_start`: a streaming reply's
-    /// arrival time, which an Atom chat stamps it with before it commits.
+    /// When the block opened: its `block_start`'s `ts`, which the committed
+    /// reply carries as `startedAt`, so an Atom chat stamps both the same.
     ts: string,
 }
 
@@ -114,21 +114,4 @@ export function useStreamingSince(sessionId: string | null): string | null {
     const block = sessionId ? shown[sessionId] : undefined;
     return block?.type === "text" && block.text ? block.ts : null;
   });
-}
-
-/// When each committed reply's preview opened, by event id. Held in memory
-/// only: a reloaded chat stamps the message with its own time, seconds later.
-const arrivals = new Map<string, string>();
-/// Enough for every reply a long-open chat streams; the oldest go first.
-const ARRIVALS_KEPT = 500;
-
-/// Records that a committed reply took over a preview opened at `ts`.
-export function noteArrival(eventId: string, ts: string) {
-  arrivals.set(eventId, ts);
-  if (arrivals.size > ARRIVALS_KEPT) arrivals.delete(arrivals.keys().next().value!);
-}
-
-/// When the preview a committed reply replaced opened, if this app saw it.
-export function arrivalOf(eventId: string): string | undefined {
-  return arrivals.get(eventId);
 }

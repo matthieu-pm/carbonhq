@@ -5,7 +5,7 @@ import ReactDOM from "react-dom/client";
 import Chat from "@/components/Chat";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
-import { appendStreamingText, noteArrival, retireStreamingBlock, startStreamingBlock } from "@/hooks/useStreamingBlock";
+import { appendStreamingText, retireStreamingBlock, startStreamingBlock } from "@/hooks/useStreamingBlock";
 import type { AgentEvent, AgentEventPayload, SessionSnapshot } from "@/types/events";
 import "../App.css";
 
@@ -35,7 +35,8 @@ const prompt = (ts: string, text: string) =>
 const relayed = (ts: string, text: string) =>
   event(ts, { type: "user_message", text, images: [], issues: [], mcpServers: [], baseline: null, queued: false,
     from: { sessionId: "atom", title: "Routine: Morning briefing", machine: null }, cwd: null } as AgentEventPayload);
-const say = (ts: string, text: string) => event(ts, { type: "assistant_text", block: null, text } as AgentEventPayload);
+const say = (ts: string, text: string, startedAt?: string) =>
+  event(ts, { type: "assistant_text", block: null, text, startedAt } as AgentEventPayload);
 let call = 0;
 const tool = (ts: string, command: string): AgentEvent[] => {
   call += 1;
@@ -161,10 +162,10 @@ function Demo() {
     const open = stream.current;
     if (!open) return;
     clearInterval(open.timer);
-    const reply = say(new Date().toISOString(), REPLY);
+    // What `reply_start::stamp` writes on the server: the block's opening time.
+    const reply = say(new Date().toISOString(), REPLY, open.ts);
     flushSync(() => {
       setLog((prev) => [...prev, reply]);
-      noteArrival(reply.id, open.ts);
       retireStreamingBlock("atom");
       setPhase("committed");
     });

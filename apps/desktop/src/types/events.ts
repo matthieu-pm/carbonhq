@@ -259,7 +259,15 @@ annotations?: Array<Annotation>, } | { "type": "assistant_text",
  * subagents and all of Codex — means nothing was streamed and the
  * event simply appends in `seq` order.
  */
-block: BlockRef | null, text: string, } | { "type": "reasoning", block: BlockRef | null, text: string, encrypted: boolean, } | { "type": "delta" } & DeltaEvent | { "type": "tool_call_started", callId: string, 
+block: BlockRef | null, text: string, 
+/**
+ * When the reply began streaming: the `ts` of the `block_start` its
+ * preview opened with, set by `reply_start::stamp`. `None` for a reply
+ * nothing streamed and for logs from before it, which are read by `ts`.
+ * An Atom chat times a reply by this, so its time line is the same
+ * while it streams, once committed and on replay (#284).
+ */
+startedAt?: string, } | { "type": "reasoning", block: BlockRef | null, text: string, encrypted: boolean, } | { "type": "delta" } & DeltaEvent | { "type": "tool_call_started", callId: string, 
 /**
  * The harness's own tool name, verbatim (`"Bash"`, `"apply_patch"`).
  */

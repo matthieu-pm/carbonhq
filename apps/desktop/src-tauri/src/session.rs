@@ -3945,6 +3945,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
         crate::attachments::archive_result_images(ctx.session_id, &mut result.images).await;
     }
     crate::surfaces::stamp(ctx.session_id, &mut agent_event);
+    crate::reply_start::stamp(ctx.session_id, &mut agent_event);
 
     // Read before the event is moved into the log below. These three are
     // the turn's boundaries in the sense that matters here: each is a point

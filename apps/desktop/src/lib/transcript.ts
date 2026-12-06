@@ -476,23 +476,20 @@ export type ShownRow = { key: string; ts: string; turn: string };
 
 /// Every row a messages view draws, in order: what `messageView` keeps of each
 /// turn, its typed prompt included. Built from that function's output, so a
-/// relayed prompt or anything else it leaves out is left out here too.
-/// `arrivalOf` overrides a row's time with when its streamed preview opened.
-export function messageRows(
-  turns: readonly Turn[],
-  resultByCallId: Map<string, ToolResult>,
-  arrivalOf?: (eventId: string) => string | undefined,
-): ShownRow[] {
+/// relayed prompt or anything else it leaves out is left out here too. A reply
+/// is timed from when it began streaming where the log recorded that, so it
+/// keeps the time its preview was stamped with.
+export function messageRows(turns: readonly Turn[], resultByCallId: Map<string, ToolResult>): ShownRow[] {
   const rows: ShownRow[] = [];
   for (const turn of turns) {
     const items = messageView(turn, resultByCallId);
     const tsById = new Map<string, string>();
     for (const event of [turn.prompt, ...turn.work.flatMap((item) => (isToolGroup(item) ? item.calls : [item])), turn.completed]) {
-      if (event) tsById.set(event.id, event.ts);
+      if (event) tsById.set(event.id, (event.payload.type === "assistant_text" && event.payload.startedAt) || event.ts);
     }
     for (const item of items) {
       // The last words a log never committed land with the turn's close.
-      const ts = arrivalOf?.(item.key) ?? tsById.get(item.key) ?? (item.key === `${turn.key}-final` ? turn.completed?.ts : undefined);
+      const ts = tsById.get(item.key) ?? (item.key === `${turn.key}-final` ? turn.completed?.ts : undefined);
       rows.push({ key: item.key, ts: ts ?? "", turn: turn.key });
     }
   }
@@ -534,21 +531,18 @@ export const previewKey = (turnKey: string) => `${turnKey}-preview`;
 /// `preview` is a reply still streaming at the end of `previewTurn`, timed from
 /// when its block opened. It is placed like any row, so a reply arriving hours
 /// after the last message has its line while it streams. The committed message
-/// replaces it in the same commit and takes the line over: `arrivalOf` hands it
-/// the preview's start time, so the label does not change at the swap.
+/// replaces it in the same commit and takes the line over: its `startedAt` is
+/// the same `block_start` time, so the label does not change at the swap or
+/// on replay.
 export function transcriptStamps(
   view: TranscriptView,
   turns: readonly Turn[],
   resultByCallId: Map<string, ToolResult>,
   now: Date,
-  { preview, arrivalOf, locale }: {
-    preview?: { turn: string; ts: string };
-    arrivalOf?: (eventId: string) => string | undefined;
-    locale?: string;
-  } = {},
+  { preview, locale }: { preview?: { turn: string; ts: string }; locale?: string } = {},
 ): Map<string, RowStamps> | null {
   if (view !== "messages") return null;
-  const rows = messageRows(turns, resultByCallId, arrivalOf);
+  const rows = messageRows(turns, resultByCallId);
   if (preview) rows.push({ key: previewKey(preview.turn), ts: preview.ts, turn: preview.turn });
   const stamps = timeStamps(rows);
   const byTurn = new Map<string, Map<string, { ts: string; label: string }>>();
