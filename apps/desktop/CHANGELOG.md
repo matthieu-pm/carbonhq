@@ -33,6 +33,21 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.4 · 2026-12-06 · beta · notify
+
+### Improved
+
+- **Subagents get their own faces.** Each one draws as a halftone shape in its own colour, and the shape moves with what it is doing: a breathing dot while it starts, other shapes while it works, its own shape when done, an X when it fails.
+- **Browser pages in the side pane sit in its top row.** Each page is a tab beside the others, new tabs open next to the one you're on, and you can drag tabs to reorder them.
+
+### Fixed
+
+- **Ordinary commands no longer show as subagents.** A shell command that ran for a few seconds drew as a bot row and pushed up the Subagents count. Only commands sent to the background count now.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.3 · 2026-12-06 · beta · notify
 
 ### Fixed
