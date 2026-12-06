@@ -547,10 +547,10 @@ function ChatImpl({
       : mount.sessionId === session?.sessionId
         ? Math.max(0, turns.findIndex((turn) => turn.key === mount.key))
         : firstMount(turns.length);
-  // A turn with no prompt and only tools draws nothing here, and an empty
-  // wrapper would still take a gap in the column.
+  // A turn that only ran tools, under no prompt or one the user did not type,
+  // draws nothing here, and an empty wrapper would still take a gap and a date.
   const shownTurns = mountedTurns(turns, mounted).filter((turn) =>
-    !messagesOnly || turn.prompt || turn === streamingTurn || turn === waitingTurn || messageView(turn, resultByCallId).length > 0);
+    !messagesOnly || turn === streamingTurn || turn === waitingTurn || messageView(turn, resultByCallId).length > 0);
   const backfilling = tail == null && mounted > 0;
 
   // Where the oldest mounted turn sat before a step lands, for the

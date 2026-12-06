@@ -1337,6 +1337,8 @@ describe("messageView", () => {
     const { turns, resultByCallId } = buildTranscript(log, live);
     return messageView(turns[turn], resultByCallId).map((item) => {
       switch (item.kind) {
+        case "prompt":
+          return `prompt ${item.event.payload.type === "user_message" ? item.event.payload.text : ""}`;
         case "text":
           return `text ${item.text}`;
         case "event":
@@ -1368,7 +1370,7 @@ describe("messageView", () => {
       text(11, "Done."),
       completed(12, "Done."),
     ];
-    expect(rows(log)).toEqual(["text Looking first.", "text Halfway there.", "text Done."]);
+    expect(rows(log)).toEqual(["prompt go", "text Looking first.", "text Halfway there.", "text Done."]);
   });
 
   it("keeps progress messages while the turn still runs", () => {
@@ -1380,7 +1382,7 @@ describe("messageView", () => {
       text(4, "Still going."),
       callStarted(5, "b"),
     ];
-    expect(rows(log, true)).toEqual(["text Starting.", "text Still going."]);
+    expect(rows(log, true)).toEqual(["prompt go", "text Starting.", "text Still going."]);
   });
 
   it("keeps pictures and recordings where the tools made them", () => {
@@ -1397,6 +1399,7 @@ describe("messageView", () => {
       completed(9, "All done."),
     ];
     expect(rows(log)).toEqual([
+      "prompt go",
       "media /archived/a-0.png /archived/b-0.png",
       "text Two screenshots.",
       `media ${video}`,
@@ -1413,15 +1416,15 @@ describe("messageView", () => {
       text(3, `Here it is: ${video}`),
       completed(4, `Here it is: ${video}`),
     ];
-    expect(rows(log)).toEqual([`text Here it is: ${video}`]);
+    expect(rows(log)).toEqual(["prompt go", `text Here it is: ${video}`]);
   });
 
   it("draws a generated image, and its placeholder while it runs, but not a failed one", () => {
     const gen = (seq: number, callId: string) => callStarted(seq, callId, { prompt: "a cat" }, "generate_image");
     expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "", 1), text(3, "Here."), completed(4, "Here.")]))
-      .toEqual(["generation g", "text Here."]);
-    expect(rows([prompt(0, "go", false), gen(1, "g")], true)).toEqual(["generation g"]);
-    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "refused", 0, true), completed(3)])).toEqual([]);
+      .toEqual(["prompt go", "generation g", "text Here."]);
+    expect(rows([prompt(0, "go", false), gen(1, "g")], true)).toEqual(["prompt go", "generation g"]);
+    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "refused", 0, true), completed(3)])).toEqual(["prompt go"]);
   });
 
   it("drops reasoning, the checklist and tool refusals but keeps errors, notices and queued prompts", () => {
@@ -1436,7 +1439,7 @@ describe("messageView", () => {
       text(7, "Answered both."),
       completed(8, "Answered both."),
     ];
-    expect(rows(log)).toEqual(["event notice", "event user_message", "event error", "text Answered both."]);
+    expect(rows(log)).toEqual(["prompt go", "event notice", "event user_message", "event error", "text Answered both."]);
   });
 
   /// Sent at every agent start, so an always-on chat would repeat them; an
@@ -1470,12 +1473,12 @@ describe("messageView", () => {
 
   it("ends a failed turn on the red row, without the text it repeats", () => {
     const log = [prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), text(3, "Not logged in"), failed(4, "Not logged in")];
-    expect(rows(log)).toEqual(["event turn_completed"]);
+    expect(rows(log)).toEqual(["prompt go", "event turn_completed"]);
   });
 
   it("still ends on the last words when the log holds no message for them", () => {
     expect(rows([prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), completed(3, "Finished.")]))
-      .toEqual(["text Finished."]);
+      .toEqual(["prompt go", "text Finished."]);
   });
 
   /// `Chat` drops such a turn rather than drawing an empty wrapper with a gap.
@@ -1493,7 +1496,117 @@ describe("messageView", () => {
     ];
     const { pendingAsks } = buildTranscript(log, true);
     expect(pendingAsks.map((ask) => ask.requestId)).toEqual(["r1"]);
-    expect(rows(log, true)).toEqual(["text Need to write."]);
+    expect(rows(log, true)).toEqual(["prompt go", "text Need to write."]);
+  });
+
+  /// What the server writes for each prompt it relays (#283): every one carries
+  /// `from`, which a prompt typed in the app never does.
+  function relayed(seq: number, text: string, title: string, queued = false): AgentEvent {
+    return event(seq, {
+      type: "user_message",
+      text,
+      images: [],
+      issues: [],
+      mcpServers: [],
+      baseline: null,
+      queued,
+      from: { sessionId: "sender", title, machine: null },
+      cwd: null,
+    });
+  }
+
+  const greeting = "Read ATOM.md and AGENTS.md in your folder. Greet the user in one line and ask what they want you to do.";
+  const fromSession = '[message from the Carbon session "Scout" (sender)]\n\nThe review is done.';
+  const taskResult = '[message from the Carbon session "Task t1" (sender)]\n\nDelegated task t1 completed. This is an immutable result; later child work has a separate identity.\n{}';
+  const routine = "[Routine: Briefing]\n\nSummarize the inbox.";
+
+  it("hides every prompt the user did not type and keeps the replies in order", () => {
+    const log = [
+      relayed(0, greeting, "Carbon"),
+      text(1, "Hi, I'm Scout. What should I do?"),
+      completed(2, "Hi, I'm Scout. What should I do?"),
+      prompt(3, "Watch the inbox.", false),
+      text(4, "Will do."),
+      completed(5, "Will do."),
+      relayed(6, fromSession, "Scout"),
+      text(7, "Thanks, noted."),
+      completed(8, "Thanks, noted."),
+      relayed(9, taskResult, "Task t1"),
+      callStarted(10, "a"),
+      result(11, "a"),
+      text(12, "The task finished cleanly."),
+      completed(13, "The task finished cleanly."),
+      relayed(14, routine, "Routine: Briefing"),
+      text(15, "Two new messages."),
+      completed(16, "Two new messages."),
+    ];
+    const { turns } = buildTranscript(log, false);
+    expect(turns.map((_, i) => rows(log, false, i))).toEqual([
+      ["text Hi, I'm Scout. What should I do?"],
+      ["prompt Watch the inbox.", "text Will do."],
+      ["text Thanks, noted."],
+      ["text The task finished cleanly."],
+      ["text Two new messages."],
+    ]);
+  });
+
+  /// `Chat` drops a turn that draws nothing, so no empty wrapper, gap or date.
+  it("draws nothing for a relayed prompt the agent answered with tools alone", () => {
+    expect(rows([relayed(0, routine, "Routine: Briefing"), callStarted(1, "a"), result(2, "a"), completed(3)])).toEqual([]);
+  });
+
+  it("hides a relayed prompt queued into a turn but keeps one the user queued", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Working."),
+      relayed(2, fromSession, "Scout", true),
+      prompt(3, "and this too", true),
+      text(4, "Both handled."),
+      completed(5, "Both handled."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    expect(rows(log)).toEqual(["prompt go", "text Working.", "event user_message", "text Both handled."]);
+    const queued = messageView(turns[0], resultByCallId).flatMap((item) => (item.kind === "event" ? [item.event.id] : []));
+    expect(queued).toEqual([log[3].id]);
+  });
+
+  /// Only the field decides: the user typing a routine's wording is still the user.
+  it("keeps a typed prompt whatever it says, attachments included", () => {
+    const typed = prompt(0, routine, false);
+    if (typed.payload.type === "user_message") typed.payload.images = [{ path: "/a/shot.png", url: null, mimeType: "image/png" }];
+    const log = [typed, text(1, "Sure."), completed(2, "Sure.")];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    const [first] = messageView(turns[0], resultByCallId);
+    expect(first.kind === "prompt" && first.event).toBe(typed);
+    expect(rows(log)).toEqual([`prompt ${routine}`, "text Sure."]);
+  });
+
+  /// The card draws below the turns from `pendingAsks`, so hiding the prompt
+  /// that led to it leaves it alone.
+  it("keeps an approval asked while answering a relayed prompt", () => {
+    const log = [
+      relayed(0, fromSession, "Scout"),
+      text(1, "Writing the note."),
+      callStarted(2, "w", { file_path: "/x" }, "Write"),
+      event(3, { type: "permission_requested", requestId: "r1", toolName: "Write" } as AgentEventPayload),
+    ];
+    expect(buildTranscript(log, true).pendingAsks.map((ask) => ask.requestId)).toEqual(["r1"]);
+    expect(rows(log, true)).toEqual(["text Writing the note."]);
+  });
+
+  /// Task chats draw from the turns, not from this view, and keep every prompt.
+  it("leaves relayed prompts in the turns the task view draws", () => {
+    const log = [
+      relayed(0, routine, "Routine: Briefing"),
+      text(1, "Working."),
+      relayed(2, fromSession, "Scout", true),
+      text(3, "Done."),
+      completed(4, "Done."),
+    ];
+    const { turns } = buildTranscript(log, false);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].prompt).toBe(log[0]);
+    expect(turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "user_message")).toEqual([log[2]]);
   });
 
   /// The task view reads the same turns, so this view must leave them as built.
