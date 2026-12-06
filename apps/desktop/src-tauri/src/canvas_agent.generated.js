@@ -2468,6 +2468,9 @@ var CanvasAgent = (function(exports) {
 	function usesFlow(layer) {
 		return !!flowDisplay(layer?.style.display);
 	}
+	function fillPaint(color, opacity) {
+		return opacity === "100%" ? color : `color-mix(in srgb, ${color} ${opacity}, transparent)`;
+	}
 	function layerAppearance(layer, tokens) {
 		const css = Object.fromEntries(Object.entries(layer.style).map(([k, v]) => [k === "borderRadius" ? "--ce-layer-radius" : k, resolve(v, tokens)]));
 		if (flowDisplay(css.display) === "grid") {
@@ -2482,7 +2485,7 @@ var CanvasAgent = (function(exports) {
 				case "Fill":
 					{
 						const opacity = percent(f.opacity || "100%");
-						const paint = (color) => opacity === "100%" ? color : `color-mix(in srgb, ${color} ${opacity}, transparent)`;
+						const paint = (color) => fillPaint(color, opacity);
 						const stops = [
 							paint(f.color) + " " + (f.startAt || "0%"),
 							...(effect.stops ?? []).map((stop) => paint(resolve(stop.color, tokens)) + " " + stop.at),
