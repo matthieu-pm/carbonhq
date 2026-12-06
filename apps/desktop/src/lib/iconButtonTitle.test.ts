@@ -21,17 +21,56 @@ function tsxFiles(dir: string): string[] {
 describe("icon buttons", () => {
   it("still sees a title after an apostrophe in JSX text", () => {
     const source = [
+      "const a = <>",
       "<p>Don't forget</p>",
       '<Button size="icon" // it\'s the refresh action',
       '  title="Refresh" />',
       '<Button size="icon-sm" title="Later" />',
+      "</>;",
     ].join("\n");
-    expect(iconButtonsUsingTitle(source).map((hit) => hit.line)).toEqual([2, 4]);
+    expect(iconButtonsUsingTitle(source).map((hit) => hit.line)).toEqual([3, 5]);
+  });
+
+  it("does not read a URL in JSX text as a comment", () => {
+    const source = 'const a = <><p>https://carbonhq.com</p><Button size="icon" title="Refresh" /></>;';
+    expect(iconButtonsUsingTitle(source)).toHaveLength(1);
+  });
+
+  it("ignores buttons inside real comments", () => {
+    const source = [
+      "const a = (",
+      "  <>",
+      '    {/* <Button size="icon" title="Block" /> */}',
+      '    {// <Button size="icon" title="Line" />',
+      "    }",
+      '    <Button size="icon" aria-label="Kept" />',
+      "  </>",
+      ");",
+      '// const b = <Button size="icon" title="Gone" />;',
+      '/* const c = <Button size="icon" title="Gone" />; */',
+    ].join("\n");
+    expect(iconButtonsUsingTitle(source)).toEqual([]);
+  });
+
+  it("matches only icon sizes on Button itself", () => {
+    const source = [
+      "const a = <>",
+      '<Button size="sm" title="Text" />',
+      '<IconButton size="icon" title="Other" />',
+      '<Button size={"icon-xs"} title="Braced" />',
+      '<Button title="Café ☕" size="icon" />',
+      "</>;",
+    ].join("\n");
+    expect(iconButtonsUsingTitle(source).map((hit) => hit.line)).toEqual([4, 5]);
+  });
+
+  it("fails loudly on a file it cannot parse", () => {
+    expect(() => iconButtonsUsingTitle("const a = <p>", "broken.tsx")).toThrow(/broken\.tsx/);
   });
 
   it("names the control on aria-label and puts hover text in Tooltip", () => {
     const hits = tsxFiles(srcDir).flatMap((path) =>
-      iconButtonsUsingTitle(readFileSync(path, "utf8")).map(
+      iconButtonsUsingTitle(readFileSync(path, "utf8"), path).map(
         (hit) => `${path.slice(srcDir.length)}:${hit.line}`,
       ),
     );
