@@ -319,8 +319,28 @@ function braceEndsExpression(source: string, close: number): boolean {
   if (source[before] === ")" && (closesControlHeader(source, before) || functionLike(source, before))) {
     return false;
   }
+  if (declarationBlock(source, before)) return false;
   const word = identEndingAt(source, before);
   return word === null || !BLOCK_WORD.has(word);
+}
+
+/// `class A {}` and `class A extends B {}` are statement blocks. The name
+/// sits between `class` and `{`, so the word immediately before `{` is not
+/// the keyword. A method named `class` is not a declaration.
+function declarationBlock(source: string, before: number): boolean {
+  let j = before;
+  for (let n = 0; n < 8 && j >= 0; n++) {
+    const word = identEndingAt(source, j);
+    if (word === null) return false;
+    if ((word === "class" || word === "function") && !keywordAfterDot(source, j, word)) return true;
+    j = previousSignificant(source, j - word.length + 1);
+  }
+  return false;
+}
+
+function keywordAfterDot(source: string, end: number, word: string): boolean {
+  const dot = previousSignificant(source, end - word.length + 1);
+  return dot >= 0 && source[dot] === ".";
 }
 
 function functionLike(source: string, close: number): boolean {
@@ -335,24 +355,74 @@ function functionLike(source: string, close: number): boolean {
   return kw >= 0 && identEndingAt(source, kw) === "function";
 }
 
+let matchDepth = 0;
+
 function matchingOpenBrace(source: string, close: number): number {
-  let depth = 0;
-  for (let j = close; j >= 0; j--) {
+  matchDepth++;
+  try {
+    let depth = 0;
+    for (let j = close; j >= 0; j--) {
+      const c = source[j];
+      if (c === "'" || c === '"' || c === "`") {
+        j = openingQuote(source, j);
+        continue;
+      }
+      if (c === "/" && source[j - 1] === "*") {
+        j -= 2;
+        while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+        continue;
+      }
+      const pattern = patternSlashOpen(source, j);
+      if (pattern >= 0) {
+        j = pattern;
+        continue;
+      }
+      if (c === "}") depth++;
+      else if (c === "{") {
+        depth--;
+        if (depth === 0) return j;
+      }
+    }
+    return -1;
+  } finally {
+    matchDepth--;
+  }
+}
+
+/// Index of the opening `/` when `j` is the closing `/` of a regular
+/// expression. A `}` inside `/}/` is pattern text, so it must not move the
+/// brace depth. Nested calls skip the expression check, which would match
+/// braces again.
+function patternSlashOpen(source: string, j: number): number {
+  if (source[j] !== "/" || source[j - 1] === "/" || source[j - 1] === "*") return -1;
+  const open = regexOpenBefore(source, j);
+  if (open < 0) return -1;
+  if (matchDepth > 1 || expectsRegex(source, open)) return open;
+  return -1;
+}
+
+function regexOpenBefore(source: string, slash: number): number {
+  let j = slash - 1;
+  let inClass = false;
+  while (j >= 0) {
+    if (escaped(source, j)) {
+      j--;
+      continue;
+    }
     const c = source[j];
-    if (c === "'" || c === '"' || c === "`") {
-      j = openingQuote(source, j);
+    if (c === "\n" || c === "\r") return -1;
+    if (inClass) {
+      if (c === "[") inClass = false;
+      j--;
       continue;
     }
-    if (c === "/" && source[j - 1] === "*") {
-      j -= 2;
-      while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+    if (c === "]") {
+      inClass = true;
+      j--;
       continue;
     }
-    if (c === "}") depth++;
-    else if (c === "{") {
-      depth--;
-      if (depth === 0) return j;
-    }
+    if (c === "/") return j;
+    j--;
   }
   return -1;
 }

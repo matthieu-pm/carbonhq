@@ -82,6 +82,14 @@ describe("Tauri imports", () => {
         source: `if (ok) {} !/[']/.test(text) && import("@tauri-apps/api/core");`,
         names: ["import()"],
       },
+      {
+        source: `if (ok) { const re = /}/; } !/[']/.test(text) && import("@tauri-apps/api/core");`,
+        names: ["import()"],
+      },
+      {
+        source: `class A {} !/[']/.test(text) && import("@tauri-apps/api/core");`,
+        names: ["import()"],
+      },
     ];
     for (const entry of cases) {
       expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);
