@@ -149,9 +149,7 @@
   transition: grid-template-columns 180ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 .atom-panel-slide[data-open="true"] { grid-template-columns: 1fr; }
-.atom-panel-slide > div > div { transition: transform 180ms ease-out, opacity 140ms ease-out; }
-.atom-panel-slide[data-open="false"] > div > div { transform: translateX(14px); opacity: 0; }
-.atom-panel-slide[data-left="true"][data-open="false"] > div > div { transform: translateX(-14px); }
+.atom-panel-slide[data-left="true"] > div { justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
-  .atom-panel-slide, .atom-panel-slide > div > div { transition: none; }
+  .atom-panel-slide { transition: none; }
 }

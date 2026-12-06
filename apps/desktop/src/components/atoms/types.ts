@@ -74,6 +74,12 @@ export function atomPresence(
   return status === "completed" ? "done" : "idle";
 }
 
+/** Surface attention and active work ahead of a completed turn on the shared rail. */
+export function rosterPresence(states: readonly AtomPresence[]): AtomPresence {
+  const priority = ["blocked", "working", "thinking", "waiting", "done"] as const;
+  return priority.find(state => states.includes(state)) ?? "idle";
+}
+
 /** The latest visible chat text for the one-line roster preview. */
 export function atomPreview(events: readonly AgentEvent[] = []) {
   for (let i = events.length - 1; i >= 0; i--) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { atomPresence, isAtomSession } from "./types";
+import { atomPresence, isAtomSession, rosterPresence } from "./types";
 
 const id = "01a2485b-e7bc-7623-9b50-40e739b2304f";
 
@@ -37,5 +37,16 @@ describe("atomPresence", () => {
   it("drops a stale thinking signal once the turn settles", () => {
     expect(atomPresence("completed", true, false, [])).toBe("done");
     expect(atomPresence("idle", true, false, [])).toBe("idle");
+  });
+});
+
+describe("rosterPresence", () => {
+  it("uses the highest-priority live state regardless of roster order", () => {
+    expect(rosterPresence(["done", "thinking", "blocked", "working"])).toBe("blocked");
+    expect(rosterPresence(["idle", "thinking", "working"])).toBe("working");
+    expect(rosterPresence(["waiting", "thinking"])).toBe("thinking");
+    expect(rosterPresence(["done", "waiting"])).toBe("waiting");
+    expect(rosterPresence(["idle", "done"])).toBe("done");
+    expect(rosterPresence([])).toBe("idle");
   });
 });

@@ -126,7 +126,7 @@ import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomsPage, { atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { atomPreview, atomPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
+import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -1367,8 +1367,14 @@ function App() {
           pr: !mark ? null : mark.state === "MERGED" ? "merged" : mark.isDraft ? "draft" : "open",
         };
       });
-  const atomsNeedYouAny = !atomsOpen && (atoms.inventory?.atoms ?? []).some((a) =>
-    atomNeedsYou(a, atomTasks(a), atomStatus(a.sessionId), askingSessions));
+  const atomStates = (atoms.inventory?.atoms ?? []).map(atom => {
+    const status = atomStatus(atom.sessionId);
+    const tasks = atomTasks(atom);
+    return {
+      presence: atomPresence(status, !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), tasks),
+      needsYou: atomNeedsYou(atom, tasks, status, askingSessions),
+    };
+  });
 
   // "This can land now" — raised off the sidebar's marks rather than the
   // panel's own read, which is the only way it can be noticed at all: the
@@ -3318,7 +3324,8 @@ function App() {
       onIssues={openIssues}
       onAutomations={openAutomations}
       onAtoms={openAtoms}
-      atomsNeedYou={atomsNeedYouAny}
+      atomsNeedYou={!atomsOpen && atomStates.some(atom => atom.needsYou)}
+      atomsPresence={rosterPresence(atomStates.map(atom => atom.presence))}
       onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>

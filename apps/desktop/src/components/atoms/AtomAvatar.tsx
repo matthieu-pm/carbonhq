@@ -14,8 +14,8 @@ export const ATOM_PRESENCE_LABEL = {
 } satisfies Record<AtomPresence, string>;
 
 /// A saved look uses the same model in the roster and chat header.
-export default memo(function AtomAvatar({ look, presence, size }: {
-  look: string; presence: AtomPresence; size: number;
+export default memo(function AtomAvatar({ look, presence, size, railIcon = false }: {
+  look: string; presence: AtomPresence; size: number; railIcon?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const target = useRef(presence);
@@ -34,7 +34,7 @@ export default memo(function AtomAvatar({ look, presence, size }: {
     const host = canvas.current;
     const ctx = host?.getContext("2d");
     if (!host || !ctx) return;
-    const paint = molecule(model, seed, target.current, size, tint && ATOM_COLORS[tint], !!tint && resolvedMode === "dark");
+    const paint = molecule(model, seed, target.current, size, tint && ATOM_COLORS[tint], railIcon || (!!tint && resolvedMode === "dark"));
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     let visible = true;
     let frame = 0;
@@ -72,14 +72,17 @@ export default memo(function AtomAvatar({ look, presence, size }: {
       window.removeEventListener("resize", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [model, seed, size, tint, resolvedMode]);
+  }, [model, seed, size, tint, resolvedMode, railIcon]);
 
+  const icon = (
+    <canvas ref={canvas} role={railIcon ? undefined : "img"} aria-hidden={railIcon || undefined}
+      aria-label={railIcon ? undefined : ATOM_PRESENCE_LABEL[presence]} data-presence={presence} data-model={model}
+      className={tint ? "shrink-0" : "atom-avatar shrink-0"} style={{ width: size, height: size }} />
+  );
+  if (railIcon) return icon;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <canvas ref={canvas} role="img" aria-label={ATOM_PRESENCE_LABEL[presence]} data-presence={presence} data-model={model}
-          className={tint ? "shrink-0" : "atom-avatar shrink-0"} style={{ width: size, height: size }} />
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{icon}</TooltipTrigger>
       <TooltipContent>{ATOM_PRESENCE_LABEL[presence]}</TooltipContent>
     </Tooltip>
   );
