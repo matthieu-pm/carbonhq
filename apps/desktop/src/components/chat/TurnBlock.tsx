@@ -75,11 +75,13 @@ export default memo(function TurnBlock(props: TurnBlockProps) {
   return props.view === "messages" ? <MessageTurn {...props} /> : <WorkTurn {...props} />;
 }, drawsTheSame);
 
-/// A turn as an Atom draws it: the prompt, then each message and each thing a
-/// tool made, in order. No tool row, no summary line, nothing folds.
+/// A turn as an Atom draws it: the prompt the user typed, then each message and
+/// each thing a tool made, in order. No tool row, no summary line, nothing folds.
 function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer }: TurnBlockProps) {
   const renderItem = (item: MessageItem) => {
     switch (item.kind) {
+      case "prompt":
+        return <UserMessage key={item.key} {...userProps(turn)} onOpenSession={onOpenSession} />;
       case "text":
         return <AssistantMessage key={item.key} text={item.text} />;
       case "media":
@@ -101,7 +103,6 @@ function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, foote
 
   return (
     <div className="chat-turn flex flex-col gap-3">
-      {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
       {messageView(turn, resultByCallId).map(renderItem)}
       {footer}
     </div>

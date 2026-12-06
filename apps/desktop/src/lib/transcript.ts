@@ -372,6 +372,8 @@ export type TranscriptView = "work" | "messages";
 
 /// One row of a turn drawn as `messages`.
 export type MessageItem =
+  /// The turn's own prompt, when the user typed it.
+  | { kind: "prompt"; key: string; event: AgentEvent }
   | { kind: "text"; key: string; text: string }
   /// A queued prompt, an error, a notice or the red failure row, drawn by
   /// `EventRow` as a task's turn draws it.
@@ -393,6 +395,14 @@ const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited
 /// Matched whole, so a server that stopped mid-session still says so.
 const MCP_STARTUP = /^MCP server ‘[^’]+’: (?:Sign in to this server in Settings → MCP\.|Connection failed\. Check Settings → MCP, then start a new session\.)$/;
 
+/// Whether a prompt was relayed rather than typed: another session's or Atom's
+/// message, a delegated task's result, a routine, or the greeting Carbon sends
+/// a new or reset Atom. The server stamps every one with `from`, and the app
+/// never does, so the field alone says who wrote it — no text is read.
+function isRelayed({ payload }: AgentEvent): boolean {
+  return payload.type === "user_message" && payload.from != null;
+}
+
 /// Whether an event is an MCP startup notice the messages view leaves out.
 function isMcpStartup({ payload }: AgentEvent): boolean {
   return payload.type === "notice" && MCP_STARTUP.test(payload.text.trim());
@@ -405,7 +415,8 @@ function isMcpStartup({ payload }: AgentEvent): boolean {
 /// and a generated image. A recording a message names is left to that message,
 /// which plays it under the path, or it would play twice. Reasoning and the
 /// checklist go with the tools, being the agent's working, not its words, and
-/// so do the MCP proxy's startup notices.
+/// so do the MCP proxy's startup notices. So does every prompt the user did not
+/// type, queued or not (#283); the agent's answer to one still shows.
 export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>): MessageItem[] {
   // Surface cards gather calls from across the turn, so a flat walk of `work`
   // is out of order; `seq` puts it back.
@@ -415,6 +426,7 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
   const seen = new Set(texts.flatMap((text) => [...text.matchAll(RECORDING_IN_TEXT)].map(([path]) => path)));
 
   const items: MessageItem[] = [];
+  if (turn.prompt && !isRelayed(turn.prompt)) items.push({ kind: "prompt", key: turn.prompt.id, event: turn.prompt });
   const addMedia = (key: string, media: Media[]) => {
     if (media.length === 0) return;
     const last = items.at(-1);
@@ -427,7 +439,7 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
     const stop = recordStopId(event);
     if (payload.type === "assistant_text") {
       items.push({ kind: "text", key: event.id, text: payload.text });
-    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpStartup(event)) {
+    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpStartup(event) && !isRelayed(event)) {
       items.push({ kind: "event", key: event.id, event });
     } else if (payload.type === "tool_call_completed") {
       addMedia(event.id, payload.result.images.map((image) => ({ image })));
