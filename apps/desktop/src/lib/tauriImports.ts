@@ -269,20 +269,74 @@ function expectsRegex(source: string, i: number): boolean {
   return !endsExpression(source, j);
 }
 
+const CONTROL_HEADER = new Set(["if", "while", "for", "switch", "with", "catch"]);
+
 /// True when the token ending at `j` is a value. A `!` after a value is a
-/// non-null assertion, so `/` after it is division. A leading `!` is not.
+/// non-null assertion, so `/` after it is division. `!` after `if (…)` or a
+/// block is prefix negation, and the `/` that follows is a regular expression.
 function endsExpression(source: string, j: number): boolean {
   const c = source[j];
   if ((c === "+" || c === "-") && source[j - 1] === c) return true;
   if (c === "!") {
     const prev = previousSignificant(source, j);
-    return prev >= 0 && endsExpression(source, prev);
+    if (prev < 0 || source[prev] === "}") return false;
+    if (source[prev] === ")" && closesControlHeader(source, prev)) return false;
+    return endsExpression(source, prev);
   }
-  if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`" || c === "}") {
+  if (c === "}") return false;
+  if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`") {
     const word = identEndingAt(source, j);
     return word === null || !EXPR_KEYWORDS.has(word);
   }
   return false;
+}
+
+/// `)` of `if (…)` / `while (…)` / `for (…)` starts the body, so a following
+/// `!` is not a non-null assertion on that paren.
+function closesControlHeader(source: string, close: number): boolean {
+  const open = matchingOpenParen(source, close);
+  if (open < 0) return false;
+  const before = previousSignificant(source, open);
+  if (before < 0) return false;
+  const word = identEndingAt(source, before);
+  return word !== null && CONTROL_HEADER.has(word);
+}
+
+function matchingOpenParen(source: string, close: number): number {
+  let depth = 0;
+  for (let j = close; j >= 0; j--) {
+    const c = source[j];
+    if (c === "'" || c === '"' || c === "`") {
+      j = openingQuote(source, j);
+      continue;
+    }
+    if (c === "/" && source[j - 1] === "*") {
+      j -= 2;
+      while (j >= 0 && !(source[j] === "/" && source[j + 1] === "*")) j--;
+      continue;
+    }
+    if (c === ")") depth++;
+    else if (c === "(") {
+      depth--;
+      if (depth === 0) return j;
+    }
+  }
+  return -1;
+}
+
+function openingQuote(source: string, end: number): number {
+  const quote = source[end];
+  for (let j = end - 1; j >= 0; j--) {
+    if (source[j] !== quote || escaped(source, j)) continue;
+    return j;
+  }
+  return 0;
+}
+
+function escaped(source: string, j: number): boolean {
+  let slashes = 0;
+  while (j - 1 - slashes >= 0 && source[j - 1 - slashes] === "\\") slashes++;
+  return slashes % 2 === 1;
 }
 
 function previousSignificant(source: string, i: number): number {
