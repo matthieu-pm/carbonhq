@@ -3,6 +3,7 @@ import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
 import { activeMessageEvents } from "@/lib/messageEdit";
 import type { AgentEvent, FileEdit, ImageRef, ToolResult, Usage } from "@/types/events";
+import type { JsonValue } from "@/types/serde_json/JsonValue";
 
 export type SubagentRun = {
   /// The spawning tool call's id — what the envelope correlates on, and the key
@@ -945,6 +946,9 @@ function build(
   needsEarlierTasks: boolean;
   subagents: SubagentRun[];
   subagentById: Map<string, SubagentRun>;
+  /// Task ids of foreground commands the CLI registered as tasks. They are left
+  /// out of `subagents`, and the live task count must leave them out too.
+  commandTaskIds: Set<string>;
   resultByCallId: Map<string, ToolResult>;
   /// The edits a call made, keyed by that call.
   ///
@@ -1135,6 +1139,14 @@ function build(
     run.done = resultByCallId.has(run.id);
   }
 
+  // Last, so the pending logic above still sees a running command's task.
+  const commandTaskIds = new Set<string>();
+  for (const run of [...subagentById.values()]) {
+    if (!isForegroundCommand(run.spawn, resultByCallId.get(run.id))) continue;
+    subagentById.delete(run.id);
+    if (run.taskId) commandTaskIds.add(run.taskId);
+  }
+
   // A pending async card displays its saved message until the reader answers.
   const covered = new Set(pendingAsks.flatMap((ask) =>
     ask.type === "questions_asked" && ask.replyAsMessage ? [ask.requestId] : []));
@@ -1156,10 +1168,25 @@ function build(
     // everything that looks a run up by id.
     subagents: [...subagentById.values()].reverse(),
     subagentById,
+    commandTaskIds,
     resultByCallId,
     editsByCallId,
     pendingAsks,
   };
+}
+
+/// Claude Code registers a foreground `Bash` as a task once it runs a few
+/// seconds, so it can be moved to the background mid-run. Until it is, it is an
+/// ordinary command: only a call asked to run in the background, or one whose
+/// result names a `backgroundTaskId` (the CLI moved it), is a background task.
+function isForegroundCommand(spawn: AgentEvent | null, result: ToolResult | undefined): boolean {
+  if (spawn?.payload.type !== "tool_call_started" || spawn.payload.name !== "Bash") return false;
+  if (field(spawn.payload.input, "run_in_background") === true) return false;
+  return field(result?.structured ?? null, "backgroundTaskId") == null;
+}
+
+function field(value: JsonValue | null | undefined, key: string): JsonValue | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value[key] : undefined;
 }
 
 /// What a turn draws from: the turn and the maps its rows look calls up in.
