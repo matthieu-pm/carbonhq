@@ -110,7 +110,8 @@ type StringLiteral = { end: number; prefix: string; value: string | null };
 
 /// A string literal starting at `i` — `"…"`, `r"…"`, `r#"…"#` with any number
 /// of hashes, and each of those behind a `b` or `c` prefix — or null. `value`
-/// is null for a plain string cut off by the end of the line.
+/// is the decoded text, or null for a literal that never closes or holds an
+/// escape Rust rejects. Ordinary strings span lines, as Rust's do.
 function stringLiteral(source: string, i: number): StringLiteral | null {
   let j = i;
   let prefix = "";
@@ -132,17 +133,59 @@ function stringLiteral(source: string, i: number): StringLiteral | null {
     return { end: stop + close.length, prefix, value: source.slice(start, stop) };
   }
   if (source[j] !== '"') return null;
-  const start = ++j;
+  j++;
+  let value: string | null = "";
   while (j < source.length) {
-    if (source[j] === "\\") {
-      j += 2;
+    const c = source[j];
+    if (c === '"') return { end: j + 1, prefix, value };
+    if (c !== "\\") {
+      if (value !== null) value += c;
+      j++;
       continue;
     }
-    if (source[j] === '"') return { end: j + 1, prefix, value: source.slice(start, j) };
-    if (source[j] === "\n") return { end: j, prefix, value: null };
-    j++;
+    const escape = readEscape(source, j);
+    if (escape.text === null) value = null;
+    else if (value !== null) value += escape.text;
+    j = escape.end;
   }
-  return { end: j, prefix, value: null };
+  return { end: source.length, prefix, value: null };
+}
+
+const SIMPLE_ESCAPES: Record<string, string> = {
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  "\\": "\\",
+  "0": "\0",
+  "'": "'",
+  '"': '"',
+};
+
+/// The escape at the backslash `i` in an ordinary string. `text` is null for
+/// one Rust rejects, so `"\q"` can never be read as a name.
+function readEscape(source: string, i: number): { end: number; text: string | null } {
+  const kind = source[i + 1];
+  if (kind === undefined) return { end: source.length, text: null };
+  if (kind in SIMPLE_ESCAPES) return { end: i + 2, text: SIMPLE_ESCAPES[kind] };
+  if (kind === "\n" || (kind === "\r" && source[i + 2] === "\n")) {
+    let j = i + (kind === "\r" ? 3 : 2);
+    while (j < source.length && /[ \t\n\r]/.test(source[j])) j++;
+    return { end: j, text: "" };
+  }
+  if (kind === "x") {
+    const hex = source.slice(i + 2, i + 4);
+    const ok = /^[0-7][0-9A-Fa-f]$/.test(hex);
+    return { end: i + 2 + hex.length, text: ok ? String.fromCharCode(parseInt(hex, 16)) : null };
+  }
+  if (kind === "u" && source[i + 2] === "{") {
+    const close = source.indexOf("}", i + 3);
+    if (close === -1) return { end: i + 3, text: null };
+    const digits = source.slice(i + 3, close).replaceAll("_", "");
+    const code = /^[0-9A-Fa-f]{1,6}$/.test(digits) ? parseInt(digits, 16) : -1;
+    const valid = code >= 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    return { end: close + 1, text: valid ? String.fromCodePoint(code) : null };
+  }
+  return { end: i + 2, text: null };
 }
 
 /// End of a `'x'`, `'"'`, `'\n'` or `'lifetime` starting at `i`, or -1.
