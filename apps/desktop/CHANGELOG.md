@@ -33,6 +33,27 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.5 · 2026-12-06 · beta · notify
+
+### New
+
+- **Answer a task's questions from its Atom.** When a task an Atom started asks for permission or asks a question, the same card shows in the Atom's chat under the task's name. Answer it there or in the task, and both copies clear. A plan approved from the Atom stays on the task's Plan tab.
+
+### Improved
+
+- **A cleaner Atom composer.** Its buttons are round, its edge lights up while you type, and buttons give a little when pressed. In a narrow column the text gets the full width, with the buttons on a row below it.
+- **Send and Stop swap smoothly** in every composer, and screen readers announce the button by name.
+
+### Fixed
+
+- **The Atom details panel fits its width.** Long names, routines, tasks and memory files end in an ellipsis instead of pushing the panel sideways, and hovering shows the full text.
+- **Long task titles stay inside the Waiting on you strip**, with the full title on hover.
+- **A failed answer can be sent again.** If answering a permission card fails, for example because the connection dropped, the card turns clickable again instead of staying grey.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.4 · 2026-12-06 · beta · notify
 
 ### Improved
