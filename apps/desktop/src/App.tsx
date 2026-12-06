@@ -3601,6 +3601,7 @@ function App() {
             onSelect={setSelectedAtomId}
             tasks={atomTasks}
             status={atomStatus}
+            thinking={(id) => atoms.activity.get(id)?.thinking ?? false}
             asking={askingSessions}
             chat={atomChat}
             composer={atomComposer}

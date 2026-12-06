@@ -1,5 +1,7 @@
 import type { BotAvatarState, BotAvatarType } from "bot-avatars";
 
+import { avatarSeed } from "./avatarSeed";
+
 // Our own copy, not the library's `botAvatarTypes`: a reorder or a new shape
 // upstream would hand every existing crew session a different character.
 // Append only.
@@ -8,19 +10,13 @@ export const CREW_AVATAR_TYPES: readonly BotAvatarType[] = [
   "droid", "mech", "alien", "hexagon", "cat", "cloud", "pill", "pebble", "puddle",
 ];
 
-function fnv(text: string) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
-  return hash >>> 0;
-}
-
 /// A crew session's character, fixed by its id so it survives retitles and reloads.
 /// `seed` staggers blinks so a stack of siblings does not blink in unison.
 export function crewAvatar(sessionId: string) {
-  const hash = fnv(sessionId);
+  const hash = avatarSeed(sessionId);
   return {
     type: CREW_AVATAR_TYPES[hash % CREW_AVATAR_TYPES.length],
-    seed: fnv(`${sessionId}:seed`) / 2 ** 32,
+    seed: avatarSeed(`${sessionId}:seed`) / 2 ** 32,
   };
 }
 

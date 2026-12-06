@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Ellipsis, Plus } from "lucide-react";
 
-import CrewAvatar from "@/components/CrewAvatar";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import {
   AlertDialog,
@@ -27,12 +26,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input, inputClassName } from "@/components/ui/input";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
-import { crewAvatarState } from "@/lib/crewAvatars";
 import { LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Harness, SessionStatus } from "@/types/events";
+import AtomAvatar from "./AtomAvatar";
+import AtomLookPicker from "./AtomLookPicker";
 import AtomPanel from "./AtomPanel";
-import { TEMPLATES, type Atom, type AtomInventory, type AtomTask } from "./types";
+import { atomPresence, TEMPLATES, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 
 export type AtomsPageProps = {
   inventory: AtomInventory | null;
@@ -46,6 +46,7 @@ export type AtomsPageProps = {
   onSelect: (id: string) => void;
   tasks: (atom: Atom) => AtomTask[];
   status: (sessionId: string) => SessionStatus;
+  thinking: (sessionId: string) => boolean;
   asking: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
   composer: (atom: Atom) => ReactNode;
@@ -62,7 +63,17 @@ export function atomNeedsYou(atom: Atom, tasks: AtomTask[], status: SessionStatu
 export default function AtomsPage(props: AtomsPageProps) {
   const { inventory, error, selectedId, onSelect } = props;
   const atoms = inventory?.atoms ?? [];
-  const atom = atoms.find((a) => a.id === selectedId) ?? atoms[0] ?? null;
+  const roster = atoms.map((atom) => {
+    const tasks = props.tasks(atom);
+    const status = props.status(atom.sessionId);
+    return {
+      atom, tasks,
+      needs: atomNeedsYou(atom, tasks, status, props.asking),
+      presence: atomPresence(status, props.thinking(atom.sessionId), props.asking.has(atom.sessionId), tasks),
+    };
+  });
+  const selected = roster.find((row) => row.atom.id === selectedId) ?? roster[0];
+  const atom = selected?.atom;
   const [creating, setCreating] = useState(false);
   useEffect(() => {
     if (atom && atom.id !== selectedId) onSelect(atom.id);
@@ -77,41 +88,35 @@ export default function AtomsPage(props: AtomsPageProps) {
           </Button>
         </div>
         <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
-          {atoms.map((a) => {
-            const tasks = props.tasks(a);
-            const status = props.status(a.sessionId);
-            const needs = atomNeedsYou(a, tasks, status, props.asking);
-            const busy = status === "in_progress";
-            return (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  aria-current={a.id === atom?.id ? "page" : undefined}
-                  onClick={() => onSelect(a.id)}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent/50",
-                    a.id === atom?.id && "bg-sidebar-accent hover:bg-sidebar-accent",
-                  )}
-                >
-                  <CrewAvatar sessionId={a.look} size={28} state={crewAvatarState({ busy, asking: needs })} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{a.name}</span>
-                    <span className="block truncate text-ui text-muted-foreground">
-                      {a.role || "No role yet"}
-                    </span>
+          {roster.map(({ atom: a, needs, presence }) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                aria-current={a.id === atom?.id ? "page" : undefined}
+                onClick={() => onSelect(a.id)}
+                className={cn(
+                  "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent/50",
+                  a.id === atom?.id && "bg-sidebar-accent hover:bg-sidebar-accent",
+                )}
+              >
+                <AtomAvatar look={a.look} size={28} presence={presence} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{a.name}</span>
+                  <span className="block truncate text-ui text-muted-foreground">
+                    {a.role || "No role yet"}
                   </span>
-                  {needs && <span aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-accent-command" />}
-                </button>
-              </li>
-            );
-          })}
+                </span>
+                {needs && <span aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-accent-command" />}
+              </button>
+            </li>
+          ))}
           {!inventory && !error && <li className="px-2 py-1.5 text-ui text-muted-foreground">Loading…</li>}
         </ul>
       </nav>
       {error && !inventory ? (
         <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
-      ) : atom ? (
-        <AtomView key={atom.id} atom={atom} {...props} />
+      ) : selected ? (
+        <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} />
       ) : inventory ? (
         <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
           <p className="text-ui text-muted-foreground">
@@ -134,10 +139,12 @@ export default function AtomsPage(props: AtomsPageProps) {
   );
 }
 
-function AtomView({ atom, ...props }: AtomsPageProps & { atom: Atom }) {
-  const tasks = props.tasks(atom);
+function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProps & {
+  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence;
+}) {
   const waiting = tasks.filter((t) => t.waiting);
   const [confirm, setConfirm] = useState<{ kind: "reset" | "delete"; harness?: Harness } | null>(null);
+  const [choosingLook, setChoosingLook] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState("");
   const run = async (command: string, args: Record<string, unknown>) => {
@@ -152,7 +159,7 @@ function AtomView({ atom, ...props }: AtomsPageProps & { atom: Atom }) {
     <>
       <section aria-label={atom.name} className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-11 shrink-0 items-center gap-2.5 border-b border-border px-4">
-          <CrewAvatar sessionId={atom.look} size={22} />
+          <AtomAvatar look={atom.look} size={22} presence={presence} />
           <span className="min-w-0 flex-1 truncate text-sm">
             <span className="font-medium">{atom.name}</span>
             <span className="text-muted-foreground"> · {AGENT_NAMES[atom.harness] ?? atom.harness}</span>
@@ -163,7 +170,7 @@ function AtomView({ atom, ...props }: AtomsPageProps & { atom: Atom }) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void run("atom_look", { id: atom.id })}>New look</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setChoosingLook(true)}>Choose look…</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setConfirm({ kind: "reset" })}>Reset chat…</DropdownMenuItem>
               <DropdownMenuSub>
@@ -210,6 +217,10 @@ function AtomView({ atom, ...props }: AtomsPageProps & { atom: Atom }) {
         <div className="shrink-0">{props.composer(atom)}</div>
       </section>
       <AtomPanel atom={atom} tasks={tasks} act={props.act} onOpenSession={props.onOpenSession} />
+      {choosingLook && (
+        <AtomLookPicker look={atom.look} onClose={() => setChoosingLook(false)}
+          onPick={(look) => props.act<void>("atom_set_look", { id: atom.id, look })} />
+      )}
       {renaming && (
         <RenameDialog
           name={atom.name}

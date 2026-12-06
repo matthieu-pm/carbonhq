@@ -1451,6 +1451,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         atom_create(template: String, harness: crate::harness::Harness, timezone: String) => crate::atoms::create(template, harness, timezone).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;
         atom_look(id: String) => crate::atoms::change_look(id).await;
+        atom_set_look(id: String, look: String) => crate::atoms::set_look(id, look).await;
         atom_delete(id: String) => crate::atoms::delete(id).await;
         atom_reset(id: String, harness: Option<crate::harness::Harness>) => crate::atoms::reset(id, harness).await;
         atom_memory(id: String) => crate::atoms::memory(id).await;

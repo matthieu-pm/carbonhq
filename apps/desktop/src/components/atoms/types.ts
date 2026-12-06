@@ -1,5 +1,5 @@
 import type { Schedule } from "@/components/automations/types";
-import type { Harness, SessionIndexItem } from "@/types/events";
+import type { Harness, SessionIndexItem, SessionStatus } from "@/types/events";
 
 /// Hand-written to match `atoms.rs`, like the automation types beside it.
 export type RoutineSpec = {
@@ -66,3 +66,18 @@ export type AtomTask = {
   running: boolean;
   pr: "open" | "draft" | "merged" | null;
 };
+
+export type AtomPresence = "idle" | "thinking" | "working" | "waiting" | "blocked" | "done";
+
+/** A question on either chat takes priority over work the Atom can do on its own. */
+export function atomPresence(
+  status: SessionStatus,
+  thinking: boolean,
+  asking: boolean,
+  tasks: ReadonlyArray<Pick<AtomTask, "waiting" | "running">>,
+): AtomPresence {
+  if (asking || tasks.some((task) => task.waiting)) return "blocked";
+  if (status === "in_progress") return thinking ? "thinking" : "working";
+  if (tasks.some((task) => task.running)) return "waiting";
+  return status === "completed" ? "done" : "idle";
+}

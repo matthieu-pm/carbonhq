@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 
+import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
 import AtomsPage from "@/components/atoms/AtomsPage";
-import type { Atom, AtomInventory, AtomTask, MemoryFile } from "@/components/atoms/types";
+import type { Atom, AtomInventory, AtomPresence, AtomTask, MemoryFile } from "@/components/atoms/types";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
@@ -17,12 +18,12 @@ const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOS
 const ATOMS: Atom[] = [
   {
     id: "a1", name: "Atlas", role: "General assistant. Answers questions and runs work across your projects.",
-    look: "atlas-look", harness: "claude_code", sessionId: "s-atlas", folder: `${ROOT}/a1`, template: "general",
+    look: "carbon", harness: "claude_code", sessionId: "s-atlas", folder: `${ROOT}/a1`, template: "general",
     created: soon(-600), routines: [],
   },
   {
     id: "a2", name: "Triage", role: "Watches Linear and GitHub issues, sorts them, and starts sessions on the ready ones.",
-    look: "triage-look", harness: "claude_code", sessionId: "s-triage", folder: `${ROOT}/a2`, template: "triage",
+    look: "tripod", harness: "claude_code", sessionId: "s-triage", folder: `${ROOT}/a2`, template: "triage",
     created: soon(-500),
     routines: [{
       id: "r1", name: "Triage new issues", enabled: true, nextRun: soon(40), check: "gh issue list --json number,updatedAt",
@@ -32,7 +33,7 @@ const ATOMS: Atom[] = [
   },
   {
     id: "a3", name: "Briefing", role: "Writes a morning briefing: yesterday's sessions, open PRs and today's issues.",
-    look: "briefing-look", harness: "codex", sessionId: "s-brief", folder: `${ROOT}/a3`, template: "briefing",
+    look: "halo", harness: "codex", sessionId: "s-brief", folder: `${ROOT}/a3`, template: "briefing",
     created: soon(-400),
     routines: [{
       id: "r2", name: "Morning briefing", enabled: true, nextRun: soon(900), check: null,
@@ -41,8 +42,16 @@ const ATOMS: Atom[] = [
     }],
   },
   {
-    id: "a4", name: "New Atom", role: "", look: "blank-look", harness: "claude_code", sessionId: "s-blank",
+    id: "a4", name: "New Atom", role: "", look: "octa", harness: "claude_code", sessionId: "s-blank",
     folder: `${ROOT}/a4`, template: "blank", created: soon(-5), routines: [],
+  },
+  {
+    id: "a5", name: "Scout", role: "Waits for research tasks.", look: "pair", harness: "codex",
+    sessionId: "s-scout", folder: `${ROOT}/a5`, template: "general", created: soon(-20), routines: [],
+  },
+  {
+    id: "a6", name: "Ops", role: "Runs project checks.", look: "twin", harness: "claude_code",
+    sessionId: "s-ops", folder: `${ROOT}/a6`, template: "ops", created: soon(-10), routines: [],
   },
 ];
 
@@ -54,9 +63,10 @@ const TASKS: Record<string, AtomTask[]> = {
     { item: item("c2", "Add retry to the HTTP client", "completed", "worktree-calm-bay"), waiting: false, running: false, pr: "open" },
     { item: item("c3", "Update the changelog", "in_progress", "worktree-tidy-oak"), waiting: false, running: true, pr: null },
   ],
+  a5: [{ item: item("c5", "Research", "in_progress", "main"), waiting: false, running: true, pr: null }],
   a2: [{ item: item("c4", "CBN-412 Sidebar flicker", "idle", "worktree-soft-elm"), waiting: false, running: false, pr: "merged" }],
 };
-const STATUS: Record<string, SessionStatus> = { "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
+const STATUS: Record<string, SessionStatus> = { "s-ops": "in_progress", "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
 
 const MEMORY: Record<string, MemoryFile[]> = {
   a1: [
@@ -87,6 +97,8 @@ Object.assign(window, {
 
 function Demo() {
   const [selected, setSelected] = useState<string | null>("a1");
+  const [atoms, setAtoms] = useState(ATOMS);
+  const [preview, setPreview] = useState<AtomPresence>("idle");
   const [lines, setLines] = useState<string[]>([]);
   const [empty, setEmpty] = useState(false);
   // Memory and routine calls go through the mocked bridge rather than `act`.
@@ -95,7 +107,7 @@ function Demo() {
     window.addEventListener("demo-log", sync);
     return () => window.removeEventListener("demo-log", sync);
   }, []);
-  const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : ATOMS };
+  const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : atoms };
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col bg-background text-foreground">
@@ -109,6 +121,10 @@ function Demo() {
             inventory={inventory}
             error=""
             act={async <T,>(command: string, args: Record<string, unknown>) => {
+              if (command === "atom_set_look" && typeof args.look === "string") {
+                const look = args.look;
+                setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
+              }
               log.push(`${command} ${JSON.stringify(args)}`);
               setLines([...log]);
               return (command === "atom_create" ? "a4" : null) as T;
@@ -120,10 +136,19 @@ function Demo() {
             onSelect={setSelected}
             tasks={(atom) => TASKS[atom.id] ?? []}
             status={(id) => STATUS[id] ?? "idle"}
+            thinking={(id) => id === "s-triage"}
             asking={new Set()}
             chat={(atom) => (
-              <div className="m-auto max-w-md px-6 text-center text-ui text-muted-foreground">
-                {atom.name}'s transcript draws here: the real Chat, pointed at {atom.sessionId}.
+              <div className="m-auto flex max-w-md flex-col items-center gap-5 px-6">
+                <AtomAvatar look={atom.look} presence={preview} size={120} />
+                <div role="group" aria-label="Preview avatar state" className="flex flex-wrap justify-center gap-1">
+                  {(Object.keys(ATOM_PRESENCE_LABEL) as AtomPresence[]).map((state) => (
+                    <Button key={state} size="sm" variant={state === preview ? "secondary" : "ghost"}
+                      className="capitalize" aria-pressed={state === preview} onClick={() => setPreview(state)}>
+                      {state}
+                    </Button>
+                  ))}
+                </div>
               </div>
             )}
             composer={(atom) => (
