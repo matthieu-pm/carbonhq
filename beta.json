@@ -1,15 +1,15 @@
 {
-  "version": "0.32.3",
-  "notes": "### Fixed\n\n- **Every install gets updates.** There is no stable release yet, so the Beta updates setting is gone and Carbon always checks the beta channel. Before, turning it off meant no updates at all.\n- **Settings → Changelog shows the latest release** each time you open it, instead of the list from when the app started.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-06T12:40:17.338Z",
+  "version": "0.32.4",
+  "notes": "### Improved\n\n- **Subagents get their own faces.** Each one draws as a halftone shape in its own colour, and the shape moves with what it is doing: a breathing dot while it starts, other shapes while it works, its own shape when done, an X when it fails.\n- **Browser pages in the side pane sit in its top row.** Each page is a tab beside the others, new tabs open next to the one you're on, and you can drag tabs to reorder them.\n\n### Fixed\n\n- **Ordinary commands no longer show as subagents.** A shell command that ran for a few seconds drew as a bot row and pushed up the Subagents count. Only commands sent to the background count now.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-06T13:37:19.364Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpid3kreUdKenZ0OW1uRWRvTFVYRGF3b091VU14bFptRlNrT3lRWWY1S3l5QnpwZStDMnBscDdwdmJnZlFuZmw2M2JYeERNdnpySTdRSmwzRU41MkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYwNzg3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjMKdjZBUmtWRjBQSy96QnIza0FBd0E2Y0c4cTQ4SldMWWpsZTJjY0oxQ3hFSmQyRmpzdkZuQXBaSS9yVWx4aTN5Tm1hZWNQWWIxNGhybDNudW5RaHpUQXc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.3/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnRFbWs5aG00N3pXOVdab2ZCakdWV2dub2l2M1EyNG9KRmt5NGVUcExYYUZHMllSZGZtbnVoOW9hRHAyQW8yRW1jZmN4TVppb1hMM0VUTUpiRDk1emdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTY0MjEyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjQKelRFRnlEL2d1cTRiQ01KUjl3b1ZlOVhoVWpZWDlyQWtwR0RDUjN0bzFXSWx5QVFkZjBwenB2NGU0NDgxUWFISjZFUnVUNENNdkhPMkZia0U0RzFVRFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.4/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpid3kreUdKenZ0OW1uRWRvTFVYRGF3b091VU14bFptRlNrT3lRWWY1S3l5QnpwZStDMnBscDdwdmJnZlFuZmw2M2JYeERNdnpySTdRSmwzRU41MkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYwNzg3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjMKdjZBUmtWRjBQSy96QnIza0FBd0E2Y0c4cTQ4SldMWWpsZTJjY0oxQ3hFSmQyRmpzdkZuQXBaSS9yVWx4aTN5Tm1hZWNQWWIxNGhybDNudW5RaHpUQXc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.3/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnRFbWs5aG00N3pXOVdab2ZCakdWV2dub2l2M1EyNG9KRmt5NGVUcExYYUZHMllSZGZtbnVoOW9hRHAyQW8yRW1jZmN4TVppb1hMM0VUTUpiRDk1emdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTY0MjEyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjQKelRFRnlEL2d1cTRiQ01KUjl3b1ZlOVhoVWpZWDlyQWtwR0RDUjN0bzFXSWx5QVFkZjBwenB2NGU0NDgxUWFISjZFUnVUNENNdkhPMkZia0U0RzFVRFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.4/Carbon_universal.app.tar.gz"
     }
   }
 }
