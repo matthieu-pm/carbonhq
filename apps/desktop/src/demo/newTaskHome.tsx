@@ -1,6 +1,7 @@
 import { useState } from "react";
 import ReactDOM from "react-dom/client";
 
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import ChatInput from "@/components/ChatInput";
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import HomeCards from "@/components/home/HomeCards";
@@ -153,6 +154,7 @@ const MODELS = [
 const COUNTS = { busy: 140, thin: 5, none: 0 } as const;
 
 function Demo() {
+  const [activityOpen, setActivityOpen] = useLocalStorage("demo.newTask.activityOpen", false);
   const [sidebar, setSidebar] = useState(true);
   const [fill, setFill] = useState<keyof typeof COUNTS>("busy");
   const [sent, setSent] = useState<string | null>(null);
@@ -201,7 +203,7 @@ function Demo() {
               ))}
             </div>
           }
-          home={
+          home={{ open: activityOpen, cards: (
             <HomeCards
               sessions={list}
               statusBySession={STATUS}
@@ -209,13 +211,14 @@ function Demo() {
               prFor={(_repo, name) => (name ? MARKS[name] : undefined)}
               onOpenSession={(id) => setSent(`open ${id}`)}
             />
-          }
+          )}}
           footer={
             <ChatInput
               isNewTask
               onSend={(message) => setSent(message)}
               cwd={projectPath}
               sessions={list}
+              activity={{ open: activityOpen, toggle: () => setActivityOpen((open) => !open) }}
               draftHint="⌘S to save as draft"
               toolbar={
                 <ComposerToolbar
