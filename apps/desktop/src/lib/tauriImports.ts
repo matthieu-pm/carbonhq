@@ -206,7 +206,7 @@ function skipTemplateSpecifier(source: string, i: number): number {
 
 /// A `/…/` is a regular expression when the previous token cannot end an
 /// expression. Braces inside it are pattern text, so they must not move the
-/// `${…}` depth.
+/// `${…}` depth. A `]` closes a character class, including an empty one.
 const EXPR_KEYWORDS = new Set([
   "await",
   "case",
@@ -232,24 +232,20 @@ function skipRegexLiteral(source: string, i: number): number {
   if (!expectsRegex(source, i)) return i;
   let j = i + 1;
   let inClass = false;
-  let classStart = false;
   while (j < source.length) {
     const c = source[j];
     if (c === "\\") {
       j += 2;
-      classStart = false;
       continue;
     }
     if (c === "\n" || c === "\r") return i;
     if (inClass) {
-      if (classStart) classStart = c === "^";
-      else if (c === "]") inClass = false;
+      if (c === "]") inClass = false;
       j++;
       continue;
     }
     if (c === "[") {
       inClass = true;
-      classStart = true;
       j++;
       continue;
     }
@@ -268,6 +264,28 @@ function skipRegexLiteral(source: string, i: number): number {
 }
 
 function expectsRegex(source: string, i: number): boolean {
+  const j = previousSignificant(source, i);
+  if (j < 0) return true;
+  return !endsExpression(source, j);
+}
+
+/// True when the token ending at `j` is a value. A `!` after a value is a
+/// non-null assertion, so `/` after it is division. A leading `!` is not.
+function endsExpression(source: string, j: number): boolean {
+  const c = source[j];
+  if ((c === "+" || c === "-") && source[j - 1] === c) return true;
+  if (c === "!") {
+    const prev = previousSignificant(source, j);
+    return prev >= 0 && endsExpression(source, prev);
+  }
+  if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`" || c === "}") {
+    const word = identEndingAt(source, j);
+    return word === null || !EXPR_KEYWORDS.has(word);
+  }
+  return false;
+}
+
+function previousSignificant(source: string, i: number): number {
   let j = i - 1;
   while (j >= 0) {
     const c = source[j];
@@ -287,16 +305,9 @@ function expectsRegex(source: string, i: number): boolean {
       j = lineComment - 1;
       continue;
     }
-    break;
+    return j;
   }
-  if (j < 0) return true;
-  const c = source[j];
-  if ((c === "+" || c === "-") && source[j - 1] === c) return false;
-  if (/[A-Za-z0-9_$)\]]/.test(c) || c === "'" || c === '"' || c === "`" || c === "}") {
-    const word = identEndingAt(source, j);
-    return word !== null && EXPR_KEYWORDS.has(word);
-  }
-  return true;
+  return -1;
 }
 
 function identEndingAt(source: string, j: number): string | null {

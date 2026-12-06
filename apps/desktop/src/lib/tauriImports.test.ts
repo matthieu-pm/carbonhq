@@ -48,6 +48,18 @@ describe("Tauri imports", () => {
         source: 'const n = 1 / 2;\nimport { invoke } from "@tauri-apps/api/core";',
         names: ["invoke"],
       },
+      {
+        source: 'const re = /[^]/; [import("@tauri-apps/api/core")].length / 2;',
+        names: ["import()"],
+      },
+      {
+        source: 'const ratio = total! / await (await import("@tauri-apps/api/core")).invoke<number>("get_count");',
+        names: ["import()"],
+      },
+      {
+        source: 'const ok = !/[{]/;\nimport { invoke } from "@tauri-apps/api/core";',
+        names: ["invoke"],
+      },
     ];
     for (const entry of cases) {
       expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);
