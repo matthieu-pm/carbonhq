@@ -386,16 +386,16 @@ export type MessageItem =
 /// out: it names the refused tool call, which this view never shows.
 const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted"]);
 
-/// Carbon's MCP proxy asking for a sign-in, worded as `report` in proxy.rs
-/// writes it, so keep the two in step. Sent once per server each time the
-/// agent starts, so an always-on chat would repeat it at every restart; a
-/// task's chat folds it away with the turn. Matched whole, so a server that
-/// failed some other way still says so.
-const MCP_SIGN_IN = /^MCP server ‘[^’]+’: Sign in to this server in Settings → MCP\.$/;
+/// Carbon's MCP proxy asking for a sign-in or saying it could not connect,
+/// worded as `report` in proxy.rs writes them, so keep the two in step. Sent
+/// once per server each time the agent starts, so an always-on chat would
+/// repeat them at every restart; a task's chat folds them away with the turn.
+/// Matched whole, so a server that stopped mid-session still says so.
+const MCP_STARTUP = /^MCP server ‘[^’]+’: (?:Sign in to this server in Settings → MCP\.|Connection failed\. Check Settings → MCP, then start a new session\.)$/;
 
-/// Whether an event is the MCP sign-in notice the messages view leaves out.
-function isMcpSignIn({ payload }: AgentEvent): boolean {
-  return payload.type === "notice" && MCP_SIGN_IN.test(payload.text.trim());
+/// Whether an event is an MCP startup notice the messages view leaves out.
+function isMcpStartup({ payload }: AgentEvent): boolean {
+  return payload.type === "notice" && MCP_STARTUP.test(payload.text.trim());
 }
 
 /// A turn's rows with every tool call taken out, in the order they happened.
@@ -405,7 +405,7 @@ function isMcpSignIn({ payload }: AgentEvent): boolean {
 /// and a generated image. A recording a message names is left to that message,
 /// which plays it under the path, or it would play twice. Reasoning and the
 /// checklist go with the tools, being the agent's working, not its words, and
-/// so does the MCP sign-in notice.
+/// so do the MCP proxy's startup notices.
 export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>): MessageItem[] {
   // Surface cards gather calls from across the turn, so a flat walk of `work`
   // is out of order; `seq` puts it back.
@@ -427,7 +427,7 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
     const stop = recordStopId(event);
     if (payload.type === "assistant_text") {
       items.push({ kind: "text", key: event.id, text: payload.text });
-    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpSignIn(event)) {
+    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpStartup(event)) {
       items.push({ kind: "event", key: event.id, event });
     } else if (payload.type === "tool_call_completed") {
       addMedia(event.id, payload.result.images.map((image) => ({ image })));

@@ -1439,32 +1439,33 @@ describe("messageView", () => {
     expect(rows(log)).toEqual(["event notice", "event user_message", "event error", "text Answered both."]);
   });
 
-  /// Sent at every agent start, so an always-on chat would repeat it; any
-  /// other MCP failure, and any other notice, still shows.
-  it("hides the MCP sign-in notice and nothing else", () => {
+  /// Sent at every agent start, so an always-on chat would repeat them; an
+  /// MCP server that stopped mid-session, and any other notice, still shows.
+  it("hides the MCP sign-in and connection notices and nothing else", () => {
     const notice = (seq: number, text: string) => event(seq, { type: "notice", text, model: null } as AgentEventPayload);
     const log = [
       prompt(0, "go", false),
       notice(1, "MCP server ‘notion’: Sign in to this server in Settings → MCP."),
       notice(2, "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session."),
       notice(3, "MCP server ‘figma’: Sign in to this server in Settings → MCP."),
-      event(4, { type: "error", message: "Boom" } as AgentEventPayload),
-      notice(5, "The model refused this request."),
-      text(6, "Hi."),
-      completed(7, "Hi."),
+      notice(4, "MCP server ‘linear’ stopped. Start a new session to reconnect."),
+      event(5, { type: "error", message: "Boom" } as AgentEventPayload),
+      notice(6, "The model refused this request."),
+      text(7, "Hi."),
+      completed(8, "Hi."),
     ];
     const { turns, resultByCallId } = buildTranscript(log, false);
     expect(messageView(turns[0], resultByCallId).flatMap((item) =>
       item.kind === "event" && item.event.payload.type === "notice" ? [item.event.payload.text] : item.kind === "event" ? [item.event.payload.type] : [],
     )).toEqual([
-      "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session.",
+      "MCP server ‘linear’ stopped. Start a new session to reconnect.",
       "error",
       "The model refused this request.",
     ]);
     // The task view still has every notice to fold and draw.
     const notices = turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "notice");
-    expect(notices).toHaveLength(4);
-    expect(segmentWork(turns[0])[0].rows).toBe(5);
+    expect(notices).toHaveLength(5);
+    expect(segmentWork(turns[0])[0].rows).toBe(6);
   });
 
   it("ends a failed turn on the red row, without the text it repeats", () => {
