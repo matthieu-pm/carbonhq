@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
+import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
+import AtomPanel from "@/components/atoms/AtomPanel";
+import AppShell from "@/components/layout/AppShell";
+import { SidebarToggle } from "@/components/Sidebar";
+import { PanelToggle } from "@/components/RightPanel";
+import { useHotkey } from "@/hooks/useHotkey";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import AtomsPage from "@/components/atoms/AtomsPage";
 import type { Atom, AtomInventory, AtomPresence, AtomTask, MemoryFile } from "@/components/atoms/types";
 import { Button } from "@/components/ui/button";
@@ -108,6 +115,35 @@ function Demo() {
     return () => window.removeEventListener("demo-log", sync);
   }, []);
   const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : atoms };
+  const atom = inventory.atoms.find(a => a.id === selected) ?? inventory.atoms[0];
+  const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
+  const favorites = useAtomFavorites();
+  const [detailsOpen, setDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
+  const toggleSidebar = () => setCollapsed(open => !open);
+  const toggleDetails = () => setDetailsOpen(open => !open);
+  useHotkey("sidebar.toggle", toggleSidebar);
+  useHotkey("panel.toggle", toggleDetails, { enabled: !!atom });
+  const openSession = (id: string) => {
+    log.push(`open ${id}`);
+    setLines([...log]);
+  };
+  const act = async <T,>(command: string, args: Record<string, unknown>) => {
+    if (command === "atom_set_look" && typeof args.look === "string") {
+      const look = args.look;
+      setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
+    }
+    log.push(`${command} ${JSON.stringify(args)}`);
+    setLines([...log]);
+    if (command === "atom_create") {
+      const id = crypto.randomUUID();
+      const atom: Atom = { id, name: String(args.name), look: String(args.look), harness: args.harness as Atom["harness"],
+        role: "", routines: [], template: null, folder: ROOT + "/" + id, sessionId: crypto.randomUUID(), created: soon(0) };
+      setAtoms(prev => [...(empty ? [] : prev), atom]);
+      setEmpty(false);
+      return id as T;
+    }
+    return null as T;
+  };
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col bg-background text-foreground">
@@ -117,52 +153,57 @@ function Demo() {
           <Button size="sm" variant="secondary" onClick={() => setEmpty(!empty)}>{empty ? "With Atoms" : "No Atoms"}</Button>
         </header>
         <div className="flex min-h-0 flex-1">
-          <AtomsPage
-            inventory={inventory}
-            error=""
-            act={async <T,>(command: string, args: Record<string, unknown>) => {
-              if (command === "atom_set_look" && typeof args.look === "string") {
-                const look = args.look;
-                setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
-              }
-              log.push(`${command} ${JSON.stringify(args)}`);
-              setLines([...log]);
-              return (command === "atom_create" ? "a4" : null) as T;
-            }}
-            timezone={() => "Europe/Paris"}
-            harness="claude_code"
-            agents={["claude_code", "codex", "grok"]}
-            selectedId={selected}
-            onSelect={setSelected}
-            tasks={(atom) => TASKS[atom.id] ?? []}
-            status={(id) => STATUS[id] ?? "idle"}
-            thinking={(id) => id === "s-triage"}
-            asking={new Set()}
-            chat={(atom) => (
-              <div className="m-auto flex max-w-md flex-col items-center gap-5 px-6">
-                <AtomAvatar look={atom.look} presence={preview} size={120} />
-                <div role="group" aria-label="Preview avatar state" className="flex flex-wrap justify-center gap-1">
-                  {(Object.keys(ATOM_PRESENCE_LABEL) as AtomPresence[]).map((state) => (
-                    <Button key={state} size="sm" variant={state === preview ? "secondary" : "ghost"}
-                      className="capitalize" aria-pressed={state === preview} onClick={() => setPreview(state)}>
-                      {state}
-                    </Button>
-                  ))}
-                </div>
+          <AppShell
+            rail={null}
+            sidebar={null}
+            sidebarMode={collapsed ? "hidden" : "docked"}
+            header={
+              <div className="flex h-(--titlebar-h) items-center justify-between px-3">
+                <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />
+                {atom && <PanelToggle label={detailsOpen ? "Hide Atom details" : "Show Atom details"} expanded={detailsOpen} onToggle={toggleDetails} />}
               </div>
-            )}
-            composer={(atom) => (
-              <div className="mx-auto mb-3 w-full max-w-3xl px-4">
-                <div className="rounded-2xl border border-border bg-composer px-4 py-3 text-ui text-muted-foreground">
-                  Message {atom.name}…
+            }
+            panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" agents={["claude_code","codex","grok"]} presence={preview} onClose={() => setDetailsOpen(false)} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />}
+            animatePanel
+            panelOpen={!!atom && detailsOpen}
+            footer={null}
+            pageOpen
+            page={<AtomsPage detailsOpen={detailsOpen} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
+              sidebarCollapsed={collapsed}
+              inventory={inventory}
+              error=""
+              act={act}
+              harness="claude_code"
+              agents={["claude_code", "codex", "grok"]}
+              selectedId={selected}
+              onSelect={setSelected}
+              tasks={(atom) => TASKS[atom.id] ?? []}
+              status={(id) => STATUS[id] ?? "idle"}
+              thinking={(id) => id === "s-triage"}
+              asking={new Set()}
+              chat={(atom) => (
+                <div className="m-auto flex max-w-md flex-col items-center gap-5 px-6">
+                  <AtomAvatar look={atom.look} presence={preview} size={120} />
+                  <div role="group" aria-label="Preview avatar state" className="flex flex-wrap justify-center gap-1">
+                    {(Object.keys(ATOM_PRESENCE_LABEL) as AtomPresence[]).map((state) => (
+                      <Button key={state} size="sm" variant={state === preview ? "secondary" : "ghost"}
+                        className="capitalize" aria-pressed={state === preview} onClick={() => setPreview(state)}>
+                        {state}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-            onOpenSession={(id) => {
-              log.push(`open ${id}`);
-              setLines([...log]);
-            }}
-          />
+              )}
+              composer={(atom) => (
+                <div className="mx-auto mb-3 w-full max-w-3xl px-4">
+                  <div className="rounded-2xl border border-border bg-composer px-4 py-3 text-ui text-muted-foreground">
+                    Message {atom.name}…
+                  </div>
+                </div>
+              )}
+              onOpenSession={openSession}
+            />}
+          >{null}</AppShell>
         </div>
         <ul className="max-h-24 overflow-y-auto border-t border-border px-4 py-1 font-mono text-xs">
           {lines.map((line, i) => <li key={i}>{line}</li>)}

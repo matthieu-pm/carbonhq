@@ -1,8 +1,10 @@
-import { Check, Copy, X } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, Reply, X } from "lucide-react";
+import { useContext, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { setAtomReply } from "@/hooks/useAtomReply";
 import { useCopied } from "@/hooks/useCopied";
 import { messageTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -25,6 +27,7 @@ export default function MessageActions({
   copyLabel?: string;
   tooltipAlign?: "start" | "end";
 }) {
+  const atom = useContext(AtomConversation);
   const [copied, copy, failed] = useCopied<true>();
   const [open, setOpen] = useState(false);
   const [pointerOver, setPointerOver] = useState(false);
@@ -43,7 +46,7 @@ export default function MessageActions({
         settled && "opacity-100",
       )}
     >
-      {time && <span className="pr-1 text-ui text-muted-foreground tabular-nums">{time}</span>}
+      {time && <time dateTime={ts} className="message-time pr-1 text-ui text-muted-foreground tabular-nums">{time}</time>}
       {/* Radix closes a tooltip on the click that triggered it and reopens it
           only on the next pointer move, so the label vanished under a still
           cursor. The pointer and the answer both hold it open instead. */}
@@ -71,6 +74,17 @@ export default function MessageActions({
             change between "Copy message" and "Copied" slid it sideways. */}
         <TooltipContent align={tooltipAlign}>{label}</TooltipContent>
       </Tooltip>
+      {atom && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label="Reply" className="text-muted-foreground"
+              onClick={() => { setAtomReply(atom.sessionId, text); atom.editor.current?.focus(); }}>
+              <Reply />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Reply</TooltipContent>
+        </Tooltip>
+      )}
       <span className="sr-only" aria-live="polite">
         {settled ? label : ""}
       </span>

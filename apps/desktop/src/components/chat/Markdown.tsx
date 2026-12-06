@@ -1,7 +1,9 @@
 import { fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components, type ThemeInput } from "streamdown";
 
+import { AtomConversation } from "@/components/atoms/AtomConversation";
+import AtomLink from "@/components/atoms/AtomLink";
 import FileLink from "@/components/chat/FileLink";
 import { MarkdownTable } from "@/components/chat/MarkdownTable";
 import VideoPlayer from "@/components/chat/VideoPlayer";
@@ -78,6 +80,8 @@ const CONTROLS = { table: false, code: { copy: true, download: false } };
 // Passing `a` replaces Streamdown's renderer and its classes with it, so the
 // look is restated here — the same classes `FileLink` copies for a file link.
 function Anchor({ href, children, className, ...rest }: React.ComponentProps<"a">) {
+  const atom = useContext(AtomConversation);
+  if (atom && href) return <AtomLink {...rest} className={className} href={href}>{children}</AtomLink>;
   return (
     <a
       {...rest}

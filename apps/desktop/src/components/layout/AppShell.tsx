@@ -33,6 +33,7 @@ type AppShellProps = {
   /// The panel is open. It stays mounted while shut, so its card has to be
   /// told rather than read off the element.
   panelOpen?: boolean;
+  animatePanel?: boolean;
   /// Holds the composer in the middle of the available column and drops the
   /// transcript pane. The empty state has no transcript to anchor the composer
   /// against, so pinning it to the bottom leaves the one usable control as far
@@ -101,6 +102,7 @@ export default function AppShell({
   terminal,
   panelLeft = false,
   panelOpen = false,
+  animatePanel = false,
   centered = false,
   home,
   overlay,
@@ -130,11 +132,16 @@ export default function AppShell({
 
   // A card of its own beside the sheet, with the frame showing between. Kept
   // mounted while shut, since the pane hides rather than unmounts.
-  const panelCard = panel && (
-    <PanelCard left={panelLeft} tall={tall} className={!panelOpen ? "hidden" : undefined}>
+  const card = panel && (
+    <PanelCard left={panelLeft} tall={tall} className={!animatePanel && !panelOpen ? "hidden" : undefined}>
       {panel}
     </PanelCard>
   );
+  const panelCard = animatePanel && panel ? (
+    <div className="atom-panel-slide" data-open={panelOpen} data-left={panelLeft} inert={!panelOpen} aria-hidden={!panelOpen}>
+      <div className="flex min-w-0 overflow-hidden">{card}</div>
+    </div>
+  ) : card;
   return (
     // The header spans the window and everything else sits under it, the way a
     // browser's tab strip sits over its pages.
@@ -220,7 +227,7 @@ export default function AppShell({
 }
 
 /// Keeps the body mounted through an exit so a reversal continues from its current position.
-function SlidingSidebar({
+export function SlidingSidebar({
   open,
   ready,
   children,

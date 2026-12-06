@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import AtomLink from "@/components/atoms/AtomLink";
 import type { Segment } from "@/lib/highlight";
 import { openLink } from "@/lib/openLink";
 
@@ -14,7 +15,7 @@ import { openLink } from "@/lib/openLink";
 /// The delimiters are dropped here and nowhere else. `Segment.text` keeps them,
 /// which is what lets the composer's overlay paint the same segments over a
 /// textarea that still lays every one of them out.
-export function inlineMark(segment: Segment, key: number): ReactElement | null {
+export function inlineMark(segment: Segment, key: number, atom = false): ReactElement | null {
   const inner = segment.inner ?? "";
 
   switch (segment.kind) {
@@ -52,7 +53,11 @@ export function inlineMark(segment: Segment, key: number): ReactElement | null {
         </code>
       );
 
+    case "url":
+      return atom ? <AtomLink key={key} href={segment.href ?? segment.text}>{segment.text}</AtomLink> : null;
+
     case "link":
+      if (atom) return <AtomLink key={key} href={segment.href}>{inner}</AtomLink>;
       // The same route a bare URL in the bubble takes, so both ask where to
       // open before leaving the app.
       return (

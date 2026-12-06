@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Clock3, FolderOpen, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { ArrowDownAZ, Clock3, FolderOpen, Pencil, Play, Search, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
+import { usePanelResize, type PanelSide } from "@/components/RightPanel";
+import { Tabs } from "radix-ui";
+import { HeaderIconButton } from "@/components/layout/IssueTabs";
+import AtomProfile, { type AtomProfileProps } from "./AtomProfile";
+import ConversationLibrary, { type LibrarySession } from "./ConversationLibrary";
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
 import { cadence, stamp, type Schedule } from "@/components/automations/types";
 import {
@@ -21,8 +26,6 @@ import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Atom, AtomTask, MemoryFile, Routine, RoutineSpec } from "./types";
-
-type Tab = "tasks" | "routines" | "memory";
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
 function ConfirmDelete({ what, onConfirm, children }: {
@@ -51,38 +54,42 @@ function ConfirmDelete({ what, onConfirm, children }: {
 }
 
 /// The Atom's right panel: what it started, what wakes it, what it knows.
-export default function AtomPanel({ atom, tasks, act, onOpenSession }: {
-  atom: Atom;
-  tasks: AtomTask[];
-  act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
+export default function AtomPanel({ tasks, onOpenSession, open, side, session, ...profile }: AtomProfileProps & {
+  open: boolean; side: PanelSide; tasks: AtomTask[];
+  session?: LibrarySession;
   onOpenSession: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("tasks");
+  const { style, handle } = usePanelResize(open, side);
+  const [query, setQuery] = useState("");
+  const [alphabetical, setAlphabetical] = useState(false);
+  const filter = query.trim().toLocaleLowerCase();
   return (
-    <aside aria-label="Atom details" className="flex w-80 shrink-0 flex-col border-l border-border">
-      <div role="tablist" className="flex h-11 shrink-0 items-center gap-1 px-2">
-        {(["tasks", "routines", "memory"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={cn(
-              "rounded-md px-2.5 py-1 text-ui capitalize text-muted-foreground hover:text-foreground",
-              tab === t && "bg-sidebar-accent text-foreground",
-            )}
-          >
-            {t}
-            {t === "tasks" && tasks.length > 0 && <span className="ml-1 text-muted-foreground">{tasks.length}</span>}
-          </button>
-        ))}
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-        {tab === "tasks" && <Tasks tasks={tasks} onOpenSession={onOpenSession} />}
-        {tab === "routines" && <Routines atom={atom} act={act} />}
-        {tab === "memory" && <Memory atom={atom} />}
-      </div>
+    <aside id="atom-details" aria-label="Atom details" style={style} className="relative flex min-w-0 shrink-0 flex-col overflow-y-auto bg-sidebar">
+      {handle}
+      <AtomProfile {...profile} />
+      <Tabs.Root defaultValue="activity" className="px-4 pb-4">
+        <Tabs.List aria-label="Atom details" className="mb-4 flex justify-center gap-1">
+          <Tabs.Trigger className="atom-detail-tab" value="activity">Activity</Tabs.Trigger>
+          <Tabs.Trigger className="atom-detail-tab" value="library">Library</Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="activity" className="grid gap-4">
+          <Routines atom={profile.atom} act={profile.act} />
+          <section><h3 className="atom-section-label">Tasks</h3><Tasks tasks={tasks} onOpenSession={onOpenSession} /></section>
+        </Tabs.Content>
+        <Tabs.Content value="library" className="grid gap-4">
+          <div className="flex items-center gap-1">
+            <label className="relative min-w-0 flex-1">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input type="search" aria-label="Search library" placeholder="Search library" className="pl-8" value={query} onChange={event => setQuery(event.target.value)} />
+            </label>
+            <HeaderIconButton label={alphabetical ? "Restore default order" : "Sort alphabetically"} onClick={() => setAlphabetical(value => !value)}>
+              <ArrowDownAZ className={alphabetical ? "text-foreground" : undefined} />
+            </HeaderIconButton>
+          </div>
+          <Memory atom={profile.atom} filter={filter} alphabetical={alphabetical} visible={open} />
+          {open && <ConversationLibrary key={profile.atom.sessionId} atom={profile.atom} session={session} filter={filter} alphabetical={alphabetical} />}
+        </Tabs.Content>
+      </Tabs.Root>
     </aside>
   );
 }
@@ -91,12 +98,12 @@ function Tasks({ tasks, onOpenSession }: { tasks: AtomTask[]; onOpenSession: (id
   if (!tasks.length) {
     return (
       <p className="px-1 py-2 text-ui text-muted-foreground">
-        Sessions this Atom starts show here, and in the Tasks sidebar.
+        No tasks yet.
       </p>
     );
   }
   return (
-    <ul className="grid gap-0.5">
+    <ul className="atom-library-list">
       {tasks.map(({ item, waiting, running, pr }) => (
         <li key={item.sessionId}>
           <button
@@ -140,12 +147,9 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
   };
   return (
     <div className="grid gap-2">
-      <div className="flex items-center justify-between px-1">
-        <p className="text-ui text-muted-foreground">Prompts sent on a schedule.</p>
-        <Button variant="ghost" size="icon-sm" aria-label="New routine" onClick={() => setEditing("new")}><Plus /></Button>
-      </div>
+      <h3 className="atom-section-label">Routines</h3>
+      <button type="button" className="atom-library-list atom-library-row" onClick={() => setEditing("new")}><Clock3 className="size-4" />Create a routine</button>
       {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
-      {atom.routines.length === 0 && <p className="px-1 text-ui text-muted-foreground">No routines yet.</p>}
       {atom.routines.map((r) => (
         <section key={r.id} className="rounded-xl border border-border bg-card px-3 py-2">
           <div className="flex items-center gap-2">
@@ -290,7 +294,7 @@ function RoutineEditor({ routine, onClose, onSave }: {
   );
 }
 
-function Memory({ atom }: { atom: Atom }) {
+function Memory({ atom, filter, alphabetical, visible }: { atom: Atom; filter: string; alphabetical: boolean; visible: boolean }) {
   const [files, setFiles] = useState<MemoryFile[] | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -303,25 +307,28 @@ function Memory({ atom }: { atom: Atom }) {
     }
   }, [atom.id]);
   useEffect(() => {
+    if (!visible) return;
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, visible]);
   const write = async (path: string, text: string | null, expected: string | null) => {
     await invoke("atom_write_memory", { id: atom.id, path, text, expected }, LOCAL);
     await load();
   };
+  const matches = files?.filter(f => (memoryLabel(f.path) + " " + f.path + " " + (f.text ?? "")).toLocaleLowerCase().includes(filter));
+  matches?.sort((a, b) => alphabetical ? memoryLabel(a.path).localeCompare(memoryLabel(b.path)) : (b.modified ?? "").localeCompare(a.modified ?? ""));
   return (
     <div className="grid gap-2">
       <div className="flex items-center justify-between px-1">
-        <p className="text-ui text-muted-foreground">Its role, rules and saved facts.</p>
+        <h3 className="atom-section-label">Memory</h3>
         <Button variant="ghost" size="icon-sm" aria-label="Show folder" onClick={() => void revealItemInDir(atom.folder + "/AGENTS.md")}>
           <FolderOpen />
         </Button>
       </div>
       {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
-      {files?.length === 1 && <p className="px-1 text-ui text-muted-foreground">No saved facts yet. It saves them as it learns.</p>}
-      {files?.map((f) => (
+      {matches?.length === 0 && <p className="atom-panel-empty">{filter ? "No matching memory." : "No saved memory yet."}</p>}
+      {matches?.map((f) => (
         <MemoryRow
           key={f.path}
           file={f}
@@ -335,6 +342,10 @@ function Memory({ atom }: { atom: Atom }) {
   );
 }
 
+function memoryLabel(path: string) {
+  return path === "AGENTS.md" ? "Role and rules" : path.replace(/^memory\//, "").replace(/\.md$/, "");
+}
+
 function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
   file: MemoryFile;
   open: boolean;
@@ -342,7 +353,7 @@ function MemoryRow({ file, open, onToggle, onSave, onDelete }: {
   onSave: (text: string, base: string | null) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const label = file.path === "AGENTS.md" ? "Role and rules" : file.path.replace(/^memory\//, "").replace(/\.md$/, "");
+  const label = memoryLabel(file.path);
   const firstLine = file.text?.split("\n").find((l) => l.trim() && !l.startsWith("#"))?.trim();
   return (
     <section className="rounded-xl border border-border bg-card">

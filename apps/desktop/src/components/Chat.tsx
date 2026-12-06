@@ -30,6 +30,7 @@ import { planAsked, setPlan } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
 import { buildTranscript, type PendingAsk } from "@/lib/transcript";
 import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
+import { messageTime } from "@/lib/format";
 import { loadOlder } from "@/lib/olderPages";
 import { firstMount, grow, mountedTurns } from "@/lib/turnWindow";
 import type { SessionSnapshot } from "@/types/events";
@@ -87,6 +88,7 @@ type ChatProps = {
   /// two toggles, and the rail overlays the transcript at every width anyway — so
   /// this is about how crowded the pane *is*, not whether the rail fits.
   crowded?: boolean;
+  showDates?: boolean;
   /// Whether the checkpoint rail may draw at all. Off for a split pane that
   /// shares its column: at half height the rail sits over the text.
   rail?: boolean;
@@ -214,6 +216,7 @@ function ChatImpl({
   queuedMessages = [],
   onSendNow,
   crowded = false,
+  showDates = false,
   rail = true,
   active = true,
   tail,
@@ -727,7 +730,7 @@ function ChatImpl({
         >
           <div
             ref={contentRef}
-            className="mx-auto flex max-w-3xl flex-col gap-4 px-6 pt-[calc(1.5rem+var(--snap,0px))] pb-6"
+            className="chat-messages mx-auto flex max-w-3xl flex-col gap-4 px-6 pt-[calc(1.5rem+var(--snap,0px))] pb-6"
           >
             {shownTurns.map((turn, i) => (
               // The wrapper is what the rail measures and scrolls to. It carries
@@ -737,6 +740,9 @@ function ChatImpl({
                 data-turn={turn.key}
                 ref={i === shownTurns.length - 1 ? lastTurnRef : undefined}
               >
+                {showDates && turn.prompt?.ts && new Date(shownTurns[i - 1]?.prompt?.ts ?? "").toDateString() !== new Date(turn.prompt.ts).toDateString() && (
+                  <time className="mb-4 block text-center text-xs text-muted-foreground" dateTime={turn.prompt.ts}>{messageTime(turn.prompt.ts)}</time>
+                )}
                 <TurnBlock
                   turn={turn}
                   subagentById={subagentById}

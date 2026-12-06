@@ -17,8 +17,8 @@ export default function AssistantMessage({
   if (!content.trim()) return streaming && issueDrafting && text.includes("```carbon-issue")
     ? <p role="status" className="text-ui text-muted-foreground">Preparing issue review…</p> : null;
   return (
-    <div className="group/message flex min-w-0 flex-col gap-1.5">
-      <Markdown streaming={streaming} linkFilePaths>
+    <div className="assistant-message group/message flex min-w-0 flex-col gap-1.5">
+      <Markdown className="assistant-prose" streaming={streaming} linkFilePaths>
         {content}
       </Markdown>
       {!streaming && content.trim() && (

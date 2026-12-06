@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Atom, CircleDot } from "lucide-react";
+import AtomAvatar from "@/components/atoms/AtomAvatar";
+import type { AtomPresence } from "@/components/atoms/types";
+import { CircleDot } from "lucide-react";
 
 import { FilesGlyph18, House3Glyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 
@@ -44,6 +46,7 @@ export default function Rail({
   onHome,
   onAtoms,
   atomsNeedYou,
+  atomsPresence = "idle",
   onDesign,
   onSpaces,
   onIssues,
@@ -59,6 +62,7 @@ export default function Rail({
   onAtoms?: () => void;
   /// An Atom, or a session one started, is waiting on the reader.
   atomsNeedYou?: boolean;
+  atomsPresence?: AtomPresence;
   onDesign: () => void;
   onSpaces: () => void;
   onIssues: () => void;
@@ -85,7 +89,7 @@ export default function Rail({
       </RailButton>
       {onAtoms && (
         <RailButton label="Atoms" shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
-          <Atom />
+          <AtomAvatar look="carbon-blue" presence={atomsPresence} size={24} railIcon />
         </RailButton>
       )}
       {spaces && (
