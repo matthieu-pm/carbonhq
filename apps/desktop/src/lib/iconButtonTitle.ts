@@ -20,7 +20,11 @@ export function iconButtonsUsingTitle(source: string): IconButtonTitle[] {
       continue;
     }
     const end = openingTagEnd(text, start);
-    if (end === -1) break;
+    // One tag the scan cannot close must not hide every button after it.
+    if (end === -1) {
+      i = start + "<Button".length;
+      continue;
+    }
     const tag = text.slice(start, end);
     if (hasIconSize(tag) && /\btitle\s*=/.test(tag)) {
       found.push({ line: text.slice(0, start).split("\n").length, tag });
@@ -46,7 +50,9 @@ function stripComments(source: string): string {
       } else if (c === quote) quote = null;
       continue;
     }
-    if (c === "'" || c === '"' || c === "`") {
+    // An apostrophe in JSX text (`Don't`) is not a string. Treating it as
+    // one swallows the next `//` comment, and the tag scan then misses `>`.
+    if ((c === "'" || c === '"' || c === "`") && jsStringAt(source, i)) {
       quote = c;
       out += c;
       i++;
@@ -73,6 +79,17 @@ function stripComments(source: string): string {
   return out;
 }
 
+/// A quote starts a JS string when the previous token can precede one.
+/// `Don't` in JSX text does not.
+function jsStringAt(source: string, index: number): boolean {
+  let j = index - 1;
+  while (j >= 0 && (source[j] === " " || source[j] === "\t" || source[j] === "\n" || source[j] === "\r")) {
+    j--;
+  }
+  if (j < 0) return true;
+  return "=([{,:?&|!+-*/~^%".includes(source[j]);
+}
+
 function hasIconSize(tag: string): boolean {
   return /\bsize\s*=\s*(?:"icon|'icon|\{\s*"icon|\{\s*'icon)/.test(tag);
 }
@@ -91,7 +108,7 @@ function openingTagEnd(source: string, start: number): number {
       if (c === quote) quote = null;
       continue;
     }
-    if (c === "'" || c === '"' || c === "`") {
+    if ((c === "'" || c === '"' || c === "`") && jsStringAt(source, i)) {
       quote = c;
       continue;
     }

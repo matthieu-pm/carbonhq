@@ -19,6 +19,16 @@ function tsxFiles(dir: string): string[] {
 }
 
 describe("icon buttons", () => {
+  it("still sees a title after an apostrophe in JSX text", () => {
+    const source = [
+      "<p>Don't forget</p>",
+      '<Button size="icon" // it\'s the refresh action',
+      '  title="Refresh" />',
+      '<Button size="icon-sm" title="Later" />',
+    ].join("\n");
+    expect(iconButtonsUsingTitle(source).map((hit) => hit.line)).toEqual([2, 4]);
+  });
+
   it("names the control on aria-label and puts hover text in Tooltip", () => {
     const hits = tsxFiles(srcDir).flatMap((path) =>
       iconButtonsUsingTitle(readFileSync(path, "utf8")).map(
