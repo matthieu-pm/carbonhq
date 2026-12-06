@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { PANEL_LABELS, PanelRefreshButton, type PanelTab } from "@/components/RightPanel";
 import { terminalLabel, type TerminalTab } from "@/lib/sessionDock";
@@ -12,6 +12,19 @@ import "@xterm/xterm/css/xterm.css";
 import { PanelCard } from "@/components/layout/AppShell";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { ItemTab } from "@/components/layout/ViewTabs";
+import TabStrip from "@/components/layout/TabStrip";
+import AgentBeam from "@/components/browser/AgentBeam";
+import Favicon, { hostOf } from "@/components/browser/Favicon";
+import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
+import ShortcutKeys from "@/components/ShortcutKeys";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useDragReorder } from "@/hooks/useDragReorder";
+import {
+  activateBlankTab, activateTab, closeBlankTab, closeTab, openInBrowser, setPendingTab,
+  useBlankTabs, useBrowserTabs, useParkedTabs, usePendingTab,
+} from "@/lib/browser";
+import { moveKey, reconcile, type TabKey } from "@/lib/tabOrder";
 import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 import { useResizable, useViewportWidth } from "@/components/ResizeHandle";
 import { chordFor } from "@/hooks/useShortcuts";
@@ -198,8 +211,30 @@ function Shell({ sessionId, id, outlet }: { sessionId: string; id: string; outle
 
 const selectedTabs = new Map<string, string>();
 
+/// Each session's side row as the reader dragged it. In memory, like the titlebar's.
+const sideOrders = new Map<string, TabKey[]>();
+
+type SideItem = {
+  key: TabKey;
+  icon: ReactNode;
+  label: string;
+  active: boolean;
+  pick: () => void;
+  close?: () => void;
+  duplicate?: () => void;
+  overlay?: ReactNode;
+  /// What + opens beside this tab while it is lit.
+  kind: "browser" | "terminal" | "tool";
+};
+
+const MARK = "size-4 shrink-0 text-muted-foreground";
+const PLUS =
+  "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground disabled:opacity-50";
+
 type PaneProps = {
   sessionId: string;
+  /// Whose pages the browser view shows; the row lists each as a tab of its own.
+  browserSession: string;
   rail: HTMLDivElement | null;
   sideOpen: boolean;
   fullHost: HTMLElement | null;
@@ -221,7 +256,7 @@ type PaneProps = {
 };
 
 export default function TerminalPane({
-  sessionId, rail, contentHost, terminals, views, selectedView, refresh,
+  sessionId, browserSession, rail, contentHost, terminals, views, selectedView, refresh,
   showView, expandView, closeView, showTerminal, hide, sideOpen, fullHost, fullTabs, fullId, controls, expandTerminal, onTerminalList,
 }: PaneProps) {
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
@@ -244,11 +279,8 @@ export default function TerminalPane({
     // Leave room for the navigation and session controls on the same rail.
     floor: 440,
   });
-  const tabStrip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    tabStrip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [rail, active, selectedView]);
   const mounted = useRef(false);
+  const lastLit = useRef<TabKey | null>(null);
   function select(id: string) {
     selectedTabs.set(sessionId, id);
     setActive(id);
@@ -317,13 +349,106 @@ export default function TerminalPane({
     close: (id) => { if (!busy) void close(id); },
     selectSide: select,
   }));
+  const pages = useBrowserTabs(browserSession) ?? [];
+  const pending = usePendingTab(browserSession);
+  const blanks = useBlankTabs(browserSession);
+  const parkedPages = useParkedTabs(browserSession);
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  const onBrowser = selectedView === "browser";
+  const showBrowser = () => { if (!onBrowser) showView("browser"); };
+  const newBrowserTab = () => {
+    showBrowser();
+    setPendingTab(browserSession, true);
+  };
+  const newTerminal = () => void load(true, () => mounted.current);
+
+  // The browser view is one tab per page, as the titlebar draws it. With
+  // nothing open it keeps a stand-in, so the view can still be reached and shut.
+  const browserItems = (): SideItem[] => {
+    const items: SideItem[] = [
+      ...pages.map((page): SideItem => ({
+        key: `page:${page.id}`,
+        icon: <Favicon tab={page} />,
+        label: page.error ? "Can't reach page" : page.title || hostOf(page.url),
+        active: onBrowser && page.active && !pending,
+        overlay: <AgentBeam tab={page.id} top />,
+        pick: () => {
+          showBrowser();
+          setPendingTab(browserSession, false);
+          if (!page.active) void activateTab(browserSession, page.id);
+        },
+        close: () => void closeTab(browserSession, page.id),
+        duplicate: page.url
+          ? () => {
+              showBrowser();
+              setPendingTab(browserSession, false);
+              void openInBrowser(browserSession, page.url, true).catch(() => undefined);
+            }
+          : undefined,
+        kind: "browser",
+      })),
+      ...blanks.ids.map((id): SideItem => ({
+        key: `blank:${id}`,
+        icon: parkedPages[id] ? <Favicon tab={parkedPages[id]} /> : <GlobeFilledIcon className={MARK} />,
+        label: parkedPages[id] ? parkedPages[id].title || hostOf(parkedPages[id].url) : "New tab",
+        active: onBrowser && blanks.active === id,
+        pick: () => {
+          showBrowser();
+          activateBlankTab(browserSession, id);
+        },
+        close: () => closeBlankTab(browserSession, id),
+        kind: "browser",
+      })),
+    ];
+    if (items.length) return items;
+    return [{
+      key: "browser", icon: <SessionToolIcon tab="browser" />, label: PANEL_LABELS.browser,
+      active: onBrowser, pick: () => showView("browser"), close: () => closeView("browser"), kind: "browser",
+    }];
+  };
+  const present: SideItem[] = [
+    ...views.flatMap((view): SideItem[] => view === "browser" ? browserItems() : [{
+      key: view, icon: <SessionToolIcon tab={view} />, label: PANEL_LABELS[view],
+      active: selectedView === view, pick: () => showView(view), close: () => closeView(view), kind: "tool",
+    }]),
+    ...sideTabs.map((tab): SideItem => ({
+      key: `term:${tab.id}`,
+      icon: <TerminalOutline18 className="size-3.5 shrink-0" />,
+      label: terminalLabel(tab),
+      active: !selectedView && tab.id === sideTab?.id,
+      pick: () => { select(tab.id); showTerminal(); },
+      close: busy ? undefined : () => void close(tab.id),
+      kind: "terminal",
+    })),
+  ];
+  const byKey = new Map(present.map((item) => [item.key, item]));
+  const prevOrder = sideOrders.get(sessionId) ?? [];
+  let order = reconcile(prevOrder, [...byKey.keys()]);
+  // A tab that opens lit — from +, ⌘T or the agent — lands beside the one the
+  // reader was on, as a browser places a page opened from another.
+  const arrived = order.find((key) => !prevOrder.includes(key) && byKey.get(key)!.active);
+  const from = lastLit.current ? order.indexOf(lastLit.current) : -1;
+  if (arrived && from !== -1) order = moveKey(order, arrived, order.indexOf(arrived) < from ? from : from + 1);
+  sideOrders.set(sessionId, order);
+  const items = order.map((key) => byKey.get(key)!);
+  const drag = useDragReorder(items, (item) => item.key, (item, _, to) => {
+    sideOrders.set(sessionId, moveKey(sideOrders.get(sessionId) ?? order, item.key, to));
+    bump();
+  }, "x");
+  const lit = items.find((item) => item.active);
+  if (lit) lastLit.current = lit.key;
+
+  // Closing the tab on screen moves to the one beside it, as a browser does.
+  const closeAt = (i: number) => {
+    const item = drag.shown[i];
+    if (item.active) (drag.shown[i - 1] ?? drag.shown[i + 1])?.pick();
+    item.close?.();
+  };
+
   const step = (delta: number) => {
-    const options = [...views, ...sideTabs.map((t) => t.id)];
-    if (!options.length) return;
-    const at = options.indexOf(selectedView ?? sideTab?.id ?? "");
-    const next = (at + delta + options.length) % options.length;
-    if (next < views.length) showView(views[next]);
-    else { select(options[next]); showTerminal(); }
+    if (!items.length) return;
+    const at = items.findIndex((item) => item.active);
+    items[(at + delta + items.length) % items.length].pick();
   };
   useHotkey("panel.tab.prev", () => step(-1), { enabled: sideOpen });
   useHotkey("panel.tab.next", () => step(1), { enabled: sideOpen });
@@ -341,35 +466,67 @@ export default function TerminalPane({
       >
         {rail && createPortal(
           <div style={style} className="flex h-(--titlebar-h) min-w-0 items-center gap-1 px-1">
-            <div
-              ref={tabStrip}
-              role="tablist"
-              aria-label="Side tabs"
-              className="flex min-w-0 items-center gap-1 overflow-x-auto px-0.5 py-1"
-            >
-              {views.map((view) => <ItemTab key={view} fixed label={PANEL_LABELS[view]}
-                icon={<SessionToolIcon tab={view} />} active={selectedView === view}
-                onPick={() => showView(view)} onClose={() => closeView(view)} />)}
-              {sideTabs.map((tab) => (
+            <TabStrip listRef={drag.list} label="Side tabs">
+              {drag.shown.map((item, i) => (
                 <ItemTab
-                  key={tab.id}
-                  fixed
-                  icon={<TerminalOutline18 className="size-3.5" />}
-                  label={terminalLabel(tab)}
-                  active={!selectedView && tab.id === sideTab?.id}
-                  onPick={() => { select(tab.id); showTerminal(); }}
-                  onClose={busy ? undefined : () => void close(tab.id)}
+                  key={item.key}
+                  icon={item.icon}
+                  overlay={item.overlay}
+                  label={item.label}
+                  active={item.active}
+                  onPick={item.pick}
+                  onClose={item.close && (() => closeAt(i))}
+                  onDuplicate={item.duplicate}
+                  onPointerDown={(e) => drag.start(e, i)}
+                  transform={drag.offset(i)}
+                  held={drag.drag?.from === i}
+                  gliding={!!drag.drag && drag.drag.from !== i}
                 />
               ))}
-            </div>
-            <HeaderIconButton
-              label="New terminal"
-              disabled={busy}
-              onClick={() => void load(true, () => mounted.current)}
-            >
-              <Plus className="size-4" />
-            </HeaderIconButton>
-            <div className="flex-1" />
+              {/* After the last tab, where a browser keeps it. It opens the
+                  kind of tab that is lit; on a tool, it asks which. */}
+              {lit?.kind === "browser" ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button type="button" aria-label="New tab" onClick={newBrowserTab} className={PLUS}>
+                      <Plus className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    New tab
+                    <ShortcutKeys ids={["browser.newTab"]} />
+                  </TooltipContent>
+                </Tooltip>
+              ) : lit?.kind === "terminal" ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button type="button" aria-label="New terminal" disabled={busy} onClick={newTerminal} className={PLUS}>
+                      <Plus className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">New terminal</TooltipContent>
+                </Tooltip>
+              ) : (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" aria-label="Add a tab" className={PLUS}>
+                      <Plus className="size-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-auto min-w-40">
+                    <DropdownMenuItem onSelect={newBrowserTab}>
+                      <GlobeFilledIcon className={MARK} />
+                      Browser tab
+                      <ShortcutKeys ids={["browser.newTab"]} className="ml-auto shrink-0 pl-4" />
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={busy} onSelect={newTerminal}>
+                      <TerminalOutline18 className="size-4 shrink-0 text-muted-foreground" />
+                      Terminal
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </TabStrip>
             {selectedView && refresh && <PanelRefreshButton {...refresh} />}
             {(selectedView || sideTab) && <HeaderIconButton label="Open full view" disabled={!selectedView && busy} onClick={() => {
               if (selectedView) expandView(selectedView);
