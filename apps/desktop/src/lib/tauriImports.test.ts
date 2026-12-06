@@ -98,6 +98,17 @@ describe("Tauri imports", () => {
         source: `class A {} !/[']/.test(text) && import("@tauri-apps/api/core");`,
         names: ["import()"],
       },
+      { source: 'const core = import.meta.env.DEV && import("@tauri-apps/api/core");', names: ["import()"] },
+      { source: 'if (import.meta.env.DEV) await import("@tauri-apps/api/event");', names: ["import()"] },
+      {
+        source: 'const url = new URL("./x", import.meta.url);\nimport { invoke } from "@tauri-apps/api/core";',
+        names: ["invoke"],
+      },
+      { source: "const core = import(`@tauri-apps/api/core`);", names: ["import()"] },
+      { source: 'const example = <p>import("@tauri-apps/api/core")</p>;', names: [] },
+      { source: 'const example = <p>import {"{"} invoke {"}"} from "@tauri-apps/api/core";</p>;', names: [] },
+      { source: 'const example = <p>{import("@tauri-apps/api/core")}</p>;', names: ["import()"] },
+      { source: 'const example = <p title={String(import("@tauri-apps/api/event"))}>x</p>;', names: ["import()"] },
     ];
     for (const entry of cases) {
       expect(directTauriImports(entry.source).map((hit) => hit.name), entry.source).toEqual(entry.names);
@@ -110,7 +121,7 @@ describe("Tauri imports", () => {
     const hits = sources(srcDir)
       .filter((path) => !isTransportModule(path))
       .flatMap((path) =>
-        directTauriImports(readFileSync(path, "utf8")).map(
+        directTauriImports(readFileSync(path, "utf8"), path).map(
           (hit) => `${path.slice(srcDir.length)}:${hit.line} ${hit.name}`,
         ),
       );
