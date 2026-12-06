@@ -54,6 +54,18 @@ describe("answerOnce", () => {
     expect(await answerOnce("task", id, send)).toBe("closed");
   });
 
+  // Exactly as the backend throws them: codex/questions.rs `respond` and
+  // pi/desk.rs `compose`, both arriving as `Fail`'s message string.
+  it.each([
+    ["a Codex question", (id: string) => `no pending Codex question ${id}`],
+    ["a pi session that tore down", () => "that pi session is no longer running"],
+  ])("reads %s as closed and keeps the claim", async (_, text) => {
+    const id = fresh();
+    const send = vi.fn().mockRejectedValue(text(id));
+    expect(await answerOnce("task", id, send)).toBe("closed");
+    expect(askClaimed("task", id)).toBe(true);
+  });
+
   it("gives the claim back on a real failure so the reader can retry", async () => {
     const id = fresh();
     const send = vi.fn().mockRejectedValueOnce(new Error("socket closed")).mockResolvedValue(undefined);

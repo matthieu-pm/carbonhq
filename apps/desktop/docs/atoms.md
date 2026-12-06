@@ -37,6 +37,7 @@ Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. A 
 - **Direct children only.** A session the task started has the task as its parent, so its cards stay with the task.
 - **One card, two copies, one answer.** Both answer through `answerOnce` ([askClaims.ts](../src/lib/askClaims.ts)): the first click claims the ask and the other copy greys to Answered until the decision retires both. The server's single-shot reply backs it for other clients. Every error a backend path returns once the ask has closed — answered elsewhere, or its child gone, on any harness — reads as closed, never as an error; `CLOSED` in askClaims.ts lists each with its source, and a new one belongs there. A real failure still shows, and the card re-enables for a retry.
 - **The live set decides, not the log.** A card shows only while `asksBySession` holds it, so a task that exits first takes its card out of the Atom.
+- **A plan is saved under the task.** The ask is the only copy of a plan's text, so the Atom's `Chat` saves each child plan under the child's id while the card shows (`savePlans` in [plan.ts](../src/lib/plan.ts)). Approved from the Atom, the task's Plan tab still has it, even if the task was never opened.
 
 What has no card to draw — a secret request, or a card in a session the task started — still shows in the "Waiting on you" strip over the composer.
 

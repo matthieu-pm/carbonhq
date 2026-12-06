@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { channel } from "@/lib/channel";
+import type { PendingAsk } from "@/lib/transcript";
 
 /// The plan a session's agent last put up for approval, per session, in memory.
 ///
@@ -50,6 +51,24 @@ export function planAsked(toolName: string, input: unknown): string | null {
   if (!input || typeof input !== "object") return null;
   const plan = (input as Record<string, unknown>).plan;
   return typeof plan === "string" && plan.trim() ? plan : null;
+}
+
+/// Records the plan each open card carries, under the session that asked.
+///
+/// A card drawn in another session's chat — a task's, in its Atom — is saved
+/// under the task's id, not the chat's: approved from the Atom, the task's
+/// Plan tab is the only place the text survives the decision.
+export function savePlans(asks: Iterable<{ sessionId: string | null; ask: PendingAsk }>): void {
+  for (const { sessionId, ask } of asks) {
+    if (ask.type !== "permission_requested") continue;
+    const plan = planAsked(ask.toolName, ask.input);
+    if (plan) setPlan(sessionId, plan);
+  }
+}
+
+/// The plan held for a session, outside React.
+export function planOf(sessionId: string): string | null {
+  return bySession.get(sessionId) ?? null;
 }
 
 /// The session's plan, or `null`. Drives whether the panel draws a Plan tab.

@@ -26,7 +26,7 @@ import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
 import { useStreamingBlock, useStreamingKind } from "@/hooks/useStreamingBlock";
-import { planAsked, setPlan } from "@/lib/plan";
+import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
 import { buildTranscript, type PendingAsk } from "@/lib/transcript";
 import { useAskClaimed } from "@/lib/askClaims";
@@ -386,14 +386,12 @@ function ChatImpl({
   // exists: a permission request is never persisted, and the `exit_plan_mode`
   // call beside it carries an empty input. Safe in an effect that re-runs on
   // every session event, since `setPlan` ignores a text it already holds.
+  // A child's card is saved under the child, which may never have been opened.
   const sessionId = session?.sessionId ?? null;
   useEffect(() => {
-    for (const ask of cards) {
-      if (ask.type !== "permission_requested") continue;
-      const plan = planAsked(ask.toolName, ask.input);
-      if (plan) setPlan(sessionId, plan);
-    }
-  }, [cards, sessionId]);
+    savePlans(cards.map((ask) => ({ sessionId, ask })));
+    if (childAsks) savePlans(childAsks);
+  }, [cards, childAsks, sessionId]);
 
   // One tick per prompt. A turn with no prompt — a resumed log truncated
   // mid-conversation, or the promptless `init` a background subagent's
