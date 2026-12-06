@@ -1,15 +1,15 @@
 {
-  "version": "0.32.0",
-  "notes": "### New\n\n- **Atoms.** Always-on assistant and specialist bots that keep running after you quit. Each has its own folder, memory, an endless chat and routines, and can start sessions or hand work to another Atom. Open them from the new rail item above Spaces.\n- **Subagents as a card.** Subagents started together draw as one card in the conversation, a lane each with a live status line and their todo progress. Stop all sits in the header, and a lane opens the subagent panel.\n- **Figma-style vector editing.** Point editing has an edit bar with Move, Lasso, Paint, Bend, Cut and Erase, and a Points inspector for alignment, mirroring and corner radius. Paint fills or clears the region you click.\n  [1 voter](https://carbonhq.sh/roadmap#vector)\n- **Save any MP4 to Spaces → Videos**, from an agent's message, the Files view, an Import button, or `carbon video save`.\n\n### Improved\n\n- **Browser-style tabs in the titlebar.** The View, Canvas, Spaces and Issues strips glide between tabs.\n- **Canvas zoom is over 100× cheaper per step** on large pages, and vectors stay sharp once a zoom settles.\n- **Frame names show on the canvas.** Press one to select and drag its frame. The selection no longer lags a step behind while you pan or zoom.\n- **The canvas inspector shows the pinned summary** when nothing is selected.\n- **The what's new card shows the release you just installed.**\n- **The context meter stays visible during a session's first turn.**\n- **The usage card draws whole over the browser page.**\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-06T01:07:25.003Z",
+  "version": "0.32.1",
+  "notes": "### New\n\n- **Pick a look for each Atom** from a set of animated halftone portraits.\n\n### Improved\n\n- **An Atom shows it is working** while it runs tools or thinks, not only while it writes.\n- **Titlebar tabs follow your theme.**\n\n### Fixed\n\n- **An Atom no longer looks busy after the local server reconnects.**\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-06T10:02:14.014Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnY1V3NvTUgrRGJld0IwUHB5dGZzT2JTY1NINUR4ZlkranBHUUJEK2liR0ZRLzVCV1ZLUHBPN1dZQnZIUTR5aElTeVVpMmx3dnBZUTRKeVdsQ29QWWdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTE5MjE3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjAKVWFYVUNaM0piZnJadzh2UHplVU1Yb3NVcHFMcTg4ekJJZkEvbDcrZGorQVNFcit5bXRETEtvU2pJeFRneEUwTytaVHgwK05LQ09DdldMRnkrTkViQnc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.0/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnRzdEdCZ1ZnK2JQVFZoMkp6Y25EQURlUHRpWXhlQTliWncyWFNKZGxBUFFkSE5EQy9vZjdwQ2N0WGM1V3AxZHFmZDZWUFRNS1hRRGdiNkRkcWx6dWdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTUxMzA1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjEKdC9VbkxudnAyVWhyVmNVMGRwNU5FMTZnTlFUTG5xbEh4bVphZU5jSU1MUDJBREpUUHBIODk1SjhKMWlybXhCTHA1NER0bmRuMkxyS0l0MlNmOHRnQXc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.1/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnY1V3NvTUgrRGJld0IwUHB5dGZzT2JTY1NINUR4ZlkranBHUUJEK2liR0ZRLzVCV1ZLUHBPN1dZQnZIUTR5aElTeVVpMmx3dnBZUTRKeVdsQ29QWWdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTE5MjE3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjAKVWFYVUNaM0piZnJadzh2UHplVU1Yb3NVcHFMcTg4ekJJZkEvbDcrZGorQVNFcit5bXRETEtvU2pJeFRneEUwTytaVHgwK05LQ09DdldMRnkrTkViQnc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.0/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnRzdEdCZ1ZnK2JQVFZoMkp6Y25EQURlUHRpWXhlQTliWncyWFNKZGxBUFFkSE5EQy9vZjdwQ2N0WGM1V3AxZHFmZDZWUFRNS1hRRGdiNkRkcWx6dWdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTUxMzA1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjEKdC9VbkxudnAyVWhyVmNVMGRwNU5FMTZnTlFUTG5xbEh4bVphZU5jSU1MUDJBREpUUHBIODk1SjhKMWlybXhCTHA1NER0bmRuMkxyS0l0MlNmOHRnQXc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.1/Carbon_universal.app.tar.gz"
     }
   }
 }
