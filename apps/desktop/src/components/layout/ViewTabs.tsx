@@ -109,14 +109,12 @@ type Item = {
   overlay?: React.ReactNode;
   /// Another conversation's tab sharing the row (`SiblingTab`).
   sibling?: boolean;
-  /// Never dragged: the Atom's tab, which leads its row.
-  pinned?: boolean;
 };
 
 /// A tab of another conversation in this row: the Atoms page's Atom and task
 /// tabs around the one on screen. Numbered and stepped with the row's own tabs;
 /// dragging one moves it among the conversations, never among this one's views.
-export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close" | "pinned"> & { key: string };
+export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close"> & { key: string };
 
 /// The conversations sharing the row: those drawn before this one's tabs and
 /// those after, and where a dragged one lands, as an index into
@@ -479,7 +477,7 @@ export default function ViewTabs({
           rename={item.rename}
           onClose={item.close && (() => closeAt(i))}
           onDuplicate={item.duplicate}
-          onPointerDown={item.pinned ? undefined : (e) => drag.start(e, i)}
+          onPointerDown={(e) => drag.start(e, i)}
           transform={drag.offset(i)}
           held={drag.drag?.from === i}
           gliding={!!drag.drag && drag.drag.from !== i}

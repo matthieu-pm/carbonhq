@@ -66,15 +66,21 @@ describe("atom tabs", () => {
     expect(openAtomTab(lit, "a")).toBe(lit);
   });
 
-  it("closing the lit task tab hands over to the right, else the left", () => {
+  it("closing the lit task tab goes back to its Atom's row", () => {
     let s = openAtomTab(EMPTY_ATOM_TABS, "a");
     s = openTaskTab(s, "t1");
     s = openTaskTab(s, "t2");
     s = activateAtomTab(s, "task:t1");
     s = closeAtomTab(s, "task:t1");
+    expect(s.active).toBe("atom:a");
+    expect(s.tabs.map((t) => t.id)).toEqual(["atom:a", "task:t2"]);
+  });
+
+  it("with no Atom left, closing the lit task hands over to the right, else the left", () => {
+    let s: AtomTabsState = { tabs: [{ kind: "task", id: "task:t1", sessionId: "t1" }, { kind: "task", id: "task:t2", sessionId: "t2" }], active: "task:t1" };
+    s = closeAtomTab(s, "task:t1");
     expect(s.active).toBe("task:t2");
-    s = closeAtomTab(s, "task:t2");
-    expect(s).toEqual({ tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }], active: "atom:a" });
+    expect(closeAtomTab(s, "task:t2")).toEqual({ tabs: [], active: null });
   });
 
   it("closing a tab off screen keeps the lit one", () => {
@@ -93,14 +99,14 @@ describe("atom tabs", () => {
     expect(ids(moveAtomTab(s, "atom:a", 99))).toEqual(["task:t1", "task:t2", "atom:a"]);
   });
 
-  it("drops a settled or deleted task, handing the lit tab over", () => {
+  it("drops a settled or deleted task, going back to its Atom", () => {
     let s = openAtomTab(EMPTY_ATOM_TABS, "a");
     s = openTaskTab(s, "t1");
     s = openTaskTab(s, "t2");
     s = activateAtomTab(s, "task:t1");
     s = reconcileAtomTabs(s, ["a"], new Set(["t2"]));
     expect(ids(s)).toEqual(["atom:a", "task:t2"]);
-    expect(s.active).toBe("task:t2");
+    expect(s.active).toBe("atom:a");
   });
 
   it("switches a deleted Atom's tab to the first Atom left, in place", () => {

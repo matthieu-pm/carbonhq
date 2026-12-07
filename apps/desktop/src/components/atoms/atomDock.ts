@@ -31,20 +31,16 @@ export function newAtomDock(session: string, open = true): AtomDock {
   };
 }
 
-/// Every tool an Atom offers, in the session row's order. All of them, always:
-/// a session hides a tool with nothing in it, but an Atom's tools are its whole
-/// way into a page or a document, so each draws an empty state instead.
+/// The tools an Atom's pane can hold. An Atom has no repository work of its
+/// own, so Changes, PR and Issues are its tasks' alone. Plan stays for a plan
+/// card's View plan, with no button of its own.
 export const ATOM_TOOLS: readonly PanelTab[] = tabOrder({
-  pr: true, docs: true, design: true, issue: true, more: true, plan: true,
-});
+  pr: false, docs: true, design: true, issue: false, more: true, plan: true,
+}).filter((tab) => tab !== "changes");
 
-/// The titlebar's buttons: the session's row with the Atom's own first —
-/// Changes and Terminal lead, More ends it, as a session's header draws them.
-export const ATOM_TOOL_BUTTONS: readonly AtomPaneTab[] = [
-  "atom", "changes", "terminal",
-  ...ATOM_TOOLS.filter((tab) => tab !== "changes" && tab !== "more"),
-  "more",
-];
+/// The titlebar's buttons. No Atom button: the chat's name pill opens that
+/// panel.
+export const ATOM_TOOL_BUTTONS: readonly AtomPaneTab[] = ["terminal", "browser", "design", "docs", "more"];
 
 export function showAtomTab(dock: AtomDock, tab: AtomPaneTab): AtomDock {
   if (tab === "terminal") return { ...dock, open: true, active: "terminal", terminals: true };

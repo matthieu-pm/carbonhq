@@ -267,7 +267,7 @@ function Demo() {
             terminal={atom && dock && (
               <AtomTools key={`${atom.id}:${atom.sessionId}`} atom={atom} dock={dock} onDock={changeDock}
                 pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
-                item={null} rail={rail} mainHost={mainHost} viewsHost={viewsHost} visible projects={[]} onStopTask={openSession} onUnlinkIssue={() => {}}
+                item={null} rail={rail} mainHost={mainHost} viewsHost={viewsHost} visible projects={[]} onStopTask={openSession}
                 details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />} />
             )}
             footer={null}

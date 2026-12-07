@@ -11,15 +11,11 @@ import PlanPanel from "@/components/PlanPanel";
 import { PANEL_LABELS, type PanelTab } from "@/components/RightPanel";
 import { openIsFor, refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
 import { PageHotkeys, useHotkey } from "@/hooks/useHotkey";
-import { useSessionIssues } from "@/hooks/useIssues";
-import { usePullRequest } from "@/hooks/usePullRequest";
 import type { PaneState } from "@/hooks/useSessions";
-import { useWorkStatus } from "@/hooks/useWorkStatus";
 import { Button } from "@/components/ui/button";
 import type { TerminalControls } from "@/components/terminal/TerminalPane";
 import { activateTab, closeBlankTab, closeTab, navigate, setPendingTab, useBlankTabs, useBrowserTabs } from "@/lib/browser";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
-import { changeRange, lastToolResult } from "@/lib/changes";
 import { isTerminalView, terminalLabel, terminalView } from "@/lib/sessionDock";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import type { AgentEvent, Project, SessionIndexItem } from "@/types/events";
@@ -32,10 +28,7 @@ import {
 import type { Atom, AtomPresence } from "./types";
 
 const TerminalPane = lazy(() => import("@/components/terminal/TerminalPane"));
-const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
-const IssuePanel = lazy(() => import("@/components/IssuePanel"));
-const PrPanel = lazy(() => import("@/components/PrPanel"));
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
 const CanvasEditor = lazy(() => import("@/components/canvases/sdk/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
 
@@ -78,7 +71,7 @@ function Empty({ children }: { children: ReactNode }) {
 
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
-  atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask, onUnlinkIssue,
+  atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -104,12 +97,10 @@ export default function AtomTools({
   details: ReactNode;
   projects: Project[];
   onStopTask: (taskId: string) => void;
-  onUnlinkIssue: (sessionId: string, key: string) => void;
 }) {
   const sessionId = atom.sessionId;
   const session = pane.session;
   const events = session?.events ?? NO_EVENTS;
-  const cwd = session?.cwd ?? item?.cwd ?? atom.folder;
   const open = visible && dock.open;
   const shownSide = (tab: AtomPaneTab) => open && dock.active === tab;
   const shownMain = (tab: AtomPaneTab) => visible && dock.main === tab;
@@ -120,12 +111,6 @@ export default function AtomTools({
   const [fullTerminalHost, setFullTerminalHost] = useState<HTMLDivElement | null>(null);
   const fullShell = dock.fullTerminals.find((shell) => terminalView(shell.id) === dock.main);
 
-  // An Atom's folder is usually no repository, and then git reports no branch:
-  // PR says so rather than asking GitHub about a branch that does not exist.
-  const { status: work } = useWorkStatus(cwd, pane.busy);
-  const pullRequests = usePullRequest(cwd, work?.branch ?? null, shown("pr"));
-  const issues = session?.issues ?? item?.issues ?? [];
-  const issueData = useSessionIssues(issues, shown("issue"));
   const { docs, activePath, opened, openedBy } = useDocs(sessionId);
   const activeDoc = docs.find((doc) => doc.path === activePath) ?? null;
   // A markdown link clicked in this Atom's chat brings Docs forward, as in a
@@ -143,16 +128,10 @@ export default function AtomTools({
   );
   const media = useMemo(() => sessionMedia(events), [events]);
   const backgroundTasks = [...pane.liveTaskIds].some((id) => !commandTaskIds.has(id));
-  const latestRange = useMemo(() => changeRange(events, session?.tailBaseline, "latest"), [events, session?.tailBaseline]);
-  // The keys `App` gives a session's diff: turns ended, and that plus the newest tool result.
-  const turns = useMemo(() => String(events.filter((e) => e.payload.type === "turn_completed").length), [events]);
-  const lastTool = useMemo(() => lastToolResult(events), [events]);
   const canvas = (session?.canvases ?? item?.canvases ?? []).find((file) => !file.archived);
 
   const refresh = (tab: AtomPaneTab | null) =>
-    tab === "pr" ? { onRefresh: pullRequests.refresh, loading: pullRequests.loading }
-    : tab === "issue" ? { onRefresh: issueData.refresh, loading: issueData.loading }
-    : tab === "docs" && activeDoc ? { onRefresh: () => refreshActiveDoc(sessionId), loading: activeDoc.body.status === "loading" }
+    tab === "docs" && activeDoc ? { onRefresh: () => refreshActiveDoc(sessionId), loading: activeDoc.body.status === "loading" }
     : null;
 
   // The session rail's chords, aimed at this pane. The Atom page suspends the
@@ -197,16 +176,10 @@ export default function AtomTools({
       case "browser":
         return <BrowserPane sessionId={sessionId} active={shown("browser")}
           mode={dock.full.includes("browser") ? "full" : "panel"} />;
-      case "pr":
-        return <PrPanel branch={work?.branch ?? null} cwd={cwd} {...pullRequests}
-          noBranch="This Atom's folder is not on a git branch, so it has no pull request." />;
       case "docs":
         return docs.length ? <DocsPanel sessionId={sessionId} active={shown("docs")} /> : <Empty>No documents open.</Empty>;
       case "plan":
         return <PlanPanel sessionId={sessionId} />;
-      case "issue":
-        return <IssuePanel sessionId={sessionId} issues={issues} onUnlink={onUnlinkIssue} {...issueData}
-          none="No issue on this Atom." />;
       case "design":
         return canvas
           ? <EmbeddedCanvas.Provider value={true}>
@@ -219,10 +192,8 @@ export default function AtomTools({
               subagents={{ runs: subagents, selectedId: dock.subagentId, resultByCallId, live: pane.busy || backgroundTasks,
                 onSelect: (id) => onDock((d) => ({ ...d, subagentId: id })), onStopTask }} />
           : <Empty>No task list, pictures or background tasks yet.</Empty>;
-      case "changes":
-        return <ChangesView cwd={cwd} active={shown("changes")} compact={dock.side.includes("changes")}
-          latestRange={latestRange} summaryDiff={null} revision={turns} writeRevision={`${lastTool}:${turns}`}
-          busy={pane.busy} notRepo="This Atom's folder is not a git repository." />;
+      default:
+        return null;
     }
   };
   const openTool = (tab: PanelTab) => onDock((d) => showAtomTool(d, tab));

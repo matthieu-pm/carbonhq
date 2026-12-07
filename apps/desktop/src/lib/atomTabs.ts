@@ -103,7 +103,10 @@ export function closeAtomTab(state: AtomTabsState, id: string): AtomTabsState {
   if (at === -1) return state;
   const tabs = state.tabs.filter((t) => t.id !== id);
   if (state.active !== id) return { ...state, tabs };
-  return { tabs, active: (tabs[at] ?? tabs[at - 1])?.id ?? null };
+  // A lit task drew its own row, so the reader goes back to its Atom's rather
+  // than into a neighbour they could not see.
+  const atom = tabs.find((t) => t.kind === "atom");
+  return { tabs, active: (atom ?? tabs[at] ?? tabs[at - 1])?.id ?? null };
 }
 
 export function activateAtomTab(state: AtomTabsState, id: string): AtomTabsState {
