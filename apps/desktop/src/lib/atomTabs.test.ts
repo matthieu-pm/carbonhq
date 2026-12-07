@@ -11,6 +11,7 @@ import {
   openTaskTab,
   reconcileAtomTabs,
   lendSelection,
+  liveTaskTabs,
   sessionTabsPlace,
   settleLoan,
   type AtomTabsState,
@@ -169,5 +170,26 @@ describe("the session's view tabs", () => {
     expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("column");
     expect(sessionTabsPlace(true, activeAtomTab(atom))).toBe("none");
     expect(sessionTabsPlace(true, null)).toBe("none");
+  });
+});
+
+describe("the active list the strip prunes against", () => {
+  const item = (sessionId: string, archived = false) => ({ sessionId, archived });
+
+  it("keeps the tasks still active and drops the settled", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = openTaskTab(s, "t2");
+    const live = liveTaskTabs(s, [item("chat"), item("t1"), item("t2", true)]);
+    expect(live).toEqual(new Set(["t1"]));
+    expect(ids(reconcileAtomTabs(s, ["a"], live))).toEqual(["atom:a", "task:t1"]);
+  });
+
+  it("closes nothing while the list is unread, as after the sidebar flips to settled", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "new");
+    expect(liveTaskTabs(s, null)).toBeNull();
+    expect(liveTaskTabs(s, [])).toBeNull();
+    expect(reconcileAtomTabs(s, ["a"], liveTaskTabs(s, null))).toBe(s);
   });
 });

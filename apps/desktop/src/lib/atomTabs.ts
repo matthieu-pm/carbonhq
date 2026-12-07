@@ -92,6 +92,18 @@ export function reconcileAtomTabs(
   return next;
 }
 
+/// The open task tabs whose session is still on the active list, for
+/// `reconcileAtomTabs`. Null while the list counts as unread: not read for
+/// this stint, or empty, since an Atom's own chat is always on it.
+export function liveTaskTabs(
+  state: AtomTabsState,
+  items: readonly { sessionId: string; archived?: boolean }[] | null,
+): Set<string> | null {
+  if (!items?.length) return null;
+  const live = new Set(items.filter((i) => !i.archived).map((i) => i.sessionId));
+  return new Set(state.tabs.flatMap((t) => (t.kind === "task" && live.has(t.sessionId) ? [t.sessionId] : [])));
+}
+
 /// Reads whatever a previous build wrote, keeping only tabs this one can draw.
 /// A bad entry costs that tab, never the strip. With nothing saved, the Atom
 /// the page last showed opens as the one tab.

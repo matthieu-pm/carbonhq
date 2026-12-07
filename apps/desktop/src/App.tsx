@@ -43,6 +43,9 @@ const SettingsNavigation = lazy(() => import("@/components/SettingsPage").then(m
 /// How far the titlebar's tabs start past the separator over the sidebar's
 /// edge. Flush, the lit tab's pill was drawn over the line and hid it.
 const TABS_PAST_SEPARATOR = 8;
+/// Stands in for the active list until it has been read, one object so the
+/// memos keyed on it hold.
+const NO_ITEMS: SessionIndexItem[] = [];
 const IssuePanel = lazy(() => import("@/components/IssuePanel"));
 const PageMentionPicker = lazy(() => import("@/components/spaces/PageMentionPicker"));
 const SpacesView = lazy(() => import("@/components/spaces/SpacesView"));
@@ -129,7 +132,7 @@ import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
-import { activeAtomTab, closeAtomTab, editAtomTabs, lendSelection, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
+import { activeAtomTab, closeAtomTab, editAtomTabs, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -754,7 +757,7 @@ function App() {
   const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
   const atoms = useAtoms(atomsOpen, indexSide === false);
   // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
-  const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
+  const atomItems = indexSide === false ? sessionIndexItems : atoms.active ?? NO_ITEMS;
   const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
   const atomSessionIds = useMemo(() => new Set(atomSessionKey.split("\n").filter(Boolean)), [atomSessionKey]);
   useEffect(() => {
@@ -1446,12 +1449,8 @@ function App() {
   // the active list counts as read once it holds anything — an Atom's own chat
   // is always on it. A layout effect, so an empty strip never paints.
   const atomRosterKey = atoms.inventory ? atoms.inventory.atoms.map((a) => a.id).join("\n") : null;
-  const liveAtomTaskKey = atomItems.length
-    ? atomTabs.tabs
-        .filter((t) => t.kind === "task" && atomItems.some((i) => i.sessionId === t.sessionId && !i.archived))
-        .map((t) => (t.kind === "task" ? t.sessionId : ""))
-        .join("\n")
-    : null;
+  const liveAtomTasks = liveTaskTabs(atomTabs, indexSide === false ? sessionIndexItems : atoms.active);
+  const liveAtomTaskKey = liveAtomTasks && [...liveAtomTasks].join("\n");
   useLayoutEffect(() => {
     const split = (key: string) => key.split("\n").filter(Boolean);
     editAtomTabs((s) =>
