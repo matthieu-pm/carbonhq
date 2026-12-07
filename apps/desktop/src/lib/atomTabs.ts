@@ -163,15 +163,29 @@ export function lendSelection(loan: SelectionLoan, task: string, current: TasksS
 }
 
 /// Whether the Tasks selection goes back, once no task tab holds the column
-/// (`held` false: an Atom's chat lit, or the page left). Only where the
-/// selection is still the lent task: anything else means the way out chose a
-/// session of its own — a notice, a link, ⌘N — and that wins.
-export function settleLoan(loan: SelectionLoan, held: boolean, selected: string | null): {
+/// (`held` false: an Atom's chat lit, or the page left). It goes back where the
+/// selection is still the lent task, or where the lent task is gone (`taskGone`:
+/// deleted or settled) and its removal left nothing selected, since deleting
+/// the selected session falls back to a new task on its own. Anything else
+/// means the way out chose for itself — a notice, a link, ⌘N — and that wins.
+export function settleLoan(loan: SelectionLoan, held: boolean, selected: string | null, taskGone = false): {
   loan: SelectionLoan;
   restore: TasksSelection | null;
 } {
   if (!loan || held) return { loan, restore: null };
-  return { loan: null, restore: selected === loan.task ? loan.from : null };
+  const lent = selected === loan.task || (taskGone && selected === null);
+  return { loan: null, restore: lent ? loan.from : null };
+}
+
+/// What giving the selection back does. A draft comes back with its own
+/// controls, read before it reopens: reopened first, it would take the
+/// preferences a new task starts from and save them over the draft's picks.
+/// A draft deleted while lent falls back to a plain new task.
+export type GiveBack<D> = { kind: "session"; sessionId: string } | { kind: "draft"; draft: D } | { kind: "new" };
+export function giveBack<D>(from: TasksSelection, getDraft: (id: string) => D | undefined): GiveBack<D> {
+  if (from.session) return { kind: "session", sessionId: from.session };
+  const draft = from.draft ? getDraft(from.draft) : undefined;
+  return draft ? { kind: "draft", draft } : { kind: "new" };
 }
 
 /// Where the session's own view tabs (Chat, Diff, Files, pages) are drawn: the

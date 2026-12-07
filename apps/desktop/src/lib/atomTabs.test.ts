@@ -4,6 +4,7 @@ import {
   activateAtomTab,
   activeAtomTab,
   closeAtomTab,
+  giveBack,
   coerceAtomTabs,
   EMPTY_ATOM_TABS,
   moveAtomTab,
@@ -154,6 +155,21 @@ describe("the Tasks page's selection", () => {
     expect(settleLoan(loan, false, "t1").restore).toEqual({ session: null, draft: "d1" });
   });
 
+  it("comes back when the borrowed task is deleted or settled", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    // Deleting the selected task resets to a new task; that reset is not a pick.
+    expect(settleLoan(loan, false, null, true)).toEqual({ loan: null, restore: tasks });
+    // A plain close with the task still selected comes back as before.
+    expect(settleLoan(loan, false, "t1", false).restore).toEqual(tasks);
+  });
+
+  it("still gives way to explicit navigation when the task is gone", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, false, "x", true).restore).toBeNull();
+    // ⌘N with the task still there.
+    expect(settleLoan(loan, false, null, false).restore).toBeNull();
+  });
+
   it("gives way to a way out that picked a session of its own", () => {
     const loan = lendSelection(null, "t1", tasks);
     expect(settleLoan(loan, false, "x")).toEqual({ loan: null, restore: null });
@@ -191,5 +207,24 @@ describe("the active list the strip prunes against", () => {
     expect(liveTaskTabs(s, null)).toBeNull();
     expect(liveTaskTabs(s, [])).toBeNull();
     expect(reconcileAtomTabs(s, ["a"], liveTaskTabs(s, null))).toBe(s);
+  });
+});
+
+describe("giving the selection back", () => {
+  type Draft = { id: string; harness: string; model: string };
+  const saved: Draft = { id: "d1", harness: "pi", model: "saved-model" };
+  const drafts = new Map([[saved.id, saved]]);
+
+  it("reopens a draft with its own controls, not the preferences", () => {
+    expect(giveBack({ session: null, draft: "d1" }, (id) => drafts.get(id))).toEqual({ kind: "draft", draft: saved });
+  });
+
+  it("falls back to a new task when the draft was deleted while lent", () => {
+    expect(giveBack({ session: null, draft: "gone" }, (id) => drafts.get(id))).toEqual({ kind: "new" });
+    expect(giveBack({ session: null, draft: null }, (id) => drafts.get(id))).toEqual({ kind: "new" });
+  });
+
+  it("selects the session Tasks had", () => {
+    expect(giveBack({ session: "s", draft: null }, () => undefined)).toEqual({ kind: "session", sessionId: "s" });
   });
 });

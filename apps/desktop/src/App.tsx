@@ -132,7 +132,7 @@ import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
-import { activeAtomTab, closeAtomTab, editAtomTabs, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
+import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -1413,6 +1413,9 @@ function App() {
   const selectionLoan = useRef<SelectionLoan>(null);
   const showAtomTask = (sessionId: string) => {
     selectionLoan.current = lendSelection(selectionLoan.current, sessionId, { session: selectedSessionId, draft: openDraftId });
+    // Closed in the same batch as the select: left open for a commit, the
+    // draft autosave would write the task's controls over the draft's picks.
+    setOpenDraftId(null);
     if (sessionId !== selectedSessionId) void selectAndLeaveCrew(sessionId);
   };
   const pickAtomTab = (tab: AtomTab) => {
@@ -1474,14 +1477,22 @@ function App() {
   // the lent task on it.
   const loanHeld = atomsOpen && !!atomTaskId;
   useLayoutEffect(() => {
-    const { loan, restore } = settleLoan(selectionLoan.current, loanHeld, selectedSessionId);
+    const lent = selectionLoan.current;
+    // Gone only by a list that has been read, or an unread one would read as a
+    // delete and undo a ⌘N.
+    const list = indexSide === false ? sessionIndexItems : atoms.active;
+    const taskGone = !!lent && !!list?.length && !list.some((i) => i.sessionId === lent.task && !i.archived);
+    const { loan, restore } = settleLoan(lent, loanHeld, selectedSessionId, taskGone);
     selectionLoan.current = loan;
     if (!restore) return;
-    if (restore.session) void selectAndLeaveCrew(restore.session);
-    else {
-      handleNewSession();
-      if (restore.draft) setOpenDraftId(restore.draft);
-    }
+    const back = giveBack(restore, getDraft);
+    if (back.kind === "session") return void selectAndLeaveCrew(back.sessionId);
+    if (back.kind === "new") return handleNewSession();
+    // `openDraft`'s steps, minus leaving the page.
+    restoreDraftControls(back.draft);
+    showNewTaskComposer();
+    writeDraft(draftKey(back.draft.id), back.draft.prompt);
+    setOpenDraftId(back.draft.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loanHeld, selectedSessionId]);
   const atomStates = (atoms.inventory?.atoms ?? []).map(atom => {
