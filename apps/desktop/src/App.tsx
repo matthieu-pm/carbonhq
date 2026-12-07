@@ -131,7 +131,7 @@ import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { activeAtomTab, atomTabId, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, moveTaskTab, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, rowAtom, rowTasks, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type AtomTaskTab, type SelectionLoan } from "@/lib/atomTabs";
+import { activeAtomTab, atomTabId, claimTaskOwners, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, moveTaskTab, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, rowAtom, rowTasks, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type AtomTaskTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -1471,16 +1471,24 @@ function App() {
   const atomRosterKey = atoms.inventory ? atoms.inventory.atoms.map((a) => a.id).join("\n") : null;
   const liveAtomTasks = liveTaskTabs(atomTabs, indexSide === false ? sessionIndexItems : atoms.active);
   const liveAtomTaskKey = liveAtomTasks && [...liveAtomTasks].join("\n");
+  // Owners readable so far of task tabs saved without one, and the lit task's,
+  // whose Atom must hold the row: `claimTaskOwners` runs again as each lands.
+  const ownerKey = atomTabs.tabs
+    .flatMap((t) => (t.kind === "task" && (!t.atomId || t.id === atomTabs.active)
+      ? [`${t.sessionId}=${t.atomId ?? ownerAtom(t.sessionId)?.id ?? ""}`] : []))
+    .join("\n");
   useLayoutEffect(() => {
     const split = (key: string) => key.split("\n").filter(Boolean);
+    const owners = new Map(split(ownerKey).map((pair) => pair.split("=") as [string, string]));
+    const roster = atomRosterKey === null ? null : split(atomRosterKey);
     editAtomTabs((s) =>
-      reconcileAtomTabs(
-        s,
-        atomRosterKey === null ? null : split(atomRosterKey),
-        liveAtomTaskKey === null ? null : new Set(split(liveAtomTaskKey)),
+      claimTaskOwners(
+        reconcileAtomTabs(s, roster, liveAtomTaskKey === null ? null : new Set(split(liveAtomTaskKey))),
+        (id) => owners.get(id) || null,
+        roster,
       ),
     );
-  }, [atomRosterKey, liveAtomTaskKey]);
+  }, [atomRosterKey, liveAtomTaskKey, ownerKey]);
   // However the task tab came to be lit — the page opened onto it, a restart,
   // a close handing over — the column shows its session.
   useEffect(() => {

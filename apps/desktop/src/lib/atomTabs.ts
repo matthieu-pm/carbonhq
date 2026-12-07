@@ -156,6 +156,32 @@ export function reconcileAtomTabs(
   return next;
 }
 
+/// Gives every task tab its Atom once `ownerOf` knows it, and puts the lit
+/// task's Atom in the Atom tab, so its crumb, its row and a close all name the
+/// one that started it. A strip saved before task tabs carried an Atom keeps
+/// whichever Atom tab it had, which need not be the task's. An owner not known
+/// yet — the roster or the index still unread — is left for a later call.
+/// The row moves only to an Atom on `atoms`, the roster read so far, or a
+/// deleted Atom's task would take back the tab `reconcileAtomTabs` handed on.
+export function claimTaskOwners(
+  state: AtomTabsState,
+  ownerOf: (sessionId: string) => string | null,
+  atoms: readonly string[] | null,
+): AtomTabsState {
+  let claimed = false;
+  const tabs = state.tabs.map((t) => {
+    if (t.kind !== "task" || t.atomId) return t;
+    const owner = ownerOf(t.sessionId);
+    if (!owner) return t;
+    claimed = true;
+    return { ...t, atomId: owner };
+  });
+  const next = claimed ? { ...state, tabs } : state;
+  const lit = activeAtomTab(next);
+  if (lit?.kind !== "task" || !lit.atomId || rowAtom(next) === lit.atomId || !atoms?.includes(lit.atomId)) return next;
+  return { ...openAtomTab(next, lit.atomId), active: next.active };
+}
+
 /// The open task tabs whose session is still on the active list, for
 /// `reconcileAtomTabs`. Null while the list counts as unread: not read for
 /// this stint, or empty, since an Atom's own chat is always on it.

@@ -4,6 +4,7 @@ import {
   activateAtomTab,
   returnsToLoan,
   activeAtomTab,
+  claimTaskOwners,
   closeAtomTab,
   giveBack,
   coerceAtomTabs,
@@ -340,5 +341,58 @@ describe("each Atom's row", () => {
   it("keeps a task's Atom through a save", () => {
     const s = openTaskTab(openAtomTab(EMPTY_ATOM_TABS, "a"), "t1", "a");
     expect(coerceAtomTabs(JSON.parse(JSON.stringify(s)))).toEqual(s);
+  });
+  describe("a strip saved before task tabs knew their Atom", () => {
+    const legacy = { tabs: [{ kind: "atom", atomId: "A" }, { kind: "atom", atomId: "B" }, { kind: "task", sessionId: "bt" }], active: "task:bt" };
+    const owners: Record<string, string> = { bt: "B" };
+    const ownerOf = (id: string) => owners[id] ?? null;
+    const roster = ["A", "B"];
+    const restored = () => claimTaskOwners(coerceAtomTabs(legacy), ownerOf, roster);
+
+    it("gives the lit task to its own Atom, not the first one saved", () => {
+      const s = restored();
+      expect(rowAtom(s)).toBe("B");
+      expect(s.active).toBe("task:bt");
+      expect(s.tabs).toEqual([{ kind: "atom", id: "atom:B", atomId: "B" }, { kind: "task", id: "task:bt", sessionId: "bt", atomId: "B" }]);
+      expect(rowTasks(s, "B", () => null).map((t) => t.sessionId)).toEqual(["bt"]);
+    });
+
+    it("waits for an owner it cannot read yet", () => {
+      const s = coerceAtomTabs(legacy);
+      expect(claimTaskOwners(s, () => null, null)).toBe(s);
+      expect(claimTaskOwners(s, () => null, roster)).toBe(s);
+      // The index read first: the owner is kept, the row waits for the roster.
+      const owned = claimTaskOwners(s, ownerOf, null);
+      expect(rowAtom(owned)).toBe("A");
+      expect(rowAtom(claimTaskOwners(owned, () => null, roster))).toBe("B");
+    });
+
+    it("returns to the task's Atom with the task still in its row", () => {
+      const back = openAtomTab(restored(), "B");
+      expect(back.active).toBe("atom:B");
+      expect(rowTasks(back, "B", () => null).map((t) => t.sessionId)).toEqual(["bt"]);
+    });
+
+    it("lands on the task's Atom when the task closes", () => {
+      expect(closeAtomTab(restored(), "task:bt")).toEqual({ tabs: [{ kind: "atom", id: "atom:B", atomId: "B" }], active: "atom:B" });
+    });
+
+    it("keeps the owner through another save and load", () => {
+      const again = coerceAtomTabs(JSON.parse(JSON.stringify(restored())));
+      expect(claimTaskOwners(again, () => null, roster)).toBe(again);
+      expect(rowAtom(again)).toBe("B");
+      expect(again.tabs.find((t) => t.kind === "task")).toMatchObject({ atomId: "B" });
+    });
+
+    it("leaves a strip whose lit task already sits in its Atom's row alone", () => {
+      const s = restored();
+      expect(claimTaskOwners(s, ownerOf, roster)).toBe(s);
+    });
+
+    it("never hands the row back to a deleted Atom", () => {
+      const s = reconcileAtomTabs(restored(), ["A"], new Set(["bt"]));
+      expect(rowAtom(s)).toBe("A");
+      expect(claimTaskOwners(s, ownerOf, ["A"])).toBe(s);
+    });
   });
 });
