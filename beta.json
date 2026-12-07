@@ -1,15 +1,15 @@
 {
-  "version": "0.32.7",
-  "notes": "### New\n\n- **Tabs in Atom chats.** Other Atoms' chats and the tasks an Atom started open as tabs along the top, so you can switch between them without leaving the Atoms page. A task tab shows the whole task, with its Chat, Changes, Files and Browser views. Tabs stay open across restarts, and close when their task is settled or deleted.\n- **Atom chats get the same side pane as tasks.** The Atom's details are its first tab, beside Changes, Files and Browser. ⌘T opens a browser tab there.\n\n### Improved\n\n- **Canvas PDFs match the canvas.** Pages come out at the frame's real size, with text and frames on their own pages and no extra blank ones. Soft shadows print soft instead of as grey boxes, and gradient text prints in its colour.\n- **Icon buttons explain themselves on hover** with a tooltip, and screen readers read their names.\n\n### Fixed\n\n- **⌘W closes one thing at a time.** In an Atom chat or a task tab, it closes the open browser page first, and the conversation only once the browser has nothing left.\n- **A draft keeps its model, agent and effort** when you open a task from an Atom and come back to it.\n- **Task tabs no longer close by themselves** when the sidebar switches to settled sessions.\n- **A link inside a task tab** opens in its own tab, instead of swapping the task under a tab still named for the first one.\n- **The Atom's avatar no longer goes blank** while it thinks.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-07T15:24:06.004Z",
+  "version": "0.32.8",
+  "notes": "### Improved\n\n- **Each Atom keeps its own tabs.** Switching Atoms brings back the tabs and view you left open on that one. Open full view moves a tab from the side pane into the main area, and Exit full view puts it back.\n- **The Atom's name floats over its chat.** Messages scroll behind it, and the first one clears it at the top. Click it to open the Atom's details.\n\n### Fixed\n\n- **The titlebar no longer jumps** when you switch between an Atom and its tasks.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-07T18:52:52.007Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm5HVGZ5NVdvaXBIbjdiWEszVkVmL3orcHVja1NselpVMkc1bzNIMUhMWkdodDl2U2NibDBSU3NnOXcvWmE2azdzbVB4bjh1a2cwYzRuWml2Sllhc0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjU3MDE3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjcKU00zQ0JnUStJcUV1WXF1UGxxR09oeFNDeFRzamZibjZUNFhmS0MxYTJsbGV2aFV0bW1FRXNWdS9iRVBmVFJIdVBvZG11TTJxMkd4bTRYWmwwZlpvRGc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmliRk9iZzBFMW9lNFpDdDYrKytOVkVBK0dRc3F6K2N3cVpNOUU2NEJTZ20xNlVZTnU5TEFCNVc3WWltMzlvdm9uZEE0Y0NPYSt0U0hLRWNRZ2Y2YWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5NTQyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjgKLzFBZS8xb0l4am16bVI3SCtTNmRDLzJnTzZqais4anArZmM4b3BVeWZLMWxvTW9YQXRZVE5TWU5aVDdSUWIzUjh2Uk90dnEvRTRoK1V5SE90VStzQWc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.8/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWm5HVGZ5NVdvaXBIbjdiWEszVkVmL3orcHVja1NselpVMkc1bzNIMUhMWkdodDl2U2NibDBSU3NnOXcvWmE2azdzbVB4bjh1a2cwYzRuWml2Sllhc0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjU3MDE3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjcKU00zQ0JnUStJcUV1WXF1UGxxR09oeFNDeFRzamZibjZUNFhmS0MxYTJsbGV2aFV0bW1FRXNWdS9iRVBmVFJIdVBvZG11TTJxMkd4bTRYWmwwZlpvRGc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmliRk9iZzBFMW9lNFpDdDYrKytOVkVBK0dRc3F6K2N3cVpNOUU2NEJTZ20xNlVZTnU5TEFCNVc3WWltMzlvdm9uZEE0Y0NPYSt0U0hLRWNRZ2Y2YWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5NTQyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjgKLzFBZS8xb0l4am16bVI3SCtTNmRDLzJnTzZqais4anArZmM4b3BVeWZLMWxvTW9YQXRZVE5TWU5aVDdSUWIzUjh2Uk90dnEvRTRoK1V5SE90VStzQWc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.8/Carbon_universal.app.tar.gz"
     }
   }
 }
