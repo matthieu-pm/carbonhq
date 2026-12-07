@@ -184,6 +184,39 @@ try {
   assert.equal(shadowPage.masked, false, "a shadow is painted through a soft mask");
   const shadowDiff = await pdfkitDifference(shadowPdf, shadowPng);
   if (shadowDiff !== null) assert.ok(shadowDiff < 0.02, `PDFKit draws the shadows ${(shadowDiff * 100).toFixed(1)}% off the PNG`);
+  // Each card below is a frame of soft shadows PDFKit must draw as the PNG does.
+  const cards = [];
+  const card = inner => {
+    const id = run(["layer", "html", capturePage, "--markup",
+      `<div style="display:block;width:400px;height:300px;background:#f4f3ef">${inner}</div>`]).data.ids[0];
+    run(["layer", "move", id, String(800 * cards.length), "7200"]);
+    cards.push(id);
+    return [id, run(["read"]).data.elements.filter(l => l.parent === id).map(l => l.id)];
+  };
+  const matchesPng = async (id, name, what) => {
+    const pdf = path.join(home, name + ".pdf"), png = path.join(home, name + ".png");
+    run(["export", id, "--format", "pdf", "--out", pdf]);
+    run(["export", id, "--format", "png", "--out", png]);
+    const diff = await pdfkitDifference(pdf, png);
+    if (diff !== null) assert.ok(diff < 0.02, `PDFKit draws ${what} ${(diff * 100).toFixed(1)}% off the PNG`);
+  };
+  const soft = "box-shadow:0 20px 60px 10px rgba(0,0,0,0.7)";
+  const [hiddenCard, [hidden, faded]] = card(
+    `<div style="position:absolute;left:40px;top:60px;width:140px;height:120px;background:#2a2a2a;${soft}"></div>` +
+    `<div style="position:absolute;left:220px;top:60px;width:140px;height:120px;background:#2a2a2a;${soft}"></div>`);
+  run(["layer", "style", hidden, "display", "none"]);
+  run(["layer", "style", faded, "opacity", "0%"]);
+  await matchesPng(hiddenCard, "hidden", "the shadows of hidden layers");
+  // CSS paints the first shadow on top: the red glow covers the sharp blue ring listed after it.
+  const [orderCard] = card(
+    '<div style="position:absolute;left:100px;top:90px;width:200px;height:120px;background:#ffffff;' +
+    'box-shadow:0 0 6px 14px #e0201c, 0 0 0 14px #1c3fe0"></div>');
+  await matchesPng(orderCard, "order", "a blurred shadow over a sharp one");
+  // Two overlapping shadows on a half-opaque layer composite as one group, then take the opacity once.
+  const [fadedCard] = card(
+    '<div style="position:absolute;left:120px;top:90px;width:160px;height:100px;background:#ffffff;opacity:50%;' +
+    'box-shadow:0 0 30px 34px #000000, 0 10px 30px 34px #000000"></div>');
+  await matchesPng(fadedCard, "faded", "overlapping shadows on a half-opaque layer");
   run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);

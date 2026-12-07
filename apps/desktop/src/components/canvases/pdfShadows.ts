@@ -1,7 +1,7 @@
 // Chromium prints a blurred box-shadow as a fill seen through a luminosity soft mask, and PDFKit
 // (Preview, Quick Look) drops most of that mask: the fill shows as a grey box. A blurred element
-// prints as an image carrying its own alpha, which PDFKit keeps, so a PDF redraws each blurred
-// outer shadow as a blurred element behind its layer. Text and shapes stay vector.
+// prints as an image carrying its own alpha, which PDFKit keeps, so a PDF redraws the outer shadows
+// of any layer with a blurred one as elements behind it. Text and shapes stay vector.
 
 export type Shadow = { color: string; x: number; y: number; blur: number; spread: number; inset: boolean };
 type Corner = [number, number];
@@ -53,14 +53,21 @@ function transformed(style: CSSStyleDeclaration) {
   return style.transform !== "none" || style.rotate !== "none" || style.scale !== "none" || style.translate !== "none";
 }
 
-/** Replaces every blurred outer box-shadow under `root` with a blurred element painted just behind its layer. */
+/**
+ * Replaces the outer box-shadows of every layer under `root` that has a blurred one with elements
+ * painted just behind the layer, grouped so the layer's opacity and blend mode apply once, as CSS does.
+ */
 export function redrawShadows(root: HTMLElement) {
   for (const el of Array.from(root.querySelectorAll<HTMLElement>("[data-layer]"))) {
     const parent = el.parentElement;
     const style = getComputedStyle(el);
+    // No client rects means display:none on the layer or an ancestor; the replacement would draw anyway.
+    if (!parent || !el.getClientRects().length || style.visibility !== "visible" || parseFloat(style.opacity) === 0) continue;
     const shadows = parseShadows(style.boxShadow);
-    const blurred = shadows.filter((s): s is Shadow => typeof s !== "string" && !s.inset && s.blur > 0);
-    if (!parent || !blurred.length) continue;
+    const outer = shadows.filter((s): s is Shadow => typeof s !== "string" && !s.inset);
+    // Every outer shadow moves, sharp ones too, or a sharp one left on the layer paints over a blurred
+    // one listed before it.
+    if (!outer.some(s => s.blur > 0)) continue;
     const width = parseFloat(style.width), height = parseFloat(style.height);
     // Measured from layout so a fractional position survives; a transform in the chain makes the
     // rectangles disagree with layout, so that case falls back to whole-pixel offsets.
@@ -69,19 +76,26 @@ export function redrawShadows(root: HTMLElement) {
     for (let node: HTMLElement | null = el; node && node !== root; node = node.parentElement)
       if (transformed(getComputedStyle(node))) chain = true;
     if (!chain) {
-      const box = el.getBoundingClientRect(), outer = parent.getBoundingClientRect();
-      left = box.left - outer.left - parent.clientLeft;
-      top = box.top - outer.top - parent.clientTop;
+      const box = el.getBoundingClientRect(), frame = parent.getBoundingClientRect();
+      left = box.left - frame.left - parent.clientLeft;
+      top = box.top - frame.top - parent.clientTop;
     }
     const radii = cornerRadii(
       [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius],
       width, height);
-    const [ox, oy] = style.transformOrigin.split(/\s+/).map(parseFloat);
-    el.style.boxShadow = shadows.filter(s => !blurred.includes(s as Shadow))
+    el.style.boxShadow = shadows.filter(s => !outer.includes(s as Shadow))
       .map(s => (typeof s === "string" ? s : shadowCss(s))).join(", ") || "none";
-    // CSS paints the first shadow on top, and each one inserted before the layer paints above the last.
-    for (const shadow of [...blurred].reverse()) {
-      const { color, x, y, blur, spread } = shadow;
+    // An outer shadow never reaches under its layer's border box, so a group beside the layer composites
+    // like one holding both.
+    const group = document.createElement("div");
+    Object.assign(group.style, {
+      position: "absolute", left: left + "px", top: top + "px", width: width + "px", height: height + "px",
+      boxSizing: "border-box", margin: "0", pointerEvents: "none",
+      transformOrigin: style.transformOrigin, rotate: style.rotate, scale: style.scale, translate: style.translate,
+      transform: style.transform, opacity: style.opacity, mixBlendMode: style.mixBlendMode,
+    });
+    // CSS paints the first shadow on top, so it is appended last.
+    for (const { color, x, y, blur, spread } of [...outer].reverse()) {
       const w = Math.max(0, width + 2 * spread), h = Math.max(0, height + 2 * spread);
       const grown = radii.map(([rh, rv]) => [rh > 0 ? Math.max(0, rh + spread) : 0, rv > 0 ? Math.max(0, rv + spread) : 0] as Corner);
       // An outer shadow never shows inside its layer's border box, even where the layer is see-through.
@@ -90,16 +104,14 @@ export function redrawShadows(root: HTMLElement) {
       const clip = `M${-reach} ${-reach}H${w + reach}V${h + reach}H${-reach}Z${hole}`;
       const div = document.createElement("div");
       Object.assign(div.style, {
-        position: "absolute", left: left - spread + "px", top: top - spread + "px", width: w + "px", height: h + "px",
-        boxSizing: "border-box", margin: "0", pointerEvents: "none", background: color,
+        position: "absolute", left: -spread + "px", top: -spread + "px", width: w + "px", height: h + "px",
+        boxSizing: "border-box", margin: "0", background: color,
         borderRadius: grown.map(([rh]) => rh + "px").join(" ") + " / " + grown.map(([, rv]) => rv + "px").join(" "),
-        filter: `blur(${blur / 2}px)`, clipPath: `path(evenodd, "${clip}")`,
-        transformOrigin: `${ox + spread}px ${oy + spread}px`,
-        rotate: style.rotate, scale: style.scale, translate: style.translate,
-        transform: `${style.transform === "none" ? "" : style.transform} translate(${x}px, ${y}px)`,
-        opacity: style.opacity, mixBlendMode: style.mixBlendMode, visibility: style.visibility,
+        filter: blur > 0 ? `blur(${blur / 2}px)` : "none", clipPath: `path(evenodd, "${clip}")`,
+        transform: `translate(${x}px, ${y}px)`,
       });
-      el.before(div);
+      group.append(div);
     }
+    el.before(group);
   }
 }
