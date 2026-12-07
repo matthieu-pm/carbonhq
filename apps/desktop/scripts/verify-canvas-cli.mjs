@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { pdfkitDifference } from "./pdfkitDiff.mjs";
 import { pdfPages } from "./pdfPages.mjs";
 
 const cli =
@@ -166,6 +167,23 @@ try {
     // Skia writes a background clipped to text as a soft mask, and prints most of it as a box over the glyphs.
     assert.equal(page.masked, false, `page ${index + 1} paints its text through a mask`);
   }
+  // Small soft shadows on rounded layers inside a clipped, rounded window, as on the C3 carousel.
+  const shadowed = run(["layer", "html", capturePage, "--markup",
+    '<div style="display:block;width:600px;height:400px;background:#e4e2dd">' +
+    '<div style="position:absolute;left:40px;top:30px;display:block;width:520px;height:340px;overflow:hidden;border-radius:12px;background:#e4e2dd">' +
+    '<div style="position:absolute;left:150px;top:30px;width:300px;height:56px;overflow:hidden;border-radius:15px;background:#2a2a2a;box-shadow:0 0 0 1.5px #555555, 0 6px 18px rgba(0,0,0,0.35)"></div>' +
+    '<div style="position:absolute;left:110px;top:140px;display:block;width:300px;height:120px;overflow:hidden;border-radius:28px;background:#2a2a2a;box-shadow:0 12px 37px rgba(0,0,0,0.4)">' +
+    '<div style="position:absolute;left:24px;top:40px;width:252px;font-size:24px;color:#fafafa">Canvas chat</div></div></div></div>']).data.ids[0];
+  run(["layer", "move", shadowed, "0", "6400"]);
+  const shadowPdf = path.join(home, "shadow.pdf"), shadowPng = path.join(home, "shadow.png");
+  run(["export", shadowed, "--format", "pdf", "--out", shadowPdf]);
+  run(["export", shadowed, "--format", "png", "--out", shadowPng]);
+  const [shadowPage] = pdfPages(await readFile(shadowPdf));
+  assert.ok(shadowPage.text.includes("Canvas chat"), `the shadowed card reads "${shadowPage.text}"`);
+  // A blurred box-shadow written as a luminosity soft mask prints as a grey box in PDFKit.
+  assert.equal(shadowPage.masked, false, "a shadow is painted through a soft mask");
+  const shadowDiff = await pdfkitDifference(shadowPdf, shadowPng);
+  if (shadowDiff !== null) assert.ok(shadowDiff < 0.02, `PDFKit draws the shadows ${(shadowDiff * 100).toFixed(1)}% off the PNG`);
   run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);

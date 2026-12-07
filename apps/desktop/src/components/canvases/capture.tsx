@@ -7,6 +7,7 @@ import { compileReact } from "./reactCompile";
 import { ReactFrame } from "./ReactFrame";
 import { createFrameStatuses, FrameStatuses } from "./reactStatus";
 import { segments, spanStyle } from "./textRuns.js";
+import { redrawShadows } from "./pdfShadows";
 import { vectorStrokeOutset } from "./svgExport.js";
 import { VectorShape } from "./VectorShape";
 
@@ -159,6 +160,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
     Object.assign(page.style, { position: "relative", overflow: "hidden", contain: "strict", breakAfter: "page" });
     Object.assign(scene.style, { visibility: "hidden", position: "absolute" });
     await mount(scene, tree, pending);
+    if (!png) redrawShadows(scene);
     const target = scene.querySelector<HTMLElement>(`[data-layer="${CSS.escape(selected.id)}"]`)!;
     const rect = target.getBoundingClientRect(), origin = page.getBoundingClientRect();
     const outset = vectorStrokeOutset(selected, doc.tokens);
