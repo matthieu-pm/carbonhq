@@ -43,7 +43,10 @@ export default memo(function AtomAvatar({ look, presence, size, railIcon = false
     const draw = (now: number) => {
       frame = 0;
       if (!visible || document.hidden) { last = 0; return; }
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      // The first frame is stamped with `performance.now()` and the rest with
+      // rAF's frame time, which can be earlier: a negative step ran the
+      // thinking lamp's index below zero and the painter threw.
+      const dt = last ? Math.max(0, Math.min((now - last) / 1000, 0.05)) : 0;
       last = now;
       const pixels = Math.round(size * devicePixelRatio);
       if (host.width !== pixels || host.height !== pixels) {
