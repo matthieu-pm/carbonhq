@@ -37,7 +37,8 @@ export type AtomProfileProps = {
   agents: Harness[];
   favorite: boolean;
   onToggleFavorite: () => void;
-  onClose: () => void;
+  /// Draws a close button. Absent inside the side pane, whose row has one.
+  onClose?: () => void;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 };
 
@@ -83,7 +84,7 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <HeaderIconButton label="Close Atom details" onClick={onClose}><X /></HeaderIconButton>
+        {onClose && <HeaderIconButton label="Close Atom details" onClick={onClose}><X /></HeaderIconButton>}
       </div>
       <div className="flex flex-col items-center gap-2 px-4 pb-3 pt-2 @max-[18rem]:px-2">
         <Tooltip>

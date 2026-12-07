@@ -116,6 +116,12 @@ if (query.get("remote")) {
 }
 
 mockConvertFileSrc("macos");
+/// The desktop bridge names its installation as the shells' owner, and a page
+/// with Tauri mocked is taken for that bridge, so the demo names one.
+const DEMO_OWNER = crypto.randomUUID();
+const withOwner = (cmd: string, args: Record<string, unknown> = {}) =>
+  cmd.startsWith("terminal_") ? { ...args, owner: args.owner ?? DEMO_OWNER } : args;
+
 mockIPC(
   async (cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -177,13 +183,13 @@ mockIPC(
       case "servers_behind":
         return remotes.filter((r) => r.info.latest && (r.info.beta || !a.beta)).map((r) => r.info.id);
       case "server_invoke": {
-        if (a.server === "local") return local.call(String(a.cmd), a.args);
+        if (a.server === "local") return local.call(String(a.cmd), withOwner(String(a.cmd), a.args as Record<string, unknown>));
         const remote = remotes.find((r) => r.info.id === a.server);
         if (!remote) throw `no server named ${a.server}`;
         return remote.conn.call(String(a.cmd), a.args);
       }
       default:
-        return local.call(cmd, a);
+        return local.call(cmd, withOwner(cmd, a));
     }
   },
   { shouldMockEvents: true },

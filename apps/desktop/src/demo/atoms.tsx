@@ -6,7 +6,9 @@ import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AppShell from "@/components/layout/AppShell";
 import { SidebarToggle } from "@/components/Sidebar";
-import { PanelToggle } from "@/components/RightPanel";
+import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
+import { toggleAtomDetails, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import type { PaneState } from "@/hooks/useSessions";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import AtomsPage from "@/components/atoms/AtomsPage";
@@ -117,6 +119,11 @@ const LONG_SESSION = {
 
 const log: string[] = [];
 
+const IDLE_PANE: PaneState = {
+  session: null, busy: false, working: null, backgroundTaskCount: 0, liveTaskIds: new Set(),
+  compacting: false, apiRetry: null, queuedMessages: [],
+};
+
 /// Reads the open details panel for #271: whether anything still overflows it,
 /// and how the routine's schedule and next-run rows fit, cut and title themselves.
 function panelWidthCheck(): string {
@@ -159,13 +166,26 @@ Object.assign(window, {
       if (cmd === "preview_automation") return soon(60);
       if (cmd === "get_session_by_id") return params!.sessionId === "s-long" ? LONG_SESSION : null;
       if (cmd === "agent_availability") return [{ harness: "grok", available: false }];
+      // One shell per pane, printing a line, so the Terminal tab has something to show.
+      if (cmd === "terminal_open") return [{ id: params!.id, number: 1 }];
+      if (cmd === "terminal_resize" || cmd === "terminal_write" || cmd === "terminal_close") return null;
+      if (cmd === "terminal_read") {
+        if (params!.wait) return new Promise(() => {});
+        const data = btoa("demo shell in the Atom's folder\r\n$ ");
+        return { start: 0, data, exited: false, end: atob(data).length };
+      }
       if (cmd?.startsWith("atom_")) {
         log.push(`${cmd} ${JSON.stringify(params)}`);
         window.dispatchEvent(new Event("demo-log"));
         return cmd === "atom_create" ? "a4" : null;
       }
-      return null;
+      // The side pane's git, GitHub and browser reads find nothing to read,
+      // as they would in an Atom's folder; a null would read as an answer.
+      if (cmd === "work_status") return { dirty: 0, branch: null, upstream: null, ahead: 0, behind: 0, defaultBranch: null };
+      if (cmd === "head_tree") return null;
+      throw `${cmd}: not available in this demo`;
     },
+    transformCallback: () => 0,
   },
 });
 
@@ -186,10 +206,15 @@ function Demo() {
   const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
   const favorites = useAtomFavorites();
   const [detailsOpen, setDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
+  const docks = useAtomDocks(detailsOpen);
+  const dock = atom ? docks.dockFor(atom.id) : null;
+  const changeDock = (update: (dock: AtomDock) => AtomDock) => atom && docks.change(atom.id, update);
+  useEffect(() => { if (dock) setDetailsOpen(dock.open); }, [dock?.open]);
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const toggleSidebar = () => setCollapsed(open => !open);
-  const toggleDetails = () => setDetailsOpen(open => !open);
+  const toggleDetails = () => changeDock(toggleAtomDetails);
   useHotkey("sidebar.toggle", toggleSidebar);
-  useHotkey("panel.toggle", toggleDetails, { enabled: !!atom });
+  useHotkey("panel.toggle", () => changeDock(toggleAtomPane), { enabled: !!atom });
   const openSession = (id: string) => {
     log.push(`open ${id}`);
     setLines([...log]);
@@ -226,17 +251,23 @@ function Demo() {
             sidebar={null}
             sidebarMode={collapsed ? "hidden" : "docked"}
             header={
-              <div className="flex h-(--titlebar-h) items-center justify-between px-3">
-                <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />
-                {atom && <PanelToggle label={detailsOpen ? "Hide Atom details" : "Show Atom details"} expanded={detailsOpen} onToggle={toggleDetails} />}
+              <div className="flex">
+                <div className="flex h-(--titlebar-h) min-w-0 flex-1 items-center px-3">
+                  <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />
+                  {atom && dock && <AtomToolButtons atom={atom} dock={dock} onDock={changeDock} />}
+                </div>
+                {dock?.open && <div ref={setRail} className="relative mr-2 flex shrink-0 items-center" />}
               </div>
             }
-            panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" agents={["claude_code","codex","grok"]} presence={preview} onClose={() => setDetailsOpen(false)} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />}
-            animatePanel
-            panelOpen={!!atom && detailsOpen}
+            terminal={atom && dock && (
+              <AtomTools key={atom.id} atom={atom} dock={dock} onDock={changeDock}
+                pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
+                item={null} rail={rail} visible projects={[]} onStopTask={openSession} onUnlinkIssue={() => {}}
+                details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.open && dock.active === "atom"} agents={["claude_code","codex","grok"]} presence={preview} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />} />
+            )}
             footer={null}
             pageOpen
-            page={<AtomsPage detailsOpen={detailsOpen} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
+            page={<AtomsPage detailsOpen={!!dock?.open && dock.active === "atom"} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
               sidebarCollapsed={collapsed}
               inventory={inventory}
               error=""

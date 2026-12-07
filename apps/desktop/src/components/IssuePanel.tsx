@@ -111,8 +111,11 @@ export default function IssuePanel({
   loading,
   unavailable,
   onUnlink,
+  none = "No issue on this session.",
 }: {
   sessionId: string | null;
+  /// What no linked issue says, for a caller that is not a session.
+  none?: string;
   /// What the session is tagged with, newest last.
   issues: IssueRef[];
   /// Detail by identifier, as far as it has arrived.
@@ -123,7 +126,7 @@ export default function IssuePanel({
 }) {
   if (!issues.length) {
     return (
-      <Empty>No issue on this session.</Empty>
+      <Empty>{none}</Empty>
     );
   }
 

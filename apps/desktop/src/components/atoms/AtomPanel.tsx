@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowDownAZ, Clock3, FolderOpen, Pencil, Play, Search, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
-import { usePanelResize, type PanelSide } from "@/components/RightPanel";
 import { Tabs } from "radix-ui";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import AtomProfile, { type AtomProfileProps } from "./AtomProfile";
@@ -53,21 +52,21 @@ function ConfirmDelete({ what, onConfirm, children }: {
   );
 }
 
-/// The Atom's right panel: what it started, what wakes it, what it knows.
-export default function AtomPanel({ tasks, onOpenSession, open, side, session, ...profile }: AtomProfileProps & {
-  open: boolean; side: PanelSide; tasks: AtomTask[];
+/// The Atom tab of the Atom's side pane: what it started, what wakes it, what
+/// it knows. The pane around it owns the width, the tab row and the close.
+export default function AtomPanel({ tasks, onOpenSession, open, session, ...profile }: AtomProfileProps & {
+  /// The tab is on screen. Reads that only matter to a reader wait for it.
+  open: boolean; tasks: AtomTask[];
   session?: LibrarySession;
   onOpenSession: (id: string) => void;
 }) {
-  const { style, handle } = usePanelResize(open, side);
   const [query, setQuery] = useState("");
   const [alphabetical, setAlphabetical] = useState(false);
   const filter = query.trim().toLocaleLowerCase();
   return (
     // `overflow-x-hidden` only matters on a window too small for the 320px
     // minimum: what still cannot fit clips at the panel's edge, never scrolls.
-    <aside id="atom-details" aria-label="Atom details" style={style} className="@container relative flex min-w-0 shrink-0 flex-col overflow-y-auto overflow-x-hidden bg-sidebar">
-      {handle}
+    <section id="atom-details" aria-label="Atom details" className="@container relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
       <AtomProfile {...profile} />
       <Tabs.Root defaultValue="activity" className="px-4 pb-4 @max-[18rem]:px-2">
         <Tabs.List aria-label="Atom details" className="mb-4 flex flex-wrap justify-center gap-1">
@@ -95,7 +94,7 @@ export default function AtomPanel({ tasks, onOpenSession, open, side, session, .
           {open && <ConversationLibrary key={profile.atom.sessionId} atom={profile.atom} session={session} filter={filter} alphabetical={alphabetical} />}
         </Tabs.Content>
       </Tabs.Root>
-    </aside>
+    </section>
   );
 }
 

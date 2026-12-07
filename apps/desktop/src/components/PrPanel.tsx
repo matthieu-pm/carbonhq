@@ -61,6 +61,8 @@ type PrPanelProps = PrData & {
   /// the missing-CLI state lands in — so the command it was opened to paste
   /// runs against this repo.
   cwd: string;
+  /// What a null `branch` says, for a caller that is not a session.
+  noBranch?: string;
 };
 
 const TONE_TEXT: Record<Tone, string> = {
@@ -109,9 +111,10 @@ export default function PrPanel({
   acting,
   act,
   refresh,
+  noBranch = "This session is not on a branch, so it has no pull request.",
 }: PrPanelProps) {
   if (!branch) {
-    return <Empty>This session is not on a branch, so it has no pull request.</Empty>;
+    return <Empty>{noBranch}</Empty>;
   }
 
   // An error only takes the pane when there is nothing to take it from. A
