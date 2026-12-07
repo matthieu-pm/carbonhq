@@ -132,7 +132,7 @@ import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { atomChordGates, atomCloseOwner, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
-import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
+import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -2452,6 +2452,7 @@ function App() {
     setSpacesOpen(page.page === "spaces");
     setIssuesOpen(page.page === "issues");
     if (page.page !== "tasks" || page.sessionId === selectedSessionId) return;
+    if (returnsToLoan(selectionLoan.current, selectedSessionId, page.sessionId)) return;
     setOpenDraftId(null);
     if (page.sessionId) void selectAndLeaveCrew(page.sessionId);
     else handleNewSession();
@@ -2866,9 +2867,13 @@ function App() {
   }).closeBrowserTab;
   const atomCloser = atomCloseOwner(atomBrowserClosable, atomChatOpen && atomTabClosable);
   useHotkey("tab.close", closeLitAtomTab, { enabled: atomCloser === "conversation", page: true });
+  const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);
   const closeTabOrPane = () => {
     if (issueTabClosable) return editIssueTabs((s) => closeIssueTab(s, s.active));
-    if (atomTabClosable && !rowTabOnScreen && !fileShown) return closeLitAtomTab();
+    // A task tab's own Browser goes first, as an Atom's does on its chat.
+    if (atomCloseOwner(browserCloseTarget, atomTabClosable && !rowTabOnScreen && !fileShown) === "conversation") {
+      return closeLitAtomTab();
+    }
     // The row's own close, so the chord lands where the cross would — and
     // reaches the Files and Diff tabs themselves once nothing is open in them.
     if (rowTabOnScreen && closeActiveTab()) return;
@@ -2886,8 +2891,7 @@ function App() {
     atomTabClosable ||
     rowTabOnScreen ||
     fileShown ||
-    ((fullBrowserOpen || visibleTool("browser")) &&
-      (pendingBrowserTab || !!hasBrowserTabs)) ||
+    browserCloseTarget ||
     gridShown;
   useHotkey("tab.close", closeTabOrPane, { enabled: hasCloseTarget });
   // ⌘E for the right pane against ⌘B for the left.

@@ -183,8 +183,13 @@ describe("who takes ⌘W on an Atom's chat", () => {
     expect(owner(showAtomTab(browser, "docs"), { browserPages: 1 }, 2)).toBe("conversation");
   });
 
-  it("leaves ⌘W to the shell on a task tab, a lone conversation, or under settings", () => {
-    // A task tab mounts no AtomTools and lights no conversation: neither owns it.
+  it("lets a task tab's own Browser close before the task tab", () => {
+    // On a task tab the shell's ⌘W asks the same question of the task's Browser.
+    expect(atomCloseOwner(true, true)).toBe("browser");
+    expect(atomCloseOwner(false, true)).toBe("conversation");
+  });
+
+  it("closes nothing of the page's on a lone conversation or under settings", () => {
     expect(atomCloseOwner(false, false)).toBeNull();
     expect(owner(browser, {}, 1)).toBeNull();
     expect(atomCloseOwner(

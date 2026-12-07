@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   activateAtomTab,
+  returnsToLoan,
   activeAtomTab,
   closeAtomTab,
   giveBack,
@@ -226,5 +227,17 @@ describe("giving the selection back", () => {
 
   it("selects the session Tasks had", () => {
     expect(giveBack({ session: "s", draft: null }, () => undefined)).toEqual({ kind: "session", sessionId: "s" });
+  });
+});
+
+describe("stepping back to the Tasks page during a loan", () => {
+  const draftLoan = { from: { session: null, draft: "d1" }, task: "t1" };
+  it("leaves a lent draft to the give-back rather than opening a new task", () => {
+    expect(returnsToLoan(draftLoan, "t1", null)).toBe(true);
+  });
+  it("selects as usual anywhere else", () => {
+    expect(returnsToLoan(null, "t1", null)).toBe(false);
+    expect(returnsToLoan(draftLoan, "other", null)).toBe(false);
+    expect(returnsToLoan({ from: { session: "s1", draft: null }, task: "t1" }, "t1", "s2")).toBe(false);
   });
 });

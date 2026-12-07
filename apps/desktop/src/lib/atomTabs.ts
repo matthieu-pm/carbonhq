@@ -177,6 +177,14 @@ export function settleLoan(loan: SelectionLoan, held: boolean, selected: string 
   return { loan: null, restore: lent ? loan.from : null };
 }
 
+/// Whether a step back to the Tasks page lands where the loan came from. It
+/// then leaves the selection to the give-back, since history records only the
+/// session: a lent draft reads as no session, and selecting that opened an
+/// empty new task over the draft.
+export function returnsToLoan(loan: SelectionLoan, selected: string | null, sessionId: string | null): boolean {
+  return !!loan && loan.task === selected && loan.from.session === sessionId;
+}
+
 /// What giving the selection back does. A draft comes back with its own
 /// controls, read before it reopens: reopened first, it would take the
 /// preferences a new task starts from and save them over the draft's picks.
