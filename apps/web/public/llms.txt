@@ -8,7 +8,7 @@
 - Install and sign in to a supported agent CLI. Each agent uses its own provider account, subscription, or API key. Carbon itself is free under Apache License 2.0. Provider access and billing depend on the agent.
 - Git enables branch and worktree features. You can also attach a folder without Git. Sign in to the GitHub CLI (`gh`) for GitHub repository discovery and pull request features.
 - The five built-in integrations are Anthropic Claude Code, OpenAI Codex, pi, Vercel fx, and xAI Grok Build. Settings → Agents also lets you enable agents from the public Agent Client Protocol (ACP) registry or add a custom ACP executable. Model, effort, fast mode, permissions, and attachment support depend on the agent and model.
-- The app and the CLI have stable and beta release channels. Remote servers track their own channel. Update agent CLIs separately.
+- The Mac app currently updates from beta with no channel switch. Standalone Carbon CLI and server releases have stable and beta channels. Update provider agent CLIs separately.
 
 ### Projects, sessions, and review
 
@@ -16,6 +16,7 @@
 - Start a session in the project checkout or in a separate Git worktree. A worktree gives the session its own branch and files. New worktrees normally start at the remote default branch. The CLI can also base a worktree on another session, branch, tag, or commit.
 - The composer supports model and permission controls, prompt drafts, dictation, slash commands, file mentions with `@`, issue links with `#`, session references with `&`, Page references, and attachments. Messages sent during an active turn can steer it or wait for the next turn, depending on the agent.
 - Follow streamed replies, tool calls, task lists, and context usage in chat. Permission, clarification, and plan approval cards appear when the selected agent supports them. Sessions can be pinned, marked unread, set aside, settled, reopened, renamed, forked where supported, or deleted.
+- Atoms are assistants with their own chat, memory and routines. They can delegate to project sessions, surface requests in the Atom chat, and keep task tabs open.
 - Agents can start peer sessions and send them messages with the `carbon` CLI. The Crew panel shows child sessions, status, and requests that need attention. A review session can work from the source session's committed branch in its own worktree.
 - Session tools include a terminal, per-turn diffs, the working tree, commit history, and a file browser. The GitHub pull request view shows checks, review threads, and merge controls. The Issues workspace can browse, filter, create, and link Linear and GitHub issues. It can start a session from an issue.
 - Automations run saved prompts once or on a schedule. Each run starts a fresh session in the project's checkout, and its result appears in run history. The app and the CLI can manage the same schedules.
@@ -72,9 +73,10 @@
 - [Introduction](https://carbonhq.sh/docs/index.md): Product overview and links to the main guides.
 - [Install Carbon](https://carbonhq.sh/docs/get-started/install.md): System requirements, installation, agent setup, and first launch.
 - [First session](https://carbonhq.sh/docs/get-started/first-session.md): Attach a project, choose an agent and checkout, and send a prompt.
-- [Updates and channels](https://carbonhq.sh/docs/get-started/updates.md): Stable and beta releases and updates.
+- [Updates and channels](https://carbonhq.sh/docs/get-started/updates.md): Mac app updates and standalone CLI and server channels.
 - [Connect a server](https://carbonhq.sh/docs/server.md): Linux requirements, SSH setup, agent accounts, and pairing.
 - [Supported agents](https://carbonhq.sh/docs/using-carbon/agents.md): Per-agent capability matrix, provider sign-in, model controls, and limitations.
+- [Atoms](https://carbonhq.sh/docs/using-carbon/atoms.md): Create an assistant, set up memory and routines, and review delegated tasks.
 - [Composer](https://carbonhq.sh/docs/using-carbon/composer.md): Model, effort, fast mode, context, and turn controls.
 - [Prompts and attachments](https://carbonhq.sh/docs/using-carbon/prompts.md): Mentions, slash commands, references, attachments, and drafts.
 - [Permissions and questions](https://carbonhq.sh/docs/using-carbon/permissions.md): Tool approvals, clarifications, and plans.
@@ -90,6 +92,7 @@
 - [The carbon command](https://carbonhq.sh/docs/cli.md): Installation, shell completion, command groups, output, and troubleshooting.
 - [Sessions](https://carbonhq.sh/docs/cli/sessions.md): Start, list, message, rename, stop, and settle sessions.
 - [Orchestration](https://carbonhq.sh/docs/cli/orchestration.md): Delegate work, review from another session, message peers, and retry requests.
+- [Recovery](https://carbonhq.sh/docs/cli/recovery.md): Inspect interrupted work, resume, or retry a confirmed failure.
 - [Drafts](https://carbonhq.sh/docs/cli/drafts.md): Save, list, start, and remove tasks awaiting a first run.
 - [Automations](https://carbonhq.sh/docs/cli/automations.md): Schedule, edit, run, pause, and remove recurring prompts.
 - [Issues](https://carbonhq.sh/docs/cli/issues.md): Link GitHub or Linear issues and update Linear issues.

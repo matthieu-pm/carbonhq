@@ -82,10 +82,15 @@ Prints a completion script for `bash`, `zsh`, `fish`, `elvish` or `powershell`.
 
 ## Commands
 
+Delegated tasks, persisted message delivery and recovery are available with CLI and server 0.13.16 or later. Desktop 0.32.8 bundles that version. On a standalone machine, check `carbon --version`; if the stable channel is older, see [Update](#update) for how to select beta. Update both the CLI and the server that owns the session.
+
 | Command | What it does | Page |
 |---|---|---|
 | `carbon harness` / `carbon model` | Discover availability, capabilities and model settings | [Harnesses and models](/cli/capabilities) |
 | `carbon session` | Start, list, message, rename, stop, settle and set aside sessions | [Sessions](/cli/sessions) |
+| `carbon task` | Read a delegated task’s status and result, wait or cancel | [Orchestration](/cli/orchestration#track-a-delegated-task) |
+| `carbon recovery` | Inspect an interruption, resume, retry a confirmed failure or dismiss it | [Recovery](/cli/recovery) |
+| `carbon video` | Save an MP4 to Spaces | [Videos](/using-carbon/spaces#videos) |
 | `carbon draft` | Save a task for later, list drafts, start or remove one | [Drafts](/cli/drafts) |
 | `carbon automation` | Schedule a prompt, then list, edit, run, pause or remove it | [Automations](/cli/automations) |
 | `carbon issue` | Tag sessions, comment on Linear issues and change their status | [Issues](/cli/issues) |

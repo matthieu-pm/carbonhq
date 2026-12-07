@@ -29,6 +29,10 @@ Write the prompt for someone who has not read your conversation. The new session
 | `--title <title>` | The session's title. | One generated from the prompt. |
 | `--issue <ID>` | An issue this work is against, like `DRA-53` or `owner/repo#12`. Repeat for several. | None. |
 | `--fast` | Run at the agent's faster tier, which uses more of your plan. | The calling session's setting, if the agent is the same. |
+| `--task` | Track this delegation and deliver its result to the calling session. | Off. |
+| `--await` | Also make the calling task wait for the child result and its next turn. Requires `--task` and an active calling task on the same server. | Off. |
+| `--request-id <id>` | Reuse the same arguments and ID after a lost reply instead of starting another session. | Omitted; tracked tasks generate one. |
+| `--json` | Print a creation receipt as JSON. With `--task`, the receipt includes the task ID. | Off. |
 | `--hidden` | Keep the session out of the sidebar. It shows only in the calling session's crew. Needs a calling session. | Off. |
 
 `--from` is an older name for `--base` and still works.
@@ -78,7 +82,7 @@ One line per session: id, status, title, branch. A session created by another on
 
 Status is `idle`, `in_progress` or `completed`. `completed` means the turn finished and nobody has opened the session since. Settled sessions are not listed.
 
-Nothing reports back on its own when a session finishes. To find out, check `carbon session ls`, or have the session [message you](#send-a-message).
+Ordinary sessions do not report back automatically. Check `carbon session ls` or ask one to [message you](#send-a-message). [Tracked tasks](/cli/orchestration#track-a-delegated-task) deliver their results to the calling session.
 
 ## Send a message
 
@@ -86,7 +90,16 @@ Nothing reports back on its own when a session finishes. To find out, check `car
 carbon session send 0198f0a2-1c5e-7000-8000-000000000000 "The API moved to /v2. Update the client to match."
 ```
 
-The message arrives as an ordinary prompt and starts a turn, so it wakes an idle session. If the session is mid-turn, the message is queued and picked up next; `carbon` says `Queued — the session is mid-turn and will pick it up.` That is not a failure.
+The CLI prints a message ID to stdout after saving the prompt. Save that ID to check delivery. An idle session starts a turn; a busy one picks up the prompt after its current turn. A settled session waits until you bring it back. The saved queue survives a server restart. This is separate from the prompt queue in the composer.
+
+```bash
+carbon session delivery <session-id> <message-id>
+carbon session cancel-delivery <session-id> <message-id>
+```
+
+Delivery prints JSON. **Accepted** means saved, not submitted. **Submitting** is not a final outcome. **Submitted** means handed to the agent, not that it finished. **Uncertain** means Carbon cannot confirm submission and will not resend automatically. Inspect the receiving session before sending again. `cancel-delivery` only retracts messages that have not entered submission. For a known pre-submission failure, see [Recovery](/cli/recovery).
+
+These receipts require the [current CLI and server](/cli#commands). Older builds may show only `Queued` or `Delivered`. Use `--task` on a send to track its result as a [delegated task](/cli/orchestration#track-a-delegated-task).
 
 Sent from inside a session, the receiving agent is told which session sent it, with its id, so it can reply with `carbon session send`. A message never changes the receiving session's model, effort or permission mode.
 

@@ -60,13 +60,13 @@ pnpm workspace, three apps, no shared package yet — plus a native iOS app outs
 ```
 apps/desktop/   the Tauri app — everything below this section describe it
 apps/web/       marketing site: Next.js App Router, Tailwind 4, deploy Vercel
-apps/docs/      docs: Blume (Astro), own Vercel project, served at carbonhq.com/docs
+apps/docs/      docs: Blume (Astro), own Vercel project, served at carbonhq.sh/docs
 apps/ios/       SwiftUI client of carbon-serve, XcodeGen project — read apps/ios/PLAN.md
 ```
 
 **The iOS app speaks `carbon-serve`'s wire with hand-written `Codable` types**, so a change to a command's arguments, an event's shape or the serve protocol is a change there too. Every decode is lenient by design; a renamed field shows up as a missing row, not an error.
 
-**Docs live at `carbonhq.com/docs` through a rewrite in `apps/web/next.config.ts`** to `DOCS_ORIGIN`, the docs project's own URL. Blume builds with `base: "/docs"`, which puts `/docs` on every link but writes the files at the output root, so the rewrite strips it: `/docs/x` here is `/x` there. `blume dev` serves under the base, so the dev fallback origin carries `/docs`. Content folder is `content/`, not `docs/`, or every page lands at `/docs/docs/…`. Blume wants Node 22.19+. Copy describes what shipped, checked against the code — a docs page promising a feature is a bug report waiting to happen.
+**Docs live at `carbonhq.sh/docs` through a rewrite in `apps/web/next.config.ts`** to `DOCS_ORIGIN`, the docs project's own URL. Blume builds with `base: "/docs"`, which puts `/docs` on every link but writes the files at the output root, so the rewrite strips it: `/docs/x` here is `/x` there. `blume dev` serves under the base, so the dev fallback origin carries `/docs`. Content folder is `content/`, not `docs/`, or every page lands at `/docs/docs/…`. Blume wants Node 22.19+. Copy describes what shipped, checked against the code — a docs page promising a feature is a bug report waiting to happen.
 
 **The site and docs also deploy to Cloudflare Workers, as the failover for when Vercel cannot deploy** (CBN-330). `pnpm deploy:cloudflare` deploys, `pnpm domain` moves carbonhq.sh, whose DNS lives on Cloudflare. Read [apps/web/CLOUDFLARE.md](apps/web/CLOUDFLARE.md) before changing the site: a route rendered per request may never read a file from disk, and a fetch of the site's own hostname goes through `fetchSelf`, or the Cloudflare copy breaks while Vercel looks fine.
 

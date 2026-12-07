@@ -9,8 +9,10 @@ sidebar:
 
 ## Link an issue
 
+For work on Carbon itself, start with a [GitHub issue](https://github.com/matthieu-pm/carbonhq/issues). Link it to the session with the full repository name and issue number. If your pull request resolves it, use `Closes #N` in the PR description.
+
 ```bash
-carbon issue link DRA-53 --title "Add the issue panel" --url https://linear.app/acme/issue/DRA-53
+carbon issue link matthieu-pm/carbonhq#265 --title "Foreground commands counted as subagents" --url https://github.com/matthieu-pm/carbonhq/issues/265
 ```
 
 Prints every issue the session now carries, one per line: identifier, title and address.
@@ -18,12 +20,12 @@ Prints every issue the session now carries, one per line: identifier, title and 
 Run from inside a session, it tags that session. From your own terminal, name the session with `--session`:
 
 ```bash
-carbon issue link DRA-53 --session 0198f0a2-1c5e-7000-8000-000000000000
+carbon issue link matthieu-pm/carbonhq#265 --session 0198f0a2-1c5e-7000-8000-000000000000
 ```
 
 You can also put the session id first, before the issues. Name the session one way, not both.
 
-Several issues at once:
+Carbon also supports Linear for projects that use it. For example, link several Linear issues at once:
 
 ```bash
 carbon issue link DRA-53 DRA-54
