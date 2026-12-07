@@ -3144,7 +3144,9 @@ function App() {
   // split pane and a crew strip alike.
   const paneChat: PaneChat = {
     onOpenSubagent: openSubagent,
-    onOpenSession: (id) => void handleSelectSessionIndexItem(id),
+    // On the Atoms page a link opens its own tab, or the lit task tab would
+    // name one conversation over another's transcript and composer.
+    onOpenSession: (id) => atomsOpen ? openInAtoms(id) : void handleSelectSessionIndexItem(id),
     onOpenSubagentPanel: () => showPanel("more"),
     onOpenPlan: () => showPanel("plan"),
     onRespondPermission: handleRespondPermission,
