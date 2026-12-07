@@ -9,6 +9,7 @@ import {
   docsFor,
   isDirty,
   openDoc,
+  openIsFor,
   withDiskText,
   type Doc,
   type DocBody,
@@ -122,5 +123,35 @@ describe("docs belong to the session they were opened from", () => {
   it("opens nothing with no session", () => {
     openDoc(null, "/nowhere/README.md");
     expect(docsFor(null).docs).toEqual([]);
+  });
+});
+
+// The bug this pins: one counter told every rail a doc had opened, so a link
+// clicked in an Atom's chat also brought the hidden coding session's Docs
+// forward, and that session's rail had moved when the reader went back to it.
+describe("a doc open moves only the rail that owns its chat", () => {
+  const atoms = new Set(["atom-chat"]);
+  const codingRail = (sid: string) => !atoms.has(sid);
+  const atomRail = (sid: string) => sid === "atom-chat";
+
+  it("leaves the coding rail alone for a link in an Atom's chat", () => {
+    const last = docsFor("coding").opened;
+    openDoc("atom-chat", "/atoms/a/NOTES.md");
+    expect(openIsFor(last, docsFor("coding"), codingRail)).toBe(false);
+    expect(openIsFor(last, docsFor("atom-chat"), atomRail)).toBe(true);
+    expect(docsFor("coding").docs).toEqual([]);
+  });
+
+  it("leaves the Atom rail alone for a link in a coding session", () => {
+    const last = docsFor("atom-chat").opened;
+    openDoc("coding", "/repo/README.md");
+    expect(openIsFor(last, docsFor("coding"), codingRail)).toBe(true);
+    expect(openIsFor(last, docsFor("atom-chat"), atomRail)).toBe(false);
+  });
+
+  it("answers nothing while the counter stands still", () => {
+    openDoc("coding", "/repo/README.md");
+    const snap = docsFor("coding");
+    expect(openIsFor(snap.opened, snap, codingRail)).toBe(false);
   });
 });

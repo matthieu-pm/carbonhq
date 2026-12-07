@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 
 import { useChord } from "@/hooks/useShortcuts";
 import {
@@ -62,6 +62,11 @@ const APP_WIDE: ReadonlySet<ShortcutId> = new Set([
 
 let suspended = false;
 
+/// Whether a binding still answers while a full-window page suspends the shell.
+export function heardOnPage(id: ShortcutId, page: boolean): boolean {
+  return page || APP_WIDE.has(id);
+}
+
 /// Silences every shell chord but `APP_WIDE` while a full-window page covers
 /// the shell. Settings hides `AppShell` rather than unmounting it, so its
 /// bindings stay registered — and each one would claim its key (⇧Tab, ⌘I) and
@@ -73,6 +78,11 @@ export function setHotkeysSuspended(on: boolean) {
 
 /// For a listener outside `useHotkey` that must go quiet under the same page.
 export const hotkeysSuspended = () => suspended;
+
+/// Marks a subtree drawn on a full-window page — the Atom page's tool rail —
+/// so every binding in it acts as `page`, the session components inside it
+/// included. Their own `enabled` gates still decide when each one listens.
+export const PageHotkeys = createContext(false);
 
 /// Stands in for a row the reader unbound. The empty key matches no keystroke,
 /// and `useHotkey` registers no listener at all for it.
@@ -92,8 +102,9 @@ const UNBOUND = { key: "", meta: false, shift: false, alt: false, code: undefine
 export function useHotkey(
   id: ShortcutId,
   handler: () => void,
-  { enabled = true, platformOnly = false, skipInTextField = false, page = false }: HotkeyOptions = {},
+  { enabled = true, platformOnly = false, skipInTextField = false, page: ownPage = false }: HotkeyOptions = {},
 ) {
+  const page = useContext(PageHotkeys) || ownPage;
   // An unbound row answers no chord, and the listener is left unregistered for
   // the same reason `enabled: false` does: this claims every chord it matches,
   // so a binding standing on an empty key would still be a listener to run.
@@ -105,7 +116,7 @@ export function useHotkey(
     if (!enabled || !key) return;
     const onKeyDown = (e: KeyboardEvent) => {
       // Before matching, so a suspended chord is left to the page entirely.
-      if (suspended && !page && !APP_WIDE.has(id)) return;
+      if (suspended && !heardOnPage(id, page)) return;
       // `code` is only consulted for an Option chord, and only for a letter.
       // macOS applies the Option layout to `key` — ⌥O can arrive as "ø" — so a
       // binding that reads `key` alone silently never fires. The narrowness is

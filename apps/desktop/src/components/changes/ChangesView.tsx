@@ -47,8 +47,11 @@ export default function ChangesView({
   latestRange,
   summaryDiff,
   busy,
+  notRepo = "This session is not in a git repository.",
 }: {
   cwd: string;
+  /// What a directory with no repository says, for a caller that is not a session.
+  notRepo?: string;
   sideHost?: HTMLElement | null;
   latestRange: { baseline: string | null; head: string | null };
   summaryDiff: { earlier: ChangeSet | null } | null;
@@ -215,7 +218,7 @@ export default function ChangesView({
   if (head.settled && head.tree === null && !working.changes) {
     return present(
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-ui text-muted-foreground">
-        This session is not in a git repository.
+        {notRepo}
       </div>
     );
   }

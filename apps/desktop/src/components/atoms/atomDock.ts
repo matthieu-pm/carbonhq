@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useState } from "react";
+
+import { tabOrder, type PanelTab } from "@/components/RightPanel";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import type { TerminalTab } from "@/lib/sessionDock";
+
+/// What an Atom's side pane can show: its details, a session tool, or its shells.
+export type AtomPaneTab = "atom" | PanelTab | "terminal";
+
+/// One Atom's side pane, the Atom page's counterpart of a session's `SessionDock`.
+///
+/// `active` is never empty: the Atom tab is always there to fall back on, so
+/// hiding the pane is `open` alone and showing it again lands where it was left.
+/// No full view either — the Atom page's main column is its chat.
+export type AtomDock = {
+  /// The chat this pane was built for. A reset gives the Atom a new one, and
+  /// what belongs to the old chat — its shells — must not carry over.
+  session: string;
+  open: boolean;
+  active: AtomPaneTab;
+  /// Tools opened as tabs after the Atom tab, in the order they were opened.
+  side: PanelTab[];
+  terminals: boolean;
+};
+
+export function newAtomDock(session: string, open = true): AtomDock {
+  return { session, open, active: "atom", side: [], terminals: false };
+}
+
+/// Every tool an Atom offers, in the session row's order. All of them, always:
+/// a session hides a tool with nothing in it, but an Atom's tools are its whole
+/// way into a page or a document, so each draws an empty state instead.
+export const ATOM_TOOLS: readonly PanelTab[] = tabOrder({
+  pr: true, docs: true, design: true, issue: true, more: true, plan: true,
+});
+
+/// The titlebar's buttons: the session's row with the Atom's own first —
+/// Changes and Terminal lead, More ends it, as a session's header draws them.
+export const ATOM_TOOL_BUTTONS: readonly AtomPaneTab[] = [
+  "atom", "changes", "terminal",
+  ...ATOM_TOOLS.filter((tab) => tab !== "changes" && tab !== "more"),
+  "more",
+];
+
+export function showAtomTab(dock: AtomDock, tab: AtomPaneTab): AtomDock {
+  if (tab === "atom") return { ...dock, open: true, active: "atom" };
+  if (tab === "terminal") return { ...dock, open: true, active: "terminal", terminals: true };
+  return {
+    ...dock, open: true, active: tab,
+    side: dock.side.includes(tab) ? dock.side : [...dock.side, tab],
+  };
+}
+
+/// Closes a tool tab. The Atom tab has no close, so the pane always keeps it.
+export function closeAtomTab(dock: AtomDock, tab: PanelTab): AtomDock {
+  const side = dock.side.filter((t) => t !== tab);
+  if (dock.active !== tab) return { ...dock, side };
+  const next = side[dock.side.indexOf(tab)] ?? side.at(-1) ?? (dock.terminals ? "terminal" : "atom");
+  return { ...dock, side, active: next };
+}
+
+/// The terminal chord: shows the shells, or hides the pane when they are what
+/// it is showing — the session rail's ⌃` on this pane.
+export function toggleAtomTerminal(dock: AtomDock): AtomDock {
+  return dock.open && dock.active === "terminal" ? { ...dock, open: false } : showAtomTab(dock, "terminal");
+}
+
+/// Which of the session rail's chords the Atom pane listens for. Each only
+/// while its target is on screen, since a listening chord claims its key.
+export function atomChordGates({ visible, dock, browserPages, blankTab, docOpen }: {
+  /// The Atom page is up with nothing over it.
+  visible: boolean;
+  dock: AtomDock;
+  /// Pages open in the Atom's browser, and whether a blank tab is lit there.
+  browserPages: number;
+  blankTab: boolean;
+  /// A doc is lit in the Docs tab.
+  docOpen: boolean;
+}) {
+  const open = visible && dock.open;
+  const browser = open && dock.active === "browser";
+  return {
+    terminal: visible,
+    // From anywhere on the page, pane hidden or not, as a session's ⌘T is.
+    newBrowserTab: visible,
+    refresh: open,
+    closeBrowserTab: browser && (blankTab || browserPages > 0),
+    stepBrowser: browser,
+    saveDoc: open && dock.active === "docs" && docOpen,
+  };
+}
+
+export function toggleAtomPane(dock: AtomDock): AtomDock {
+  return { ...dock, open: !dock.open };
+}
+
+/// The chat header's Atom button: shows the details, or hides the pane when
+/// the details are what it is showing.
+export function toggleAtomDetails(dock: AtomDock): AtomDock {
+  return dock.open && dock.active === "atom" ? { ...dock, open: false } : { ...dock, open: true, active: "atom" };
+}
+
+/// Follows the shells the server reports, the way `reconcileTerminals` does for a session.
+export function reconcileAtomTerminals(dock: AtomDock, tabs: TerminalTab[]): AtomDock {
+  const terminals = tabs.length > 0;
+  if (terminals === dock.terminals && (terminals || dock.active !== "terminal")) return dock;
+  return {
+    ...dock, terminals,
+    active: dock.active === "terminal" && !terminals ? dock.side.at(-1) ?? "atom" : dock.active,
+  };
+}
+
+export type AtomDocks = Record<string, AtomDock>;
+
+/// Whether each Atom's pane was last left open, by Atom id. The one part of a
+/// pane worth a relaunch: an Atom never seen has no entry, and opens.
+export type AtomPaneOpen = Record<string, boolean>;
+
+/// What a pane needs to know about its Atom.
+export type AtomRef = { id: string; sessionId: string };
+
+/// The pane carried onto a new chat after a reset: shown or hidden and the
+/// tool tabs stay, since they read whichever chat is current, while the old
+/// chat's shells are gone.
+export function onNewSession(dock: AtomDock, session: string): AtomDock {
+  return { ...dock, session, terminals: false, active: dock.active === "terminal" ? "atom" : dock.active };
+}
+
+/// One Atom's pane out of all of them. Never another Atom's: one not seen yet
+/// opens on its Atom tab, or as the reader last left that same Atom.
+export function atomDockOf(all: AtomDocks, atom: AtomRef, saved: AtomPaneOpen): AtomDock {
+  const dock = all[atom.id];
+  if (!dock) return newAtomDock(atom.sessionId, saved[atom.id] ?? true);
+  return dock.session === atom.sessionId ? dock : onNewSession(dock, atom.sessionId);
+}
+
+/// Changes one Atom's pane and leaves every other Atom's as it was.
+export function updateAtomDocks(
+  all: AtomDocks, atom: AtomRef, update: (dock: AtomDock) => AtomDock, saved: AtomPaneOpen,
+): AtomDocks {
+  const before = atomDockOf(all, atom, saved);
+  const after = update(before);
+  return after === before && all[atom.id] === before ? all : { ...all, [atom.id]: after };
+}
+
+/// `saved` with every pane's current open state written in. The same object
+/// when nothing moved, so the write to storage is skipped.
+export function rememberOpen(saved: AtomPaneOpen, all: AtomDocks): AtomPaneOpen {
+  let next = saved;
+  for (const [id, dock] of Object.entries(all)) {
+    if (next[id] === dock.open) continue;
+    if (next === saved) next = { ...saved };
+    next[id] = dock.open;
+  }
+  return next;
+}
+
+/// Each Atom's pane. Tabs live in memory like a session's dock; whether the
+/// pane is shown is kept per Atom across relaunches.
+export function useAtomDocks() {
+  const [saved, setSaved] = useLocalStorage<AtomPaneOpen>("carbon.atoms.paneOpen", {});
+  const [docks, setDocks] = useState<AtomDocks>({});
+  useEffect(() => {
+    setSaved((prev) => rememberOpen(prev, docks));
+  }, [docks, setSaved]);
+  const dockFor = useCallback((atom: AtomRef) => atomDockOf(docks, atom, saved), [docks, saved]);
+  const change = useCallback((atom: AtomRef, update: (dock: AtomDock) => AtomDock) => {
+    setDocks((all) => updateAtomDocks(all, atom, update, saved));
+  }, [saved]);
+  return { dockFor, change };
+}

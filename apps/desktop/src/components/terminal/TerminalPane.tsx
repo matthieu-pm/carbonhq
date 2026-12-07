@@ -241,7 +241,8 @@ type PaneProps = {
   fullTabs: TerminalTab[];
   fullId?: string;
   controls: Ref<TerminalControls>;
-  expandTerminal: (tab: TerminalTab, hasSideShells: boolean) => void;
+  /// Absent with `expandView`, for the same reason.
+  expandTerminal?: (tab: TerminalTab, hasSideShells: boolean) => void;
   onTerminalList: (tabs: TerminalTab[]) => void;
   contentHost: (node: HTMLDivElement | null) => void;
   terminals: boolean;
@@ -249,16 +250,26 @@ type PaneProps = {
   selectedView: PanelTab | null;
   refresh: ComponentProps<typeof PanelRefreshButton> | null;
   showView: (view: PanelTab) => void;
-  expandView: (view: PanelTab) => void;
+  /// Absent where nothing can take a tool full size — the Atom page, whose
+  /// main column is its chat — and the row draws no Open full view.
+  expandView?: (view: PanelTab) => void;
   closeView: (view: PanelTab) => void;
   showTerminal: () => void;
   hide: () => void;
+  /// A tab pinned ahead of every other, with no close: the Atom page's details.
+  /// While lit, its body is portalled into `contentHost` like a tool's.
+  lead?: { label: string; icon: ReactNode; active: boolean; pick: () => void };
 };
+
+const LEAD: TabKey = "lead";
 
 export default function TerminalPane({
   sessionId, browserSession, rail, contentHost, terminals, views, selectedView, refresh,
   showView, expandView, closeView, showTerminal, hide, sideOpen, fullHost, fullTabs, fullId, controls, expandTerminal, onTerminalList,
+  lead,
 }: PaneProps) {
+  // What the pane draws in `contentHost` rather than a shell.
+  const viewing = !!selectedView || !!lead?.active;
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [active, setActive] = useState("");
   const [sideOutlet, setSideOutlet] = useState<HTMLDivElement | null>(null);
@@ -296,7 +307,7 @@ export default function TerminalPane({
       onTerminalList(next);
       if (full) {
         const created = next.find((t) => t.id === id);
-        if (created) expandTerminal(created, next.some((t) => t.id !== id && !fullTabs.some((f) => f.id === t.id)));
+        if (created) expandTerminal?.(created, next.some((t) => t.id !== id && !fullTabs.some((f) => f.id === t.id)));
         return;
       }
       const prior = selectedTabs.get(sessionId);
@@ -407,6 +418,7 @@ export default function TerminalPane({
     }];
   };
   const present: SideItem[] = [
+    ...(lead ? [{ key: LEAD, icon: lead.icon, label: lead.label, active: lead.active, pick: lead.pick, kind: "tool" as const }] : []),
     ...views.flatMap((view): SideItem[] => view === "browser" ? browserItems() : [{
       key: view, icon: <SessionToolIcon tab={view} />, label: PANEL_LABELS[view],
       active: selectedView === view, pick: () => showView(view), close: () => closeView(view), kind: "tool",
@@ -415,7 +427,7 @@ export default function TerminalPane({
       key: `term:${tab.id}`,
       icon: <TerminalOutline18 className="size-3.5 shrink-0" />,
       label: terminalLabel(tab),
-      active: !selectedView && tab.id === sideTab?.id,
+      active: !viewing && tab.id === sideTab?.id,
       pick: () => { select(tab.id); showTerminal(); },
       close: busy ? undefined : () => void close(tab.id),
       kind: "terminal",
@@ -429,10 +441,12 @@ export default function TerminalPane({
   const arrived = order.find((key) => !prevOrder.includes(key) && byKey.get(key)!.active);
   const from = lastLit.current ? order.indexOf(lastLit.current) : -1;
   if (arrived && from !== -1) order = moveKey(order, arrived, order.indexOf(arrived) < from ? from : from + 1);
+  if (lead) order = [LEAD, ...order.filter((key) => key !== LEAD)];
   sideOrders.set(sessionId, order);
   const items = order.map((key) => byKey.get(key)!);
   const drag = useDragReorder(items, (item) => item.key, (item, _, to) => {
-    sideOrders.set(sessionId, moveKey(sideOrders.get(sessionId) ?? order, item.key, to));
+    if (item.key === LEAD) return;
+    sideOrders.set(sessionId, moveKey(sideOrders.get(sessionId) ?? order, item.key, lead ? Math.max(1, to) : to));
     bump();
   }, "x");
   const lit = items.find((item) => item.active);
@@ -459,7 +473,7 @@ export default function TerminalPane({
       resizeHandle={handle}
     >
       <aside
-        aria-label={selectedView ? PANEL_LABELS[selectedView] : "Terminal"}
+        aria-label={selectedView ? PANEL_LABELS[selectedView] : lead?.active ? lead.label : "Terminal"}
         aria-busy={busy}
         style={style}
         className="flex min-w-0 flex-col bg-background"
@@ -477,7 +491,7 @@ export default function TerminalPane({
                   onPick={item.pick}
                   onClose={item.close && (() => closeAt(i))}
                   onDuplicate={item.duplicate}
-                  onPointerDown={(e) => drag.start(e, i)}
+                  onPointerDown={item.key === LEAD ? undefined : (e) => drag.start(e, i)}
                   transform={drag.offset(i)}
                   held={drag.drag?.from === i}
                   gliding={!!drag.drag && drag.drag.from !== i}
@@ -528,27 +542,27 @@ export default function TerminalPane({
               )}
             </TabStrip>
             {selectedView && refresh && <PanelRefreshButton {...refresh} />}
-            {(selectedView || sideTab) && <HeaderIconButton label="Open full view" disabled={!selectedView && busy} onClick={() => {
-              if (selectedView) expandView(selectedView);
-              else if (sideTab) expandTerminal(sideTab, sideTabs.length > 1);
+            {(selectedView ? !!expandView : !lead?.active && !!expandTerminal && sideTab) && <HeaderIconButton label="Open full view" disabled={!selectedView && busy} onClick={() => {
+              if (selectedView) expandView?.(selectedView);
+              else if (sideTab) expandTerminal?.(sideTab, sideTabs.length > 1);
             }}>
               <Maximize2 className="size-4" />
             </HeaderIconButton>}
-            <HeaderIconButton label={selectedView ? "Hide side pane" : "Hide terminal"} onClick={hide}>
+            <HeaderIconButton label={viewing ? "Hide side pane" : "Hide terminal"} onClick={hide}>
               <X className="size-4" />
             </HeaderIconButton>
           </div>, rail)}
-        <div ref={contentHost} className={selectedView ? "@container/diff flex min-h-0 min-w-0 flex-1" : "hidden"} />
-        {!selectedView && busy && !tabs.length && <p role="status" className="px-2 py-1 text-ui text-muted-foreground">Opening terminal…</p>}
+        <div ref={contentHost} className={viewing ? "@container/diff flex min-h-0 min-w-0 flex-1" : "hidden"} />
+        {!viewing && busy && !tabs.length && <p role="status" className="px-2 py-1 text-ui text-muted-foreground">Opening terminal…</p>}
         {error && (
           <p role="alert" className="px-2 py-1 text-ui">
             {error}
           </p>
         )}
-        {!selectedView && <div ref={setSideOutlet} className="flex min-h-0 flex-1 flex-col" />}
+        {!viewing && <div ref={setSideOutlet} className="flex min-h-0 flex-1 flex-col" />}
       </aside>
     </PanelCard>}
-    {tabs.filter((tab) => tab.id === fullId || (sideOpen && !selectedView && tab.id === sideTab?.id)).map((tab) => (
+    {tabs.filter((tab) => tab.id === fullId || (sideOpen && !viewing && tab.id === sideTab?.id)).map((tab) => (
       <Shell key={tab.id} id={tab.id} sessionId={sessionId} outlet={tab.id === fullId ? fullHost : sideOutlet} />
     ))}
     {fullId && error && fullHost && createPortal(<p role="alert" className="px-2 py-1 text-ui">{error}</p>, fullHost)}

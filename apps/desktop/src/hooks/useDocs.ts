@@ -115,6 +115,17 @@ const EMPTY: SessionDocs = { docs: [], activePath: null };
 /// What tells `App` to bring the pane forward — the count cannot, since
 /// reopening an open file leaves it unchanged.
 let opened = 0;
+/// The session the newest open came from, so a rail answers only its own
+/// chat's clicks — an Atom's link must not move the hidden coding session's pane.
+let openedBy: string | null = null;
+
+/// Whether the open counter moving from `last` is this rail's to answer:
+/// `owns` says which sessions the rail speaks for.
+export function openIsFor(
+  last: number, snap: { opened: number; openedBy: string | null }, owns: (sid: string) => boolean,
+): boolean {
+  return snap.opened !== last && snap.openedBy !== null && owns(snap.openedBy);
+}
 
 const changed = channel<void>();
 
@@ -160,7 +171,7 @@ export function forgetDocs(sid: string) {
   emit();
 }
 
-type DocsSnapshot = SessionDocs & { opened: number };
+type DocsSnapshot = SessionDocs & { opened: number; openedBy: string | null };
 
 /// Bumped on every change. `useSyncExternalStore` subscribes to *this* rather
 /// than to a built snapshot object, so the view each caller reads is derived
@@ -225,6 +236,7 @@ export function openDoc(sid: string | null, path: string): void {
   if (!sid) return;
 
   opened += 1;
+  openedBy = sid;
   const { docs } = state(sid);
 
   if (find(sid, path)) return write(sid, { activePath: path });
@@ -429,7 +441,7 @@ function refreshDoc(sid: string | null, path: string) {
 /// One session's view of the store. Exported so the split between sessions can
 /// be tested without a renderer.
 export function docsFor(sid: string | null): DocsSnapshot {
-  return { ...(sid ? state(sid) : EMPTY), opened };
+  return { ...(sid ? state(sid) : EMPTY), opened, openedBy };
 }
 
 /// A session's open docs, and which one its panel is showing.
