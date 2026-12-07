@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { Check, ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { LOCAL } from "@/lib/transport";
+import { cn } from "@/lib/utils";
 import type { Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
 import AgentIcon from "@/components/AgentIcon";
@@ -70,7 +71,12 @@ function rosterOf(props: AtomsPageProps) {
 /// The Atoms page: the list, the selected Atom's chat, and its panel. A task
 /// tab hides the page and shows the task in the session column, with the list
 /// (`AtomList`) as that column's sidebar.
-export default function AtomsPage(props: AtomsPageProps) {
+export default function AtomsPage({ active = true, fullView = false, mainHost, ...props }: AtomsPageProps & {
+  /// A task tab has its own docked list while this one is hidden.
+  active?: boolean;
+  fullView?: boolean;
+  mainHost?: Ref<HTMLDivElement>;
+}) {
   const { inventory, error, selectedId } = props;
   const selected = rosterOf(props).find((row) => row.atom.id === selectedId);
   const [creating, setCreating] = useState(false);
@@ -78,14 +84,15 @@ export default function AtomsPage(props: AtomsPageProps) {
     <main aria-label="Atoms" className="flex min-w-0 flex-1">
       <SlidingSidebar open={!props.sidebarCollapsed} ready>
         <SidebarFrame>
-          <AtomList {...props} currentId={selectedId} />
+          <AtomList {...props} currentId={selectedId} active={active} />
         </SidebarFrame>
       </SlidingSidebar>
-      <div className="content-backdrop flex min-w-0 flex-1">
+      <div className="content-backdrop flex min-w-0 flex-1 flex-col">
+        <div ref={mainHost} className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", fullView && "flex-1")} />
         {error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
         ) : selected ? (
-          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} />
+          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} visible={!fullView} />
         ) : inventory && !inventory.atoms.length ? (
           <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-ui text-muted-foreground">
@@ -112,13 +119,14 @@ export default function AtomsPage(props: AtomsPageProps) {
 /// The Atoms list with its search and New Atom. On the page's own sidebar for
 /// an Atom's chat, and on the session column's for a task tab, so switching
 /// between the two never moves the list.
-export function AtomList(props: AtomsPageProps & {
+export function AtomList({ active = true, ...props }: AtomsPageProps & {
   /// The Atom lit in the list: the one whose chat is shown, or the one that
   /// started the task on screen.
   currentId: string | null;
+  active?: boolean;
 }) {
   const { inventory, error, onSelect, currentId } = props;
-  const { style, handle } = useSidebarResize({ reserveChatSpace: !props.sidebarCollapsed });
+  const { style, handle } = useSidebarResize({ reserveChatSpace: active && !props.sidebarCollapsed });
   const roster = rosterOf(props);
   const [creating, setCreating] = useState(false);
   const { favorites, onToggleFavorite } = props;
@@ -199,8 +207,8 @@ function titleIfTruncated(event: React.PointerEvent<HTMLElement>) {
   else el.removeAttribute("title");
 }
 
-function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProps & {
-  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence;
+function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: AtomsPageProps & {
+  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; visible: boolean;
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
@@ -210,7 +218,7 @@ function AtomView({ atom, childTasks: tasks, presence, ...props }: AtomsPageProp
   const waiting = stripTasks(tasks, props.uncovered);
   return (
     <AtomConversation value={conversation}>
-      <section aria-label={atom.name} className="atom-conversation flex min-w-0 flex-1 flex-col">
+      <section aria-label={atom.name} className={cn("atom-conversation min-h-0 min-w-0 flex-1 flex-col", visible ? "flex" : "hidden")}>
         <header className="flex shrink-0 justify-center px-4 py-2">
           <Button type="button" variant="ghost" size="sm" className="atom-identity" aria-expanded={props.detailsOpen}
             aria-controls="atom-details" aria-label={`Toggle details for ${atom.name}`} onClick={props.onToggleDetails}>

@@ -44,6 +44,7 @@ export default function ChangesView({
   revision,
   writeRevision,
   sideHost,
+  compact = !!sideHost,
   latestRange,
   summaryDiff,
   busy,
@@ -53,6 +54,7 @@ export default function ChangesView({
   /// What a directory with no repository says, for a caller that is not a session.
   notRepo?: string;
   sideHost?: HTMLElement | null;
+  compact?: boolean;
   latestRange: { baseline: string | null; head: string | null };
   summaryDiff: { earlier: ChangeSet | null } | null;
   /// False while another view is showing. The component stays mounted so its
@@ -225,8 +227,8 @@ export default function ChangesView({
 
   return present(
     // No top border: the sheet's ring under the titlebar already parts the two.
-    <div className={cn("flex min-h-0 min-w-0 flex-1", sideHost && "flex-col @[640px]/diff:flex-row")}>
-      <div className={cn("flex min-h-0 shrink-0 flex-col border-border", sideHost
+    <div className={cn("flex min-h-0 min-w-0 flex-1", compact && "flex-col @[640px]/diff:flex-row")}>
+      <div className={cn("flex min-h-0 shrink-0 flex-col border-border", compact
         ? "max-h-[40%] border-b @[640px]/diff:max-h-none @[640px]/diff:w-72 @[640px]/diff:border-r @[640px]/diff:border-b-0"
         : "w-72 border-r")}>
         {/* `px-1` against the right panel's `px-2`, because the tabs here have

@@ -241,7 +241,6 @@ type PaneProps = {
   fullTabs: TerminalTab[];
   fullId?: string;
   controls: Ref<TerminalControls>;
-  /// Absent with `expandView`, for the same reason.
   expandTerminal?: (tab: TerminalTab, hasSideShells: boolean) => void;
   onTerminalList: (tabs: TerminalTab[]) => void;
   contentHost: (node: HTMLDivElement | null) => void;
@@ -250,15 +249,13 @@ type PaneProps = {
   selectedView: PanelTab | null;
   refresh: ComponentProps<typeof PanelRefreshButton> | null;
   showView: (view: PanelTab) => void;
-  /// Absent where nothing can take a tool full size — the Atom page, whose
-  /// main column is its chat — and the row draws no Open full view.
   expandView?: (view: PanelTab) => void;
   closeView: (view: PanelTab) => void;
   showTerminal: () => void;
   hide: () => void;
   /// A tab pinned ahead of every other, with no close: the Atom page's details.
   /// While lit, its body is portalled into `contentHost` like a tool's.
-  lead?: { label: string; icon: ReactNode; active: boolean; pick: () => void };
+  lead?: { label: string; icon: ReactNode; active: boolean; pick: () => void; expand?: () => void };
 };
 
 const LEAD: TabKey = "lead";
@@ -276,6 +273,10 @@ export default function TerminalPane({
   const sideTabs = tabs.filter((t) => !fullTabs.some((full) => full.id === t.id));
   const needsShells = terminals || fullTabs.length > 0;
   const sideTab = sideTabs.find((t) => t.id === active) ?? sideTabs[0];
+  const expand = lead?.active ? lead.expand
+    : selectedView && expandView ? () => expandView(selectedView)
+    : !selectedView && sideTab && expandTerminal ? () => expandTerminal(sideTab, sideTabs.length > 1)
+    : undefined;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const overlay = useViewportWidth() < 960;
@@ -464,8 +465,8 @@ export default function TerminalPane({
     const at = items.findIndex((item) => item.active);
     items[(at + delta + items.length) % items.length].pick();
   };
-  useHotkey("panel.tab.prev", () => step(-1), { enabled: sideOpen });
-  useHotkey("panel.tab.next", () => step(1), { enabled: sideOpen });
+  useHotkey("panel.tab.prev", () => step(-1), { enabled: sideOpen && items.length > 0 });
+  useHotkey("panel.tab.next", () => step(1), { enabled: sideOpen && items.length > 0 });
   return (
     <>
     {sideOpen && <PanelCard
@@ -473,7 +474,7 @@ export default function TerminalPane({
       resizeHandle={handle}
     >
       <aside
-        aria-label={selectedView ? PANEL_LABELS[selectedView] : lead?.active ? lead.label : "Terminal"}
+        aria-label={selectedView ? PANEL_LABELS[selectedView] : lead?.active ? lead.label : terminals ? "Terminal" : "Side pane"}
         aria-busy={busy}
         style={style}
         className="flex min-w-0 flex-col bg-background"
@@ -542,13 +543,10 @@ export default function TerminalPane({
               )}
             </TabStrip>
             {selectedView && refresh && <PanelRefreshButton {...refresh} />}
-            {(selectedView ? !!expandView : !lead?.active && !!expandTerminal && sideTab) && <HeaderIconButton label="Open full view" disabled={!selectedView && busy} onClick={() => {
-              if (selectedView) expandView?.(selectedView);
-              else if (sideTab) expandTerminal?.(sideTab, sideTabs.length > 1);
-            }}>
+            {expand && <HeaderIconButton label="Open full view" disabled={!viewing && busy} onClick={expand}>
               <Maximize2 className="size-4" />
             </HeaderIconButton>}
-            <HeaderIconButton label={viewing ? "Hide side pane" : "Hide terminal"} onClick={hide}>
+            <HeaderIconButton label={viewing || !terminals ? "Hide side pane" : "Hide terminal"} onClick={hide}>
               <X className="size-4" />
             </HeaderIconButton>
           </div>, rail)}

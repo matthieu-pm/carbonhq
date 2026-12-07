@@ -2,29 +2,33 @@ import { useCallback, useEffect, useState } from "react";
 
 import { tabOrder, type PanelTab } from "@/components/RightPanel";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
-import type { TerminalTab } from "@/lib/sessionDock";
+import { isTerminalView, terminalView, type TerminalTab, type TerminalView } from "@/lib/sessionDock";
 
-/// What an Atom's side pane can show: its details, a session tool, or its shells.
-export type AtomPaneTab = "atom" | PanelTab | "terminal";
+export type AtomTool = "atom" | PanelTab;
+export type AtomPaneTab = AtomTool | "terminal";
+export type AtomMainTab = "chat" | AtomTool | TerminalView;
 
-/// One Atom's side pane, the Atom page's counterpart of a session's `SessionDock`.
-///
-/// `active` is never empty: the Atom tab is always there to fall back on, so
-/// hiding the pane is `open` alone and showing it again lands where it was left.
-/// No full view either — the Atom page's main column is its chat.
+/// One Atom's main and side tabs, keyed by Atom even when its chat resets.
 export type AtomDock = {
   /// The chat this pane was built for. A reset gives the Atom a new one, and
   /// what belongs to the old chat — its shells — must not carry over.
   session: string;
   open: boolean;
-  active: AtomPaneTab;
+  active: AtomPaneTab | null;
   /// Tools opened as tabs after the Atom tab, in the order they were opened.
   side: PanelTab[];
   terminals: boolean;
+  full: AtomTool[];
+  fullTerminals: TerminalTab[];
+  main: AtomMainTab;
+  subagentId: string | null;
 };
 
 export function newAtomDock(session: string, open = true): AtomDock {
-  return { session, open, active: "atom", side: [], terminals: false };
+  return {
+    session, open, active: "atom", side: [], terminals: false,
+    full: [], fullTerminals: [], main: "chat", subagentId: null,
+  };
 }
 
 /// Every tool an Atom offers, in the session row's order. All of them, always:
@@ -43,26 +47,76 @@ export const ATOM_TOOL_BUTTONS: readonly AtomPaneTab[] = [
 ];
 
 export function showAtomTab(dock: AtomDock, tab: AtomPaneTab): AtomDock {
-  if (tab === "atom") return { ...dock, open: true, active: "atom" };
   if (tab === "terminal") return { ...dock, open: true, active: "terminal", terminals: true };
   return {
     ...dock, open: true, active: tab,
-    side: dock.side.includes(tab) ? dock.side : [...dock.side, tab],
+    side: tab === "atom" || dock.side.includes(tab) ? dock.side : [...dock.side, tab],
+    full: dock.full.filter((t) => t !== tab),
+    main: dock.main === tab ? "chat" : dock.main,
   };
 }
 
-/// Closes a tool tab. The Atom tab has no close, so the pane always keeps it.
+export function showAtomTool(dock: AtomDock, tab: AtomPaneTab): AtomDock {
+  if (tab === "terminal") {
+    const shell = dock.fullTerminals.at(-1);
+    if (shell && !dock.terminals) return { ...dock, main: terminalView(shell.id) };
+  } else if (dock.full.includes(tab)) {
+    return { ...dock, main: tab };
+  }
+  return showAtomTab(dock, tab);
+}
+
+function lastSideTab(dock: AtomDock): AtomPaneTab | null {
+  return dock.side.at(-1) ?? (dock.terminals ? "terminal" : dock.full.includes("atom") ? null : "atom");
+}
+
 export function closeAtomTab(dock: AtomDock, tab: PanelTab): AtomDock {
   const side = dock.side.filter((t) => t !== tab);
-  if (dock.active !== tab) return { ...dock, side };
-  const next = side[dock.side.indexOf(tab)] ?? side.at(-1) ?? (dock.terminals ? "terminal" : "atom");
-  return { ...dock, side, active: next };
+  const next: AtomDock = { ...dock, side, full: dock.full.filter((t) => t !== tab), main: dock.main === tab ? "chat" : dock.main };
+  return { ...next, active: dock.active === tab ? side[dock.side.indexOf(tab)] ?? lastSideTab(next) : dock.active };
+}
+
+/// Moves a tool to the main row. Restoring a closed tab keeps the current view.
+export function expandAtomTab(dock: AtomDock, tab: AtomTool, select = true): AtomDock {
+  const next = {
+    ...dock,
+    side: tab === "atom" ? dock.side : dock.side.filter((t) => t !== tab),
+    full: dock.full.includes(tab) ? dock.full : [...dock.full, tab],
+  };
+  return {
+    ...next,
+    open: dock.active === tab ? false : dock.open,
+    active: dock.active === tab ? lastSideTab(next) : dock.active,
+    main: select ? tab : dock.main,
+  };
+}
+
+export function expandAtomTerminal(dock: AtomDock, shell: TerminalTab, terminals: boolean): AtomDock {
+  const fullTerminals = dock.fullTerminals.some((tab) => tab.id === shell.id) ? dock.fullTerminals : [...dock.fullTerminals, shell];
+  const next = { ...dock, terminals, fullTerminals };
+  return {
+    ...next,
+    open: dock.active === "terminal" ? false : dock.open,
+    active: dock.active === "terminal" && !terminals ? lastSideTab(next) : dock.active,
+    main: terminalView(shell.id),
+  };
+}
+
+export function returnAtomTab(dock: AtomDock, tab: AtomTool | TerminalView): AtomDock {
+  if (!isTerminalView(tab)) return { ...showAtomTab(dock, tab), main: "chat" };
+  return {
+    ...showAtomTab(dock, "terminal"),
+    fullTerminals: dock.fullTerminals.filter((shell) => terminalView(shell.id) !== tab),
+    main: "chat",
+  };
 }
 
 /// The terminal chord: shows the shells, or hides the pane when they are what
 /// it is showing — the session rail's ⌃` on this pane.
 export function toggleAtomTerminal(dock: AtomDock): AtomDock {
-  return dock.open && dock.active === "terminal" ? { ...dock, open: false } : showAtomTab(dock, "terminal");
+  if (dock.open && dock.active === "terminal") return { ...dock, open: false };
+  if (!dock.terminals && isTerminalView(dock.main)) return { ...dock, main: "chat" };
+  return showAtomTool(dock, "terminal");
 }
 
 /// Which of the session rail's chords the Atom pane listens for. Each only
@@ -78,15 +132,14 @@ export function atomChordGates({ visible, dock, browserPages, blankTab, docOpen 
   docOpen: boolean;
 }) {
   const open = visible && dock.open;
-  const browser = open && dock.active === "browser";
+  const sideBrowser = open && dock.active === "browser";
+  const browser = visible && (dock.main === "browser" || (dock.main === "chat" && sideBrowser));
   return {
     terminal: visible,
-    // From anywhere on the page, pane hidden or not, as a session's ⌘T is.
-    newBrowserTab: visible,
-    refresh: open,
-    closeBrowserTab: browser && (blankTab || browserPages > 0),
+    refresh: visible && (open || dock.main !== "chat"),
+    closeBrowserTab: dock.main === "chat" && sideBrowser && (blankTab || browserPages > 0),
     stepBrowser: browser,
-    saveDoc: open && dock.active === "docs" && docOpen,
+    saveDoc: visible && docOpen && (dock.main === "docs" || (open && dock.active === "docs")),
   };
 }
 
@@ -106,16 +159,19 @@ export function toggleAtomPane(dock: AtomDock): AtomDock {
 /// The chat header's Atom button: shows the details, or hides the pane when
 /// the details are what it is showing.
 export function toggleAtomDetails(dock: AtomDock): AtomDock {
-  return dock.open && dock.active === "atom" ? { ...dock, open: false } : { ...dock, open: true, active: "atom" };
+  return dock.open && dock.active === "atom" ? { ...dock, open: false } : showAtomTool(dock, "atom");
 }
 
 /// Follows the shells the server reports, the way `reconcileTerminals` does for a session.
 export function reconcileAtomTerminals(dock: AtomDock, tabs: TerminalTab[]): AtomDock {
-  const terminals = tabs.length > 0;
-  if (terminals === dock.terminals && (terminals || dock.active !== "terminal")) return dock;
+  const fullTerminals = dock.fullTerminals.filter((full) => tabs.some((tab) => tab.id === full.id));
+  const terminals = tabs.length > fullTerminals.length;
+  if (fullTerminals.length === dock.fullTerminals.length && terminals === dock.terminals && (terminals || dock.active !== "terminal")) return dock;
+  const next = { ...dock, fullTerminals, terminals };
   return {
-    ...dock, terminals,
-    active: dock.active === "terminal" && !terminals ? dock.side.at(-1) ?? "atom" : dock.active,
+    ...next,
+    active: dock.active === "terminal" && !terminals ? lastSideTab(next) : dock.active,
+    main: isTerminalView(dock.main) && !fullTerminals.some((shell) => terminalView(shell.id) === dock.main) ? "chat" : dock.main,
   };
 }
 
@@ -132,7 +188,11 @@ export type AtomRef = { id: string; sessionId: string };
 /// tool tabs stay, since they read whichever chat is current, while the old
 /// chat's shells are gone.
 export function onNewSession(dock: AtomDock, session: string): AtomDock {
-  return { ...dock, session, terminals: false, active: dock.active === "terminal" ? "atom" : dock.active };
+  return {
+    ...dock, session, terminals: false, fullTerminals: [], subagentId: null,
+    active: dock.active === "terminal" ? dock.full.includes("atom") ? dock.side.at(-1) ?? null : "atom" : dock.active,
+    main: isTerminalView(dock.main) ? "chat" : dock.main,
+  };
 }
 
 /// One Atom's pane out of all of them. Never another Atom's: one not seen yet

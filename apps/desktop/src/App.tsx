@@ -129,7 +129,7 @@ import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
-import { atomChordGates, atomCloseOwner, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import { atomChordGates, atomCloseOwner, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
 import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
@@ -772,6 +772,8 @@ function App() {
   const atomDocks = useAtomDocks();
   const shownAtomDock = shownAtom ? atomDocks.dockFor(shownAtom) : null;
   const changeAtomDock = (update: (dock: AtomDock) => AtomDock) => shownAtom && atomDocks.change(shownAtom, update);
+  const [atomMainHost, setAtomMainHost] = useState<HTMLDivElement | null>(null);
+  const atomFullView = !!shownAtomDock && shownAtomDock.main !== "chat";
   const toggleAtomDetails = () => changeAtomDock(atomDetailsToggled);
   useHotkey("panel.toggle", () => changeAtomDock(toggleAtomPane), { enabled: atomsOpen && !settingsOpen && !!shownAtom, page: true });
   const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
@@ -2866,7 +2868,11 @@ function App() {
     blankTab: atomBlankTabs.active !== null, docOpen: false,
   }).closeBrowserTab;
   const atomCloser = atomCloseOwner(atomBrowserClosable, atomChatOpen && atomTabClosable);
-  useHotkey("tab.close", closeLitAtomTab, { enabled: atomCloser === "conversation", page: true });
+  const atomFullClosable = atomChatOpen && !settingsOpen && atomFullView;
+  useHotkey("tab.close", () => {
+    if (atomFullClosable) closeActiveTab();
+    else closeLitAtomTab();
+  }, { enabled: atomFullClosable || atomCloser === "conversation", page: true });
   const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);
   const closeTabOrPane = () => {
     if (issueTabClosable) return editIssueTabs((s) => closeIssueTab(s, s.active));
@@ -3239,15 +3245,13 @@ function App() {
   };
   // An Atom's chat is an ordinary session drawn on its own page, so it takes
   // the same transcript and composer as any other, pointed at its id.
-  const openAtomPanel = (atom: Atom, tab: PanelTab, subagent?: string) => goToSession(() => {
-    void handleSelectSessionIndexItem(atom.sessionId);
-    if (subagent) setSelectedSubagentId(subagent);
-    showPanel(tab, atom.sessionId);
-  });
+  const openAtomPanel = (atom: Atom, tab: PanelTab, subagent?: string) =>
+    atomDocks.change(atom, (dock) => showAtomTool(subagent ? { ...dock, subagentId: subagent } : dock, tab));
   const stopAtom = (atom: Atom) =>
     void invoke("interrupt_session", { sessionId: atom.sessionId }, LOCAL).catch((e) => setError(String(e)));
   const atomChat = (atom: Atom) => (
     <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false} view="messages"
+      active={!atomFullView}
       childAsks={atom.sessionId === atomComposerKey ? atomChildCards : undefined}
       onOpenSession={openInAtoms}
       onOpenPlan={() => openAtomPanel(atom, "plan")}
@@ -3852,7 +3856,7 @@ function App() {
       rail={rail}
       sidebarMode={sidebarMode}
       page={<>
-        {atomsOpen && <AtomsPage {...atomPageProps} selectedId={shownAtom?.id ?? null} />}
+        {atomsOpen && <AtomsPage {...atomPageProps} active={atomChatOpen} fullView={atomFullView} mainHost={setAtomMainHost} />}
         {automationsOpen && <AutomationsPage key={activeServer} server={activeServer} projects={spaceProjects}
           agents={enabledAgents} scoped={!!space} onSession={openAutomationSession} />}
         <MountOnce when={canvasHome || preview === "design"}>
@@ -3912,7 +3916,7 @@ function App() {
       sidebar={issuesOpen ? issuesSidebar : atomsOpen && atomTaskId ? atomList : homeSidebar}
       header={
         <div className="flex">
-        <WindowToolbar fullscreen={fullscreen} className={cn("min-w-0 flex-1", dock.active && "@container/main-rail")}>
+        <WindowToolbar fullscreen={fullscreen} className={cn("min-w-0 flex-1", terminalSession && dock.active && "@container/main-rail")}>
           {/* Always here, open or shut: the sidebar sits under this row now,
               so the toggle no longer has a strip of its own to live in. */}
           <div className="flex shrink-0 items-center">
@@ -4035,10 +4039,11 @@ function App() {
           // and tool bodies are the old one's.
           key={`${shownAtom.id}:${shownAtom.sessionId}`} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
           pane={paneState(shownAtom.sessionId)} item={atomItems.find((i) => i.sessionId === shownAtom.sessionId) ?? null}
-          rail={sideRail} visible={!settingsOpen} projects={projects}
+          rail={sideRail} mainHost={atomMainHost} visible={!settingsOpen} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)} onUnlinkIssue={unlinkIssue}
           details={
-            <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)} open={shownAtomDock.open && shownAtomDock.active === "atom"}
+            <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
+              open={!settingsOpen && (shownAtomDock.main === "atom" || (shownAtomDock.open && shownAtomDock.active === "atom"))}
               presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
               session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
               favorite={atomFavorites.favorites.includes(shownAtom.id)} onToggleFavorite={() => atomFavorites.toggle(shownAtom.id)}

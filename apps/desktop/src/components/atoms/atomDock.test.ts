@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomCloseOwner, atomDockOf, closeAtomTab, newAtomDock as fresh, reconcileAtomTerminals,
-  rememberOpen, showAtomTab, toggleAtomDetails, toggleAtomPane, toggleAtomTerminal, updateAtomDocks,
+  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomCloseOwner, atomDockOf, closeAtomTab, expandAtomTab, expandAtomTerminal,
+  newAtomDock as fresh, reconcileAtomTerminals, rememberOpen, returnAtomTab, showAtomTab, showAtomTool,
+  toggleAtomDetails, toggleAtomPane, toggleAtomTerminal, updateAtomDocks,
 } from "./atomDock";
 
 const newAtomDock = (open: boolean) => fresh("s1", open);
@@ -17,7 +18,7 @@ describe("Atom tool rail", () => {
   });
 
   it("opens on the Atom tab by default", () => {
-    expect(newAtomDock(true)).toEqual({ session: "s1", open: true, active: "atom", side: [], terminals: false });
+    expect(newAtomDock(true)).toMatchObject({ open: true, active: "atom", side: [], terminals: false, main: "chat", full: [] });
     expect(fresh("s1").open).toBe(true);
     expect(newAtomDock(false).active).toBe("atom");
   });
@@ -62,6 +63,28 @@ describe("Atom tool rail", () => {
     const bare = showAtomTab(newAtomDock(true), "terminal");
     expect(reconcileAtomTerminals(bare, []).active).toBe("atom");
   });
+
+  it("moves details and tools between rows without duplicating them", () => {
+    let dock = expandAtomTab(newAtomDock(true), "atom");
+    expect(dock).toMatchObject({ open: false, active: null, main: "atom", full: ["atom"] });
+    dock = expandAtomTab(showAtomTool(dock, "docs"), "docs");
+    expect(dock).toMatchObject({ main: "docs", full: ["atom", "docs"], side: [] });
+    expect(showAtomTool(dock, "atom").main).toBe("atom");
+    expect(returnAtomTab(dock, "docs")).toMatchObject({
+      open: true, active: "docs", side: ["docs"], full: ["atom"], main: "chat",
+    });
+  });
+
+  it("moves one shell at a time and leaves a closed shell out of both rows", () => {
+    const shell = { id: "one", number: 1 };
+    const other = { id: "two", number: 2 };
+    const full = expandAtomTerminal(showAtomTab(newAtomDock(true), "terminal"), shell, true);
+    expect(full).toMatchObject({ fullTerminals: [shell], terminals: true, main: "terminal:one" });
+    expect(returnAtomTab(full, "terminal:one")).toMatchObject({
+      open: true, active: "terminal", terminals: true, fullTerminals: [], main: "chat",
+    });
+    expect(reconcileAtomTerminals(full, [other])).toMatchObject({ fullTerminals: [], terminals: true, main: "chat" });
+  });
 });
 
 describe("per-Atom panes", () => {
@@ -70,7 +93,7 @@ describe("per-Atom panes", () => {
   const c = { id: "c", sessionId: "sc" };
 
   it("opens an Atom with no saved state, on its Atom tab", () => {
-    expect(atomDockOf({}, a, {})).toEqual({ session: "sa", open: true, active: "atom", side: [], terminals: false });
+    expect(atomDockOf({}, a, {})).toEqual(fresh("sa"));
   });
 
   it("opens an untouched Atom even after another was closed", () => {
@@ -88,10 +111,10 @@ describe("per-Atom panes", () => {
   });
 
   it("keeps each Atom's pane apart", () => {
-    let all = updateAtomDocks({}, a, (d) => showAtomTab(d, "browser"), {});
-    all = updateAtomDocks(all, b, toggleAtomPane, {});
-    expect(atomDockOf(all, a, {})).toMatchObject({ open: true, active: "browser" });
-    expect(atomDockOf(all, b, {})).toMatchObject({ open: false, active: "atom" });
+    let all = updateAtomDocks({}, a, (d) => expandAtomTab(showAtomTab(d, "browser"), "browser"), {});
+    all = updateAtomDocks(all, b, (d) => showAtomTab(d, "docs"), {});
+    expect(atomDockOf(all, a, {})).toMatchObject({ open: false, main: "browser", full: ["browser"], side: [] });
+    expect(atomDockOf(all, b, {})).toMatchObject({ open: true, active: "docs", main: "chat", full: [], side: ["docs"] });
     expect(atomDockOf(all, c, {})).toEqual(fresh("sc"));
   });
 
@@ -99,7 +122,7 @@ describe("per-Atom panes", () => {
     let all = updateAtomDocks({}, a, (d) => showAtomTab(showAtomTab(d, "docs"), "terminal"), {});
     expect(atomDockOf(all, a, {})).toMatchObject({ active: "terminal", terminals: true });
     const reset = { id: "a", sessionId: "sa2" };
-    expect(atomDockOf(all, reset, {})).toEqual({ session: "sa2", open: true, active: "atom", side: ["docs"], terminals: false });
+    expect(atomDockOf(all, reset, {})).toMatchObject({ session: "sa2", open: true, active: "atom", side: ["docs"], terminals: false });
     all = updateAtomDocks(all, reset, toggleAtomPane, {});
     expect(all.a).toMatchObject({ session: "sa2", open: false, terminals: false });
   });
@@ -107,6 +130,15 @@ describe("per-Atom panes", () => {
   it("keeps the lit tool tab and the pane's open state across a reset", () => {
     const all = updateAtomDocks({}, a, (d) => toggleAtomPane(showAtomTab(d, "browser")), {});
     expect(atomDockOf(all, { id: "a", sessionId: "sa2" }, {})).toMatchObject({ open: false, active: "browser" });
+  });
+
+  it("drops full shells on reset while retaining main tool tabs", () => {
+    const all = updateAtomDocks({}, a, (d) => expandAtomTerminal(
+      expandAtomTab(d, "atom"), { id: "one", number: 1 }, false,
+    ), {});
+    expect(atomDockOf(all, { id: "a", sessionId: "sa2" }, {})).toMatchObject({
+      main: "chat", full: ["atom"], fullTerminals: [],
+    });
   });
 
   it("returns the same record when nothing changed", () => {
@@ -130,7 +162,7 @@ describe("the Atom rail's shortcuts", () => {
 
   it("listens for the terminal chord even with the pane hidden, and for nothing under settings", () => {
     expect(gates(newAtomDock(false))).toEqual({
-      terminal: true, newBrowserTab: true, refresh: false, closeBrowserTab: false, stepBrowser: false, saveDoc: false,
+      terminal: true, refresh: false, closeBrowserTab: false, stepBrowser: false, saveDoc: false,
     });
     const busy = showAtomTab(newAtomDock(true), "browser");
     expect(Object.values(gates(busy, { visible: false, browserPages: 2, docOpen: true })).some(Boolean)).toBe(false);
@@ -152,11 +184,10 @@ describe("the Atom rail's shortcuts", () => {
     expect(gates(showAtomTab(docs, "pr"), { docOpen: true }).saveDoc).toBe(false);
   });
 
-  it("opens a browser page from anywhere on the page, and never under settings", () => {
-    expect(gates(newAtomDock(false)).newBrowserTab).toBe(true);
-    expect(gates(showAtomTab(newAtomDock(true), "docs")).newBrowserTab).toBe(true);
-    expect(gates(newAtomDock(true), { visible: false }).newBrowserTab).toBe(false);
-    expect(showAtomTab(newAtomDock(false), "browser")).toMatchObject({ open: true, active: "browser", side: ["browser"] });
+  it("lets a full tab take the close chord before the side browser", () => {
+    const dock = showAtomTab(expandAtomTab(newAtomDock(true), "docs"), "browser");
+    expect(gates(dock, { blankTab: true }).closeBrowserTab).toBe(false);
+    expect(gates({ ...dock, main: "chat" }, { blankTab: true }).closeBrowserTab).toBe(true);
   });
 });
 
