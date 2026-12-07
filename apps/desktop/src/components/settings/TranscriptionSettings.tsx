@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, ChevronDown, Download, ExternalLink, Trash2, X } from "lucide-react";
+import { CheckOutline18, ChevronDownOutline18, DownloadOutline18, ExternalLinkOutline18, Trash2Outline18, XmarkOutline18 } from "@/components/icons/nucleo";
 
 import { ConfirmOrKeep } from "@/components/settings/InRowConfirm";
 import { Button } from "@/components/ui/button";
@@ -146,7 +146,7 @@ function ModelRow({
               Recommended
             </span>
           )}
-          {selected && <Check className="ml-auto size-4 shrink-0" aria-hidden />}
+          {selected && <CheckOutline18 className="ml-auto size-4 shrink-0" aria-hidden />}
         </div>
         <p className="text-ui text-muted-foreground">{model.description}</p>
         <p className="flex flex-wrap items-center gap-x-1 text-ui text-muted-foreground">
@@ -168,7 +168,7 @@ function ModelRow({
               className="inline-flex cursor-pointer items-center gap-1 underline decoration-dotted underline-offset-2 hover:text-foreground"
             >
               {model.languages}
-              <ExternalLink className="size-3" aria-hidden />
+              <ExternalLinkOutline18 className="size-3" aria-hidden />
             </button>
           ) : (
             <span>{model.languages}</span>
@@ -210,7 +210,7 @@ function ModelRow({
                 aria-label={`Cancel downloading ${model.name}`}
                 className="text-muted-foreground hover:text-foreground"
               >
-                <X />
+                <XmarkOutline18 />
               </Button>
             </>
           ) : installed && confirming ? (
@@ -232,7 +232,7 @@ function ModelRow({
               aria-label={`Delete ${model.name}`}
               className="text-muted-foreground hover:text-foreground"
             >
-              <Trash2 />
+              <Trash2Outline18 />
             </Button>
           ) : (
             // Icon alone. The word said what the arrow already says.
@@ -244,7 +244,7 @@ function ModelRow({
               aria-label={`Download ${model.name}`}
               className="text-muted-foreground hover:text-foreground"
             >
-              <Download />
+              <DownloadOutline18 />
             </Button>
           )}
         </div>
@@ -368,7 +368,7 @@ export default function TranscriptionSettings({
                   className="max-w-56 justify-between"
                 >
                   <span className="truncate">{deviceLabel}</span>
-                  <ChevronDown className="size-3 shrink-0 opacity-60" />
+                  <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">

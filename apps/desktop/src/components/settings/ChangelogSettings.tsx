@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
-import { ArrowUpCircleIcon, ChevronUpIcon, SparklesIcon, WrenchIcon } from "@heroicons/react/16/solid";
+import { ChevronUpGlyph18, CircleArrowUpGlyph18, SparkleGlyph18, WrenchGlyph18 } from "@/components/icons/nucleo";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Button } from "@/components/ui/button";
@@ -19,9 +19,9 @@ import { UPDATE_CHANNEL } from "@/lib/updateChannel";
 /// Each kind's mark and colour. Tokens, not literals, so both modes keep them
 /// readable; yellow and red stay out, meaning "wants you" and "failed".
 const CATEGORY = {
-  new: { label: "New", Icon: SparklesIcon, color: "text-accent-add" },
-  improved: { label: "Improved", Icon: ArrowUpCircleIcon, color: "text-accent-mention" },
-  fixed: { label: "Fixed", Icon: WrenchIcon, color: "text-accent-issue" },
+  new: { label: "New", Icon: SparkleGlyph18, color: "text-accent-add" },
+  improved: { label: "Improved", Icon: CircleArrowUpGlyph18, color: "text-accent-mention" },
+  fixed: { label: "Fixed", Icon: WrenchGlyph18, color: "text-accent-issue" },
 } as const;
 
 /// Code, bold and links — the only marks a changelog line uses. Not
@@ -94,7 +94,7 @@ function Item({ item }: { item: ChangelogItem }) {
             onClick={() => void openUrl(`${ROADMAP}#${item.votes!.roadmap}`)}
             className="flex w-fit cursor-pointer items-center gap-1 text-ui text-muted-foreground hover:text-foreground"
           >
-            <ChevronUpIcon className="size-3.5" aria-hidden />
+            <ChevronUpGlyph18 className="size-3.5" aria-hidden />
             {item.votes.count} {item.votes.count === 1 ? "voter" : "voters"} on the roadmap
           </button>
         )}

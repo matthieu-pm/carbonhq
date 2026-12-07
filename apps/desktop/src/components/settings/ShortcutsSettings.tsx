@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useFeatureFlags } from "@/hooks/useFeatureFlags";
-import { RotateCcw } from "lucide-react";
+import { ArrowRotateAnticlockwiseOutline18 } from "@/components/icons/nucleo";
 
 import ShortcutKeys, { DigitKeys } from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
@@ -104,7 +104,7 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
                     setRefused(null);
                   }}
                 >
-                  <RotateCcw />
+                  <ArrowRotateAnticlockwiseOutline18 />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="left">Reset to default</TooltipContent>
@@ -260,7 +260,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
                             );
                           }}
                         >
-                          <RotateCcw />
+                          <ArrowRotateAnticlockwiseOutline18 />
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent side="left">Reset to default</TooltipContent>

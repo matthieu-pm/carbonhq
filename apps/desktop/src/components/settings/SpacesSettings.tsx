@@ -3,7 +3,7 @@ import ProjectAppearancePicker from "@/components/settings/ProjectAppearancePick
 import ProfileIcon from "@/components/ProfileIcon";
 import { DEFAULT_PROFILE_APPEARANCE, newProfileAppearance, profileAppearance, type ProfileAppearance, type ProfileAppearances } from "@/lib/profileAppearance";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDownOutline18, PenOutline18, PlusOutline18, Trash2Outline18 } from "@/components/icons/nucleo";
 
 import { ConfirmOrKeep } from "@/components/settings/InRowConfirm";
 import { Grip, useRowReorder } from "@/components/settings/rowReorder";
@@ -107,7 +107,7 @@ export default function SpacesSettings({
             }}
             className="h-7 gap-1 px-2 text-ui text-muted-foreground hover:text-foreground"
           >
-            <Plus className="size-3.5" />
+            <PlusOutline18 className="size-3.5" />
             New profile
           </Button>
         </div>
@@ -187,7 +187,7 @@ export default function SpacesSettings({
                     }}
                     className="text-muted-foreground hover:text-foreground"
                   >
-                    <Pencil />
+                    <PenOutline18 />
                   </Button>
                   <Button
                     variant="ghost"
@@ -196,7 +196,7 @@ export default function SpacesSettings({
                     onClick={() => setConfirming(name)}
                     className="text-muted-foreground hover:text-foreground"
                   >
-                    <Trash2 />
+                    <Trash2Outline18 />
                   </Button>
                 </div>
               )}
@@ -272,7 +272,7 @@ export default function SpacesSettings({
                         className="max-w-40 shrink-0 gap-1 px-2 text-ui"
                       >
                         <span className="truncate">{project.space ?? "No profile"}</span>
-                        <ChevronDown className="size-3 shrink-0 opacity-60" />
+                        <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
                       </Button>
                     </DropdownMenuTrigger>
 
@@ -309,7 +309,7 @@ export default function SpacesSettings({
                     onClick={() => setDetaching(project.path)}
                     className="text-muted-foreground hover:text-foreground"
                   >
-                    <Trash2 />
+                    <Trash2Outline18 />
                   </Button>
                 </div>
               )}

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { RotateCcw } from "lucide-react";
+import { ArrowRotateAnticlockwiseOutline18 } from "@/components/icons/nucleo";
 
 import SettingRow from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,7 @@ export default function FontSizeRow({ slot }: { slot: (typeof FONT_SLOTS)[number
                   setDraft(null);
                 }}
               >
-                <RotateCcw />
+                <ArrowRotateAnticlockwiseOutline18 />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Reset to {fallback}px</TooltipContent>

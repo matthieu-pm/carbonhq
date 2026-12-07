@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { X } from "lucide-react";
+import { XmarkOutline18 } from "@/components/icons/nucleo";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -76,7 +76,7 @@ export function ConfirmOrKeep({
         onClick={onKeep}
         className="text-muted-foreground hover:text-foreground"
       >
-        <X />
+        <XmarkOutline18 />
       </Button>
     </div>
   );

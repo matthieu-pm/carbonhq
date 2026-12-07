@@ -1,21 +1,5 @@
 import type { ProfileAppearance, ProfileAppearances } from "@/lib/profileAppearance";
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import {
-  BoltIcon,
-  CpuChipIcon,
-  ChatBubbleBottomCenterTextIcon,
-  ComputerDesktopIcon,
-  InformationCircleIcon,
-  MicrophoneIcon,
-  PuzzlePieceIcon,
-  Square3Stack3DIcon,
-  PaintBrushIcon,
-  KeyIcon,
-  NewspaperIcon,
-  ServerStackIcon,
-} from "@heroicons/react/16/solid";
-import { Check, ChevronDown, RotateCcw, Star, X } from "lucide-react";
-
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import AppIcon from "@/components/AppIcon";
@@ -59,7 +43,27 @@ import AccountsSettings from "@/components/settings/AccountsSettings";
 import AgentsSettings from "@/components/settings/AgentsSettings";
 import McpSettings from "@/components/settings/McpSettings";
 import SkillsSettings from "@/components/settings/SkillsSettings";
-import { CubesGlyph18, Plug2Glyph18 } from "@/components/icons/nucleo";
+import {
+  ArrowRotateAnticlockwiseOutline18,
+  CheckOutline18,
+  ChevronDownOutline18,
+  CircleInfoGlyph18,
+  CubesGlyph18,
+  KeyboardGlyph18,
+  KeyGlyph18,
+  LayersGlyph18,
+  MessageContentGlyph18,
+  MicrochipGlyph18,
+  MicrophoneGlyph18,
+  MonitorGlyph18,
+  NewspaperGlyph18,
+  PaintbrushGlyph18,
+  Plug2Glyph18,
+  PuzzlePieceGlyph18,
+  ServerGlyph18,
+  StarOutline18,
+  XmarkOutline18,
+} from "@/components/icons/nucleo";
 import AppShell from "@/components/layout/AppShell";
 import WindowToolbar from "@/components/layout/WindowToolbar";
 import { SettingsHeaderSlot } from "@/components/settings/headerAction";
@@ -426,7 +430,7 @@ function OpenFilesRow() {
                   Finder there would be a control lying about what it does. */}
               <span className="truncate">{pick?.name ?? "None"}</span>
             </span>
-            <ChevronDown className="size-3 shrink-0 opacity-60" />
+            <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
           </Button>
         </DropdownMenuTrigger>
 
@@ -457,7 +461,7 @@ function OpenFilesRow() {
               >
                 <AppIcon app={app} className="size-4" />
                 <span className="flex-1 truncate">{app.name}</span>
-                {app.path === pick?.path && <Check className="size-3.5 shrink-0" />}
+                {app.path === pick?.path && <CheckOutline18 className="size-3.5 shrink-0" />}
               </DropdownMenuItem>
             </Fragment>
           ))}
@@ -909,7 +913,7 @@ function SupportBlock() {
       </p>
       <div className="flex items-center gap-1.5">
         <Button variant="secondary" size="sm" onClick={() => void openUrl(REPO_URL)}>
-          <Star />
+          <StarOutline18 />
           Star on GitHub
         </Button>
       </div>
@@ -982,7 +986,7 @@ function IslandSettings() {
             <DropdownMenuTrigger asChild>
               <Button id={keyId} type="button" size="sm" variant="ghost" className="justify-between">
                 {ISLAND_KEYS.find((k) => k.value === key)?.label}
-                <ChevronDown className="size-3 shrink-0 opacity-60" />
+                <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -1192,7 +1196,7 @@ function CaptureKeyRow({
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-xs" aria-label="Reset to default" onClick={() => onChange(fallback)}>
-                  <RotateCcw />
+                  <ArrowRotateAnticlockwiseOutline18 />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="left">Reset to default</TooltipContent>
@@ -1261,25 +1265,23 @@ function Section({ title, children }: { title?: string; children: ReactNode }) {
 }
 
 /// Set *and* order, so a group added later is one entry plus one body. Icons
-/// are Heroicons' filled 16px set, drawn for small sizes, at the sidebar rows'
-/// own 14px. No keyboard in heroicons, so Shortcuts takes the bolt. MCP and
-/// Skills take Nucleo's filled UI glyphs, which sit at the same weight.
+/// are Nucleo's filled UI glyphs at the sidebar rows' own 14px.
 const ALL_TABS = [
   // The id stays "appearance" so recorded navigation history still resolves.
-  { id: "appearance", label: "Personalization", Icon: PaintBrushIcon },
-  { id: "spaces", label: "Profiles", Icon: Square3Stack3DIcon },
-  { id: "servers", label: "Servers", Icon: ServerStackIcon },
-  { id: "accounts", label: "Accounts", Icon: KeyIcon },
-  { id: "agents", label: "Agents", Icon: CpuChipIcon },
+  { id: "appearance", label: "Personalization", Icon: PaintbrushGlyph18 },
+  { id: "spaces", label: "Profiles", Icon: LayersGlyph18 },
+  { id: "servers", label: "Servers", Icon: ServerGlyph18 },
+  { id: "accounts", label: "Accounts", Icon: KeyGlyph18 },
+  { id: "agents", label: "Agents", Icon: MicrochipGlyph18 },
   { id: "mcp", label: "MCP", Icon: Plug2Glyph18 },
   { id: "skills", label: "Skills", Icon: CubesGlyph18 },
-  { id: "transcription", label: "Transcription", Icon: MicrophoneIcon },
-  { id: "integrations", label: "Integrations", Icon: PuzzlePieceIcon },
-  { id: "shortcuts", label: "Shortcuts", Icon: BoltIcon },
-  { id: "island", label: "Island", Icon: ComputerDesktopIcon },
-  { id: "composer", label: "Composer", Icon: ChatBubbleBottomCenterTextIcon },
-  { id: "changelog", label: "Changelog", Icon: NewspaperIcon },
-  { id: "about", label: "About", Icon: InformationCircleIcon },
+  { id: "transcription", label: "Transcription", Icon: MicrophoneGlyph18 },
+  { id: "integrations", label: "Integrations", Icon: PuzzlePieceGlyph18 },
+  { id: "shortcuts", label: "Shortcuts", Icon: KeyboardGlyph18 },
+  { id: "island", label: "Island", Icon: MonitorGlyph18 },
+  { id: "composer", label: "Composer", Icon: MessageContentGlyph18 },
+  { id: "changelog", label: "Changelog", Icon: NewspaperGlyph18 },
+  { id: "about", label: "About", Icon: CircleInfoGlyph18 },
 ] as const;
 
 export type SettingsTab = (typeof ALL_TABS)[number]["id"];
@@ -1370,7 +1372,7 @@ function SettingsTabs({
                   onClick={onClose}
                   className="opacity-80 transition-opacity hover:opacity-100 active:not-aria-[haspopup]:translate-y-0"
                 >
-                  <X className="size-4" />
+                  <XmarkOutline18 className="size-4" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">

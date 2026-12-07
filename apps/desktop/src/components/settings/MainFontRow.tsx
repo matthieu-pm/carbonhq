@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { CheckOutline18, ChevronDownOutline18 } from "@/components/icons/nucleo";
 import { Popover } from "radix-ui";
 
 import SettingRow from "@/components/settings/SettingRow";
@@ -69,7 +69,7 @@ export default function MainFontRow() {
         <Popover.Trigger asChild>
           <Button id={id} variant="outline" size="sm" disabled={!IS_MAC} className="w-56 justify-between font-normal">
             <span className="truncate">{selected && !unavailable && !error ? selected : DEFAULT_FONT_LABEL}</span>
-            <ChevronDown className="size-3 shrink-0 opacity-60" />
+            <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
           </Button>
         </Popover.Trigger>
         <Popover.Portal>
@@ -125,7 +125,7 @@ export default function MainFontRow() {
                   <span className="min-w-0 flex-1 truncate" style={{ fontFamily: font ? fontStack(font) : DEFAULT_FONT_STACK }}>
                     {font ?? DEFAULT_FONT_LABEL}
                   </span>
-                  {effective === font && <Check className="size-3.5 shrink-0" />}
+                  {effective === font && <CheckOutline18 className="size-3.5 shrink-0" />}
                 </div>
               ))}
             </div>

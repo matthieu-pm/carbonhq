@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ImageUp } from "lucide-react";
+import { ImagePlusOutline18 } from "@/components/icons/nucleo";
 import ProfileIcon from "@/components/ProfileIcon";
 import ProfileAppearancePicker from "@/components/settings/ProfileAppearancePicker";
 import { Button } from "@/components/ui/button";
@@ -73,7 +73,7 @@ export default function ProjectAppearancePicker({ project, onSave }: {
           if (file) void readImage(file);
         }} />
         <Button type="button" variant="ghost" size="sm" className="self-start" disabled={pending !== null} onClick={() => input.current?.click()}>
-          {draft.image ? <ProfileIcon appearance={draft} className="size-4" /> : <ImageUp />}
+          {draft.image ? <ProfileIcon appearance={draft} className="size-4" /> : <ImagePlusOutline18 />}
           {pending === "image" ? "Preparing image…" : draft.image ? "Replace image" : "Upload image"}
         </Button>
         {error && <p role="alert" className="px-2 text-ui text-destructive">{error}</p>}

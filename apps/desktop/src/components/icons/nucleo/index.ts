@@ -1,6 +1,8 @@
 // Nucleo UI icons, copied in from the licensed set (`~/.nucleo/skills/ui`).
-// Glyphs mark settings tabs, beside Heroicons' filled set; outlines are row
-// and form controls, the 12px cut wherever one exists since they draw at 14px.
+// Glyphs mark settings tabs; outlines are row and form controls, the 12px cut
+// wherever one exists since they draw at 14px. Settings' own controls, which
+// replaced Lucide, take the 18px cut instead: 1.5 on 18 is Lucide's 2 on 24, so
+// every stroke there keeps the weight it had.
 // The 18px glyphs from MessageGlyph18 on are the picker for custom composer
 // prompts (`handoffIcons.ts`).
 // The one micro glyph is the issues page's disclosure triangle, Linear's shape.
@@ -72,3 +74,40 @@ export { QuickTimerOutline18 } from "./QuickTimerOutline18";
 export { QuickTimerGlyph18 } from "./QuickTimerGlyph18";
 export { PenNib2Glyph18 } from "./PenNib2Glyph18";
 export { GridOutline18 } from "./GridOutline18";
+export { PaintbrushGlyph18 } from "./PaintbrushGlyph18";
+export { LayersGlyph18 } from "./LayersGlyph18";
+export { ServerGlyph18 } from "./ServerGlyph18";
+export { KeyGlyph18 } from "./KeyGlyph18";
+export { MicrochipGlyph18 } from "./MicrochipGlyph18";
+export { MicrophoneGlyph18 } from "./MicrophoneGlyph18";
+export { PuzzlePieceGlyph18 } from "./PuzzlePieceGlyph18";
+export { KeyboardGlyph18 } from "./KeyboardGlyph18";
+export { MonitorGlyph18 } from "./MonitorGlyph18";
+export { MessageContentGlyph18 } from "./MessageContentGlyph18";
+export { NewspaperGlyph18 } from "./NewspaperGlyph18";
+export { CircleInfoGlyph18 } from "./CircleInfoGlyph18";
+export { CircleArrowUpGlyph18 } from "./CircleArrowUpGlyph18";
+export { ChevronUpGlyph18 } from "./ChevronUpGlyph18";
+export { CheckOutline18 } from "./CheckOutline18";
+export { ChevronDownOutline18 } from "./ChevronDownOutline18";
+export { ArrowRotateAnticlockwiseOutline18 } from "./ArrowRotateAnticlockwiseOutline18";
+export { ArrowRotateClockwiseOutline18 } from "./ArrowRotateClockwiseOutline18";
+export { StarOutline18 } from "./StarOutline18";
+export { XmarkOutline18 } from "./XmarkOutline18";
+export { ArrowLeftOutline18 } from "./ArrowLeftOutline18";
+export { CopyOutline18 } from "./CopyOutline18";
+export { ExternalLinkOutline18 } from "./ExternalLinkOutline18";
+export { PlusOutline18 } from "./PlusOutline18";
+export { RefreshClockwiseOutline18 } from "./RefreshClockwiseOutline18";
+export { SquareTerminalOutline18 } from "./SquareTerminalOutline18";
+export { ArrowUpOutline18 } from "./ArrowUpOutline18";
+export { PointerOutline18 } from "./PointerOutline18";
+export { Trash2Outline18 } from "./Trash2Outline18";
+export { ImagePlusOutline18 } from "./ImagePlusOutline18";
+export { CircleArrowUpOutline18 } from "./CircleArrowUpOutline18";
+export { GlobeOutline18 } from "./GlobeOutline18";
+export { QrcodeOutline18 } from "./QrcodeOutline18";
+export { PenOutline18 } from "./PenOutline18";
+export { DownloadOutline18 } from "./DownloadOutline18";
+export { GripDotsVerticalOutline18 } from "./GripDotsVerticalOutline18";
+export { DotsOutline18 } from "./DotsOutline18";

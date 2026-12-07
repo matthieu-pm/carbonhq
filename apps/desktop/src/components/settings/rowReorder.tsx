@@ -1,4 +1,4 @@
-import { GripVertical } from "lucide-react";
+import { GripDotsVerticalOutline18 } from "@/components/icons/nucleo";
 
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { cn } from "@/lib/utils";
@@ -56,7 +56,7 @@ export function Grip({
       onKeyDown={onKeyDown}
       className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <GripVertical className="size-3.5" />
+      <GripDotsVerticalOutline18 className="size-3.5" />
     </button>
   );
 }
