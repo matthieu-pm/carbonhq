@@ -35,6 +35,8 @@ export type Atom = {
   template: string | null;
   created: string;
   routines: Routine[];
+  /** In the favorites grid. Both the grid and the list follow `atoms`' order. */
+  favorite: boolean;
 };
 
 export type AtomInventory = { root: string; atoms: Atom[] };

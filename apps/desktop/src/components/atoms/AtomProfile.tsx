@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Harness } from "@/types/events";
+import type { MoveResult } from "./atomOrder";
 import type { Atom, AtomPresence } from "./types";
 import AtomAvatar from "./AtomAvatar";
 import AtomLookPicker from "./AtomLookPicker";
@@ -36,17 +37,28 @@ export type AtomProfileProps = {
   presence: AtomPresence;
   agents: Harness[];
   favorite: boolean;
-  onToggleFavorite: () => void;
+  /// Why Add to favorites is off, when it is: the grid holds its 24.
+  favoriteRefusal?: string;
+  /// Answers what the reader hears: where the Atom landed, or why it didn't.
+  onToggleFavorite: () => Promise<MoveResult>;
   /// Draws a close button. Absent inside the side pane, whose row has one.
   onClose?: () => void;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 };
 
-export default function AtomProfile({ atom, presence, favorite, onToggleFavorite, agents, act, onClose }: AtomProfileProps) {
+export default function AtomProfile({ atom, presence, favorite, favoriteRefusal, onToggleFavorite, agents, act, onClose }: AtomProfileProps) {
   const [confirm, setConfirm] = useState<{ kind: "reset" | "delete"; harness?: Harness } | null>(null);
   const [choosingLook, setChoosingLook] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState("");
+  const [said, setSaid] = useState("");
+  const toggleFavorite = async () => {
+    setError("");
+    setSaid("");
+    const result = await onToggleFavorite();
+    if (result.ok) setSaid(result.message);
+    else setError(result.message);
+  };
   const run = async (command: string, args: Record<string, unknown>) => {
     setError("");
     try {
@@ -63,7 +75,9 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
             <Button variant="ghost" size="icon-sm" aria-label={`Settings for ${atom.name}`}><Settings /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="center" className="w-max min-w-0 max-w-(--radix-dropdown-menu-content-available-width)">
-            <DropdownMenuItem onSelect={onToggleFavorite}><Star className={favorite ? "fill-current" : undefined} />{favorite ? "Remove from favorites" : "Pin to favorites"}</DropdownMenuItem>
+            {favorite || !favoriteRefusal
+              ? <DropdownMenuItem onSelect={() => void toggleFavorite()}><Star className={favorite ? "fill-current" : undefined} />{favorite ? "Remove from favorites" : "Add to favorites"}</DropdownMenuItem>
+              : <DropdownMenuItem disabled className="flex-col items-start gap-0"><span className="flex items-center gap-1.5"><Star />Add to favorites</span><span className="text-xs">{favoriteRefusal}</span></DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename…</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setChoosingLook(true)}>Choose look…</DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -101,6 +115,7 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
         <h2 className="max-w-full truncate text-base font-medium" title={atom.name}>{atom.name}</h2>
       </div>
       {error && <p role="alert" className="px-4 text-ui text-destructive">{error}</p>}
+      <p className="sr-only" aria-live="polite" aria-atomic="true">{said}</p>
       {choosingLook && (
         <AtomLookPicker look={atom.look} onClose={() => setChoosingLook(false)}
           onPick={(look) => act<void>("atom_set_look", { id: atom.id, look })} />

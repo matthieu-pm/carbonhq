@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
-import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
+import { applyMove, FAVORITES_FULL, favoritesFull, FAVORITES_MAX, toggleFavorite, type AtomMove } from "@/components/atoms/atomOrder";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AppShell from "@/components/layout/AppShell";
 import { SidebarToggle } from "@/components/Sidebar";
@@ -24,7 +24,7 @@ const schedule = (time: string, frequency: "daily" | "weekdays" | "interval" = "
   ({ frequency, time, timezone: "Europe/Paris", date: null, weekday: null, every });
 const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
 
-const ATOMS: Atom[] = [
+const ATOMS: Atom[] = ([
   {
     id: "a1", name: "Atlas", role: "General assistant. Answers questions and runs work across your projects.",
     look: "carbon", harness: "claude_code", sessionId: "s-atlas", folder: `${ROOT}/a1`, template: "general",
@@ -74,7 +74,7 @@ const ATOMS: Atom[] = [
       last: { at: soon(-15), outcome: "failed", detail: "gh: command exited 1 · HTTP 403: API rate limit exceeded for installation ID 48213377 (https://docs.github.com/rest/overview/rate-limits-for-the-rest-api)" },
     }],
   },
-];
+] as Omit<Atom, "favorite">[]).map((atom, i) => ({ ...atom, favorite: i === 0 }));
 
 const item = (sessionId: string, title: string, status: SessionStatus, branch: string) =>
   ({ sessionId, title, status, branch, projectPath: "/Users/me/carbon", cwd: "/Users/me/carbon" }) as SessionIndexItem;
@@ -192,6 +192,8 @@ Object.assign(window, {
 function Demo() {
   const [selected, setSelected] = useState<string | null>("a1");
   const [atoms, setAtoms] = useState(ATOMS);
+  const atomsNow = useRef(atoms);
+  atomsNow.current = atoms;
   const [preview, setPreview] = useState<AtomPresence>("idle");
   const [lines, setLines] = useState<string[]>([]);
   const [empty, setEmpty] = useState(false);
@@ -204,7 +206,22 @@ function Demo() {
   const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : atoms };
   const atom = inventory.atoms.find(a => a.id === selected) ?? inventory.atoms[0];
   const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
-  const favorites = useAtomFavorites();
+  // Fills the grid to its cap with stand-ins, for the refusal.
+  const fillFavorites = () => setAtoms((prev) => {
+    const missing = FAVORITES_MAX - prev.filter((a) => a.favorite).length;
+    const extra = Array.from({ length: Math.max(0, missing) }, (_, i): Atom => ({
+      ...prev[0], id: `fill-${i}`, name: `Helper ${i + 1}`, role: "", look: `auto-fill-${i}`, sessionId: `s-fill-${i}`, routines: [], favorite: true,
+    }));
+    return [...extra, ...prev];
+  });
+  const moveAtom = async (move: AtomMove) => {
+    log.push(`atom_move ${JSON.stringify(move)}`);
+    setLines([...log]);
+    const next = applyMove(atomsNow.current, move);
+    if (next === atomsNow.current) throw new Error(FAVORITES_FULL);
+    atomsNow.current = [...next];
+    setAtoms(atomsNow.current);
+  };
   const docks = useAtomDocks();
   const dock = atom ? docks.dockFor(atom) : null;
   const changeDock = (update: (dock: AtomDock) => AtomDock) => atom && docks.change(atom, update);
@@ -233,7 +250,7 @@ function Demo() {
     if (command === "atom_create") {
       const id = crypto.randomUUID();
       const atom: Atom = { id, name: String(args.name), look: String(args.look), harness: args.harness as Atom["harness"],
-        role: "", routines: [], template: null, folder: ROOT + "/" + id, sessionId: crypto.randomUUID(), created: soon(0) };
+        role: "", routines: [], template: null, folder: ROOT + "/" + id, sessionId: crypto.randomUUID(), created: soon(0), favorite: false };
       setAtoms(prev => [...(empty ? [] : prev), atom]);
       setEmpty(false);
       return id as T;
@@ -248,6 +265,7 @@ function Demo() {
           <span className="text-muted-foreground">Chat and composer are stand-ins; actions are logged below.</span>
           <Button size="sm" variant="secondary" onClick={() => setEmpty(!empty)}>{empty ? "With Atoms" : "No Atoms"}</Button>
           <Button size="sm" variant="secondary" onClick={() => { log.push(panelWidthCheck()); setLines([...log]); }}>Run width check</Button>
+          <Button size="sm" variant="secondary" onClick={fillFavorites}>Fill favorites ({FAVORITES_MAX})</Button>
         </header>
         <div className="flex min-h-0 flex-1">
           <AppShell
@@ -268,11 +286,11 @@ function Demo() {
               <AtomTools key={`${atom.id}:${atom.sessionId}`} atom={atom} dock={dock} onDock={changeDock}
                 pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
                 item={null} rail={rail} mainHost={mainHost} viewsHost={viewsHost} visible projects={[]} onStopTask={openSession}
-                details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />} />
+                details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={atom.favorite} favoriteRefusal={favoritesFull(atoms) ? FAVORITES_FULL : undefined} onToggleFavorite={() => toggleFavorite(atoms, atom, moveAtom)} act={act} onOpenSession={openSession} />} />
             )}
             footer={null}
             pageOpen
-            page={<AtomsPage detailsOpen={!!dock?.open && dock.active === "atom"} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
+            page={<AtomsPage detailsOpen={!!dock?.open && dock.active === "atom"} onToggleDetails={toggleDetails} onMoveAtom={moveAtom}
               mainHost={setMainHost} fullView={!!dock && dock.main !== "chat"}
               sidebarCollapsed={collapsed}
               inventory={inventory}

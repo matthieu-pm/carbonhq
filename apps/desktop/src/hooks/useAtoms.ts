@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { atomActivity, RESTING, type AtomActivity } from "@/components/atoms/activity";
+import { applyMove, type AtomMove } from "@/components/atoms/atomOrder";
 import type { AtomInventory } from "@/components/atoms/types";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import type { AgentEvent, SessionIndexItem } from "@/types/events";
@@ -22,6 +23,9 @@ export function useAtoms(open: boolean, listed: boolean) {
   const [read, setRead] = useState<ActiveRead | null>(null);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  // Moves sent and not yet answered. A read landing meanwhile may predate one
+  // and would draw the Atom back where it was, so it is not applied.
+  const moving = useRef(0);
   const [activity, setActivity] = useState<ReadonlyMap<string, AtomActivity>>(new Map());
   const sessionKey = inventory?.atoms.map(atom => atom.sessionId).join("\n") ?? "";
   useEffect(() => {
@@ -58,7 +62,7 @@ export function useAtoms(open: boolean, listed: boolean) {
       const items = listed
         ? null
         : await invoke<SessionIndexItem[]>("list_session_index_items", { archived: false }, LOCAL).catch(() => null);
-      if (generation.current === read) {
+      if (generation.current === read && !moving.current) {
         // Kept when unchanged: each new object re-renders all of App, every 3s.
         setInventory((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
         if (items) setRead((prev) => (prev?.stint === stint && JSON.stringify(prev.items) === JSON.stringify(items) ? prev : { stint, items }));
@@ -82,13 +86,36 @@ export function useAtoms(open: boolean, listed: boolean) {
     };
   }, [open, refresh]);
 
+  // Another client's move or edit, so this one redraws now rather than at its
+  // next poll, up to a minute away while the page is closed.
+  useEffect(() => {
+    const changed = listen("atoms_changed", ({ server }) => {
+      if (server === LOCAL) void refresh();
+    });
+    return () => void changed.then((remove) => remove());
+  }, [refresh]);
+
+  /// Draws the move at once, then sends it. A refusal rejects, and the read
+  /// after it puts the server's order back.
+  const move = useCallback(async (next: AtomMove) => {
+    moving.current++;
+    generation.current++;
+    setInventory((prev) => prev && { ...prev, atoms: [...applyMove(prev.atoms, next)] });
+    try {
+      await invoke("atom_move", next, LOCAL);
+    } finally {
+      moving.current--;
+      void refresh();
+    }
+  }, [refresh]);
+
   const act = useCallback(async <T,>(command: string, args: Record<string, unknown>): Promise<T> => {
     const out = await invoke<T>(command, args, LOCAL);
     await refresh();
     return out;
   }, [refresh]);
 
-  return { inventory, active: currentRead(read, stint), activity, error, refresh, act };
+  return { inventory, active: currentRead(read, stint), activity, error, refresh, act, move };
 }
 
 type ActiveRead = { stint: object; items: SessionIndexItem[] };

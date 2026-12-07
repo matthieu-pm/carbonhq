@@ -126,7 +126,8 @@ import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
 import AutomationsPage from "@/components/automations/AutomationsPage";
-import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
+import { useLegacyFavorites } from "@/components/atoms/useAtomFavorites";
+import { FAVORITES_FULL, favoritesFull, toggleFavorite } from "@/components/atoms/atomOrder";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
@@ -768,7 +769,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [atomSessionKey]);
   const shownAtom = litAtomTab?.kind === "atom" ? atoms.inventory?.atoms.find((a) => a.id === litAtomTab.atomId) ?? null : null;
-  const atomFavorites = useAtomFavorites();
+  useLegacyFavorites(atoms.inventory);
   // Each Atom's side pane is its own, like a session's, and opens until the
   // reader closes that Atom's.
   const atomDocks = useAtomDocks();
@@ -3823,7 +3824,7 @@ function App() {
   };
   const atomPageProps = {
     detailsOpen: !!shownAtomDock?.open && shownAtomDock.active === "atom", onToggleDetails: toggleAtomDetails,
-    favorites: atomFavorites.favorites, onToggleFavorite: atomFavorites.toggle,
+    onMoveAtom: atoms.move,
     sidebarCollapsed: collapsed,
     inventory: atoms.inventory,
     error: atoms.error,
@@ -4112,7 +4113,8 @@ function App() {
               open={!settingsOpen && (shownAtomDock.main === "atom" || (shownAtomDock.open && shownAtomDock.active === "atom"))}
               presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
               session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
-              favorite={atomFavorites.favorites.includes(shownAtom.id)} onToggleFavorite={() => atomFavorites.toggle(shownAtom.id)}
+              favorite={shownAtom.favorite} onToggleFavorite={() => toggleFavorite(atoms.inventory?.atoms ?? [], shownAtom, atoms.move)}
+              favoriteRefusal={favoritesFull(atoms.inventory?.atoms ?? []) ? FAVORITES_FULL : undefined}
               act={atoms.act} onOpenSession={openInAtoms} />
           } />
       ) : terminalSession && (dock.active || dock.fullTerminals.length > 0) && <Suspense fallback={null}>

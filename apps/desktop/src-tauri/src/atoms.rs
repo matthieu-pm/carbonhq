@@ -36,6 +36,12 @@ const CHECK_SHOWN: usize = 300;
 const RESET_PROMPT: &str = "This is a fresh chat. Read ATOM.md and AGENTS.md in your folder, run `ls memory/`, then say in one line that you are back.";
 /// A memory file larger than this is listed but not sent to the page.
 const MEMORY_FILE_MAX: u64 = 256 * 1024;
+/// The favorites grid's size. The server refuses a 25th, so every client
+/// draws the same grid whichever one asked.
+const FAVORITES_MAX: usize = 24;
+/// Sent after every saved change, so a client on the same server redraws the
+/// order another one just moved instead of waiting for its next poll.
+const ATOMS_CHANGED: &str = "atoms_changed";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +59,10 @@ struct Atom {
     created: String,
     #[serde(default)]
     routines: Vec<Routine>,
+    /// In the favorites grid. The grid and the list both read the order of
+    /// `State::atoms`, each taking its own Atoms from it.
+    #[serde(default)]
+    favorite: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -132,6 +142,7 @@ pub(crate) struct AtomView {
     template: Option<String>,
     created: String,
     routines: Vec<Routine>,
+    favorite: bool,
 }
 
 #[derive(Serialize)]
@@ -210,6 +221,7 @@ impl Service {
         let result = edit(&mut changed)?;
         store::write_private_atomic(&self.path(), &serde_json::to_vec_pretty(&changed)?)?;
         *state = changed;
+        let _ = self.sink.emit(ATOMS_CHANGED, ());
         Ok(result)
     }
 
@@ -433,6 +445,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         template: None,
         created: Utc::now().to_rfc3339(),
         routines: Vec::new(),
+        favorite: false,
     };
     service.update(|s| {
         let mut n = 2;
@@ -482,6 +495,7 @@ async fn view(service: &Service) -> Result<Inventory> {
             template: atom.template,
             created: atom.created,
             routines: atom.routines,
+            favorite: atom.favorite,
         });
     }
     Ok(Inventory {
@@ -1076,9 +1090,144 @@ pub(crate) async fn run_routine(atom: String, id: String) -> Result<(), Fail> {
     Ok(())
 }
 
+/// Puts an Atom in the grid or the list, just before `before`, or last when
+/// `before` is absent. An anchor another client deleted or moved to the other
+/// side since this one drew it also means last: the move still lands, and
+/// every client then reads the one order the server holds.
+fn place(state: &mut State, id: &str, favorite: bool, before: Option<&str>) -> Result<()> {
+    let from = state
+        .atoms
+        .iter()
+        .position(|a| a.id == id)
+        .context("That Atom no longer exists.")?;
+    if favorite && !state.atoms[from].favorite {
+        ensure!(
+            state.atoms.iter().filter(|a| a.favorite).count() < FAVORITES_MAX,
+            "Favorites are full ({FAVORITES_MAX})."
+        );
+    }
+    let mut atom = state.atoms.remove(from);
+    atom.favorite = favorite;
+    let anchor = before
+        .and_then(|b| state.atoms.iter().position(|a| a.id == b && a.favorite == favorite));
+    let at = anchor.unwrap_or_else(|| {
+        state
+            .atoms
+            .iter()
+            .rposition(|a| a.favorite == favorite)
+            .map_or(state.atoms.len(), |i| i + 1)
+    });
+    state.atoms.insert(at, atom);
+    Ok(())
+}
+
+/// Moves an Atom within or between the favorites grid and the list. One move
+/// names its place by a neighbour rather than sending the whole order, so two
+/// clients moving different Atoms at once both keep their move.
+pub(crate) async fn move_atom(id: String, favorite: bool, before: Option<String>) -> Result<(), Fail> {
+    Ok(service()?
+        .update(|s| place(s, &id, favorite, before.as_deref()))
+        .await?)
+}
+
+/// Favorites kept in a client's local storage before the server held them.
+/// Added after the server's own, in the order given, up to the cap; an id
+/// already a favorite or naming no Atom is skipped, so a second client's
+/// import merges with the first rather than replacing it. Answers how many
+/// were added.
+pub(crate) async fn import_favorites(ids: Vec<String>) -> Result<usize, Fail> {
+    Ok(service()?
+        .update(|s| Ok(adopt_favorites(s, &ids)))
+        .await?)
+}
+
+fn adopt_favorites(state: &mut State, ids: &[String]) -> usize {
+    let mut added = 0;
+    for id in ids {
+        if state.atoms.iter().any(|a| &a.id == id && !a.favorite) && place(state, id, true, None).is_ok() {
+            added += 1;
+        }
+    }
+    added
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn roster(ids: &[(&str, bool)]) -> State {
+        State {
+            atoms: ids
+                .iter()
+                .map(|(id, favorite)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "name": id, "look": "x", "harness": "claude_code",
+                        "sessionId": id, "created": "", "favorite": favorite,
+                    }))
+                    .unwrap()
+                })
+                .collect(),
+        }
+    }
+
+    fn sides(state: &State) -> (String, String) {
+        let pick = |fav: bool| {
+            state.atoms.iter().filter(|a| a.favorite == fav).map(|a| a.id.as_str()).collect::<Vec<_>>().join("")
+        };
+        (pick(true), pick(false))
+    }
+
+    #[test]
+    fn moves_within_and_between_the_grid_and_the_list() {
+        let mut s = roster(&[("a", true), ("b", true), ("c", false), ("d", false), ("e", false)]);
+        place(&mut s, "e", false, Some("c")).unwrap();
+        assert_eq!(sides(&s), ("ab".into(), "ecd".into()));
+        place(&mut s, "a", true, None).unwrap();
+        assert_eq!(sides(&s), ("ba".into(), "ecd".into()));
+        place(&mut s, "c", true, Some("a")).unwrap();
+        assert_eq!(sides(&s), ("bca".into(), "ed".into()));
+        place(&mut s, "b", false, Some("d")).unwrap();
+        assert_eq!(sides(&s), ("ca".into(), "ebd".into()));
+    }
+
+    #[test]
+    fn an_anchor_on_the_other_side_or_gone_means_last() {
+        let mut s = roster(&[("a", true), ("b", false), ("c", false)]);
+        place(&mut s, "b", false, Some("a")).unwrap();
+        assert_eq!(sides(&s), ("a".into(), "cb".into()));
+        place(&mut s, "c", true, Some("gone")).unwrap();
+        assert_eq!(sides(&s), ("ac".into(), "b".into()));
+    }
+
+    #[test]
+    fn a_25th_favorite_is_refused_but_a_full_grid_still_reorders() {
+        let mut ids: Vec<(String, bool)> = (0..FAVORITES_MAX).map(|i| (format!("f{i:02}"), true)).collect();
+        ids.push(("new".into(), false));
+        let refs: Vec<(&str, bool)> = ids.iter().map(|(id, f)| (id.as_str(), *f)).collect();
+        let mut s = roster(&refs);
+        let err = place(&mut s, "new", true, None).unwrap_err();
+        assert_eq!(err.to_string(), "Favorites are full (24).");
+        assert!(!s.atoms.iter().find(|a| a.id == "new").unwrap().favorite);
+        place(&mut s, "f23", true, Some("f00")).unwrap();
+        assert_eq!(s.atoms[0].id, "f23");
+    }
+
+    #[test]
+    fn imported_favorites_merge_up_to_the_cap() {
+        let mut s = roster(&[("a", true), ("b", false), ("c", false), ("d", false)]);
+        let n = adopt_favorites(&mut s, &["c".into(), "a".into(), "gone".into(), "b".into()]);
+        assert_eq!(n, 2);
+        assert_eq!(sides(&s), ("acb".into(), "d".into()));
+    }
+
+    #[test]
+    fn a_record_from_before_favorites_reads_as_not_one() {
+        let s: State = serde_json::from_str(
+            r#"{"atoms":[{"id":"a","name":"A","look":"x","harness":"claude_code","sessionId":"s","created":""}]}"#,
+        )
+        .unwrap();
+        assert!(!s.atoms[0].favorite);
+    }
 
     #[test]
     fn reads_name_and_role_off_agents_md() {

@@ -13,7 +13,7 @@ export type Chord = {
   code?: string;
 };
 
-export type ShortcutGroup = "General" | "Sessions" | "Panels and views" | "Composer" | "Notifications";
+export type ShortcutGroup = "General" | "Sessions" | "Panels and views" | "Atoms" | "Composer" | "Notifications";
 
 /// The pairs allowed to ship the same default chord, and why.
 ///
@@ -102,6 +102,12 @@ export const SHORTCUTS = [
   { id: "atoms.open", label: "Open Atoms", group: "Panels and views", chord: k("o", { shift: true }) },
   { id: "automations.open", label: "Open automations", group: "Panels and views", chord: k("y") },
 
+  // Bound only while an Atom in the Atoms list has focus. ⌥↑↓ is the
+  // move-line pair every editor ships, and ⌘⌥↑↓ is already the project walk.
+  { id: "atom.moveUp", label: "Move Atom up", group: "Atoms", chord: k("ArrowUp", { meta: false, alt: true }) },
+  { id: "atom.moveDown", label: "Move Atom down", group: "Atoms", chord: k("ArrowDown", { meta: false, alt: true }) },
+  { id: "atom.favorite", label: "Add Atom to or remove from favorites", group: "Atoms", chord: k("s", { shift: true }) },
+
   { id: "dictate", label: "Dictate", group: "Composer", chord: k("d") },
   { id: "attach", label: "Attach files", group: "Composer", chord: k("o", { alt: true }) },
   { id: "model.next", label: "Next model", group: "Composer", chord: k("Tab", { meta: false, shift: true }) },
@@ -155,12 +161,16 @@ export const PREVIOUS_DEFAULTS: Partial<Record<ShortcutId, Chord | null>> = {
   "page.new": null,
   "automations.open": null,
   "atoms.open": null,
+  "atom.moveUp": null,
+  "atom.moveDown": null,
+  "atom.favorite": null,
 };
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = [
   "General",
   "Sessions",
   "Panels and views",
+  "Atoms",
   "Composer",
   "Notifications",
 ];
