@@ -36,13 +36,15 @@ export type AtomProfileProps = {
   presence: AtomPresence;
   agents: Harness[];
   favorite: boolean;
+  /// Why Add to favorites is off, when it is: the grid holds its 24.
+  favoriteRefusal?: string;
   onToggleFavorite: () => void;
   /// Draws a close button. Absent inside the side pane, whose row has one.
   onClose?: () => void;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
 };
 
-export default function AtomProfile({ atom, presence, favorite, onToggleFavorite, agents, act, onClose }: AtomProfileProps) {
+export default function AtomProfile({ atom, presence, favorite, favoriteRefusal, onToggleFavorite, agents, act, onClose }: AtomProfileProps) {
   const [confirm, setConfirm] = useState<{ kind: "reset" | "delete"; harness?: Harness } | null>(null);
   const [choosingLook, setChoosingLook] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -63,7 +65,9 @@ export default function AtomProfile({ atom, presence, favorite, onToggleFavorite
             <Button variant="ghost" size="icon-sm" aria-label={`Settings for ${atom.name}`}><Settings /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="center" className="w-max min-w-0 max-w-(--radix-dropdown-menu-content-available-width)">
-            <DropdownMenuItem onSelect={onToggleFavorite}><Star className={favorite ? "fill-current" : undefined} />{favorite ? "Remove from favorites" : "Pin to favorites"}</DropdownMenuItem>
+            {favorite || !favoriteRefusal
+              ? <DropdownMenuItem onSelect={onToggleFavorite}><Star className={favorite ? "fill-current" : undefined} />{favorite ? "Remove from favorites" : "Add to favorites"}</DropdownMenuItem>
+              : <DropdownMenuItem disabled className="flex-col items-start gap-0"><span className="flex items-center gap-1.5"><Star />Add to favorites</span><span className="text-xs">{favoriteRefusal}</span></DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => setRenaming(true)}>Rename…</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setChoosingLook(true)}>Choose look…</DropdownMenuItem>
             <DropdownMenuSeparator />

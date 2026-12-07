@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -18,6 +19,15 @@ import AgentIcon from "@/components/AgentIcon";
 import { acpLabel } from "@/lib/acpAgents";
 import { stripTasks } from "@/lib/atomAsks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ArrowDownOutline18, ArrowUpOutline18, StarGlyph18, StarOutline18 } from "@/components/icons/nucleo";
+import ShortcutKeys from "@/components/ShortcutKeys";
+import { useHotkey } from "@/hooks/useHotkey";
+import { useChord } from "@/hooks/useShortcuts";
+import type { Chord } from "@/lib/shortcuts";
+import { applyMove, favoriteMove, FAVORITES_FULL, favoritesFull, moveAnnouncement, stepMove, type AtomMove } from "./atomOrder";
+import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
@@ -26,8 +36,9 @@ export type AtomsPageProps = {
   sidebarCollapsed: boolean;
   detailsOpen: boolean;
   onToggleDetails: () => void;
-  favorites: string[];
-  onToggleFavorite: (id: string) => void;
+  /// Moves an Atom within or between the favorites grid and the list,
+  /// drawing it at once; rejects with the server's reason when refused.
+  onMoveAtom: (move: AtomMove) => Promise<void>;
   inventory: AtomInventory | null;
   error: string;
   act: <T>(command: string, args: Record<string, unknown>) => Promise<T>;
@@ -125,14 +136,15 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
   currentId: string | null;
   active?: boolean;
 }) {
-  const { inventory, error, onSelect, currentId } = props;
+  const { inventory, error, onSelect, currentId, onMoveAtom } = props;
   const { style, handle } = useSidebarResize({ reserveChatSpace: active && !props.sidebarCollapsed });
   const roster = rosterOf(props);
   const [creating, setCreating] = useState(false);
-  const { favorites, onToggleFavorite } = props;
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const searchButton = useRef<HTMLButtonElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const filter = query.trim().toLocaleLowerCase();
   const matches = roster.filter(({ atom }) => (atom.name + " " + atom.role).toLocaleLowerCase().includes(filter));
   const closeSearch = () => {
@@ -141,30 +153,128 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
     requestAnimationFrame(() => searchButton.current?.focus());
   };
 
+  const atoms = inventory?.atoms ?? NO_ATOMS;
+  const shown = matches.map(({ atom }) => atom);
+  const full = favoritesFull(atoms);
+  const [said, setSaid] = useState("");
+  // Cleared first, so the same sentence twice in a row is still read out.
+  const announce = (text: string) => {
+    setSaid("");
+    requestAnimationFrame(() => setSaid(text));
+  };
+  const [landed, setLanded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!landed) return;
+    const timer = window.setTimeout(() => setLanded(null), 900);
+    return () => window.clearTimeout(timer);
+  }, [landed]);
+  const refuse = (atom: Atom) => announce(`${FAVORITES_FULL}. ${atom.name} stays in the list.`);
+
+  /// Every path — drag, menu, keys — ends here. `focus` follows the Atom to
+  /// its new place, since crossing between the grid and the list remounts it.
+  const commit = async (move: AtomMove, focus = false) => {
+    const atom = atoms.find((a) => a.id === move.id);
+    if (!atom) return;
+    const next = applyMove(atoms, move);
+    if (next === atoms) return refuse(atom);
+    const sent = onMoveAtom(move);
+    announce(moveAnnouncement(next, move.id, atom.favorite));
+    setLanded(move.id);
+    if (focus) requestAnimationFrame(() => nav.current?.querySelector<HTMLElement>(`[data-atom-id="${move.id}"]`)?.focus());
+    try {
+      await sent;
+    } catch (e) {
+      announce(String(e).replace(/^Error: /, ""));
+    }
+  };
+  const step = (id: string, delta: -1 | 1) => {
+    const move = stepMove(shown, id, delta);
+    if (move) void commit(move, true);
+  };
+  const toggleFavorite = (atom: Atom) => {
+    if (!atom.favorite && full) return refuse(atom);
+    void commit(favoriteMove(atoms, atom.id, !atom.favorite), true);
+  };
+
+  // The keys act on the Atom with focus, so they listen only while one has it.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const focused = focusedId ? atoms.find((a) => a.id === focusedId) : undefined;
+  useHotkey("atom.moveUp", () => focused && step(focused.id, -1), { enabled: !!focused, page: true });
+  useHotkey("atom.moveDown", () => focused && step(focused.id, 1), { enabled: !!focused, page: true });
+  useHotkey("atom.favorite", () => focused && toggleFavorite(focused), { enabled: !!focused, page: true });
+  const keyshortcuts = [useChord("atom.moveUp"), useChord("atom.moveDown"), useChord("atom.favorite")]
+    .filter((c): c is Chord => !!c).map(ariaChord).join(" ");
+
+  const { drag, start } = useAtomDrag({ atoms, root: nav, scroller, onDrop: (move) => void commit(move), onRefused: refuse });
+
   function entry({ atom: item, presence, needs }: typeof roster[number], pinned: boolean) {
+    const up = stepMove(shown, item.id, -1);
+    const down = stepMove(shown, item.id, 1);
     return (
-      <li key={item.id} className="group/atom relative min-w-0">
-        <button type="button" className={pinned ? "atom-tile" : "atom-list-row"}
-          aria-current={item.id === currentId ? "page" : undefined} onClick={() => onSelect(item.id)}>
-          <span className="relative flex shrink-0">
-            <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
-            {needs && <span aria-label="Needs you" className="atom-attention" />}
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate">{item.name}</span>
-            {!pinned && <span className="block truncate text-xs text-muted-foreground">{props.preview?.(item.sessionId) || item.role || AGENT_NAMES[item.harness]}</span>}
-          </span>
-        </button>
-        {!pinned && <Button variant="ghost" size="icon-xs" type="button" aria-label={`Pin ${item.name} to favorites`}
-          className="absolute right-1 top-1/2 -translate-y-1/2 bg-background text-muted-foreground opacity-0 group-hover/atom:opacity-100 focus-visible:opacity-100"
-          onClick={() => onToggleFavorite(item.id)}><Star /></Button>}
+      <li key={item.id} className={cn("group/atom relative min-w-0", drag?.atom.id === item.id && "atom-dragging", landed === item.id && "atom-landed")}>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button" data-atom-id={item.id} className={pinned ? "atom-tile" : "atom-list-row"}
+              aria-current={item.id === currentId ? "page" : undefined} aria-keyshortcuts={keyshortcuts || undefined}
+              onPointerDown={(e) => start(e, item)} onClick={() => onSelect(item.id)}>
+              <span className="relative flex shrink-0">
+                <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
+                {needs && <span aria-label="Needs you" className="atom-attention" />}
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate">{item.name}</span>
+                {!pinned && <span className="block truncate text-xs text-muted-foreground">{props.preview?.(item.sessionId) || item.role || AGENT_NAMES[item.harness]}</span>}
+              </span>
+            </button>
+          </ContextMenuTrigger>
+          {/* Focus is put back by `commit`, on the Atom's new place; Radix's own
+              return would aim at the button a cross-side move unmounted. */}
+          <ContextMenuContent className="w-max min-w-56 whitespace-nowrap" onCloseAutoFocus={(e) => e.preventDefault()}>
+            <ContextMenuItem disabled={!up} onSelect={() => up && void commit(up, true)}>
+              <ArrowUpOutline18 />Move up<ShortcutKeys ids={["atom.moveUp"]} className="ml-auto pl-4" />
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!down} onSelect={() => down && void commit(down, true)}>
+              <ArrowDownOutline18 />Move down<ShortcutKeys ids={["atom.moveDown"]} className="ml-auto pl-4" />
+            </ContextMenuItem>
+            <div role="separator" className="-mx-1 my-1 h-px bg-border" />
+            {item.favorite ? (
+              <ContextMenuItem onSelect={() => toggleFavorite(item)}>
+                <StarOutline18 />Remove from favorites<ShortcutKeys ids={["atom.favorite"]} className="ml-auto pl-4" />
+              </ContextMenuItem>
+            ) : (
+              <ContextMenuItem disabled={full} onSelect={() => toggleFavorite(item)} className={cn(full && "flex-wrap")}>
+                <StarGlyph18 />Add to favorites<ShortcutKeys ids={["atom.favorite"]} className="ml-auto pl-4" />
+                {full && <span className="basis-full pl-5 text-xs">{FAVORITES_FULL}</span>}
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
+        {!pinned && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-xs" type="button" aria-label={`Add ${item.name} to favorites`} aria-disabled={full || undefined}
+                className="absolute right-1 top-1/2 -translate-y-1/2 bg-background text-muted-foreground transition-none active:not-aria-[haspopup]:-translate-y-1/2 opacity-0 group-hover/atom:opacity-100 focus-visible:opacity-100 aria-disabled:text-muted-foreground/50"
+                onClick={() => toggleFavorite(item)}><Star /></Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">{full ? FAVORITES_FULL : <>Add to favorites<ShortcutKeys ids={["atom.favorite"]} /></>}</TooltipContent>
+          </Tooltip>
+        )}
       </li>
     );
   }
-  const pinned = matches.filter(({ atom }) => favorites.includes(atom.id));
-  const others = matches.filter(({ atom }) => !favorites.includes(atom.id));
+  const pinned = matches.filter(({ atom }) => atom.favorite);
+  const others = matches.filter(({ atom }) => !atom.favorite);
+  // While an Atom is carried, the side it could move to shows even when empty,
+  // as a place to drop it.
+  const target = drag?.target;
+  const zone = (favorite: boolean) => ({
+    [ZONE_ATTR]: favorite ? "favorites" : "list",
+    "data-over": target && target.move.favorite === favorite ? "" : undefined,
+  });
   return (
-    <nav aria-label="Atoms list" style={style} className="relative flex min-w-0 shrink-0 flex-col">
+    <nav ref={nav} aria-label="Atoms list" style={style} className="relative flex min-w-0 shrink-0 flex-col"
+      onFocus={(e) => setFocusedId((e.target as HTMLElement).dataset.atomId ?? null)}
+      onBlur={(e) => { if (!nav.current?.contains(e.relatedTarget as Node)) setFocusedId(null); }}>
       <div className="flex h-12 shrink-0 items-center gap-1 px-3">
         {searching ? <>
           <Input autoFocus aria-label="Search Atoms" placeholder="Search Atoms" value={query}
@@ -177,12 +287,35 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
           <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
         </>}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {pinned.length > 0 && <ul aria-label="Favorite Atoms" className="atom-favorites">{pinned.map(row => entry(row, true))}</ul>}
-        {others.length > 0 && <ul aria-label="Other Atoms" className="grid gap-0.5">{others.map(row => entry(row, false))}</ul>}
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {(pinned.length > 0 || (drag && !drag.atom.favorite)) && (
+          <ul aria-label="Favorite Atoms" className={cn("atom-favorites", !pinned.length && "atom-zone-empty")} {...zone(true)}>
+            {pinned.map(row => entry(row, true))}
+            {!pinned.length && <li className="atom-zone-hint">Drop here to add to favorites</li>}
+            {target?.refused && <li aria-hidden className="atom-zone-refusal"><span>{FAVORITES_FULL}</span></li>}
+          </ul>
+        )}
+        {(others.length > 0 || drag?.atom.favorite) && (
+          <ul aria-label="Other Atoms" className={cn("atom-list grid gap-0.5", !others.length && "atom-zone-empty")} {...zone(false)}>
+            {others.map(row => entry(row, false))}
+            {!others.length && <li className="atom-zone-hint">Drop here to remove from favorites</li>}
+          </ul>
+        )}
         {filter && !matches.length && <p role="status" className="px-2 py-2 text-ui text-muted-foreground">No matching Atoms</p>}
         {!inventory && !error && <p className="px-2 py-2 text-ui text-muted-foreground">Loading…</p>}
       </div>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">{said}</p>
+      {drag && createPortal(<>
+        {target?.line && <div aria-hidden className="atom-drop-line" style={{ left: target.line.x, top: target.line.y, width: target.line.width, height: target.line.height }} />}
+        <div aria-hidden className="atom-drag-ghost" data-refused={target?.refused ? "" : undefined}
+          style={{ transform: `translate(${drag.x + 12}px, ${drag.y + 10}px)` }}>
+          <AtomAvatar look={drag.atom.look} size={20} presence="idle" />
+          <span className="min-w-0">
+            <span className="block truncate">{drag.atom.name}</span>
+            {target?.refused && <span className="block text-xs text-destructive">{FAVORITES_FULL}</span>}
+          </span>
+        </div>
+      </>, document.body)}
       {handle}
       {creating && (
         <NewAtomDialog
@@ -196,6 +329,15 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
       )}
     </nav>
   );
+}
+
+const NO_ATOMS: Atom[] = [];
+
+/// A chord as `aria-keyshortcuts` spells it, so a screen reader names the keys
+/// on the Atom itself.
+function ariaChord(chord: Chord): string {
+  const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key;
+  return [chord.meta && "Meta", chord.alt && "Alt", chord.shift && "Shift", key].filter(Boolean).join("+");
 }
 
 /// Gives a cut-off label its full text on hover, and a label that fits none,

@@ -1,4 +1,5 @@
 .atom-favorites {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
@@ -13,6 +14,7 @@
   border-radius: 10px;
   font-size: var(--text-ui);
   transition: background-color 120ms ease-out;
+  user-select: none;
 }
 
 .atom-tile { flex-direction: column; gap: 3px; padding: 6px 3px; }
@@ -20,6 +22,81 @@
 .atom-list-row { gap: 9px; padding: 6px; text-align: start; }
 .atom-tile:hover, .atom-list-row:hover { background: color-mix(in oklab, var(--sidebar-accent) 50%, transparent); }
 .atom-tile[aria-current], .atom-list-row[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
+
+/* Drag and drop (#311). The indicator and ghost are fixed to the viewport,
+   portaled out of the list, whose scroll box would clip them. */
+.atom-list { position: relative; }
+.atom-favorites.atom-zone-empty { display: block; }
+.atom-zone-hint {
+  padding: 14px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+[data-atom-zone][data-over] > .atom-zone-hint {
+  border-color: var(--ring);
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--sidebar-accent) 50%, transparent);
+}
+.atom-zone-refusal {
+  position: absolute;
+  inset: -2px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--popover) 88%, transparent);
+  color: var(--destructive);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  pointer-events: none;
+}
+/* Sticky, so a grid taller than the pane still shows why at its visible top. */
+.atom-zone-refusal > span {
+  position: sticky;
+  top: 8px;
+  margin-top: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--popover);
+}
+.atom-dragging > button { opacity: 0.4; }
+.atom-drop-line {
+  position: fixed;
+  z-index: 60;
+  border-radius: 2px;
+  background: var(--ring);
+  pointer-events: none;
+}
+.atom-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 61;
+  display: flex;
+  max-width: 220px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 14px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18), 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+  font-size: var(--text-ui);
+  pointer-events: none;
+}
+.atom-drag-ghost[data-refused] { outline: 1px solid var(--destructive); }
+body.session-drag.atom-drag-refused,
+body.session-drag.atom-drag-refused * { cursor: not-allowed !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .atom-drop-line { transition: left 80ms ease-out, top 80ms ease-out; }
+  .atom-drag-ghost { animation: atom-lift 120ms ease-out; }
+  .atom-landed > button { animation: atom-landed 900ms ease-out; }
+}
+@keyframes atom-lift { from { opacity: 0; scale: 0.96; } }
+@keyframes atom-landed { from { background: color-mix(in oklab, var(--ring) 30%, transparent); } }
 
 .atom-attention { position: absolute; right: 0; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-command); }
 
