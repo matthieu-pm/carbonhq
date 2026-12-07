@@ -91,14 +91,6 @@ export default function IssueTabs({ state, alignX = 0, visible = true }: { state
         </TooltipTrigger>
         <TooltipContent side="bottom">New list</TooltipContent>
       </Tooltip>
-      {!lone && (
-        <span className="flex h-7 min-w-0 flex-1 flex-wrap items-center overflow-hidden">
-          <span aria-hidden className="h-7" />
-          <span className="flex whitespace-nowrap pl-2 opacity-50">
-            <ShortcutKeys ids={["tab.prev", "tab.next"]} />
-          </span>
-        </span>
-      )}
     </TabStrip>
   );
 }

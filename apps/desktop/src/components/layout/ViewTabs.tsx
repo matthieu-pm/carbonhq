@@ -349,8 +349,6 @@ export default function ViewTabs({
   );
   const own = drag.shown.filter((item) => !item.sibling);
 
-  const lone = drag.shown.length === 1;
-
   // The browser view with nothing in the row lit for it — its tab shut by ⌘W
   // or by the agent, leaving only new tabs nobody is on, or nothing at all —
   // moves to the tab that sat beside it, as a browser does. A layout effect,
@@ -532,18 +530,6 @@ export default function ViewTabs({
             <ShortcutKeys ids={["browser.newTab"]} />
           </TooltipContent>
         </Tooltip>
-      )}
-      {/* The chords that step the row, said beside it once there is a row to
-          step. Wraps rather than shrinks: the zero-width opener holds the
-          first line, so a hint that does not fit whole drops to a second
-          line the fixed height clips, and no tab gives up width for it. */}
-      {!lone && stepChords && (
-        <span className="flex h-7 min-w-0 flex-1 flex-wrap items-center overflow-hidden">
-          <span aria-hidden className="h-7" />
-          <span className="flex whitespace-nowrap pl-2 opacity-50">
-            <ShortcutKeys ids={["tab.prev", "tab.next"]} />
-          </span>
-        </span>
       )}
     </TabStrip>
   );
