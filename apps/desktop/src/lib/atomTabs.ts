@@ -1,6 +1,9 @@
-/// The Atoms page's tab strip: Atom chats and the tasks Atoms started, in one
-/// row the reader arranges. Persisted, so a restart puts the strip back as it
-/// was; ids only, since every label is read live off the roster and the index.
+/// The Atoms page's tab strip: one Atom's chat and the tasks Atoms started, in
+/// one row the reader arranges. Persisted, so a restart puts the strip back as
+/// it was; ids only, since every label is read live off the roster and the index.
+///
+/// There is one Atom tab, never more: picking another Atom switches it rather
+/// than opening a second. Tasks are the only thing that gets tabs of their own.
 ///
 /// A module store rather than state in `App`, for `issueTabs`' reason: the
 /// header strip and the page body both read it.
@@ -10,7 +13,9 @@ import { channel } from "@/lib/channel";
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 
 export type AtomChatTab = { kind: "atom"; id: string; atomId: string };
-export type AtomTaskTab = { kind: "task"; id: string; sessionId: string };
+/// `atomId` is the Atom whose row the task sits in: the one that started it,
+/// else the one on screen when it opened. Absent on a tab an older build saved.
+export type AtomTaskTab = { kind: "task"; id: string; sessionId: string; atomId?: string };
 export type AtomTab = AtomChatTab | AtomTaskTab;
 
 /// `active` is null only while the strip is empty: no Atoms yet, or none read.
@@ -29,31 +34,79 @@ export function activeAtomTab(state: AtomTabsState): AtomTab | null {
   return state.tabs.find((t) => t.id === state.active) ?? null;
 }
 
-/// Inserts `tab` beside the lit one, as a browser's link does, or moves to the
-/// tab already showing it: one tab per conversation, since two composers on one
-/// draft would each send it.
-function open(state: AtomTabsState, tab: AtomTab): AtomTabsState {
-  if (state.tabs.some((t) => t.id === tab.id)) return state.active === tab.id ? state : { ...state, active: tab.id };
-  const at = state.tabs.findIndex((t) => t.id === state.active);
+const atomTab = (atomId: string): AtomChatTab => ({ kind: "atom", id: atomTabId(atomId), atomId });
+
+/// Shows `atomId` in the one Atom tab and lights it. The tab keeps its place
+/// in the row; with none yet, it leads the row.
+export function openAtomTab(state: AtomTabsState, atomId: string): AtomTabsState {
+  const tab = atomTab(atomId);
+  const at = state.tabs.findIndex((t) => t.kind === "atom");
+  if (at !== -1 && state.tabs[at].id === tab.id) return state.active === tab.id ? state : { ...state, active: tab.id };
   const tabs = [...state.tabs];
-  tabs.splice(at === -1 ? tabs.length : at + 1, 0, tab);
+  if (at === -1) tabs.unshift(tab);
+  else tabs[at] = tab;
   return { tabs, active: tab.id };
 }
 
-export const openAtomTab = (state: AtomTabsState, atomId: string) =>
-  open(state, { kind: "atom", id: atomTabId(atomId), atomId });
+/// Opens a task beside the lit tab, as a browser's link does, or moves to the
+/// tab already showing it: one tab per task, since two composers on one draft
+/// would each send it. The row is its Atom's, so the Atom tab switches to it.
+export function openTaskTab(state: AtomTabsState, sessionId: string, atomId?: string): AtomTabsState {
+  const id = taskTabId(sessionId);
+  const open = state.tabs.find((t): t is AtomTaskTab => t.id === id);
+  const owner = open ? open.atomId ?? atomId : atomId;
+  let next = state;
+  if (owner && rowAtom(next) !== owner) next = { ...openAtomTab(next, owner), active: next.active };
+  if (open) return next.active === id ? next : { ...next, active: id };
+  const at = next.tabs.findIndex((t) => t.id === next.active);
+  const tabs = [...next.tabs];
+  tabs.splice(at === -1 ? tabs.length : at + 1, 0, { kind: "task", id, sessionId, ...(owner ? { atomId: owner } : {}) });
+  return { tabs, active: id };
+}
 
-export const openTaskTab = (state: AtomTabsState, sessionId: string) =>
-  open(state, { kind: "task", id: taskTabId(sessionId), sessionId });
+/// The Atom whose row is up: the one in the Atom tab, lit or not.
+export function rowAtom(state: AtomTabsState): string | null {
+  return state.tabs.find((t): t is AtomChatTab => t.kind === "atom")?.atomId ?? null;
+}
+
+/// The task tabs in an Atom's row, in the strip's order. A tab saved without
+/// its Atom goes by `ownerOf`, the Atom that started it, and with none known
+/// shows in every row rather than in none.
+export function rowTasks(state: AtomTabsState, atomId: string | null, ownerOf: (sessionId: string) => string | null): AtomTaskTab[] {
+  return state.tabs.filter((t): t is AtomTaskTab => {
+    if (t.kind !== "task") return false;
+    const owner = t.atomId ?? ownerOf(t.sessionId);
+    return !owner || owner === atomId;
+  });
+}
+
+/// Moves a task among its row's tasks, `at` counting from the row's first
+/// task. Tabs of other rows keep their places in the strip.
+export function moveTaskTab(state: AtomTabsState, row: readonly string[], sessionId: string, at: number): AtomTabsState {
+  const rest = row.filter((id) => id !== sessionId);
+  if (rest.length === row.length) return state;
+  const to = Math.max(0, Math.min(at, rest.length));
+  const without = state.tabs.filter((t) => t.id !== taskTabId(sessionId));
+  const anchor = to < rest.length
+    ? without.findIndex((t) => t.id === taskTabId(rest[to]))
+    : without.findIndex((t) => t.id === taskTabId(rest[rest.length - 1])) + 1;
+  const tabs = [...without];
+  tabs.splice(anchor, 0, state.tabs.find((t) => t.id === taskTabId(sessionId))!);
+  return tabs.every((t, i) => t === state.tabs[i]) ? state : { ...state, tabs };
+}
 
 /// Closing the lit tab moves to its right-hand neighbour, else its left.
-/// Closing the last tab empties the strip; `reconcileAtomTabs` puts an Atom back.
+/// The reader only ever closes task tabs; the Atom tab goes only when its
+/// Atom does and no other is left to take its place.
 export function closeAtomTab(state: AtomTabsState, id: string): AtomTabsState {
   const at = state.tabs.findIndex((t) => t.id === id);
   if (at === -1) return state;
   const tabs = state.tabs.filter((t) => t.id !== id);
   if (state.active !== id) return { ...state, tabs };
-  return { tabs, active: (tabs[at] ?? tabs[at - 1])?.id ?? null };
+  // A lit task drew its own row, so the reader goes back to its Atom's rather
+  // than into a neighbour they could not see.
+  const atom = tabs.find((t) => t.kind === "atom");
+  return { tabs, active: (atom ?? tabs[at] ?? tabs[at - 1])?.id ?? null };
 }
 
 export function activateAtomTab(state: AtomTabsState, id: string): AtomTabsState {
@@ -75,8 +128,9 @@ export function moveAtomTab(state: AtomTabsState, id: string, to: number): AtomT
 /// restart would close every tab before the first read landed.
 ///
 /// A task settled or deleted closes, the lit one handing over as a close does.
-/// An Atom deleted closes too. A strip left empty, with Atoms to show, gets the
-/// first one back, so the page always has a conversation lit.
+/// A deleted Atom's tab switches to the first Atom left, in place and as lit as
+/// it was, and closes only when none is. With Atoms to show, the strip always
+/// holds the Atom tab, so the page always has a conversation to light.
 export function reconcileAtomTabs(
   state: AtomTabsState,
   atoms: readonly string[] | null,
@@ -84,12 +138,48 @@ export function reconcileAtomTabs(
 ): AtomTabsState {
   let next = state;
   for (const tab of state.tabs) {
-    const gone = tab.kind === "atom" ? atoms && !atoms.includes(tab.atomId) : tasks && !tasks.has(tab.sessionId);
-    if (gone) next = closeAtomTab(next, tab.id);
+    if (tab.kind === "task" ? !tasks || tasks.has(tab.sessionId) : !atoms || atoms.includes(tab.atomId)) continue;
+    if (tab.kind === "task" || !atoms?.length) {
+      next = closeAtomTab(next, tab.id);
+      continue;
+    }
+    const heir = atomTab(atoms[0]);
+    next = {
+      tabs: next.tabs.map((t) => (t.id === tab.id ? heir : t)),
+      active: next.active === tab.id ? heir.id : next.active,
+    };
   }
-  if (!next.tabs.length && atoms?.length) next = openAtomTab(next, atoms[0]);
+  if (atoms?.length && !next.tabs.some((t) => t.kind === "atom")) {
+    next = { tabs: [atomTab(atoms[0]), ...next.tabs], active: next.active ?? atomTabId(atoms[0]) };
+  }
   if (next.tabs.length && !next.tabs.some((t) => t.id === next.active)) next = { ...next, active: next.tabs[0].id };
   return next;
+}
+
+/// Gives every task tab its Atom once `ownerOf` knows it, and puts the lit
+/// task's Atom in the Atom tab, so its crumb, its row and a close all name the
+/// one that started it. A strip saved before task tabs carried an Atom keeps
+/// whichever Atom tab it had, which need not be the task's. An owner not known
+/// yet — the roster or the index still unread — is left for a later call.
+/// The row moves only to an Atom on `atoms`, the roster read so far, or a
+/// deleted Atom's task would take back the tab `reconcileAtomTabs` handed on.
+export function claimTaskOwners(
+  state: AtomTabsState,
+  ownerOf: (sessionId: string) => string | null,
+  atoms: readonly string[] | null,
+): AtomTabsState {
+  let claimed = false;
+  const tabs = state.tabs.map((t) => {
+    if (t.kind !== "task" || t.atomId) return t;
+    const owner = ownerOf(t.sessionId);
+    if (!owner) return t;
+    claimed = true;
+    return { ...t, atomId: owner };
+  });
+  const next = claimed ? { ...state, tabs } : state;
+  const lit = activeAtomTab(next);
+  if (lit?.kind !== "task" || !lit.atomId || rowAtom(next) === lit.atomId || !atoms?.includes(lit.atomId)) return next;
+  return { ...openAtomTab(next, lit.atomId), active: next.active };
 }
 
 /// The open task tabs whose session is still on the active list, for
@@ -105,7 +195,8 @@ export function liveTaskTabs(
 }
 
 /// Reads whatever a previous build wrote, keeping only tabs this one can draw.
-/// A bad entry costs that tab, never the strip. With nothing saved, the Atom
+/// A bad entry costs that tab, never the strip. A strip saved with several Atom
+/// tabs keeps one: the lit one, else the first. With nothing saved, the Atom
 /// the page last showed opens as the one tab.
 export function coerceAtomTabs(raw: unknown, legacy: unknown = null): AtomTabsState {
   const fallback = typeof legacy === "string" && legacy ? openAtomTab(EMPTY_ATOM_TABS, legacy) : EMPTY_ATOM_TABS;
@@ -119,12 +210,16 @@ export function coerceAtomTabs(raw: unknown, legacy: unknown = null): AtomTabsSt
       t.kind === "atom" && typeof t.atomId === "string" && t.atomId
         ? { kind: "atom", id: atomTabId(t.atomId), atomId: t.atomId }
         : t.kind === "task" && typeof t.sessionId === "string" && t.sessionId
-          ? { kind: "task", id: taskTabId(t.sessionId), sessionId: t.sessionId }
+          ? { kind: "task", id: taskTabId(t.sessionId), sessionId: t.sessionId,
+              ...(typeof t.atomId === "string" && t.atomId ? { atomId: t.atomId } : {}) }
           : null;
     if (tab && !kept.some((k) => k.id === tab.id)) kept.push(tab);
   }
-  if (!kept.length) return fallback;
-  return { tabs: kept, active: kept.some((t) => t.id === active) ? (active as string) : kept[0].id };
+  const atoms = kept.filter((t) => t.kind === "atom");
+  const atom = atoms.find((t) => t.id === active) ?? atoms[0];
+  const one = kept.filter((t) => t.kind === "task" || t === atom);
+  if (!one.length) return fallback;
+  return { tabs: one, active: one.some((t) => t.id === active) ? (active as string) : one[0].id };
 }
 
 const changed = channel<void>();
@@ -196,10 +291,9 @@ export function giveBack<D>(from: TasksSelection, getDraft: (id: string) => D | 
   return draft ? { kind: "draft", draft } : { kind: "new" };
 }
 
-/// Where the session's own view tabs (Chat, Diff, Files, pages) are drawn: the
-/// titlebar on the Tasks page, a row over the task on an Atom task tab, where
-/// the titlebar holds the conversation tabs, and nowhere on an Atom's chat.
-export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "column" | "none" {
-  if (!atomsOpen) return "titlebar";
-  return lit?.kind === "task" ? "column" : "none";
+/// Whether the session's own row (Chat, Diff, Files, pages) is the titlebar's:
+/// on the Tasks page, and on an Atom's task tab, where the Atom and its other
+/// tasks join it. On an Atom's chat the Atom's own row takes its place.
+export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "none" {
+  return !atomsOpen || lit?.kind === "task" ? "titlebar" : "none";
 }

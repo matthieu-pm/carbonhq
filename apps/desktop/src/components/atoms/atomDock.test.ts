@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomCloseOwner, atomDockOf, closeAtomTab, expandAtomTab, expandAtomTerminal,
+  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomDockOf, closeAtomTab, expandAtomTab, expandAtomTerminal,
   newAtomDock as fresh, reconcileAtomTerminals, rememberOpen, returnAtomTab, showAtomTab, showAtomTool,
   toggleAtomDetails, toggleAtomPane, toggleAtomTerminal, updateAtomDocks,
 } from "./atomDock";
@@ -9,12 +9,9 @@ import {
 const newAtomDock = (open: boolean) => fresh("s1", open);
 
 describe("Atom tool rail", () => {
-  it("offers every session tool, with the Atom tab first", () => {
-    expect([...ATOM_TOOLS].sort()).toEqual(["browser", "changes", "design", "docs", "issue", "more", "plan", "pr"]);
-    expect(ATOM_TOOL_BUTTONS[0]).toBe("atom");
-    expect(ATOM_TOOL_BUTTONS).toEqual([
-      "atom", "changes", "terminal", "pr", "browser", "design", "docs", "issue", "plan", "more",
-    ]);
+  it("offers no repository tools and no Atom button", () => {
+    expect([...ATOM_TOOLS].sort()).toEqual(["browser", "design", "docs", "more", "plan"]);
+    expect(ATOM_TOOL_BUTTONS).toEqual(["terminal", "browser", "design", "docs", "more"]);
   });
 
   it("opens on the Atom tab by default", () => {
@@ -188,43 +185,5 @@ describe("the Atom rail's shortcuts", () => {
     const dock = showAtomTab(expandAtomTab(newAtomDock(true), "docs"), "browser");
     expect(gates(dock, { blankTab: true }).closeBrowserTab).toBe(false);
     expect(gates({ ...dock, main: "chat" }, { blankTab: true }).closeBrowserTab).toBe(true);
-  });
-});
-
-describe("who takes ⌘W on an Atom's chat", () => {
-  // Page chords do not stop each other, so App and AtomTools must agree on one owner.
-  const owner = (dock: ReturnType<typeof newAtomDock>, browser: { browserPages?: number; blankTab?: boolean }, conversations: number) =>
-    atomCloseOwner(
-      atomChordGates({ visible: true, dock, browserPages: 0, blankTab: false, docOpen: false, ...browser }).closeBrowserTab,
-      conversations > 1,
-    );
-  const browser = showAtomTab(newAtomDock(true), "browser");
-
-  it("closes only the browser's blank tab, with two conversations open", () => {
-    expect(owner(browser, { blankTab: true }, 2)).toBe("browser");
-  });
-
-  it("closes only the browser's page, with two conversations open", () => {
-    expect(owner(browser, { browserPages: 1 }, 2)).toBe("browser");
-  });
-
-  it("closes the conversation once the browser has nothing left", () => {
-    expect(owner(browser, {}, 2)).toBe("conversation");
-    expect(owner(toggleAtomPane(browser), { browserPages: 1 }, 2)).toBe("conversation");
-    expect(owner(showAtomTab(browser, "docs"), { browserPages: 1 }, 2)).toBe("conversation");
-  });
-
-  it("lets a task tab's own Browser close before the task tab", () => {
-    // On a task tab the shell's ⌘W asks the same question of the task's Browser.
-    expect(atomCloseOwner(true, true)).toBe("browser");
-    expect(atomCloseOwner(false, true)).toBe("conversation");
-  });
-
-  it("closes nothing of the page's on a lone conversation or under settings", () => {
-    expect(atomCloseOwner(false, false)).toBeNull();
-    expect(owner(browser, {}, 1)).toBeNull();
-    expect(atomCloseOwner(
-      atomChordGates({ visible: false, dock: browser, browserPages: 2, blankTab: true, docOpen: false }).closeBrowserTab, false,
-    )).toBeNull();
   });
 });

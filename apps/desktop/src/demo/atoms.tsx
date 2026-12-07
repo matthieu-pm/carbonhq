@@ -210,6 +210,7 @@ function Demo() {
   const changeDock = (update: (dock: AtomDock) => AtomDock) => atom && docks.change(atom, update);
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const [mainHost, setMainHost] = useState<HTMLDivElement | null>(null);
+  const [viewsHost, setViewsHost] = useState<HTMLDivElement | null>(null);
   const toggleSidebar = () => setCollapsed(open => !open);
   const toggleDetails = () => changeDock(toggleAtomDetails);
   useHotkey("sidebar.toggle", toggleSidebar);
@@ -257,6 +258,7 @@ function Demo() {
               <div className="flex">
                 <div className="flex h-(--titlebar-h) min-w-0 flex-1 items-center px-3">
                   <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />
+                  <div ref={setViewsHost} className="contents" />
                   {atom && dock && <AtomToolButtons atom={atom} dock={dock} onDock={changeDock} />}
                 </div>
                 {dock?.open && <div ref={setRail} className="relative mr-2 flex shrink-0 items-center" />}
@@ -265,7 +267,7 @@ function Demo() {
             terminal={atom && dock && (
               <AtomTools key={`${atom.id}:${atom.sessionId}`} atom={atom} dock={dock} onDock={changeDock}
                 pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
-                item={null} rail={rail} mainHost={mainHost} visible projects={[]} onStopTask={openSession} onUnlinkIssue={() => {}}
+                item={null} rail={rail} mainHost={mainHost} viewsHost={viewsHost} visible projects={[]} onStopTask={openSession}
                 details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />} />
             )}
             footer={null}

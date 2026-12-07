@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { step, visit, type NavHistory, type Place } from "./navHistory";
+import { placeKey, step, visit, type NavHistory, type Place } from "./navHistory";
 
 const tasks = (sessionId: string | null): Place => ({ page: "tasks", sessionId });
 const issues: Place = { page: "issues", sessionId: "a" };
@@ -63,5 +63,14 @@ describe("nav history", () => {
     const h = walk(appearance, { ...appearance, returnTo: { page: "spaces", sessionId: null } });
     expect(h.stack).toHaveLength(2);
     expect(step(h, -1, all)!.place).toEqual(tasks(null));
+  });
+  it("tells an Atom's tab from its task's, and folds the page's tabless first frame", () => {
+    const atoms = (tab: string | null) => ({ page: "atoms" as const, sessionId: null, tab });
+    let h = walk(atoms(null), atoms("atom:a"), atoms("task:t"));
+    expect(h.stack.map(placeKey)).toEqual(["tasks:", "atoms:atom:a", "atoms:task:t"]);
+    const back = step(h, -1, () => true);
+    expect(back && placeKey(back.place)).toBe("atoms:atom:a");
+    h = walk(atoms("atom:a"), atoms("atom:a"));
+    expect(h.stack.length).toBe(2);
   });
 });

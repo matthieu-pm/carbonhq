@@ -74,3 +74,18 @@ export function popClosedTab(sessionId: string): ClosedTab | undefined {
 export function forgetClosedTabs(sessionId: string) {
   closed.delete(sessionId);
 }
+
+/// Where a conversation dragged to row index `to` lands among the
+/// conversations, `[...before, this, ...after]`: this one's tabs are one block,
+/// and a drop inside the block goes after it.
+export function conversationAt(row: readonly { key: string; sibling?: boolean }[], moved: string, to: number): number {
+  const rest = row.filter((item) => item.key !== moved);
+  let conv = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const inBlock = !rest[i].sibling && i > 0 && !rest[i - 1].sibling;
+    if (i === to) return inBlock ? conv + 1 : conv;
+    const blockEnds = rest[i].sibling || i + 1 === rest.length || rest[i + 1].sibling;
+    if (blockEnds) conv++;
+  }
+  return conv;
+}
