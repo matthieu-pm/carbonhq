@@ -1,4 +1,4 @@
-import { Check, Copy } from "lucide-react";
+import { CheckOutline18, CopyOutline18 } from "@/components/icons/nucleo";
 
 import { useCopied } from "@/hooks/useCopied";
 import { cn } from "@/lib/utils";
@@ -24,7 +24,7 @@ export default function CommandChip({ command, className }: { command: string; c
         onClick={() => void copy(command)}
         className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        {copied ? <CheckOutline18 className="size-3.5" /> : <CopyOutline18 className="size-3.5" />}
       </button>
     </div>
   );

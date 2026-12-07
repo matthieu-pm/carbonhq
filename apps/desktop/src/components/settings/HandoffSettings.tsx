@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowUp, MousePointer2, Plus, Trash2 } from "lucide-react";
+import { ArrowUpOutline18, PlusOutline18, PointerOutline18, Trash2Outline18 } from "@/components/icons/nucleo";
 
 import { handoffIcon } from "@/components/composer/handoffIcons";
 import HandoffIconPicker from "@/components/settings/HandoffIconPicker";
@@ -90,7 +90,7 @@ export default function HandoffSettings() {
               setConfirming(null);
             }}
           >
-            <Plus />
+            <PlusOutline18 />
             Add button
           </Button>
         </div>
@@ -127,17 +127,19 @@ function RowPicture({ config }: { config: HandoffConfig }) {
             <span className="truncate">{label}</span>
           </Button>
         ))}
+        {/* The path's own `fill="none"` beats a fill inherited from the svg, so
+            the fill goes on the path. 1.125 on 18 is the 1.5 on 24 it had. */}
         {buttons.length > 0 && (
-          <MousePointer2
-            className="absolute top-4 left-16 size-4 fill-foreground text-background"
-            strokeWidth={1.5}
+          <PointerOutline18
+            className="absolute top-4 left-16 size-4 text-background *:fill-foreground"
+            strokeWidth={1.125}
           />
         )}
       </div>
       {/* The composer as it sits with one line in it: send on the same line. */}
       <div className="flex h-11 items-center justify-end rounded-2xl border border-edge-surface bg-composer px-2 shadow-(--shadow-surface)">
         <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground">
-          <ArrowUp className="size-4" strokeWidth={2} />
+          <ArrowUpOutline18 className="size-4" />
         </span>
       </div>
     </div>
@@ -267,7 +269,7 @@ function CustomRow({
               onClick={onAskRemove}
               className="text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
             >
-              <Trash2 />
+              <Trash2Outline18 />
             </Button>
           )}
         </div>

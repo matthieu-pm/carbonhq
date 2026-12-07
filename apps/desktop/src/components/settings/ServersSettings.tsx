@@ -1,4 +1,5 @@
-import { Check, CircleArrowUp, Copy, Globe, GlobeOff, MoreHorizontal, Plus, QrCode, RotateCw } from "lucide-react";
+import { GlobeOff } from "lucide-react";
+import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import CommandChip from "@/components/settings/CommandChip";
@@ -97,7 +98,7 @@ export default function ServersSettings() {
     <>
       <SettingsHeaderAction>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
-          <Plus className="size-3.5" />
+          <PlusOutline18 className="size-3.5" />
           Add server
         </Button>
       </SettingsHeaderAction>
@@ -264,7 +265,7 @@ function UpdateLine({
           </CancelOrConfirm>
         ) : (
           <Button variant="ghost" size="sm" onClick={() => onChange({ asking: true, said: undefined })}>
-            <RotateCw className="size-3.5" />
+            <ArrowRotateClockwiseOutline18 className="size-3.5" />
             Restart now
           </Button>
         )}
@@ -285,7 +286,7 @@ function UpdateLine({
           Ignore
         </Button>
         <Button variant="secondary" size="sm" disabled={state.busy} onClick={update}>
-          {state.busy ? <Spinner className="size-3.5" /> : <CircleArrowUp className="size-3.5" />}
+          {state.busy ? <Spinner className="size-3.5" /> : <CircleArrowUpOutline18 className="size-3.5" />}
           Update
         </Button>
       </>
@@ -351,7 +352,7 @@ function ThisMacRow() {
           </Button>
         ) : (
           <Button variant="secondary" size="sm" onClick={() => setOn(true)}>
-            <Globe />
+            <GlobeOutline18 />
             Turn on remote access
           </Button>
         )
@@ -388,7 +389,7 @@ const STRIP_ICON =
 function CopyIcon({ label, done, onClick }: { label: string; done: boolean; onClick: () => void }) {
   return (
     <button type="button" aria-label={label} onClick={onClick} className={STRIP_ICON}>
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      {done ? <CheckOutline18 className="size-3.5" /> : <CopyOutline18 className="size-3.5" />}
     </button>
   );
 }
@@ -423,7 +424,7 @@ function PairButton() {
   return (
     <>
       <button type="button" aria-label="Pair a phone" onClick={show} className={STRIP_ICON}>
-        <QrCode className="size-3.5" />
+        <QrcodeOutline18 className="size-3.5" />
       </button>
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
         <DialogContent className="max-w-80">
@@ -548,7 +549,7 @@ function Row({
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="sm" aria-label={`${name} options`}>
-                      <MoreHorizontal className="size-3.5" />
+                      <DotsOutline18 className="size-3.5" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent

@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { CheckOutline18 } from "@/components/icons/nucleo";
 import { useEffect, useRef, useState } from "react";
 
 import AccountsSettings from "@/components/settings/AccountsSettings";
@@ -190,7 +190,7 @@ export default function ServerSetupDialog({
                   <span className="flex-1 text-ui">{tool.name}</span>
                   {tool.found ? (
                     <span className="flex items-center gap-1 text-ui text-muted-foreground">
-                      <Check className="size-3.5" />
+                      <CheckOutline18 className="size-3.5" />
                       Installed
                     </span>
                   ) : tool.id === "git" && step.survey.gitCommand ? null : (

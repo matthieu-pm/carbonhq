@@ -2,17 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import { serverName, useServers } from "@/lib/servers";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  Copy,
-  ExternalLink,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  SquareTerminal,
-} from "lucide-react";
+import { ArrowLeftOutline18, CheckOutline18, ChevronDownOutline18, CopyOutline18, DotsOutline18, ExternalLinkOutline18, PlusOutline18, RefreshClockwiseOutline18, SquareTerminalOutline18 } from "@/components/icons/nucleo";
 
 import AgentIcon from "@/components/AgentIcon";
 import GitHubIcon from "@/components/GitHubIcon";
@@ -116,7 +106,7 @@ function CommandRow({
     <div className="flex flex-wrap items-center gap-1.5">
       <CommandChip command={command} className="flex-1" />
       <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onRun}>
-        <SquareTerminal className="size-3.5" />
+        <SquareTerminalOutline18 className="size-3.5" />
         Run in Terminal
       </Button>
     </div>
@@ -211,7 +201,7 @@ function AccountRow({
               disabled={busy}
               aria-label={`${account.label} options`}
             >
-              <MoreHorizontal className="size-3.5" />
+              <DotsOutline18 className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>
           {/* Wide enough for the longest item to stay on one line: the menu's
@@ -271,13 +261,13 @@ function Picker({
             <span className={cn("truncate", !current && "text-muted-foreground")}>
               {current?.label ?? placeholder}
             </span>
-            <ChevronDown className="size-3.5 shrink-0" />
+            <ChevronDownOutline18 className="size-3.5 shrink-0" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
           {items.map((item) => (
             <DropdownMenuItem key={item.id} onSelect={() => onPick(item.id)}>
-              {item.id === value && <Check className="size-3.5" />}
+              {item.id === value && <CheckOutline18 className="size-3.5" />}
               {item.label}
             </DropdownMenuItem>
           ))}
@@ -557,13 +547,13 @@ function MissingAgent({ agent, server }: { agent: AgentAccounts; server: ServerI
           size="sm"
           onClick={() => void copy(installCommand)}
         >
-          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied ? <CheckOutline18 className="size-3.5" /> : <CopyOutline18 className="size-3.5" />}
           {copied ? "Copied" : "Copy install"}
         </Button>
       )}
       {docsUrl && (
         <Button variant="ghost" size="sm" onClick={() => void openUrl(docsUrl)}>
-          <ExternalLink className="size-3.5" />
+          <ExternalLinkOutline18 className="size-3.5" />
           Guide
         </Button>
       )}
@@ -689,7 +679,7 @@ export default function AccountsSettings({
               void refresh();
             }}
           >
-            <ArrowLeft className="size-3.5" />
+            <ArrowLeftOutline18 className="size-3.5" />
           </Button>
         ) : (
           <Tooltip>
@@ -702,7 +692,7 @@ export default function AccountsSettings({
                 disabled={busy}
                 onClick={() => void refresh()}
               >
-                {busy ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
+                {busy ? <Spinner className="size-3.5" /> : <RefreshClockwiseOutline18 className="size-3.5" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent>Refresh</TooltipContent>
@@ -854,7 +844,7 @@ export default function AccountsSettings({
                           })
                         }
                       >
-                        <Plus className="size-3.5" />
+                        <PlusOutline18 className="size-3.5" />
                         Add an account
                       </Button>
                     </div>
@@ -979,14 +969,14 @@ export function ServerPicker({
         <DropdownMenuTrigger asChild>
           <Button variant="outline" size="sm">
             {serverName(value)}
-            <ChevronDown className="size-3.5 text-muted-foreground" />
+            <ChevronDownOutline18 className="size-3.5 text-muted-foreground" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           {options.map((id) => (
             <DropdownMenuItem key={id} onSelect={() => onPick(id)}>
               {serverName(id)}
-              {id === value && <Check className="ml-auto size-3.5" />}
+              {id === value && <CheckOutline18 className="ml-auto size-3.5" />}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>
