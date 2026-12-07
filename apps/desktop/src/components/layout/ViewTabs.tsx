@@ -129,6 +129,9 @@ export default function ViewTabs({
   rename,
   working = false,
   repoTabs = true,
+  filesEnabled = repoTabs,
+  extraTab,
+  label,
   designCanvas,
   bare = false,
   stepChords = true,
@@ -141,6 +144,9 @@ export default function ViewTabs({
   sessionId: string;
   /// Diff and Files become available once the task has a working directory.
   repoTabs?: boolean;
+  filesEnabled?: boolean;
+  extraTab?: Pick<Item, "key" | "icon" | "label" | "active" | "pick" | "close">;
+  label?: string;
   designCanvas?: CanvasFile;
   /// Drawn as a row of pills inside the sheet rather than in the titlebar.
   bare?: boolean;
@@ -163,7 +169,7 @@ export default function ViewTabs({
   alignX?: number;
   /// The chat's tab, which stands for the session: `project / title`.
   title: string;
-  tab: ViewTab;
+  tab: ViewTab | null;
   onChange: (tab: ViewTab) => void;
 }) {
   const loadedPages = useBrowserTabs(sessionId);
@@ -178,14 +184,14 @@ export default function ViewTabs({
   }, [fullBrowser, loadedPages, blanks.ids.length, closeTool]);
   const parkedPages = useParkedTabs(sessionId);
   const { open: openFiles, active: activeFile } = useOpenFiles(sessionId);
-  const files = repoTabs ? openFiles : [];
+  const files = filesEnabled ? openFiles : [];
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const fileLabels = tabLabels(files.map((f) => f.path));
 
   // The view on screen always has its tab, however it was reached — the Diff
   // button in the panel, a file link in the chat — so the row never shows a
   // view with nothing lit for it.
-  const filesShown = repoTabs && (fileTabs.has(sessionId) || tab === "files");
+  const filesShown = filesEnabled && (fileTabs.has(sessionId) || tab === "files");
   if (filesShown) fileTabs.add(sessionId);
   const setFilesShown = (on: boolean) => {
     if (on) fileTabs.add(sessionId);
@@ -217,6 +223,7 @@ export default function ViewTabs({
       pick: () => onChange("chat"),
       rename,
     },
+    ...(extraTab ? [extraTab] : []),
     ...fullTools.filter((view) => view !== "browser").map((view) => ({
       key: view,
       icon: view === "design" && designWorking
@@ -406,7 +413,7 @@ export default function ViewTabs({
     ...(repoTabs ? availableTools.filter((view) => view !== "browser" && !fullTools.includes(view)).map((view) => ({
       key: view, label: PANEL_LABELS[view], icon: <SessionToolIcon tab={view} />, add: () => openTool(view),
     })) : []),
-    repoTabs && !filesShown &&
+    filesEnabled && !filesShown &&
       files.length === 0 && {
         key: "files",
         icon: FOLDER,
@@ -423,7 +430,7 @@ export default function ViewTabs({
   return (
     // Aligned on every row, not a lone tab alone: aligned only when alone, the
     // row slid across on every switch between one tab and several.
-    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset bare={bare} label={bare ? "Task views" : undefined}>
+    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset bare={bare} label={label ?? (bare ? "Task views" : undefined)}>
       {drag.shown.map((item, i) => (
         <ItemTab
           // Per session, so a rename left open does not follow the reader.
@@ -447,7 +454,7 @@ export default function ViewTabs({
       ))}
       {/* Last, after every tab, where a browser keeps it. Past the items, so
           the drag hook leaves it alone. */}
-      {isTerminalView(tab) ? (
+      {tab && isTerminalView(tab) ? (
         <Tooltip delayDuration={TIP_DELAY}>
           <TooltipTrigger asChild>
             <button type="button" aria-label="New terminal" onClick={addTerminal} className={plusClass}>
