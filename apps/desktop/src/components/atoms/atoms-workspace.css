@@ -23,9 +23,28 @@
 
 .atom-attention { position: absolute; right: 0; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-command); }
 
-.atom-conversation { container-type: inline-size; --atom-column: 54rem; }
-.atom-conversation .atom-identity { max-width: 80%; gap: 6px; height: 34px; padding: 3px 12px 3px 6px; border-radius: 18px; background: var(--card); box-shadow: inset 0 0 0 1px var(--hairline); }
+.atom-conversation {
+  position: relative;
+  container-type: inline-size;
+  --atom-column: 54rem;
+  --atom-identity-height: 34px;
+}
+.atom-conversation > header { position: absolute; inset: 0 0 auto; z-index: 20; pointer-events: none; }
+.atom-conversation .atom-identity {
+  pointer-events: auto;
+  max-width: 80%;
+  gap: 6px;
+  height: var(--atom-identity-height);
+  padding: 3px 12px 3px 6px;
+  border-radius: 18px;
+  background: var(--popover);
+  backdrop-filter: blur(var(--blur-xl));
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
 .atom-conversation .chat-messages { max-width: calc(var(--atom-column) + 2rem); padding-inline: 1rem; gap: 12px; }
+.atom-conversation .chat-scroll .chat-messages {
+  padding-top: calc(var(--atom-identity-height) + 2.5rem + var(--snap, 0px));
+}
 .atom-composer form { max-width: var(--atom-column); }
 .atom-conversation .assistant-prose, .atom-conversation .user-bubble {
   width: fit-content;
