@@ -129,7 +129,7 @@ import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
-import { toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import { atomChordGates, atomCloseOwner, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
 import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
@@ -2857,7 +2857,15 @@ function App() {
   // Tasks view; past that, ⌘W closes the conversation tab.
   const atomTabClosable = atomsOpen && !settingsOpen && atomTabs.tabs.length > 1 && !!litAtomTab;
   const closeLitAtomTab = () => litAtomTab && closeAtomConversation(litAtomTab);
-  useHotkey("tab.close", closeLitAtomTab, { enabled: atomChatOpen && atomTabClosable, page: true });
+  // Read the way `AtomTools` reads it, so the two agree on who takes ⌘W.
+  const atomBrowserTabs = useBrowserTabs(shownAtom?.sessionId ?? null);
+  const atomBlankTabs = useBlankTabs(shownAtom?.sessionId ?? "");
+  const atomBrowserClosable = !!shownAtomDock && atomChordGates({
+    visible: atomsOpen && !settingsOpen, dock: shownAtomDock, browserPages: atomBrowserTabs?.length ?? 0,
+    blankTab: atomBlankTabs.active !== null, docOpen: false,
+  }).closeBrowserTab;
+  const atomCloser = atomCloseOwner(atomBrowserClosable, atomChatOpen && atomTabClosable);
+  useHotkey("tab.close", closeLitAtomTab, { enabled: atomCloser === "conversation", page: true });
   const closeTabOrPane = () => {
     if (issueTabClosable) return editIssueTabs((s) => closeIssueTab(s, s.active));
     if (atomTabClosable && !rowTabOnScreen && !fileShown) return closeLitAtomTab();

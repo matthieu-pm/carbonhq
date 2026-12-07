@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomDockOf, closeAtomTab, newAtomDock as fresh, reconcileAtomTerminals,
+  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomCloseOwner, atomDockOf, closeAtomTab, newAtomDock as fresh, reconcileAtomTerminals,
   rememberOpen, showAtomTab, toggleAtomDetails, toggleAtomPane, toggleAtomTerminal, updateAtomDocks,
 } from "./atomDock";
 
@@ -157,5 +157,38 @@ describe("the Atom rail's shortcuts", () => {
     expect(gates(showAtomTab(newAtomDock(true), "docs")).newBrowserTab).toBe(true);
     expect(gates(newAtomDock(true), { visible: false }).newBrowserTab).toBe(false);
     expect(showAtomTab(newAtomDock(false), "browser")).toMatchObject({ open: true, active: "browser", side: ["browser"] });
+  });
+});
+
+describe("who takes ⌘W on an Atom's chat", () => {
+  // Page chords do not stop each other, so App and AtomTools must agree on one owner.
+  const owner = (dock: ReturnType<typeof newAtomDock>, browser: { browserPages?: number; blankTab?: boolean }, conversations: number) =>
+    atomCloseOwner(
+      atomChordGates({ visible: true, dock, browserPages: 0, blankTab: false, docOpen: false, ...browser }).closeBrowserTab,
+      conversations > 1,
+    );
+  const browser = showAtomTab(newAtomDock(true), "browser");
+
+  it("closes only the browser's blank tab, with two conversations open", () => {
+    expect(owner(browser, { blankTab: true }, 2)).toBe("browser");
+  });
+
+  it("closes only the browser's page, with two conversations open", () => {
+    expect(owner(browser, { browserPages: 1 }, 2)).toBe("browser");
+  });
+
+  it("closes the conversation once the browser has nothing left", () => {
+    expect(owner(browser, {}, 2)).toBe("conversation");
+    expect(owner(toggleAtomPane(browser), { browserPages: 1 }, 2)).toBe("conversation");
+    expect(owner(showAtomTab(browser, "docs"), { browserPages: 1 }, 2)).toBe("conversation");
+  });
+
+  it("leaves ⌘W to the shell on a task tab, a lone conversation, or under settings", () => {
+    // A task tab mounts no AtomTools and lights no conversation: neither owns it.
+    expect(atomCloseOwner(false, false)).toBeNull();
+    expect(owner(browser, {}, 1)).toBeNull();
+    expect(atomCloseOwner(
+      atomChordGates({ visible: false, dock: browser, browserPages: 2, blankTab: true, docOpen: false }).closeBrowserTab, false,
+    )).toBeNull();
   });
 });
