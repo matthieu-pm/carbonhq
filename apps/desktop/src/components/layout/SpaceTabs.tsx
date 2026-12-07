@@ -1,6 +1,5 @@
 import { Plus } from "lucide-react";
 
-import ShortcutKeys from "@/components/ShortcutKeys";
 import { spaceTabIcon, spaceTabTitle } from "@/components/spaces/sections";
 import { ItemTab } from "@/components/layout/ViewTabs";
 import TabStrip from "@/components/layout/TabStrip";
@@ -82,14 +81,6 @@ export default function SpaceTabs({ state, projects, active, onClose, alignX = 0
         </TooltipTrigger>
         <TooltipContent side="bottom">New tab</TooltipContent>
       </Tooltip>
-      {!lone && (
-        <span className="flex h-7 min-w-0 flex-1 flex-wrap items-center overflow-hidden">
-          <span aria-hidden className="h-7" />
-          <span className="flex whitespace-nowrap pl-2 opacity-50">
-            <ShortcutKeys ids={["tab.prev", "tab.next"]} />
-          </span>
-        </span>
-      )}
     </TabStrip>
   );
 }
