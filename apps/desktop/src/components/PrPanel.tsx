@@ -20,6 +20,7 @@ import PrStateIcon from "@/components/PrStateIcon";
 import Counts from "@/components/changes/Counts";
 import { Markdown } from "@/components/chat/Markdown";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import Spinner from "@/components/ui/spinner";
 import {
   DropdownMenu,
@@ -356,20 +357,24 @@ function PrRow({
             the readiness block, where it only existed on the states that draw
             one. A merged PR draws none at all now, and this is the button that
             would otherwise have kept that row alive. */}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="-mr-1 shrink-0 text-muted-foreground/60 hover:text-muted-foreground"
-          aria-label="Open on GitHub"
-          title="Open on GitHub"
-          onClick={(e) => {
-            // The row toggles on click, and this sits inside it.
-            e.stopPropagation();
-            void openUrl(pr.url);
-          }}
-        >
-          <ExternalLink className="size-3" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="-mr-1 shrink-0 text-muted-foreground/60 hover:text-muted-foreground"
+              aria-label="Open on GitHub"
+              onClick={(e) => {
+                // The row toggles on click, and this sits inside it.
+                e.stopPropagation();
+                void openUrl(pr.url);
+              }}
+            >
+              <ExternalLink className="size-3" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Open on GitHub</TooltipContent>
+        </Tooltip>
       </div>
 
       {open && (

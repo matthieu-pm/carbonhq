@@ -21,6 +21,7 @@ import McpMentionMenu from "@/components/composer/McpMentionMenu";
 import SessionMentionMenu from "@/components/composer/SessionMentionMenu";
 import SlashCommandMenu from "@/components/composer/SlashCommandMenu";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   addAttachmentPaths,
   droppedAttachmentPaths,
@@ -807,48 +808,54 @@ export default function ChatInput({
           const stopping = busy && !canSend && !preparingAnnotations;
 
           return (
-            <Button
-              type={stopping ? "button" : "submit"}
-              size="icon-sm"
-              disabled={stopping ? !onStop : !canSend}
-              onClick={stopping ? onStop : undefined}
-              aria-label={stopping ? "Stop" : "Send"}
-              title={stopping ? "Stop" : held ? held : busy ? "Send — queued onto this turn" : "Send"}
-              // The one filled button that keeps `--primary`. Everywhere but
-              // Default light the two tokens are the same value, so this says
-              // nothing there; on that palette it is what makes Send the
-              // branded control and leaves every other filled button dark.
-              className="rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:opacity-100"
-            >
-              {/* Both icons are mounted and stacked in one grid cell, so the
-                  swap is a transition rather than a remount — React would
-                  otherwise tear one out and put the other in with nothing to
-                  animate between them.
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type={stopping ? "button" : "submit"}
+                  size="icon-sm"
+                  disabled={stopping ? !onStop : !canSend}
+                  onClick={stopping ? onStop : undefined}
+                  aria-label={stopping ? "Stop" : "Send"}
+                  // The one filled button that keeps `--primary`. Everywhere but
+                  // Default light the two tokens are the same value, so this says
+                  // nothing there; on that palette it is what makes Send the
+                  // branded control and leaves every other filled button dark.
+                  className="rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:opacity-100"
+                >
+                  {/* Both icons are mounted and stacked in one grid cell, so the
+                      swap is a transition rather than a remount — React would
+                      otherwise tear one out and put the other in with nothing to
+                      animate between them.
 
-                  Both directions run the same length. Shortening the return to
-                  Send was tried and read as a flinch — the two icons are one
-                  control changing its mind, and a swap that goes out slower
-                  than it comes back stops looking like one movement. */}
-              {/* great-ui's contextual icon swap, exactly: 0.25 → 1 with a 4px
-                  blur. Reduced motion keeps the fade, which still says the
-                  button changed jobs. */}
-              <span className="grid size-4 place-items-center">
-                <ArrowUp
-                  strokeWidth={2}
-                  className={cn(
-                    SWAP_ICON,
-                    stopping ? SWAP_OUT : SWAP_IN,
-                  )}
-                />
-                <Square
-                  className={cn(
-                    SWAP_ICON,
-                    "fill-current",
-                    stopping ? SWAP_IN : SWAP_OUT,
-                  )}
-                />
-              </span>
-            </Button>
+                      Both directions run the same length. Shortening the return to
+                      Send was tried and read as a flinch — the two icons are one
+                      control changing its mind, and a swap that goes out slower
+                      than it comes back stops looking like one movement. */}
+                  {/* great-ui's contextual icon swap, exactly: 0.25 → 1 with a 4px
+                      blur. Reduced motion keeps the fade, which still says the
+                      button changed jobs. */}
+                  <span className="grid size-4 place-items-center">
+                    <ArrowUp
+                      strokeWidth={2}
+                      className={cn(
+                        SWAP_ICON,
+                        stopping ? SWAP_OUT : SWAP_IN,
+                      )}
+                    />
+                    <Square
+                      className={cn(
+                        SWAP_ICON,
+                        "fill-current",
+                        stopping ? SWAP_IN : SWAP_OUT,
+                      )}
+                    />
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                {stopping ? "Stop" : held ? held : busy ? "Send — queued onto this turn" : "Send"}
+              </TooltipContent>
+            </Tooltip>
           );
         })()}
     </div>

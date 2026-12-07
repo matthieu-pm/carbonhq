@@ -11,6 +11,7 @@ import { RelationList } from "@/components/IssueRelations";
 import IssueStateIcon, { IssuePriorityIcon } from "@/components/IssueStateIcon";
 import { Markdown } from "@/components/chat/Markdown";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { relativeTime } from "@/lib/format";
 import { cycleReading, shortIdentifier } from "@/lib/issue";
 import { cn } from "@/lib/utils";
@@ -271,22 +272,26 @@ function IssueRow({
 
         <div className="flex shrink-0 items-center gap-0.5">
           {onUnlink && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Remove ${issue.identifier}`}
-              title={`Remove ${issue.identifier} from this session`}
-              // Shown on hover and on focus, like every other row-level control
-              // here: untagging is rare, and a button on every row at rest is
-              // one more thing between the reader and what the row says.
-              className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnlink();
-              }}
-            >
-              <Unlink className="size-3.5" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Remove ${issue.identifier}`}
+                  // Shown on hover and on focus, like every other row-level control
+                  // here: untagging is rare, and a button on every row at rest is
+                  // one more thing between the reader and what the row says.
+                  className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnlink();
+                  }}
+                >
+                  <Unlink className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Remove {issue.identifier} from this session</TooltipContent>
+            </Tooltip>
           )}
 
           <Button
