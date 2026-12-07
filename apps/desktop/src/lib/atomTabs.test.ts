@@ -10,6 +10,9 @@ import {
   openAtomTab,
   openTaskTab,
   reconcileAtomTabs,
+  lendSelection,
+  sessionTabsPlace,
+  settleLoan,
   type AtomTabsState,
 } from "./atomTabs";
 
@@ -124,5 +127,47 @@ describe("atom tabs", () => {
     expect(coerceAtomTabs(null, "a")).toEqual({ tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }], active: "atom:a" });
     expect(coerceAtomTabs({ tabs: [] }, "a").active).toBe("atom:a");
     expect(coerceAtomTabs("junk", null)).toEqual(EMPTY_ATOM_TABS);
+  });
+});
+
+describe("the Tasks page's selection", () => {
+  const tasks = { session: "s", draft: null };
+
+  it("is lent once and remembered across task tabs", () => {
+    let loan = lendSelection(null, "t1", tasks);
+    expect(loan).toEqual({ from: tasks, task: "t1" });
+    // The second task tab finds the selection already on a task tab.
+    loan = lendSelection(loan, "t2", { session: "t1", draft: null });
+    expect(loan).toEqual({ from: tasks, task: "t2" });
+    expect(lendSelection(loan, "t2", { session: "t2", draft: null })).toBe(loan);
+  });
+
+  it("comes back unchanged after opening a task in an Atom tab", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, true, "t1")).toEqual({ loan, restore: null });
+    expect(settleLoan(loan, false, "t1")).toEqual({ loan: null, restore: { session: "s", draft: null } });
+  });
+
+  it("brings back a new task with its open draft", () => {
+    const loan = lendSelection(null, "t1", { session: null, draft: "d1" });
+    expect(settleLoan(loan, false, "t1").restore).toEqual({ session: null, draft: "d1" });
+  });
+
+  it("gives way to a way out that picked a session of its own", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, false, "x")).toEqual({ loan: null, restore: null });
+    expect(settleLoan(loan, false, null)).toEqual({ loan: null, restore: null });
+    expect(settleLoan(null, false, "t1")).toEqual({ loan: null, restore: null });
+  });
+});
+
+describe("the session's view tabs", () => {
+  it("sit in the titlebar on the Tasks page and over the task on a task tab", () => {
+    const task = openTaskTab(EMPTY_ATOM_TABS, "t1");
+    const atom = openAtomTab(EMPTY_ATOM_TABS, "a");
+    expect(sessionTabsPlace(false, activeAtomTab(task))).toBe("titlebar");
+    expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("column");
+    expect(sessionTabsPlace(true, activeAtomTab(atom))).toBe("none");
+    expect(sessionTabsPlace(true, null)).toBe("none");
   });
 });

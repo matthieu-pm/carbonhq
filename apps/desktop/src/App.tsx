@@ -1,5 +1,5 @@
 import { useCanvasDesktop } from "@/hooks/useCanvasDesktop";
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 
 import { invoke, listen, LOCAL, noteSession, qualify, serverOfPath } from "@/lib/transport";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -129,7 +129,7 @@ import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
-import { activeAtomTab, closeAtomTab, editAtomTabs, openAtomTab, openTaskTab, reconcileAtomTabs, useAtomTabs, type AtomTab } from "@/lib/atomTabs";
+import { activeAtomTab, closeAtomTab, editAtomTabs, lendSelection, openAtomTab, openTaskTab, reconcileAtomTabs, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -1403,11 +1403,13 @@ function App() {
           pr: !mark ? null : mark.state === "MERGED" ? "merged" : mark.isDraft ? "draft" : "open",
         };
       });
-  // A task tab draws its session on Chat, the way a Tasks sidebar click does.
-  // Selected here as well as by the effect below, so the column moves in the
-  // same frame as the tab rather than one after it.
+  // A task tab borrows the selection, which the whole session column reads,
+  // and hands it back when the reader leaves the page (`settleLoan`), so the
+  // Tasks page never learns a task was open here. Selected here as well as by
+  // the effect below, so the column moves in the same frame as the tab.
+  const selectionLoan = useRef<SelectionLoan>(null);
   const showAtomTask = (sessionId: string) => {
-    setViewTabs((prev) => (prev[sessionId] && prev[sessionId] !== "chat" ? { ...prev, [sessionId]: "chat" } : prev));
+    selectionLoan.current = lendSelection(selectionLoan.current, sessionId, { session: selectedSessionId, draft: openDraftId });
     if (sessionId !== selectedSessionId) void selectAndLeaveCrew(sessionId);
   };
   const pickAtomTab = (tab: AtomTab) => {
@@ -1463,11 +1465,26 @@ function App() {
   // However the task tab came to be lit — the page opened onto it, a restart,
   // a close handing over — the column shows its session.
   useEffect(() => {
-    if (atomsOpen && !settingsOpen && atomTaskId && atomTaskId !== selectedSessionId) void selectAndLeaveCrew(atomTaskId);
+    if (atomsOpen && !settingsOpen && atomTaskId) showAtomTask(atomTaskId);
     // Only on the tab or the page changing: a selection moved while the tab
     // stays lit is the reader's, and fighting it would undo their click.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [atomsOpen, settingsOpen, atomTaskId]);
+  // Handed back as soon as no task tab holds the column: an Atom's chat lit,
+  // or the page left. A layout effect, so the Tasks page never paints with
+  // the lent task on it.
+  const loanHeld = atomsOpen && !!atomTaskId;
+  useLayoutEffect(() => {
+    const { loan, restore } = settleLoan(selectionLoan.current, loanHeld, selectedSessionId);
+    selectionLoan.current = loan;
+    if (!restore) return;
+    if (restore.session) void selectAndLeaveCrew(restore.session);
+    else {
+      handleNewSession();
+      if (restore.draft) setOpenDraftId(restore.draft);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loanHeld, selectedSessionId]);
   const atomStates = (atoms.inventory?.atoms ?? []).map(atom => {
     const status = atomStatus(atom.sessionId);
     const tasks = atomTasks(atom);
@@ -2357,9 +2374,13 @@ function App() {
   // Back and forward over pages and sessions. Every move is recorded off what
   // ends up on screen, so no route in has to remember to; a step marks where
   // it is going so its own arrival is not recorded as a new visit.
+  // A lent selection is recorded as the Tasks page's own, or the frame between
+  // leaving the Atoms page and the loan coming back would file a visit to the
+  // lent task that the Tasks page never showed.
+  const loan = selectionLoan.current;
   const codingPlace = {
     page: automationsOpen ? "automations" : atomsOpen ? "atoms" : codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
-    sessionId: selectedSessionId,
+    sessionId: loan && loan.task === selectedSessionId ? loan.from.session : selectedSessionId,
   } as const;
   const pagePlace: PagePlace = !designOpen ? codingPlace
     : canvasHome ? { page: "canvas", location: canvasLibrary.scope, file: canvasLibrary.active ?? null }
@@ -2665,9 +2686,10 @@ function App() {
     playCelebration();
     if (!selectedSessionId || !ids.includes(selectedSessionId)) return;
     // Settled from its own tab on the Atoms page, the tab closes and the
-    // reader stays there, on whatever sat beside it.
+    // reader stays there, on whatever sat beside it; the lent selection goes
+    // back to the Tasks page with it.
     if (atomsOpen && litAtomTab?.kind === "task" && litAtomTab.sessionId === selectedSessionId) {
-      if (closeAtomConversation(litAtomTab)?.kind !== "task") handleNewSession();
+      closeAtomConversation(litAtomTab);
       return;
     }
     goToSession(handleNewSession);
@@ -3765,6 +3787,35 @@ function App() {
     ? atoms.inventory?.atoms.find((a) => a.sessionId === atomItems.find((i) => i.sessionId === atomTaskId)?.parentSessionId)
     : undefined;
   const atomList = <AtomList {...atomPageProps} currentId={atomTaskParent?.id ?? null} />;
+  // The titlebar on the Tasks page; over the task on an Atom task tab, the
+  // titlebar holding the conversation strip there.
+  const sessionTabs = sessionTabsPlace(atomsOpen, litAtomTab);
+  const sessionViewTabs: Omit<ComponentProps<typeof ViewTabs>, "active"> = {
+    sessionId: browserSessionId,
+    title: viewTitle,
+    repoTabs: !!shownSession,
+    designCanvas: selectedCanvas,
+    fullTools: dock.full,
+    fullTerminals: dock.fullTerminals,
+    addTerminal: () => terminalControls.current?.addFull(),
+    closeTerminal: (id) => terminalControls.current?.close(id),
+    availableTools: tabs,
+    openTool: showPanel,
+    restoreTool: (tab) => changeDock((d) => ({ ...expandTab(d, tab), active: d.active === tab ? null : d.active })),
+    closeTool: closeView,
+    rename: mainGroup || !shownSession
+      ? undefined
+      : {
+          title: shownSession.title,
+          save: (title) =>
+            void invoke("rename_session", { sessionId: shownSession.sessionId, title }).catch(
+              (e) => console.error("rename failed", e),
+            ),
+        },
+    tab: viewTab,
+    onChange: setViewTab,
+    working: busy,
+  };
 
   return (
     <TooltipProvider>
@@ -3872,35 +3923,8 @@ function App() {
           {/* Keep each strip's local state across page switches; hidden strips release their shortcuts. */}
           {canvasHome && !settingsOpen && <CanvasTabs library={canvasLibrary} alignX={tabsStart} />}
           <ViewTabs
-            active={!atomsOpen && !fullPageOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
-            sessionId={browserSessionId}
-            title={viewTitle}
-            repoTabs={!!shownSession}
-            designCanvas={selectedCanvas}
-            fullTools={dock.full}
-            fullTerminals={dock.fullTerminals}
-            addTerminal={() => terminalControls.current?.addFull()}
-            closeTerminal={(id) => terminalControls.current?.close(id)}
-            availableTools={tabs}
-            openTool={showPanel}
-            restoreTool={(tab) => changeDock((d) => ({
-              ...expandTab(d, tab), active: d.active === tab ? null : d.active,
-            }))}
-            closeTool={closeView}
-            rename={
-              mainGroup || !shownSession
-                ? undefined
-                : {
-                    title: shownSession.title,
-                    save: (title) =>
-                      void invoke("rename_session", { sessionId: shownSession.sessionId, title }).catch(
-                        (e) => console.error("rename failed", e),
-                      ),
-                  }
-            }
-            tab={viewTab}
-            onChange={setViewTab}
-            working={busy}
+            {...sessionViewTabs}
+            active={sessionTabs === "titlebar" && !fullPageOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
             alignX={tabsStart}
           />
           <AtomTabs state={atomTabs} atoms={atoms.inventory?.atoms ?? []} items={atomItems}
@@ -4088,6 +4112,11 @@ function App() {
       {/* Hidden rather than unmounted, like everything else in this column:
           the list, its filters and its scroll survive a trip into a session and
           back, which is the trip this page exists to make. */}
+      {sessionTabs === "column" && (
+        <div className="flex h-10 shrink-0 items-center px-3">
+          <ViewTabs {...sessionViewTabs} active={!settingsOpen} bare stepChords={false} />
+        </div>
+      )}
       <TabBody active={issuesOpen}>
         <MountOnce when={issuesOpen}>
         {/* Every tab stays mounted and hides, so each list keeps its query

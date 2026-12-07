@@ -130,6 +130,8 @@ export default function ViewTabs({
   working = false,
   repoTabs = true,
   designCanvas,
+  bare = false,
+  stepChords = true,
   fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal, addTerminal,
 }: {
   active?: boolean;
@@ -140,6 +142,12 @@ export default function ViewTabs({
   /// Diff and Files become available once the task has a working directory.
   repoTabs?: boolean;
   designCanvas?: CanvasFile;
+  /// Drawn as a row of pills inside the sheet rather than in the titlebar.
+  bare?: boolean;
+  /// ⌘1–⌘9 and ⌘⇧[ ⌘⇧] step this row. Off under the Atoms page's conversation
+  /// strip, which keeps them so the chords move between conversations the same
+  /// way from an Atom's chat and from a task.
+  stepChords?: boolean;
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
   closeTerminal: (id: string) => void;
@@ -335,14 +343,14 @@ export default function ViewTabs({
 
   // ⌘1–⌘8 by position and ⌘9 the last, every browser's numbering.
   const pickAt = (i: number) => items[i]?.pick();
-  useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? items.length - 1 : slot), { enabled: active });
+  useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? items.length - 1 : slot), { enabled: active && stepChords });
   // ⌘⇧[ and ⌘⇧], wrapping at the ends the way a browser's do.
   const step = (delta: number) => {
     const at = items.findIndex((item) => item.active);
     pickAt((at + delta + items.length) % items.length);
   };
-  useHotkey("tab.prev", () => step(-1), { enabled: active });
-  useHotkey("tab.next", () => step(1), { enabled: active });
+  useHotkey("tab.prev", () => step(-1), { enabled: active && stepChords });
+  useHotkey("tab.next", () => step(1), { enabled: active && stepChords });
 
   // ⌘⇧T, every browser's chord. Puts the tab back and leaves the reader where
   // they are; a page comes back parked in a blank and loads when picked.
@@ -415,7 +423,7 @@ export default function ViewTabs({
   return (
     // Aligned on every row, not a lone tab alone: aligned only when alone, the
     // row slid across on every switch between one tab and several.
-    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset>
+    <TabStrip listRef={drag.list} visible={active} alignX={alignX} railInset bare={bare} label={bare ? "Task views" : undefined}>
       {drag.shown.map((item, i) => (
         <ItemTab
           // Per session, so a rename left open does not follow the reader.
@@ -491,7 +499,7 @@ export default function ViewTabs({
           step. Wraps rather than shrinks: the zero-width opener holds the
           first line, so a hint that does not fit whole drops to a second
           line the fixed height clips, and no tab gives up width for it. */}
-      {!lone && (
+      {!lone && stepChords && (
         <span className="flex h-7 min-w-0 flex-1 flex-wrap items-center overflow-hidden">
           <span aria-hidden className="h-7" />
           <span className="flex whitespace-nowrap pl-2 opacity-50">

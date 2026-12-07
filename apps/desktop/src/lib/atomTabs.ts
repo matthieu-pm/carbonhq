@@ -135,3 +135,37 @@ export function editAtomTabs(edit: (state: AtomTabsState) => AtomTabsState): voi
 export function useAtomTabs(): AtomTabsState {
   return useSyncExternalStore(changed.subscribe, read);
 }
+
+/// Where the Tasks page stood when a task tab took the session column, so
+/// leaving the Atoms page puts it back. The column reads one selection, so a
+/// task tab has to borrow it; the Tasks page never sees that it was lent.
+export type TasksSelection = { session: string | null; draft: string | null };
+export type SelectionLoan = { from: TasksSelection; task: string } | null;
+
+/// A task tab taking the column. The first loan remembers the Tasks page's
+/// selection; later ones only move which task holds it, since by then the
+/// selection is the page's own and not the reader's.
+export function lendSelection(loan: SelectionLoan, task: string, current: TasksSelection): SelectionLoan {
+  if (loan) return loan.task === task ? loan : { ...loan, task };
+  return { from: current, task };
+}
+
+/// Whether the Tasks selection goes back, once no task tab holds the column
+/// (`held` false: an Atom's chat lit, or the page left). Only where the
+/// selection is still the lent task: anything else means the way out chose a
+/// session of its own — a notice, a link, ⌘N — and that wins.
+export function settleLoan(loan: SelectionLoan, held: boolean, selected: string | null): {
+  loan: SelectionLoan;
+  restore: TasksSelection | null;
+} {
+  if (!loan || held) return { loan, restore: null };
+  return { loan: null, restore: selected === loan.task ? loan.from : null };
+}
+
+/// Where the session's own view tabs (Chat, Diff, Files, pages) are drawn: the
+/// titlebar on the Tasks page, a row over the task on an Atom task tab, where
+/// the titlebar holds the conversation tabs, and nowhere on an Atom's chat.
+export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "column" | "none" {
+  if (!atomsOpen) return "titlebar";
+  return lit?.kind === "task" ? "column" : "none";
+}
