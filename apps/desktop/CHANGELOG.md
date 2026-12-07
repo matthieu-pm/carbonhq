@@ -33,6 +33,30 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.7 · 2026-12-07 · beta · notify
+
+### New
+
+- **Tabs in Atom chats.** Other Atoms' chats and the tasks an Atom started open as tabs along the top, so you can switch between them without leaving the Atoms page. A task tab shows the whole task, with its Chat, Changes, Files and Browser views. Tabs stay open across restarts, and close when their task is settled or deleted.
+- **Atom chats get the same side pane as tasks.** The Atom's details are its first tab, beside Changes, Files and Browser. ⌘T opens a browser tab there.
+
+### Improved
+
+- **Canvas PDFs match the canvas.** Pages come out at the frame's real size, with text and frames on their own pages and no extra blank ones. Soft shadows print soft instead of as grey boxes, and gradient text prints in its colour.
+- **Icon buttons explain themselves on hover** with a tooltip, and screen readers read their names.
+
+### Fixed
+
+- **⌘W closes one thing at a time.** In an Atom chat or a task tab, it closes the open browser page first, and the conversation only once the browser has nothing left.
+- **A draft keeps its model, agent and effort** when you open a task from an Atom and come back to it.
+- **Task tabs no longer close by themselves** when the sidebar switches to settled sessions.
+- **A link inside a task tab** opens in its own tab, instead of swapping the task under a tab still named for the first one.
+- **The Atom's avatar no longer goes blank** while it thinks.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.6 · 2026-12-07 · beta · notify
 
 ### Improved
