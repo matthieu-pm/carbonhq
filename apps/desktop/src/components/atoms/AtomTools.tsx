@@ -148,6 +148,10 @@ export default function AtomTools({
     visible, dock, browserPages: browserTabs?.length ?? 0, blankTab: pendingTab, docOpen: !!activeDoc,
   });
   useHotkey("terminal.toggle", () => onDock(toggleAtomTerminal), { enabled: gates.terminal, platformOnly: true, page: true });
+  useHotkey("browser.newTab", () => {
+    onDock((d) => showAtomTab(d, "browser"));
+    setPendingTab(sessionId, true);
+  }, { enabled: gates.newBrowserTab, page: true });
   useHotkey("tab.close", () => {
     if (blankTabs.active !== null) return closeBlankTab(sessionId, blankTabs.active);
     const lit = browserTabs?.find((tab) => tab.active);

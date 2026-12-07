@@ -81,6 +81,8 @@ export function atomChordGates({ visible, dock, browserPages, blankTab, docOpen 
   const browser = open && dock.active === "browser";
   return {
     terminal: visible,
+    // From anywhere on the page, pane hidden or not, as a session's ⌘T is.
+    newBrowserTab: visible,
     refresh: open,
     closeBrowserTab: browser && (blankTab || browserPages > 0),
     stepBrowser: browser,

@@ -130,7 +130,7 @@ describe("the Atom rail's shortcuts", () => {
 
   it("listens for the terminal chord even with the pane hidden, and for nothing under settings", () => {
     expect(gates(newAtomDock(false))).toEqual({
-      terminal: true, refresh: false, closeBrowserTab: false, stepBrowser: false, saveDoc: false,
+      terminal: true, newBrowserTab: true, refresh: false, closeBrowserTab: false, stepBrowser: false, saveDoc: false,
     });
     const busy = showAtomTab(newAtomDock(true), "browser");
     expect(Object.values(gates(busy, { visible: false, browserPages: 2, docOpen: true })).some(Boolean)).toBe(false);
@@ -150,5 +150,12 @@ describe("the Atom rail's shortcuts", () => {
     expect(gates(docs, { docOpen: true }).saveDoc).toBe(true);
     expect(gates(docs).saveDoc).toBe(false);
     expect(gates(showAtomTab(docs, "pr"), { docOpen: true }).saveDoc).toBe(false);
+  });
+
+  it("opens a browser page from anywhere on the page, and never under settings", () => {
+    expect(gates(newAtomDock(false)).newBrowserTab).toBe(true);
+    expect(gates(showAtomTab(newAtomDock(true), "docs")).newBrowserTab).toBe(true);
+    expect(gates(newAtomDock(true), { visible: false }).newBrowserTab).toBe(false);
+    expect(showAtomTab(newAtomDock(false), "browser")).toMatchObject({ open: true, active: "browser", side: ["browser"] });
   });
 });
