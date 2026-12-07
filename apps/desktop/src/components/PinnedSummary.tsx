@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, FileDiff, FileText, GitBranch, GripVertical, Gl
 
 import { canvasKey, canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { PenNib2Outline18 } from "@/components/icons/nucleo";
-import BotAvatar from "@/components/BotAvatar";
+import SubagentAvatar from "@/components/SubagentAvatar";
 import ContextDetails from "@/components/ContextDetails";
 import ImageLightbox, { Thumb, type LightboxImage } from "@/components/chat/ImageLightbox";
 import TodoList from "@/components/chat/TodoList";
@@ -28,6 +28,7 @@ import {
   type SummaryItems, type SummarySectionId, type SummarySource,
 } from "@/lib/pinnedSummary";
 import type { Todo } from "@/lib/todos";
+import { runAvatarState } from "@/lib/subagentAvatars";
 import type { SubagentRun } from "@/lib/transcript";
 import { fileSrc, qualify, serverOfPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
@@ -256,9 +257,9 @@ export default function PinnedSummary({
     </SummarySection>,
     subagents: (at) => <SummarySection label="Subagents" title="Subagents" {...at}>
       <button type="button" className={row} onClick={() => onOpen("more")}>
-        <span className="flex shrink-0 -space-x-1">
-          {subagents.slice(0, 3).map((run) => <BotAvatar key={run.id} seed={run.id}
-            working={!run.done && (busy || (run.taskId !== null && liveTaskIds.has(run.taskId)))} />)}
+        <span className="flex shrink-0 gap-0.5">
+          {subagents.slice(0, 3).map((run) => <SubagentAvatar key={run.id} seed={run.id}
+            state={runAvatarState(run, busy || (run.taskId !== null && liveTaskIds.has(run.taskId)))} />)}
         </span>
         <span>{[running > 0 && `${running} running`, done > 0 && `${done} done`, unfinished > 0 && `${unfinished} unfinished`].filter(Boolean).join(" · ")}</span>
       </button>

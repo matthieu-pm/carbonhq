@@ -200,7 +200,7 @@ export { filterSessions, isNested, sessionUnits, sortSessions } from "@/lib/sess
 /// Sidebar toggle. Lives outside `Sidebar` because a collapsed sidebar renders
 /// nothing at all — the button has to survive its own pane disappearing, so the
 /// app header owns it and its y position never moves.
-export function SidebarToggle({ onToggle }: { onToggle: () => void }) {
+export function SidebarToggle({ onToggle, expanded }: { onToggle: () => void; expanded?: boolean }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -211,6 +211,7 @@ export function SidebarToggle({ onToggle }: { onToggle: () => void }) {
           size="icon-sm"
           onClick={onToggle}
           aria-label="Toggle sidebar"
+          aria-expanded={expanded}
           // The chat tab's mark colour, open or shut: the pane itself says
           // which, and a strength flip read backwards on a sidebar kept open.
           className="text-muted-foreground transition-colors hover:text-foreground active:not-aria-[haspopup]:translate-y-0"
@@ -1621,7 +1622,8 @@ function SessionRowImpl({
 
         {/* Outside the title, whose `truncate` would clip the hop and the fur. */}
         {item.parentSessionId && <CrewAvatar sessionId={item.sessionId} size={20}
-          state={crewAvatarState({ busy: status === "in_progress", asking })} className="mr-1" />}
+          state={crewAvatarState({ busy: status === "in_progress", asking, unread: status === "completed" })}
+          className="mr-1" />}
 
         {/* The hover buttons float over this title's tail, and a mask fades
             the text out under them. A mask rather than a filled backdrop: the

@@ -13,7 +13,7 @@ import SecretRequests from "@/components/chat/SecretRequests";
 import Reasoning from "@/components/chat/Reasoning";
 import WorkingIndicator, { OrbLine } from "@/components/chat/WorkingIndicator";
 import StreamingToolCall from "@/components/chat/StreamingToolCall";
-import TurnBlock from "@/components/chat/TurnBlock";
+import TurnBlock, { TimeStamp } from "@/components/chat/TurnBlock";
 import { SentMessageEditorProvider } from "@/components/chat/SentMessageEditor";
 import { Button } from "@/components/ui/button";
 import ShortcutKeys from "@/components/ShortcutKeys";
@@ -24,11 +24,14 @@ import {
 } from "@/components/ui/tooltip";
 import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
+import { useToday } from "@/hooks/useToday";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
-import { useStreamingBlock, useStreamingKind } from "@/hooks/useStreamingBlock";
-import { planAsked, setPlan } from "@/lib/plan";
+import { useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
+import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
-import { buildTranscript, type PendingAsk } from "@/lib/transcript";
+import { buildTranscript, messageView, previewKey, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
+import { useAskClaimed } from "@/lib/askClaims";
+import type { ChildAsk } from "@/lib/atomAsks";
 import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
 import { loadOlder } from "@/lib/olderPages";
 import { firstMount, grow, mountedTurns } from "@/lib/turnWindow";
@@ -49,7 +52,8 @@ type ChatProps = {
   /// Answers a permission request. The agent is blocked until this fires, so it
   /// is the one callback here whose absence stalls a session rather than
   /// degrading a view.
-  onRespondPermission: (sessionId: string, requestId: string, optionId: string) => void;
+  /// Resolves false after a real failure, which the card re-enables on.
+  onRespondPermission: (sessionId: string, requestId: string, optionId: string) => void | Promise<boolean>;
   /// Stops one background task in this session, for the subagent card's Stop all.
   onStopTask?: (sessionId: string, taskId: string) => void;
   /// Answers an `AskUserQuestion`. Blocks the agent the same way, and an empty
@@ -98,6 +102,12 @@ type ChatProps = {
   /// strips take it; the main column does not — see [`CREW_TAIL`]. Unset is the
   /// whole conversation, backfilled.
   tail?: number;
+  /// Open cards of the sessions this one started, drawn after its own. The
+  /// Atom page passes them; a card answered here is answered in the task too.
+  childAsks?: readonly ChildAsk[];
+  /// Every step, or only what the agent said and made. The Atom page passes
+  /// `messages`; see `TranscriptView`.
+  view?: TranscriptView;
 };
 
 /// How long an answered permission card holds its place before going.
@@ -159,6 +169,94 @@ function useLingeringCards(pending: PendingAsk[]): PendingAsk[] {
   return shown;
 }
 
+/// One open ask drawn as its card: the question form or the permission card,
+/// greyed once any copy of it is answered.
+function AskCard({
+  sessionId,
+  ask,
+  autoFocus,
+  onRespondPermission,
+  onAnswerQuestions,
+  onViewPlan,
+}: {
+  sessionId: string;
+  ask: PendingAsk;
+  autoFocus: boolean;
+  onRespondPermission: ChatProps["onRespondPermission"];
+  onAnswerQuestions: ChatProps["onAnswerQuestions"];
+  onViewPlan: () => void;
+}) {
+  const answered = useAskClaimed(sessionId, ask.requestId);
+  if (ask.type === "questions_asked") {
+    return (
+      <QuestionRequest
+        requestId={ask.requestId}
+        questions={ask.questions}
+        onAnswer={(answers) => onAnswerQuestions(sessionId, ask.requestId, answers)}
+        autoFocus={autoFocus}
+        answered={answered}
+      />
+    );
+  }
+  const plan = planAsked(ask.toolName, ask.input);
+  return (
+    <PermissionRequest
+      // The agent writes a description for nearly every call; the tool's own
+      // name is the floor, so the card always has a subject.
+      description={ask.description ?? ask.title ?? ask.displayName ?? ask.toolName}
+      // A plan's argument is the plan itself — pages of markdown, where this
+      // slot draws a command in a `<pre>`. The tab is where it reads, so the
+      // card points there instead.
+      argument={plan ? null : toolArgument(ask.input)}
+      options={ask.options}
+      onRespond={(optionId) => onRespondPermission(sessionId, ask.requestId, optionId)}
+      onViewPlan={plan ? onViewPlan : undefined}
+      answered={answered}
+    />
+  );
+}
+
+/// A card from a session this one started, under that session's title.
+///
+/// The title opens the session, and so does View plan: a task's plan reads in
+/// the task's own Plan tab. No focus taken — the caret belongs to the Atom's
+/// composer, and the question is the task's.
+function ChildAskCard({
+  child,
+  onOpenSession,
+  onRespondPermission,
+  onAnswerQuestions,
+}: {
+  child: ChildAsk;
+  onOpenSession: (sessionId: string) => void;
+  onRespondPermission: ChatProps["onRespondPermission"];
+  onAnswerQuestions: ChatProps["onAnswerQuestions"];
+}) {
+  const open = () => onOpenSession(child.sessionId);
+  return (
+    <section aria-label={`Waiting in ${child.title}`} className="grid gap-1.5">
+      <p className="flex min-w-0 items-center gap-1 text-ui text-muted-foreground">
+        <span className="shrink-0">From</span>
+        <button
+          type="button"
+          className="min-w-0 truncate font-medium text-foreground underline-offset-2 hover:underline"
+          onClick={open}
+        >
+          {child.title}
+        </button>
+      </p>
+      <AskCard
+        sessionId={child.sessionId}
+        ask={child.ask}
+        autoFocus={false}
+        onRespondPermission={onRespondPermission}
+        onAnswerQuestions={onAnswerQuestions}
+        onViewPlan={open}
+      />
+    </section>
+  );
+}
+
 /// Double-click on inline code selects the whole run, not the word under the
 /// pointer — a path or command split at `/` or `-` is never what was wanted.
 /// Code inside `pre` keeps the browser's word selection.
@@ -217,6 +315,8 @@ function ChatImpl({
   rail = true,
   active = true,
   tail,
+  childAsks,
+  view = "work",
 }: ChatProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -261,10 +361,11 @@ function ChatImpl({
     if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX);
   };
 
-  const { events, turns, subagentById, resultByCallId, editsByCallId, pendingAsks, needsEarlierTasks } = useMemo(
+  const { events, turns, subagentById, commandTaskIds, resultByCallId, editsByCallId, pendingAsks, needsEarlierTasks } = useMemo(
     () => buildTranscript(session?.events ?? [], busy, liveTaskIds),
     [session?.events, busy, liveTaskIds],
   );
+  const shownTaskCount = backgroundTaskCount - [...commandTaskIds].filter((id) => liveTaskIds?.has(id)).length;
 
   const cards = useLingeringCards(pendingAsks);
   const reviewState = useIssueReview(session?.sessionId ?? null, active);
@@ -287,14 +388,12 @@ function ChatImpl({
   // exists: a permission request is never persisted, and the `exit_plan_mode`
   // call beside it carries an empty input. Safe in an effect that re-runs on
   // every session event, since `setPlan` ignores a text it already holds.
+  // A child's card is saved under the child, which may never have been opened.
   const sessionId = session?.sessionId ?? null;
   useEffect(() => {
-    for (const ask of cards) {
-      if (ask.type !== "permission_requested") continue;
-      const plan = planAsked(ask.toolName, ask.input);
-      if (plan) setPlan(sessionId, plan);
-    }
-  }, [cards, sessionId]);
+    savePlans(cards.map((ask) => ({ sessionId, ask })));
+    if (childAsks) savePlans(childAsks);
+  }, [cards, childAsks, sessionId]);
 
   // One tick per prompt. A turn with no prompt — a resumed log truncated
   // mid-conversation, or the promptless `init` a background subagent's
@@ -369,15 +468,22 @@ function ChatImpl({
   // is no way to tell its stalled preview from its slow one.
   const orbRidesPreview = session?.harness === "fx";
 
+  // A messages view draws a text block alone, so a tool or thinking block
+  // streaming is a wait like any other. And it waits on more than `working`
+  // says: that clears once a tool block opens, which a task's turn covers with
+  // the tool's own shimmering row, and here nothing would show the tool running.
+  const messagesOnly = view === "messages";
+  const previewKind = messagesOnly && streamingKind !== "text" ? null : streamingKind;
+
   const waitingTurn =
     busy &&
-    working &&
+    (working || messagesOnly) &&
     !compacting &&
     !apiRetry &&
     cards.length === 0 &&
     lastTurn &&
     !lastTurn.completed &&
-    (!streamingKind || orbRidesPreview)
+    (!previewKind || orbRidesPreview)
       ? lastTurn
       : null;
 
@@ -392,7 +498,7 @@ function ChatImpl({
   // the next thing is a `user_message`, which opens the next turn before any
   // delta arrives. So this is non-null whenever a text preview is.
   const streamingTurn =
-    streamingKind && lastTurn && !lastTurn.completed ? lastTurn : null;
+    previewKind && lastTurn && !lastTurn.completed ? lastTurn : null;
 
   // A new session resets the pin, or the previous session's scroll position
   // would decide whether this one follows. Must run before the pin effect below,
@@ -439,8 +545,22 @@ function ChatImpl({
       : mount.sessionId === session?.sessionId
         ? Math.max(0, turns.findIndex((turn) => turn.key === mount.key))
         : firstMount(turns.length);
-  const shownTurns = mountedTurns(turns, mounted);
+  // A turn that only ran tools, under no prompt or one the user did not type,
+  // draws nothing here, and an empty wrapper would still take a gap and a date.
+  const shownTurns = mountedTurns(turns, mounted).filter((turn) =>
+    !messagesOnly || turn === streamingTurn || turn === waitingTurn || messageView(turn, resultByCallId).length > 0);
   const backfilling = tail == null && mounted > 0;
+  // Placed over the rows actually drawn, so whatever the messages view hides
+  // neither opens a gap nor breaks one. The oldest mounted row always gets one,
+  // and loses it once backfill mounts an older row close enough above it.
+  // A reply still streaming is placed too, timed from when it opened.
+  // Re-renders at midnight or on a zone change, when every label may move.
+  useToday();
+  const streamingSince = useStreamingSince(messagesOnly ? (session?.sessionId ?? null) : null);
+  const stampsByTurn = transcriptStamps(view, shownTurns, resultByCallId, new Date(), {
+    preview: streamingTurn && streamingSince ? { turn: streamingTurn.key, ts: streamingSince } : undefined,
+  });
+  const previewStamp = streamingTurn && stampsByTurn?.get(streamingTurn.key)?.get(previewKey(streamingTurn.key));
 
   // Where the oldest mounted turn sat before a step lands, for the
   // compensation below. A node, not the scroller's height: anything else
@@ -727,7 +847,7 @@ function ChatImpl({
         >
           <div
             ref={contentRef}
-            className="mx-auto flex max-w-3xl flex-col gap-4 px-6 pt-[calc(1.5rem+var(--snap,0px))] pb-6"
+            className="chat-messages mx-auto flex max-w-3xl flex-col gap-4 px-6 pt-[calc(1.5rem+var(--snap,0px))] pb-6"
           >
             {shownTurns.map((turn, i) => (
               // The wrapper is what the rail measures and scrolls to. It carries
@@ -745,6 +865,8 @@ function ChatImpl({
                   onOpenSubagent={openSubagent}
                   onStopTask={stopTask}
                   onOpenSession={openSession}
+                  view={view}
+                  stamps={stampsByTurn?.get(turn.key)}
                   // Both cover the wait for output, and on every harness but fx
                   // never at once — `waitingTurn` requires no streaming text
                   // there. Inside the block so they sit at the gap the committed
@@ -755,6 +877,7 @@ function ChatImpl({
                   footer={
                     turn !== streamingTurn && turn !== waitingTurn ? undefined : (
                       <>
+                        {turn === streamingTurn && previewStamp && <TimeStamp {...previewStamp} />}
                         {turn === streamingTurn && (
                           <StreamingPreview sessionId={session.sessionId} />
                         )}
@@ -777,43 +900,28 @@ function ChatImpl({
                 review={reviewState.value} error={reviewState.error} saving={reviewState.saving} busy={busy} /></div>
             )}
             <SecretRequests sessionId={session.sessionId} active={active} />
-            {cards.map((ask) =>
-              ask.type === "questions_asked" ? (
-                <QuestionRequest
-                  key={ask.requestId}
-                  requestId={ask.requestId}
-                  questions={ask.questions}
-                  onAnswer={(answers) =>
-                    onAnswerQuestions(session.sessionId, ask.requestId, answers)
-                  }
-                  // The pane the composer serves is the one whose card may
-                  // take the caret.
-                  autoFocus={active}
-                />
-              ) : (
-                <PermissionRequest
-                  key={ask.requestId}
-                  // The agent writes a description for nearly every call; the
-                  // tool's own name is the floor, so the card always has a subject.
-                  description={
-                    ask.description ?? ask.title ?? ask.displayName ?? ask.toolName
-                  }
-                  // A plan's argument is the plan itself — pages of markdown,
-                  // where this slot draws a command in a `<pre>`. The tab is
-                  // where it reads, so the card points there instead.
-                  argument={
-                    planAsked(ask.toolName, ask.input) ? null : toolArgument(ask.input)
-                  }
-                  options={ask.options}
-                  onRespond={(optionId) =>
-                    onRespondPermission(session.sessionId, ask.requestId, optionId)
-                  }
-                  onViewPlan={
-                    planAsked(ask.toolName, ask.input) ? onOpenPlan : undefined
-                  }
-                />
-              ),
-            )}
+            {cards.map((ask) => (
+              <AskCard
+                key={ask.requestId}
+                sessionId={session.sessionId}
+                ask={ask}
+                // The pane the composer serves is the one whose card may
+                // take the caret.
+                autoFocus={active}
+                onRespondPermission={onRespondPermission}
+                onAnswerQuestions={onAnswerQuestions}
+                onViewPlan={onOpenPlan}
+              />
+            ))}
+            {childAsks?.map((child) => (
+              <ChildAskCard
+                key={`${child.sessionId}\n${child.ask.requestId}`}
+                child={child}
+                onOpenSession={openSession}
+                onRespondPermission={onRespondPermission}
+                onAnswerQuestions={onAnswerQuestions}
+              />
+            ))}
 
             {/* fx alone: it takes one prompt per turn, so a held message waits
                 out the whole turn on screen. Every other harness hands its queue
@@ -830,9 +938,9 @@ function ChatImpl({
               onSendNow={session.harness === "fx" && active ? onSendNow : undefined}
             />
 
-            {backgroundTaskCount > 0 && (
+            {shownTaskCount > 0 && (
               <BackgroundTasksIndicator
-                count={backgroundTaskCount}
+                count={shownTaskCount}
                 agentIds={[...subagentById.values()]
                   .filter((run) => !run.done && run.taskId !== null && liveTaskIds?.has(run.taskId))
                   .map((run) => run.id)}

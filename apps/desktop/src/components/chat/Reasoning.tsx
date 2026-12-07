@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import Orb from "@/components/Orb";
+import { ChatActivityMark } from "@/components/chat/WorkingIndicator";
 
 import { truncate } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -42,7 +42,7 @@ export default function Reasoning({
           onClick={() => setOpen((prev) => !prev)}
           className="group/think flex items-center gap-1.5 text-chat text-muted-foreground"
         >
-          <Orb state="reasoning" />
+          <ChatActivityMark state="reasoning" />
           <span>Thinking</span>
           {long && (
             <ChevronRight

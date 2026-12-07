@@ -3,19 +3,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { atomActivity, RESTING, type AtomActivity } from "@/components/atoms/activity";
 import type { AtomInventory } from "@/components/atoms/types";
 import { invoke, listen, LOCAL } from "@/lib/transport";
-import type { AgentEvent, Harness, SessionIndexItem } from "@/types/events";
+import type { AgentEvent, SessionIndexItem } from "@/types/events";
 
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /// Atoms live on This Mac's server. Read once at start, so the sidebar can
-/// leave their chats out, then polled while the page is open. Only an open page
-/// passes `harness`, which is what lets the server make the first Atom: a
-/// reader who never opens Atoms never pays for its greeting.
+/// leave their chats out, then polled while the page is open.
 ///
 /// `listed` says the sidebar already holds the active list. When it shows the
 /// settled one, the Atoms' chats and tasks are in neither, so the active list
 /// is read here on the same clock and returned as `active`.
-export function useAtoms(open: boolean, harness: Harness | null, listed: boolean) {
+export function useAtoms(open: boolean, listed: boolean) {
   const [inventory, setInventory] = useState<AtomInventory | null>(null);
   const [active, setActive] = useState<SessionIndexItem[]>([]);
   const [error, setError] = useState("");
@@ -45,12 +43,12 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
       void events.then(remove => remove());
     };
   }, [sessionKey]);
-  const refresh = useCallback(async (create = false) => {
+  const refresh = useCallback(async () => {
     const read = ++generation.current;
     try {
       const next = await invoke<AtomInventory>(
         "atom_list",
-        { harness: create ? harness : null, timezone: timezone() },
+        { harness: null, timezone: timezone() },
         LOCAL,
       );
       const items = listed
@@ -65,12 +63,12 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
     } catch (e) {
       if (generation.current === read) setError(String(e));
     }
-  }, [harness, listed]);
+  }, [listed]);
   useEffect(() => {
     let live = true;
     let timer: number;
     const poll = async () => {
-      await refresh(open);
+      await refresh();
       if (live) timer = window.setTimeout(poll, open ? 3000 : 60_000);
     };
     void poll();
@@ -82,9 +80,9 @@ export function useAtoms(open: boolean, harness: Harness | null, listed: boolean
 
   const act = useCallback(async <T,>(command: string, args: Record<string, unknown>): Promise<T> => {
     const out = await invoke<T>(command, args, LOCAL);
-    await refresh(false);
+    await refresh();
     return out;
   }, [refresh]);
 
-  return { inventory, active, activity, error, refresh, act, timezone };
+  return { inventory, active, activity, error, refresh, act };
 }

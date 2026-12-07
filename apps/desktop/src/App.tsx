@@ -123,8 +123,10 @@ import FloatingComposer from "@/components/chat/FloatingComposer";
 import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
 import AutomationsPage from "@/components/automations/AutomationsPage";
+import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
+import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomsPage, { atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
+import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -213,6 +215,8 @@ import { useMcpMentions } from "@/hooks/useMcpMentions";
 import { useRecorder } from "@/hooks/useTranscription";
 import { updateFailure, useUpdater } from "@/hooks/useUpdater";
 import UpdateRailButton from "@/components/UpdateRailButton";
+import { readAtomReply, setAtomReply } from "@/hooks/useAtomReply";
+import { formatAtomReply } from "@/lib/atomReply";
 import { appendToDraft, onDraftWrite, readDraft, useHasDraft, writeDraft } from "@/hooks/useDraft";
 import { draftKey, useDrafts } from "@/hooks/useDrafts";
 import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
@@ -224,6 +228,8 @@ import { usePlan } from "@/lib/plan";
 import { startsNewList, type Todo } from "@/lib/todos";
 import { sessionBranch } from "@/lib/pr";
 import { crewAnchor, crewRows, crewSeen, inSidebar, withHiddenAsks } from "@/lib/crew";
+import { atomAskSessions, atomChildAsks, sameChildAsks, uncoveredAsks, type ChildAsk } from "@/lib/atomAsks";
+import { usePendingSecretSessions } from "@/lib/secrets";
 import { panelMove } from "@/lib/sidebarAuto";
 import { playCelebration, playNotification } from "@/lib/sound";
 import {
@@ -266,6 +272,7 @@ function App() {
     sessionIndexItems,
     statusBySession,
     askingSessions,
+    asksBySession,
     archivedShown,
     archivedRequested,
     setShowArchived,
@@ -413,12 +420,18 @@ function App() {
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
-      const sending = handleSendMsg(message, attachments, null, undefined, annotations);
+      const quote = readAtomReply(selectedSessionId);
+      const inAtom = !!selectedSessionId && isAtomSession({ projectPath: composerCwd ?? "" }, atomRoot);
+      const prompt = quote || inAtom ? formatAtomReply(quote, message) : message;
+      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
       if (!(await sending) && nav === navGen.current) {
-        if (!readDraft(selectedSessionId)) writeDraft(selectedSessionId, message);
+        if (!readDraft(selectedSessionId) && !readAtomReply(selectedSessionId)) {
+          writeDraft(selectedSessionId, message);
+          if (selectedSessionId && quote) setAtomReply(selectedSessionId, quote);
+        }
         restoreAttachments(trayKey, attachments);
         restoreAnnotations(trayKey, annotations);
       }
@@ -577,10 +590,8 @@ function App() {
     manual: updateManual,
     install: installAppUpdate,
     checkNow: checkForUpdates,
-    channel: updateChannel,
-    setChannel: setUpdateChannel,
   } = useUpdater();
-  const { request: installUpdate, dialog: serverUpdateDialog } = useInstallWithServers(updateChannel, installAppUpdate);
+  const { request: installUpdate, dialog: serverUpdateDialog } = useInstallWithServers(installAppUpdate);
 
   // Every session the app has started this run, not the open one: the install
   // relaunches the app, so any live child is one this would kill mid-turn. A
@@ -730,7 +741,7 @@ function App() {
   const canvasChatVisible = !!canvasDock?.open && !canvasDock.minimized && canvasEditorOpen;
   const canvasComposerKey = canvasEditorOpen && canvasFile && canvasDock ? canvasDraftKey(canvasFile, canvasDock) : null;
   const [canvasChatPicks, setCanvasChatPicks] = useState<Record<string, CanvasPick>>({});
-  const atoms = useAtoms(atomsOpen, harness, indexSide === false);
+  const atoms = useAtoms(atomsOpen, indexSide === false);
   // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
   const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
   const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
@@ -741,9 +752,34 @@ function App() {
   }, [atomSessionKey]);
   const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
   const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
+  const atomFavorites = useAtomFavorites();
+  const [atomDetailsOpen, setAtomDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
+  const toggleAtomDetails = () => setAtomDetailsOpen(open => !open);
+  useHotkey("panel.toggle", toggleAtomDetails, { enabled: atomsOpen && !settingsOpen && !!shownAtom, page: true });
   const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
   // The composer on screen while the Atoms page is up; dictation and pastes aim here.
   const atomComposerKey = atomsOpen && !settingsOpen && shownAtom ? shownAtom.sessionId : null;
+  const visibleAtom = useRef(atomComposerKey);
+  // The open cards of the tasks the shown Atom started, drawn in its chat
+  // (#273). A card is read out of the task's own log, so the tasks holding one
+  // load with the Atom's chat below. Held while the same cards are open, or
+  // the memoized chat would re-render on every event from every session.
+  const atomAskKey = atomComposerKey ? atomAskSessions(atomComposerKey, atomItems, asksBySession).join("\n") : "";
+  const freshChildAsks = useMemo(
+    () => atomComposerKey
+      ? atomChildAsks(atomComposerKey, atomItems, asksBySession, (id) => sessions.find((s) => s.sessionId === id)?.events)
+      : [],
+    [atomComposerKey, atomItems, asksBySession, sessions],
+  );
+  const childAsksRef = useRef<ChildAsk[]>([]);
+  if (!sameChildAsks(childAsksRef.current, freshChildAsks)) childAsksRef.current = freshChildAsks;
+  const atomChildCards = childAsksRef.current;
+  const pendingSecrets = usePendingSecretSessions();
+  const atomUncovered = useMemo(
+    () => atomComposerKey ? uncoveredAsks(atomItems, asksBySession, pendingSecrets, atomChildCards) : undefined,
+    [atomComposerKey, atomItems, asksBySession, pendingSecrets, atomChildCards],
+  );
+  visibleAtom.current = atomComposerKey;
   // An Atom's agent and server are its own, never the Tasks view's, so its picker reads its own list.
   const atomHarness = atomComposerKey
     ? (atomItems.find((i) => i.sessionId === atomComposerKey)?.harness ?? shownAtom?.harness ?? null)
@@ -925,12 +961,13 @@ function App() {
 
   // The chat derives this too, but the panel and the header count need it here
   // and the memo makes the second pass free.
-  const { subagents, resultByCallId, todos: sessionTodos } = useMemo(
+  const { subagents, commandTaskIds, resultByCallId, todos: sessionTodos } = useMemo(
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
     () => buildTranscript(selectedSession?.events ?? [], busy, liveTaskIds),
     [selectedSession?.events, busy, liveTaskIds],
   );
+  const hasBackgroundTasks = backgroundTasks.some((task) => !commandTaskIds.has(task.taskId));
 
   // What the composer's handoff row draws itself from, and — one line down —
   // which branch the pull requests are looked up by. Read on the same falling
@@ -1089,7 +1126,7 @@ function App() {
     }
   }, [docks, selectedSessionId, changeDock]);
   const mainGroup = crewUp ? null : activeGroup;
-  useChatColumnFloor(!mainGroup);
+  useChatColumnFloor(atomsOpen || !mainGroup);
 
   const setCrewVisible = (visible: boolean) => {
     if (crewAnchorId) setCrewHiddenBy((prev) => ({ ...prev, [crewAnchorId]: !visible }));
@@ -1152,7 +1189,7 @@ function App() {
   // lands finds nothing, and the key would never change to try again.
   const atomChatId = atomsOpen && !settingsOpen && shownAtom
     && atomItems.some((i) => i.sessionId === shownAtom.sessionId) ? shownAtom.sessionId : null;
-  const onScreenKey = [canvasChatId, atomChatId, mainGroup ? memberKey : "", crewShown, crewUp ? crewAnchorId : null]
+  const onScreenKey = [canvasChatId, atomChatId, atomChatId ? atomAskKey : "", mainGroup ? memberKey : "", crewShown, crewUp ? crewAnchorId : null]
     .filter(Boolean)
     .join("\n");
   useEffect(() => {
@@ -1351,8 +1388,14 @@ function App() {
           pr: !mark ? null : mark.state === "MERGED" ? "merged" : mark.isDraft ? "draft" : "open",
         };
       });
-  const atomsNeedYouAny = !atomsOpen && (atoms.inventory?.atoms ?? []).some((a) =>
-    atomNeedsYou(a, atomTasks(a), atomStatus(a.sessionId), askingSessions));
+  const atomStates = (atoms.inventory?.atoms ?? []).map(atom => {
+    const status = atomStatus(atom.sessionId);
+    const tasks = atomTasks(atom);
+    return {
+      presence: atomPresence(status, !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), tasks),
+      needsYou: atomNeedsYou(atom, tasks, status, askingSessions),
+    };
+  });
 
   // "This can land now" — raised off the sidebar's marks rather than the
   // panel's own read, which is the only way it can be noticed at all: the
@@ -1521,7 +1564,7 @@ function App() {
   // sections having something is enough to draw it.
   const hasMoreTab =
     subagents.length > 0 ||
-    backgroundTasks.length > 0 ||
+    hasBackgroundTasks ||
     sessionTodos !== null ||
     sessionAttachments.length > 0;
 
@@ -2076,19 +2119,25 @@ function App() {
   // ⌘-click, or no session to hold one, goes to the system browser.
   useEffect(() => {
     setLinkOpener((url, { external }) => {
-      if (!selectedSessionId) {
+      const originAtom = visibleAtom.current;
+      const sessionId = originAtom ?? selectedSessionId;
+      if (!sessionId) {
         void openUrl(url).catch(console.error);
         return;
       }
       // The session is named outright: the read lands after an await, and by
       // then the reader may be on another session whose pane must stay put.
-      const sessionId = selectedSessionId;
       const gen = navGen.current;
       void reachableUrl(sessionId, url).then(
         (reached) => {
           if (external) return void openUrl(reached).catch(console.error);
           void openInBrowser(sessionId, reached, true)
             .then(() => {
+              if (originAtom) {
+                if (visibleAtom.current !== originAtom || gen !== navGen.current) return;
+                setFullPage(null);
+                void handleSelectSessionIndexItem(originAtom);
+              }
               setBrowserWanted(sessionId);
               trackBrowserOpen(reached);
             })
@@ -2106,7 +2155,7 @@ function App() {
       );
     });
     return () => setLinkOpener(null);
-  }, [selectedSessionId, navGen, setError]);
+  }, [selectedSessionId, navGen, setError, setFullPage, handleSelectSessionIndexItem]);
 
   const openBrowserChat = useCallback(() => {
     setViewTab("chat");
@@ -2601,7 +2650,7 @@ function App() {
   };
   useHotkey("sidebar.toggle", toggleSidebar);
   // Full-window pages suspend the shell shortcuts and share the same sidebar switch.
-  useHotkey("sidebar.toggle", toggleSidebar, { enabled: spacesOpen || canvasHome || settingsOpen, page: true });
+  useHotkey("sidebar.toggle", toggleSidebar, { enabled: spacesOpen || canvasHome || settingsOpen || atomsOpen, page: true });
   // Takes the sidebar with it: the field lives there, and a chord that opened a
   // search nobody can see would be worse than no chord. `autoFocus` covers the
   // field this press mounts; the select covers the one already on screen, which
@@ -2788,6 +2837,7 @@ function App() {
   // Steps the picker's own row in its own order, rather than toggling between
   // two — a toggle written when there were two silently never reached pi.
   const enabledAgents = useEnabledAgents(activeServer);
+  const atomAgents = useEnabledAgents(LOCAL);
   useHotkey("harness.next", () => setHarness(nextHarness(harness, enabledAgents)), {
     enabled: composingNewSession,
   });
@@ -3055,7 +3105,8 @@ function App() {
   const stopAtom = (atom: Atom) =>
     void invoke("interrupt_session", { sessionId: atom.sessionId }, LOCAL).catch((e) => setError(String(e)));
   const atomChat = (atom: Atom) => (
-    <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false}
+    <Chat key={atom.sessionId} {...paneState(atom.sessionId)} {...paneChat} crowded rail={false} view="messages"
+      childAsks={atom.sessionId === atomComposerKey ? atomChildCards : undefined}
       onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
       onOpenPlan={() => openAtomPanel(atom, "plan")}
       onOpenSubagentPanel={() => openAtomPanel(atom, "more")}
@@ -3078,19 +3129,32 @@ function App() {
       };
       // The picks clear only once the list the composer reads has the send's
       // record, or the next send in that gap passes the old model back.
-      void handleSendMsg(text, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
+      const nav = navGen.current;
+      const quote = readAtomReply(atom.sessionId);
+      const prompt = formatAtomReply(quote, text);
+      void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
         .then(async (ok) => {
           if (!ok) return;
-          if (indexSide !== false) await atoms.refresh(false);
+          if (indexSide !== false) await atoms.refresh();
           setAtomPicks((prev) => {
             const next = { ...prev };
             delete next[atom.sessionId];
             return next;
           });
+        }, error => {
+          if (!readDraft(atom.sessionId) && !readAtomReply(atom.sessionId)) {
+            writeDraft(atom.sessionId, text);
+            setAtomReply(atom.sessionId, quote);
+          }
+          const tray = attachmentKey(atom.sessionId, atom.folder);
+          restoreAttachments(tray, attachments);
+          restoreAnnotations(tray, annotations);
+          if (nav === navGen.current && visibleAtom.current === atom.sessionId) setError(String(error));
         });
     };
     return (
       <ChatInput
+        compactToolbar
         sessionId={atom.sessionId}
         cwd={atom.folder}
         sessions={sessionIndexItems}
@@ -3266,7 +3330,7 @@ function App() {
     />
   );
   const headerSidebarWidth = canvasHome ? (collapsed ? 0 : canvasSidebarWidth) : spacesOpen ? spacesDrawn : sidebarDrawn;
-  const breadcrumb = !designOpen && !spacesOpen && !issuesOpen && shownSession && hiddenParent;
+  const breadcrumb = !fullPageOpen && !designOpen && !spacesOpen && !issuesOpen && shownSession && hiddenParent;
   // A narrow sidebar can end inside the toolbar controls. Let the divider follow them there.
   const separatorX = !breadcrumb && headerSidebarWidth >= SIDEBAR_MIN ? RAIL_W + headerSidebarWidth : 0;
   const separatorRight = separatorX ? separatorX + 1 : 0;
@@ -3282,7 +3346,8 @@ function App() {
       onIssues={openIssues}
       onAutomations={openAutomations}
       onAtoms={openAtoms}
-      atomsNeedYou={atomsNeedYouAny}
+      atomsNeedYou={!atomsOpen && atomStates.some(atom => atom.needsYou)}
+      atomsPresence={rosterPresence(atomStates.map(atom => atom.presence))}
       onHover={collapsed ? hoverPeek : undefined}
       footer={
         <>
@@ -3311,7 +3376,7 @@ function App() {
       onCancelRecording={cancelRecording}
       dictating={recorder.state !== "idle"}
       dictation={activeServer === LOCAL && dictateControl}
-      away={!!canvasComposerKey}
+      away={!!canvasComposerKey || !!atomComposerKey}
       queuedCount={queuedMessages.length}
       busy={busy}
       sessionId={composerKey}
@@ -3484,7 +3549,7 @@ function App() {
       // selection itself is kept, which is what makes coming back free.
       selectedSessionId={issuesOpen || spacesOpen || designOpen || settingsOpen ? null : selectedSessionId}
       collapsed={false}
-      floating={sidebarMode !== "docked"}
+      floating={atomsOpen || sidebarMode !== "docked"}
       // The sidebar is the reader leaving the crew, and it has to say so
       // outright rather than lean on the selection moving. A row already
       // selected — the crew member they are reading — moves nothing, so
@@ -3572,7 +3637,7 @@ function App() {
     </EmbeddedCanvas.Provider>,
     more: <MorePanel todos={sessionTodos} live={busy} media={sessionAttachments} sessionId={shownSession.sessionId}
       subagents={{ runs: subagents, selectedId: selectedSubagentId, resultByCallId,
-        live: busy || backgroundTasks.length > 0, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
+        live: busy || hasBackgroundTasks, onSelect: setSelectedSubagentId, onStopTask: handleStopTask }} />,
     pr: <PrPanel branch={prBranch} cwd={shownSession.cwd} {...pullRequests} />,
     docs: <DocsPanel sessionId={selectedSessionId} active={visibleTool("docs")} />,
     plan: <PlanPanel sessionId={selectedSessionId} />,
@@ -3591,18 +3656,22 @@ function App() {
       page={<>
         {atomsOpen && (
           <AtomsPage
+            detailsOpen={atomDetailsOpen} onToggleDetails={toggleAtomDetails}
+            favorites={atomFavorites.favorites} onToggleFavorite={atomFavorites.toggle}
+            sidebarCollapsed={collapsed}
             inventory={atoms.inventory}
             error={atoms.error}
             act={atoms.act}
-            timezone={atoms.timezone}
             harness={harness}
-            agents={enabledAgents}
+            agents={atomAgents}
             selectedId={shownAtom?.id ?? null}
             onSelect={setSelectedAtomId}
             tasks={atomTasks}
+            preview={(id) => atomPreview(sessions.find(s => s.sessionId === id)?.events)}
             status={atomStatus}
             thinking={(id) => atoms.activity.get(id)?.thinking ?? false}
             asking={askingSessions}
+            uncovered={atomUncovered}
             chat={atomChat}
             composer={atomComposer}
             onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))}
@@ -3657,7 +3726,8 @@ function App() {
         />
       )}}
       panelLeft={panelSide === "left"}
-      panelOpen={issuesOpen && !!pickedIssue}
+      animatePanel={atomsOpen && !!shownAtom}
+      panelOpen={atomsOpen ? !!shownAtom && atomDetailsOpen : issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}
       summaryDocked={summary.docks}
       summary={summary.mode === "pinned" && !issuesOpen && viewTab === "chat" ? summaryCard : null}
@@ -3672,7 +3742,7 @@ function App() {
               so the toggle no longer has a strip of its own to live in. */}
           <div className="flex shrink-0 items-center">
             {navigation}
-            {!fullPageOpen && <SidebarToggle onToggle={toggleSidebar} />}
+            {!automationsOpen && <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />}
           </div>
 
           {/* Divides the buttons from the tabs. Over the sidebar's edge it
@@ -3680,7 +3750,7 @@ function App() {
               sidebar, or a breadcrumb taking the tabs' place, it sits in the
               row before them. */}
           {/* Spaces draws its own sidebar, so its edge is `spacesDrawn`. */}
-          {!fullPageOpen && <span
+          {!automationsOpen && <span
             aria-hidden
             className={cn("toolbar-divider h-4 w-px shrink-0 bg-hairline", separatorX > 0 && "absolute")}
             style={separatorX ? { left: separatorX } : undefined}
@@ -3688,7 +3758,7 @@ function App() {
 
           {/* A hidden session has no sidebar row, so this is the way back to
               the crew it sits in. */}
-          {!fullPageOpen && !designOpen && breadcrumb && (
+          {breadcrumb && (
             <button
               type="button"
               onClick={() =>
@@ -3755,6 +3825,11 @@ function App() {
               {tabs.filter((tab) => tab !== "changes" && tab !== "more").map(toolButton)}
             </div>
           )}
+          {atomsOpen && shownAtom && (
+            <div className="ml-auto">
+              <PanelToggle label={atomDetailsOpen ? "Hide Atom details" : "Show Atom details"} expanded={atomDetailsOpen} onToggle={toggleAtomDetails} />
+            </div>
+          )}
           {canvasEditorOpen && canvasDock && (
             <HeaderIconButton label="Canvas chat" expanded={canvasChatVisible} onClick={() => canvasDock.setOpen(!canvasChatVisible)}>
               <MessageSquare className="size-4" />
@@ -3808,7 +3883,7 @@ function App() {
         <TerminalPane key={terminalSession} sessionId={terminalSession} hide={hideDock}
           refresh={panelRefresh} sideOpen={!!dock.active} fullHost={fullTerminalHost} fullId={fullTerminal?.id}
           fullTabs={dock.fullTerminals} controls={terminalControls} expandTerminal={expandTerminal}
-          rail={sideRail} contentHost={setSideHost} views={dock.side}
+          browserSession={browserSessionId} rail={sideRail} contentHost={setSideHost} views={dock.side}
           selectedView={dock.active === "terminal" ? null : dock.active} terminals={dock.terminals}
           showView={showPanel} expandView={expandView} closeView={closeView}
           showTerminal={showTerminal} onTerminalList={(tabs) => {
@@ -3825,7 +3900,13 @@ function App() {
         // page that is an issue and never a session — which is the whole reason
         // the session's pane is hidden there: left up, it went on describing
         // changes and a pull request belonging to work the reader had left.
-        issuesOpen ? (
+        atomsOpen && shownAtom ? (
+          <AtomPanel key={shownAtom.id} atom={shownAtom} tasks={atomTasks(shownAtom)} open={atomDetailsOpen}
+            presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
+            session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
+            favorite={atomFavorites.favorites.includes(shownAtom.id)} onToggleFavorite={() => atomFavorites.toggle(shownAtom.id)}
+            onClose={() => setAtomDetailsOpen(false)} side={panelSide} act={atoms.act} onOpenSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} />
+        ) : issuesOpen ? (
           <RightPanel
             side={panelSide}
             open={!!pickedIssue}
@@ -4159,8 +4240,6 @@ function App() {
       updateBlocked={anyRunning}
       onCheckUpdates={checkForUpdates}
       onInstallUpdate={installUpdate}
-      updateChannel={updateChannel}
-      onUpdateChannelChange={setUpdateChannel}
       // Where the Accounts tab runs its probes and opens its terminal: the
       // selected session's directory, the picked project otherwise. Empty is
       // ordinary — a new task has no session yet. This Mac's alone: the tab

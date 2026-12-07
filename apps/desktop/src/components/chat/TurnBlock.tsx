@@ -3,13 +3,14 @@ import { ChevronRight } from "lucide-react";
 
 import AssistantMessage from "@/components/chat/AssistantMessage";
 import EventRow from "@/components/chat/EventRow";
+import GeneratedImage from "@/components/chat/GeneratedImage";
 import MediaRow from "@/components/chat/MediaRow";
 import SubagentCard from "@/components/chat/SubagentCard";
 import SubagentRow from "@/components/chat/SubagentRow";
 import SurfaceCard from "@/components/chat/SurfaceCard";
 import ToolGroupRow from "@/components/chat/ToolGroupRow";
 import UserMessage from "@/components/chat/UserMessage";
-import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, newestRow, rendersRow, foldedMedia, segmentWork, type SubagentRun, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
+import { drawsSameTurn, finalTextSegment, GROUP_MIN, isToolGroup, messageView, newestRow, rendersRow, foldedMedia, segmentWork, type MessageItem, type RowStamps, type SubagentRun, type TranscriptView, type Turn, type TurnSegment, type WorkItem } from "@/lib/transcript";
 import type { FileEdit, ToolResult } from "@/types/events";
 import { cn } from "@/lib/utils";
 
@@ -30,6 +31,10 @@ type TurnBlockProps = {
   /// outside left them at the between-turn gap, and the content that replaced
   /// them jumped up by the difference.
   footer?: ReactNode;
+  /// Every step, or only what the agent said and made — see `TranscriptView`.
+  view?: TranscriptView;
+  /// Time lines above this turn's rows, by row key. Messages view only.
+  stamps?: RowStamps;
 };
 
 /// How many rendered rows a turn must have before it collapses behind its
@@ -67,9 +72,61 @@ function segmentLabel(seg: Pick<TurnSegment, "toolCalls" | "messages" | "rows">)
   return parts.join(" · ") || plural(seg.rows, "step");
 }
 
+/// The muted, centered time line an Atom chat draws above a message.
+export function TimeStamp({ ts, label }: { ts: string; label: string }) {
+  return (
+    <time className="block py-1 text-center text-xs text-muted-foreground" dateTime={ts}>
+      {label}
+    </time>
+  );
+}
+
+/// One turn, drawn the way its chat's `view` asks.
+export default memo(function TurnBlock(props: TurnBlockProps) {
+  return props.view === "messages" ? <MessageTurn {...props} /> : <WorkTurn {...props} />;
+}, drawsTheSame);
+
+/// A turn as an Atom draws it: the prompt the user typed, then each message and
+/// each thing a tool made, in order. No tool row, no summary line, nothing folds.
+function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, footer, stamps }: TurnBlockProps) {
+  const stampFor = (key: string) => {
+    const stamp = stamps?.get(key);
+    return stamp && <TimeStamp key={`${key}-stamp`} {...stamp} />;
+  };
+  const renderItem = (item: MessageItem) => {
+    switch (item.kind) {
+      case "prompt":
+        return <UserMessage key={item.key} {...userProps(turn)} onOpenSession={onOpenSession} />;
+      case "text":
+        return <AssistantMessage key={item.key} text={item.text} />;
+      case "media":
+        return <MediaRow key={item.key} media={item.media} />;
+      case "generation":
+        return <GeneratedImage key={item.key} result={resultByCallId.get(item.callId)} />;
+      case "event":
+        return (
+          <EventRow
+            key={item.key}
+            event={item.event}
+            resultByCallId={resultByCallId}
+            editsByCallId={editsByCallId}
+            onOpenSession={onOpenSession}
+          />
+        );
+    }
+  };
+
+  return (
+    <div className="chat-turn flex flex-col gap-3">
+      {messageView(turn, resultByCallId).flatMap((item) => [stampFor(item.key), renderItem(item)])}
+      {footer}
+    </div>
+  );
+}
+
 /// One turn: the user's prompt, a collapsed summary of the work, and the final
 /// answer. Expanding reveals the intermediate steps.
-export default memo(function TurnBlock({
+function WorkTurn({
   turn,
   subagentById,
   resultByCallId,
@@ -164,7 +221,7 @@ export default memo(function TurnBlock({
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="chat-turn flex flex-col gap-3">
       {turn.prompt && <UserMessage {...userProps(turn)} onOpenSession={onOpenSession} />}
 
       {segments.map((seg, i) => {
@@ -179,7 +236,7 @@ export default memo(function TurnBlock({
         return (
           <Fragment key={i}>
             {liveTail ? (
-              <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
+              seg.items.some(rendersRow) && <LiveWork items={seg.items} open={open} onToggle={toggle} renderItem={renderItem} />
             ) : (
               <>
                 {fold && seg.rows > 0 && <SummaryToggle label={segmentLabel(seg)} open={open} onToggle={toggle} />}
@@ -205,7 +262,7 @@ export default memo(function TurnBlock({
       )}
     </div>
   );
-}, drawsTheSame);
+}
 
 function SummaryToggle({
   label,
@@ -300,7 +357,7 @@ function LiveWork({
           The fade is the design: the oldest row shown is the next to leave. */}
       <div
         className={cn(
-          "transition-[height] duration-300 ease-out",
+          "chat-live-window transition-[height] duration-300 ease-out",
           windowed && "overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_3rem)]",
         )}
         style={windowed ? { height: view.height } : undefined}
@@ -310,7 +367,7 @@ function LiveWork({
           // The slide runs only while windowed: opening the fold drops the clip
           // at once, and rows still sliding back down would spill over the
           // summary above for the length of it.
-          className={cn("relative flex flex-col gap-3", windowed && "transition-transform duration-300 ease-out")}
+          className={cn("chat-live-rows relative flex flex-col gap-3", windowed && "transition-transform duration-300 ease-out")}
           style={windowed ? { transform: `translateY(${-view.offset}px)` } : undefined}
         >
           {rows.map((item, i) => (
@@ -331,11 +388,24 @@ function LiveWork({
 function drawsTheSame(a: TurnBlockProps, b: TurnBlockProps): boolean {
   return (
     a.footer === b.footer &&
+    a.view === b.view &&
+    sameStamps(a.stamps, b.stamps) &&
     a.onOpenSubagent === b.onOpenSubagent &&
     a.onStopTask === b.onStopTask &&
     a.onOpenSession === b.onOpenSession &&
     drawsSameTurn(a, b)
   );
+}
+
+/// Compared by content: the parent builds a fresh map for every render.
+function sameStamps(a: RowStamps | undefined, b: RowStamps | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [key, stamp] of a) {
+    const other = b.get(key);
+    if (other?.ts !== stamp.ts || other.label !== stamp.label) return false;
+  }
+  return true;
 }
 
 /// `prompt` is always a `user_message` here — the grouping only opens a turn on

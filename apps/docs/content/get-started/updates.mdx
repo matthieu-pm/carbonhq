@@ -26,14 +26,9 @@ Two places do the same thing:
 
 The answer shows for a few seconds: "Up to date", the download's progress, or "Couldn't check for updates". If a new version is ready, Settings shows **Restart to update** on the same button.
 
-## Stable and beta
+## Beta updates
 
-There are two channels. Stable is the default. Beta gets new versions early, before they are fully tested.
-
-To switch, open Settings → About → **Beta updates**, click **Turn on** (or **Turn off**), then **Confirm**. Carbon checks the new channel straight away.
-
-- On beta you still get every stable release, since a stable release is newer than the betas before it.
-- Leaving beta does not move you back to an older version. You stay on the beta you have until a stable release passes it.
+Carbon updates from the beta channel. There is no stable release yet, so every install gets new versions as they ship, and there is no setting to change it.
 
 ## What's new
 
@@ -45,7 +40,7 @@ The full changelog is in Settings → **Changelog**, newest first. Settings → 
 
 The [`carbon` command line](/cli) ships inside the release app. Each time Carbon starts, it puts its copy in `~/.local/bin` if the one there differs. It also refreshes its agent skill. `carbon update` on a Mac whose server is managed by the app tells you to update the app instead.
 
-On a Linux server or a Mac without the desktop app, the CLI and server have their own releases. Use `carbon update`, or update a connected server from [Settings → Servers](/reference/remote-access#update-remote-servers). Each remote server has its own stable or beta choice; changing the app's channel does not change theirs.
+On a Linux server or a Mac without the desktop app, the CLI and server have their own releases. Use `carbon update`, or update a connected server from [Settings → Servers](/reference/remote-access#update-remote-servers). Each remote server keeps its own stable or beta choice.
 
 ## Your agents
 

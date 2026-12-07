@@ -1,8 +1,10 @@
-import { streamsSubagent } from "@/lib/botAvatars";
+import { streamsSubagent } from "@/lib/subagentAvatars";
 import { checklistHistory, type Todo } from "@/lib/todos";
 import { toolSummary } from "@/lib/tools";
+import { stampTime } from "@/lib/format";
 import { activeMessageEvents } from "@/lib/messageEdit";
 import type { AgentEvent, FileEdit, ImageRef, ToolResult, Usage } from "@/types/events";
+import type { JsonValue } from "@/types/serde_json/JsonValue";
 
 export type SubagentRun = {
   /// The spawning tool call's id — what the envelope correlates on, and the key
@@ -362,6 +364,196 @@ export function sessionMedia(events: AgentEvent[]): SessionMedia[] {
     } else if (payload.type === "assistant_text") scan(payload.text);
   }
   return media.reverse();
+}
+
+/// What a turn draws, chosen by the chat it sits in. `work` is a task's: every
+/// step, folded once the turn ends. `messages` is an Atom's (#281): what the
+/// agent said and made, never the tools it ran to get there.
+export type TranscriptView = "work" | "messages";
+
+/// One row of a turn drawn as `messages`.
+export type MessageItem =
+  /// The turn's own prompt, when the user typed it.
+  | { kind: "prompt"; key: string; event: AgentEvent }
+  | { kind: "text"; key: string; text: string }
+  /// A queued prompt, an error, a notice or the red failure row, drawn by
+  /// `EventRow` as a task's turn draws it.
+  | { kind: "event"; key: string; event: AgentEvent }
+  /// Pictures and recordings the tools made, run together between messages.
+  | { kind: "media"; key: string; media: Media[] }
+  /// An image generation, drawn by its result alone, or its placeholder while
+  /// the call runs.
+  | { kind: "generation"; key: string; callId: string };
+
+/// Rows that are neither a tool nor its by-product. `permission_denied` is left
+/// out: it names the refused tool call, which this view never shows.
+const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted"]);
+
+/// Carbon's MCP proxy asking for a sign-in or saying it could not connect,
+/// worded as `report` in proxy.rs writes them, so keep the two in step. Sent
+/// once per server each time the agent starts, so an always-on chat would
+/// repeat them at every restart; a task's chat folds them away with the turn.
+/// Matched whole, so a server that stopped mid-session still says so.
+const MCP_STARTUP = /^MCP server ‘[^’]+’: (?:Sign in to this server in Settings → MCP\.|Connection failed\. Check Settings → MCP, then start a new session\.)$/;
+
+/// Whether a prompt was relayed rather than typed: another session's or Atom's
+/// message, a delegated task's result, a routine, or the greeting Carbon sends
+/// a new or reset Atom. The server stamps every one with `from`, and the app
+/// never does, so the field alone says who wrote it — no text is read.
+function isRelayed({ payload }: AgentEvent): boolean {
+  return payload.type === "user_message" && payload.from != null;
+}
+
+/// Whether an event is an MCP startup notice the messages view leaves out.
+function isMcpStartup({ payload }: AgentEvent): boolean {
+  return payload.type === "notice" && MCP_STARTUP.test(payload.text.trim());
+}
+
+/// A turn's rows with every tool call taken out, in the order they happened.
+///
+/// Every assistant message stays, each in its own place, so nothing folds.
+/// What a tool made stays too: images in a result, a `record stop`'s video,
+/// and a generated image. A recording a message names is left to that message,
+/// which plays it under the path, or it would play twice. Reasoning and the
+/// checklist go with the tools, being the agent's working, not its words, and
+/// so do the MCP proxy's startup notices. So does every prompt the user did not
+/// type, queued or not (#283); the agent's answer to one still shows.
+export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>): MessageItem[] {
+  // Surface cards gather calls from across the turn, so a flat walk of `work`
+  // is out of order; `seq` puts it back.
+  const events = turn.work.flatMap((item) => (isToolGroup(item) ? item.calls : [item])).sort(bySeq);
+  const texts = events.flatMap(({ payload }) => (payload.type === "assistant_text" ? [payload.text] : []));
+  if (turn.finalText !== null && !texts.includes(turn.finalText)) texts.push(turn.finalText);
+  const seen = new Set(texts.flatMap((text) => [...text.matchAll(RECORDING_IN_TEXT)].map(([path]) => path)));
+
+  const items: MessageItem[] = [];
+  if (turn.prompt && !isRelayed(turn.prompt)) items.push({ kind: "prompt", key: turn.prompt.id, event: turn.prompt });
+  const addMedia = (key: string, media: Media[]) => {
+    if (media.length === 0) return;
+    const last = items.at(-1);
+    if (last?.kind === "media") last.media.push(...media);
+    else items.push({ kind: "media", key, media });
+  };
+
+  for (const event of events) {
+    const { payload } = event;
+    const stop = recordStopId(event);
+    if (payload.type === "assistant_text") {
+      items.push({ kind: "text", key: event.id, text: payload.text });
+    } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpStartup(event) && !isRelayed(event)) {
+      items.push({ kind: "event", key: event.id, event });
+    } else if (payload.type === "tool_call_completed") {
+      addMedia(event.id, payload.result.images.map((image) => ({ image })));
+    } else if (payload.type === "tool_call_started" && isImageGeneration(payload.name)) {
+      const result = resultByCallId.get(payload.callId);
+      if (!result || result.images.some((image) => image.path || image.url)) {
+        items.push({ kind: "generation", key: event.id, callId: payload.callId });
+      }
+    } else if (stop) {
+      const videos: Media[] = [];
+      for (const [path] of (resultByCallId.get(stop)?.text ?? "").matchAll(RECORDING_IN_TEXT)) {
+        if (seen.has(path)) continue;
+        seen.add(path);
+        videos.push({ video: path });
+      }
+      addMedia(event.id, videos);
+    }
+  }
+
+  // A turn that ended without its last words in the log still ends on them.
+  const final = turn.finalText;
+  if (final !== null && !events.some(({ payload }) => payload.type === "assistant_text" && payload.text === final)) {
+    items.push({ kind: "text", key: `${turn.key}-final`, text: final });
+  }
+  if (turn.completed?.payload.type === "turn_completed" && drawsFailure(turn.completed.payload)) {
+    items.push({ kind: "event", key: turn.completed.id, event: turn.completed });
+  }
+  return items;
+}
+
+/// One row a messages view draws, with when it happened and the turn it sits in.
+export type ShownRow = { key: string; ts: string; turn: string };
+
+/// Every row a messages view draws, in order: what `messageView` keeps of each
+/// turn, its typed prompt included. Built from that function's output, so a
+/// relayed prompt or anything else it leaves out is left out here too. A reply
+/// is timed from when it began streaming where the log recorded that, so it
+/// keeps the time its preview was stamped with.
+export function messageRows(turns: readonly Turn[], resultByCallId: Map<string, ToolResult>): ShownRow[] {
+  const rows: ShownRow[] = [];
+  for (const turn of turns) {
+    const items = messageView(turn, resultByCallId);
+    const tsById = new Map<string, string>();
+    for (const event of [turn.prompt, ...turn.work.flatMap((item) => (isToolGroup(item) ? item.calls : [item])), turn.completed]) {
+      if (event) tsById.set(event.id, (event.payload.type === "assistant_text" && event.payload.startedAt) || event.ts);
+    }
+    for (const item of items) {
+      // The last words a log never committed land with the turn's close.
+      const ts = tsById.get(item.key) ?? (item.key === `${turn.key}-final` ? turn.completed?.ts : undefined);
+      rows.push({ key: item.key, ts: ts ?? "", turn: turn.key });
+    }
+  }
+  return rows;
+}
+
+/// How long a quiet spell must last before the next message gets its time.
+export const STAMP_GAP_MS = 60 * 60 * 1000;
+
+/// Which rows a time line goes above, by key, with the stamp it shows: the first
+/// row, the first of each local calendar day, and any row coming `STAMP_GAP_MS`
+/// or more after the row before it. A row with no readable time is skipped
+/// whole, so it neither breaks a gap nor opens one.
+export function timeStamps(rows: readonly ShownRow[]): Map<string, string> {
+  const stamps = new Map<string, string>();
+  let last: Date | null = null;
+  for (const row of rows) {
+    const at = Date.parse(row.ts);
+    if (Number.isNaN(at)) continue;
+    const date = new Date(at);
+    if (!last || at - last.getTime() >= STAMP_GAP_MS || date.toDateString() !== last.toDateString()) {
+      stamps.set(row.key, row.ts);
+    }
+    last = date;
+  }
+  return stamps;
+}
+
+/// A time line per row key: the row's own time and the words drawn for it.
+export type RowStamps = ReadonlyMap<string, { ts: string; label: string }>;
+
+/// The key a streaming reply's preview row is stamped under, in its turn.
+export const previewKey = (turnKey: string) => `${turnKey}-preview`;
+
+/// The time lines a chat draws, grouped by the turn whose rows they sit above.
+/// None for a task's chat: only an Atom's, drawn as `messages`, has them. `now`
+/// decides Today and Yesterday.
+///
+/// `preview` is a reply still streaming at the end of `previewTurn`, timed from
+/// when its block opened. It is placed like any row, so a reply arriving hours
+/// after the last message has its line while it streams. The committed message
+/// replaces it in the same commit and takes the line over: its `startedAt` is
+/// the same `block_start` time, so the label does not change at the swap or
+/// on replay.
+export function transcriptStamps(
+  view: TranscriptView,
+  turns: readonly Turn[],
+  resultByCallId: Map<string, ToolResult>,
+  now: Date,
+  { preview, locale }: { preview?: { turn: string; ts: string }; locale?: string } = {},
+): Map<string, RowStamps> | null {
+  if (view !== "messages") return null;
+  const rows = messageRows(turns, resultByCallId);
+  if (preview) rows.push({ key: previewKey(preview.turn), ts: preview.ts, turn: preview.turn });
+  const stamps = timeStamps(rows);
+  const byTurn = new Map<string, Map<string, { ts: string; label: string }>>();
+  for (const row of rows) {
+    const ts = stamps.get(row.key);
+    if (ts === undefined) continue;
+    let turn = byTurn.get(row.turn);
+    if (!turn) byTurn.set(row.turn, (turn = new Map()));
+    turn.set(row.key, { ts, label: stampTime(ts, now, locale) });
+  }
+  return byTurn;
 }
 
 export type Turn = {
@@ -945,6 +1137,9 @@ function build(
   needsEarlierTasks: boolean;
   subagents: SubagentRun[];
   subagentById: Map<string, SubagentRun>;
+  /// Task ids of foreground commands the CLI registered as tasks. They are left
+  /// out of `subagents`, and the live task count must leave them out too.
+  commandTaskIds: Set<string>;
   resultByCallId: Map<string, ToolResult>;
   /// The edits a call made, keyed by that call.
   ///
@@ -1135,6 +1330,14 @@ function build(
     run.done = resultByCallId.has(run.id);
   }
 
+  // Last, so the pending logic above still sees a running command's task.
+  const commandTaskIds = new Set<string>();
+  for (const run of [...subagentById.values()]) {
+    if (!isForegroundCommand(run.spawn, resultByCallId.get(run.id))) continue;
+    subagentById.delete(run.id);
+    if (run.taskId) commandTaskIds.add(run.taskId);
+  }
+
   // A pending async card displays its saved message until the reader answers.
   const covered = new Set(pendingAsks.flatMap((ask) =>
     ask.type === "questions_asked" && ask.replyAsMessage ? [ask.requestId] : []));
@@ -1156,10 +1359,25 @@ function build(
     // everything that looks a run up by id.
     subagents: [...subagentById.values()].reverse(),
     subagentById,
+    commandTaskIds,
     resultByCallId,
     editsByCallId,
     pendingAsks,
   };
+}
+
+/// Claude Code registers a foreground `Bash` as a task once it runs a few
+/// seconds, so it can be moved to the background mid-run. Until it is, it is an
+/// ordinary command: only a call asked to run in the background, or one whose
+/// result names a `backgroundTaskId` (the CLI moved it), is a background task.
+function isForegroundCommand(spawn: AgentEvent | null, result: ToolResult | undefined): boolean {
+  if (spawn?.payload.type !== "tool_call_started" || spawn.payload.name !== "Bash") return false;
+  if (field(spawn.payload.input, "run_in_background") === true) return false;
+  return field(result?.structured ?? null, "backgroundTaskId") == null;
+}
+
+function field(value: JsonValue | null | undefined, key: string): JsonValue | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value[key] : undefined;
 }
 
 /// What a turn draws from: the turn and the maps its rows look calls up in.

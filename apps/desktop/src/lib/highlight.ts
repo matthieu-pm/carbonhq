@@ -486,7 +486,7 @@ function hrefEnd(text: string, from: number): number {
 /// The runs of `text` in order. Concatenating them returns `text` exactly —
 /// which is what lets the overlay use this without the glyphs drifting out of
 /// register with the textarea underneath.
-export function highlightSegments(text: string): Segment[] {
+export function highlightSegments(text: string, { commands = true } = {}): Segment[] {
   const segments: Segment[] = [];
   // Per call, not module-level: it describes this string and nothing else.
   const exhausted: Exhausted = new Map();
@@ -495,7 +495,7 @@ export function highlightSegments(text: string): Segment[] {
 
   // The command is matched only at the start, by the same parse the transcript
   // and the picker use — a slash mid-sentence is a path separator.
-  const command = parseSlashCommand(text);
+  const command = commands && parseSlashCommand(text);
   if (command) {
     segments.push({ kind: "command", text: `/${command.name}` });
     i = command.name.length + 1;

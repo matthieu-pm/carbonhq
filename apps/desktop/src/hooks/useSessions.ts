@@ -40,6 +40,7 @@ import { stanceFor } from "@/lib/permission";
 import type { ProjectMark } from "@/lib/projectAppearance";
 import { isProvisional, nextMainSeq, provisionalId, retireOldestProvisional } from "@/lib/provisional";
 import { questionDrafts } from "@/lib/questionDrafts";
+import { deliverAnswer } from "@/lib/askClaims";
 import { usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
 import { mergeMissed, missedEvents, replayedQueueIds, resetToTail, type LiveState, type SessionRecovery } from "@/lib/resync";
 import { forgetTranscript, keepTranscript, takeTranscript } from "@/lib/keptTranscripts";
@@ -1398,33 +1399,21 @@ const handleStopTask = async (taskId: string, sessionId = selectedSessionId) => 
 // Both take the session that drew the card, never the selection: in a split
 // view a card in one pane can be answered while another pane is selected,
 // and a reply filed under the wrong session leaves the asking one blocked.
+// Both go through `answerOnce`: a task's card is drawn in its Atom's chat as
+// well as its own, and only the first answer from either copy is sent.
 const handleRespondPermission = async (
   sessionId: string,
   requestId: string,
   optionId: string,
-) => {
-  const fail = failUnlessLeft();
-  try {
-    await invoke("respond_permission", { sessionId, requestId, optionId });
-  } catch (e) {
-    fail(e);
-  }
-};
+) =>
+  deliverAnswer(sessionId, requestId, () => invoke("respond_permission", { sessionId, requestId, optionId }), failUnlessLeft());
 
 const handleAnswerQuestions = async (
   sessionId: string,
   requestId: string,
   answers: Record<string, string>,
-) => {
-  const fail = failUnlessLeft();
-  try {
-    await invoke("answer_questions", { sessionId, requestId, answers });
-    return true;
-  } catch (e) {
-    fail(e);
-    return false;
-  }
-};
+) =>
+  deliverAnswer(sessionId, requestId, () => invoke("answer_questions", { sessionId, requestId, answers }), failUnlessLeft());
 
 // Restores the user's own defaults, not the app's. Selecting a session overwrote
 // the live controls with that session's settings, so every field they can change
@@ -2527,6 +2516,7 @@ useEffect(() => {
                     // for the committed event that arrives at the end.
                     name: payload.blockType.type === "tool_use" ? payload.blockType.name : null,
                     callId: payload.blockType.type === "tool_use" ? payload.blockType.id : null,
+                    ts: agentEvent.ts || new Date().toISOString(),
                 });
             } else if (payload.delta == "text_delta") {
                 appendStreamingText(sessionId, payload.block.index, payload.text);
@@ -3549,6 +3539,6 @@ const fastNote = fastNotice(selectedSession?.events ?? []);
 
 const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

@@ -33,6 +33,88 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.6 · 2026-12-07 · beta · notify
+
+### Improved
+
+- **Atom chats show the conversation, not the work.** Tool calls are gone from an Atom's chat, and every message the Atom writes shows in full, in order, never folded behind a tool count. Pictures and recordings its tools made still show where they were made, and so do approval cards and questions.
+- **Only what you typed shows as your message.** Messages from other sessions and Atoms, task results, routine prompts and the greeting Carbon sends when an Atom is created no longer fill the chat. The Atom's replies to them still show.
+- **Time lines in Atom chats.** A centered date and time sits above the first message of each day and above any message that comes an hour or more after the one before it. Recent ones read Today and Yesterday.
+
+### Fixed
+
+- **No more MCP notices at every Atom restart.** The "Sign in to this server" and "Connection failed" notices for MCP servers no longer repeat in an Atom's chat each time it starts.
+
+### Contributors
+
+@matthieu-pm
+
+## 0.32.5 · 2026-12-06 · beta · notify
+
+### New
+
+- **Answer a task's questions from its Atom.** When a task an Atom started asks for permission or asks a question, the same card shows in the Atom's chat under the task's name. Answer it there or in the task, and both copies clear. A plan approved from the Atom stays on the task's Plan tab.
+
+### Improved
+
+- **A cleaner Atom composer.** Its buttons are round, its edge lights up while you type, and buttons give a little when pressed. In a narrow column the text gets the full width, with the buttons on a row below it.
+- **Send and Stop swap smoothly** in every composer, and screen readers announce the button by name.
+
+### Fixed
+
+- **The Atom details panel fits its width.** Long names, routines, tasks and memory files end in an ellipsis instead of pushing the panel sideways, and hovering shows the full text.
+- **Long task titles stay inside the Waiting on you strip**, with the full title on hover.
+- **A failed answer can be sent again.** If answering a permission card fails, for example because the connection dropped, the card turns clickable again instead of staying grey.
+
+### Contributors
+
+@matthieu-pm
+
+## 0.32.4 · 2026-12-06 · beta · notify
+
+### Improved
+
+- **Subagents get their own faces.** Each one draws as a halftone shape in its own colour, and the shape moves with what it is doing: a breathing dot while it starts, other shapes while it works, its own shape when done, an X when it fails.
+- **Browser pages in the side pane sit in its top row.** Each page is a tab beside the others, new tabs open next to the one you're on, and you can drag tabs to reorder them.
+
+### Fixed
+
+- **Ordinary commands no longer show as subagents.** A shell command that ran for a few seconds drew as a bot row and pushed up the Subagents count. Only commands sent to the background count now.
+
+### Contributors
+
+@matthieu-pm
+
+## 0.32.3 · 2026-12-06 · beta · notify
+
+### Fixed
+
+- **Every install gets updates.** There is no stable release yet, so the Beta updates setting is gone and Carbon always checks the beta channel. Before, turning it off meant no updates at all.
+- **Settings → Changelog shows the latest release** each time you open it, instead of the list from when the app started.
+
+### Contributors
+
+@matthieu-pm
+
+## 0.32.2 · 2026-12-06 · beta · notify
+
+### New
+
+- **Create your own Atom.** Start a blank Atom with a name, a look and an agent. A fresh install begins with an empty roster, and existing Atoms keep their identities and routines.
+- **Reply to an Atom's message.** Each message offers Copy and Reply, and the quote stays with your draft when you switch conversations.
+- **Activity and Library beside each Atom.** The conversation's Atom pill slides open its tasks and routines, and a Library that searches its memory, files, links and media.
+
+### Improved
+
+- **Favorite Atoms sit in a grid** above the roster, and both sidebars collapse and resize.
+- **Atom conversations read better.** Messages in a row group together, and inline code and links stand out.
+- **The Atoms rail icon follows the roster**, showing blocked Atoms first, then active work.
+- **Crew avatars are redrawn** as flat shapes with pill eyes, and a finished run you haven't opened spins in place.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.1 · 2026-12-06 · beta · notify
 
 ### New

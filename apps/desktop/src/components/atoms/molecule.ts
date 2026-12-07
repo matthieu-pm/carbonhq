@@ -51,8 +51,8 @@ function completionTurn(age: number) {
 }
 
 /** Retarget the current pose in place so a second state change can interrupt the first. */
-export function molecule(model: AtomLook, seed: number, initial: AtomPresence, size: number) {
-  const render = halftoneMolecule(model, size);
+export function molecule(model: AtomLook, seed: number, initial: AtomPresence, size: number, color?: string, dark = false) {
+  const render = halftoneMolecule(model, size, color, dark);
   const seedSteps = model === "carbon" ? 144 : 64;
   const pose = { ...REST[initial] };
   const keys = Object.keys(pose) as (keyof Pose)[];

@@ -2,6 +2,13 @@ import { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
+import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
+import AtomPanel from "@/components/atoms/AtomPanel";
+import AppShell from "@/components/layout/AppShell";
+import { SidebarToggle } from "@/components/Sidebar";
+import { PanelToggle } from "@/components/RightPanel";
+import { useHotkey } from "@/hooks/useHotkey";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import AtomsPage from "@/components/atoms/AtomsPage";
 import type { Atom, AtomInventory, AtomPresence, AtomTask, MemoryFile } from "@/components/atoms/types";
 import { Button } from "@/components/ui/button";
@@ -53,6 +60,18 @@ const ATOMS: Atom[] = [
     id: "a6", name: "Ops", role: "Runs project checks.", look: "twin", harness: "claude_code",
     sessionId: "s-ops", folder: `${ROOT}/a6`, template: "ops", created: soon(-10), routines: [],
   },
+  // Long content for judging the details panel at its narrowest (#271).
+  {
+    id: "a7", name: "Infrastructure-and-release-pipeline-watcher-for-carbonhq-desktop",
+    role: "Watches every release pipeline, notarization run and Cloudflare deploy across /Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout.",
+    look: "halo", harness: "claude_code", sessionId: "s-long", folder: `${ROOT}/a7`, template: "ops", created: soon(-3),
+    routines: [{
+      id: "r3", name: "Check-the-notarization-queue-and-the-cloudflare-failover-deploy-every-morning", enabled: true,
+      nextRun: soon(120), check: "gh run list -R matthieu-pm/carbonhq --workflow release-cli.yml --json status,conclusion,headBranch",
+      prompt: "Report failures.", schedule: schedule("07:45:00", "interval", 15),
+      last: { at: soon(-15), outcome: "failed", detail: "gh: command exited 1 · HTTP 403: API rate limit exceeded for installation ID 48213377 (https://docs.github.com/rest/overview/rate-limits-for-the-rest-api)" },
+    }],
+  },
 ];
 
 const item = (sessionId: string, title: string, status: SessionStatus, branch: string) =>
@@ -62,11 +81,19 @@ const TASKS: Record<string, AtomTask[]> = {
     { item: item("c1", "Fix the login redirect loop", "in_progress", "worktree-amber-fox"), waiting: true, running: true, pr: null },
     { item: item("c2", "Add retry to the HTTP client", "completed", "worktree-calm-bay"), waiting: false, running: false, pr: "open" },
     { item: item("c3", "Update the changelog", "in_progress", "worktree-tidy-oak"), waiting: false, running: true, pr: null },
+    // Long enough to overflow the "Waiting on you" strip at any width.
+    { item: item("c6", "Migrate every remaining settings panel to the shared form primitives and remove the old validation helpers they still import", "in_progress", "worktree-long-reed"), waiting: true, running: true, pr: null },
   ],
   a5: [{ item: item("c5", "Research", "in_progress", "main"), waiting: false, running: true, pr: null }],
   a2: [{ item: item("c4", "CBN-412 Sidebar flicker", "idle", "worktree-soft-elm"), waiting: false, running: false, pr: "merged" }],
+  a7: [
+    { item: item("c6", "Investigate-why-the-notarization-step-hangs-on-the-arm64-runner-after-stapling-the-dmg", "in_progress",
+      "worktree-request-01a24c3c-bae1-7112-89bb-5680693280fa"), waiting: true, running: true, pr: "open" },
+    { item: item("c7", "Move the Cloudflare failover deploy onto the shared R2 bucket and drop the per-branch preview workers", "completed",
+      "worktree-extremely-long-branch-name-for-the-cloudflare-failover"), waiting: false, running: false, pr: "merged" },
+  ],
 };
-const STATUS: Record<string, SessionStatus> = { "s-ops": "in_progress", "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
+const STATUS: Record<string, SessionStatus> = { "s-long": "in_progress", "s-ops": "in_progress", "s-atlas": "idle", "s-triage": "in_progress", "s-brief": "completed", "s-blank": "idle" };
 
 const MEMORY: Record<string, MemoryFile[]> = {
   a1: [
@@ -74,9 +101,55 @@ const MEMORY: Record<string, MemoryFile[]> = {
     { path: "memory/2026-12-04-prefers-worktrees.md", modified: soon(-900), text: "Matthieu wants every change in its own worktree and PR, never on main." },
     { path: "memory/2026-12-01-azerty.md", modified: soon(-3000), text: "Types on AZERTY: avoid ⌥ letter shortcuts." },
   ],
+  a7: [
+    { path: "AGENTS.md", modified: soon(-60), text: "# Infrastructure-and-release-pipeline-watcher-for-carbonhq-desktop\n\nWatches every release pipeline.\n" },
+    { path: "memory/2026-12-05-notarization-credentials-live-in-the-keychain-profile-named-carbon-notary-not-in-env.md", modified: soon(-120),
+      text: "/Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout/apps/desktop/src-tauri/tauri.conf.json holds the signing identity." },
+  ],
+};
+const LONG_SESSION = {
+  olderBefore: null,
+  events: [{ id: "l1", sessionId: "s-long", seq: 1, ts: "", turnId: null, subagent: null, harness: "claude_code", payload: {
+    type: "assistant_text", block: null,
+    text: "See `/Users/me/Projects/clients/very-long-organisation-name/carbonhq-desktop-monorepo-checkout/apps/desktop/src-tauri/src/harness/claude_code/notarization-and-stapling-report-2026-12-05.md` and [the failing release run on GitHub Actions for the arm64 notarization step](https://github.com/matthieu-pm/carbonhq/actions/runs/123456789).",
+  } }],
 };
 
 const log: string[] = [];
+
+/// Reads the open details panel for #271: whether anything still overflows it,
+/// and how the routine's schedule and next-run rows fit, cut and title themselves.
+function panelWidthCheck(): string {
+  const panel = document.getElementById("atom-details");
+  if (!panel) return "width check: open the details panel first";
+  const fit = (el: HTMLElement | null) => {
+    if (!el) return "not on the page";
+    const cut = el.scrollWidth > el.clientWidth;
+    const ellipsis = getComputedStyle(el).textOverflow === "ellipsis";
+    const title = el.title === el.textContent ? "full title" : el.title ? "PARTIAL title" : "NO title";
+    return `scroll ${el.scrollWidth}/client ${el.clientWidth}, ${cut ? (ellipsis ? "cut with ellipsis" : "CUT WITHOUT ELLIPSIS") : "fits"}, ${title}`;
+  };
+  const card = panel.querySelector<HTMLElement>("[role=tabpanel] section.rounded-xl");
+  const untitled = [...panel.querySelectorAll<HTMLElement>("*")].filter(el =>
+    el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis" && el.title !== el.textContent);
+  const name = (el: HTMLElement) => el.getAttribute("aria-label") ?? `${el.tagName.toLowerCase()} “${el.textContent?.slice(0, 20)}”`;
+  const edge = panel.getBoundingClientRect().left + panel.clientWidth + 0.5;
+  const all = [...panel.querySelectorAll<HTMLElement>("*")].filter(el => el.getClientRects().length);
+  const past = all.filter(el => el.getBoundingClientRect().right > edge && !el.closest(".overflow-hidden, .truncate, .atom-library-list")).map(name);
+  // Text spilling out of a box with visible overflow widens the panel without widening any box.
+  const spilling = all.filter(el => el.scrollWidth > el.clientWidth && el.clientWidth > 0
+    && getComputedStyle(el).overflowX === "visible" && el.children.length === 0).map(name);
+  return [
+    `width check @ panel ${panel.clientWidth}px`,
+    `panel scroll ${panel.scrollWidth}/client ${panel.clientWidth}`,
+    `past the edge: ${past.length ? past.slice(0, 4).join(", ") : "none"}`,
+    `text spilling out: ${spilling.length ? spilling.slice(0, 4).join(", ") : "none"}`,
+    `schedule: ${fit(card?.querySelector<HTMLElement>(":scope > p") ?? null)}`,
+    `next run: ${fit(card?.querySelector<HTMLElement>(":scope > p > span") ?? null)}`,
+    `cut lines without a full title: ${untitled.length}`,
+  ].join(" | ");
+}
+
 Object.assign(window, {
   __TAURI_INTERNALS__: {
     invoke: async (command: string, args?: { cmd?: string; args?: Record<string, unknown> }) => {
@@ -84,6 +157,7 @@ Object.assign(window, {
       const params = (command === "server_invoke" ? args?.args : args) as Record<string, unknown> | undefined;
       if (cmd === "atom_memory") return MEMORY[params!.id as string] ?? [MEMORY.a1[0]];
       if (cmd === "preview_automation") return soon(60);
+      if (cmd === "get_session_by_id") return params!.sessionId === "s-long" ? LONG_SESSION : null;
       if (cmd === "agent_availability") return [{ harness: "grok", available: false }];
       if (cmd?.startsWith("atom_")) {
         log.push(`${cmd} ${JSON.stringify(params)}`);
@@ -108,6 +182,35 @@ function Demo() {
     return () => window.removeEventListener("demo-log", sync);
   }, []);
   const inventory: AtomInventory = { root: ROOT, atoms: empty ? [] : atoms };
+  const atom = inventory.atoms.find(a => a.id === selected) ?? inventory.atoms[0];
+  const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
+  const favorites = useAtomFavorites();
+  const [detailsOpen, setDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
+  const toggleSidebar = () => setCollapsed(open => !open);
+  const toggleDetails = () => setDetailsOpen(open => !open);
+  useHotkey("sidebar.toggle", toggleSidebar);
+  useHotkey("panel.toggle", toggleDetails, { enabled: !!atom });
+  const openSession = (id: string) => {
+    log.push(`open ${id}`);
+    setLines([...log]);
+  };
+  const act = async <T,>(command: string, args: Record<string, unknown>) => {
+    if (command === "atom_set_look" && typeof args.look === "string") {
+      const look = args.look;
+      setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
+    }
+    log.push(`${command} ${JSON.stringify(args)}`);
+    setLines([...log]);
+    if (command === "atom_create") {
+      const id = crypto.randomUUID();
+      const atom: Atom = { id, name: String(args.name), look: String(args.look), harness: args.harness as Atom["harness"],
+        role: "", routines: [], template: null, folder: ROOT + "/" + id, sessionId: crypto.randomUUID(), created: soon(0) };
+      setAtoms(prev => [...(empty ? [] : prev), atom]);
+      setEmpty(false);
+      return id as T;
+    }
+    return null as T;
+  };
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col bg-background text-foreground">
@@ -115,54 +218,60 @@ function Demo() {
           <span className="font-medium">Atoms (CBN-355)</span>
           <span className="text-muted-foreground">Chat and composer are stand-ins; actions are logged below.</span>
           <Button size="sm" variant="secondary" onClick={() => setEmpty(!empty)}>{empty ? "With Atoms" : "No Atoms"}</Button>
+          <Button size="sm" variant="secondary" onClick={() => { log.push(panelWidthCheck()); setLines([...log]); }}>Run width check</Button>
         </header>
         <div className="flex min-h-0 flex-1">
-          <AtomsPage
-            inventory={inventory}
-            error=""
-            act={async <T,>(command: string, args: Record<string, unknown>) => {
-              if (command === "atom_set_look" && typeof args.look === "string") {
-                const look = args.look;
-                setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
-              }
-              log.push(`${command} ${JSON.stringify(args)}`);
-              setLines([...log]);
-              return (command === "atom_create" ? "a4" : null) as T;
-            }}
-            timezone={() => "Europe/Paris"}
-            harness="claude_code"
-            agents={["claude_code", "codex", "grok"]}
-            selectedId={selected}
-            onSelect={setSelected}
-            tasks={(atom) => TASKS[atom.id] ?? []}
-            status={(id) => STATUS[id] ?? "idle"}
-            thinking={(id) => id === "s-triage"}
-            asking={new Set()}
-            chat={(atom) => (
-              <div className="m-auto flex max-w-md flex-col items-center gap-5 px-6">
-                <AtomAvatar look={atom.look} presence={preview} size={120} />
-                <div role="group" aria-label="Preview avatar state" className="flex flex-wrap justify-center gap-1">
-                  {(Object.keys(ATOM_PRESENCE_LABEL) as AtomPresence[]).map((state) => (
-                    <Button key={state} size="sm" variant={state === preview ? "secondary" : "ghost"}
-                      className="capitalize" aria-pressed={state === preview} onClick={() => setPreview(state)}>
-                      {state}
-                    </Button>
-                  ))}
-                </div>
+          <AppShell
+            rail={null}
+            sidebar={null}
+            sidebarMode={collapsed ? "hidden" : "docked"}
+            header={
+              <div className="flex h-(--titlebar-h) items-center justify-between px-3">
+                <SidebarToggle onToggle={toggleSidebar} expanded={!collapsed} />
+                {atom && <PanelToggle label={detailsOpen ? "Hide Atom details" : "Show Atom details"} expanded={detailsOpen} onToggle={toggleDetails} />}
               </div>
-            )}
-            composer={(atom) => (
-              <div className="mx-auto mb-3 w-full max-w-3xl px-4">
-                <div className="rounded-2xl border border-border bg-composer px-4 py-3 text-ui text-muted-foreground">
-                  Message {atom.name}…
+            }
+            panel={atom && <AtomPanel key={atom.id} atom={atom} tasks={TASKS[atom.id] ?? []} open={detailsOpen} side="right" agents={["claude_code","codex","grok"]} presence={preview} onClose={() => setDetailsOpen(false)} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />}
+            animatePanel
+            panelOpen={!!atom && detailsOpen}
+            footer={null}
+            pageOpen
+            page={<AtomsPage detailsOpen={detailsOpen} onToggleDetails={toggleDetails} favorites={favorites.favorites} onToggleFavorite={favorites.toggle}
+              sidebarCollapsed={collapsed}
+              inventory={inventory}
+              error=""
+              act={act}
+              harness="claude_code"
+              agents={["claude_code", "codex", "grok"]}
+              selectedId={selected}
+              onSelect={setSelected}
+              tasks={(atom) => TASKS[atom.id] ?? []}
+              status={(id) => STATUS[id] ?? "idle"}
+              thinking={(id) => id === "s-triage"}
+              asking={new Set()}
+              chat={(atom) => (
+                <div className="m-auto flex max-w-md flex-col items-center gap-5 px-6">
+                  <AtomAvatar look={atom.look} presence={preview} size={120} />
+                  <div role="group" aria-label="Preview avatar state" className="flex flex-wrap justify-center gap-1">
+                    {(Object.keys(ATOM_PRESENCE_LABEL) as AtomPresence[]).map((state) => (
+                      <Button key={state} size="sm" variant={state === preview ? "secondary" : "ghost"}
+                        className="capitalize" aria-pressed={state === preview} onClick={() => setPreview(state)}>
+                        {state}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
-            onOpenSession={(id) => {
-              log.push(`open ${id}`);
-              setLines([...log]);
-            }}
-          />
+              )}
+              composer={(atom) => (
+                <div className="mx-auto mb-3 w-full max-w-3xl px-4">
+                  <div className="rounded-2xl border border-border bg-composer px-4 py-3 text-ui text-muted-foreground">
+                    Message {atom.name}…
+                  </div>
+                </div>
+              )}
+              onOpenSession={openSession}
+            />}
+          >{null}</AppShell>
         </div>
         <ul className="max-h-24 overflow-y-auto border-t border-border px-4 py-1 font-mono text-xs">
           {lines.map((line, i) => <li key={i}>{line}</li>)}

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { pdfPages } from "./pdfPages.mjs";
 
 const cli =
   process.env.CANVAS_TEST_CLI ?? fileURLToPath(new URL("../../cli/target/debug/carbon", import.meta.url));
@@ -144,6 +145,27 @@ try {
   run(["export", squareChild, squareChild, "--format", "pdf", "--out", multiPdf]);
   run(["export", ...Array(257).fill(squareChild), "--format", "pdf", "--out", multiPdf], /256 PDF pages/i);
   assert.equal((await readFile(multiPdf)).subarray(0, 5).toString(), "%PDF-");
+  // Slides sit far out on the board, an offset that once shrank every page and spilled onto pages of its own.
+  const slides = [[1080, 1350, "Theo's agents stop when Theo does."], [600, 400, "Mixed sizes"], [1080, 1350, "Last slide"]];
+  const slideIds = slides.map(([width, height, headline]) => run(["layer", "html", capturePage, "--markup",
+    `<div style="width:${width}px;height:${height}px;background:#0a0a0a">` +
+    `<div style="position:absolute;left:40px;top:${height - 260}px;width:${width - 80}px;font-size:110px;font-weight:800;line-height:0.9;color:#fafafa">${headline}</div>` +
+    "</div>"]).data.ids[0]);
+  for (const [index, slide] of slideIds.entries()) run(["layer", "move", slide, String(1200 * (index + 1)), "4800"]);
+  const slidesPdf = path.join(home, "slides.pdf");
+  run(["export", ...slideIds, "--format", "pdf", "--out", slidesPdf]);
+  const printed = pdfPages(await readFile(slidesPdf));
+  assert.equal(printed.length, slides.length, "one page per frame");
+  for (const [index, [width, height, headline]] of slides.entries()) {
+    const page = printed[index];
+    // Chromium rounds a page to the nearest 1/300 inch.
+    assert.ok(Math.abs(page.width - width) < 0.25 && Math.abs(page.height - height) < 0.25,
+      `page ${index + 1} is ${page.width}×${page.height} pt, not ${width}×${height}`);
+    assert.ok(Math.abs(page.largestText - 110) < 0.5, `page ${index + 1} prints its 110px headline at ${page.largestText} pt`);
+    assert.ok(page.text.replace(/\s/g, "").includes(headline.replace(/\s/g, "")), `page ${index + 1} reads "${page.text}"`);
+    // Skia writes a background clipped to text as a soft mask, and prints most of it as a box over the glyphs.
+    assert.equal(page.masked, false, `page ${index + 1} paints its text through a mask`);
+  }
   run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);

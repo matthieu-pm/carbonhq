@@ -657,7 +657,7 @@ impl Mapper {
         };
 
         let payload = match content_block {
-            ContentBlock::Text { text } => AgentEventPayload::AssistantText { block, text },
+            ContentBlock::Text { text } => AgentEventPayload::AssistantText { block, text, started_at: None },
             ContentBlock::Thinking { thinking, .. } => AgentEventPayload::Reasoning {
                 block,
                 text: thinking,

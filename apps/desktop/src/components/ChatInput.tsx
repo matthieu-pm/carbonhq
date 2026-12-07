@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,8 +8,9 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { Popover } from "radix-ui";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowUp, ChevronDown, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, Plus, Paperclip, Square, X } from "lucide-react";
 
 import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
@@ -36,6 +38,10 @@ import {
   useAnnotations,
   type PendingAnnotation,
 } from "@/hooks/useAnnotations";
+import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { parseAtomReply } from "@/lib/atomReply";
+import { isAtomSession } from "@/components/atoms/types";
+import { setAtomReply, useAtomReply } from "@/hooks/useAtomReply";
 import { useDraft } from "@/hooks/useDraft";
 import { useFileSearch } from "@/hooks/useFileSearch";
 import { useHotkey } from "@/hooks/useHotkey";
@@ -131,6 +137,7 @@ type ChatInputProps = {
   /// a new task. A node rather than the controls' own props, so this component
   /// keeps owning layout and measurement and nothing else.
   toolbar?: ReactNode;
+  compactToolbar?: boolean;
   /// The dictate button and, while recording, the level and its two buttons.
   ///
   /// A node like `toolbar`, and for the same reason: the recorder lives in
@@ -225,6 +232,11 @@ const MAX_ROWS = 10;
 // the window before it starts scrolling.
 const NEW_TASK_MAX_ROWS = 20;
 
+const SWAP_ICON =
+  "col-start-1 row-start-1 transition-[opacity,filter,scale] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-[0px] motion-reduce:transition-opacity";
+const SWAP_IN = "scale-100 opacity-100 blur-[0px]";
+const SWAP_OUT = "scale-[0.25] opacity-0 blur-[4px]";
+
 // The file is the source, so editing the logo needs no change here — but an
 // <img> paints the file's own fill and this has to take the page's text color.
 // So it is a mask over a `currentColor` background: the SVG supplies the shape,
@@ -271,6 +283,7 @@ export default function ChatInput({
   onCancelRecording,
   queuedCount = 0,
   toolbar,
+  compactToolbar = false,
   dictation,
   dictating = false,
   away = false,
@@ -296,6 +309,8 @@ export default function ChatInput({
   onRemoveWorktree,
   floating = false,
 }: ChatInputProps) {
+  const atom = useContext(AtomConversation);
+  const quote = useAtomReply(draftKey);
   const [message, setMessage] = useDraft(draftKey);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
@@ -313,7 +328,7 @@ export default function ChatInput({
     const box = editorRef.current;
     const controlsBox = controlsRef.current;
     // A new task's controls sit in the card's own bottom row, never beside the text.
-    if (isNewTask || !box || !controlsBox) return;
+    if (isNewTask || compactToolbar || !box || !controlsBox) return;
     const check = () => {
       if (!message) {
         swappedFor.current = null;
@@ -342,7 +357,7 @@ export default function ChatInput({
     const observer = new ResizeObserver(check);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [message, sessionId, isNewTask]);
+  }, [message, sessionId, isNewTask, compactToolbar]);
   // Read by the session-switch effect below, which must stay keyed on the
   // session alone: the draft it wants is the one that arrived *with* that
   // switch, and depending on `message` would rerun it on every keystroke and
@@ -667,7 +682,11 @@ export default function ChatInput({
       // without them.
       void onCancelQueued().then((cancelled) => {
         if (!cancelled) return;
-        const restored = before ? `${before}\n${cancelled.text}` : cancelled.text;
+        const inAtom = !!atom || isAtomSession({ projectPath: cwd ?? "" }, null);
+        const reply = inAtom && !cancelled.from ? parseAtomReply(cancelled.text) : null;
+        const body = reply?.message ?? cancelled.text;
+        if (draftKey && reply?.quote) setAtomReply(draftKey, reply.quote);
+        const restored = before ? `${before}\n${body}` : body;
         setMessage(restored);
         // Taking a prompt back is the start of editing it, so the caret lands
         // where the writing resumes rather than where it sat before the send.
@@ -812,29 +831,29 @@ export default function ChatInput({
                       Send was tried and read as a flinch — the two icons are one
                       control changing its mind, and a swap that goes out slower
                       than it comes back stops looking like one movement. */}
+                  {/* great-ui's contextual icon swap, exactly: 0.25 → 1 with a 4px
+                      blur. Reduced motion keeps the fade, which still says the
+                      button changed jobs. */}
                   <span className="grid size-4 place-items-center">
                     <ArrowUp
                       strokeWidth={2}
                       className={cn(
-                        "col-start-1 row-start-1 transition-all duration-200 ease-out motion-reduce:transition-none",
-                        stopping
-                          ? "scale-50 rotate-90 opacity-0"
-                          : "scale-100 rotate-0 opacity-100",
+                        SWAP_ICON,
+                        stopping ? SWAP_OUT : SWAP_IN,
                       )}
                     />
                     <Square
                       className={cn(
-                        "col-start-1 row-start-1 fill-current transition-all duration-200 ease-out motion-reduce:transition-none",
-                        stopping
-                          ? "scale-100 rotate-0 opacity-100"
-                          : "scale-50 -rotate-90 opacity-0",
+                        SWAP_ICON,
+                        "fill-current",
+                        stopping ? SWAP_IN : SWAP_OUT,
                       )}
                     />
                   </span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                {stopping ? "Stop" : busy ? "Send — queued onto this turn" : "Send"}
+                {stopping ? "Stop" : held ? held : busy ? "Send — queued onto this turn" : "Send"}
               </TooltipContent>
             </Tooltip>
           );
@@ -861,6 +880,7 @@ export default function ChatInput({
     for (const name of usedCommands(trimmed, commands)) recordCommand(name);
 
     onSend(trimmed, attachments, annotations);
+    if (draftKey && quote) setAtomReply(draftKey, null);
     setMessage("");
     // The box is empty, so the caret has nowhere else to be — and left where it
     // was it would name a position past the end of whatever is typed next.
@@ -1046,7 +1066,7 @@ export default function ChatInput({
 
           <div
             className={cn(
-              "relative rounded-2xl transition-colors",
+              "composer-card relative rounded-2xl transition-colors",
               // `--edge-surface` and `--shadow-surface` are one pair, and exactly
               // one of them is drawn per mode. Light gets the shadow and a
               // transparent edge — under a shadow tuned this crisp, a border is a
@@ -1080,6 +1100,13 @@ export default function ChatInput({
             {/* Inside the card and above the text, so an attachment reads as part
                 of the message being composed rather than as a separate control.
                 Padded on the same edges as the textarea below it. */}
+            {draftKey && quote && (
+              <div className="mx-2 mt-2 flex min-w-0 items-center gap-2 rounded-lg border border-hairline py-px pl-2.5 text-ui text-muted-foreground">
+                <span aria-label="Replying to" className="min-w-0 flex-1 truncate">{quote}</span>
+                <Button type="button" variant="ghost" size="icon-xs" aria-label="Remove quote"
+                  onClick={() => { setAtomReply(draftKey, null); editorRef.current?.focus(); }}><X /></Button>
+              </div>
+            )}
             {annotations.length > 0 && (
               <div className="px-3 pt-3">
                 <DraftAnnotationPill items={annotations} draftKey={attachKey} />
@@ -1105,12 +1132,28 @@ export default function ChatInput({
                 card's bottom row instead, so the text always has the full width. */}
             <div
               className={cn(
-                "flex items-end gap-1 px-3",
+                "composer-input-row flex items-end gap-1 px-3",
                 isNewTask ? "pt-3" : "py-3",
-                stacked && !isNewTask && "flex-wrap",
+                (stacked || quote) && !isNewTask && "flex-wrap",
               )}
             >
-              <div className={cn("relative min-w-0 flex-1", stacked && !isNewTask && "basis-full")}>
+              {compactToolbar && (
+                <Popover.Root>
+                  <Popover.Trigger asChild>
+                    {/* Ghost's hover thins the fill toward the page, which on a filled tile reads as
+                        the button backing away, so hover and open step the fill toward the text instead. */}
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools"
+                      className="shrink-0 bg-muted text-muted-foreground hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] dark:hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] aria-expanded:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)]"><Plus /></Button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label="Conversation tools"
+                      className="z-50 max-w-[calc(100vw-24px)] rounded-xl border border-edge-surface bg-popover backdrop-blur-xl p-1.5 text-popover-foreground shadow-(--shadow-surface)">
+                      {toolbar}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              )}
+              <div className={cn("composer-text relative min-w-0 flex-1", quote ?"order-first basis-full" : stacked && !isNewTask && "basis-full")}>
                 <RichInput
                   // **One editor per session, because the undo stack lives in
                   // the editor.** Kept across a session switch, ⌘Z in the
@@ -1123,6 +1166,7 @@ export default function ChatInput({
                   // back from `App`, which has no route to this element.
                   innerRef={(el) => {
                     editorRef.current = el;
+                    if (atom) atom.editor.current = el;
                     (canvasInputRef ?? registerComposer)(el);
                   }}
                   value={message}
@@ -1319,7 +1363,7 @@ export default function ChatInput({
               )}
             </div>
           </div>
-        ) : (
+        ) : compactToolbar ? null : (
           <div className={floating ? "px-1.5 pb-1.5" : "pt-1.5"}>{toolbar}</div>
         )}
       </form>

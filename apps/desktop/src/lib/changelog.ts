@@ -1,6 +1,7 @@
 import { version as APP_VERSION } from "../../src-tauri/tauri.conf.json";
 
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
+import { UPDATE_CHANNEL } from "@/lib/updateChannel";
 import type { UpdateChannel } from "@/types/events";
 
 /// What carbonhq.sh/changelog.json answers, parsed from CHANGELOG.md by the
@@ -46,18 +47,26 @@ try {
 }
 
 let request: Promise<Release[]> | null = null;
+let last: Release[] | null = null;
 
-/// Fetched once per process; a failure is forgotten so the next caller asks
-/// again rather than reading a dead promise for the rest of the run.
+/// The feed as last read this run, drawn while a fresh read is out.
+export function lastChangelog(): Release[] | null {
+  return last;
+}
+
+/// Asks the site every time, sharing only a request already in flight. Kept
+/// once per process, an app launched before the site carried a release never
+/// listed it, however long it ran. `no-store` because the site's year-long
+/// cache header is meant for its CDN, not the webview.
 export function fetchChangelog(): Promise<Release[]> {
-  request ??= fetch(URL)
+  request ??= fetch(URL, { cache: "no-store" })
     .then((r) => {
       if (!r.ok) throw new Error(`changelog: ${r.status}`);
       return r.json() as Promise<Release[]>;
     })
-    .catch((e) => {
+    .then((releases) => (last = releases))
+    .finally(() => {
       request = null;
-      throw e;
     });
   return request;
 }
@@ -108,8 +117,7 @@ export function announcement(
 /// recorded here. Every failure is silence: a changelog that cannot be reached
 /// is not news.
 export async function checkChangelog(): Promise<{ release: Release; seen: string } | null> {
-  const channel = readLocalStorage<UpdateChannel>("ade.updateChannel", "stable");
-  const all = forChannel(await fetchChangelog(), channel);
+  const all = forChannel(await fetchChangelog(), UPDATE_CHANNEL);
   const seen = readLocalStorage<string | null>(SEEN_KEY, null);
   const next = announcement(all, APP_VERSION, seen);
   if (next.release && next.seen) return { release: next.release, seen: next.seen };

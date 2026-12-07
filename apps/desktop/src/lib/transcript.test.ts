@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { surfaceView } from "@/lib/surfaceCard";
-import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, newestRow, rendersRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
+import { buildTranscript, drawsSameTurn, finalTextSegment, foldedMedia, isToolGroup, messageView, newestRow, rendersRow, segmentMedia, segmentWork, sessionMedia, surfaceKind, type ToolGroup, type Turn, type WorkItem } from "@/lib/transcript";
 import type { AgentEvent, AgentEventPayload, ToolResult } from "@/types/events";
 
 /// Only the envelope fields `buildTranscript` orders and keys by are filled;
@@ -440,7 +440,7 @@ describe("subagent runs", () => {
 
   it("carries the task id the stop control needs, not the spawning call's", () => {
     const { subagents } = buildTranscript(
-      [callStarted(0, "toolu_1"), started(1, "toolu_1", "a34397eb")],
+      [callStarted(0, "toolu_1", {}, "Task"), started(1, "toolu_1", "a34397eb")],
       true,
     );
 
@@ -455,9 +455,9 @@ describe("subagent runs", () => {
   it("lists the newest run first", () => {
     const { subagents, subagentById } = buildTranscript(
       [
-        callStarted(0, "toolu_1"),
+        callStarted(0, "toolu_1", {}, "Task"),
         started(1, "toolu_1", "task-a"),
-        callStarted(2, "toolu_2"),
+        callStarted(2, "toolu_2", {}, "Task"),
         started(3, "toolu_2", "task-b"),
       ],
       true,
@@ -473,7 +473,7 @@ describe("subagent runs", () => {
   it("leaves the task id null until a lifecycle event names it", () => {
     const { subagents } = buildTranscript(
       [
-        callStarted(0, "toolu_1"),
+        callStarted(0, "toolu_1", {}, "Task"),
         lifecycle(1, "toolu_1", {
           type: "assistant_text",
           block: null,
@@ -607,7 +607,7 @@ describe("a call whose background task the child still holds", () => {
   /// finished" in the gap before the report-back turn brings its result.
   it("stays pending after the turn ends", () => {
     const { resultByCallId } = buildTranscript(
-      [prompt(0, "go", false), callStarted(1, "c1"), spawn(2, "c1", "t1"), completed(3)],
+      [prompt(0, "go", false), callStarted(1, "c1", {}, "Task"), spawn(2, "c1", "t1"), completed(3)],
       false,
       new Set(["t1"]),
     );
@@ -619,7 +619,7 @@ describe("a call whose background task the child still holds", () => {
   /// child still holds is the exception: the prompt proves nothing about it.
   it("survives a later prompt too", () => {
     const { resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2), prompt(3, "next", false)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2), prompt(3, "next", false)],
       true,
       new Set(["t1"]),
     );
@@ -639,7 +639,7 @@ describe("a call whose background task the child still holds", () => {
       } as AgentEventPayload);
 
     const { subagentById } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), answered(2, "c1"), callStarted(3, "c2"), spawn(4, "c2", "t2")],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), answered(2, "c1"), callStarted(3, "c2", {}, "Task"), spawn(4, "c2", "t2")],
       true,
       new Set(["t1", "t2"]),
     );
@@ -652,7 +652,7 @@ describe("a call whose background task the child still holds", () => {
   /// answered, the child died.
   it("does not read an abandoned run as background", () => {
     const { subagentById, resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2)],
       false,
     );
 
@@ -663,7 +663,7 @@ describe("a call whose background task the child still holds", () => {
   /// And with the task gone, the ordinary rule is back.
   it("is abandoned once the task drains", () => {
     const { resultByCallId } = buildTranscript(
-      [callStarted(0, "c1"), spawn(1, "c1", "t1"), completed(2)],
+      [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), completed(2)],
       false,
     );
 
@@ -689,7 +689,7 @@ describe("a call whose background task the child still holds", () => {
         },
       } as AgentEventPayload);
 
-    const log = [callStarted(0, "c1"), spawn(1, "c1", "t1"), answered(2, "c1")];
+    const log = [callStarted(0, "c1", {}, "Task"), spawn(1, "c1", "t1"), answered(2, "c1")];
 
     expect(buildTranscript(log, true, new Set(["t1"])).subagentById.get("c1")?.done).toBe(false);
     expect(buildTranscript(log, true, new Set()).subagentById.get("c1")?.done).toBe(true);
@@ -748,7 +748,7 @@ describe("a call whose background task the child still holds", () => {
       const { subagentById } = buildTranscript([fxCall(0, "c1"), fxSpawn(1, "c1")], true);
       expect(subagentById.get("c1")?.inline).toBe(true);
 
-      const claude = buildTranscript([callStarted(0, "c2"), spawn(1, "c2", "t1")], true);
+      const claude = buildTranscript([callStarted(0, "c2", {}, "Task"), spawn(1, "c2", "t1")], true);
       expect(claude.subagentById.get("c2")?.inline).toBe(false);
     });
 
@@ -758,6 +758,58 @@ describe("a call whose background task the child still holds", () => {
     it("names no task, so nothing offers to stop it", () => {
       const { subagentById } = buildTranscript([fxCall(0, "c1"), fxSpawn(1, "c1")], true);
       expect(subagentById.get("c1")?.taskId).toBeNull();
+    });
+  });
+
+  /// Claude Code registers a foreground `Bash` as a task once it runs a few
+  /// seconds. That is a command, not a subagent: one session read "47 done"
+  /// where it had spawned one agent.
+  describe("from a foreground command", () => {
+    const bash = (seq: number, callId: string, input: Record<string, unknown> = {}): AgentEvent =>
+      event(seq, { type: "tool_call_started", callId, name: "Bash", toolType: "shell", input, rawInput: null, title: null } as AgentEventPayload);
+    const result = (seq: number, callId: string, structured: Record<string, unknown> | null = null): AgentEvent =>
+      event(seq, {
+        type: "tool_call_completed",
+        callId,
+        result: { text: "", isError: false, structured, exitCode: null, durationMs: null, images: [] },
+      } as AgentEventPayload);
+
+    it("is no run, and groups with the commands around it", () => {
+      const log = [
+        prompt(0, "go", false),
+        bash(1, "b1"), spawn(2, "b1", "t1"), result(3, "b1"),
+        bash(4, "b2"), result(5, "b2"),
+        bash(6, "b3"), spawn(7, "b3", "t3"), result(8, "b3"),
+        completed(9),
+      ];
+      const { subagents, subagentById, commandTaskIds, turns } = buildTranscript(log, false);
+
+      expect(subagents).toHaveLength(0);
+      expect(subagentById.size).toBe(0);
+      expect(commandTaskIds).toEqual(new Set(["t1", "t3"]));
+      const groups = turns[0].work.filter(isToolGroup);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].calls).toHaveLength(3);
+    });
+
+    it("is no run while it is still running", () => {
+      const { subagents, commandTaskIds } = buildTranscript(
+        [bash(0, "b1"), spawn(1, "b1", "t1")], true, new Set(["t1"]));
+      expect(subagents).toHaveLength(0);
+      expect(commandTaskIds).toEqual(new Set(["t1"]));
+    });
+
+    it("is a run once the CLI moves it to the background", () => {
+      const { subagentById, commandTaskIds } = buildTranscript(
+        [bash(0, "b1"), spawn(1, "b1", "t1"), result(2, "b1", { backgroundTaskId: "t1" })], true, new Set(["t1"]));
+      expect(subagentById.get("b1")?.background).toBe(true);
+      expect(commandTaskIds.size).toBe(0);
+    });
+
+    it("leaves a command asked to run in the background a run", () => {
+      const { subagentById } = buildTranscript(
+        [bash(0, "b1", { run_in_background: true }), spawn(1, "b1", "t1")], true, new Set(["t1"]));
+      expect(subagentById.has("b1")).toBe(true);
     });
   });
 });
@@ -1257,5 +1309,323 @@ describe("browser and canvas cards", () => {
     const [seg] = segmentWork(turns[0]);
     expect((seg.trailing as ToolGroup).surface).toBe("browser");
     expect(foldedMedia(seg, turns[0].finalText, resultByCallId)).toEqual([{ video }]);
+  });
+});
+
+describe("messageView", () => {
+  function result(seq: number, callId: string, body = "", images = 0, isError = false): AgentEvent {
+    return event(seq, {
+      type: "tool_call_completed",
+      callId,
+      result: {
+        text: body,
+        isError,
+        structured: null,
+        exitCode: null,
+        durationMs: null,
+        images: Array.from({ length: images }, (_, i) => ({
+          path: `/archived/${callId}-${i}.png`,
+          url: null,
+          mimeType: "image/png",
+        })),
+      },
+    } as AgentEventPayload);
+  }
+
+  /// Each row as one readable string, so a test states the whole turn at once.
+  function rows(log: AgentEvent[], live = false, turn = 0): string[] {
+    const { turns, resultByCallId } = buildTranscript(log, live);
+    return messageView(turns[turn], resultByCallId).map((item) => {
+      switch (item.kind) {
+        case "prompt":
+          return `prompt ${item.event.payload.type === "user_message" ? item.event.payload.text : ""}`;
+        case "text":
+          return `text ${item.text}`;
+        case "event":
+          return `event ${item.event.payload.type}`;
+        case "generation":
+          return `generation ${item.callId}`;
+        case "media":
+          return `media ${item.media.map((m) => ("image" in m ? m.image.path : m.video)).join(" ")}`;
+      }
+    });
+  }
+
+  const video = "/Users/me/.carbon/browser/recordings/s1/flow.mp4";
+  const stop = { command: 'carbon browser record stop "flow"' };
+
+  it("drops every tool call and keeps each message in its place", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Looking first."),
+      callStarted(2, "a", { command: "ls" }),
+      result(3, "a"),
+      callStarted(4, "b", { command: "pwd" }),
+      result(5, "b"),
+      callStarted(6, "c", { command: "date" }),
+      result(7, "c"),
+      text(8, "Halfway there."),
+      callStarted(9, "d", { file_path: "/x" }, "Read"),
+      result(10, "d"),
+      text(11, "Done."),
+      completed(12, "Done."),
+    ];
+    expect(rows(log)).toEqual(["prompt go", "text Looking first.", "text Halfway there.", "text Done."]);
+  });
+
+  it("keeps progress messages while the turn still runs", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Starting."),
+      callStarted(2, "a"),
+      result(3, "a"),
+      text(4, "Still going."),
+      callStarted(5, "b"),
+    ];
+    expect(rows(log, true)).toEqual(["prompt go", "text Starting.", "text Still going."]);
+  });
+
+  it("keeps pictures and recordings where the tools made them", () => {
+    const log = [
+      prompt(0, "go", false),
+      callStarted(1, "a"),
+      result(2, "a", "", 1),
+      callStarted(3, "b"),
+      result(4, "b", "", 1),
+      text(5, "Two screenshots."),
+      callStarted(6, "c", stop),
+      result(7, "c", `saved ${video}`),
+      text(8, "All done."),
+      completed(9, "All done."),
+    ];
+    expect(rows(log)).toEqual([
+      "prompt go",
+      "media /archived/a-0.png /archived/b-0.png",
+      "text Two screenshots.",
+      `media ${video}`,
+      "text All done.",
+    ]);
+  });
+
+  /// The message plays a recording it names itself, with Save to Spaces.
+  it("leaves a recording a message names to that message", () => {
+    const log = [
+      prompt(0, "go", false),
+      callStarted(1, "c", stop),
+      result(2, "c", `saved ${video}`),
+      text(3, `Here it is: ${video}`),
+      completed(4, `Here it is: ${video}`),
+    ];
+    expect(rows(log)).toEqual(["prompt go", `text Here it is: ${video}`]);
+  });
+
+  it("draws a generated image, and its placeholder while it runs, but not a failed one", () => {
+    const gen = (seq: number, callId: string) => callStarted(seq, callId, { prompt: "a cat" }, "generate_image");
+    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "", 1), text(3, "Here."), completed(4, "Here.")]))
+      .toEqual(["prompt go", "generation g", "text Here."]);
+    expect(rows([prompt(0, "go", false), gen(1, "g")], true)).toEqual(["prompt go", "generation g"]);
+    expect(rows([prompt(0, "go", false), gen(1, "g"), result(2, "g", "refused", 0, true), completed(3)])).toEqual(["prompt go"]);
+  });
+
+  it("drops reasoning, the checklist and tool refusals but keeps errors, notices and queued prompts", () => {
+    const log = [
+      prompt(0, "go", false),
+      event(1, { type: "reasoning", block: null, text: "Let me think", encrypted: false } as AgentEventPayload),
+      event(2, { type: "task_list_updated", todos: [{ content: "one", status: "pending" }] } as AgentEventPayload),
+      event(3, { type: "permission_denied", message: "Permission to run rm denied" } as AgentEventPayload),
+      event(4, { type: "notice", text: "Heads up" } as AgentEventPayload),
+      prompt(5, "also this", true),
+      event(6, { type: "error", message: "Boom" } as AgentEventPayload),
+      text(7, "Answered both."),
+      completed(8, "Answered both."),
+    ];
+    expect(rows(log)).toEqual(["prompt go", "event notice", "event user_message", "event error", "text Answered both."]);
+  });
+
+  /// Sent at every agent start, so an always-on chat would repeat them; an
+  /// MCP server that stopped mid-session, and any other notice, still shows.
+  it("hides the MCP sign-in and connection notices and nothing else", () => {
+    const notice = (seq: number, text: string) => event(seq, { type: "notice", text, model: null } as AgentEventPayload);
+    const log = [
+      prompt(0, "go", false),
+      notice(1, "MCP server ‘notion’: Sign in to this server in Settings → MCP."),
+      notice(2, "MCP server ‘excalidraw’: Connection failed. Check Settings → MCP, then start a new session."),
+      notice(3, "MCP server ‘figma’: Sign in to this server in Settings → MCP."),
+      notice(4, "MCP server ‘linear’ stopped. Start a new session to reconnect."),
+      event(5, { type: "error", message: "Boom" } as AgentEventPayload),
+      notice(6, "The model refused this request."),
+      text(7, "Hi."),
+      completed(8, "Hi."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    expect(messageView(turns[0], resultByCallId).flatMap((item) =>
+      item.kind === "event" && item.event.payload.type === "notice" ? [item.event.payload.text] : item.kind === "event" ? [item.event.payload.type] : [],
+    )).toEqual([
+      "MCP server ‘linear’ stopped. Start a new session to reconnect.",
+      "error",
+      "The model refused this request.",
+    ]);
+    // The task view still has every notice to fold and draw.
+    const notices = turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "notice");
+    expect(notices).toHaveLength(5);
+    expect(segmentWork(turns[0])[0].rows).toBe(6);
+  });
+
+  it("ends a failed turn on the red row, without the text it repeats", () => {
+    const log = [prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), text(3, "Not logged in"), failed(4, "Not logged in")];
+    expect(rows(log)).toEqual(["prompt go", "event turn_completed"]);
+  });
+
+  it("still ends on the last words when the log holds no message for them", () => {
+    expect(rows([prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), completed(3, "Finished.")]))
+      .toEqual(["prompt go", "text Finished."]);
+  });
+
+  /// `Chat` drops such a turn rather than drawing an empty wrapper with a gap.
+  it("draws nothing for a turn that only ran tools", () => {
+    expect(rows([callStarted(1, "a"), result(2, "a"), completed(3)])).toEqual([]);
+  });
+
+  /// Cards draw below the turns from `pendingAsks`, whatever the view.
+  it("leaves open asks to the cards", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Need to write."),
+      callStarted(2, "w", { file_path: "/x" }, "Write"),
+      event(3, { type: "permission_requested", requestId: "r1", toolName: "Write" } as AgentEventPayload),
+    ];
+    const { pendingAsks } = buildTranscript(log, true);
+    expect(pendingAsks.map((ask) => ask.requestId)).toEqual(["r1"]);
+    expect(rows(log, true)).toEqual(["prompt go", "text Need to write."]);
+  });
+
+  /// What the server writes for each prompt it relays (#283): every one carries
+  /// `from`, which a prompt typed in the app never does.
+  function relayed(seq: number, text: string, title: string, queued = false): AgentEvent {
+    return event(seq, {
+      type: "user_message",
+      text,
+      images: [],
+      issues: [],
+      mcpServers: [],
+      baseline: null,
+      queued,
+      from: { sessionId: "sender", title, machine: null },
+      cwd: null,
+    });
+  }
+
+  const greeting = "Read ATOM.md and AGENTS.md in your folder. Greet the user in one line and ask what they want you to do.";
+  const fromSession = '[message from the Carbon session "Scout" (sender)]\n\nThe review is done.';
+  const taskResult = '[message from the Carbon session "Task t1" (sender)]\n\nDelegated task t1 completed. This is an immutable result; later child work has a separate identity.\n{}';
+  const routine = "[Routine: Briefing]\n\nSummarize the inbox.";
+
+  it("hides every prompt the user did not type and keeps the replies in order", () => {
+    const log = [
+      relayed(0, greeting, "Carbon"),
+      text(1, "Hi, I'm Scout. What should I do?"),
+      completed(2, "Hi, I'm Scout. What should I do?"),
+      prompt(3, "Watch the inbox.", false),
+      text(4, "Will do."),
+      completed(5, "Will do."),
+      relayed(6, fromSession, "Scout"),
+      text(7, "Thanks, noted."),
+      completed(8, "Thanks, noted."),
+      relayed(9, taskResult, "Task t1"),
+      callStarted(10, "a"),
+      result(11, "a"),
+      text(12, "The task finished cleanly."),
+      completed(13, "The task finished cleanly."),
+      relayed(14, routine, "Routine: Briefing"),
+      text(15, "Two new messages."),
+      completed(16, "Two new messages."),
+    ];
+    const { turns } = buildTranscript(log, false);
+    expect(turns.map((_, i) => rows(log, false, i))).toEqual([
+      ["text Hi, I'm Scout. What should I do?"],
+      ["prompt Watch the inbox.", "text Will do."],
+      ["text Thanks, noted."],
+      ["text The task finished cleanly."],
+      ["text Two new messages."],
+    ]);
+  });
+
+  /// `Chat` drops a turn that draws nothing, so no empty wrapper, gap or date.
+  it("draws nothing for a relayed prompt the agent answered with tools alone", () => {
+    expect(rows([relayed(0, routine, "Routine: Briefing"), callStarted(1, "a"), result(2, "a"), completed(3)])).toEqual([]);
+  });
+
+  it("hides a relayed prompt queued into a turn but keeps one the user queued", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Working."),
+      relayed(2, fromSession, "Scout", true),
+      prompt(3, "and this too", true),
+      text(4, "Both handled."),
+      completed(5, "Both handled."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    expect(rows(log)).toEqual(["prompt go", "text Working.", "event user_message", "text Both handled."]);
+    const queued = messageView(turns[0], resultByCallId).flatMap((item) => (item.kind === "event" ? [item.event.id] : []));
+    expect(queued).toEqual([log[3].id]);
+  });
+
+  /// Only the field decides: the user typing a routine's wording is still the user.
+  it("keeps a typed prompt whatever it says, attachments included", () => {
+    const typed = prompt(0, routine, false);
+    if (typed.payload.type === "user_message") typed.payload.images = [{ path: "/a/shot.png", url: null, mimeType: "image/png" }];
+    const log = [typed, text(1, "Sure."), completed(2, "Sure.")];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    const [first] = messageView(turns[0], resultByCallId);
+    expect(first.kind === "prompt" && first.event).toBe(typed);
+    expect(rows(log)).toEqual([`prompt ${routine}`, "text Sure."]);
+  });
+
+  /// The card draws below the turns from `pendingAsks`, so hiding the prompt
+  /// that led to it leaves it alone.
+  it("keeps an approval asked while answering a relayed prompt", () => {
+    const log = [
+      relayed(0, fromSession, "Scout"),
+      text(1, "Writing the note."),
+      callStarted(2, "w", { file_path: "/x" }, "Write"),
+      event(3, { type: "permission_requested", requestId: "r1", toolName: "Write" } as AgentEventPayload),
+    ];
+    expect(buildTranscript(log, true).pendingAsks.map((ask) => ask.requestId)).toEqual(["r1"]);
+    expect(rows(log, true)).toEqual(["text Writing the note."]);
+  });
+
+  /// Task chats draw from the turns, not from this view, and keep every prompt.
+  it("leaves relayed prompts in the turns the task view draws", () => {
+    const log = [
+      relayed(0, routine, "Routine: Briefing"),
+      text(1, "Working."),
+      relayed(2, fromSession, "Scout", true),
+      text(3, "Done."),
+      completed(4, "Done."),
+    ];
+    const { turns } = buildTranscript(log, false);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].prompt).toBe(log[0]);
+    expect(turns[0].work.filter((item) => !isToolGroup(item) && item.payload.type === "user_message")).toEqual([log[2]]);
+  });
+
+  /// The task view reads the same turns, so this view must leave them as built.
+  it("leaves the turn the task view draws untouched", () => {
+    const log = [
+      prompt(0, "go", false),
+      text(1, "Looking."),
+      callStarted(2, "a"),
+      result(3, "a", "", 1),
+      callStarted(4, "b"),
+      result(5, "b", "", 1),
+      text(6, "Done."),
+      completed(7, "Done."),
+    ];
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    const before = JSON.stringify({ turns, segments: segmentWork(turns[0]) });
+    messageView(turns[0], resultByCallId);
+    expect(JSON.stringify({ turns, segments: segmentWork(turns[0]) })).toEqual(before);
+    expect(turns[0].work.some(isToolGroup)).toBe(false);
+    expect(segmentWork(turns[0])[0].toolCalls).toBe(2);
   });
 });

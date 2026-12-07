@@ -1,7 +1,7 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 
-import BotAvatar from "@/components/BotAvatar";
+import SubagentAvatar from "@/components/SubagentAvatar";
 
 import GeneratedImage from "@/components/chat/GeneratedImage";
 import { isImageGeneration } from "@/lib/transcript";
@@ -369,7 +369,7 @@ export default function ToolCall({
             lands, so a settled row is plain text again. The label carries the
             same information in its tense — "Reading" then "Read". */}
         {toolType === "subagent_spawn" && (
-          <BotAvatar seed={callId} working={subagentWorking ?? pending} />
+          <SubagentAvatar seed={callId} state={(subagentWorking ?? pending) ? "working" : failed ? "failed" : "done"} />
         )}
 
         {/* One inline flow for a delegated run, three flex items for everything

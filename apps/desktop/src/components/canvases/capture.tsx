@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { CSSProperties, ReactNode } from "react";
-import { boardLayerStyle, usesFlow, type Document, type Layer } from "./document";
+import { boardLayerStyle, solidTextColor, usesFlow, type Document, type Layer } from "./document";
 import { sizingOf } from "./layoutModel";
 import { compileReact } from "./reactCompile";
 import { ReactFrame } from "./ReactFrame";
@@ -14,6 +14,8 @@ type Selection = { id?: string; layers?: string[]; page?: string; format?: strin
 type Box = { left: number; top: number; width: number; height: number };
 const offlineHint = "For headless capture, use bundled React, inline CSS and embedded assets.";
 const pause = () => new Promise(resolve => setTimeout(resolve, 20));
+// A PDF page is sized in points, one per canvas pixel at 1×, and CSS draws 4/3 px per pt.
+const pxPerPt = 4 / 3;
 
 function hugs(layer: Layer) {
   return sizingOf(layer, "width", undefined) === "hug" || sizingOf(layer, "height", undefined) === "hug";
@@ -121,6 +123,13 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
     mounted.unmount();
   }
 
+  // Chromium's PDF output loses most of a background clipped to text and paints the rest as a solid
+  // box over the glyphs, so a PDF paints a solid text fill as the text's own colour.
+  function printedText(layer: Layer): CSSProperties | undefined {
+    const color = !png && solidTextColor(layer, doc.tokens);
+    return color ? { color, background: "none", backgroundClip: "border-box", WebkitBackgroundClip: "border-box" } : undefined;
+  }
+  const unit = png ? 1 : pxPerPt;
   let width = 0, height = 0, pixels = 0;
   for (const [index, path] of paths.entries()) {
     const selected = path[path.length - 1];
@@ -133,7 +142,7 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
       else if (layer.video) body = <video src={layer.video} poster={layer.poster} muted preload="auto" style={{width:"100%",height:"100%",objectFit:"contain"}}/>;
       else if (layer.kind === "Text") body = styledText(layer);
       else body = children.get(layer.id)?.map(child => paint(child, usesFlow(layer)));
-      return <div key={layer.id} data-layer={layer.id} style={{ ...boardLayerStyle(layer, doc.tokens, flow), ...fixed }}>{body}</div>;
+      return <div key={layer.id} data-layer={layer.id} style={{ ...boardLayerStyle(layer, doc.tokens, flow), ...printedText(layer), ...fixed }}>{body}</div>;
     }
     let tree = paint(selected, false, { ...(path.length > 1 && boxes.get(selected.id)), visibility: "visible" });
     for (const ancestor of path.slice(0, -1).reverse()) {
@@ -144,7 +153,10 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
     const scene = board.cloneNode(false) as HTMLElement;
     page.append(scene);
     document.body.append(page);
-    Object.assign(page.style, { position: "relative", overflow: "hidden", breakAfter: "page" });
+    // The scene keeps the frame at its board position and a transform brings it into view, which
+    // layout ignores. Strict containment keeps that offset out of print layout: overflow alone still
+    // let Chromium shrink every page to fit it and spill it onto pages of its own.
+    Object.assign(page.style, { position: "relative", overflow: "hidden", contain: "strict", breakAfter: "page" });
     Object.assign(scene.style, { visibility: "hidden", position: "absolute" });
     await mount(scene, tree, pending);
     const target = scene.querySelector<HTMLElement>(`[data-layer="${CSS.escape(selected.id)}"]`)!;
@@ -155,9 +167,9 @@ export async function prepare(doc: Document, board: HTMLElement, group: string, 
     if (!(width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 64_000_000)) throw Error("Invalid export dimensions");
     pixels += width * height;
     if (pixels > 256_000_000) throw Error("Export exceeds 256 megapixels. Reduce the scale or export fewer pages.");
-    Object.assign(scene.style, { transformOrigin: "0 0", transform: `scale(${scale}) translate(${origin.x - rect.x + outset}px,${origin.y - rect.y + outset}px)` });
-    Object.assign(page.style, { width: width+"px", height: height+"px", page: "canvas"+index });
-    sheet.sheet!.insertRule(`@page canvas${index} {size:${width}px ${height}px;margin:0}`);
+    Object.assign(scene.style, { transformOrigin: "0 0", transform: `scale(${scale * unit}) translate(${origin.x - rect.x + outset}px,${origin.y - rect.y + outset}px)` });
+    Object.assign(page.style, { width: width * unit + "px", height: height * unit + "px", page: "canvas"+index });
+    sheet.sheet!.insertRule(`@page canvas${index} {size:${width}${png ? "px" : "pt"} ${height}${png ? "px" : "pt"};margin:0}`);
   }
   board.remove();
   return { width, height };

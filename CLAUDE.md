@@ -4,26 +4,33 @@ File give Claude Code (claude.ai/code) guidance for work with code in this repo.
 
 ## Working practices
 
-**Product work = Linear issue, before first edit.** Feature, bug fix, UX change, refactor. Plan freely without one; create the issue in Linear before editing code. Existing issue = use that one.
+**Product work = GitHub issue, before first edit.** Feature, bug fix, UX change, refactor. Plan freely without one; create the issue before editing code. Existing issue = use that one.
+
+**Issues live on GitHub, in `matthieu-pm/carbonhq`, never in Linear.** Linear's free workspace is full and take no new issue. `CBN-`/`DRA-` ids across this file and the code = Linear history, still fine to cite, never to add to. Create with `gh issue create -R matthieu-pm/carbonhq --assignee matthieu-pm --label <bug|enhancement> --body-file <file>`. Assign every issue to `matthieu-pm`.
 
 **Housekeeping take no issue.** CLAUDE.md, plan note, tooling config — thing changing how we work, not what ship. Issue there = noise.
 
 **Minor update take no issue either.** Tooltip wording, copy tweak, one-line prompt change. Several small thing landing in one PR = one issue at most, never one each.
 
-**Description over ~1000 character open with `## TLDR for human`, closed by `---`.** One line per thing worked on, even when only one. Shorter description need none.
+**Issue and PR body follow one shape.** Title = plain sentence saying what change, no prefix. Body:
 
-**Keep the Linear issue's status current.** Use the team's workflow for work in progress, review and completion. Put the Linear identifier and URL in the PR body, since the worktree branch is `worktree-<name>` minted by the CLI and carries no issue id. Mark the issue complete after the PR merges. **Exception: work pushed straight to `main`.** Mark the issue complete after the push.
+1. Over ~1000 character → open with `## TLDR for human`, one line per thing worked on even when only one, closed by `---`. Shorter body need none.
+2. What change and why, for a person — short sentences, one term per concept.
+3. `## Done when` — what a reader check to call it finished. Issue only.
+4. Agent detail (file list, plan, repro log) last, folded in `<details><summary>Agent notes</summary> … </details>`, so it never crowd the human part.
+
+A bare `@name` notifies that GitHub user: write one only to ping a real login on purpose.
+
+**Keep the issue's state current.** PR body carry `Closes #N`, since the worktree branch is `worktree-<name>` minted by the CLI and carries no issue id; merging then closes the issue. **Exception: work pushed straight to `main`.** Close it after the push with `gh issue close N -R matthieu-pm/carbonhq --comment "<commit or summary>"`.
 
 **Default road = work → test → ready PR.**
 
 1. Do the work, then test it for real — run it, not just compile it.
 2. Commit, push, open the PR **ready**.
 
-**Create issues in Carbon's Linear team and project. Assign every issue to Matthieu.** GitHub repository `matthieu-pm/carbonhq` still holds the code and PRs.
+**A session working an issue links it**: `carbon issue link matthieu-pm/carbonhq#N --title "<title>" --url "<issue-url>"` — full `owner/repo#N`, never bare `#N`.
 
-**A session working a Linear issue links it**: `carbon issue link TEAM-123 --title "<title>" --url "<linear-issue-url>"`. Use the issue's actual Linear identifier.
-
-Linear unavailable or not connected → say so, then carry on with the work. Tell the reader at the end which issue still needs creating.
+`gh` unavailable or not signed in → say so, then carry on with the work. Tell the reader at the end which issue still needs creating.
 
 **Don't commit unprompted.** Stage + describe change, then wait — even when finished and passing. Asked = approval for that commit only, not ones after. Same for `git push`, branches, anything rewriting history.
 
@@ -254,7 +261,9 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [subagent-card.html](apps/desktop/demo/subagent-card.html) plays a turn through the real `TurnBlock` whose subagent spawns draw as one progress card (CBN-356): three agents with one keeping a todo list, a lone agent, and a card whose agents failed and were stopped, with a 360px width for the narrow layout. Stop really ends the lanes, the way the CLI's `stopped` completion would; a lane click logs the panel it would open.
 
-**Back-to-back agent spawns share one card, a lane each** ([SubagentCard](apps/desktop/src/components/chat/SubagentCard.tsx), [subagentCard.ts](apps/desktop/src/lib/subagentCard.ts)). Grouped in `groupTools` under the `AGENTS` key, so a lone spawn is a card too; fx spawns, backgrounded shell tasks and Codex's other agent calls (`send_input`, `close_agent`, all typed `subagent_spawn`) keep their rows. The card stays on screen through a fold, since a background spawn answers at launch and nothing else holds its stretch open. Only a `completed` status is a success: a background run whose child died before reporting back reads Stopped, never Done. The track counts the agent's own todo list when it keeps one, else one part for the run, and a cleanly finished agent fills it whatever its list says, since agents leave the last item unticked. The clock runs off each spawn's `ts` to the newest `subagent_completed`, so a reopened session never reads hours of work.
+**Back-to-back agent spawns share one card, a lane each** ([SubagentCard](apps/desktop/src/components/chat/SubagentCard.tsx), [subagentCard.ts](apps/desktop/src/lib/subagentCard.ts)). Grouped in `groupTools` under the `AGENTS` key, so a lone spawn is a card too; fx spawns, backgrounded shell tasks and Codex's other agent calls (`send_input`, `close_agent`, all typed `subagent_spawn`) keep their rows. **A foreground `Bash` is no run at all**: Claude Code registers one as a `local_bash` task once it runs a few seconds, and counted as a subagent it made one session read "47 done" over a single agent. `buildTranscript` drops it unless the call asked for the background or its result names a `backgroundTaskId`, and hands its task id back on `commandTaskIds` for the live task count to leave out. The card stays on screen through a fold, since a background spawn answers at launch and nothing else holds its stretch open. Only a `completed` status is a success: a background run whose child died before reporting back reads Stopped, never Done. The track counts the agent's own todo list when it keeps one, else one part for the run, and a cleanly finished agent fills it whatever its list says, since agents leave the last item unticked. The clock runs off each spawn's `ts` to the newest `subagent_completed`, so a reopened session never reads hours of work.
+
+[atom-timestamps.html](apps/desktop/demo/atom-timestamps.html) mounts the real `Chat` over one conversation spanning a year, drawn as an Atom's (`messages`) beside a task's (`work`), for the time lines above Atom messages (#284). Days count back from the real today, so Today and Yesterday read true whenever it opens.
 
 [profiles.html](apps/desktop/demo/profiles.html) mounts profile settings and the footer switcher with saved demo profiles, for icon and color selection, keyboard access and overflow at different sidebar widths.
 
@@ -274,7 +283,7 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [floating-composer.html](apps/desktop/demo/floating-composer.html) mounts the floating composer (CBN-158) over a stand-in Files column with the real `ChatInput` in its floating mode: fold, minimise to the round button, the session menu with its R/P/A keys, a new task's card with no session behind it, a narrow column, and **Run resize check**, which drags the top-left corner with synthetic pointer events and reports the size before and after.
 
-[bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent bot and every crew character (CBN-167) at four sizes with a state switch, above the real conversation rows, subagent panel, pinned summary and Crew. The crew characters fade in over a few seconds on load while their fur is prepared, so take a screenshot after that.
+[bot-avatars.html](apps/desktop/demo/bot-avatars.html) mounts every subagent halftone shape and every crew shape (CBN-370), each with its own state switch, at a large and three small sizes, above the real conversation rows, subagent panel, pinned summary and Crew.
 
 [activity-mark.html](apps/desktop/demo/activity-mark.html) puts the old dotted orb beside every activity mark tried — the shipped logo orb (G, CBN-222: the orb logo's own 25×25 pixels on a canvas, moved per state in [orbPixels.ts](apps/desktop/src/lib/orbPixels.ts)), the AICSS lattice orb it replaced (F, CBN-173) and the ring, lattice, atom, pixel and bars explorations — per state at 56, 20 and 16px, with speed and pause (F ignores both). The table scrolls sideways at panel widths.
 
@@ -282,7 +291,9 @@ That ordering is the whole feature. The index entry lands **before** spawn on pu
 
 [automation-editor.html](apps/desktop/demo/automation-editor.html) mounts the automation editor (CBN-211) on the build-output cleanup, for the repeating interval with its minutes/hours unit and the permission stance. Saves are logged on the page; the next-run preview is faked.
 
-[atoms.html](apps/desktop/demo/atoms.html) mounts the Atoms page (CBN-355) over four faked Atoms: one with a task waiting on you, a Triage routine on a check, an unread Briefing and a blank Atom with no role yet. Chat and composer are stand-ins, and actions are logged under the page. **No Atoms** shows the empty page.
+[atoms.html](apps/desktop/demo/atoms.html) mounts the Atoms page (CBN-355) over four faked Atoms: one with a task waiting on you, a Triage routine on a check, an unread Briefing and a blank Atom with no role yet. The last Atom carries long names, a long routine, tasks, memory files and shared items, for judging the details panel at its narrowest (#271): the panel's width lives in `ade.rightPanelWidth`, and screenshots lay out at `carbon browser set viewport`. **Run width check** logs the open panel's scroll and client widths, anything past its edge, text spilling out of a box, and the routine's schedule and next-run rows — measured on the live layout, so set the width with browser zoom rather than the viewport. Chat and composer are stand-ins, and actions are logged under the page. **No Atoms** shows the empty page.
+
+[atom-composer.html](apps/desktop/demo/atom-composer.html) mounts the real Atom composer as `App` does, inside `.atom-conversation`, with busy, starting, error, recording and width switches. **Run checks** reads back row radii, transitions, the press rule and the focus edge; **Hold send pressed** applies the send button's own `:active` rules inline, since `carbon browser` cannot hold a pointer down.
 
 [project-sidebar.html](apps/desktop/demo/project-sidebar.html) mounts the real sidebar over faked projects (CBN-295): a pinned project with two folders, a question waiting in one project and a turn running in another, so folding them shows the mark, set-aside and stale chats, an Other run and two drafts. The hover card, the ⋯ menu with its P/E/A keys and Edit project all work, saves land in memory and on the page log, and naming a project “fail” shows a refused save. Add folder opens a native picker, which a browser cannot, so test that in the app. **Run fold check** closes and reopens carbonhq and reads the height of its chats every 40ms, since a screenshot cannot catch the fold animation (CBN-311) mid-flight.
 
