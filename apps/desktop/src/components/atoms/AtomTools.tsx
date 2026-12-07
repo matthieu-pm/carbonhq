@@ -6,18 +6,20 @@ import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToo
 import MorePanel from "@/components/MorePanel";
 import PlanPanel from "@/components/PlanPanel";
 import { PANEL_LABELS, type PanelTab } from "@/components/RightPanel";
-import { refreshActiveDoc, useDocs } from "@/hooks/useDocs";
+import { openIsFor, refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
+import { PageHotkeys, useHotkey } from "@/hooks/useHotkey";
 import { useSessionIssues } from "@/hooks/useIssues";
 import { usePullRequest } from "@/hooks/usePullRequest";
 import type { PaneState } from "@/hooks/useSessions";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
+import { activateTab, closeBlankTab, closeTab, navigate, setPendingTab, useBlankTabs, useBrowserTabs } from "@/lib/browser";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import type { AgentEvent, Project, SessionIndexItem } from "@/types/events";
 import AtomAvatar from "./AtomAvatar";
 import {
-  ATOM_TOOL_BUTTONS, closeAtomTab, reconcileAtomTerminals, showAtomTab,
+  ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, reconcileAtomTerminals, showAtomTab, toggleAtomTerminal,
   type AtomDock, type AtomPaneTab,
 } from "./atomDock";
 import type { Atom } from "./types";
@@ -107,16 +109,16 @@ export default function AtomTools({
   const pullRequests = usePullRequest(cwd, work?.branch ?? null, shown("pr"));
   const issues = session?.issues ?? item?.issues ?? [];
   const issueData = useSessionIssues(issues, shown("issue"));
-  const { docs, activePath, opened } = useDocs(sessionId);
+  const { docs, activePath, opened, openedBy } = useDocs(sessionId);
   const activeDoc = docs.find((doc) => doc.path === activePath) ?? null;
-  // A markdown link clicked in the chat brings Docs forward, as in a session.
-  // The counter is global, so only a click that left this Atom a doc counts.
+  // A markdown link clicked in this Atom's chat brings Docs forward, as in a
+  // session; a click anywhere else is another rail's.
   const lastOpened = useRef(opened);
   useEffect(() => {
-    if (opened === lastOpened.current) return;
+    const last = lastOpened.current;
     lastOpened.current = opened;
-    if (docs.length) onDock((d) => showAtomTab(d, "docs"));
-  }, [opened, docs.length, onDock]);
+    if (openIsFor(last, { opened, openedBy }, (sid) => sid === sessionId)) onDock((d) => showAtomTab(d, "docs"));
+  }, [opened, openedBy, sessionId, onDock]);
 
   const { subagents, commandTaskIds, resultByCallId, todos } = useMemo(
     () => buildTranscript(events, pane.busy, pane.liveTaskIds),
@@ -135,6 +137,41 @@ export default function AtomTools({
     : dock.active === "issue" ? { onRefresh: issueData.refresh, loading: issueData.loading }
     : dock.active === "docs" && activeDoc ? { onRefresh: () => refreshActiveDoc(sessionId), loading: activeDoc.body.status === "loading" }
     : null;
+
+  // The session rail's chords, aimed at this pane. The Atom page suspends the
+  // shell's, so these and the ones inside the pane (`PageHotkeys`) are what
+  // answer while it is up; each listens only while its target is on screen.
+  const browserTabs = useBrowserTabs(sessionId);
+  const blankTabs = useBlankTabs(sessionId);
+  const pendingTab = blankTabs.active !== null;
+  const gates = atomChordGates({
+    visible, dock, browserPages: browserTabs?.length ?? 0, blankTab: pendingTab, docOpen: !!activeDoc,
+  });
+  useHotkey("terminal.toggle", () => onDock(toggleAtomTerminal), { enabled: gates.terminal, platformOnly: true, page: true });
+  useHotkey("tab.close", () => {
+    if (blankTabs.active !== null) return closeBlankTab(sessionId, blankTabs.active);
+    const lit = browserTabs?.find((tab) => tab.active);
+    if (lit) void closeTab(sessionId, lit.id);
+  }, { enabled: gates.closeBrowserTab, page: true });
+  const stepBrowserTab = (delta: number) => {
+    if (!browserTabs) return;
+    const from = pendingTab ? browserTabs.length : browserTabs.findIndex((tab) => tab.active);
+    const next = browserTabs[from + delta];
+    if (!next) return;
+    if (pendingTab) setPendingTab(sessionId, false);
+    if (!next.active) void activateTab(sessionId, next.id);
+  };
+  const browserStep = { enabled: gates.stepBrowser, skipInTextField: true, page: true };
+  useHotkey("subtab.prev", () => stepBrowserTab(-1), browserStep);
+  useHotkey("subtab.next", () => stepBrowserTab(1), browserStep);
+  useHotkey("panel.refresh", () => {
+    if (gates.stepBrowser) {
+      if (!pendingTab && browserTabs?.some((tab) => tab.active)) void navigate(sessionId, "reload");
+      return;
+    }
+    refresh?.onRefresh();
+  }, { enabled: gates.refresh, page: true });
+  useHotkey("doc.save", () => saveActiveDoc(sessionId), { enabled: gates.saveDoc, page: true });
 
   const body = (tab: PanelTab): ReactNode => {
     switch (tab) {
@@ -168,7 +205,7 @@ export default function AtomTools({
   };
 
   return (
-    <>
+    <PageHotkeys.Provider value={true}>
       <Suspense fallback={null}>
         <TerminalPane
           sessionId={sessionId}
@@ -212,6 +249,6 @@ export default function AtomTools({
           <Suspense fallback={null}>{body(tab)}</Suspense>
         </SessionToolBody>
       ))}
-    </>
+    </PageHotkeys.Provider>
   );
 }

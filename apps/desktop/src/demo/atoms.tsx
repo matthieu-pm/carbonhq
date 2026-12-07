@@ -205,11 +205,9 @@ function Demo() {
   const atom = inventory.atoms.find(a => a.id === selected) ?? inventory.atoms[0];
   const [collapsed, setCollapsed] = useLocalStorage("ade.sidebarCollapsed", false);
   const favorites = useAtomFavorites();
-  const [detailsOpen, setDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
-  const docks = useAtomDocks(detailsOpen);
-  const dock = atom ? docks.dockFor(atom.id) : null;
-  const changeDock = (update: (dock: AtomDock) => AtomDock) => atom && docks.change(atom.id, update);
-  useEffect(() => { if (dock) setDetailsOpen(dock.open); }, [dock?.open]);
+  const docks = useAtomDocks();
+  const dock = atom ? docks.dockFor(atom) : null;
+  const changeDock = (update: (dock: AtomDock) => AtomDock) => atom && docks.change(atom, update);
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const toggleSidebar = () => setCollapsed(open => !open);
   const toggleDetails = () => changeDock(toggleAtomDetails);
@@ -223,6 +221,10 @@ function Demo() {
     if (command === "atom_set_look" && typeof args.look === "string") {
       const look = args.look;
       setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, look } : atom));
+    }
+    // A reset is a new chat for the same Atom, as `atoms::reset` does it.
+    if (command === "atom_reset") {
+      setAtoms((prev) => prev.map((atom) => atom.id === args.id ? { ...atom, sessionId: crypto.randomUUID() } : atom));
     }
     log.push(`${command} ${JSON.stringify(args)}`);
     setLines([...log]);
@@ -260,7 +262,7 @@ function Demo() {
               </div>
             }
             terminal={atom && dock && (
-              <AtomTools key={atom.id} atom={atom} dock={dock} onDock={changeDock}
+              <AtomTools key={`${atom.id}:${atom.sessionId}`} atom={atom} dock={dock} onDock={changeDock}
                 pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
                 item={null} rail={rail} visible projects={[]} onStopTask={openSession} onUnlinkIssue={() => {}}
                 details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.open && dock.active === "atom"} agents={["claude_code","codex","grok"]} presence={preview} favorite={favorites.favorites.includes(atom.id)} onToggleFavorite={() => favorites.toggle(atom.id)} act={act} onOpenSession={openSession} />} />

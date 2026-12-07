@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomDockOf, closeAtomTab, newAtomDock, reconcileAtomTerminals,
-  showAtomTab, toggleAtomDetails, toggleAtomPane, updateAtomDocks,
+  ATOM_TOOL_BUTTONS, ATOM_TOOLS, atomChordGates, atomDockOf, closeAtomTab, newAtomDock as fresh, reconcileAtomTerminals,
+  rememberOpen, showAtomTab, toggleAtomDetails, toggleAtomPane, toggleAtomTerminal, updateAtomDocks,
 } from "./atomDock";
+
+const newAtomDock = (open: boolean) => fresh("s1", open);
 
 describe("Atom tool rail", () => {
   it("offers every session tool, with the Atom tab first", () => {
@@ -15,7 +17,8 @@ describe("Atom tool rail", () => {
   });
 
   it("opens on the Atom tab by default", () => {
-    expect(newAtomDock(true)).toEqual({ open: true, active: "atom", side: [], terminals: false });
+    expect(newAtomDock(true)).toEqual({ session: "s1", open: true, active: "atom", side: [], terminals: false });
+    expect(fresh("s1").open).toBe(true);
     expect(newAtomDock(false).active).toBe("atom");
   });
 
@@ -62,16 +65,90 @@ describe("Atom tool rail", () => {
 });
 
 describe("per-Atom panes", () => {
+  const a = { id: "a", sessionId: "sa" };
+  const b = { id: "b", sessionId: "sb" };
+  const c = { id: "c", sessionId: "sc" };
+
+  it("opens an Atom with no saved state, on its Atom tab", () => {
+    expect(atomDockOf({}, a, {})).toEqual({ session: "sa", open: true, active: "atom", side: [], terminals: false });
+  });
+
+  it("opens an untouched Atom even after another was closed", () => {
+    const all = updateAtomDocks({}, a, toggleAtomPane, {});
+    expect(atomDockOf(all, a, {}).open).toBe(false);
+    expect(atomDockOf(all, b, rememberOpen({}, all)).open).toBe(true);
+  });
+
+  it("reopens each Atom as it was last left, after a relaunch", () => {
+    const all = updateAtomDocks({}, a, toggleAtomPane, {});
+    const saved = rememberOpen({}, all);
+    expect(saved).toEqual({ a: false });
+    expect(atomDockOf({}, a, saved).open).toBe(false);
+    expect(atomDockOf({}, b, saved).open).toBe(true);
+  });
+
   it("keeps each Atom's pane apart", () => {
-    let all = updateAtomDocks({}, "a", (d) => showAtomTab(d, "browser"), true);
-    all = updateAtomDocks(all, "b", toggleAtomPane, true);
-    expect(atomDockOf(all, "a", true)).toMatchObject({ open: true, active: "browser" });
-    expect(atomDockOf(all, "b", true)).toMatchObject({ open: false, active: "atom" });
-    expect(atomDockOf(all, "c", false)).toEqual(newAtomDock(false));
+    let all = updateAtomDocks({}, a, (d) => showAtomTab(d, "browser"), {});
+    all = updateAtomDocks(all, b, toggleAtomPane, {});
+    expect(atomDockOf(all, a, {})).toMatchObject({ open: true, active: "browser" });
+    expect(atomDockOf(all, b, {})).toMatchObject({ open: false, active: "atom" });
+    expect(atomDockOf(all, c, {})).toEqual(fresh("sc"));
+  });
+
+  it("drops the old chat's shells when a reset gives the Atom a new chat", () => {
+    let all = updateAtomDocks({}, a, (d) => showAtomTab(showAtomTab(d, "docs"), "terminal"), {});
+    expect(atomDockOf(all, a, {})).toMatchObject({ active: "terminal", terminals: true });
+    const reset = { id: "a", sessionId: "sa2" };
+    expect(atomDockOf(all, reset, {})).toEqual({ session: "sa2", open: true, active: "atom", side: ["docs"], terminals: false });
+    all = updateAtomDocks(all, reset, toggleAtomPane, {});
+    expect(all.a).toMatchObject({ session: "sa2", open: false, terminals: false });
+  });
+
+  it("keeps the lit tool tab and the pane's open state across a reset", () => {
+    const all = updateAtomDocks({}, a, (d) => toggleAtomPane(showAtomTab(d, "browser")), {});
+    expect(atomDockOf(all, { id: "a", sessionId: "sa2" }, {})).toMatchObject({ open: false, active: "browser" });
   });
 
   it("returns the same record when nothing changed", () => {
-    const all = updateAtomDocks({}, "a", (d) => d, true);
-    expect(updateAtomDocks(all, "a", (d) => d, true)).toBe(all);
+    const all = updateAtomDocks({}, a, (d) => d, {});
+    expect(updateAtomDocks(all, a, (d) => d, {})).toBe(all);
+    const saved = rememberOpen({}, all);
+    expect(rememberOpen(saved, all)).toBe(saved);
+  });
+});
+
+describe("the Atom rail's shortcuts", () => {
+  const gates = (dock: ReturnType<typeof newAtomDock>, rest: Partial<Parameters<typeof atomChordGates>[0]> = {}) =>
+    atomChordGates({ visible: true, dock, browserPages: 0, blankTab: false, docOpen: false, ...rest });
+
+  it("toggles the shells from anywhere on the page", () => {
+    const shells = toggleAtomTerminal(newAtomDock(false));
+    expect(shells).toMatchObject({ open: true, active: "terminal", terminals: true });
+    expect(toggleAtomTerminal(shells)).toMatchObject({ open: false, active: "terminal" });
+    expect(toggleAtomTerminal(showAtomTab(shells, "docs"))).toMatchObject({ open: true, active: "terminal" });
+  });
+
+  it("listens for the terminal chord even with the pane hidden, and for nothing under settings", () => {
+    expect(gates(newAtomDock(false))).toEqual({
+      terminal: true, refresh: false, closeBrowserTab: false, stepBrowser: false, saveDoc: false,
+    });
+    const busy = showAtomTab(newAtomDock(true), "browser");
+    expect(Object.values(gates(busy, { visible: false, browserPages: 2, docOpen: true })).some(Boolean)).toBe(false);
+  });
+
+  it("closes and steps browser pages only while the browser is lit", () => {
+    const browser = showAtomTab(newAtomDock(true), "browser");
+    expect(gates(browser, { browserPages: 2 })).toMatchObject({ closeBrowserTab: true, stepBrowser: true, refresh: true });
+    expect(gates(browser)).toMatchObject({ closeBrowserTab: false, stepBrowser: true });
+    expect(gates(browser, { blankTab: true }).closeBrowserTab).toBe(true);
+    expect(gates(showAtomTab(browser, "docs"), { browserPages: 2 })).toMatchObject({ closeBrowserTab: false, stepBrowser: false });
+    expect(gates(toggleAtomPane(browser), { browserPages: 2 })).toMatchObject({ closeBrowserTab: false, stepBrowser: false });
+  });
+
+  it("saves a doc only while one is lit in Docs", () => {
+    const docs = showAtomTab(newAtomDock(true), "docs");
+    expect(gates(docs, { docOpen: true }).saveDoc).toBe(true);
+    expect(gates(docs).saveDoc).toBe(false);
+    expect(gates(showAtomTab(docs, "pr"), { docOpen: true }).saveDoc).toBe(false);
   });
 });

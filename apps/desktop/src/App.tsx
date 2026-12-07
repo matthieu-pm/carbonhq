@@ -171,7 +171,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { attachmentKey, clearAttachments, pickAttachments, restoreAttachments } from "@/hooks/useAttachments";
 import { addAnnotations, restoreAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { useCodeTheme } from "@/hooks/useCodeTheme";
-import { refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
+import { openIsFor, refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
 import { closeFile, linkCanvas, useOpenFiles } from "@/hooks/useOpenFiles";
 import { useFullscreen } from "@/hooks/useFullscreen";
 import { useGlass } from "@/hooks/useGlass";
@@ -747,6 +747,7 @@ function App() {
   // Atom chats and their tasks live on the active side, whichever side the sidebar shows.
   const atomItems = indexSide === false ? sessionIndexItems : atoms.active;
   const atomSessionKey = (atoms.inventory?.atoms ?? []).map((a) => a.sessionId).join("\n");
+  const atomSessionIds = useMemo(() => new Set(atomSessionKey.split("\n").filter(Boolean)), [atomSessionKey]);
   useEffect(() => {
     setQuietSessions(atomSessionKey.split("\n").filter(Boolean));
     // The setter writes a ref; the key is what changes.
@@ -755,15 +756,11 @@ function App() {
   const [selectedAtomId, setSelectedAtomId] = useLocalStorage<string | null>("carbon.atoms.selected", null);
   const shownAtom = atoms.inventory?.atoms.find((a) => a.id === selectedAtomId) ?? atoms.inventory?.atoms[0] ?? null;
   const atomFavorites = useAtomFavorites();
-  const [atomDetailsOpen, setAtomDetailsOpen] = useLocalStorage("carbon.atoms.detailsOpen", false);
-  // Each Atom's side pane is its own, like a session's; one never seen opens
-  // the way the last one was left.
-  const atomDocks = useAtomDocks(atomDetailsOpen);
-  const shownAtomDock = shownAtom ? atomDocks.dockFor(shownAtom.id) : null;
-  const changeAtomDock = (update: (dock: AtomDock) => AtomDock) => shownAtom && atomDocks.change(shownAtom.id, update);
-  useEffect(() => {
-    if (shownAtomDock) setAtomDetailsOpen(shownAtomDock.open);
-  }, [shownAtomDock?.open]);
+  // Each Atom's side pane is its own, like a session's, and opens until the
+  // reader closes that Atom's.
+  const atomDocks = useAtomDocks();
+  const shownAtomDock = shownAtom ? atomDocks.dockFor(shownAtom) : null;
+  const changeAtomDock = (update: (dock: AtomDock) => AtomDock) => shownAtom && atomDocks.change(shownAtom, update);
   const toggleAtomDetails = () => changeAtomDock(atomDetailsToggled);
   useHotkey("panel.toggle", () => changeAtomDock(toggleAtomPane), { enabled: atomsOpen && !settingsOpen && !!shownAtom, page: true });
   const [atomPicks, setAtomPicks] = useState<Record<string, CanvasPick>>({});
@@ -1482,7 +1479,7 @@ function App() {
 
   // Read here rather than in the panel, for the PR tab's reason: the row has to
   // know whether the tab exists before that tab has ever been drawn.
-  const { docs, activePath: activeDocPath, opened: docsOpened } = useDocs(selectedSessionId);
+  const { docs, activePath: activeDocPath, opened: docsOpened, openedBy: docsOpenedBy } = useDocs(selectedSessionId);
   // The counter brings the view forward; the active path is what ⌘W closes.
   // Which files are open past that is the view's own business, where a doc's
   // tab row has to exist in the panel before the panel is drawn.
@@ -2087,12 +2084,14 @@ function App() {
   // is already open leaves the list unchanged and still has to bring the pane
   // forward.
   //
+  // An Atom's own rail answers a link in its chat, so one opened there leaves
+  // this session's pane alone.
   const lastOpened = useRef(docsOpened);
   useEffect(() => {
-    if (docsOpened === lastOpened.current) return;
+    const last = lastOpened.current;
     lastOpened.current = docsOpened;
-    showPanel("docs");
-  }, [docsOpened, showPanel]);
+    if (openIsFor(last, { opened: docsOpened, openedBy: docsOpenedBy }, (sid) => !atomSessionIds.has(sid))) showPanel("docs");
+  }, [docsOpened, docsOpenedBy, atomSessionIds, showPanel]);
 
   // The same signal for the other half of a file link: a path that is not
   // markdown opens in the Files view, which is a whole column rather than a
@@ -3887,7 +3886,10 @@ function App() {
         </div>
       }
       terminal={atomsOpen && shownAtom && shownAtomDock ? (
-        <AtomTools key={shownAtom.id} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
+        <AtomTools
+          // Per chat, not per Atom: a reset is a new chat, and the pane's shells
+          // and tool bodies are the old one's.
+          key={`${shownAtom.id}:${shownAtom.sessionId}`} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
           pane={paneState(shownAtom.sessionId)} item={atomItems.find((i) => i.sessionId === shownAtom.sessionId) ?? null}
           rail={sideRail} visible={!settingsOpen} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)} onUnlinkIssue={unlinkIssue}
