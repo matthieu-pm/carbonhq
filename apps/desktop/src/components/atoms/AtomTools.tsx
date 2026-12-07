@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import type { AgentEvent, Project, SessionIndexItem } from "@/types/events";
 import AtomAvatar from "./AtomAvatar";
 import {
-  ATOM_TOOLS, ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, expandAtomTab, expandAtomTerminal,
+  ATOM_TOOLS, ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, expandAtomTab, expandAtomTerminal, hasViews,
   reconcileAtomTerminals, returnAtomTab, showAtomTab, showAtomTool, toggleAtomTerminal,
   type AtomDock, type AtomPaneTab, type AtomTool,
 } from "./atomDock";
@@ -79,7 +79,7 @@ function Empty({ children }: { children: ReactNode }) {
 
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
-  atom, dock, onDock, pane, item, rail, mainHost, visible, details, projects, onStopTask, onUnlinkIssue,
+  atom, dock, onDock, pane, item, rail, mainHost, viewsHost, visible, details, projects, onStopTask, onUnlinkIssue,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -91,6 +91,9 @@ export default function AtomTools({
   /// Where the pane's tab row is drawn, in the titlebar over the pane.
   rail: HTMLDivElement | null;
   mainHost: HTMLDivElement | null;
+  /// Where the views row is drawn: the titlebar, after the conversation tabs,
+  /// so the page keeps one row of tabs.
+  viewsHost: HTMLDivElement | null;
   /// The page is on screen, so the pane may be.
   visible: boolean;
   /// The Atom tab's body.
@@ -261,8 +264,9 @@ export default function AtomTools({
           }}
         />
       </Suspense>
-      {mainHost && createPortal(<>
-        <div className={cn("h-10 shrink-0 items-center gap-2 px-3", dock.full.length || dock.fullTerminals.length ? "flex" : "hidden")}>
+      {viewsHost && createPortal(
+        <div className={cn("min-w-fit flex-1 items-center gap-2", hasViews(dock) ? "flex" : "hidden")}>
+          <span aria-hidden className="h-4 w-px shrink-0 bg-hairline" />
           <ViewTabs active={visible} sessionId={sessionId} title="Chat" tab={mainTab === "atom" ? null : mainTab}
             bare label="Atom views" stepChords={false} filesEnabled={false} working={pane.busy} designCanvas={canvas}
             fullTools={dock.full.filter((tab) => tab !== "atom")}
@@ -280,7 +284,10 @@ export default function AtomTools({
             if (fullShell) controls.current?.selectSide(fullShell.id);
             onDock((d) => returnAtomTab(d, mainTab));
           }}><Minimize2 />Exit full view</Button>}
-        </div>
+        </div>,
+        viewsHost,
+      )}
+      {mainHost && createPortal(<>
         {fullShell && <div ref={setFullTerminalHost} aria-label={terminalLabel(fullShell)}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background" />}
         {[...tools].map((tab) => (

@@ -129,7 +129,7 @@ import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
-import { atomChordGates, atomCloseOwner, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import { hasViews as atomHasViews, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import AtomTabs from "@/components/atoms/AtomTabs";
 import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
@@ -773,6 +773,7 @@ function App() {
   const shownAtomDock = shownAtom ? atomDocks.dockFor(shownAtom) : null;
   const changeAtomDock = (update: (dock: AtomDock) => AtomDock) => shownAtom && atomDocks.change(shownAtom, update);
   const [atomMainHost, setAtomMainHost] = useState<HTMLDivElement | null>(null);
+  const [atomViewsHost, setAtomViewsHost] = useState<HTMLDivElement | null>(null);
   const atomFullView = !!shownAtomDock && shownAtomDock.main !== "chat";
   const toggleAtomDetails = () => changeAtomDock(atomDetailsToggled);
   useHotkey("panel.toggle", () => changeAtomDock(toggleAtomPane), { enabled: atomsOpen && !settingsOpen && !!shownAtom, page: true });
@@ -2856,29 +2857,19 @@ function App() {
   const issueTabClosable = issuesOpen && !spacesOpen && issueTabs.tabs.length > 1;
   const rowTabOnScreen =
     fullBrowserOpen || (!issuesOpen && !!selectedSessionId && viewTab !== "chat");
-  // A view tab of the task on screen closes first, the way it does in the
-  // Tasks view; past that, ⌘W closes the conversation tab.
-  const atomTabClosable = atomsOpen && !settingsOpen && atomTabs.tabs.length > 1 && !!litAtomTab;
-  const closeLitAtomTab = () => litAtomTab && closeAtomConversation(litAtomTab);
-  // Read the way `AtomTools` reads it, so the two agree on who takes ⌘W.
-  const atomBrowserTabs = useBrowserTabs(shownAtom?.sessionId ?? null);
-  const atomBlankTabs = useBlankTabs(shownAtom?.sessionId ?? "");
-  const atomBrowserClosable = !!shownAtomDock && atomChordGates({
-    visible: atomsOpen && !settingsOpen, dock: shownAtomDock, browserPages: atomBrowserTabs?.length ?? 0,
-    blankTab: atomBlankTabs.active !== null, docOpen: false,
-  }).closeBrowserTab;
-  const atomCloser = atomCloseOwner(atomBrowserClosable, atomChatOpen && atomTabClosable);
+  // Only a task tab closes: the one Atom tab never does. On an Atom's chat
+  // ⌘W is the Atom's own — its views here, its Browser in `AtomTools`, whose
+  // gate never holds while a view is up — so one press closes one thing.
+  const atomTaskClosable = atomsOpen && !settingsOpen && litAtomTab?.kind === "task";
   const atomFullClosable = atomChatOpen && !settingsOpen && atomFullView;
-  useHotkey("tab.close", () => {
-    if (atomFullClosable) closeActiveTab();
-    else closeLitAtomTab();
-  }, { enabled: atomFullClosable || atomCloser === "conversation", page: true });
+  useHotkey("tab.close", closeActiveTab, { enabled: atomFullClosable, page: true });
   const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);
   const closeTabOrPane = () => {
     if (issueTabClosable) return editIssueTabs((s) => closeIssueTab(s, s.active));
-    // A task tab's own Browser goes first, as an Atom's does on its chat.
-    if (atomCloseOwner(browserCloseTarget, atomTabClosable && !rowTabOnScreen && !fileShown) === "conversation") {
-      return closeLitAtomTab();
+    // The task's own Browser and view tabs close first, as in the Tasks view;
+    // past them, ⌘W closes the task tab.
+    if (atomTaskClosable && litAtomTab && !browserCloseTarget && !rowTabOnScreen && !fileShown) {
+      return closeAtomConversation(litAtomTab);
     }
     // The row's own close, so the chord lands where the cross would — and
     // reaches the Files and Diff tabs themselves once nothing is open in them.
@@ -2894,7 +2885,7 @@ function App() {
   // the app never had.
   const hasCloseTarget =
     issueTabClosable ||
-    atomTabClosable ||
+    atomTaskClosable ||
     rowTabOnScreen ||
     fileShown ||
     browserCloseTarget ||
@@ -3815,9 +3806,10 @@ function App() {
     ? atoms.inventory?.atoms.find((a) => a.sessionId === atomItems.find((i) => i.sessionId === atomTaskId)?.parentSessionId)
     : undefined;
   const atomList = <AtomList {...atomPageProps} currentId={atomTaskParent?.id ?? null} />;
-  // The titlebar on the Tasks page; over the task on an Atom task tab, the
-  // titlebar holding the conversation strip there.
+  // The titlebar on the Tasks page; after the conversation tabs on an Atom
+  // task tab, as the Atom's own views are on its chat.
   const sessionTabs = sessionTabsPlace(atomsOpen, litAtomTab);
+  const atomViewsShown = sessionTabs === "beside" || (atomChatOpen && !!shownAtomDock && atomHasViews(shownAtomDock));
   const sessionViewTabs: Omit<ComponentProps<typeof ViewTabs>, "active"> = {
     sessionId: browserSessionId,
     title: viewTitle,
@@ -3958,7 +3950,20 @@ function App() {
           <AtomTabs state={atomTabs} atoms={atoms.inventory?.atoms ?? []} items={atomItems}
             presence={(atom) => atomPresence(atomStatus(atom.sessionId), !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), atomTasks(atom))}
             running={(id) => atomStatus(id) === "in_progress"}
-            visible={atomsOpen && !settingsOpen} onPick={pickAtomTab} onClose={closeAtomConversation} alignX={tabsStart} />
+            visible={atomsOpen && !settingsOpen} onPick={pickAtomTab} onClose={closeAtomConversation} alignX={tabsStart}
+            fit={atomViewsShown} />
+          {/* The lit conversation's views, in this row rather than one under
+              it: a task's here, an Atom's portalled in by `AtomTools`. ⌘1–9
+              and ⌘⇧[ ] stay with the conversation tabs. */}
+          {sessionTabs === "beside" && !settingsOpen && (
+            // Never narrower than its tabs' own floors: past that the
+            // conversation tabs give way, or the lit view's tab would vanish.
+            <div className="flex min-w-fit flex-1 items-center gap-2">
+              <span aria-hidden className="h-4 w-px shrink-0 bg-hairline" />
+              <ViewTabs {...sessionViewTabs} title="Chat" active bare stepChords={false} />
+            </div>
+          )}
+          <div ref={setAtomViewsHost} className="contents" />
           {pagesEnabled && (
             <SpaceTabs state={spaceTabs} projects={projects} active={spacesOpen && !settingsOpen}
               onClose={(id) => spaceTabCloser.current(id)}
@@ -4039,7 +4044,7 @@ function App() {
           // and tool bodies are the old one's.
           key={`${shownAtom.id}:${shownAtom.sessionId}`} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
           pane={paneState(shownAtom.sessionId)} item={atomItems.find((i) => i.sessionId === shownAtom.sessionId) ?? null}
-          rail={sideRail} mainHost={atomMainHost} visible={!settingsOpen} projects={projects}
+          rail={sideRail} mainHost={atomMainHost} viewsHost={atomViewsHost} visible={!settingsOpen} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)} onUnlinkIssue={unlinkIssue}
           details={
             <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
@@ -4141,11 +4146,6 @@ function App() {
       {/* Hidden rather than unmounted, like everything else in this column:
           the list, its filters and its scroll survive a trip into a session and
           back, which is the trip this page exists to make. */}
-      {sessionTabs === "column" && (
-        <div className="flex h-10 shrink-0 items-center px-3">
-          <ViewTabs {...sessionViewTabs} active={!settingsOpen} bare stepChords={false} />
-        </div>
-      )}
       <TabBody active={issuesOpen}>
         <MountOnce when={issuesOpen}>
         {/* Every tab stays mounted and hides, so each list keeps its query
