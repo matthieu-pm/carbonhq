@@ -50,6 +50,7 @@ import { useCanvasActivity } from "@/lib/canvasActivity";
 import type { CanvasFile } from "@/lib/canvasFile";
 import { tabLabels } from "@/lib/fileTree";
 import {
+  conversationAt,
   markClosedSlot,
   moveKey,
   popClosedTab,
@@ -106,7 +107,21 @@ type Item = {
   fixed?: boolean;
   rename?: Rename;
   overlay?: React.ReactNode;
+  /// Another conversation's tab sharing the row (`SiblingTab`).
+  sibling?: boolean;
+  /// Never dragged: the Atom's tab, which leads its row.
+  pinned?: boolean;
 };
+
+/// A tab of another conversation in this row: the Atoms page's Atom and task
+/// tabs around the one on screen. Numbered and stepped with the row's own tabs;
+/// dragging one moves it among the conversations, never among this one's views.
+export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close" | "pinned"> & { key: string };
+
+/// The conversations sharing the row: those drawn before this one's tabs and
+/// those after, and where a dragged one lands, as an index into
+/// `[...before, this, ...after]`.
+export type RowSiblings = { before: SiblingTab[]; after: SiblingTab[]; move: (key: string, to: number) => void };
 
 /// The titlebar as a browser's tab strip.
 ///
@@ -135,6 +150,9 @@ export default function ViewTabs({
   designCanvas,
   bare = false,
   stepChords = true,
+  siblings,
+  chatIcon,
+  closeChat,
   fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal, addTerminal,
 }: {
   active?: boolean;
@@ -154,6 +172,12 @@ export default function ViewTabs({
   /// strip, which keeps them so the chords move between conversations the same
   /// way from an Atom's chat and from a task.
   stepChords?: boolean;
+  /// Other conversations drawn in this same row, as on the Atoms page.
+  siblings?: RowSiblings;
+  /// The chat tab's own mark and close, where it stands for a conversation
+  /// rather than for this session's chat view: an Atom, or a task on its page.
+  chatIcon?: React.ReactNode;
+  closeChat?: () => void;
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
   closeTerminal: (id: string) => void;
@@ -216,11 +240,12 @@ export default function ViewTabs({
         working && tab !== "chat" ? (
           <Orb state="working" label="Working" size={16} />
         ) : (
-          <ChatBubbleOvalLeftIcon className={MARK} />
+          chatIcon ?? <ChatBubbleOvalLeftIcon className={MARK} />
         ),
       label: title,
       active: tab === "chat",
       pick: () => onChange("chat"),
+      close: closeChat,
       rename,
     },
     ...(extraTab ? [extraTab] : []),
@@ -309,19 +334,22 @@ export default function ViewTabs({
   ]);
   orders.set(sessionId, order);
   const items = order.map((key) => byKey.get(key)!);
+  const asItem = (tab: SiblingTab): Item => ({ ...tab, key: `conv:${tab.key}`, active: false, sibling: true });
+  const before = (siblings?.before ?? []).map(asItem);
+  const row = [...before, ...items, ...(siblings?.after ?? []).map(asItem)];
 
   const drag = useDragReorder(
-    items,
+    row,
     (item) => item.key,
     (item, _, to) => {
-      orders.set(
-        sessionId,
-        moveKey(orders.get(sessionId) ?? order, item.key, to),
-      );
+      if (item.sibling) return siblings?.move(item.key.slice("conv:".length), conversationAt(row, item.key, to));
+      const at = Math.max(0, Math.min(items.length - 1, to - before.length));
+      orders.set(sessionId, moveKey(orders.get(sessionId) ?? order, item.key, at));
       bump();
     },
     "x",
   );
+  const own = drag.shown.filter((item) => !item.sibling);
 
   const lone = drag.shown.length === 1;
 
@@ -332,29 +360,30 @@ export default function ViewTabs({
   // `activateTab` lights its page at once, before Chromium answers.
   const lastRow = useRef<{ keys: TabKey[]; at: number }>({ keys: [], at: -1 });
   const browserUnlit =
-    tab === "browser" && loadedPages !== null && !drag.shown.some((item) => item.active);
+    tab === "browser" && loadedPages !== null && !own.some((item) => item.active);
   useLayoutEffect(() => {
     if (!active) return;
     if (!browserUnlit) {
       lastRow.current = {
-        keys: drag.shown.map((item) => item.key),
-        at: drag.shown.findIndex((item) => item.active),
+        keys: own.map((item) => item.key),
+        at: own.findIndex((item) => item.active),
       };
       return;
     }
     const { keys, at } = lastRow.current;
     const near = [...keys.slice(0, Math.max(at, 0)).reverse(), ...keys.slice(at + 1)];
-    const heir = near.map((key) => drag.shown.find((item) => item.key === key)).find(Boolean);
-    (heir ?? drag.shown[0])?.pick();
+    const heir = near.map((key) => own.find((item) => item.key === key)).find(Boolean);
+    (heir ?? own[0])?.pick();
   });
 
-  // ⌘1–⌘8 by position and ⌘9 the last, every browser's numbering.
-  const pickAt = (i: number) => items[i]?.pick();
-  useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? items.length - 1 : slot), { enabled: active && stepChords });
+  // ⌘1–⌘8 by position and ⌘9 the last, every browser's numbering, across
+  // every conversation the row holds.
+  const pickAt = (i: number) => row[i]?.pick();
+  useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? row.length - 1 : slot), { enabled: active && stepChords });
   // ⌘⇧[ and ⌘⇧], wrapping at the ends the way a browser's do.
   const step = (delta: number) => {
-    const at = items.findIndex((item) => item.active);
-    pickAt((at + delta + items.length) % items.length);
+    const at = row.findIndex((item) => item.active);
+    pickAt((at + delta + row.length) % row.length);
   };
   useHotkey("tab.prev", () => step(-1), { enabled: active && stepChords });
   useHotkey("tab.next", () => step(1), { enabled: active && stepChords });
@@ -388,18 +417,22 @@ export default function ViewTabs({
   // browser does, rather than to whatever its own kind would pick.
   // Closing the last file is the exception: Files takes its slot, so the
   // reader stays in that view. A browser tab simply goes.
+  // Another conversation's tab, or this one's chat standing for it, closes the
+  // conversation, which picks its own heir.
   const closeAt = (i: number) => {
     const item = drag.shown[i];
+    if (item.sibling || item.key === "chat") return item.close?.();
+    const at = own.indexOf(item);
     const last = item.key.startsWith("file:") && files.length === 1;
-    if (item.active && !last) (drag.shown[i - 1] ?? drag.shown[i + 1])?.pick();
+    if (item.active && !last) (own[at - 1] ?? own[at + 1])?.pick();
     item.close?.();
-    markClosedSlot(sessionId, item.key, i);
+    markClosedSlot(sessionId, item.key, at);
   };
 
   useEffect(() => {
     if (!active) return;
     closeActive = () => {
-      const i = drag.shown.findIndex((item) => item.active && item.close);
+      const i = drag.shown.findIndex((item) => item.active && item.close && item.key !== "chat");
       if (i === -1) return false;
       closeAt(i);
       return true;
@@ -436,7 +469,7 @@ export default function ViewTabs({
           // Per session, so a rename left open does not follow the reader.
           // Per session, so a switch remounts the row rather than gliding the
           // lit tab as if the reader had picked one.
-          key={`${item.key}:${sessionId}`}
+          key={item.sibling ? item.key : `${item.key}:${sessionId}`}
           icon={item.icon}
           overlay={item.overlay}
           label={item.label}
@@ -446,7 +479,7 @@ export default function ViewTabs({
           rename={item.rename}
           onClose={item.close && (() => closeAt(i))}
           onDuplicate={item.duplicate}
-          onPointerDown={(e) => drag.start(e, i)}
+          onPointerDown={item.pinned ? undefined : (e) => drag.start(e, i)}
           transform={drag.offset(i)}
           held={drag.drag?.from === i}
           gliding={!!drag.drag && drag.drag.from !== i}

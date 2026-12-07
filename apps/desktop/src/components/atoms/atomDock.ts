@@ -143,10 +143,6 @@ export function atomChordGates({ visible, dock, browserPages, blankTab, docOpen 
   };
 }
 
-/// Whether the Atom's chat has views beside it — a tool or a shell moved to
-/// the main row — and so a views row after the conversation tabs.
-export const hasViews = (dock: AtomDock) => dock.full.length > 0 || dock.fullTerminals.length > 0;
-
 export function toggleAtomPane(dock: AtomDock): AtomDock {
   return { ...dock, open: !dock.open };
 }

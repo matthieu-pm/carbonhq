@@ -53,7 +53,6 @@ export default function TabStrip({
   alignX = 0,
   railInset = false,
   bare = false,
-  fit,
   label,
   children,
 }: {
@@ -67,13 +66,8 @@ export default function TabStrip({
   /// The view strip alone does, as before this row was shared.
   railInset?: boolean;
   /// A plain row of pill tabs inside the sheet rather than a titlebar strip:
-  /// the views of an Atom's chat or task, after the conversation strip.
+  /// the session's own tabs over an Atom task tab, under the conversation strip.
   bare?: boolean;
-  /// Room for this many tabs rather than the rest of the row, so another strip
-  /// can follow it: the Atoms page's conversations, then the lit one's views.
-  /// A count, since every tab is a size container and so the row cannot be
-  /// sized from its content; it still shrinks with the rest when short.
-  fit?: number;
   label?: string;
   children: ReactNode;
 }) {
@@ -166,13 +160,10 @@ export default function TabStrip({
       role="tablist"
       aria-label={label}
       className={cn(
-        "pointer-events-none relative -mr-1 min-w-0 items-center gap-0.5 self-stretch overflow-hidden pr-1 pl-2.5 *:pointer-events-auto",
-        fit ? "flex-initial" : "flex-1",
+        "pointer-events-none relative -mr-1 min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden pr-1 pl-2.5 *:pointer-events-auto",
         visible ? "flex" : "hidden",
       )}
       style={{
-        // A tab's `basis-44` and the row's `gap-0.5` and padding.
-        flexBasis: fit ? `calc(${fit} * 11.125rem + 0.75rem)` : undefined,
         marginLeft:
           alignX > 0
             ? railInset

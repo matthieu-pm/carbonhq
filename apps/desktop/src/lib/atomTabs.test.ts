@@ -14,6 +14,9 @@ import {
   reconcileAtomTabs,
   lendSelection,
   liveTaskTabs,
+  moveTaskTab,
+  rowAtom,
+  rowTasks,
   sessionTabsPlace,
   settleLoan,
   type AtomTabsState,
@@ -225,11 +228,11 @@ describe("the Tasks page's selection", () => {
 });
 
 describe("the session's view tabs", () => {
-  it("sit in the titlebar on the Tasks page and beside the conversation tabs on a task tab", () => {
+  it("are the titlebar's row on the Tasks page and on a task tab, never on an Atom's chat", () => {
     const task = openTaskTab(EMPTY_ATOM_TABS, "t1");
     const atom = openAtomTab(EMPTY_ATOM_TABS, "a");
     expect(sessionTabsPlace(false, activeAtomTab(task))).toBe("titlebar");
-    expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("beside");
+    expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("titlebar");
     expect(sessionTabsPlace(true, activeAtomTab(atom))).toBe("none");
     expect(sessionTabsPlace(true, null)).toBe("none");
   });
@@ -284,5 +287,52 @@ describe("stepping back to the Tasks page during a loan", () => {
     expect(returnsToLoan(null, "t1", null)).toBe(false);
     expect(returnsToLoan(draftLoan, "other", null)).toBe(false);
     expect(returnsToLoan({ from: { session: "s1", draft: null }, task: "t1" }, "t1", "s2")).toBe(false);
+  });
+});
+
+describe("each Atom's row", () => {
+  it("opens a task in its Atom's row, switching the Atom tab to it", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1", "b");
+    expect(rowAtom(s)).toBe("b");
+    expect(s.active).toBe("task:t1");
+    expect(s.tabs).toContainEqual({ kind: "task", id: "task:t1", sessionId: "t1", atomId: "b" });
+    // Lit again later, it brings its own Atom back.
+    s = openAtomTab(s, "a");
+    s = openTaskTab(s, "t1");
+    expect(rowAtom(s)).toBe("b");
+  });
+
+  it("shows only the Atom's own tasks, with an unowned old tab going by its starter", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1", "a");
+    s = openTaskTab(s, "t2", "b");
+    s = { ...s, tabs: [...s.tabs, { kind: "task", id: "task:old", sessionId: "old" }] };
+    const owner = (id: string) => (id === "old" ? "a" : null);
+    expect(rowTasks(s, "a", owner).map((t) => t.sessionId)).toEqual(["t1", "old"]);
+    expect(rowTasks(s, "b", owner).map((t) => t.sessionId)).toEqual(["t2"]);
+    expect(rowTasks(s, "b", () => null).map((t) => t.sessionId)).toEqual(["t2", "old"]);
+  });
+
+  it("moves a task among its row and leaves other rows' tabs in place", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1", "a");
+    s = openTaskTab(s, "x", "b");
+    s = openTaskTab(s, "t2", "a");
+    s = openTaskTab(s, "t3", "a");
+    const before = ids(s);
+    const row = rowTasks(s, "a", () => null).map((t) => t.sessionId);
+    const first = moveTaskTab(s, row, "t3", 0);
+    expect(rowTasks(first, "a", () => null).map((t) => t.sessionId)).toEqual(["t3", ...row.filter((id) => id !== "t3")]);
+    expect(ids(first).indexOf("task:x")).toBeGreaterThan(-1);
+    const back = moveTaskTab(first, rowTasks(first, "a", () => null).map((t) => t.sessionId), "t3", 99);
+    expect(rowTasks(back, "a", () => null).map((t) => t.sessionId)).toEqual(row.filter((id) => id !== "t3").concat("t3"));
+    expect(moveTaskTab(s, row, "missing", 0)).toBe(s);
+    expect(ids(s)).toEqual(before);
+  });
+
+  it("keeps a task's Atom through a save", () => {
+    const s = openTaskTab(openAtomTab(EMPTY_ATOM_TABS, "a"), "t1", "a");
+    expect(coerceAtomTabs(JSON.parse(JSON.stringify(s)))).toEqual(s);
   });
 });

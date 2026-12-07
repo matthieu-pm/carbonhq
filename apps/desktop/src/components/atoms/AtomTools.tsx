@@ -5,7 +5,7 @@ import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToolTab";
-import ViewTabs from "@/components/layout/ViewTabs";
+import ViewTabs, { type RowSiblings } from "@/components/layout/ViewTabs";
 import MorePanel from "@/components/MorePanel";
 import PlanPanel from "@/components/PlanPanel";
 import { PANEL_LABELS, type PanelTab } from "@/components/RightPanel";
@@ -22,15 +22,14 @@ import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { isTerminalView, terminalLabel, terminalView } from "@/lib/sessionDock";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
-import { cn } from "@/lib/utils";
 import type { AgentEvent, Project, SessionIndexItem } from "@/types/events";
 import AtomAvatar from "./AtomAvatar";
 import {
-  ATOM_TOOLS, ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, expandAtomTab, expandAtomTerminal, hasViews,
+  ATOM_TOOLS, ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, expandAtomTab, expandAtomTerminal,
   reconcileAtomTerminals, returnAtomTab, showAtomTab, showAtomTool, toggleAtomTerminal,
   type AtomDock, type AtomPaneTab, type AtomTool,
 } from "./atomDock";
-import type { Atom } from "./types";
+import type { Atom, AtomPresence } from "./types";
 
 const TerminalPane = lazy(() => import("@/components/terminal/TerminalPane"));
 const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
@@ -79,7 +78,7 @@ function Empty({ children }: { children: ReactNode }) {
 
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
-  atom, dock, onDock, pane, item, rail, mainHost, viewsHost, visible, details, projects, onStopTask, onUnlinkIssue,
+  atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask, onUnlinkIssue,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -91,9 +90,14 @@ export default function AtomTools({
   /// Where the pane's tab row is drawn, in the titlebar over the pane.
   rail: HTMLDivElement | null;
   mainHost: HTMLDivElement | null;
-  /// Where the views row is drawn: the titlebar, after the conversation tabs,
-  /// so the page keeps one row of tabs.
+  /// Where the Atom's row is drawn: the titlebar, as a session's row is. Its
+  /// chat tab is the Atom's tab; expanded tools join it as a session's do.
   viewsHost: HTMLDivElement | null;
+  /// The Atom's task tabs, drawn after its own in the same row.
+  siblings?: RowSiblings;
+  alignX?: number;
+  /// What the Atom's tab shows of it: thinking, asking, working.
+  presence?: AtomPresence;
   /// The page is on screen, so the pane may be.
   visible: boolean;
   /// The Atom tab's body.
@@ -265,10 +269,10 @@ export default function AtomTools({
         />
       </Suspense>
       {viewsHost && createPortal(
-        <div className={cn("min-w-fit flex-1 items-center gap-2", hasViews(dock) ? "flex" : "hidden")}>
-          <span aria-hidden className="h-4 w-px shrink-0 bg-hairline" />
-          <ViewTabs active={visible} sessionId={sessionId} title="Chat" tab={mainTab === "atom" ? null : mainTab}
-            bare label="Atom views" stepChords={false} filesEnabled={false} working={pane.busy} designCanvas={canvas}
+        <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+          <ViewTabs active={visible} sessionId={sessionId} title={atom.name} tab={mainTab === "atom" ? null : mainTab}
+            chatIcon={<AtomAvatar look={atom.look} presence={presence} size={16} />} siblings={siblings} alignX={alignX}
+            label={`${atom.name} tabs`} filesEnabled={false} working={pane.busy} designCanvas={canvas}
             fullTools={dock.full.filter((tab) => tab !== "atom")}
             extraTab={detailsFull ? {
               key: "atom", label: "Atom", icon: <AtomAvatar look={atom.look} presence="idle" size={14} />,

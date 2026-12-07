@@ -13,7 +13,9 @@ import { channel } from "@/lib/channel";
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
 
 export type AtomChatTab = { kind: "atom"; id: string; atomId: string };
-export type AtomTaskTab = { kind: "task"; id: string; sessionId: string };
+/// `atomId` is the Atom whose row the task sits in: the one that started it,
+/// else the one on screen when it opened. Absent on a tab an older build saved.
+export type AtomTaskTab = { kind: "task"; id: string; sessionId: string; atomId?: string };
 export type AtomTab = AtomChatTab | AtomTaskTab;
 
 /// `active` is null only while the strip is empty: no Atoms yet, or none read.
@@ -48,14 +50,49 @@ export function openAtomTab(state: AtomTabsState, atomId: string): AtomTabsState
 
 /// Opens a task beside the lit tab, as a browser's link does, or moves to the
 /// tab already showing it: one tab per task, since two composers on one draft
-/// would each send it.
-export function openTaskTab(state: AtomTabsState, sessionId: string): AtomTabsState {
+/// would each send it. The row is its Atom's, so the Atom tab switches to it.
+export function openTaskTab(state: AtomTabsState, sessionId: string, atomId?: string): AtomTabsState {
   const id = taskTabId(sessionId);
-  if (state.tabs.some((t) => t.id === id)) return state.active === id ? state : { ...state, active: id };
-  const at = state.tabs.findIndex((t) => t.id === state.active);
-  const tabs = [...state.tabs];
-  tabs.splice(at === -1 ? tabs.length : at + 1, 0, { kind: "task", id, sessionId });
+  const open = state.tabs.find((t): t is AtomTaskTab => t.id === id);
+  const owner = open ? open.atomId ?? atomId : atomId;
+  let next = state;
+  if (owner && rowAtom(next) !== owner) next = { ...openAtomTab(next, owner), active: next.active };
+  if (open) return next.active === id ? next : { ...next, active: id };
+  const at = next.tabs.findIndex((t) => t.id === next.active);
+  const tabs = [...next.tabs];
+  tabs.splice(at === -1 ? tabs.length : at + 1, 0, { kind: "task", id, sessionId, ...(owner ? { atomId: owner } : {}) });
   return { tabs, active: id };
+}
+
+/// The Atom whose row is up: the one in the Atom tab, lit or not.
+export function rowAtom(state: AtomTabsState): string | null {
+  return state.tabs.find((t): t is AtomChatTab => t.kind === "atom")?.atomId ?? null;
+}
+
+/// The task tabs in an Atom's row, in the strip's order. A tab saved without
+/// its Atom goes by `ownerOf`, the Atom that started it, and with none known
+/// shows in every row rather than in none.
+export function rowTasks(state: AtomTabsState, atomId: string | null, ownerOf: (sessionId: string) => string | null): AtomTaskTab[] {
+  return state.tabs.filter((t): t is AtomTaskTab => {
+    if (t.kind !== "task") return false;
+    const owner = t.atomId ?? ownerOf(t.sessionId);
+    return !owner || owner === atomId;
+  });
+}
+
+/// Moves a task among its row's tasks, `at` counting from the row's first
+/// task. Tabs of other rows keep their places in the strip.
+export function moveTaskTab(state: AtomTabsState, row: readonly string[], sessionId: string, at: number): AtomTabsState {
+  const rest = row.filter((id) => id !== sessionId);
+  if (rest.length === row.length) return state;
+  const to = Math.max(0, Math.min(at, rest.length));
+  const without = state.tabs.filter((t) => t.id !== taskTabId(sessionId));
+  const anchor = to < rest.length
+    ? without.findIndex((t) => t.id === taskTabId(rest[to]))
+    : without.findIndex((t) => t.id === taskTabId(rest[rest.length - 1])) + 1;
+  const tabs = [...without];
+  tabs.splice(anchor, 0, state.tabs.find((t) => t.id === taskTabId(sessionId))!);
+  return tabs.every((t, i) => t === state.tabs[i]) ? state : { ...state, tabs };
 }
 
 /// Closing the lit tab moves to its right-hand neighbour, else its left.
@@ -144,7 +181,8 @@ export function coerceAtomTabs(raw: unknown, legacy: unknown = null): AtomTabsSt
       t.kind === "atom" && typeof t.atomId === "string" && t.atomId
         ? { kind: "atom", id: atomTabId(t.atomId), atomId: t.atomId }
         : t.kind === "task" && typeof t.sessionId === "string" && t.sessionId
-          ? { kind: "task", id: taskTabId(t.sessionId), sessionId: t.sessionId }
+          ? { kind: "task", id: taskTabId(t.sessionId), sessionId: t.sessionId,
+              ...(typeof t.atomId === "string" && t.atomId ? { atomId: t.atomId } : {}) }
           : null;
     if (tab && !kept.some((k) => k.id === tab.id)) kept.push(tab);
   }
@@ -224,11 +262,9 @@ export function giveBack<D>(from: TasksSelection, getDraft: (id: string) => D | 
   return draft ? { kind: "draft", draft } : { kind: "new" };
 }
 
-/// Where the session's own view tabs (Chat, Diff, Files, pages) are drawn: the
-/// titlebar on the Tasks page; on an Atom task tab, in that same row after the
-/// conversation tabs, so the page keeps one row of tabs; and nowhere on an
-/// Atom's chat, whose own views take that place.
-export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "beside" | "none" {
-  if (!atomsOpen) return "titlebar";
-  return lit?.kind === "task" ? "beside" : "none";
+/// Whether the session's own row (Chat, Diff, Files, pages) is the titlebar's:
+/// on the Tasks page, and on an Atom's task tab, where the Atom and its other
+/// tasks join it. On an Atom's chat the Atom's own row takes its place.
+export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "none" {
+  return !atomsOpen || lit?.kind === "task" ? "titlebar" : "none";
 }

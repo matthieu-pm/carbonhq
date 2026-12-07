@@ -158,8 +158,11 @@ export function useHotkey(
 export function useDigitHotkey(
   id: DigitChordId,
   handler: (slot: number) => void,
-  { enabled = true, page = false }: { enabled?: boolean; page?: boolean } = {},
+  { enabled = true, page: ownPage = false }: { enabled?: boolean; page?: boolean } = {},
 ) {
+  // A page's own provider counts, as for `useHotkey`: an Atom's row is a
+  // `ViewTabs` that cannot know it sits on a full-window page.
+  const page = useContext(PageHotkeys) || ownPage;
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
 

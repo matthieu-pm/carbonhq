@@ -129,10 +129,9 @@ import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useAtomFavorites } from "@/components/atoms/useAtomFavorites";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
-import { hasViews as atomHasViews, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import { showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import AtomTabs from "@/components/atoms/AtomTabs";
-import { activeAtomTab, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
+import { activeAtomTab, atomTabId, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, moveTaskTab, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, rowAtom, rowTasks, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type AtomTaskTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
@@ -171,7 +170,10 @@ import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
 import { cycledModels } from "@/lib/starredModels";
-import ViewTabs, { closeActiveTab, type ViewTab } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
+import { ChatBubbleOvalLeftIcon } from "@heroicons/react/16/solid";
+import Orb from "@/components/Orb";
+import AtomAvatar from "@/components/atoms/AtomAvatar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { attachmentKey, clearAttachments, pickAttachments, restoreAttachments } from "@/hooks/useAttachments";
 import { addAnnotations, restoreAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
@@ -1421,9 +1423,20 @@ function App() {
     setOpenDraftId(null);
     if (sessionId !== selectedSessionId) void selectAndLeaveCrew(sessionId);
   };
+  /// The Atom a session belongs to: the one whose chat started it, up the
+  /// parent chain, since a task's own children open on the page too.
+  const ownerAtom = (sessionId: string) => {
+    let id: string | null | undefined = sessionId;
+    for (let hops = 0; id && hops < 6; hops++) {
+      const atom = atoms.inventory?.atoms.find((a) => a.sessionId === id);
+      if (atom) return atom;
+      id = atomItems.find((i) => i.sessionId === id)?.parentSessionId;
+    }
+    return undefined;
+  };
   const pickAtomTab = (tab: AtomTab) => {
     if (tab.kind === "atom") return editAtomTabs((s) => openAtomTab(s, tab.atomId));
-    editAtomTabs((s) => openTaskTab(s, tab.sessionId));
+    editAtomTabs((s) => openTaskTab(s, tab.sessionId, ownerAtom(tab.sessionId)?.id));
     showAtomTask(tab.sessionId);
   };
   const closeAtomConversation = (tab: AtomTab) => {
@@ -1447,7 +1460,8 @@ function App() {
     if (!atomItems.some((i) => i.sessionId === sessionId && !i.archived)) {
       return goToSession(() => void selectAndLeaveCrew(sessionId));
     }
-    editAtomTabs((s) => openTaskTab(s, sessionId));
+    // In its Atom's row; one no Atom started joins the row on screen.
+    editAtomTabs((s) => openTaskTab(s, sessionId, ownerAtom(sessionId)?.id ?? rowAtom(s) ?? undefined));
     showAtomTask(sessionId);
   };
   // The strip follows what exists: a settled or deleted task's tab closes, as
@@ -3801,15 +3815,49 @@ function App() {
     composer: atomComposer,
     onOpenSession: openInAtoms,
   };
-  // A task tab keeps the Atoms list beside it, lit on the Atom that started it.
-  const atomTaskParent = atomTaskId
-    ? atoms.inventory?.atoms.find((a) => a.sessionId === atomItems.find((i) => i.sessionId === atomTaskId)?.parentSessionId)
-    : undefined;
-  const atomList = <AtomList {...atomPageProps} currentId={atomTaskParent?.id ?? null} />;
-  // The titlebar on the Tasks page; after the conversation tabs on an Atom
-  // task tab, as the Atom's own views are on its chat.
+  // The Atom whose row is up, lit or behind one of its tasks. A task tab keeps
+  // the Atoms list beside it, lit on that Atom.
+  const rowAtomShown = atoms.inventory?.atoms.find((a) => a.id === rowAtom(atomTabs));
+  const atomList = <AtomList {...atomPageProps} currentId={rowAtomShown?.id ?? null} />;
+  // One row for the Atom on screen, built as a session's: the Atom's tab is its
+  // chat tab, its expanded tools follow, and its task tabs share the row. On a
+  // task tab the task's own row is the titlebar's, with the Atom and its other
+  // tasks drawn around it.
   const sessionTabs = sessionTabsPlace(atomsOpen, litAtomTab);
-  const atomViewsShown = sessionTabs === "beside" || (atomChatOpen && !!shownAtomDock && atomHasViews(shownAtomDock));
+  const presenceOf = (atom: Atom) =>
+    atomPresence(atomStatus(atom.sessionId), !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), atomTasks(atom));
+  const shownRowTasks = rowTasks(atomTabs, rowAtomShown?.id ?? null, (id) => ownerAtom(id)?.id ?? null);
+  const taskSibling = (tab: AtomTaskTab): SiblingTab => ({
+    key: tab.id,
+    icon: atomStatus(tab.sessionId) === "in_progress"
+      ? <Orb state="working" label="Working" size={16} />
+      : <ChatBubbleOvalLeftIcon className="size-4 shrink-0 text-muted-foreground" />,
+    // Before the index is read, a restored tab has no name yet.
+    label: atomItems.find((i) => i.sessionId === tab.sessionId)?.title || "Task",
+    pick: () => pickAtomTab(tab),
+    close: () => closeAtomConversation(tab),
+  });
+  // The Atom's tab leads its row, so a task lands at `to - 1` among the tasks.
+  const moveRowTask = (key: string, to: number) => {
+    const tab = shownRowTasks.find((t) => t.id === key);
+    if (tab) editAtomTabs((s) => moveTaskTab(s, shownRowTasks.map((t) => t.sessionId), tab.sessionId, to - 1));
+  };
+  const atomRowSiblings: RowSiblings = { before: [], after: shownRowTasks.map(taskSibling), move: moveRowTask };
+  const litTaskAt = shownRowTasks.findIndex((t) => t.sessionId === atomTaskId);
+  const taskRowSiblings: RowSiblings | undefined = atomTaskId && rowAtomShown ? {
+    before: [
+      {
+        key: atomTabId(rowAtomShown.id),
+        icon: <AtomAvatar look={rowAtomShown.look} presence={presenceOf(rowAtomShown)} size={16} />,
+        label: rowAtomShown.name,
+        pick: () => editAtomTabs((s) => openAtomTab(s, rowAtomShown.id)),
+        pinned: true,
+      },
+      ...(litTaskAt === -1 ? shownRowTasks : shownRowTasks.slice(0, litTaskAt)).map(taskSibling),
+    ],
+    after: litTaskAt === -1 ? [] : shownRowTasks.slice(litTaskAt + 1).map(taskSibling),
+    move: moveRowTask,
+  } : undefined;
   const sessionViewTabs: Omit<ComponentProps<typeof ViewTabs>, "active"> = {
     sessionId: browserSessionId,
     title: viewTitle,
@@ -3946,23 +3994,13 @@ function App() {
             {...sessionViewTabs}
             active={sessionTabs === "titlebar" && !fullPageOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
             alignX={tabsStart}
+            {...(atomsOpen && litAtomTab?.kind === "task" ? {
+              siblings: taskRowSiblings,
+              title: atomItems.find((i) => i.sessionId === litAtomTab.sessionId)?.title || "Task",
+              closeChat: () => closeAtomConversation(litAtomTab),
+            } : {})}
           />
-          <AtomTabs state={atomTabs} atoms={atoms.inventory?.atoms ?? []} items={atomItems}
-            presence={(atom) => atomPresence(atomStatus(atom.sessionId), !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), atomTasks(atom))}
-            running={(id) => atomStatus(id) === "in_progress"}
-            visible={atomsOpen && !settingsOpen} onPick={pickAtomTab} onClose={closeAtomConversation} alignX={tabsStart}
-            fit={atomViewsShown} />
-          {/* The lit conversation's views, in this row rather than one under
-              it: a task's here, an Atom's portalled in by `AtomTools`. ⌘1–9
-              and ⌘⇧[ ] stay with the conversation tabs. */}
-          {sessionTabs === "beside" && !settingsOpen && (
-            // Never narrower than its tabs' own floors: past that the
-            // conversation tabs give way, or the lit view's tab would vanish.
-            <div className="flex min-w-fit flex-1 items-center gap-2">
-              <span aria-hidden className="h-4 w-px shrink-0 bg-hairline" />
-              <ViewTabs {...sessionViewTabs} title="Chat" active bare stepChords={false} />
-            </div>
-          )}
+          {/* An Atom's chat draws its row here, from `AtomTools`. */}
           <div ref={setAtomViewsHost} className="contents" />
           {pagesEnabled && (
             <SpaceTabs state={spaceTabs} projects={projects} active={spacesOpen && !settingsOpen}
@@ -4044,7 +4082,8 @@ function App() {
           // and tool bodies are the old one's.
           key={`${shownAtom.id}:${shownAtom.sessionId}`} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
           pane={paneState(shownAtom.sessionId)} item={atomItems.find((i) => i.sessionId === shownAtom.sessionId) ?? null}
-          rail={sideRail} mainHost={atomMainHost} viewsHost={atomViewsHost} visible={!settingsOpen} projects={projects}
+          rail={sideRail} mainHost={atomMainHost} viewsHost={atomViewsHost}
+          siblings={atomRowSiblings} alignX={tabsStart} presence={presenceOf(shownAtom)} visible={!settingsOpen} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)} onUnlinkIssue={unlinkIssue}
           details={
             <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
