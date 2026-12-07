@@ -93,6 +93,9 @@ export function redrawShadows(root: HTMLElement) {
       boxSizing: "border-box", margin: "0", pointerEvents: "none",
       transformOrigin: style.transformOrigin, rotate: style.rotate, scale: style.scale, translate: style.translate,
       transform: style.transform, opacity: style.opacity, mixBlendMode: style.mixBlendMode,
+      // A direct export hides the layer's ancestors and shows the layer itself, so the group follows
+      // the layer rather than inheriting from the parent they share.
+      visibility: style.visibility,
     });
     // CSS paints the first shadow on top, so it is appended last.
     for (const { color, x, y, blur, spread } of [...outer].reverse()) {

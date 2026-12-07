@@ -217,6 +217,12 @@ try {
     '<div style="position:absolute;left:120px;top:90px;width:160px;height:100px;background:#ffffff;opacity:50%;' +
     'box-shadow:0 0 30px 34px #000000, 0 10px 30px 34px #000000"></div>');
   await matchesPng(fadedCard, "faded", "overlapping shadows on a half-opaque layer");
+  // Exported on its own, a layer's page is its border box, so its shadow shows only in the rounded
+  // corners; prepare() hides everything else in the scene, which the replacement must not inherit.
+  const [, [round]] = card(
+    '<div style="position:absolute;left:100px;top:50px;width:200px;height:200px;border-radius:100px;background:#2a2a2a;' +
+    'box-shadow:0 0 0 1px #f4f3ef, 0 0 40px 20px #000000"></div>');
+  await matchesPng(round, "round", "the corners of a directly exported shadowed layer");
   run(["page", "remove", capturePage]);
   const beforePreview = run(["read"]);
   const heading = id("preview", "layer", "add", "Text", page, "--parent", frame);

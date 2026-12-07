@@ -25,12 +25,18 @@ export async function pdfkitDifference(pdf, png) {
     const [a, b] = [await bitmap(pdf, dir, "pdf"), await bitmap(png, dir, "png")];
     if (a.width !== b.width || a.height !== b.height) throw Error(`PDF renders ${a.width}×${a.height}, PNG is ${b.width}×${b.height}`);
     const row = (image, y) => image.offset + (image.flipped ? image.height - 1 - y : y) * Math.ceil((image.width * image.step) / 4) * 4;
+    // sips writes straight alpha in a 32-bit bitmap's fourth byte. Both sides go onto white, or a
+    // transparent corner reads as black whatever was painted there.
+    const onWhite = (image, i, c) => {
+      const alpha = image.step === 4 ? image.bytes[i + 3] / 255 : 1;
+      return image.bytes[i + c] * alpha + 255 * (1 - alpha);
+    };
     let differing = 0;
     for (let y = 0; y < a.height; y++)
       for (let x = 0; x < a.width; x++) {
         const [i, j] = [row(a, y) + x * a.step, row(b, y) + x * b.step];
         for (let c = 0; c < 3; c++)
-          if (Math.abs(a.bytes[i + c] - b.bytes[j + c]) > 38) { differing++; break; }
+          if (Math.abs(onWhite(a, i, c) - onWhite(b, j, c)) > 38) { differing++; break; }
       }
     return differing / (a.width * a.height);
   } finally {
