@@ -50,7 +50,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import ShortcutKeys, { DigitKeys } from "@/components/ShortcutKeys";
+import ShortcutKeys from "@/components/ShortcutKeys";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { Kbd } from "@/components/ui/kbd";
 import {
@@ -735,8 +735,8 @@ export default function Sidebar({
         )}
 
         {/* Sits in the list as its last row, so it scrolls away once there are
-            enough sessions to push it off — by then the shortcut has been read.
-            Hidden with only one row: there's nothing to jump or switch to. */}
+            enough sessions to push it off — by then the tip has been read.
+            Hidden with only one row: there's nothing to group or split with. */}
         {!draftsShown && rowCount > 1 && (
           <ShortcutHint
             selected={selectedSessionId !== null}
@@ -746,8 +746,8 @@ export default function Sidebar({
         )}
       </div>
 
-      {/* Outside the scroll container, unlike the shortcut hint above it: that
-          is a one-time tip that has earned its way off screen, and this is an
+      {/* Outside the scroll container, unlike the hints above it: those are
+          one-time tips that has earned its way off screen, and this is an
           offer that has to still be there when the list is long. */}
       <UpdateRow
         status={updateStatus}
@@ -770,12 +770,8 @@ export default function Sidebar({
   );
 }
 
-/// The ⌘⇧↑/↓ and jump hint, laid out on the session rows' own edges so it reads
-/// as the last row rather than as a caption under the list.
-///
-/// With nothing selected both arrows land on the same place — the newest session
-/// — so showing the pair would offer a choice that isn't one, and one arrow is
-/// drawn.
+/// The group-switch and split-view tips, laid out on the session rows' own
+/// edges so they read as the last rows rather than as a caption under the list.
 function ShortcutHint({
   selected,
   grouped,
@@ -790,16 +786,6 @@ function ShortcutHint({
 }) {
   return (
     <>
-      {/* Both ways to move between tasks on one row, at its two ends. No
-          label: beside both sets of keys there was room for one word, and the
-          keys say it. */}
-      <HintRow>
-        <ShortcutKeys
-          ids={selected ? ["session.prev", "session.next"] : ["session.next"]}
-          className={HINT_KEYS}
-        />
-        <DigitKeys id="session.jump" className={HINT_KEYS} />
-      </HintRow>
       {/* The chord steps every heading — projects included — but it is only
           taught where a grid exists. Two chords a keystroke apart in the same
           corner is one too many to read past, and the project jump is the half
@@ -844,11 +830,7 @@ function HintRow({
 /// Held back from the stock keycap: everywhere else a `Kbd` labels a control
 /// the eye is already on, but in a hint row it is the row, so the default fill
 /// makes a hint the loudest thing in the list.
-///
-/// Exported because the crew's foot teaches its chord the same way, and two
-/// copies of one hint style is the pair that drifts on whichever list nobody
-/// is looking at.
-export const HINT_KEYS = "[&_kbd]:bg-muted/40 [&_kbd]:text-muted-foreground/60";
+const HINT_KEYS = "[&_kbd]:bg-muted/40 [&_kbd]:text-muted-foreground/60";
 
 /// A group heading, and where the group is a project, the button that starts a
 /// task in it. The plus only appears under the cursor: the row is a label first
