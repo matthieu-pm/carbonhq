@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -33,6 +33,7 @@ export type AtomsPageProps = {
   /// The agent a new task would start on, offered first for a new Atom.
   harness: Harness;
   agents: Harness[];
+  /// The Atom whose chat is shown; null while a task tab is lit.
   selectedId: string | null;
   onSelect: (id: string) => void;
   tasks: (atom: Atom) => AtomTask[];
@@ -53,12 +54,9 @@ export function atomNeedsYou(atom: Atom, tasks: AtomTask[], status: SessionStatu
   return asking.has(atom.sessionId) || status === "completed" || tasks.some((t) => t.waiting);
 }
 
-/// The Atoms page: the list, the selected Atom's chat, and its panel.
-export default function AtomsPage(props: AtomsPageProps) {
-  const { inventory, error, selectedId, onSelect } = props;
-  const { style, handle } = useSidebarResize({ reserveChatSpace: !props.sidebarCollapsed });
-  const atoms = inventory?.atoms ?? [];
-  const roster = atoms.map((atom) => {
+/// Each Atom with what the list and the chat header draw for it.
+function rosterOf(props: AtomsPageProps) {
+  return (props.inventory?.atoms ?? []).map((atom) => {
     const tasks = props.tasks(atom);
     const status = props.status(atom.sessionId);
     return {
@@ -67,8 +65,61 @@ export default function AtomsPage(props: AtomsPageProps) {
       presence: atomPresence(status, props.thinking(atom.sessionId), props.asking.has(atom.sessionId), tasks),
     };
   });
-  const selected = roster.find((row) => row.atom.id === selectedId) ?? roster[0];
-  const atom = selected?.atom;
+}
+
+/// The Atoms page: the list, the selected Atom's chat, and its panel. A task
+/// tab hides the page and shows the task in the session column, with the list
+/// (`AtomList`) as that column's sidebar.
+export default function AtomsPage(props: AtomsPageProps) {
+  const { inventory, error, selectedId } = props;
+  const selected = rosterOf(props).find((row) => row.atom.id === selectedId);
+  const [creating, setCreating] = useState(false);
+  return (
+    <main aria-label="Atoms" className="flex min-w-0 flex-1">
+      <SlidingSidebar open={!props.sidebarCollapsed} ready>
+        <SidebarFrame>
+          <AtomList {...props} currentId={selectedId} />
+        </SidebarFrame>
+      </SlidingSidebar>
+      <div className="content-backdrop flex min-w-0 flex-1">
+        {error && !inventory ? (
+          <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
+        ) : selected ? (
+          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} />
+        ) : inventory && !inventory.atoms.length ? (
+          <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
+            <p className="text-ui text-muted-foreground">
+              Atoms are always-on assistants. They answer questions, run work in your projects, and keep watch on it.
+            </p>
+            <Button size="sm" onClick={() => setCreating(true)}><Plus />New Atom</Button>
+          </div>
+        ) : null}
+      </div>
+      {creating && (
+        <NewAtomDialog
+          {...props}
+          onClose={() => setCreating(false)}
+          onCreated={(id) => {
+            setCreating(false);
+            props.onSelect(id);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+/// The Atoms list with its search and New Atom. On the page's own sidebar for
+/// an Atom's chat, and on the session column's for a task tab, so switching
+/// between the two never moves the list.
+export function AtomList(props: AtomsPageProps & {
+  /// The Atom lit in the list: the one whose chat is shown, or the one that
+  /// started the task on screen.
+  currentId: string | null;
+}) {
+  const { inventory, error, onSelect, currentId } = props;
+  const { style, handle } = useSidebarResize({ reserveChatSpace: !props.sidebarCollapsed });
+  const roster = rosterOf(props);
   const [creating, setCreating] = useState(false);
   const { favorites, onToggleFavorite } = props;
   const [searching, setSearching] = useState(false);
@@ -86,7 +137,7 @@ export default function AtomsPage(props: AtomsPageProps) {
     return (
       <li key={item.id} className="group/atom relative min-w-0">
         <button type="button" className={pinned ? "atom-tile" : "atom-list-row"}
-          aria-current={item.id === atom?.id ? "page" : undefined} onClick={() => onSelect(item.id)}>
+          aria-current={item.id === currentId ? "page" : undefined} onClick={() => onSelect(item.id)}>
           <span className="relative flex shrink-0">
             <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
             {needs && <span aria-label="Needs you" className="atom-attention" />}
@@ -104,50 +155,27 @@ export default function AtomsPage(props: AtomsPageProps) {
   }
   const pinned = matches.filter(({ atom }) => favorites.includes(atom.id));
   const others = matches.filter(({ atom }) => !favorites.includes(atom.id));
-  useEffect(() => {
-    if (atom && atom.id !== selectedId) onSelect(atom.id);
-  }, [atom, selectedId, onSelect]);
   return (
-    <main aria-label="Atoms" className="flex min-w-0 flex-1">
-      <SlidingSidebar open={!props.sidebarCollapsed} ready>
-        <SidebarFrame>
-          <nav aria-label="Atoms list" style={style} className="relative flex min-w-0 shrink-0 flex-col">
-            <div className="flex h-12 shrink-0 items-center gap-1 px-3">
-              {searching ? <>
-                <Input autoFocus aria-label="Search Atoms" placeholder="Search Atoms" value={query}
-                  onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") closeSearch(); }}
-                  className="h-7 min-w-0 flex-1" />
-                <HeaderIconButton label="Close search" onClick={closeSearch}><X /></HeaderIconButton>
-              </> : <>
-                <h1 className="mr-auto text-sm font-medium">Atoms</h1>
-                <Button ref={searchButton} variant="ghost" size="icon-sm" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
-                <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
-              </>}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-              {pinned.length > 0 && <ul aria-label="Favorite Atoms" className="atom-favorites">{pinned.map(row => entry(row, true))}</ul>}
-              {others.length > 0 && <ul aria-label="Other Atoms" className="grid gap-0.5">{others.map(row => entry(row, false))}</ul>}
-              {filter && !matches.length && <p role="status" className="px-2 py-2 text-ui text-muted-foreground">No matching Atoms</p>}
-              {!inventory && !error && <p className="px-2 py-2 text-ui text-muted-foreground">Loading…</p>}
-            </div>
-            {handle}
-          </nav>
-        </SidebarFrame>
-      </SlidingSidebar>
-      <div className="content-backdrop flex min-w-0 flex-1">
-        {error && !inventory ? (
-          <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
-        ) : selected ? (
-          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} />
-        ) : inventory ? (
-          <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
-            <p className="text-ui text-muted-foreground">
-              Atoms are always-on assistants. They answer questions, run work in your projects, and keep watch on it.
-            </p>
-            <Button size="sm" onClick={() => setCreating(true)}><Plus />New Atom</Button>
-          </div>
-        ) : null}
+    <nav aria-label="Atoms list" style={style} className="relative flex min-w-0 shrink-0 flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-1 px-3">
+        {searching ? <>
+          <Input autoFocus aria-label="Search Atoms" placeholder="Search Atoms" value={query}
+            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") closeSearch(); }}
+            className="h-7 min-w-0 flex-1" />
+          <HeaderIconButton label="Close search" onClick={closeSearch}><X /></HeaderIconButton>
+        </> : <>
+          <h1 className="mr-auto text-sm font-medium">Atoms</h1>
+          <Button ref={searchButton} variant="ghost" size="icon-sm" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
+          <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
+        </>}
       </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {pinned.length > 0 && <ul aria-label="Favorite Atoms" className="atom-favorites">{pinned.map(row => entry(row, true))}</ul>}
+        {others.length > 0 && <ul aria-label="Other Atoms" className="grid gap-0.5">{others.map(row => entry(row, false))}</ul>}
+        {filter && !matches.length && <p role="status" className="px-2 py-2 text-ui text-muted-foreground">No matching Atoms</p>}
+        {!inventory && !error && <p className="px-2 py-2 text-ui text-muted-foreground">Loading…</p>}
+      </div>
+      {handle}
       {creating && (
         <NewAtomDialog
           {...props}
@@ -158,7 +186,7 @@ export default function AtomsPage(props: AtomsPageProps) {
           }}
         />
       )}
-    </main>
+    </nav>
   );
 }
 

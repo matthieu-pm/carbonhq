@@ -90,6 +90,15 @@ export function atomChordGates({ visible, dock, browserPages, blankTab, docOpen 
   };
 }
 
+/// Who answers ⌘W on an Atom's chat. Both the Atom's browser and the
+/// conversation strip listen for it as page chords, and a page chord does not
+/// stop the next, so one press closed both. The browser owns it while it has a
+/// tab to close; the conversation only once it has none.
+export function atomCloseOwner(browserClosable: boolean, conversationClosable: boolean): "browser" | "conversation" | null {
+  if (browserClosable) return "browser";
+  return conversationClosable ? "conversation" : null;
+}
+
 export function toggleAtomPane(dock: AtomDock): AtomDock {
   return { ...dock, open: !dock.open };
 }

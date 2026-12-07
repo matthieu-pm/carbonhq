@@ -1,0 +1,243 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  activateAtomTab,
+  returnsToLoan,
+  activeAtomTab,
+  closeAtomTab,
+  giveBack,
+  coerceAtomTabs,
+  EMPTY_ATOM_TABS,
+  moveAtomTab,
+  openAtomTab,
+  openTaskTab,
+  reconcileAtomTabs,
+  lendSelection,
+  liveTaskTabs,
+  sessionTabsPlace,
+  settleLoan,
+  type AtomTabsState,
+} from "./atomTabs";
+
+const ids = (s: AtomTabsState) => s.tabs.map((t) => t.id);
+
+describe("atom tabs", () => {
+  it("opens Atom and task tabs beside the lit one", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openAtomTab(s, "b");
+    s = activateAtomTab(s, "atom:a");
+    s = openTaskTab(s, "t1");
+    expect(ids(s)).toEqual(["atom:a", "task:t1", "atom:b"]);
+    expect(activeAtomTab(s)).toEqual({ kind: "task", id: "task:t1", sessionId: "t1" });
+  });
+
+  it("moves to a tab already open rather than opening a second", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = openAtomTab(s, "b");
+    const again = openTaskTab(s, "t1");
+    expect(ids(again)).toEqual(ids(s));
+    expect(again.active).toBe("task:t1");
+    expect(openAtomTab(again, "a").active).toBe("atom:a");
+    // Opening the lit tab again changes nothing at all.
+    expect(openAtomTab(s, "b")).toBe(s);
+  });
+
+  it("closing the lit tab hands over to the right, else the left", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = openAtomTab(s, "b");
+    s = activateAtomTab(s, "task:t1");
+    s = closeAtomTab(s, "task:t1");
+    expect(s.active).toBe("atom:b");
+    s = closeAtomTab(s, "atom:b");
+    expect(s.active).toBe("atom:a");
+    s = closeAtomTab(s, "atom:a");
+    expect(s).toEqual(EMPTY_ATOM_TABS);
+  });
+
+  it("closing a tab off screen keeps the lit one", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = closeAtomTab(s, "atom:a");
+    expect(s).toEqual({ tabs: [{ kind: "task", id: "task:t1", sessionId: "t1" }], active: "task:t1" });
+    expect(closeAtomTab(s, "task:missing")).toBe(s);
+  });
+
+  it("reorders", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openAtomTab(s, "b");
+    s = openTaskTab(s, "t1");
+    expect(ids(moveAtomTab(s, "task:t1", 0))).toEqual(["task:t1", "atom:a", "atom:b"]);
+    expect(ids(moveAtomTab(s, "atom:a", 99))).toEqual(["atom:b", "task:t1", "atom:a"]);
+  });
+
+  it("drops a settled or deleted task, handing the lit tab over", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = openTaskTab(s, "t2");
+    s = activateAtomTab(s, "task:t1");
+    s = reconcileAtomTabs(s, ["a"], new Set(["t2"]));
+    expect(ids(s)).toEqual(["atom:a", "task:t2"]);
+    expect(s.active).toBe("task:t2");
+  });
+
+  it("drops a deleted Atom and puts the first Atom back on an empty strip", () => {
+    const s = openAtomTab(EMPTY_ATOM_TABS, "gone");
+    expect(reconcileAtomTabs(s, ["x", "y"], new Set())).toEqual({
+      tabs: [{ kind: "atom", id: "atom:x", atomId: "x" }],
+      active: "atom:x",
+    });
+    expect(reconcileAtomTabs(s, [], new Set())).toEqual(EMPTY_ATOM_TABS);
+  });
+
+  it("drops nothing of a kind not yet read", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    expect(reconcileAtomTabs(s, null, null)).toBe(s);
+    expect(ids(reconcileAtomTabs(s, ["a"], null))).toEqual(["atom:a", "task:t1"]);
+    expect(ids(reconcileAtomTabs(s, null, new Set()))).toEqual(["atom:a"]);
+  });
+
+  it("opens an Atom on an empty strip once the roster is read", () => {
+    expect(reconcileAtomTabs(EMPTY_ATOM_TABS, null, null)).toBe(EMPTY_ATOM_TABS);
+    expect(reconcileAtomTabs(EMPTY_ATOM_TABS, ["a", "b"], null).active).toBe("atom:a");
+  });
+
+  it("keeps what is saved and drops what it cannot draw", () => {
+    const raw = {
+      tabs: [
+        { kind: "atom", atomId: "a" },
+        { kind: "task", sessionId: "t1" },
+        { kind: "task", sessionId: "t1" },
+        { kind: "atom" },
+        { kind: "page", id: "x" },
+        null,
+      ],
+      active: "task:t1",
+    };
+    expect(coerceAtomTabs(raw)).toEqual({
+      tabs: [
+        { kind: "atom", id: "atom:a", atomId: "a" },
+        { kind: "task", id: "task:t1", sessionId: "t1" },
+      ],
+      active: "task:t1",
+    });
+    expect(coerceAtomTabs({ ...raw, active: "atom:missing" }).active).toBe("atom:a");
+  });
+
+  it("starts from the Atom picked before tabs existed", () => {
+    expect(coerceAtomTabs(null, "a")).toEqual({ tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }], active: "atom:a" });
+    expect(coerceAtomTabs({ tabs: [] }, "a").active).toBe("atom:a");
+    expect(coerceAtomTabs("junk", null)).toEqual(EMPTY_ATOM_TABS);
+  });
+});
+
+describe("the Tasks page's selection", () => {
+  const tasks = { session: "s", draft: null };
+
+  it("is lent once and remembered across task tabs", () => {
+    let loan = lendSelection(null, "t1", tasks);
+    expect(loan).toEqual({ from: tasks, task: "t1" });
+    // The second task tab finds the selection already on a task tab.
+    loan = lendSelection(loan, "t2", { session: "t1", draft: null });
+    expect(loan).toEqual({ from: tasks, task: "t2" });
+    expect(lendSelection(loan, "t2", { session: "t2", draft: null })).toBe(loan);
+  });
+
+  it("comes back unchanged after opening a task in an Atom tab", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, true, "t1")).toEqual({ loan, restore: null });
+    expect(settleLoan(loan, false, "t1")).toEqual({ loan: null, restore: { session: "s", draft: null } });
+  });
+
+  it("brings back a new task with its open draft", () => {
+    const loan = lendSelection(null, "t1", { session: null, draft: "d1" });
+    expect(settleLoan(loan, false, "t1").restore).toEqual({ session: null, draft: "d1" });
+  });
+
+  it("comes back when the borrowed task is deleted or settled", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    // Deleting the selected task resets to a new task; that reset is not a pick.
+    expect(settleLoan(loan, false, null, true)).toEqual({ loan: null, restore: tasks });
+    // A plain close with the task still selected comes back as before.
+    expect(settleLoan(loan, false, "t1", false).restore).toEqual(tasks);
+  });
+
+  it("still gives way to explicit navigation when the task is gone", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, false, "x", true).restore).toBeNull();
+    // ⌘N with the task still there.
+    expect(settleLoan(loan, false, null, false).restore).toBeNull();
+  });
+
+  it("gives way to a way out that picked a session of its own", () => {
+    const loan = lendSelection(null, "t1", tasks);
+    expect(settleLoan(loan, false, "x")).toEqual({ loan: null, restore: null });
+    expect(settleLoan(loan, false, null)).toEqual({ loan: null, restore: null });
+    expect(settleLoan(null, false, "t1")).toEqual({ loan: null, restore: null });
+  });
+});
+
+describe("the session's view tabs", () => {
+  it("sit in the titlebar on the Tasks page and over the task on a task tab", () => {
+    const task = openTaskTab(EMPTY_ATOM_TABS, "t1");
+    const atom = openAtomTab(EMPTY_ATOM_TABS, "a");
+    expect(sessionTabsPlace(false, activeAtomTab(task))).toBe("titlebar");
+    expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("column");
+    expect(sessionTabsPlace(true, activeAtomTab(atom))).toBe("none");
+    expect(sessionTabsPlace(true, null)).toBe("none");
+  });
+});
+
+describe("the active list the strip prunes against", () => {
+  const item = (sessionId: string, archived = false) => ({ sessionId, archived });
+
+  it("keeps the tasks still active and drops the settled", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "t1");
+    s = openTaskTab(s, "t2");
+    const live = liveTaskTabs(s, [item("chat"), item("t1"), item("t2", true)]);
+    expect(live).toEqual(new Set(["t1"]));
+    expect(ids(reconcileAtomTabs(s, ["a"], live))).toEqual(["atom:a", "task:t1"]);
+  });
+
+  it("closes nothing while the list is unread, as after the sidebar flips to settled", () => {
+    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
+    s = openTaskTab(s, "new");
+    expect(liveTaskTabs(s, null)).toBeNull();
+    expect(liveTaskTabs(s, [])).toBeNull();
+    expect(reconcileAtomTabs(s, ["a"], liveTaskTabs(s, null))).toBe(s);
+  });
+});
+
+describe("giving the selection back", () => {
+  type Draft = { id: string; harness: string; model: string };
+  const saved: Draft = { id: "d1", harness: "pi", model: "saved-model" };
+  const drafts = new Map([[saved.id, saved]]);
+
+  it("reopens a draft with its own controls, not the preferences", () => {
+    expect(giveBack({ session: null, draft: "d1" }, (id) => drafts.get(id))).toEqual({ kind: "draft", draft: saved });
+  });
+
+  it("falls back to a new task when the draft was deleted while lent", () => {
+    expect(giveBack({ session: null, draft: "gone" }, (id) => drafts.get(id))).toEqual({ kind: "new" });
+    expect(giveBack({ session: null, draft: null }, (id) => drafts.get(id))).toEqual({ kind: "new" });
+  });
+
+  it("selects the session Tasks had", () => {
+    expect(giveBack({ session: "s", draft: null }, () => undefined)).toEqual({ kind: "session", sessionId: "s" });
+  });
+});
+
+describe("stepping back to the Tasks page during a loan", () => {
+  const draftLoan = { from: { session: null, draft: "d1" }, task: "t1" };
+  it("leaves a lent draft to the give-back rather than opening a new task", () => {
+    expect(returnsToLoan(draftLoan, "t1", null)).toBe(true);
+  });
+  it("selects as usual anywhere else", () => {
+    expect(returnsToLoan(null, "t1", null)).toBe(false);
+    expect(returnsToLoan(draftLoan, "other", null)).toBe(false);
+    expect(returnsToLoan({ from: { session: "s1", draft: null }, task: "t1" }, "t1", "s2")).toBe(false);
+  });
+});

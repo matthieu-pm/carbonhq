@@ -1,0 +1,205 @@
+/// The Atoms page's tab strip: Atom chats and the tasks Atoms started, in one
+/// row the reader arranges. Persisted, so a restart puts the strip back as it
+/// was; ids only, since every label is read live off the roster and the index.
+///
+/// A module store rather than state in `App`, for `issueTabs`' reason: the
+/// header strip and the page body both read it.
+import { useSyncExternalStore } from "react";
+
+import { channel } from "@/lib/channel";
+import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
+
+export type AtomChatTab = { kind: "atom"; id: string; atomId: string };
+export type AtomTaskTab = { kind: "task"; id: string; sessionId: string };
+export type AtomTab = AtomChatTab | AtomTaskTab;
+
+/// `active` is null only while the strip is empty: no Atoms yet, or none read.
+export type AtomTabsState = { tabs: AtomTab[]; active: string | null };
+
+const KEY = "carbon.atoms.tabs";
+/// Where the page kept its one pick before it had tabs.
+const LEGACY_KEY = "carbon.atoms.selected";
+
+export const atomTabId = (atomId: string) => `atom:${atomId}`;
+export const taskTabId = (sessionId: string) => `task:${sessionId}`;
+
+export const EMPTY_ATOM_TABS: AtomTabsState = { tabs: [], active: null };
+
+export function activeAtomTab(state: AtomTabsState): AtomTab | null {
+  return state.tabs.find((t) => t.id === state.active) ?? null;
+}
+
+/// Inserts `tab` beside the lit one, as a browser's link does, or moves to the
+/// tab already showing it: one tab per conversation, since two composers on one
+/// draft would each send it.
+function open(state: AtomTabsState, tab: AtomTab): AtomTabsState {
+  if (state.tabs.some((t) => t.id === tab.id)) return state.active === tab.id ? state : { ...state, active: tab.id };
+  const at = state.tabs.findIndex((t) => t.id === state.active);
+  const tabs = [...state.tabs];
+  tabs.splice(at === -1 ? tabs.length : at + 1, 0, tab);
+  return { tabs, active: tab.id };
+}
+
+export const openAtomTab = (state: AtomTabsState, atomId: string) =>
+  open(state, { kind: "atom", id: atomTabId(atomId), atomId });
+
+export const openTaskTab = (state: AtomTabsState, sessionId: string) =>
+  open(state, { kind: "task", id: taskTabId(sessionId), sessionId });
+
+/// Closing the lit tab moves to its right-hand neighbour, else its left.
+/// Closing the last tab empties the strip; `reconcileAtomTabs` puts an Atom back.
+export function closeAtomTab(state: AtomTabsState, id: string): AtomTabsState {
+  const at = state.tabs.findIndex((t) => t.id === id);
+  if (at === -1) return state;
+  const tabs = state.tabs.filter((t) => t.id !== id);
+  if (state.active !== id) return { ...state, tabs };
+  return { tabs, active: (tabs[at] ?? tabs[at - 1])?.id ?? null };
+}
+
+export function activateAtomTab(state: AtomTabsState, id: string): AtomTabsState {
+  return state.tabs.some((t) => t.id === id) && state.active !== id ? { ...state, active: id } : state;
+}
+
+export function moveAtomTab(state: AtomTabsState, id: string, to: number): AtomTabsState {
+  const from = state.tabs.findIndex((t) => t.id === id);
+  if (from === -1) return state;
+  const tabs = [...state.tabs];
+  const [tab] = tabs.splice(from, 1);
+  tabs.splice(Math.max(0, Math.min(to, tabs.length)), 0, tab);
+  return { ...state, tabs };
+}
+
+/// Brings the strip up to date with what exists. `atoms` is the roster's ids
+/// in its order, `tasks` the sessions still on the active list; either is null
+/// until it has been read, and then nothing of that kind is dropped, or a
+/// restart would close every tab before the first read landed.
+///
+/// A task settled or deleted closes, the lit one handing over as a close does.
+/// An Atom deleted closes too. A strip left empty, with Atoms to show, gets the
+/// first one back, so the page always has a conversation lit.
+export function reconcileAtomTabs(
+  state: AtomTabsState,
+  atoms: readonly string[] | null,
+  tasks: ReadonlySet<string> | null,
+): AtomTabsState {
+  let next = state;
+  for (const tab of state.tabs) {
+    const gone = tab.kind === "atom" ? atoms && !atoms.includes(tab.atomId) : tasks && !tasks.has(tab.sessionId);
+    if (gone) next = closeAtomTab(next, tab.id);
+  }
+  if (!next.tabs.length && atoms?.length) next = openAtomTab(next, atoms[0]);
+  if (next.tabs.length && !next.tabs.some((t) => t.id === next.active)) next = { ...next, active: next.tabs[0].id };
+  return next;
+}
+
+/// The open task tabs whose session is still on the active list, for
+/// `reconcileAtomTabs`. Null while the list counts as unread: not read for
+/// this stint, or empty, since an Atom's own chat is always on it.
+export function liveTaskTabs(
+  state: AtomTabsState,
+  items: readonly { sessionId: string; archived?: boolean }[] | null,
+): Set<string> | null {
+  if (!items?.length) return null;
+  const live = new Set(items.filter((i) => !i.archived).map((i) => i.sessionId));
+  return new Set(state.tabs.flatMap((t) => (t.kind === "task" && live.has(t.sessionId) ? [t.sessionId] : [])));
+}
+
+/// Reads whatever a previous build wrote, keeping only tabs this one can draw.
+/// A bad entry costs that tab, never the strip. With nothing saved, the Atom
+/// the page last showed opens as the one tab.
+export function coerceAtomTabs(raw: unknown, legacy: unknown = null): AtomTabsState {
+  const fallback = typeof legacy === "string" && legacy ? openAtomTab(EMPTY_ATOM_TABS, legacy) : EMPTY_ATOM_TABS;
+  if (!raw || typeof raw !== "object") return fallback;
+  const { tabs, active } = raw as { tabs?: unknown; active?: unknown };
+  if (!Array.isArray(tabs)) return fallback;
+  const kept: AtomTab[] = [];
+  for (const t of tabs) {
+    if (!t || typeof t !== "object") continue;
+    const tab: AtomTab | null =
+      t.kind === "atom" && typeof t.atomId === "string" && t.atomId
+        ? { kind: "atom", id: atomTabId(t.atomId), atomId: t.atomId }
+        : t.kind === "task" && typeof t.sessionId === "string" && t.sessionId
+          ? { kind: "task", id: taskTabId(t.sessionId), sessionId: t.sessionId }
+          : null;
+    if (tab && !kept.some((k) => k.id === tab.id)) kept.push(tab);
+  }
+  if (!kept.length) return fallback;
+  return { tabs: kept, active: kept.some((t) => t.id === active) ? (active as string) : kept[0].id };
+}
+
+const changed = channel<void>();
+let current: AtomTabsState | null = null;
+
+function read(): AtomTabsState {
+  current ??= coerceAtomTabs(readLocalStorage<unknown>(KEY, null), readLocalStorage<unknown>(LEGACY_KEY, null));
+  return current;
+}
+
+/// Applies one of the rules above to the stored strip.
+export function editAtomTabs(edit: (state: AtomTabsState) => AtomTabsState): void {
+  const next = edit(read());
+  if (next === current) return;
+  current = next;
+  writeLocalStorage(KEY, next);
+  changed.emit();
+}
+
+export function useAtomTabs(): AtomTabsState {
+  return useSyncExternalStore(changed.subscribe, read);
+}
+
+/// Where the Tasks page stood when a task tab took the session column, so
+/// leaving the Atoms page puts it back. The column reads one selection, so a
+/// task tab has to borrow it; the Tasks page never sees that it was lent.
+export type TasksSelection = { session: string | null; draft: string | null };
+export type SelectionLoan = { from: TasksSelection; task: string } | null;
+
+/// A task tab taking the column. The first loan remembers the Tasks page's
+/// selection; later ones only move which task holds it, since by then the
+/// selection is the page's own and not the reader's.
+export function lendSelection(loan: SelectionLoan, task: string, current: TasksSelection): SelectionLoan {
+  if (loan) return loan.task === task ? loan : { ...loan, task };
+  return { from: current, task };
+}
+
+/// Whether the Tasks selection goes back, once no task tab holds the column
+/// (`held` false: an Atom's chat lit, or the page left). It goes back where the
+/// selection is still the lent task, or where the lent task is gone (`taskGone`:
+/// deleted or settled) and its removal left nothing selected, since deleting
+/// the selected session falls back to a new task on its own. Anything else
+/// means the way out chose for itself — a notice, a link, ⌘N — and that wins.
+export function settleLoan(loan: SelectionLoan, held: boolean, selected: string | null, taskGone = false): {
+  loan: SelectionLoan;
+  restore: TasksSelection | null;
+} {
+  if (!loan || held) return { loan, restore: null };
+  const lent = selected === loan.task || (taskGone && selected === null);
+  return { loan: null, restore: lent ? loan.from : null };
+}
+
+/// Whether a step back to the Tasks page lands where the loan came from. It
+/// then leaves the selection to the give-back, since history records only the
+/// session: a lent draft reads as no session, and selecting that opened an
+/// empty new task over the draft.
+export function returnsToLoan(loan: SelectionLoan, selected: string | null, sessionId: string | null): boolean {
+  return !!loan && loan.task === selected && loan.from.session === sessionId;
+}
+
+/// What giving the selection back does. A draft comes back with its own
+/// controls, read before it reopens: reopened first, it would take the
+/// preferences a new task starts from and save them over the draft's picks.
+/// A draft deleted while lent falls back to a plain new task.
+export type GiveBack<D> = { kind: "session"; sessionId: string } | { kind: "draft"; draft: D } | { kind: "new" };
+export function giveBack<D>(from: TasksSelection, getDraft: (id: string) => D | undefined): GiveBack<D> {
+  if (from.session) return { kind: "session", sessionId: from.session };
+  const draft = from.draft ? getDraft(from.draft) : undefined;
+  return draft ? { kind: "draft", draft } : { kind: "new" };
+}
+
+/// Where the session's own view tabs (Chat, Diff, Files, pages) are drawn: the
+/// titlebar on the Tasks page, a row over the task on an Atom task tab, where
+/// the titlebar holds the conversation tabs, and nowhere on an Atom's chat.
+export function sessionTabsPlace(atomsOpen: boolean, lit: AtomTab | null): "titlebar" | "column" | "none" {
+  if (!atomsOpen) return "titlebar";
+  return lit?.kind === "task" ? "column" : "none";
+}

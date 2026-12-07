@@ -52,6 +52,7 @@ export default function TabStrip({
   visible = true,
   alignX = 0,
   railInset = false,
+  bare = false,
   label,
   children,
 }: {
@@ -64,6 +65,9 @@ export default function TabStrip({
   /// Snap to the rail's edge when the main rail is narrow (`--view-tabs-inset`).
   /// The view strip alone does, as before this row was shared.
   railInset?: boolean;
+  /// A plain row of pill tabs inside the sheet rather than a titlebar strip:
+  /// the session's own tabs over an Atom task tab, under the conversation strip.
+  bare?: boolean;
   label?: string;
   children: ReactNode;
 }) {
@@ -138,6 +142,15 @@ export default function TabStrip({
       trip.anim.cancel();
     }
   });
+
+  if (bare) {
+    return (
+      <div ref={setList} role="tablist" aria-label={label}
+        className={cn("relative min-w-0 flex-1 items-center gap-0.5 overflow-hidden", visible ? "flex" : "hidden")}>
+        {children}
+      </div>
+    );
+  }
 
   return (
     // Clips rather than scrolls: past every tab's icon floor there is nothing

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { atomActivity, RESTING, type AtomActivity } from "@/components/atoms/activity";
 import type { AtomInventory } from "@/components/atoms/types";
@@ -12,10 +12,14 @@ const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 ///
 /// `listed` says the sidebar already holds the active list. When it shows the
 /// settled one, the Atoms' chats and tasks are in neither, so the active list
-/// is read here on the same clock and returned as `active`.
+/// is read here on the same clock and returned as `active`, null until this
+/// stint's first read lands.
 export function useAtoms(open: boolean, listed: boolean) {
   const [inventory, setInventory] = useState<AtomInventory | null>(null);
-  const [active, setActive] = useState<SessionIndexItem[]>([]);
+  // A new object each time the sidebar changes side, so a read made while it
+  // last showed settled sessions can't stand in for this stint's.
+  const stint = useMemo(() => ({ listed }), [listed]);
+  const [read, setRead] = useState<ActiveRead | null>(null);
   const [error, setError] = useState("");
   const generation = useRef(0);
   const [activity, setActivity] = useState<ReadonlyMap<string, AtomActivity>>(new Map());
@@ -57,13 +61,13 @@ export function useAtoms(open: boolean, listed: boolean) {
       if (generation.current === read) {
         // Kept when unchanged: each new object re-renders all of App, every 3s.
         setInventory((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-        if (items) setActive((prev) => (JSON.stringify(prev) === JSON.stringify(items) ? prev : items));
+        if (items) setRead((prev) => (prev?.stint === stint && JSON.stringify(prev.items) === JSON.stringify(items) ? prev : { stint, items }));
         setError("");
       }
     } catch (e) {
       if (generation.current === read) setError(String(e));
     }
-  }, [listed]);
+  }, [listed, stint]);
   useEffect(() => {
     let live = true;
     let timer: number;
@@ -84,5 +88,14 @@ export function useAtoms(open: boolean, listed: boolean) {
     return out;
   }, [refresh]);
 
-  return { inventory, active, activity, error, refresh, act };
+  return { inventory, active: currentRead(read, stint), activity, error, refresh, act };
+}
+
+type ActiveRead = { stint: object; items: SessionIndexItem[] };
+
+/// The active list as last read, if that read belongs to the current stint.
+/// An older one is missing every session started since, and the Atoms strip
+/// would close those sessions' tabs as settled (#295).
+export function currentRead(read: ActiveRead | null, stint: object): SessionIndexItem[] | null {
+  return read && read.stint === stint ? read.items : null;
 }
