@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 
 import AtomAvatar, { ATOM_PRESENCE_LABEL } from "@/components/atoms/AtomAvatar";
-import { applyMove, FAVORITES_FULL, favoriteMove, favoritesFull, FAVORITES_MAX, type AtomMove } from "@/components/atoms/atomOrder";
+import { applyMove, FAVORITES_FULL, favoritesFull, FAVORITES_MAX, toggleFavorite, type AtomMove } from "@/components/atoms/atomOrder";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AppShell from "@/components/layout/AppShell";
 import { SidebarToggle } from "@/components/Sidebar";
@@ -286,7 +286,7 @@ function Demo() {
               <AtomTools key={`${atom.id}:${atom.sessionId}`} atom={atom} dock={dock} onDock={changeDock}
                 pane={{ ...IDLE_PANE, session: (atom.sessionId === "s-long" ? LONG_SESSION : null) as PaneState["session"] }}
                 item={null} rail={rail} mainHost={mainHost} viewsHost={viewsHost} visible projects={[]} onStopTask={openSession}
-                details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={atom.favorite} favoriteRefusal={favoritesFull(atoms) ? FAVORITES_FULL : undefined} onToggleFavorite={() => void moveAtom(favoriteMove(atoms, atom.id, !atom.favorite)).catch(() => undefined)} act={act} onOpenSession={openSession} />} />
+                details={<AtomPanel atom={atom} tasks={TASKS[atom.id] ?? []} open={dock.main === "atom" || (dock.open && dock.active === "atom")} agents={["claude_code","codex","grok"]} presence={preview} favorite={atom.favorite} favoriteRefusal={favoritesFull(atoms) ? FAVORITES_FULL : undefined} onToggleFavorite={() => toggleFavorite(atoms, atom, moveAtom)} act={act} onOpenSession={openSession} />} />
             )}
             footer={null}
             pageOpen

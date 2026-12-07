@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyMove, changesOrder, favoriteMove, FAVORITES_MAX, legacyFavorites, moveAnnouncement, stepMove } from "./atomOrder";
+import { applyMove, changesOrder, favoriteMove, FAVORITES_MAX, legacyFavorites, moveAnnouncement, stepMove, toggleFavorite } from "./atomOrder";
 
 const roster = (spec: string) =>
   spec.split(" ").map((s) => ({ id: s.replace("*", ""), name: s.replace("*", "").toUpperCase(), favorite: s.endsWith("*") }));
@@ -71,5 +71,32 @@ describe("moveAnnouncement", () => {
     expect(moveAnnouncement(s, "c", false)).toBe("C moved to position 2 of 2 in the list.");
     expect(moveAnnouncement(s, "a", false)).toBe("A added to favorites, position 1 of 1.");
     expect(moveAnnouncement(s, "b", true)).toBe("B removed from favorites, position 1 of 2 in the list.");
+  });
+});
+
+describe("sendMove", () => {
+  const named = (spec: string) => roster(spec);
+  it("announces where an add or a remove landed", async () => {
+    const s = named("a* b c");
+    expect(await toggleFavorite(s, s[1], async () => {})).toEqual({ ok: true, message: "B added to favorites, position 2 of 2." });
+    expect(await toggleFavorite(s, s[0], async () => {})).toEqual({ ok: true, message: "A removed from favorites, position 1 of 3 in the list." });
+  });
+
+  it("reads a cap the server hit first as the same refusal", async () => {
+    const s = named("a* b");
+    const result = await toggleFavorite(s, s[1], async () => { throw new Error("Favorites are full (24)."); });
+    expect(result).toEqual({ ok: false, message: "Favorites are full (24). B stays in the list." });
+  });
+
+  it("passes any other failure through", async () => {
+    const s = named("a* b");
+    expect(await toggleFavorite(s, s[1], async () => { throw new Error("disk full"); })).toEqual({ ok: false, message: "disk full" });
+  });
+
+  it("refuses a full grid without sending", async () => {
+    const full = [...Array.from({ length: FAVORITES_MAX }, (_, i) => ({ id: `f${i}`, name: `F${i}`, favorite: true })), { id: "n", name: "N", favorite: false }];
+    let sent = false;
+    expect(await toggleFavorite(full, full[FAVORITES_MAX], async () => { sent = true; })).toEqual({ ok: false, message: "Favorites are full (24). N stays in the list." });
+    expect(sent).toBe(false);
   });
 });

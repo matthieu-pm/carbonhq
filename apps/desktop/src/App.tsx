@@ -127,7 +127,7 @@ import DictateControl from "@/components/composer/DictateControl";
 import AppShell, { FloatingSidebar } from "@/components/layout/AppShell";
 import AutomationsPage from "@/components/automations/AutomationsPage";
 import { useLegacyFavorites } from "@/components/atoms/useAtomFavorites";
-import { favoriteMove, FAVORITES_FULL, favoritesFull } from "@/components/atoms/atomOrder";
+import { FAVORITES_FULL, favoritesFull, toggleFavorite } from "@/components/atoms/atomOrder";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
@@ -4113,7 +4113,7 @@ function App() {
               open={!settingsOpen && (shownAtomDock.main === "atom" || (shownAtomDock.open && shownAtomDock.active === "atom"))}
               presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
               session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
-              favorite={shownAtom.favorite} onToggleFavorite={() => void atoms.move(favoriteMove(atoms.inventory?.atoms ?? [], shownAtom.id, !shownAtom.favorite)).catch(() => undefined)}
+              favorite={shownAtom.favorite} onToggleFavorite={() => toggleFavorite(atoms.inventory?.atoms ?? [], shownAtom, atoms.move)}
               favoriteRefusal={favoritesFull(atoms.inventory?.atoms ?? []) ? FAVORITES_FULL : undefined}
               act={atoms.act} onOpenSession={openInAtoms} />
           } />

@@ -81,3 +81,39 @@ export function moveAnnouncement(atoms: readonly (Placed & { name: string })[], 
     return atom.favorite ? `${atom.name} added to favorites, position ${where}.` : `${atom.name} removed from favorites, position ${where} in the list.`;
   return `${atom.name} moved to position ${where} in ${atom.favorite ? "favorites" : "the list"}.`;
 }
+
+export type MoveResult = { ok: boolean; message: string };
+
+/// Sends a move and answers what the reader should hear: where the Atom
+/// landed, or why it didn't. Shared by the sidebar and the profile, so a
+/// refusal from either reads the same. `send` is called before the first
+/// await, so its optimistic draw lands in the same frame as the action.
+export async function sendMove(
+  atoms: readonly (Placed & { name: string })[],
+  move: AtomMove,
+  send: (move: AtomMove) => Promise<unknown>,
+): Promise<MoveResult> {
+  const atom = atoms.find((a) => a.id === move.id);
+  if (!atom) return { ok: false, message: "That Atom no longer exists." };
+  const next = applyMove(atoms, move);
+  if (next === atoms) return { ok: false, message: fullRefusal(atom.name) };
+  try {
+    await send(move);
+    return { ok: true, message: moveAnnouncement(next, move.id, atom.favorite) };
+  } catch (e) {
+    const said = String(e).replace(/^Error: /, "");
+    // Another client took the last place since this one last read.
+    return { ok: false, message: said.startsWith(FAVORITES_FULL) ? fullRefusal(atom.name) : said };
+  }
+}
+
+export const fullRefusal = (name: string) => `${FAVORITES_FULL}. ${name} stays in the list.`;
+
+/// The profile's Add to or Remove from favorites, through the same feedback.
+export function toggleFavorite(
+  atoms: readonly (Placed & { name: string })[],
+  atom: Placed,
+  send: (move: AtomMove) => Promise<unknown>,
+): Promise<MoveResult> {
+  return sendMove(atoms, favoriteMove(atoms, atom.id, !atom.favorite), send);
+}

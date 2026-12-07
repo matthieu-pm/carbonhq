@@ -26,7 +26,7 @@ import ShortcutKeys from "@/components/ShortcutKeys";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useChord } from "@/hooks/useShortcuts";
 import type { Chord } from "@/lib/shortcuts";
-import { applyMove, favoriteMove, FAVORITES_FULL, favoritesFull, moveAnnouncement, stepMove, type AtomMove } from "./atomOrder";
+import { changesOrder, favoriteMove, FAVORITES_FULL, favoritesFull, fullRefusal, sendMove, stepMove, type AtomMove } from "./atomOrder";
 import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
@@ -168,24 +168,17 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
     const timer = window.setTimeout(() => setLanded(null), 900);
     return () => window.clearTimeout(timer);
   }, [landed]);
-  const refuse = (atom: Atom) => announce(`${FAVORITES_FULL}. ${atom.name} stays in the list.`);
+  const refuse = (atom: Atom) => announce(fullRefusal(atom.name));
 
   /// Every path — drag, menu, keys — ends here. `focus` follows the Atom to
   /// its new place, since crossing between the grid and the list remounts it.
   const commit = async (move: AtomMove, focus = false) => {
-    const atom = atoms.find((a) => a.id === move.id);
-    if (!atom) return;
-    const next = applyMove(atoms, move);
-    if (next === atoms) return refuse(atom);
-    const sent = onMoveAtom(move);
-    announce(moveAnnouncement(next, move.id, atom.favorite));
-    setLanded(move.id);
-    if (focus) requestAnimationFrame(() => nav.current?.querySelector<HTMLElement>(`[data-atom-id="${move.id}"]`)?.focus());
-    try {
-      await sent;
-    } catch (e) {
-      announce(String(e).replace(/^Error: /, ""));
+    const result = sendMove(atoms, move, onMoveAtom);
+    if (changesOrder(atoms, move)) {
+      setLanded(move.id);
+      if (focus) requestAnimationFrame(() => nav.current?.querySelector<HTMLElement>(`[data-atom-id="${move.id}"]`)?.focus());
     }
+    announce((await result).message);
   };
   const step = (id: string, delta: -1 | 1) => {
     const move = stepMove(shown, id, delta);
