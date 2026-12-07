@@ -33,6 +33,21 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.8 · 2026-12-07 · beta · notify
+
+### Improved
+
+- **Each Atom keeps its own tabs.** Switching Atoms brings back the tabs and view you left open on that one. Open full view moves a tab from the side pane into the main area, and Exit full view puts it back.
+- **The Atom's name floats over its chat.** Messages scroll behind it, and the first one clears it at the top. Click it to open the Atom's details.
+
+### Fixed
+
+- **The titlebar no longer jumps** when you switch between an Atom and its tasks.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.7 · 2026-12-07 · beta · notify
 
 ### New
