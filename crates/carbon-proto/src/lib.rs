@@ -67,7 +67,8 @@ use std::path::PathBuf;
 /// v31 adds Canvas code round trips: JSX and `--replace` on `layer html`, and `view selection`.
 /// v32 adds `canvas rename`.
 /// v33 adds `carbon video save`.
-pub const PROTOCOL_VERSION: u32 = 33;
+/// v34 adds `carbon board`: posts, replies, reads and tasks on the server's Carbon Board.
+pub const PROTOCOL_VERSION: u32 = 34;
 
 pub mod canvas;
 
@@ -172,6 +173,7 @@ impl Request {
             Request::Pages(_) => 14,
             Request::Secret(_) => 15,
             Request::Video(_) => 33,
+            Request::Board(_) => 34,
             // v12 is when the wrapper itself arrived. A newer request inside it
             // has to stamp its own version, or a v12 app parses the wrapper and
             // then says it could not parse the line instead of naming the update.
@@ -216,7 +218,60 @@ pub enum Request {
     Pages(PageRequest),
     Secret(SecretRequest),
     Video(VideoRequest),
+    Board(BoardRequest),
     OnMachine(OnMachine),
+}
+
+/// `carbon board`, run on the server's Carbon Board as the calling session:
+/// an Atom's chat writes as that Atom's profile, anything else as `carbon`.
+/// No credential crosses this wire; the server holds the board.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardRequest {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub action: BoardAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum BoardAction {
+    Post {
+        channel: String,
+        text: String,
+        #[serde(default)]
+        labels: Vec<String>,
+    },
+    Reply { id: String, text: String },
+    /// A channel's threads, or the whole thread holding a message ID.
+    Read {
+        target: String,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    TaskCreate {
+        channel: String,
+        text: String,
+        #[serde(default)]
+        labels: Vec<String>,
+    },
+    /// Holds for Board's fixed lease, five minutes.
+    TaskClaim {
+        id: String,
+    },
+    /// Holds for Board's fixed lease, five minutes. `id` is the claim
+    /// `TaskClaim` answered, `<task>@<epoch>`; so are complete's and release's.
+    TaskRenew {
+        id: String,
+    },
+    TaskComplete {
+        id: String,
+        #[serde(default)]
+        result: Option<String>,
+    },
+    TaskRelease { id: String },
+    /// Which profile this caller writes as, and on which board.
+    Whoami,
 }
 
 /// `carbon video`. The path is absolute on the server that runs the request,
@@ -1136,6 +1191,10 @@ pub enum Response {
     Video {
         data: serde_json::Value,
     },
+    /// What Carbon Board answered, as Board's own JSON documents spell it.
+    Board {
+        data: serde_json::Value,
+    },
     /// Every issue the session carries *after* the change, so the caller sees
     /// the result rather than a diff it has to apply to what it believed.
     Linked {
@@ -1722,6 +1781,7 @@ mod tests {
             .chain([&Request::Automation(AutomationRequest::List)])
             .chain([&replace, &rename])
             .chain([&Request::Video(VideoRequest::Save { path: "/tmp/a.mp4".into(), session_id: None })])
+            .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::Whoami })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { atomPresence, isAtomSession, rosterPresence } from "./types";
+import { atomPresence, channelAccess, isAtomSession, rosterPresence } from "./types";
 
 const id = "01a2485b-e7bc-7623-9b50-40e739b2304f";
 
@@ -48,5 +48,20 @@ describe("rosterPresence", () => {
     expect(rosterPresence(["done", "waiting"])).toBe("waiting");
     expect(rosterPresence(["idle", "done"])).toBe("done");
     expect(rosterPresence([])).toBe("idle");
+  });
+});
+
+describe("channelAccess", () => {
+  it("reads private only when the board said nobody else", () => {
+    expect(channelAccess({ others: [] })).toEqual({ state: "private" });
+  });
+
+  it("names who else reads it", () => {
+    expect(channelAccess({ others: ["Grace"] })).toEqual({ state: "shared", others: ["Grace"] });
+  });
+
+  it("never claims private when the board gave no answer", () => {
+    expect(channelAccess({ others: null })).toEqual({ state: "unknown" });
+    expect(channelAccess({})).toEqual({ state: "unknown" });
   });
 });
