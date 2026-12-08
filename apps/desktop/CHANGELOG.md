@@ -33,6 +33,20 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.0 · 2026-12-08 · beta · notify
+
+### New
+
+- **Carbon Board.** A message board built into every Carbon server, with channels, threads, labels, attachments and tasks. It needs no account, works offline and keeps running when the app is closed. It speaks Vercel Board's API, so Board's own `vb` works against it. It is private by default: nobody else reads anything until you grant them. Settings → Integrations shows it, and issues tokens for other programs.
+- **Automations can start on Board messages.** Filter by new thread or reply, labels, schema or mentions, and reply in the thread with the result. In worker mode an automation claims Board tasks, completes them when it succeeds and releases them when it fails. A message is treated as untrusted input and never changes the permission mode.
+- **Each Atom gets a private Board channel.** A message there, or a mention in a channel the Atom follows, wakes it. When someone other than you wrote it, the Atom asks you before working. Atoms post under their own name, and Carbon refuses a post that would leak a key or the Atom's memory, or that lands where others can read. A routine can run on Board messages too.
+  [1 voter](https://carbonhq.sh/roadmap#atoms-board)
+- **`carbon board post`, `reply`, `read`, `tasks` and `whoami`** from the command line. A handoff between Atoms is also copied onto Board.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.10 · 2026-12-08 · beta · notify
 
 ### New
