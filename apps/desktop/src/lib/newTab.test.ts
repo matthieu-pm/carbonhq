@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  coerceLayout, defaultLayout, forgetLayouts, menuTools, moveTool, pinnedTools, readLayout, readQuery,
+  coerceLayout, defaultLayout, forgetLayouts, menuTools, moveTool, pinnedTools, readLayout, readQuery, readUrl,
   resetLayout, togglePin, writeLayout, NEW_TAB_TOOLS,
 } from "./newTab";
 
@@ -54,13 +54,27 @@ describe("the search field's text", () => {
   });
 });
 
+describe("the field where only a page opens", () => {
+  it("takes anything shaped like an address", () => {
+    expect(readUrl("github.com/carbon")).toBe("https://github.com/carbon");
+    expect(readUrl("carbonhq.sh")).toBe("https://carbonhq.sh");
+    expect(readUrl("localhost:3000")).toBe("http://localhost:3000");
+  });
+
+  it("takes nothing else", () => {
+    expect(readUrl("")).toBeNull();
+    expect(readUrl("github")).toBeNull();
+    expect(readUrl("open the docs")).toBeNull();
+  });
+});
+
 describe("default pins", () => {
   it("pins Changes, Terminal, Page and Files in a coding session", () => {
     expect(defaultLayout("session").pinned).toEqual(["changes", "terminal", "page", "files"]);
   });
 
-  it("pins Terminal, Browser, Page and Files in an Atom", () => {
-    expect(defaultLayout("atom").pinned).toEqual(["terminal", "browser", "page", "files"]);
+  it("pins Terminal, Browser and Page in an Atom, which has no Files", () => {
+    expect(defaultLayout("atom").pinned).toEqual(["terminal", "browser", "page"]);
   });
 
   it("lists every tool once, pins first", () => {
@@ -73,7 +87,7 @@ describe("default pins", () => {
 
   it("draws only the tools the context has", () => {
     const atom = defaultLayout("atom");
-    expect(pinnedTools(atom, ["terminal", "browser", "files", "docs"])).toEqual(["terminal", "browser", "files"]);
+    expect(pinnedTools(atom, ["terminal", "browser", "docs"])).toEqual(["terminal", "browser"]);
     expect(menuTools(atom, ["docs", "terminal"])).toEqual(["terminal", "docs"]);
   });
 });
@@ -87,9 +101,10 @@ describe("pins and order", () => {
 
   it("moves past tools the context cannot open", () => {
     const layout = defaultLayout("atom");
-    // Atom order: terminal, browser, page, files, changes, slides…; changes is not offered.
-    const moved = moveTool(layout, "files", 1, ["terminal", "browser", "page", "files", "slides"]);
-    expect(menuTools(moved, ["terminal", "browser", "page", "files", "slides"])).toEqual(["terminal", "browser", "page", "slides", "files"]);
+    // Atom order: terminal, browser, page, changes, files, slides…; changes and files are not offered.
+    const shown = ["terminal", "browser", "page", "slides"] as const;
+    const moved = moveTool(layout, "page", 1, shown);
+    expect(menuTools(moved, shown)).toEqual(["terminal", "browser", "slides", "page"]);
     expect(moveTool(layout, "terminal", -1, ["terminal"])).toBe(layout);
   });
 
@@ -102,7 +117,7 @@ describe("pins and order", () => {
   });
 
   it("reset puts the defaults back and clears the store", () => {
-    writeLayout("atom", moveTool(togglePin(readLayout("atom"), "terminal"), "files", -1, NEW_TAB_TOOLS));
+    writeLayout("atom", moveTool(togglePin(readLayout("atom"), "terminal"), "page", -1, NEW_TAB_TOOLS));
     resetLayout("atom");
     expect(readLayout("atom")).toEqual(defaultLayout("atom"));
     expect(storage.has("carbon.newTab.atom")).toBe(false);

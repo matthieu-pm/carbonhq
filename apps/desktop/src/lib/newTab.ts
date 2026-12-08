@@ -21,8 +21,8 @@ export type NewTabLayout = {
 
 const DEFAULT_PINS: Record<NewTabContext, NewTabTool[]> = {
   session: ["changes", "terminal", "page", "files"],
-  // An Atom has no repo, so Changes gives its slot to Browser.
-  atom: ["terminal", "browser", "page", "files"],
+  // An Atom has no repo and no Files, so Browser takes their place.
+  atom: ["terminal", "browser", "page"],
 };
 
 /// The layout a context starts with, and what Reset to default puts back.
@@ -164,6 +164,13 @@ export function readQuery(input: string, fileNames: readonly string[] = []): New
   const named = fileNames.some((name) => name.toLowerCase() === query.toLowerCase());
   const web = WEB_ENDINGS.has(domain[2].toLowerCase());
   return { kind: "url", url: toUrl(query, false), query, first: web && !named };
+}
+
+/// The URL in the field where only a page can be opened, as in an Atom, which
+/// has no files to search: the same reading as `readQuery`, minus the files.
+export function readUrl(input: string): string | null {
+  const query = readQuery(input);
+  return query.kind === "url" ? query.url : null;
 }
 
 function toUrl(query: string, loopback: boolean) {

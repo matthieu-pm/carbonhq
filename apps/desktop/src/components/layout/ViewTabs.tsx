@@ -6,7 +6,7 @@ import {
 } from "@heroicons/react/16/solid";
 import { terminalView, terminalLabel, type TerminalTab, type TerminalView } from "@/lib/sessionDock";
 import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
-import { Folder, Plus, X } from "lucide-react";
+import { Folder, X } from "lucide-react";
 import { PlusOutline18 } from "@/components/icons/nucleo/PlusOutline18";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
@@ -42,6 +42,9 @@ import {
   usePendingTab,
 } from "@/lib/browser";
 import { useCanvasActivity } from "@/lib/canvasActivity";
+import { closeDocTab, docView, flushDoc, isDocView, useDocTabs, type DocView } from "@/lib/docTabs";
+import { PageOutline18 } from "@/components/icons/nucleo/PageOutline18";
+import { SlideshowOutline18 } from "@/components/icons/nucleo/SlideshowOutline18";
 import type { CanvasFile } from "@/lib/canvasFile";
 import { tabLabels } from "@/lib/fileTree";
 import {
@@ -56,9 +59,13 @@ import {
 import { cn } from "@/lib/utils";
 
 /// Which view fills the main column.
-export const VIEW_TABS = ["chat", "files", "newtab", ...PANEL_TABS] as const;
+export const VIEW_TABS = ["chat", "files", ...PANEL_TABS] as const;
 
-export type ViewTab = (typeof VIEW_TABS)[number] | TerminalView;
+/// One New tab of the row's; + and ⌘T each open another, as a browser's do.
+export type NewTabView = `newtab:${string}`;
+export const isNewTabView = (tab: string | null | undefined): tab is NewTabView => !!tab?.startsWith("newtab:");
+
+export type ViewTab = (typeof VIEW_TABS)[number] | TerminalView | NewTabView | DocView;
 
 /// The pointer crosses this row on its way to everything below it, so a
 /// tooltip waits for a hover that means it — the crew's own delay.
@@ -84,38 +91,32 @@ export function closeActiveTab(): boolean {
 
 const fileTabs = new Set<string>();
 
-/// Rows holding a New tab. One per row: + and ⌘T light the one already there.
-const newTabs = new Set<string>();
-/// Rows whose New tab has turned into something not on screen yet: the view
-/// still reads `newtab` until a terminal or a page arrives, and must not draw
-/// the New tab back meanwhile.
-const settling = new Set<string>();
+/// Each row's New tabs, in the order they were opened.
+const newTabs = new Map<string, NewTabView[]>();
+let newTabSerial = 0;
+/// A New tab that turned into something not on screen yet: the view still
+/// reads it until a terminal or a page arrives, and must not draw it back.
+const settling = new Map<string, NewTabView>();
 /// Where a New tab stood when it turned into something else, so whatever it
 /// became takes its slot even when that arrives a render or a round trip later
 /// (a terminal, a page).
 const heirSlots = new Map<string, { at: number; until: number }>();
 const rowListeners = new Set<() => void>();
-const NEW_TAB_FOCUS = "carbon:new-tab-focus";
 
-/// The New tab is turning into a tool, a page or a file: it leaves the row,
-/// and the next tab to arrive takes its place.
-export function settleNewTab(sessionId: string) {
-  if (!newTabs.delete(sessionId)) return;
-  settling.add(sessionId);
-  const at = orders.get(sessionId)?.indexOf("newtab") ?? -1;
-  if (at !== -1) heirSlots.set(sessionId, { at, until: Date.now() + 3000 });
+/// The New tab `view` is turning into a tool, a page or a file: it leaves the
+/// row, and the next tab to arrive takes its place — or `heir`, a tab already
+/// in the row, as a Page created before the New tab let go is.
+export function settleNewTab(sessionId: string, view: string | null, heir?: TabKey) {
+  const list = newTabs.get(sessionId) ?? [];
+  if (!isNewTabView(view) || !list.includes(view)) return;
+  newTabs.set(sessionId, list.filter((v) => v !== view));
+  settling.set(sessionId, view);
+  const order = orders.get(sessionId) ?? [];
+  const at = order.indexOf(view);
+  if (at !== -1 && heir && order.includes(heir)) {
+    orders.set(sessionId, order.filter((key) => key !== heir).map((key) => (key === view ? heir : key)));
+  } else if (at !== -1) heirSlots.set(sessionId, { at, until: Date.now() + 3000 });
   for (const listener of rowListeners) listener();
-}
-
-/// ⌘T or + in `sessionId`'s row: `fresh` when no New tab was there, so the
-/// body starts empty; otherwise focus goes back to the one already lit.
-export function onNewTabOpen(sessionId: string, listener: (fresh: boolean) => void) {
-  const handle = (e: Event) => {
-    const { detail } = e as CustomEvent<{ sessionId: string; fresh: boolean }>;
-    if (detail.sessionId === sessionId) listener(detail.fresh);
-  };
-  window.addEventListener(NEW_TAB_FOCUS, handle);
-  return () => window.removeEventListener(NEW_TAB_FOCUS, handle);
 }
 
 /// Solid marks, the way a page's favicon is a filled mark rather than a line
@@ -255,18 +256,28 @@ export default function ViewTabs({
     }
     bump();
   };
-  // Drawn while lit, so a view reached any other way still has its tab.
-  if (tab !== "newtab") settling.delete(sessionId);
-  const newTabShown = newTabs.has(sessionId) || (tab === "newtab" && !settling.has(sessionId));
-  if (newTabShown) newTabs.add(sessionId);
+  // Drawn while lit, so a view reached any other way — an Atom's saved dock —
+  // still has its tab.
+  if (settling.get(sessionId) !== tab) settling.delete(sessionId);
+  let openNewTabs = newTabs.get(sessionId) ?? [];
+  if (isNewTabView(tab) && !openNewTabs.includes(tab) && !settling.has(sessionId)) {
+    openNewTabs = [...openNewTabs, tab];
+    newTabs.set(sessionId, openNewTabs);
+  }
   const newTab = () => {
-    const fresh = !newTabs.has(sessionId);
-    newTabs.add(sessionId);
-    settling.delete(sessionId);
-    onChange("newtab");
+    const view: NewTabView = `newtab:${++newTabSerial}`;
+    newTabs.set(sessionId, [...(newTabs.get(sessionId) ?? []), view]);
+    onChange(view);
     bump();
-    window.dispatchEvent(new CustomEvent(NEW_TAB_FOCUS, { detail: { sessionId, fresh } }));
   };
+  const docs = useDocTabs(sessionId);
+  // Leaving a doc tab saves its editor, as leaving a Page in Spaces does.
+  const litDoc = useRef<DocView | null>(null);
+  useEffect(() => {
+    const last = litDoc.current;
+    litDoc.current = isDocView(tab) ? tab : null;
+    if (last && last !== tab) flushDoc(sessionId, last);
+  }, [tab, sessionId]);
   // From anywhere, whatever else is open: the chord every browser gives it.
   useHotkey("browser.newTab", newTab, { enabled: active });
 
@@ -286,19 +297,27 @@ export default function ViewTabs({
       rename,
     },
     ...(extraTab ? [extraTab] : []),
-    ...(newTabShown
-      ? [{
-          key: "newtab",
-          icon: <PlusOutline18 className="size-3.5 shrink-0 text-muted-foreground" />,
-          label: "New tab",
-          active: tab === "newtab",
-          pick: () => onChange("newtab"),
-          close: () => {
-            newTabs.delete(sessionId);
-            bump();
-          },
-        }]
-      : []),
+    ...openNewTabs.map((view) => ({
+      key: view,
+      icon: <PlusOutline18 className="size-3.5 shrink-0 text-muted-foreground" />,
+      label: "New tab",
+      active: tab === view,
+      pick: () => onChange(view),
+      close: () => {
+        newTabs.set(sessionId, (newTabs.get(sessionId) ?? []).filter((v) => v !== view));
+        bump();
+      },
+    })),
+    ...docs.map((doc) => ({
+      key: docView(doc),
+      icon: doc.deck
+        ? <SlideshowOutline18 className="size-3.5 shrink-0 text-muted-foreground" />
+        : <PageOutline18 className="size-3.5 shrink-0 text-muted-foreground" />,
+      label: doc.title || (doc.deck ? "Untitled deck" : "Untitled"),
+      active: tab === docView(doc),
+      pick: () => onChange(docView(doc)),
+      close: () => closeDocTab(sessionId, docView(doc)),
+    })),
     ...fullTools.filter((view) => view !== "browser").map((view) => ({
       key: view,
       icon: view === "design" && designWorking
@@ -528,7 +547,7 @@ export default function ViewTabs({
       <Tooltip delayDuration={TIP_DELAY}>
         <TooltipTrigger asChild>
           <button type="button" aria-label="New tab" onClick={newTab} className={plusClass}>
-            <Plus className="size-3.5" />
+            <PlusOutline18 className="size-3.5" />
           </button>
         </TooltipTrigger>
         <TooltipContent side="bottom">

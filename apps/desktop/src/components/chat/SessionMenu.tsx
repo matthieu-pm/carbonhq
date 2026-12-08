@@ -46,7 +46,9 @@ export default function SessionMenu({
   /// A fork reads the transcript the live child is appending to, so it waits
   /// for the turn — the sidebar's rule.
   busy: boolean;
-  actions: SessionActions;
+  /// Absent for an Atom's chat: Copy and Open in alone, since the rest act on
+  /// a task and would undo an Atom (its name, its one chat, its folder).
+  actions?: SessionActions;
   /// The trigger.
   children: ReactNode;
 }) {
@@ -60,11 +62,11 @@ export default function SessionMenu({
     setOpen(false);
     run();
   };
-  const pin = () => actions.onSetFlags({ pinned: !pinned });
+  const pin = () => actions?.onSetFlags({ pinned: !pinned });
   // Settling unpins, or the row would stay up in Pinned — the sidebar's rule.
-  const settle = () => actions.onSetFlags(settled ? { archived: false } : { archived: true, pinned: false });
+  const settle = () => actions?.onSetFlags(settled ? { archived: false } : { archived: true, pinned: false });
   const byKey = (key: string) =>
-    key === "r" ? actions.onRename : key === "p" ? pin : key === "a" ? settle : null;
+    !actions ? null : key === "r" ? actions.onRename : key === "p" ? pin : key === "a" ? settle : null;
 
   return (
     <DropdownMenu
@@ -96,7 +98,7 @@ export default function SessionMenu({
               <DropdownMenuItem className="flex-1 justify-center text-ui">Cancel</DropdownMenuItem>
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={actions.onDelete}
+                onSelect={actions?.onDelete}
                 className="flex-1 justify-center bg-destructive/10 text-ui"
               >
                 Delete
@@ -105,6 +107,7 @@ export default function SessionMenu({
           </>
         ) : (
           <>
+            {actions && <>
             <DropdownMenuItem className="text-ui" onSelect={actions.onRename}>
               <Pencil />
               Rename
@@ -129,6 +132,7 @@ export default function SessionMenu({
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+            </>}
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className="text-ui">
                 <Copy />
@@ -136,12 +140,13 @@ export default function SessionMenu({
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <CopyItem label="Session ID" text={item.sessionId} />
-                <CopyItem label="Working directory" text={item.cwd} />
+                <CopyItem label={actions ? "Working directory" : "Folder"} text={item.cwd} />
                 {item.branch && <CopyItem label="Branch name" text={item.branch} />}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             {/* No apps here can open a folder that lives on another server. */}
             {local && open && <OpenInSub path={item.cwd} />}
+            {actions && <>
             <DropdownMenuItem className="text-ui" onSelect={settle}>
               {settled ? <ArchiveRestore /> : <Archive />}
               {settled ? "Unsettle" : "Settle"}
@@ -160,6 +165,7 @@ export default function SessionMenu({
               <Trash2 />
               Delete
             </DropdownMenuItem>
+            </>}
           </>
         )}
       </DropdownMenuContent>

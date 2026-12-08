@@ -5,9 +5,9 @@ import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToolTab";
-import ViewTabs, { closeActiveTab, settleNewTab, type RowSiblings } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, isNewTabView, settleNewTab, type RowSiblings } from "@/components/layout/ViewTabs";
 import NewTab, { type NewTabAction } from "@/components/layout/NewTab";
-import { MountOnce } from "@/components/RightPanel";
+import DocTabBodies from "@/components/layout/DocTabBodies";
 import MorePanel from "@/components/MorePanel";
 import PlanPanel from "@/components/PlanPanel";
 import { PANEL_LABELS, type PanelTab } from "@/components/RightPanel";
@@ -17,7 +17,9 @@ import type { PaneState } from "@/hooks/useSessions";
 import { Button } from "@/components/ui/button";
 import type { TerminalControls } from "@/components/terminal/TerminalPane";
 import { activateTab, closeBlankTab, closeTab, navigate, openInBrowser, setPendingTab, useBlankTabs, useBrowserTabs } from "@/lib/browser";
-import { openInFiles } from "@/hooks/useOpenFiles";
+import { isDocView } from "@/lib/docTabs";
+import { newDocTab } from "@/lib/newDoc";
+import { serverOfPath } from "@/lib/transport";
 import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { isTerminalView, terminalLabel, terminalView } from "@/lib/sessionDock";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
@@ -33,7 +35,6 @@ import type { Atom, AtomPresence } from "./types";
 const TerminalPane = lazy(() => import("@/components/terminal/TerminalPane"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
-const FilesView = lazy(() => import("@/components/files/FilesView"));
 const CanvasEditor = lazy(() => import("@/components/canvases/sdk/CanvasEditor").then(m => ({ default: m.CanvasEditor })));
 
 const NO_EVENTS: AgentEvent[] = [];
@@ -76,7 +77,7 @@ function Empty({ children }: { children: ReactNode }) {
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
   atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask,
-  newPage, newDeck,
+  pages = false,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -102,9 +103,8 @@ export default function AtomTools({
   details: ReactNode;
   projects: Project[];
   onStopTask: (taskId: string) => void;
-  /// A New tab's Page and Slides, absent where Spaces is off.
-  newPage?: () => void;
-  newDeck?: () => void;
+  /// Spaces is on, so a New tab offers Page and Slides.
+  pages?: boolean;
 }) {
   const sessionId = atom.sessionId;
   const session = pane.session;
@@ -174,7 +174,7 @@ export default function AtomTools({
       return;
     }
     const main = dock.main;
-    refresh(main === "chat" ? dock.active : isTerminalView(main) || main === "newtab" || main === "files" ? null : main)?.onRefresh();
+    refresh(main === "chat" ? dock.active : isTerminalView(main) || isNewTabView(main) || isDocView(main) ? null : main)?.onRefresh();
   }, { enabled: gates.refresh, page: true });
   useHotkey("doc.save", () => saveActiveDoc(sessionId), { enabled: gates.saveDoc, page: true });
 
@@ -213,20 +213,25 @@ export default function AtomTools({
   };
   const mainTab = dock.main;
   const detailsFull = dock.full.includes("atom");
-  // The Atom's own folder stands in for a repo: its Files, and what the New
-  // tab searches.
-  const turnsEnded = useMemo(() => events.filter((e) => e.payload.type === "turn_completed").length, [events]);
   const fromNewTab = (open: () => void) => () => {
-    settleNewTab(sessionId);
+    settleNewTab(sessionId, mainTab);
     open();
+  };
+  // Kept in Spaces, unlinked: an Atom's folder is no project. Created before
+  // the New tab settles, so a refusal leaves it where it was.
+  const docFromNewTab = (deck: boolean) => async () => {
+    const view = await newDocTab(sessionId, deck, serverOfPath(atom.folder), []);
+    settleNewTab(sessionId, mainTab, view);
+    onDock((d) => ({ ...d, main: view }));
   };
   const planShown = dock.side.includes("plan") || dock.full.includes("plan");
   const newTabTools: NewTabAction[] = [
     { tool: "terminal", open: fromNewTab(() => controls.current?.addFull()) },
     { tool: "browser", open: fromNewTab(() => expandTool("browser")) },
-    { tool: "files", open: fromNewTab(() => onDock((d) => ({ ...d, main: "files" }))) },
-    ...(newPage ? [{ tool: "page" as const, open: fromNewTab(newPage) }] : []),
-    ...(newDeck ? [{ tool: "slides" as const, open: fromNewTab(newDeck) }] : []),
+    ...(pages ? [
+      { tool: "page" as const, open: docFromNewTab(false) },
+      { tool: "slides" as const, open: docFromNewTab(true) },
+    ] : []),
     ...(canvas ? [{ tool: "design" as const, open: fromNewTab(() => expandTool("design")) }] : []),
     ...(docs.length ? [{ tool: "docs" as const, open: fromNewTab(() => expandTool("docs")) }] : []),
     ...(planShown ? [{ tool: "plan" as const, open: fromNewTab(() => expandTool("plan")) }] : []),
@@ -270,7 +275,7 @@ export default function AtomTools({
         <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
           <ViewTabs active={visible} sessionId={sessionId} title={atom.name} tab={mainTab === "atom" ? null : mainTab}
             chatIcon={<AtomAvatar look={atom.look} presence={presence} size={16} />} siblings={siblings} alignX={alignX}
-            label={`${atom.name} tabs`} working={pane.busy} designCanvas={canvas}
+            label={`${atom.name} tabs`} working={pane.busy} designCanvas={canvas} filesEnabled={false}
             fullTools={dock.full.filter((tab) => tab !== "atom")}
             extraTab={detailsFull ? {
               key: "atom", label: "Atom", icon: <AtomAvatar look={atom.look} presence="idle" size={14} />,
@@ -281,8 +286,9 @@ export default function AtomTools({
             closeTerminal={(id) => controls.current?.close(id)}
             availableTools={ATOM_TOOLS} openTool={openTool} closeTool={closeTool}
             restoreTool={(tab) => onDock((d) => expandAtomTab(d, tab, false))}
-            onChange={(tab) => onDock((d) => ({ ...d, main: tab }))} />
-          {mainTab !== "chat" && mainTab !== "newtab" && mainTab !== "files" && <Button variant="ghost" size="sm" onClick={() => {
+            // An Atom has no Files, so its row never offers that view.
+            onChange={(tab) => tab !== "files" && onDock((d) => ({ ...d, main: tab }))} />
+          {mainTab !== "chat" && !isNewTabView(mainTab) && !isDocView(mainTab) && <Button variant="ghost" size="sm" onClick={() => {
             if (fullShell) controls.current?.selectSide(fullShell.id);
             onDock((d) => returnAtomTab(d, mainTab));
           }}><Minimize2 />Exit full view</Button>}
@@ -292,21 +298,17 @@ export default function AtomTools({
       {mainHost && createPortal(<>
         {fullShell && <div ref={setFullTerminalHost} aria-label={terminalLabel(fullShell)}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background" />}
-        <MountOnce when={shownMain("newtab")}>
-          <div className={shownMain("newtab") ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
+        {visible && isNewTabView(mainTab) && (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <NewTab
-              sessionId={sessionId}
+              key={`${sessionId}/${mainTab}`}
               context="atom"
-              active={shownMain("newtab")}
-              cwd={atom.folder}
+              active
+              cwd={null}
               tools={newTabTools}
-              openFile={(path) => {
-                settleNewTab(sessionId);
-                openInFiles(sessionId, path);
-                onDock((d) => ({ ...d, main: "files" }));
-              }}
+              openFile={() => {}}
               openUrl={(url) => {
-                settleNewTab(sessionId);
+                settleNewTab(sessionId, mainTab);
                 setPendingTab(sessionId, true);
                 onDock((d) => expandAtomTab(d, "browser"));
                 void openInBrowser(sessionId, url, true).catch(() => undefined);
@@ -316,14 +318,8 @@ export default function AtomTools({
               }}
             />
           </div>
-        </MountOnce>
-        <MountOnce when={shownMain("files")}>
-          <div className={shownMain("files") ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
-            <Suspense fallback={null}>
-              <FilesView sessionId={sessionId} cwd={atom.folder} active={shownMain("files")} revision={String(turnsEnded)} />
-            </Suspense>
-          </div>
-        </MountOnce>
+        )}
+        <DocTabBodies row={sessionId} tab={mainTab} visible={visible} projects={projects} />
         {[...tools].map((tab) => (
           <SessionToolBody key={tab} side={shownSide(tab) ? host : null} full={shownMain(tab)}>
             <Suspense fallback={null}>{body(tab)}</Suspense>

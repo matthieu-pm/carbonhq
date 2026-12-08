@@ -29,7 +29,6 @@ import type { Chord } from "@/lib/shortcuts";
 import { changesOrder, favoriteMove, FAVORITES_FULL, favoritesFull, fullRefusal, sendMove, stepMove, type AtomMove } from "./atomOrder";
 import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
-import { MiniChat } from "@/components/chat/FloatingComposer";
 import AtomAvatar from "./AtomAvatar";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 
@@ -57,11 +56,10 @@ export type AtomsPageProps = {
   /// Tasks still waiting on something the chat draws no card for (`uncoveredAsks`).
   uncovered?: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
-  /// `floating` draws it inside the mini chat over a New tab or a tool tab.
-  composer: (atom: Atom, floating?: boolean) => ReactNode;
-  /// Back to the Atom's Chat tab from the mini chat.
-  onOpenChat?: () => void;
-  busy?: (sessionId: string) => boolean;
+  composer: (atom: Atom) => ReactNode;
+  /// The session's floating card, holding the composer while a New tab, a
+  /// Page or an expanded tool fills the view.
+  floating?: (atom: Atom) => ReactNode;
   onOpenSession: (id: string) => void;
 };
 
@@ -394,12 +392,9 @@ function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: Atom
         )}
         {visible && <div className="atom-composer shrink-0">{props.composer(atom)}</div>}
       </section>
-      {/* One composer at a time: off Chat it moves into the mini chat, inside
-          the same conversation context, so its draft and reply carry over. */}
-      {!visible && props.onOpenChat && (
-        <MiniChat busy={props.busy?.(atom.sessionId) ?? false} composer={props.composer(atom, true)}
-          onOpenChat={props.onOpenChat} session={atom.sessionId} />
-      )}
+      {/* One composer at a time: off Chat it moves into the floating card,
+          inside the same conversation context, so its draft carries over. */}
+      {!visible && props.floating?.(atom)}
     </AtomConversation>
   );
 }

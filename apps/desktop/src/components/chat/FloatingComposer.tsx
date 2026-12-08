@@ -5,7 +5,6 @@ import AgentIcon from "@/components/AgentIcon";
 import Orb from "@/components/Orb";
 import SessionMenu, { type SessionActions } from "@/components/chat/SessionMenu";
 import { ChatBubbleOutline18 } from "@/components/icons/nucleo/ChatBubbleOutline18";
-import { MinusOutline18 } from "@/components/icons/nucleo/MinusOutline18";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -46,13 +45,18 @@ export default function FloatingComposer({
   composer,
   canvas = false,
   goToChat,
+  title,
 }: {
   canvas?: boolean;
+  /// Shown in place of the session's own title: an Atom's name.
+  title?: string;
   /// Returns to the Chat tab; absent where there is no Chat tab to go to.
   goToChat?: () => void;
   item: SessionIndexItem | null;
   busy: boolean;
-  actions: Omit<SessionActions, "onRename"> & { onRename: (title: string) => void };
+  /// Absent for an Atom's chat, whose menu only copies and opens its folder:
+  /// renaming, pinning, forking, settling or deleting it would undo the Atom.
+  actions?: Omit<SessionActions, "onRename"> & { onRename: (title: string) => void };
   /// Mounted only while the card is open.
   transcript?: () => ReactNode;
   composer: ReactNode;
@@ -83,14 +87,14 @@ export default function FloatingComposer({
           title={item.title}
           onDone={(title) => {
             setRenaming(false);
-            if (title && title !== item.title) actions.onRename(title);
+            if (title && title !== item.title) actions?.onRename(title);
           }}
         />
       ) : (
-        <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{item.title}</span>
+        <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{title ?? item.title}</span>
       )}
       {item && (
-        <SessionMenu item={item} busy={busy} actions={{ ...actions, onRename: () => setRenaming(true) }}>
+        <SessionMenu item={item} busy={busy} actions={actions && { ...actions, onRename: () => setRenaming(true) }}>
           <Button
             type="button"
             variant="ghost"
@@ -109,34 +113,11 @@ export default function FloatingComposer({
     hidden={hidden} setHidden={setHidden} session={item?.sessionId} canvas={canvas} goToChat={goToChat} />;
 }
 
-/// The mini chat over a New tab or a tool tab: `— Chat` above the composer,
-/// where the dash minimises and Chat returns to the conversation. Opening it
-/// is going back to Chat, so it never folds a transcript out of its own.
-export function MiniChat({ busy, composer, onOpenChat, session }: {
-  busy: boolean;
-  composer: ReactNode;
-  onOpenChat: () => void;
-  session?: string;
-}) {
-  const [stored, setStored] = useLocalStorage<Size>("carbon.floatingComposer.size", DEFAULT_FLOATING_SIZE);
-  const [hidden, setHidden] = useLocalStorage("carbon.floatingComposer.hidden", false);
-  useEffect(() => {
-    const reveal = () => setHidden(false);
-    window.addEventListener(REVEAL, reveal);
-    return () => window.removeEventListener(REVEAL, reveal);
-  }, [setHidden]);
-  return <FloatingComposerCard heading={null} busy={busy} composer={composer} stored={stored} setStored={setStored}
-    expanded={false} setExpanded={(open) => open && onOpenChat()} hidden={hidden} setHidden={setHidden}
-    session={session} onOpenChat={onOpenChat} />;
-}
-
 export function FloatingComposerCard({
   heading, busy, transcript, composer, stored, setStored, expanded, setExpanded, hidden, setHidden, session, canvas = false,
-  onOpenChat, goToChat,
+  goToChat,
 }: {
   goToChat?: () => void;
-  /// Set for the mini chat: the row becomes `— Chat` and opening it goes to Chat.
-  onOpenChat?: () => void;
   heading: ReactNode;
   busy: boolean;
   transcript?: () => ReactNode;
@@ -178,11 +159,7 @@ export function FloatingComposerCard({
       const pulled = from.y - ev.clientY;
       // A collapsed card has no height of its own to grow; pulling its top
       // edge far enough is asking to see the conversation.
-      if (edges.top && !opened && (transcript || onOpenChat) && pulled > OPEN_PULL) {
-        if (onOpenChat) {
-          end();
-          return onOpenChat();
-        }
+      if (edges.top && !opened && transcript && pulled > OPEN_PULL) {
         opened = true;
         setExpanded(true);
       }
@@ -281,23 +258,6 @@ export function FloatingComposerCard({
 
         {/* The toggle lies under the row's controls, so a click anywhere on
             the row that is not one of them folds the conversation. */}
-        {onOpenChat ? (
-          <div className="relative flex h-11 shrink-0 items-center gap-1 pr-2 pl-2">
-            <HeaderIconButton label="Minimise chat" onClick={() => setHidden(true)}>
-              <MinusOutline18 className="size-4" />
-            </HeaderIconButton>
-            <button
-              type="button"
-              onClick={onOpenChat}
-              aria-label="Open Chat"
-              className="flex h-7 cursor-pointer items-center rounded-md px-1.5 text-ui font-medium text-foreground outline-none hover:bg-foreground/5 focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              Chat
-            </button>
-            <span className="flex-1" />
-            {busy && <Orb state="working" label="Working" size={16} className="pointer-events-none relative mr-1" />}
-          </div>
-        ) : (
         <div className="relative flex h-12 shrink-0 items-center gap-1 pr-2 pl-3.5">
           {transcript && (
             <button
@@ -311,12 +271,14 @@ export function FloatingComposerCard({
           {heading}
           <span className="flex-1" />
           {busy && <Orb state="working" label="Working" size={16} className="pointer-events-none relative mr-1" />}
+          {/* Labelled, not an icon: the card's other way out of a tab is
+              folding the chat in, and this one is a different place. */}
           {goToChat && (
-            <span className="relative">
-              <HeaderIconButton label="Open Chat" onClick={goToChat}>
-                <ChatBubbleOutline18 className="size-4" />
-              </HeaderIconButton>
-            </span>
+            <Button type="button" variant="ghost" size="xs" onClick={goToChat}
+              aria-label="Go to Chat" className="relative shrink-0 text-muted-foreground">
+              <ChatBubbleOutline18 className="size-3.5" />
+              Chat
+            </Button>
           )}
           <span className="relative">
             <HeaderIconButton label="Minimise" onClick={() => setHidden(true)}>
@@ -324,7 +286,6 @@ export function FloatingComposerCard({
             </HeaderIconButton>
           </span>
         </div>
-        )}
 
         {expanded && transcript && (
           <div className="min-h-0 flex-1 overflow-hidden border-t border-hairline">{transcript()}</div>

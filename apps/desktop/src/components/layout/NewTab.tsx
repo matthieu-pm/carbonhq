@@ -26,12 +26,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useFileSearch } from "@/hooks/useFileSearch";
 import {
-  menuTools, moveTool, pinnedTools, readQuery, togglePin, useNewTabLayout,
+  menuTools, moveTool, pinnedTools, readQuery, readUrl, togglePin, useNewTabLayout,
   type NewTabContext, type NewTabTool,
 } from "@/lib/newTab";
 import type { ShortcutId } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { onNewTabOpen } from "@/components/layout/ViewTabs";
 
 export const NEW_TAB_LABELS: Record<NewTabTool, string> = {
   changes: "Changes", terminal: "Terminal", browser: "Browser", files: "Files", page: "Page",
@@ -55,20 +54,21 @@ export function NewTabToolIcon({ tool, className = "size-4 shrink-0" }: { tool: 
   return <Icon aria-hidden className={className} />;
 }
 
-export type NewTabAction = { tool: NewTabTool; open: () => void };
+/// `open` may be a round trip, as creating a Page is; a refusal is shown here.
+export type NewTabAction = { tool: NewTabTool; open: () => void | Promise<void> };
 
 type Row = { id: string; kind: "url"; url: string } | { id: string; kind: "file"; path: string; name: string; dir: string };
 
 /// The New tab: one place to start whatever comes next in a session or an
 /// Atom. A search field that finds the session's files or takes a URL, and
-/// the reader's pinned tools as cards, with every tool one ⋯ away.
-export default function NewTab({ sessionId, context, active, cwd, tools, openFile, openUrl, close }: {
-  /// The row this New tab belongs to.
-  sessionId: string;
+/// the reader's pinned tools as cards, with every tool one ⋯ away. Keyed by
+/// its view, so each New tab starts empty.
+export default function NewTab({ context, active, cwd, tools, openFile, openUrl, close }: {
   context: NewTabContext;
   /// On screen: the field takes focus each time the tab is shown.
   active: boolean;
-  /// Where file search looks; null hides files from the results.
+  /// Where file search looks; null makes the field URL-only, as in an Atom,
+  /// which has no Files.
   cwd: string | null;
   /// The tools this context can open, each turning the New tab into its tab.
   tools: NewTabAction[];
@@ -79,7 +79,12 @@ export default function NewTab({ sessionId, context, active, cwd, tools, openFil
 }) {
   const { layout, set, reset } = useNewTabLayout(context);
   const available = tools.map((t) => t.tool);
-  const openTool = (tool: NewTabTool) => tools.find((t) => t.tool === tool)?.open();
+  const [failure, setFailure] = useState<string | null>(null);
+  const openTool = (tool: NewTabTool) => {
+    setFailure(null);
+    void tools.find((t) => t.tool === tool)?.open()
+      ?.catch((reason) => setFailure(`Couldn't open ${NEW_TAB_LABELS[tool]}: ${String(reason)}`));
+  };
   const pinned = pinnedTools(layout, available);
   const menu = menuTools(layout, available);
   const [customizing, setCustomizing] = useState(false);
@@ -92,22 +97,22 @@ export default function NewTab({ sessionId, context, active, cwd, tools, openFil
   useEffect(() => {
     if (active) focus();
   }, [active]);
-  // Mounted once and then hidden, so a fresh New tab clears what the last left.
-  useEffect(() => onNewTabOpen(sessionId, (fresh) => {
-    if (fresh) setText("");
-    focus();
-  }), [sessionId]);
 
+  const urlOnly = cwd === null;
   const typed = text.trim();
-  const files = useFileSearch(cwd, typed ? typed : null);
+  const files = useFileSearch(cwd, typed && !urlOnly ? typed : null);
   const query = readQuery(text, files.map((f) => f.name));
+  const onlyUrl = urlOnly ? readUrl(text) : null;
   const rows = useMemo<Row[]>(() => {
+    if (urlOnly) return onlyUrl ? [{ id: "url", kind: "url", url: onlyUrl }] : [];
     if (query.kind === "empty") return [];
     const fileRows: Row[] = files.map((f) => ({ id: `file:${f.path}`, kind: "file", path: f.path, name: f.name, dir: f.dir }));
     if (query.kind === "files") return fileRows;
     const url: Row = { id: "url", kind: "url", url: query.url };
     return query.first ? [url, ...fileRows] : [...fileRows, url];
-  }, [query.kind, query.kind === "url" ? query.url : "", query.kind === "url" && query.first, files]);
+  }, [urlOnly, onlyUrl, query.kind, query.kind === "url" ? query.url : "", query.kind === "url" && query.first, files]);
+  const prompt = urlOnly ? "Enter a URL" : "Search files or enter a URL";
+  const FieldIcon = urlOnly ? GlobeOutline18 : MagnifierOutline18;
   const [lit, setLit] = useState(0);
   useEffect(() => setLit(0), [rows]);
   const listId = useId();
@@ -124,16 +129,16 @@ export default function NewTab({ sessionId, context, active, cwd, tools, openFil
       <div className="w-full max-w-[36rem]">
         <div className="relative">
           <div className="flex h-12 items-center gap-2.5 rounded-full bg-foreground/6 px-5 ring-1 ring-hairline transition-shadow focus-within:ring-ring/60">
-            <MagnifierOutline18 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <FieldIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <input
               ref={field}
               role="combobox"
-              aria-label="Search files or enter a URL"
+              aria-label={prompt}
               aria-expanded={rows.length > 0}
               aria-controls={listId}
               aria-autocomplete="list"
               aria-activedescendant={rows[lit] ? `${listId}-${lit}` : undefined}
-              placeholder="Search files or enter a URL"
+              placeholder={prompt}
               value={text}
               spellCheck={false}
               autoCapitalize="off"
@@ -281,6 +286,7 @@ export default function NewTab({ sessionId, context, active, cwd, tools, openFil
           ) : (
             <p className="text-ui text-muted-foreground">Nothing pinned. Pin a tool from the ⋯ menu.</p>
           )}
+          {failure && <p role="alert" className="mt-3 text-ui text-destructive">{failure}</p>}
         </section>
       </div>
 
