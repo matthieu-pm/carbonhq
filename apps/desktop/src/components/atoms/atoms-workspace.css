@@ -178,10 +178,10 @@ body.session-drag.atom-drag-refused * { cursor: not-allowed !important; }
 .atom-conversation .assistant-message { flex-direction: row; align-items: center; gap: 4px; }
 
 /* Dense placement puts the trailing actions in the free cell beside the text.
-   Images and attachment notices occupy full rows in their original order. */
+   The actions track can shrink so a full-row quote cannot size it to untruncated text. */
 .atom-conversation .user-message:has(> .sent-actions) {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) fit-content(72%);
+  grid-template-columns: minmax(0, 1fr) fit-content(72%);
   grid-auto-flow: row dense;
   align-items: center;
   justify-items: end;
