@@ -123,7 +123,7 @@ export default function NewTab({ sessionId, context, active, cwd, tools, openFil
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-[22vh] pb-24">
       <div className="w-full max-w-[36rem]">
         <div className="relative">
-          <div className="flex h-12 items-center gap-2.5 rounded-xl bg-foreground/6 px-4 ring-1 ring-hairline transition-shadow focus-within:ring-ring/60">
+          <div className="flex h-12 items-center gap-2.5 rounded-full bg-foreground/6 px-5 ring-1 ring-hairline transition-shadow focus-within:ring-ring/60">
             <MagnifierOutline18 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <input
               ref={field}
