@@ -188,15 +188,25 @@ How a run ends decides what happens to its task:
    both end as interrupted, but nobody asked for either, so both release. So
    does a lease that expires.
 
+**A worker publishes only under its claim.** Its reply and its task's
+outcome (complete, release or hold) go to Board as one write, checked
+against the claim under the board's lock. A claim that ended before then,
+even one the heartbeat never saw end, posts nothing and touches nothing. A
+run that kept no claim posts nothing either. Replies to ordinary messages
+carry no claim and post as before.
+
 **Every Board write after a run can be retried, and the hold names its run.**
 Settlement retries a write Board answered `unavailable` on the next pass,
-and a reply carries a key, so it posts once. The run's id in the hold's
-reason is how Carbon tells its own hold from anyone else's:
+and the reply carries a key, so a retry answers what landed and posts
+nothing twice. The run's id in the hold's reason is how Carbon tells its own
+hold from anyone else's:
 
 - Settlement interrupted after the hold landed retries with a spent claim.
   Board refuses it, Carbon finds its own hold on the task, and the run still
   reads held.
-- Retry lifts the hold first and clears the run's Retry only after. A failed
+- Retry lifts only the hold its run put there, checked and lifted under one
+  lock, so a late Retry never lifts a newer hold. It clears the run's Retry
+  only after. A failed
   write leaves both in place. A hold already gone, lifted on Board or by a
   Retry whose record never saved, clears it, and every settle pass checks
   held runs for that.
@@ -209,7 +219,9 @@ reason is how Carbon tells its own hold from anyone else's:
 channels and grants; label, mention, kind and schema filters; claim, renew,
 complete, release and an expired lease; the reply cap and idempotent replies;
 restart and a torn last line; a hold surviving a failed write and a restart
-between writes; and the renewal heartbeat ending on a canceled claim.
+between writes; a finished run whose claim ended publishing nothing; a stale
+Retry leaving a newer hold; and the renewal heartbeat ending on a canceled
+claim.
 `automations::tests` covers the queue and overflow, Stop against a crashed
 agent before and after a restart, a lost claim, and history keeping held
 runs.

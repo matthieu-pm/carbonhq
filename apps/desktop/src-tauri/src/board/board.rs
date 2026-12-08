@@ -20,7 +20,7 @@ mod writes;
 
 use crate::{automations, sink::Sink, store, Fail};
 use anyhow::{anyhow, bail, Context, Result};
-use backend::{Board, Filters, Native};
+use backend::{Board, Filters, Native, Outcome};
 use engine::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -336,25 +336,65 @@ async fn held_by(board: &dyn Board, task: &str, run_id: &str) -> Result<bool> {
     Ok(t["state"] == "blocked" && t["blocked"]["reason"].as_str() == Some(hold_reason(run_id).as_str()))
 }
 
-/// Holds a stopped run's task with its claim. Answers true when the task is held by
-/// this run, including by a hold written before a crash kept the run from saying so.
-async fn hold_task(board: &dyn Board, task: &str, lease: &backend::Lease, run_id: &str) -> Result<bool> {
-    match board.hold(task, lease, &hold_reason(run_id)).await {
-        Ok(()) => Ok(true),
-        Err(error) if final_refusal(&error) => held_by(board, task, run_id).await,
-        Err(error) => Err(error),
-    }
+/// What settling a claimed task did on Board.
+#[derive(Debug, Default)]
+struct Published {
+    reply_id: Option<String>,
+    held: bool,
+    notes: Vec<String>,
 }
 
-/// Lifts the hold `run_id` put on `task`, answering what became of it. Fails, and
-/// leaves the run's Retry in place, while Board cannot write.
-async fn lift_hold(board: &dyn Board, task: &str, run_id: &str) -> Result<&'static str> {
-    if !held_by(board, task, run_id).await? {
-        return Ok("The hold was already lifted on Board.");
+/// Answers for a worker run under its own claim: `reply` and `outcome` land together or
+/// not at all, so a run whose claim ended posts nothing. A hold already written by this
+/// run before a crash counts as held. Fails only on a write Board could not make, which
+/// the next pass retries under the same reply key.
+async fn publish(board: &dyn Board, task: &str, lease: &backend::Lease, run_id: &str, reply: Option<&str>, outcome: Outcome<'_>) -> Result<Published> {
+    let key = format!("carbon-run-{run_id}");
+    let mut out = Published::default();
+    let mut reply = reply.map(|text| (text, key.as_str()));
+    let answer = loop {
+        match board.settle(task, lease, reply, outcome).await {
+            Err(e) if reply.is_some() && final_refusal(&e) && backend::reason(&e) != Some("claim_lost") => {
+                out.notes.push(format!("Reply refused: {e}"));
+                reply = None;
+            }
+            answer => break answer,
+        }
+    };
+    match answer {
+        Ok(message) => {
+            if let Some(message) = message {
+                out.notes.push(format!("Replied in the thread (#{}).", message.id));
+                out.reply_id = Some(message.id);
+            }
+            out.held = matches!(outcome, Outcome::Hold(_));
+            out.notes.push(match outcome {
+                Outcome::Complete(_) => format!("Completed task #{task}."),
+                Outcome::Release => format!("Released task #{task}."),
+                Outcome::Hold(_) => format!("Stopped: task #{task} is held until you retry it."),
+            });
+        }
+        Err(e) if backend::reason(&e) == Some("claim_lost") => {
+            out.held = matches!(outcome, Outcome::Hold(_)) && held_by(board, task, run_id).await?;
+            out.notes.push(if out.held {
+                format!("Stopped: task #{task} is held until you retry it.")
+            } else {
+                format!("The claim on task #{task} ended before the run did, so Carbon posted nothing and left the task as it is.")
+            });
+        }
+        Err(e) if final_refusal(&e) => out.notes.push(format!("Task #{task}: {e}")),
+        Err(e) => return Err(e),
     }
-    match board.retry(task).await {
-        Ok(()) => Ok("Retried."),
-        Err(error) if final_refusal(&error) && !held_by(board, task, run_id).await? => Ok("The hold was already lifted on Board."),
+    Ok(out)
+}
+
+/// Lifts the hold `run_id` put on `task`, and no other, answering what became of it.
+/// Fails, and leaves the run's Retry in place, while Board cannot write.
+async fn lift_hold(board: &dyn Board, task: &str, run_id: &str) -> Result<&'static str> {
+    match board.lift_hold(task, &hold_reason(run_id)).await {
+        Ok(true) => Ok("Retried."),
+        Ok(false) => Ok("The hold was already lifted on Board."),
+        Err(error) if final_refusal(&error) => Ok("The hold was already lifted on Board."),
         Err(error) => Err(error),
     }
 }
@@ -407,58 +447,52 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
         _ => format!("The run did not finish: {}", run.detail.as_deref().unwrap_or("it failed")),
     };
     let allowed = may_post(board.as_ref(), &b.channel).await?;
-    let wants_reply = run.trigger.as_ref().is_some_and(|t| t.reply);
+    let wants_reply = run.trigger.as_ref().is_some_and(|t| t.reply) && (run.succeeded || run.detail.is_some());
     let mut notes = Vec::new();
-    let mut reply_id = None;
+    if wants_reply && !allowed && !run.lease_lost {
+        notes.push(format!("Did not reply: others can read {}. Allow posting there in the automation.", b.channel));
+    }
+    let reply = (wants_reply && allowed).then(|| trigger::reply_text(&result, &rest_at));
+    let (mut reply_id, mut held) = (None, false);
 
-    if run.lease_lost {
-        notes.push(format!("The board ended the claim on task #{} while the run went on, so Carbon stopped the run and posted nothing.", b.message_id));
-    }
-    if wants_reply && !run.lease_lost && (run.succeeded || run.detail.is_some()) {
-        if !allowed {
-            notes.push(format!("Did not reply: others can read {}. Allow posting there in the automation.", b.channel));
-        } else {
-            let key = format!("carbon-run-{}", run.run_id);
-            match board.reply(&b.message_id, &trigger::reply_text(&result, &rest_at), &key).await {
-                Ok(message) => {
-                    notes.push(format!("Replied in the thread (#{}).", message.id));
-                    reply_id = Some(message.id);
-                }
-                Err(e) if final_refusal(&e) => notes.push(format!("Reply refused: {e}")),
-                Err(e) => return Err(e),
-            }
-        }
-    }
-
-    let mut held = false;
-    if let (true, None) = (b.task, &b.lease) {
-        notes.push(format!("Carbon kept no claim on task #{}, so it left the task for its lease to run out.", b.message_id));
-    }
-    if let (true, Some(lease), false) = (b.task, &b.lease, run.lease_lost) {
-        let outcome = if run.succeeded {
-            let note = if allowed {
-                trigger::fit(&result, trigger::TASK_NOTE_LIMIT, if reply_id.is_some() { "the reply in this thread" } else { &rest_at })
+    match (b.task, &b.lease) {
+        (_, _) if run.lease_lost => notes.push(format!(
+            "The board ended the claim on task #{} while the run went on, so Carbon stopped the run and posted nothing.",
+            b.message_id
+        )),
+        // A worker publishes only under its claim, so a run that kept none posts nothing.
+        (true, None) => notes.push(format!("Carbon kept no claim on task #{}, so it posted nothing and left the task for its lease to run out.", b.message_id)),
+        (true, Some(lease)) => {
+            let note;
+            let outcome = if run.succeeded {
+                note = if allowed {
+                    trigger::fit(&result, trigger::TASK_NOTE_LIMIT, if reply.is_some() { "the reply in this thread" } else { &rest_at })
+                } else {
+                    "Completed in Carbon. The result stays there: others can read this channel.".into()
+                };
+                Outcome::Complete(&note)
+            } else if run.stopped {
+                note = hold_reason(&run.run_id);
+                Outcome::Hold(&note)
             } else {
-                "Completed in Carbon. The result stays there: others can read this channel.".into()
+                Outcome::Release
             };
-            board.complete(&b.message_id, lease, &note).await.map(|()| format!("Completed task #{}.", b.message_id))
-        } else if run.stopped {
-            held = hold_task(board.as_ref(), &b.message_id, lease, &run.run_id).await?;
-            if held {
-                Ok(format!("Stopped: task #{} is held until you retry it.", b.message_id))
-            } else {
-                Ok(format!("Stopped. Task #{} had moved on before Carbon could hold it, so it was left as it is.", b.message_id))
+            let done = publish(board.as_ref(), &b.message_id, lease, &run.run_id, reply.as_deref(), outcome).await?;
+            (reply_id, held) = (done.reply_id, done.held);
+            notes.extend(done.notes);
+        }
+        (false, _) => {
+            if let Some(text) = &reply {
+                let key = format!("carbon-run-{}", run.run_id);
+                match board.reply(&b.message_id, text, &key).await {
+                    Ok(message) => {
+                        notes.push(format!("Replied in the thread (#{}).", message.id));
+                        reply_id = Some(message.id);
+                    }
+                    Err(e) if final_refusal(&e) => notes.push(format!("Reply refused: {e}")),
+                    Err(e) => return Err(e),
+                }
             }
-        } else {
-            board.release(&b.message_id, lease).await.map(|()| format!("Released task #{}.", b.message_id))
-        };
-        match outcome {
-            Ok(text) => notes.push(text),
-            Err(e) if backend::reason(&e) == Some("claim_lost") => {
-                notes.push(format!("The claim on task #{} ended before the run did, so Carbon left it as it is.", b.message_id))
-            }
-            Err(e) if final_refusal(&e) => notes.push(format!("Task #{}: {e}", b.message_id)),
-            Err(e) => return Err(e),
         }
     }
     automations::settled(&run.run_id, reply_id, (!notes.is_empty()).then(|| notes.join(" ")), held).await
@@ -823,11 +857,11 @@ mod tests {
         let reopened = super::backend::Native::new(engine.clone());
         assert!(reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().is_none());
 
-        reopened.retry(&stopped).await.unwrap();
+        assert!(reopened.lift_hold(&stopped, "Stopped in Carbon.").await.unwrap());
         let again = reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap();
         assert_eq!(again.task.id, stopped);
         reopened.complete(&stopped, &again.lease, "done").await.unwrap();
-        reopened.retry(&stopped).await.unwrap();
+        assert!(!reopened.lift_hold(&stopped, "Stopped in Carbon.").await.unwrap());
         assert_eq!(reopened.thread(&stopped).await.unwrap().message.task.unwrap()["state"], "completed", "a retry moves nothing but a held task");
 
         // A failure gives the task back, and the next claim takes it on its own.
@@ -837,9 +871,20 @@ mod tests {
         assert_eq!(reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().task.id, failed);
     }
 
+    /// Settles a stopped run's task as `run`, with a reply, the way settlement does.
+    async fn hold_as(board: &dyn Board, id: &str, lease: &super::backend::Lease, run: &str) -> anyhow::Result<bool> {
+        let reason = super::hold_reason(run);
+        Ok(super::publish(board, id, lease, run, Some("Stopped."), super::Outcome::Hold(&reason)).await?.held)
+    }
+
+    /// The replies in `id`'s thread.
+    async fn replies(board: &dyn Board, id: &str) -> usize {
+        board.thread(id).await.unwrap().replies.len()
+    }
+
     #[tokio::test]
     async fn a_hold_survives_a_failed_write_and_a_restart_between_writes_and_keeps_retry_until_lifted() {
-        use super::{held_by, hold_task, lift_hold};
+        use super::{held_by, lift_hold};
         let b = scratch::open();
         let fixes = vec![("step".to_owned(), "fix".to_owned())];
         let id = task(&b, "fix the login loop", "step=fix").await;
@@ -847,17 +892,21 @@ mod tests {
 
         // Board cannot write: settlement fails, to be tried again, and the claim stands.
         b.engine.fail_writes(true);
-        let failed = hold_task(&b.board, &id, &lease, "run-1").await.unwrap_err();
+        let failed = hold_as(&b.board, &id, &lease, "run-1").await.unwrap_err();
         assert_eq!(reason(&failed), Some("unavailable"));
         assert_eq!(state(&b, &id), "claimed");
+        assert_eq!(replies(&b.board, &id).await, 0);
         b.engine.fail_writes(false);
-        assert!(hold_task(&b.board, &id, &lease, "run-1").await.unwrap());
+        assert!(hold_as(&b.board, &id, &lease, "run-1").await.unwrap());
+        assert_eq!(replies(&b.board, &id).await, 1);
 
         // The hold landed but the run never recorded it. The next pass writes with a spent
-        // claim, and Board's own record of this run's hold answers for it, after a reopen too.
+        // claim and the same reply key: it answers what landed, after a reopen too, and posts
+        // nothing more.
         let engine = std::sync::Arc::new(super::engine::Engine::open(&b.dir, scratch::owner()).unwrap());
         let reopened = super::backend::Native::new(engine.clone());
-        assert!(hold_task(&reopened, &id, &lease, "run-1").await.unwrap(), "the restarted run still holds it");
+        assert!(hold_as(&reopened, &id, &lease, "run-1").await.unwrap(), "the restarted run still holds it");
+        assert_eq!(replies(&reopened, &id).await, 1);
         assert!(!held_by(&reopened, &id, "run-2").await.unwrap(), "another run's settlement does not");
 
         // Retry while Board cannot write keeps the hold, so the run keeps its Retry.
@@ -873,8 +922,67 @@ mod tests {
         // A task that moved on before the stopped run could hold it is left as it is.
         let fresh = reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
         reopened.complete(&id, &fresh, "done").await.unwrap();
-        assert!(!hold_task(&reopened, &id, &lease, "run-3").await.unwrap());
+        assert!(!hold_as(&reopened, &id, &lease, "run-3").await.unwrap());
         assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "completed");
+        assert_eq!(replies(&reopened, &id).await, 1, "a run with no claim posts nothing");
+    }
+
+    #[tokio::test]
+    async fn a_finished_run_whose_claim_ended_before_the_next_renewal_publishes_nothing() {
+        use super::{publish, Outcome};
+        let b = scratch::open();
+        let fixes = vec![("step".to_owned(), "fix".to_owned())];
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        // The owner cancels it, and the agent's turn ends before any heartbeat sees that.
+        b.engine.by_owner(&b.user(), &id, "cancel", &json!({ "reason": "fixed upstream" })).unwrap();
+        let done = publish(&b.board, &id, &lease, "run-1", Some("All fixed."), Outcome::Complete("All fixed.")).await.unwrap();
+        assert_eq!((done.reply_id, done.held), (None, false));
+        assert!(done.notes[0].contains("posted nothing"), "{:?}", done.notes);
+        assert_eq!(replies(&b.board, &id).await, 0);
+        assert_eq!(state(&b, &id), "canceled");
+
+        // The same when the claim lapsed and someone else claimed the task since.
+        let id = task(&b, "fix the flaky test", "step=fix").await;
+        let stale = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        b.board.release(&id, &stale).await.unwrap();
+        let fresh = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        publish(&b.board, &id, &stale, "run-2", Some("All fixed."), Outcome::Complete("All fixed.")).await.unwrap();
+        assert_eq!(replies(&b.board, &id).await, 0);
+        assert_eq!(state(&b, &id), "claimed", "the new claim is untouched");
+
+        // The live claim publishes once, however often settlement is retried.
+        let done = publish(&b.board, &id, &fresh, "run-3", Some("All fixed."), Outcome::Complete("All fixed.")).await.unwrap();
+        let again = publish(&b.board, &id, &fresh, "run-3", Some("All fixed."), Outcome::Complete("All fixed.")).await.unwrap();
+        assert!(done.reply_id.is_some() && done.reply_id == again.reply_id);
+        assert_eq!(replies(&b.board, &id).await, 1);
+        assert_eq!(state(&b, &id), "completed");
+
+        // A reply on an ordinary message, with no claim behind it, still posts.
+        let note = b.say("t/w", "what broke the build?");
+        b.board.reply(&note, "The lockfile.", "carbon-run-run-4").await.unwrap();
+        assert_eq!(replies(&b.board, &note).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_stale_retry_leaves_a_newer_hold_in_place() {
+        use super::lift_hold;
+        let b = scratch::open();
+        let fixes = vec![("step".to_owned(), "fix".to_owned())];
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        assert!(hold_as(&b.board, &id, &lease, "run-1").await.unwrap());
+        // The hold is lifted on Board, the task claimed and stopped again by a second run.
+        b.engine.by_owner(&b.user(), &id, "unblock", &json!({})).unwrap();
+        let lease = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        assert!(hold_as(&b.board, &id, &lease, "run-2").await.unwrap());
+
+        // The first run's Retry, pressed late, lifts nothing.
+        assert_eq!(lift_hold(&b.board, &id, "run-1").await.unwrap(), "The hold was already lifted on Board.");
+        assert!(super::held_by(&b.board, &id, "run-2").await.unwrap(), "the newer hold stands");
+        // An owner's own unblock still lifts whatever hold is there.
+        b.engine.by_owner(&b.user(), &id, "unblock", &json!({})).unwrap();
+        assert_eq!(state(&b, &id), "ready");
     }
 
     #[tokio::test]

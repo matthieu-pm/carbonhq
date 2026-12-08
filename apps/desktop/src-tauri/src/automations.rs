@@ -597,10 +597,15 @@ impl State {
         (Some(run.automation_id.clone()), run.board.is_some())
     }
 
-    /// Records that the board ended the claim of the run in `session`.
+    /// Records that the board ended the claim of the run in `session`, whether or not its
+    /// turn has ended since: a finished run not yet settled must not publish either.
     fn lose_lease(&mut self, session: &str) {
-        if let Some(board) = self.active(session).and_then(|r| r.board.as_mut()) {
-            board.lease_lost = true;
+        let run = self.runs.iter_mut().rev().find(|r| r.session_id.as_deref() == Some(session));
+        let Some(run) = run.filter(|r| r.board.as_ref().is_some_and(|b| !b.settled)) else { return };
+        run.board.as_mut().unwrap().lease_lost = true;
+        if run.status == Status::Succeeded {
+            run.status = Status::Failed;
+            run.detail = Some("The board ended this run's claim on its task, so Carbon stopped it.".into());
         }
     }
 
@@ -2022,6 +2027,13 @@ mod tests {
         assert!(!run.stopped(), "losing the claim is not a Stop, so nothing is held");
         let owed = s.unsettled().pop().unwrap();
         assert!(owed.lease_lost && !owed.succeeded && !owed.stopped);
+        // A loss seen only after the turn finished still keeps the run from publishing.
+        let session = worker_run(&mut s, &id, &b, "finished, then found its claim gone").await;
+        s.finish(&session, Status::Succeeded, Some("All fixed.".into()));
+        s.lose_lease(&session);
+        assert_eq!(s.runs.last().unwrap().status, Status::Failed);
+        let owed = s.unsettled().pop().unwrap();
+        assert!(owed.lease_lost && !owed.succeeded);
     }
 
     #[test]

@@ -671,6 +671,70 @@ impl Engine {
         Ok(out)
     }
 
+    /// Ends a claim and publishes what its run made, in one write under one lock: the
+    /// claim is checked, then the reply, if any, and the task's `outcome` (complete,
+    /// release or block) land together, so nothing is posted for a claim that is over.
+    /// Carbon's own, with no route on the wire. The reply's client ID makes a retry
+    /// answer what landed.
+    pub fn settle_claim(&self, caller: &Caller, id: &str, body: &Value) -> Answer {
+        let mut state = self.lock();
+        let key = body["reply"]["id"].as_str().map(|k| format!("{}\n{k}", caller.actor_id()));
+        let m = self.task_root(&state, caller, id)?;
+        let root = m.id;
+        if let Some(index) = key.as_ref().and_then(|k| state.keys.get(k)) {
+            return Ok(json!({ "task": state.view(&state.messages[&root]), "message": state.view(&state.messages[index]) }));
+        }
+        let epoch = Self::fenced(m, body)?;
+        let about = json!({ "id": m.id, "thread": m.thread, "by": caller.author() });
+        let with = |extra: Value| {
+            let mut p = about.clone();
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let outcome: Events = match body["outcome"].as_str() {
+            Some("complete") => {
+                let mut events = vec![ev("task.completed", with(json!({ "epoch": epoch, "result": note(&body["result"], "result", false)? })))];
+                events.extend(self.readied(&state, root));
+                events
+            }
+            Some("release") => vec![ev("task.released", with(json!({ "epoch": epoch })))],
+            Some("block") => vec![ev("task.blocked", with(json!({ "kind": null, "reason": note(&body["reason"], "reason", true)? })))],
+            _ => return Err(BoardError::bad("outcome: complete, release or block")),
+        };
+        let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        let mut reply_at = None;
+        if let Some(text) = body["reply"]["text"].as_str() {
+            let (_, payload, _) = self.posting(&state, caller, &json!({ "re": root.to_string(), "text": text }))?;
+            reply_at = Some(state.head() + events.len() as u64 + 1);
+            events.push(("message.posted".into(), payload, key));
+        }
+        events.extend(outcome);
+        self.append(&mut state, events)?;
+        let mut out = json!({ "task": state.view(&state.messages[&root]) });
+        if let Some(index) = reply_at {
+            out["message"] = state.view(&state.messages[&index]);
+        }
+        Ok(out)
+    }
+
+    /// Lifts the hold on `id` whose reason is `reason`, as the task's owner, under the
+    /// same lock that reads it. Answers whether it did: a task held for another reason,
+    /// or not held, is left as it is.
+    pub fn unblock_held(&self, caller: &Caller, id: &str, reason: &str) -> Answer<bool> {
+        let mut state = self.lock();
+        let m = self.task_root(&state, caller, id)?;
+        Self::owns(&state, caller, m)?;
+        let task = m.task.as_ref().unwrap();
+        if task.state != "blocked" || task.blocked.as_ref().map(|b| b.1.as_str()) != Some(reason) {
+            return Ok(false);
+        }
+        let about = json!({ "id": m.id, "thread": m.thread, "by": caller.author() });
+        let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        events.push(ev("task.unblocked", about));
+        self.append(&mut state, events)?;
+        Ok(true)
+    }
+
     /// `task.ready` for each waiting task whose needs all complete once `done` does.
     fn readied(&self, state: &State, done: u64) -> Events {
         state

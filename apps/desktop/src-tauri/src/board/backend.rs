@@ -217,8 +217,24 @@ pub(crate) trait Board: Send + Sync {
     async fn release(&self, id: &str, lease: &Lease) -> Result<()>;
     /// Ends `lease` and holds the task as blocked, so no worker claims it until [`Board::retry`].
     async fn hold(&self, id: &str, lease: &Lease, reason: &str) -> Result<()>;
-    /// Lets a held task be claimed again. A task no longer held is left as it is.
-    async fn retry(&self, id: &str) -> Result<()>;
+    /// Ends `lease` with `outcome` and posts `reply` (text, client ID) in the task's
+    /// thread, both or neither, checked against the claim in the same write. Answers the
+    /// reply. A retry with the same client ID answers what landed.
+    async fn settle(&self, id: &str, lease: &Lease, reply: Option<(&str, &str)>, outcome: Outcome<'_>) -> Result<Option<Message>>;
+    /// Lets a task held for `reason` be claimed again, answering whether it was. A task
+    /// held for anything else, or not held, is left as it is.
+    async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool>;
+}
+
+/// How a run's claim ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Outcome<'a> {
+    /// Finished, with the task's result note.
+    Complete(&'a str),
+    /// Given back for the next claim.
+    Release,
+    /// Held for a person, with the reason shown on the task.
+    Hold(&'a str),
 }
 
 /// Carbon Board in this process, written to as the owner's `carbon` profile.
@@ -384,8 +400,21 @@ impl Board for Native {
         Ok(())
     }
 
-    async fn retry(&self, id: &str) -> Result<()> {
-        self.engine.by_owner(&self.caller, id, "unblock", &json!({})).map_err(refused)?;
-        Ok(())
+    async fn settle(&self, id: &str, lease: &Lease, reply: Option<(&str, &str)>, outcome: Outcome<'_>) -> Result<Option<Message>> {
+        let mut body = self.proof(lease)?;
+        match outcome {
+            Outcome::Complete(result) => (body["outcome"], body["result"]) = (json!("complete"), json!(result)),
+            Outcome::Release => body["outcome"] = json!("release"),
+            Outcome::Hold(reason) => (body["outcome"], body["reason"]) = (json!("block"), json!(reason)),
+        }
+        if let Some((text, key)) = reply {
+            body["reply"] = json!({ "text": text, "id": key });
+        }
+        let mut answer = self.engine.settle_claim(&self.caller, id, &body).map_err(refused)?;
+        answer.get_mut("message").map(|m| read(m.take())).transpose()
+    }
+
+    async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool> {
+        self.engine.unblock_held(&self.caller, id, reason).map_err(refused)
     }
 }
