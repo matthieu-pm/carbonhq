@@ -107,7 +107,8 @@ pub(super) struct Record {
     #[serde(rename = "createdAt")]
     pub created_at: String,
     pub payload: Value,
-    /// A post's client ID, as `<actor>\n<id>`, so a retried post lands once.
+    /// A post's client ID, as `<actor>\n<id>`, so a retried post lands once. On a task
+    /// event, the settlement it carried out, so a retried settlement lands once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// On every record of a write of more than one, the index of that write's last
@@ -296,6 +297,8 @@ pub(super) struct State {
     pub channels: BTreeMap<String, Channel>,
     pub actors: BTreeMap<String, Actor>,
     pub keys: HashMap<String, u64>,
+    /// Settlements Carbon made, by `<actor>\n<id>`, to the record of the outcome each applied.
+    pub settlements: HashMap<String, u64>,
     /// Each message's own events, by index, so the feed can show it as it stood at any of them.
     pub history: HashMap<u64, Vec<u64>>,
     /// Batches of tasks by `<actor>\n<id>`: what was asked, and the roots made, in order.
@@ -364,7 +367,11 @@ impl State {
                 let id = id_of(p, "id").filter(|id| self.messages.contains_key(id));
                 if let Some(id) = id {
                     self.history.entry(id).or_default().push(index);
-                    step(self.messages.get_mut(&id).unwrap(), record);
+                    let m = self.messages.get_mut(&id).unwrap();
+                    step(m, record);
+                    if let (Some(key), true) = (&record.key, m.version == index && record.kind.starts_with("task.")) {
+                        self.settlements.insert(key.clone(), index);
+                    }
                 }
             }
         }
@@ -769,14 +776,16 @@ impl Engine {
         let mut lens = vec![];
         if let Ok(file) = std::fs::File::open(&path) {
             let mut reader = std::io::BufReader::new(file);
-            let mut line = String::new();
+            let mut line = Vec::new();
             loop {
                 line.clear();
-                let n = reader.read_line(&mut line)?;
-                if n == 0 || !line.ends_with('\n') {
+                // Bytes, not a String: a line torn inside a character is not UTF-8, and is
+                // the torn tail to cut rather than a reason the board cannot open.
+                let n = reader.read_until(b'\n', &mut line)?;
+                if n == 0 || line.last() != Some(&b'\n') {
                     break;
                 }
-                let record: Record = match serde_json::from_str(line.trim_end()) {
+                let record: Record = match serde_json::from_slice(&line[..n - 1]) {
                     Ok(r) => r,
                     Err(_) => break,
                 };
@@ -809,6 +818,7 @@ impl Engine {
             channels: BTreeMap::new(),
             actors: BTreeMap::new(),
             keys: HashMap::new(),
+            settlements: HashMap::new(),
             config,
             file: Some(file),
         };

@@ -217,10 +217,10 @@ pub(crate) trait Board: Send + Sync {
     async fn release(&self, id: &str, lease: &Lease) -> Result<()>;
     /// Ends `lease` and holds the task as blocked, so no worker claims it until [`Board::retry`].
     async fn hold(&self, id: &str, lease: &Lease, reason: &str) -> Result<()>;
-    /// Ends `lease` with `outcome` and posts `reply` (text, client ID) in the task's
-    /// thread, both or neither, checked against the claim in the same write. Answers the
-    /// reply. A retry with the same client ID answers what landed.
-    async fn settle(&self, id: &str, lease: &Lease, reply: Option<(&str, &str)>, outcome: Outcome<'_>) -> Result<Option<Message>>;
+    /// Ends `lease` with `outcome` and posts `reply` in the task's thread, both or
+    /// neither, checked against the claim in the same write. Answers the reply. A retry
+    /// with the same settlement `key` answers what landed.
+    async fn settle(&self, id: &str, lease: &Lease, key: &str, reply: Option<&str>, outcome: Outcome<'_>) -> Result<Option<Message>>;
     /// Lets a task held for `reason` be claimed again, answering whether it was. A task
     /// held for anything else, or not held, is left as it is.
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool>;
@@ -400,15 +400,16 @@ impl Board for Native {
         Ok(())
     }
 
-    async fn settle(&self, id: &str, lease: &Lease, reply: Option<(&str, &str)>, outcome: Outcome<'_>) -> Result<Option<Message>> {
+    async fn settle(&self, id: &str, lease: &Lease, key: &str, reply: Option<&str>, outcome: Outcome<'_>) -> Result<Option<Message>> {
         let mut body = self.proof(lease)?;
+        body["id"] = json!(key);
         match outcome {
             Outcome::Complete(result) => (body["outcome"], body["result"]) = (json!("complete"), json!(result)),
             Outcome::Release => body["outcome"] = json!("release"),
             Outcome::Hold(reason) => (body["outcome"], body["reason"]) = (json!("block"), json!(reason)),
         }
-        if let Some((text, key)) = reply {
-            body["reply"] = json!({ "text": text, "id": key });
+        if let Some(text) = reply {
+            body["reply"] = json!({ "text": text });
         }
         let mut answer = self.engine.settle_claim(&self.caller, id, &body).map_err(refused)?;
         answer.get_mut("message").map(|m| read(m.take())).transpose()

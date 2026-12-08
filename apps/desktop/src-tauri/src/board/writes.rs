@@ -674,19 +674,20 @@ impl Engine {
     /// Ends a claim and publishes what its run made, in one write under one lock: the
     /// claim is checked, then the reply, if any, and the task's `outcome` (complete,
     /// release or block) land together, so nothing is posted for a claim that is over.
-    /// Carbon's own, with no route on the wire. The reply's client ID makes a retry
-    /// answer what landed.
+    /// Carbon's own, with no route on the wire. The settlement's client ID `id`, on its
+    /// outcome and its reply, makes a retry answer what landed.
     pub fn settle_claim(&self, caller: &Caller, id: &str, body: &Value) -> Answer {
         let mut state = self.lock();
-        let key = body["reply"]["id"].as_str().map(|k| format!("{}\n{k}", caller.actor_id()));
+        let key = body["id"].as_str().map(|k| format!("{}\n{k}", caller.actor_id()));
         let m = self.task_root(&state, caller, id)?;
         let root = m.id;
         let landed = key.as_ref().and_then(|k| state.keys.get(k)).copied();
-        // The settlement is done only if its outcome follows the reply. A log from before
-        // writes were kept whole can hold the reply alone, and then the outcome is still owed.
-        let settled = landed.is_some_and(|i| state.records.get(i as usize).is_some_and(|r| r.kind.starts_with("task.") && r.payload["id"].as_u64() == Some(root)));
-        if let (Some(index), true) = (landed, settled) {
-            return Ok(json!({ "task": state.view(&state.messages[&root]), "message": state.view(&state.messages[&index]) }));
+        if key.as_ref().is_some_and(|k| state.settlements.contains_key(k)) {
+            let mut out = json!({ "task": state.view(&state.messages[&root]) });
+            if let Some(index) = landed {
+                out["message"] = state.view(&state.messages[&index]);
+            }
+            return Ok(out);
         }
         let epoch = Self::fenced(m, body)?;
         let about = json!({ "id": m.id, "thread": m.thread, "by": caller.author() });
@@ -695,16 +696,18 @@ impl Engine {
             p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             p
         };
-        let outcome: Events = match body["outcome"].as_str() {
-            Some("complete") => {
-                let mut events = vec![ev("task.completed", with(json!({ "epoch": epoch, "result": note(&body["result"], "result", false)? })))];
-                events.extend(self.readied(&state, root));
-                events
-            }
-            Some("release") => vec![ev("task.released", with(json!({ "epoch": epoch })))],
-            Some("block") => vec![ev("task.blocked", with(json!({ "kind": null, "reason": note(&body["reason"], "reason", true)? })))],
+        // The outcome carries the settlement's ID, which is what a retry is answered by. A
+        // reply already landed under it, from a log before settlements, is not posted again.
+        let (kind, payload) = match body["outcome"].as_str() {
+            Some("complete") => ("task.completed", with(json!({ "epoch": epoch, "result": note(&body["result"], "result", false)? }))),
+            Some("release") => ("task.released", with(json!({ "epoch": epoch }))),
+            Some("block") => ("task.blocked", with(json!({ "kind": null, "reason": note(&body["reason"], "reason", true)? }))),
             _ => return Err(BoardError::bad("outcome: complete, release or block")),
         };
+        let mut outcome: Events = vec![(kind.into(), payload, key.clone())];
+        if kind == "task.completed" {
+            outcome.extend(self.readied(&state, root));
+        }
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let mut reply_at = landed;
         if let (None, Some(text)) = (landed, body["reply"]["text"].as_str()) {

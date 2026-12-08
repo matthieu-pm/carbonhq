@@ -40,9 +40,14 @@ Everything lives in `<home>/board/` (mode 0700).
   of several events lands whole or not at all**: each of its records carries
   `last`, the index of the write's last record, and startup drops a write
   whose last record is missing. A worker's reply and its task's outcome are
-  one such write, so a crash cannot keep one without the other. Logs from
-  before `last` load as they are, one record per write; a settlement that
-  finds its reply there without its outcome applies the outcome alone.
+  one such write, so a crash cannot keep one without the other. Startup reads
+  bytes and decodes only whole lines, so a cut inside a character is a torn
+  tail like any other. Logs from before `last` load as they are, one record
+  per write.
+- **A settlement is answered by its own ID.** The outcome record carries the
+  run's settlement ID in `key`, and a retry is done only once that outcome
+  landed. A reply an older log kept without its outcome, even with renewals
+  after it, gets the outcome under the live claim and no second reply.
 - **The feed shows each event's message as that event left it**, and a filter
   matches it as it was just before or just after. So `board.task=ready` still
   shows the claim that took a task off `ready`. Each message keeps the indexes of
@@ -224,7 +229,7 @@ hold from anyone else's:
 `cargo test board::` runs against Carbon Board in a temp dir. It covers private
 channels and grants; label, mention, kind and schema filters; claim, renew,
 complete, release and an expired lease; the reply cap and idempotent replies;
-restart, a torn last line, and a settlement torn between its reply and its outcome, in a new log and an old one; a hold surviving a failed write and a restart
+restart, a torn last line, a settlement cut at every byte (inside a character too), a settlement torn between its reply and its outcome in a new log and an old one, and a renewal after a lone reply; a hold surviving a failed write and a restart
 between writes; a finished run whose claim ended publishing nothing; a stale
 Retry leaving a newer hold; and the renewal heartbeat ending on a canceled
 claim.

@@ -351,9 +351,9 @@ struct Published {
 async fn publish(board: &dyn Board, task: &str, lease: &backend::Lease, run_id: &str, reply: Option<&str>, outcome: Outcome<'_>) -> Result<Published> {
     let key = format!("carbon-run-{run_id}");
     let mut out = Published::default();
-    let mut reply = reply.map(|text| (text, key.as_str()));
+    let mut reply = reply;
     let answer = loop {
-        match board.settle(task, lease, reply, outcome).await {
+        match board.settle(task, lease, &key, reply, outcome).await {
             Err(e) if reply.is_some() && final_refusal(&e) && backend::reason(&e) != Some("claim_lost") => {
                 out.notes.push(format!("Reply refused: {e}"));
                 reply = None;
@@ -995,8 +995,8 @@ mod tests {
             let b = scratch::open();
             let id = task(&b, "fix the login loop", "step=fix").await;
             let lease = b.board.claim(&id).await.unwrap().lease;
-            let reply = Some(("All fixed.", "carbon-run-run-1"));
-            b.board.settle(&id, &lease, reply, outcome).await.unwrap();
+            let (key, reply) = ("carbon-run-run-1", Some("All fixed."));
+            b.board.settle(&id, &lease, key, reply, outcome).await.unwrap();
             crash_log(&b, kind, 10, false);
 
             // The reopened board drops the whole write, so the claim still stands.
@@ -1004,8 +1004,8 @@ mod tests {
             let reopened = super::backend::Native::new(engine);
             assert_eq!(replies(&reopened, &id).await, 0, "{kind}: the reply went with its outcome");
             assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "claimed");
-            reopened.settle(&id, &lease, reply, outcome).await.unwrap();
-            reopened.settle(&id, &lease, reply, outcome).await.unwrap();
+            reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
+            reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
             let thread = reopened.thread(&id).await.unwrap();
             assert_eq!(thread.replies.len(), 1, "{kind}");
             assert_eq!(thread.message.task.unwrap()["state"], end);
@@ -1017,9 +1017,9 @@ mod tests {
         let b = scratch::open();
         let id = task(&b, "fix the login loop", "step=fix").await;
         let lease = b.board.claim(&id).await.unwrap().lease;
-        let reply = Some(("Stopped.", "carbon-run-run-1"));
+        let (key, reply) = ("carbon-run-run-1", Some("Stopped."));
         let outcome = super::Outcome::Hold("Stopped in Carbon (run run-1).");
-        b.board.settle(&id, &lease, reply, outcome).await.unwrap();
+        b.board.settle(&id, &lease, key, reply, outcome).await.unwrap();
         // Written before writes carried their last index, then cut after the reply.
         crash_log(&b, "task.blocked", 0, true);
         assert!(!std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap().contains("\"last\""));
@@ -1028,10 +1028,59 @@ mod tests {
         let reopened = super::backend::Native::new(engine);
         assert_eq!(replies(&reopened, &id).await, 1, "an old log keeps every whole record");
         assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "claimed");
-        reopened.settle(&id, &lease, reply, outcome).await.unwrap();
+        reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
         let thread = reopened.thread(&id).await.unwrap();
         assert_eq!(thread.replies.len(), 1, "the reply is not posted twice");
         assert_eq!(thread.message.task.unwrap()["state"], "blocked", "the owed outcome lands");
+    }
+
+    #[tokio::test]
+    async fn a_renewal_after_a_lone_reply_is_not_taken_for_its_settlement() {
+        let b = scratch::open();
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim(&id).await.unwrap().lease;
+        let (key, reply) = ("carbon-run-run-1", Some("All fixed."));
+        // An older settlement posted the reply on its own, then the claim renewed.
+        b.board.reply(&id, reply.unwrap(), key).await.unwrap();
+        b.board.renew(&id, &lease).await.unwrap();
+
+        let engine = std::sync::Arc::new(super::engine::Engine::open(&b.dir, scratch::owner()).unwrap());
+        let reopened = super::backend::Native::new(engine);
+        let outcome = super::Outcome::Complete("All fixed.");
+        reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
+        reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
+        let thread = reopened.thread(&id).await.unwrap();
+        assert_eq!(thread.replies.len(), 1);
+        assert_eq!(thread.message.task.unwrap()["state"], "completed");
+    }
+
+    #[tokio::test]
+    async fn a_settlement_cut_at_any_byte_reopens_without_it_and_lands_whole_on_retry() {
+        let b = scratch::open();
+        let id = task(&b, "fix the résumé page", "step=fix").await;
+        let lease = b.board.claim(&id).await.unwrap().lease;
+        let log = b.dir.join("log.jsonl");
+        let before = std::fs::read(&log).unwrap();
+        let (key, reply) = ("carbon-run-run-1", Some("Résumé fixé ✓"));
+        let outcome = super::Outcome::Complete("Résumé fixé ✓");
+        b.board.settle(&id, &lease, key, reply, outcome).await.unwrap();
+        let after = std::fs::read(&log).unwrap();
+        assert!(String::from_utf8_lossy(&after[before.len()..]).contains("Résumé"));
+
+        for cut in before.len()..after.len() {
+            let dir = std::env::temp_dir().join(format!("carbon-board-cut-{}", uuid::Uuid::now_v7()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("log.jsonl"), &after[..cut]).unwrap();
+            let engine = std::sync::Arc::new(super::engine::Engine::open(&dir, scratch::owner()).unwrap_or_else(|e| panic!("cut at {cut}: {e}")));
+            assert_eq!(std::fs::read(dir.join("log.jsonl")).unwrap(), before, "cut at {cut}: the whole write is rolled back");
+            let reopened = super::backend::Native::new(engine);
+            assert_eq!(replies(&reopened, &id).await, 0, "cut at {cut}");
+            reopened.settle(&id, &lease, key, reply, outcome).await.unwrap();
+            let thread = reopened.thread(&id).await.unwrap();
+            assert_eq!((thread.replies.len(), thread.message.task.unwrap()["state"].as_str().unwrap().to_owned()), (1, "completed".into()), "cut at {cut}");
+            drop(reopened);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[tokio::test]
