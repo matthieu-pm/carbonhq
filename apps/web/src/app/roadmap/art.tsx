@@ -1124,6 +1124,26 @@ function AtomTabs() {
   );
 }
 
+function AtomsBoard() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[216px] p-2.5")}>
+        <p className={cx("flex items-center gap-1.5", FAINT)}>
+          <Atom className={cx("size-3.5", PURPLE)} /> atoms/scout
+          <span className={cx(CHIP, "ml-auto")}>Private</span>
+        </p>
+        <p className="mt-2 border-t border-border pt-1.5"><span className={PURPLE}>@Scout</span> Any gaps in the release notes?</p>
+        <div className={cx("mt-1.5 ml-1 border-l border-border py-0.5 pl-2", r.rise)} style={at(0.39)}>
+          <p className="flex items-center gap-1.5 font-medium">
+            Scout <span className={FAINT}>· thread reply</span>
+          </p>
+          <p className={MUTED}>Add a note about testing.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /// Every card's art, by the `art` key its item carries. `dur` is one loop.
 export const ART = {
   "atom-memory": { Draw: AtomMemory, dur: "9s" },
@@ -1131,6 +1151,7 @@ export const ART = {
   "atom-tasks": { Draw: AtomTasks, dur: "8s" },
   "atom-questions": { Draw: AtomQuestions, dur: "8s" },
   "atom-tabs": { Draw: AtomTabs, dur: "7s" },
+  "atoms-board": { Draw: AtomsBoard, dur: "8s" },
   harnesses: { Draw: Harnesses, dur: "9s" },
   worktrees: { Draw: Worktrees, dur: "8s" },
   changes: { Draw: Changes, dur: "8s" },
