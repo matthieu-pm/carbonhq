@@ -110,6 +110,11 @@ pub(super) struct Record {
     /// A post's client ID, as `<actor>\n<id>`, so a retried post lands once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// On every record of a write of more than one, the index of that write's last
+    /// record, so a reopen keeps the write whole or drops it. Logs from before it have
+    /// none, and each record stands alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -760,8 +765,8 @@ impl Engine {
         std::fs::create_dir_all(dir.join("attachments"))?;
         restrict(dir);
         let path = dir.join("log.jsonl");
-        let mut records = vec![];
-        let mut good_len = 0u64;
+        let mut records: Vec<Record> = vec![];
+        let mut lens = vec![];
         if let Ok(file) = std::fs::File::open(&path) {
             let mut reader = std::io::BufReader::new(file);
             let mut line = String::new();
@@ -778,10 +783,18 @@ impl Engine {
                 if record.index != records.len() as u64 + 1 {
                     break;
                 }
-                good_len += n as u64;
+                lens.push(n as u64);
                 records.push(record);
             }
         }
+        // A crash can leave a write's first records on disk without the rest.
+        if let Some(torn) = records.last().and_then(|r| r.last.filter(|&last| last > r.index)) {
+            while records.last().is_some_and(|r| r.last == Some(torn)) {
+                records.pop();
+                lens.pop();
+            }
+        }
+        let good_len: u64 = lens.iter().sum();
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
         if file.metadata()?.len() != good_len {
             file.set_len(good_len)?;
@@ -827,18 +840,27 @@ impl Engine {
     pub(super) fn append(&self, state: &mut State, events: Vec<(String, Value, Option<String>)>) -> Answer<u64> {
         let first = state.head() + 1;
         let at = now();
-        let records: Vec<Record> = events
+        let mut records: Vec<Record> = events
             .into_iter()
             .enumerate()
-            .map(|(i, (kind, payload, key))| Record { index: first + i as u64, kind, created_at: at.clone(), payload, key })
+            .map(|(i, (kind, payload, key))| Record { index: first + i as u64, kind, created_at: at.clone(), payload, key, last: None })
             .collect();
+        if records.len() > 1 {
+            let last = first + records.len() as u64 - 1;
+            records.iter_mut().for_each(|r| r.last = Some(last));
+        }
         let mut bytes = Vec::new();
         for r in &records {
             serde_json::to_writer(&mut bytes, r).map_err(BoardError::io)?;
             bytes.push(b'\n');
         }
         let file = state.file.as_mut().ok_or_else(|| BoardError::io("closed"))?;
-        file.write_all(&bytes).and_then(|()| file.sync_data()).map_err(BoardError::io)?;
+        let before = file.metadata().map_err(BoardError::io)?.len();
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_data()) {
+            // Whatever part landed would sit under the next write, so take it back.
+            let _ = file.set_len(before);
+            return Err(BoardError::io(error));
+        }
         for r in records {
             state.fold(&r);
             state.records.push(r);

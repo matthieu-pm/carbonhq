@@ -964,6 +964,76 @@ mod tests {
         assert_eq!(replies(&b.board, &note).await, 1);
     }
 
+    /// Rewrites the log as a crash would leave it: everything before the record of type
+    /// `kind`, and `keep` bytes of that one. `old` also strips what later logs added.
+    fn crash_log(b: &scratch::Scratch, kind: &str, keep: usize, old: bool) {
+        let path = b.dir.join("log.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut out = String::new();
+        for line in text.lines() {
+            let mut record: serde_json::Value = serde_json::from_str(line).unwrap();
+            if old {
+                record.as_object_mut().unwrap().remove("last");
+            }
+            let line = record.to_string();
+            if record["type"] == kind {
+                out.push_str(&line[..keep]);
+                break;
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+        std::fs::write(&path, out).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_settlement_torn_between_its_reply_and_its_outcome_lands_whole_on_retry() {
+        for (kind, outcome, end) in [
+            ("task.completed", super::Outcome::Complete("All fixed."), "completed"),
+            ("task.blocked", super::Outcome::Hold("Stopped in Carbon (run run-1)."), "blocked"),
+        ] {
+            let b = scratch::open();
+            let id = task(&b, "fix the login loop", "step=fix").await;
+            let lease = b.board.claim(&id).await.unwrap().lease;
+            let reply = Some(("All fixed.", "carbon-run-run-1"));
+            b.board.settle(&id, &lease, reply, outcome).await.unwrap();
+            crash_log(&b, kind, 10, false);
+
+            // The reopened board drops the whole write, so the claim still stands.
+            let engine = std::sync::Arc::new(super::engine::Engine::open(&b.dir, scratch::owner()).unwrap());
+            let reopened = super::backend::Native::new(engine);
+            assert_eq!(replies(&reopened, &id).await, 0, "{kind}: the reply went with its outcome");
+            assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "claimed");
+            reopened.settle(&id, &lease, reply, outcome).await.unwrap();
+            reopened.settle(&id, &lease, reply, outcome).await.unwrap();
+            let thread = reopened.thread(&id).await.unwrap();
+            assert_eq!(thread.replies.len(), 1, "{kind}");
+            assert_eq!(thread.message.task.unwrap()["state"], end);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_log_loads_and_a_reply_it_kept_without_its_outcome_gets_the_outcome() {
+        let b = scratch::open();
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim(&id).await.unwrap().lease;
+        let reply = Some(("Stopped.", "carbon-run-run-1"));
+        let outcome = super::Outcome::Hold("Stopped in Carbon (run run-1).");
+        b.board.settle(&id, &lease, reply, outcome).await.unwrap();
+        // Written before writes carried their last index, then cut after the reply.
+        crash_log(&b, "task.blocked", 0, true);
+        assert!(!std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap().contains("\"last\""));
+
+        let engine = std::sync::Arc::new(super::engine::Engine::open(&b.dir, scratch::owner()).unwrap());
+        let reopened = super::backend::Native::new(engine);
+        assert_eq!(replies(&reopened, &id).await, 1, "an old log keeps every whole record");
+        assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "claimed");
+        reopened.settle(&id, &lease, reply, outcome).await.unwrap();
+        let thread = reopened.thread(&id).await.unwrap();
+        assert_eq!(thread.replies.len(), 1, "the reply is not posted twice");
+        assert_eq!(thread.message.task.unwrap()["state"], "blocked", "the owed outcome lands");
+    }
+
     #[tokio::test]
     async fn a_stale_retry_leaves_a_newer_hold_in_place() {
         use super::lift_hold;

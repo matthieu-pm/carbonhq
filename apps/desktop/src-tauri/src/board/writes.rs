@@ -681,8 +681,12 @@ impl Engine {
         let key = body["reply"]["id"].as_str().map(|k| format!("{}\n{k}", caller.actor_id()));
         let m = self.task_root(&state, caller, id)?;
         let root = m.id;
-        if let Some(index) = key.as_ref().and_then(|k| state.keys.get(k)) {
-            return Ok(json!({ "task": state.view(&state.messages[&root]), "message": state.view(&state.messages[index]) }));
+        let landed = key.as_ref().and_then(|k| state.keys.get(k)).copied();
+        // The settlement is done only if its outcome follows the reply. A log from before
+        // writes were kept whole can hold the reply alone, and then the outcome is still owed.
+        let settled = landed.is_some_and(|i| state.records.get(i as usize).is_some_and(|r| r.kind.starts_with("task.") && r.payload["id"].as_u64() == Some(root)));
+        if let (Some(index), true) = (landed, settled) {
+            return Ok(json!({ "task": state.view(&state.messages[&root]), "message": state.view(&state.messages[&index]) }));
         }
         let epoch = Self::fenced(m, body)?;
         let about = json!({ "id": m.id, "thread": m.thread, "by": caller.author() });
@@ -702,8 +706,8 @@ impl Engine {
             _ => return Err(BoardError::bad("outcome: complete, release or block")),
         };
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
-        let mut reply_at = None;
-        if let Some(text) = body["reply"]["text"].as_str() {
+        let mut reply_at = landed;
+        if let (None, Some(text)) = (landed, body["reply"]["text"].as_str()) {
             let (_, payload, _) = self.posting(&state, caller, &json!({ "re": root.to_string(), "text": text }))?;
             reply_at = Some(state.head() + events.len() as u64 + 1);
             events.push(("message.posted".into(), payload, key));
