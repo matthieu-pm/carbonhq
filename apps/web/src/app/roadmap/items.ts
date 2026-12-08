@@ -76,7 +76,7 @@ export const THEMES: Theme[] = [
         title: "Atoms Board",
         art: "atoms-board",
         body: "Give each Atom a private Board channel. Mention it in a channel it follows to bring it into a thread, or trigger a routine from a Board message.",
-        status: "progress",
+        status: "shipped",
       },
     ],
   },
