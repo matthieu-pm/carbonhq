@@ -23,13 +23,13 @@ use tokio::{
     task::JoinHandle,
 };
 
+/// How many names an Atom tries before saying it found no private channel.
+const ADOPT_TRIES: usize = 5;
 /// Message IDs remembered per follow, so a replay from an older cursor wakes no one twice.
 const HANDLED_CAP: usize = 500;
 /// How much of a handoff goes up as its copy. Board is a mirror: the whole
 /// message stays in Carbon, and less of it on Board is less to leak.
 const MIRROR_TEXT: usize = 280;
-/// A line this long, copied from an Atom's memory or AGENTS.md, refuses a post.
-const PRIVATE_LINE: usize = 40;
 
 /// Who the server is on the board.
 #[derive(Clone, Debug)]
@@ -54,6 +54,9 @@ pub(crate) trait Backend: Send + Sync {
     async fn create_private_channel(&self, channel: &str) -> Result<()>;
     /// Only the user reads it, or the user let Carbon post there.
     async fn may_post(&self, channel: &str) -> Result<bool>;
+    /// Who besides the user can read `channel` or has written in it. An Atom
+    /// takes a channel only when this is empty.
+    async fn strangers(&self, channel: &str) -> Result<Vec<String>>;
     async fn head(&self, channel: &str) -> Result<String>;
     /// Every event after `after`, then live ones, until the receiver is dropped.
     async fn follow(&self, channel: &str, filters: &Filters, after: &str) -> Result<mpsc::Receiver<Result<Event>>>;
@@ -541,19 +544,32 @@ async fn ensure_channels(backend: &dyn Backend, subjects: &mut [Subject], on: &s
     let mut taken: HashSet<String> = subjects.iter().filter_map(|s| channel_on(s, on).map(str::to_owned)).collect();
     for s in subjects.iter_mut().filter(|s| s.board.enabled) {
         let current = channel_on(s, on).map(str::to_owned);
-        let wanted = wanted_channel(&s.name, current.as_deref(), &taken);
-        if current.as_deref() == Some(wanted.as_str()) {
+        if current.is_some() && current.as_deref() == Some(wanted_channel(&s.name, current.as_deref(), &taken).as_str()) {
             continue;
         }
-        let made = async {
-            if !backend.channel_exists(&wanted).await? {
-                backend.create_private_channel(&wanted).await?;
+        // A channel someone else can read, or has written in, is never adopted:
+        // the next name is tried instead, a few times, before giving up.
+        let mut refused = vec![];
+        let mut made = None;
+        for _ in 0..ADOPT_TRIES {
+            let wanted = wanted_channel(&s.name, None, &taken);
+            match private_channel(backend, &wanted).await {
+                Ok(true) => {
+                    made = Some(wanted);
+                    break;
+                }
+                Ok(false) => {
+                    taken.insert(wanted.clone());
+                    refused.push(wanted);
+                }
+                Err(e) => {
+                    refused.push(format!("{wanted} ({e:#})"));
+                    break;
+                }
             }
-            anyhow::Ok(())
         }
-        .await;
         match made {
-            Ok(()) => {
+            Some(wanted) => {
                 if let Some(old) = current {
                     taken.remove(&old);
                 }
@@ -562,10 +578,22 @@ async fn ensure_channels(backend: &dyn Backend, subjects: &mut [Subject], on: &s
                 s.board.on = Some(on.to_owned());
                 changed.push((s.id.clone(), Ok(wanted)));
             }
-            Err(e) => changed.push((s.id.clone(), Err(format!("Could not make {wanted}: {e:#}")))),
+            None => changed.push((
+                s.id.clone(),
+                Err(format!("Found no channel only you can read; tried {}.", refused.join(", "))),
+            )),
         }
     }
     changed
+}
+
+/// Makes `channel` private to the user, or finds it already so. `false` when
+/// someone else can read it or has written in it, which the Atom must not take.
+async fn private_channel(backend: &dyn Backend, channel: &str) -> Result<bool> {
+    if !backend.channel_exists(channel).await? {
+        backend.create_private_channel(channel).await?;
+    }
+    Ok(backend.strangers(channel).await?.is_empty())
 }
 
 /// Follows one channel for as long as it is wanted, backing off on failure.
@@ -682,29 +710,100 @@ async fn handle(service: &'static Service, backend: &dyn Backend, me: &Me, on: &
     Ok(Some(message.id.clone()))
 }
 
-/// A line from the Atom's memory or AGENTS.md that `text` repeats, which keeps
-/// it off Board. Only long lines count: a role's few words can fairly appear.
-fn private_line<'a>(text: &str, private: &'a [String]) -> Option<&'a str> {
-    let text = text.to_lowercase();
-    private.iter().map(String::as_str).find(|line| text.contains(&line.to_lowercase()))
+/// A private line shorter than this many words can't be told from ordinary
+/// prose, so it guards nothing; anything this long or longer is protected.
+const PRIVATE_WORDS: usize = 2;
+/// A run of this many words copied out of a longer private line refuses a post.
+const COPIED_WORDS: usize = 6;
+
+/// What an Atom keeps to itself: its memory, and AGENTS.md past its name and role.
+#[derive(Default)]
+pub(crate) struct PrivateFiles {
+    pub agents: Option<String>,
+    pub memory: Vec<String>,
 }
 
-/// The lines of an Atom's private files that no post may repeat.
-fn private_lines(files: &[String]) -> Vec<String> {
-    files
-        .iter()
-        .flat_map(|f| f.lines())
-        .map(str::trim)
-        .filter(|l| l.chars().count() >= PRIVATE_LINE && !l.starts_with('#'))
-        .map(str::to_owned)
+/// One private line, as written and as the words compared.
+#[derive(Clone, Debug)]
+struct PrivateLine {
+    shown: String,
+    words: Vec<String>,
+}
+
+/// Lowercased words, punctuation and markdown dropped, so a copy matches
+/// however it was re-punctuated or re-bulleted.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+/// The lines no post may repeat: every line of memory, and AGENTS.md's rules.
+/// The `# Name` heading and the role line under it are how the Atom
+/// introduces itself, so those stay postable.
+fn private_lines(files: &PrivateFiles) -> Vec<PrivateLine> {
+    let mut lines: Vec<&str> = vec![];
+    if let Some(agents) = &files.agents {
+        let mut role_seen = false;
+        for line in agents.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if line.starts_with('#') {
+                continue;
+            }
+            if !role_seen {
+                role_seen = true;
+                continue;
+            }
+            lines.push(line);
+        }
+    }
+    lines.extend(files.memory.iter().flat_map(|f| f.lines()).map(str::trim).filter(|l| *l != "---"));
+    lines
+        .into_iter()
+        .map(|l| PrivateLine { shown: l.to_owned(), words: words(l) })
+        .filter(|l| l.words.len() >= PRIVATE_WORDS)
         .collect()
+}
+
+/// The private line `text` repeats: the whole of a short one, or any
+/// `COPIED_WORDS` words in a row of a long one. Only copies count; a paraphrase
+/// gets through, which is why ATOM.md also tells the Atom to post summaries only.
+fn private_line<'a>(text: &str, private: &'a [PrivateLine]) -> Option<&'a PrivateLine> {
+    let post = format!(" {} ", words(text).join(" "));
+    private.iter().find(|line| {
+        let n = line.words.len().min(COPIED_WORDS);
+        line.words.windows(n).any(|w| post.contains(&format!(" {} ", w.join(" "))))
+    })
+}
+
+/// A credential's shape, which no post may carry whoever wrote it.
+fn secret_kind(text: &str) -> Option<&'static str> {
+    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") {
+        return Some("a private key");
+    }
+    const PREFIXES: [(&str, &str); 8] = [
+        ("ghp_", "a GitHub token"),
+        ("gho_", "a GitHub token"),
+        ("github_pat_", "a GitHub token"),
+        ("sk-", "an API key"),
+        ("xoxb-", "a Slack token"),
+        ("xoxp-", "a Slack token"),
+        ("cb_", "a Carbon Board token"),
+        ("AKIA", "an AWS key"),
+    ];
+    for token in text.split(|c: char| c.is_whitespace() || "\"'`<>()[]{},;".contains(c)) {
+        for (prefix, kind) in PREFIXES {
+            let rest = token.strip_prefix(prefix).unwrap_or_default();
+            if rest.len() >= 16 && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                return Some(kind);
+            }
+        }
+    }
+    None
 }
 
 /// Who a `carbon board` call writes as: the Atom whose chat it came from, else `carbon`.
 struct Writer {
     profile: String,
     /// The Atom's private lines, for an Atom.
-    private: Vec<String>,
+    private: Vec<PrivateLine>,
 }
 
 async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> Writer {
@@ -729,9 +828,14 @@ async fn channel_of(backend: &dyn Backend, id: &str) -> Result<String> {
     doc["message"]["channel"].as_str().map(str::to_owned).context("Board did not say which channel that message is in.")
 }
 
+/// Refuses what no post may carry. Every path that puts an Atom's words on
+/// Board goes through this: post, reply, task, task result and handoff copy.
 fn guard(writer: &Writer, text: &str) -> Result<()> {
+    if let Some(kind) = secret_kind(text) {
+        bail!("That looks like {kind}. Carbon never posts credentials to Board.");
+    }
     if let Some(line) = private_line(text, &writer.private) {
-        let shown: String = line.chars().take(60).collect();
+        let shown: String = line.shown.chars().take(60).collect();
         bail!("That repeats your memory or AGENTS.md (\"{shown}…\"). Post a task summary and links instead.");
     }
     Ok(())
@@ -818,7 +922,7 @@ pub(crate) async fn mirror_handoff(from_session: &str, to_session: &str, text: &
     mirror(backend.as_ref(), from, to, private, text, id).await
 }
 
-async fn mirror(backend: &dyn Backend, from: &Subject, to: &Subject, private: Vec<String>, text: &str, id: &str) -> Result<()> {
+async fn mirror(backend: &dyn Backend, from: &Subject, to: &Subject, private: Vec<PrivateLine>, text: &str, id: &str) -> Result<()> {
     let on = backend.identity();
     let Some(channel) = channel_on(to, &on).filter(|_| to.board.enabled) else { return Ok(()) };
     let writer = Writer { profile: profile(from, Some(&on)), private };
@@ -836,12 +940,15 @@ async fn mirror(backend: &dyn Backend, from: &Subject, to: &Subject, private: Ve
 }
 
 /// The panel's view of an Atom's Board side.
-pub(crate) fn view(subject: &Subject, me: Option<&Me>, on: Option<&str>) -> Value {
+/// `others` is who besides the user reads the channel or wrote in it, `None`
+/// when that could not be checked.
+pub(crate) fn view(subject: &Subject, me: Option<&Me>, on: Option<&str>, others: Option<Vec<String>>) -> Value {
     let profile = profile(subject, on);
     let mention = me.and_then(|m| m.handle.as_ref()).map(|h| format!("@{h}/{profile}"));
     json!({
         "enabled": subject.board.enabled,
         "channel": on.and_then(|on| channel_on(subject, on)),
+        "others": others,
         "follows": subject.board.follows,
         "profile": profile,
         "mention": mention,
@@ -854,6 +961,13 @@ pub(crate) async fn identity() -> Option<(Me, String)> {
     let backend = backend()?;
     let me = backend.me().await.ok()?;
     Some((me, backend.identity()))
+}
+
+/// Who besides the user reads the Atom's channel or wrote in it, as the
+/// board says now. `None` when it has no channel here or the board can't say.
+pub(crate) async fn others(subject: &Subject, on: Option<&str>) -> Option<Vec<String>> {
+    let channel = channel_on(subject, on?)?;
+    backend()?.strangers(channel).await.ok()
 }
 
 /// Checks a channel a user adds to an Atom's follows.
@@ -967,17 +1081,52 @@ mod tests {
         assert!(atom_prompt(&theirs, &me, &Why::Channel).contains("someone other than the user"));
     }
 
+    fn memory(lines: &[&str]) -> Vec<PrivateLine> {
+        private_lines(&PrivateFiles { agents: None, memory: lines.iter().map(|l| l.to_string()).collect() })
+    }
+
     #[test]
     fn private_lines_keep_memory_off_board() {
-        let files = vec![
-            "# Buildie\n\nBuilds things.\n\n## Standing rules\n- Never push to main without the user saying so first.".to_owned(),
-            "The user's staging database password rotates every Monday at 9.".to_owned(),
-        ];
+        let files = PrivateFiles {
+            agents: Some("# Buildie\n\nBuilds things.\n\n## Standing rules\n- Never push to main without the user saying so first.".into()),
+            memory: vec![
+                "---\nname: staging\n---\nThe user's staging database password rotates every Monday at 9.".into(),
+                "# Home\nLives in Lyon.".into(),
+                "PIN 4821".into(),
+                "ok".into(),
+            ],
+        };
         let lines = private_lines(&files);
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        let shown: Vec<&str> = lines.iter().map(|l| l.shown.as_str()).collect();
+        assert_eq!(shown, ["- Never push to main without the user saying so first.", "name: staging", "The user's staging database password rotates every Monday at 9.", "Lives in Lyon.", "PIN 4821"]);
         let writer = Writer { profile: "buildie".into(), private: lines };
+        // Whole lines, however they are cased, punctuated or bulleted.
         assert!(guard(&writer, "fyi: the user's staging database password rotates every monday at 9.").is_err());
-        assert!(guard(&writer, "Builds things. PR: https://github.com/x/y/pull/1").is_ok());
+        assert!(guard(&writer, "Rule: never push to main without the user saying so first").is_err());
+        // Short facts too.
+        assert!(guard(&writer, "She lives in Lyon, by the way").is_err());
+        assert!(guard(&writer, "the pin 4821 opens it").is_err());
+        // Six words in a row out of a longer line.
+        assert!(guard(&writer, "Heads up: staging database password rotates every Monday").is_err());
+        // The name and role introduce the Atom, and other prose is fine.
+        assert!(guard(&writer, "Buildie here. Builds things. PR: https://github.com/x/y/pull/1").is_ok());
+        assert!(guard(&writer, "Deploy fixed, lockfile pinned: https://github.com/x/y/pull/2").is_ok());
+        assert!(guard(&writer, "The database password is in the vault, not here.").is_ok(), "five words in a row is not a copy");
+    }
+
+    #[test]
+    fn credentials_never_go_up() {
+        let writer = Writer { profile: "carbon".into(), private: vec![] };
+        for secret in [
+            "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "export OPENAI_API_KEY=\"sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa\"",
+            "AKIAAAAAAAAAAAAAAAAA",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc",
+            "board token cb_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
+            assert!(guard(&writer, secret).is_err(), "{secret}");
+        }
+        assert!(guard(&writer, "ask-for-review on the sk- prefix docs, see AKIA docs").is_ok());
     }
 
     #[test]
@@ -1026,6 +1175,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_atom_never_takes_a_channel_someone_else_reads_or_wrote_in() {
+        let b = Fake::new();
+        // Someone else already wrote in atoms/buildie, and a guest reads atoms/reviewie.
+        b.write("remote:user:mallory", None, "atoms/buildie", None, "hello");
+        b.open("atoms/reviewie");
+        let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
+        let changed = ensure_channels(&b, &mut subjects, "fake").await;
+        assert_eq!(changed, vec![("a".into(), Ok("atoms/buildie-2".into())), ("b".into(), Ok("atoms/reviewie-2".into()))]);
+
+        // Every name taken by someone else: the Atom says so and holds no channel.
+        let mut subjects = vec![Subject::test("c", "Shippie")];
+        for n in ["atoms/shippie", "atoms/shippie-2", "atoms/shippie-3", "atoms/shippie-4", "atoms/shippie-5"] {
+            b.open(n);
+        }
+        let changed = ensure_channels(&b, &mut subjects, "fake").await;
+        let err = changed[0].1.clone().unwrap_err();
+        assert!(err.starts_with("Found no channel only you can read; tried atoms/shippie,"), "{err}");
+        assert_eq!(subjects[0].board.channel, None);
+    }
+
+    #[tokio::test]
     async fn a_mention_wakes_the_atom_and_its_reply_lands_in_the_thread_under_its_name() {
         let b = Fake::new();
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
@@ -1065,7 +1235,7 @@ mod tests {
         let b = Fake::new();
         let mut subjects = vec![Subject::test("a", "Buildie")];
         ensure_channels(&b, &mut subjects, "fake").await;
-        let writer = Writer { profile: "buildie".into(), private: private_lines(&["Never push to main without the user saying so first.".into()]) };
+        let writer = Writer { profile: "buildie".into(), private: memory(&["Never push to main without the user saying so first."]) };
 
         let first = act(&b, &writer, post("atoms/buildie", "Shipped the fix: https://github.com/x/y/pull/2")).await.unwrap();
         // A retry of the same post lands once.
@@ -1128,7 +1298,7 @@ mod tests {
         assert!(plan(&subjects, "fake", &b.me, &Follow::Channel("atoms/reviewie".into()), &posted[0], "").is_empty());
 
         // Memory, a switched-off recipient, or a channel others read: nothing is posted.
-        mirror(&b, &subjects[0], &subjects[1], private_lines(&["Secret plan line that is long enough to count.".into()]), "Secret plan line that is long enough to count.", "op-2").await.unwrap();
+        mirror(&b, &subjects[0], &subjects[1], memory(&["Secret plan line that is long enough to count."]), "Secret plan line that is long enough to count.", "op-2").await.unwrap();
         subjects[1].board.enabled = false;
         mirror(&b, &subjects[0], &subjects[1], vec![], "Another", "op-3").await.unwrap();
         subjects[1].board.enabled = true;

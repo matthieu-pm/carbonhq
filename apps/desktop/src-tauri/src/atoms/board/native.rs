@@ -110,6 +110,19 @@ impl Backend for Native {
         Ok(answer.is_some_and(|a| a["allowed"].as_bool() == Some(true)))
     }
 
+    async fn strangers(&self, channel: &str) -> Result<Vec<String>> {
+        let mut found = self.engine.readers(channel);
+        let page = self.engine.channel_messages(&self.caller(None), channel, None, 10_000).map_err(refused)?;
+        for m in page["messages"].as_array().into_iter().flatten() {
+            if let Some(p) = m["by"]["principal"].as_str().filter(|p| *p != self.engine.owner.id) {
+                found.push(m["author"]["name"].as_str().unwrap_or(p).to_owned());
+            }
+        }
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
     async fn head(&self, _channel: &str) -> Result<String> {
         Ok(self.engine.head().to_string())
     }
@@ -202,7 +215,7 @@ impl Backend for Native {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{act, ensure_channels, plan, Follow, Writer};
+    use super::super::{act, ensure_channels, mirror, plan, private_lines, Follow, PrivateFiles, Writer};
     use super::*;
     use crate::atoms::Subject;
     use crate::board::scratch;
@@ -219,6 +232,30 @@ mod tests {
             out.extend(event.message.filter(|_| event.kind == "message.posted"));
         }
         out
+    }
+
+    /// A grant made before the Atom's channel existed, on its exact path or on
+    /// `atoms/` above it, never leaves the Atom holding a channel someone else reads.
+    #[tokio::test]
+    async fn an_atom_never_holds_a_channel_a_grant_opens() {
+        let s = scratch::open();
+        let b = Native::new(s.engine.clone());
+        s.engine.issue(crate::board::access::Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let exact = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "atoms/buildie": ["read"] } });
+        s.engine.create_grants(&s.user(), &[exact]).unwrap();
+        let mut subjects = vec![Subject::test("a", "Buildie")];
+        let made = ensure_channels(&b, &mut subjects, &b.identity()).await;
+        assert_eq!(made, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
+        assert!(b.strangers("atoms/buildie-2").await.unwrap().is_empty());
+
+        let inherited = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "atoms/": ["read"] } });
+        s.engine.create_grants(&s.user(), &[inherited]).unwrap();
+        let mut subjects = vec![Subject::test("b", "Reviewie")];
+        // Either the channel is made private despite the grant above it, or none is taken.
+        match &ensure_channels(&b, &mut subjects, &b.identity()).await[0].1 {
+            Ok(channel) => assert!(b.strangers(channel).await.unwrap().is_empty(), "{channel} is readable by others"),
+            Err(e) => assert!(e.starts_with("Found no channel only you can read"), "{e}"),
+        }
     }
 
     /// The whole Atom path on Carbon Board itself: channel, mention, wake, reply as the Atom, tasks.
@@ -273,6 +310,26 @@ mod tests {
         assert!(act(&b, &writer("reviewie"), A::TaskComplete { id: id.clone(), result: None }).await.is_err(), "another Atom holds no claim");
         act(&b, &writer("buildie"), A::TaskRenew { id: id.clone(), lease: None }).await.unwrap();
         act(&b, &writer("buildie"), A::TaskComplete { id: id.clone(), result: Some("Done: https://github.com/x/y/pull/2".into()) }).await.unwrap();
+
+        // A short memory fact stays off the real board, on every writing path.
+        let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
+        let remembering = Writer { profile: "buildie".into(), private: private.clone() };
+        for action in [
+            A::Post { channel: "atoms/buildie".into(), text: "Ada lives in Lyon".into(), labels: vec![] },
+            A::Reply { id: seen[0].id.clone(), text: "she lives in lyon!".into() },
+            A::TaskCreate { channel: "atoms/buildie".into(), text: "Lives in Lyon".into(), labels: vec![] },
+        ] {
+            assert!(act(&b, &remembering, action).await.unwrap_err().to_string().contains("memory"));
+        }
+        let before = s.engine.head();
+        mirror(&b, &subjects[0], &subjects[1], private, "Note: lives in Lyon.", "m-0").await.unwrap();
+        assert_eq!(s.engine.head(), before, "a handoff copy repeating memory is not posted");
+
+        // A handoff copy posts once however often the accepted send is retried.
+        mirror(&b, &subjects[0], &subjects[1], vec![], "Please review PR 12.", "m-1").await.unwrap();
+        mirror(&b, &subjects[0], &subjects[1], vec![], "Please review PR 12.", "m-1").await.unwrap();
+        let copies = act(&b, &writer("carbon"), A::Read { target: "atoms/reviewie".into(), limit: None }).await.unwrap();
+        assert_eq!(copies["threads"].as_array().unwrap().len(), 1, "{copies}");
 
         // A grant that lets a guest read the channel stops the Atom posting there.
         s.engine.issue(crate::board::access::Principal::guest("Grace").unwrap(), "Grace").unwrap();

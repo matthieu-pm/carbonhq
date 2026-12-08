@@ -47,6 +47,8 @@ export type AtomBoard = {
   enabled: boolean;
   /** Null until the channel is made, and while Board is off. */
   channel: string | null;
+  /** Who besides the user reads the channel or wrote in it. Null when the board couldn't say. */
+  others?: string[] | null;
   follows: string[];
   /** What it posts as. */
   profile: string;
@@ -54,6 +56,14 @@ export type AtomBoard = {
   mention: string | null;
   live: { state: "off" | "following" | "paused" | "error"; detail: string | null };
 };
+
+/** What the panel says about who can read an Atom's channel, from the board's answer now. */
+export type ChannelAccess = { state: "private" } | { state: "shared"; others: string[] } | { state: "unknown" };
+
+export function channelAccess(board: Pick<AtomBoard, "others">): ChannelAccess {
+  if (!board.others) return { state: "unknown" };
+  return board.others.length === 0 ? { state: "private" } : { state: "shared", others: board.others };
+}
 
 export type AtomInventory = { root: string; atoms: Atom[]; board?: boolean };
 

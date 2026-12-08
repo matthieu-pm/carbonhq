@@ -45,7 +45,7 @@ const ATOMS: Atom[] = ([
       last: { at: soon(-90), outcome: "sent", detail: "Board #41 from @ada" },
     }],
     board: {
-      enabled: true, channel: "atoms/triage", follows: ["dev", "carbon/triage"], profile: "triage",
+      enabled: true, channel: "atoms/triage", others: [], follows: ["dev", "carbon/triage"], profile: "triage",
       mention: "@ada/triage", live: { state: "following", detail: null },
     },
   },

@@ -1995,8 +1995,22 @@ async fn send_message(
         None => sender(&send).await,
     };
     let prompt = attribute(&send.prompt, from.as_ref());
-    mirror_on_board(&send, &target.session_id, receipt);
+    let sent = deliver_message(&send, &target, prompt, from, receipt, app).await;
+    if let Some(accepted) = sent.as_ref().ok().and_then(accepted_operation) {
+        mirror_on_board(&send, &target.session_id, accepted);
+    }
+    sent
+}
 
+/// The delivery half of [`send_message`], once the target and sender are known.
+async fn deliver_message(
+    send: &SendMessage,
+    target: &store::SessionIndexItem,
+    prompt: String,
+    from: Option<MessageSender>,
+    receipt: Option<&carbon_proto::OperationReceipt>,
+    app: &Sink,
+) -> Result<Response> {
     if let Some(options) = &send.task {
         if !send.durable { bail!("tracked sends require durable delivery"); }
         let parent = send.from_session_id.as_deref().context("--task needs a calling session to receive the result")?;
@@ -2025,7 +2039,7 @@ async fn send_message(
             // text, and must not re-aim the session it arrives at.
             &[],
             target.harness,
-            target.model,
+            target.model.clone(),
             target.effort,
             target.permission_mode,
             // The target's own, like everything beside it: a relayed message
@@ -2051,15 +2065,25 @@ async fn send_message(
     })
 }
 
+/// The identity of a send the recipient's inbox took, which is the only kind
+/// Board may show: a refused, failed or plain in-memory send mirrors nothing.
+/// A retried send answers the same identity, so its copy posts once.
+fn accepted_operation(response: &Response) -> Option<String> {
+    use carbon_proto::{DeliveryState as S, TaskState};
+    match response {
+        Response::Delivery { delivery } if matches!(delivery.state, S::Accepted | S::Submitting | S::Submitted) => {
+            Some(delivery.message_id.clone())
+        }
+        Response::Task { task } if !matches!(task.state, TaskState::Failed | TaskState::Canceled) => Some(task.operation_id.clone()),
+        _ => None,
+    }
+}
+
 /// A handoff between two Atoms also goes up on Carbon Board, in the recipient's
 /// channel, as the sender. Best effort and off the send's path: the message
 /// itself always travels through Carbon.
-fn mirror_on_board(send: &SendMessage, to: &str, receipt: Option<&carbon_proto::OperationReceipt>) {
+fn mirror_on_board(send: &SendMessage, to: &str, id: String) {
     let Some(from) = send.from_session_id.clone() else { return };
-    let id = match receipt {
-        Some(r) => r.operation_id.clone(),
-        None => uuid::Uuid::now_v7().to_string(),
-    };
     let (to, text) = (to.to_owned(), send.prompt.clone());
     tokio::spawn(async move {
         if let Err(e) = crate::atoms::board::mirror_handoff(&from, &to, &text, &id).await {
@@ -2239,6 +2263,42 @@ fn summarize(item: SessionIndexItem) -> SessionSummary {
 mod tests {
     use super::*;
     use crate::models::Effort;
+
+    /// Board shows a handoff only once the recipient's inbox took it, under the identity a retry repeats.
+    #[test]
+    fn a_handoff_is_mirrored_only_once_accepted() {
+        use carbon_proto::{DeliveryState, DeliverySummary};
+        let delivery = |state| Response::Delivery {
+            delivery: DeliverySummary {
+                message_id: "m1".into(),
+                request_id: "r1".into(),
+                session_id: "s-b".into(),
+                from_session_id: Some("s-a".into()),
+                state,
+                accepted_at: "now".into(),
+                detail: None,
+            },
+        };
+        assert_eq!(accepted_operation(&delivery(DeliveryState::Accepted)).as_deref(), Some("m1"));
+        assert_eq!(accepted_operation(&delivery(DeliveryState::Submitted)).as_deref(), Some("m1"));
+        // A retry answers the same delivery, so it mirrors under the same key and Board keeps one copy.
+        assert_eq!(accepted_operation(&delivery(DeliveryState::Accepted)), accepted_operation(&delivery(DeliveryState::Submitted)));
+        for refused in [DeliveryState::Failed, DeliveryState::Canceled, DeliveryState::Uncertain] {
+            assert_eq!(accepted_operation(&delivery(refused)), None, "{refused:?}");
+        }
+        let task = |state: &str| -> Response {
+            serde_json::from_value(serde_json::json!({ "status": "task", "task": {
+                "taskId": "t1", "operationId": "op1", "parentSessionId": "s-a", "childSessionId": "s-b",
+                "parentTaskId": null, "awaitedTaskIds": [], "state": state, "result": null, "questions": [],
+                "completionDelivery": null, "deliveryError": null, "completionAcknowledged": false,
+            }}))
+            .unwrap()
+        };
+        assert_eq!(accepted_operation(&task("queued")).as_deref(), Some("op1"));
+        assert_eq!(accepted_operation(&task("failed")), None);
+        // A plain send never entered the durable inbox and has nothing to key a copy on.
+        assert_eq!(accepted_operation(&Response::Sent { queued: false }), None);
+    }
 
     #[test]
     fn automation_stances_are_the_ones_the_editor_draws() {

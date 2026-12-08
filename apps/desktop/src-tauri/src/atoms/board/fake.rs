@@ -134,6 +134,15 @@ impl Backend for Fake {
         Ok(!self.state().open.contains(channel))
     }
 
+    async fn strangers(&self, channel: &str) -> Result<Vec<String>> {
+        let state = self.state();
+        let mut found: Vec<String> = state.open.contains(channel).then(|| "guest".to_owned()).into_iter().collect();
+        found.extend(state.messages.iter().filter(|m| m.channel == channel && m.by.principal != self.me.principal).map(|m| m.by.principal.clone()));
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
     async fn head(&self, _channel: &str) -> Result<String> {
         Ok(self.state().messages.len().to_string())
     }

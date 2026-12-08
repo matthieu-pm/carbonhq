@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDownAZ, Clock3, FolderOpen, Hash, Lock, MessageSquare, Pencil, Play, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDownAZ, CircleHelp, Clock3, FolderOpen, Hash, Lock, MessageSquare, Pencil, Play, Plus, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { Tabs } from "radix-ui";
@@ -24,7 +24,7 @@ import { Input, inputClassName } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import type { Atom, AtomTask, MemoryFile, Routine, RoutineSpec } from "./types";
+import { channelAccess, type Atom, type AtomTask, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
 function ConfirmDelete({ what, onConfirm, children }: {
@@ -148,6 +148,30 @@ const nextRunLine = (r: Routine) =>
 
 /// The Atom's own Board channel, the channels it listens to for mentions, and
 /// whether Board wakes it at all.
+/** The Atom's channel, with who can read it as the board answers now, never assumed. */
+function ChannelLine({ channel, access }: { channel: string; access: ChannelAccess }) {
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-0.5 text-ui">
+      <p className="flex min-w-0 items-center gap-1.5">
+        {access.state === "private" ? (
+          <Lock aria-label="Only you can read it" className="size-3 shrink-0 text-muted-foreground" />
+        ) : access.state === "shared" ? (
+          <TriangleAlert aria-hidden className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+        ) : (
+          <CircleHelp aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 truncate font-medium" title={channel}>{channel}</span>
+      </p>
+      {access.state === "shared" && (
+        <p role="status" className="text-amber-600 dark:text-amber-400">
+          Not private: {access.others.join(", ")} can read it or wrote in it. The Atom posts here only if you allow it on Board.
+        </p>
+      )}
+      {access.state === "unknown" && <p className="text-muted-foreground">Couldn't check who can read it.</p>}
+    </div>
+  );
+}
+
 function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["board"]>; act: AtomPanelAct }) {
   const [adding, setAdding] = useState("");
   const [error, setError] = useState("");
@@ -189,12 +213,7 @@ function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["boar
       )}
       {board.enabled && !off && (
         <div className="grid grid-cols-1 gap-1 rounded-xl border border-border bg-card px-3 py-2 @max-[18rem]:px-2">
-          {board.channel && (
-            <p className="flex min-w-0 items-center gap-1.5 text-ui">
-              <Lock aria-label="Only you can read it" className="size-3 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 truncate font-medium" title={board.channel}>{board.channel}</span>
-            </p>
-          )}
+          {board.channel && <ChannelLine channel={board.channel} access={channelAccess(board)} />}
           <p className="text-ui text-muted-foreground @max-[18rem]:truncate" title={board.mention ?? board.profile}>
             Posts as {board.profile}
             {board.mention && <> · mention it as <code className="font-mono">{board.mention}</code></>}

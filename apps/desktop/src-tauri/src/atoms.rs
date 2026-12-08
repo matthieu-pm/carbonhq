@@ -557,7 +557,9 @@ async fn view(service: &Service) -> Result<Inventory> {
         let folder = service.folder(&atom.id);
         let (name, role) = read_identity(&folder, &atom.name).await;
         let subject = subject(&atom, name.clone());
-        let board = board::view(&subject, identity.as_ref().map(|i| &i.0), identity.as_ref().map(|i| i.1.as_str()));
+        let on = identity.as_ref().map(|i| i.1.as_str());
+        let others = board::others(&subject, on).await;
+        let board = board::view(&subject, identity.as_ref().map(|i| &i.0), on, others);
         views.push(AtomView {
             id: atom.id,
             name,
@@ -643,18 +645,15 @@ async fn routine_ran(service: &Service, atom: &str, routine: &str, error: Option
 }
 
 /// `AGENTS.md` and every memory file, which nothing the Atom posts on Board may repeat.
-async fn private_files(service: &Service, id: &str) -> Vec<String> {
+async fn private_files(service: &Service, id: &str) -> board::PrivateFiles {
     let folder = service.folder(id);
-    let mut out = Vec::new();
-    if let Ok(text) = tokio::fs::read_to_string(folder.join("AGENTS.md")).await {
-        out.push(text);
-    }
+    let mut out = board::PrivateFiles { agents: tokio::fs::read_to_string(folder.join("AGENTS.md")).await.ok(), memory: vec![] };
     if let Ok(mut dir) = tokio::fs::read_dir(folder.join("memory")).await {
         while let Ok(Some(entry)) = dir.next_entry().await {
             let plain = entry.file_type().await.is_ok_and(|t| t.is_file());
             if plain && entry.metadata().await.is_ok_and(|m| m.len() <= MEMORY_FILE_MAX) {
                 if let Ok(text) = tokio::fs::read_to_string(entry.path()).await {
-                    out.push(text);
+                    out.memory.push(text);
                 }
             }
         }
