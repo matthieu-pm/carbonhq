@@ -5,7 +5,7 @@
 //! See docs/atoms.md.
 use super::{Service, Subject};
 use crate::board::{
-    backend::{Board, Event, Filters, Message, PROFILE},
+    backend::{Board, Event, Filters, Lease, Message, PROFILE},
     trigger::{self, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -874,40 +874,45 @@ async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) 
             let k = key(&[p, "task", &channel, &text]);
             json!({ "task": atom.create_task(&channel, &text, &pairs(&labels)?, &k).await? })
         }
-        A::TaskClaim { id } => json!({ "task": atom.claim(&id).await?.task }),
+        A::TaskClaim { id } => {
+            let claimed = atom.claim(&id).await?;
+            leases().insert((p.to_owned(), id), claimed.lease);
+            json!({ "task": claimed.task })
+        }
         A::TaskRenew { id } => {
-            holds(b, writer, &id).await?;
-            atom.renew(&id).await?;
+            atom.renew(&id, &lease(p, &id)?).await?;
             json!({ "task": { "id": id }, "outcome": "renewed" })
         }
         A::TaskComplete { id, result } => {
-            holds(b, writer, &id).await?;
+            let held = lease(p, &id)?;
             let result = result.unwrap_or_default();
             if !result.is_empty() {
                 guard(writer, &result)?;
                 checked_channel(b, &channel_of(b, &id).await?).await?;
             }
-            atom.complete(&id, &result).await?;
+            atom.complete(&id, &held, &result).await?;
+            leases().remove(&(p.to_owned(), id.clone()));
             json!({ "task": { "id": id }, "outcome": "completed" })
         }
         A::TaskRelease { id } => {
-            holds(b, writer, &id).await?;
-            atom.release(&id).await?;
+            atom.release(&id, &lease(p, &id)?).await?;
+            leases().remove(&(p.to_owned(), id.clone()));
             json!({ "task": { "id": id }, "outcome": "released" })
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
     })
 }
 
-/// Refuses a renew, complete or release by anyone but the profile holding the
-/// claim. Board checks the claim's proof, and Carbon keeps one proof per task
-/// for every profile, so without this one Atom could finish another's claim.
-async fn holds(b: &dyn Board, writer: &Writer, id: &str) -> Result<()> {
-    let task = b.thread(id).await?.message;
-    let actor = format!("{}+{}", b.principal(), writer.profile);
-    let holder = task.task.as_ref().and_then(|t| t["claim"]["actor"].as_str()).map(str::to_owned);
-    ensure!(holder.as_deref() == Some(actor.as_str()), "claim_not_held: {} holds no claim on #{id}", writer.profile);
-    Ok(())
+/// The leases Atoms hold, by profile and task. A lease is the claim's proof,
+/// so it never leaves the server, and one Atom never finds another's. Kept in
+/// memory: an Atom's turn ends with the server, and its claim then lapses.
+fn leases() -> std::sync::MutexGuard<'static, HashMap<(String, String), Lease>> {
+    static LEASES: LazyLock<Mutex<HashMap<(String, String), Lease>>> = LazyLock::new(Mutex::default);
+    LEASES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lease(profile: &str, id: &str) -> Result<Lease> {
+    leases().get(&(profile.to_owned(), id.to_owned())).cloned().with_context(|| format!("claim_not_held: {profile} holds no claim on #{id}"))
 }
 
 /// Posts a short copy of a handoff between two Atoms in the recipient's
