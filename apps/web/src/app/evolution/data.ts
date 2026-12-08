@@ -1,10 +1,12 @@
-/// Day 0 is Friday 13 November 2026; the ruler runs to day 22, Saturday 5 December.
-export const START = Date.UTC(2026, 10, 13);
-export const DAYS = 23;
+export const START_DATE = "2026-11-13";
+export const END_DATE = "2026-12-08";
+export const START = Date.parse(`${START_DATE}T00:00:00Z`);
 
 export function dayOf(date: string) {
   return Math.round((Date.parse(`${date}T00:00:00Z`) - START) / 86_400_000);
 }
+
+export const DAYS = dayOf(END_DATE) + 1;
 
 export function formatDay(day: number, style: "short" | "long" = "short") {
   return new Date(START + day * 86_400_000).toLocaleDateString("en-GB", {
@@ -22,7 +24,7 @@ export type Chapter = {
   title: string;
   lede: string;
   items: Shipped[];
-  art: { src: string; alt: string };
+  art: { src: string; alt: string; landscape?: { width: number; height: number } };
 };
 
 export const chapters = {
@@ -37,6 +39,7 @@ export const chapters = {
       { date: "2026-11-15", text: "Switch profiles from the sidebar footer, each with an icon and a colour." },
       { date: "2026-11-16", text: "Agents share Carbon’s MCP connections. Sends are safe to retry and survive a restart." },
       { date: "2026-11-29", text: "Codex asks its questions through Carbon’s question card." },
+      { date: "2026-12-06", text: "Subagents share a card with a status and task list for each one, plus a Stop all button." },
     ],
     art: { src: "/presentation/one-place.webp", alt: "Poster: Your agents. One place to build." },
   },
@@ -54,6 +57,8 @@ export const chapters = {
       { date: "2026-11-30", text: "Figma import, multi-select, and export to PNG, SVG, PDF or JSX." },
       { date: "2026-12-02", text: "A rebuilt editor: rich text, groups, point editing, video, faster large pages." },
       { date: "2026-12-02", text: "Agents read a layer as JSX and write it back in place." },
+      { date: "2026-12-06", text: "Edit vector points with Lasso, Paint, Bend and Cut. Frame names double as handles." },
+      { date: "2026-12-07", text: "Canvas PDFs keep frame sizes, gradients and soft shadows." },
     ],
     art: { src: "/presentation/draw-then-build.webp", alt: "Poster: Draw it. Then build it." },
   },
@@ -67,6 +72,7 @@ export const chapters = {
       { date: "2026-11-20", text: "Generated images and uploads, all in one place." },
       { date: "2026-11-30", text: "Save a browser recording, trim it in OpenMotion Studio, export an MP4." },
       { date: "2026-11-30", text: "A vertical thumbnail rail in the slide editor." },
+      { date: "2026-12-06", text: "Save any MP4 to Videos from a chat, a file or the CLI." },
     ],
     art: { src: "/presentation/give-ideas-shape.webp", alt: "Poster: Give ideas shape." },
   },
@@ -113,7 +119,46 @@ export const chapters = {
     ],
     art: { src: "/presentation/side-by-side.webp", alt: "Poster: Run side by side." },
   },
+  atoms: {
+    eyebrow: "App · Atoms",
+    title: "Meet the agents that stay on.",
+    lede: "An Atom has its own memory, routines and a continuing conversation. It can start a task or hand work to another Atom, even after you quit Carbon.",
+    items: [
+      { date: "2026-12-06", text: "Start with a blank Atom. Give it a name, an animated portrait and an agent." },
+      { date: "2026-12-06", text: "Activity shows its tasks and routines. Library searches its memory, files, links and media." },
+      { date: "2026-12-06", text: "Answer a task’s questions and permission requests from the Atom’s chat." },
+      { date: "2026-12-07", text: "Chats show full replies and date breaks, with approvals and generated media alongside them." },
+      { date: "2026-12-08", text: "Drag to reorder your roster or pin a favorite. The order follows the server." },
+    ],
+    art: {
+      src: "/evolution/atom-chat.webp",
+      alt: "An Atom conversation with Scout’s Activity and Library beside it.",
+      landscape: { width: 1440, height: 900 },
+    },
+  },
+  workspace: {
+    eyebrow: "App · Workspace",
+    title: "A tab for what you’re doing.",
+    lede: "Tasks, chats and tools can stay open while you switch between them. The floating chat card keeps the conversation within reach.",
+    items: [
+      { date: "2026-12-07", text: "Each Atom remembers its tabs and where you left off, even after a restart." },
+      { date: "2026-12-08", text: "An Atom’s chat, tasks and expanded tools share one row. A task has its own row and a link back to its Atom." },
+      { date: "2026-12-08", text: "+ or ⌘T opens a New tab for file search, URLs and pinned tool cards." },
+      { date: "2026-12-08", text: "Pages and Slides open in that row with their full editors and come back after a restart." },
+    ],
+    art: {
+      src: "/evolution/workspace-tabs.webp",
+      alt: "A task’s New tab with file search, pinned tools and the floating chat card.",
+      landscape: { width: 1440, height: 900 },
+    },
+  },
 } satisfies Record<string, Chapter>;
+
+export const showcase: Shipped[] = [
+  { date: "2026-12-05", text: "Showcase opens as a gallery of projects built with Carbon. Send a project URL to submit it for review." },
+  { date: "2026-12-08", text: "Two homepage chapters show who Atoms are and how they start tasks, bring questions back and share notes." },
+  { date: "2026-12-08", text: "The roadmap adds animated Atoms cards and lists Atoms Board as in progress." },
+];
 
 export const website: Shipped[] = [
   { date: "2026-11-14", text: "The hero and app preview match the current app." },

@@ -3,10 +3,11 @@ import path from "node:path";
 import type { Metadata } from "next";
 import { loadChangelog } from "@/lib/changelog";
 import { Evolution, type ReleaseCard } from "./Evolution";
+import { END_DATE, START_DATE } from "./data";
 
 export const metadata: Metadata = {
   title: "Carbon since Friday the 13th",
-  description: "Three weeks of Carbon: the app, the website, the newsletter, the typeface, posters and films.",
+  description: "Carbon from 13 November to 8 December 2026, from Spaces and Carbon Sans to Atoms and the Showcase.",
   robots: { index: false, follow: false },
 };
 
@@ -30,7 +31,7 @@ export default function EvolutionPage() {
     html: readFileSync(path.join(process.cwd(), "emails/generated", file), "utf8"),
   }));
   const releases: ReleaseCard[] = loadChangelog()
-    .filter((release) => release.date && release.date >= "2026-11-13")
+    .filter((release) => release.date && release.date >= START_DATE && release.date <= END_DATE)
     .reverse()
     .map(({ version, date, sections }) => ({
       version,

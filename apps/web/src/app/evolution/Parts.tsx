@@ -107,17 +107,18 @@ export function PosterWall({ posters, cards }: {
 }
 
 export function ChapterSlide({ chapter }: { chapter: Chapter }) {
+  const { src, alt, landscape } = chapter.art;
   return (
-    <div className={styles.split}>
+    <div className={styles.split} data-wide-media={landscape ? true : undefined}>
       <div className={styles.copy}>
         <p className={styles.eyebrow}>{chapter.eyebrow}</p>
         <h2>{chapter.title}</h2>
         <p className={styles.lede}>{chapter.lede}</p>
         <Timeline items={chapter.items} />
       </div>
-      <figure className={styles.art}>
+      <figure className={landscape ? styles.screenshot : styles.art}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={chapter.art.src} alt={chapter.art.alt} loading="lazy" />
+        <img src={src} alt={alt} width={landscape?.width} height={landscape?.height} loading="lazy" />
       </figure>
     </div>
   );

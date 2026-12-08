@@ -7,8 +7,8 @@ import { Newsletter } from "@/components/home/Newsletter";
 import { OrbMark, Wordmark } from "@/components/Wordmark";
 import { SITE } from "@/lib/links";
 import {
-  agentReady, carbonSans, changelogRoadmap, chapters, dayOf, DAYS, DISCORD, films, formatDay, livePages, marks,
-  sansPosters, shareCards, siteDesign, START, website,
+  agentReady, carbonSans, changelogRoadmap, chapters, dayOf, DAYS, DISCORD, END_DATE, films, formatDay,
+  livePages, marks, sansPosters, shareCards, showcase, siteDesign, START, START_DATE, website,
 } from "./data";
 import { ChapterSlide, Compare, DiscordLogo, FilmGallery, FontSpecimen, PosterWall, ScaledFrame, Timeline } from "./Parts";
 import styles from "./evolution.module.css";
@@ -23,9 +23,9 @@ type Stop = {
   render: (state: { near: boolean; active: boolean }) => ReactNode;
 };
 
-// Counted on 5 December: commits on main since 13 November, and lines added since beta.5.
-const COMMITS = 299;
-const LINES_ADDED = "155k";
+// Counted through 8 December, from v0.30.0-beta.5: non-merge commits including the tag, and net diff insertions.
+const COMMITS = 458;
+const LINES_ADDED = "178k";
 // Read from the live site: votes are counted there, and a local build has no vote store to draw them from.
 // The roadmap opens on the first cards that take votes.
 const LOG_PAGES = [
@@ -47,17 +47,18 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
   const [page, setPage] = useState<(typeof livePages)[number]["path"]>("/");
   const [email, setEmail] = useState(0);
   const [logPage, setLogPage] = useState<(typeof LOG_PAGES)[number]["path"]>("/roadmap");
+  const firstDay = formatDay(0, "long");
+  const lastDay = formatDay(DAYS - 1, "long");
 
   const stops: Stop[] = [
     {
-      id: "friday-13th", name: "Friday 13th", date: "2026-11-13",
+      id: "friday-13th", name: "Friday 13th", date: START_DATE,
       render: () => (
         <div className={styles.cover}>
-          <p className={styles.eyebrow}>Friday 13 November → Saturday 5 December 2026</p>
-          <h1>Three weeks of Carbon.</h1>
+          <p className={styles.eyebrow}>{firstDay} → {lastDay} 2026</p>
+          <h1>{DAYS - 1} days of Carbon.</h1>
           <p className={styles.lede}>
-            What changed since Friday the 13th: the app, the website, a newsletter, a typeface, posters,
-            a Discord and {films.length} films.
+            What changed since Friday the 13th, from Spaces and Carbon Sans to Atoms and the Showcase.
           </p>
           <dl className={styles.stats}>
             <div><dt>Commits</dt><dd>{COMMITS}</dd></div>
@@ -360,7 +361,32 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       ),
     },
     {
-      id: "releases", name: "Releases", date: "2026-12-04",
+      id: "showcase", name: "Showcase", date: "2026-12-05",
+      render: ({ near }) => (
+        <div className={styles.split} data-wide-media>
+          <div className={styles.copy}>
+            <p className={styles.eyebrow}>Website · Showcase</p>
+            <h2>See what people build with Carbon.</h2>
+            <Timeline items={showcase} />
+          </div>
+          <div className={styles.browser}>
+            <div className={styles.addressBar}>
+              <span className={styles.address}>carbonhq.sh/showcase</span>
+              <a href="/showcase" target="_blank" rel="noreferrer">Open <ArrowUpRight aria-hidden="true" /></a>
+            </div>
+            {near && (
+              <ScaledFrame width={1440} label="Carbon Showcase">
+                <iframe title="Carbon Showcase" src="/showcase" />
+              </ScaledFrame>
+            )}
+          </div>
+        </div>
+      ),
+    },
+    { id: "atoms", name: "Atoms", date: "2026-12-06", render: () => <ChapterSlide chapter={chapters.atoms} /> },
+    { id: "workspace", name: "Workspace", date: "2026-12-07", render: () => <ChapterSlide chapter={chapters.workspace} /> },
+    {
+      id: "releases", name: "Releases", date: END_DATE,
       render: () => (
         <div className={styles.releases}>
           <div>
@@ -382,10 +408,10 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       ),
     },
     {
-      id: "today", name: "Today", date: "2026-12-05",
+      id: "today", name: "Today", date: END_DATE,
       render: () => (
         <div className={styles.cover} data-variant="outro">
-          <p className={styles.eyebrow}>Saturday 5 December</p>
+          <p className={styles.eyebrow}>{lastDay}</p>
           <h1>Friday the 13th turned out fine.</h1>
           <p className={styles.lede}>Carbon v{releases.at(-1)?.version} is out now.</p>
           <div className={styles.actions}>
@@ -575,7 +601,7 @@ export function Evolution({ emails, releases }: { emails: Email[]; releases: Rel
       <footer className={styles.footer}>
         <button type="button" className={styles.icon} aria-label="Previous stop" aria-disabled={index === 0}
           onClick={() => go(heading.current - 1)}><ArrowLeft aria-hidden="true" /></button>
-        <div ref={ruler} className={styles.ruler} role="group" aria-label="Days from 13 November to 5 December">
+        <div ref={ruler} className={styles.ruler} role="group" aria-label={`Days from ${firstDay} to ${lastDay}`}>
           <span className={styles.rail} aria-hidden />
           <span className={styles.marker} aria-hidden />
           {Array.from({ length: DAYS }, (_, day) => {
