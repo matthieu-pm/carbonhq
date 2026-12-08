@@ -33,6 +33,28 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.10 · 2026-12-08 · beta · notify
+
+### New
+
+- **A New tab, from + or ⌘T.** In a task or an Atom, it searches the task's files or opens a URL, above pinned cards for Carbon's own tools. You can pin and reorder the cards for each task or Atom, or reset them. Each press opens a fresh New tab, like a browser.
+- **Pages and Slides open as tabs** in the task's or Atom's own row, with the full editor. They come back after a restart.
+
+### Improved
+
+- **Tool tabs keep the floating chat card**, with a Chat button that brings back the Chat tab. Atoms get the same card, showing just the conversation.
+- **Atom New tabs** start with Terminal, Browser and Page, since Atoms have no Files.
+- **Quoted replies stay readable** in Atom conversations.
+
+### Fixed
+
+- **A link in an Atom's chat opens in the Atom's own Browser**, instead of leaving the Atoms page for Home.
+- **Notices show above an open browser page** instead of behind it.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.9 · 2026-12-08 · beta · notify
 
 ### New
