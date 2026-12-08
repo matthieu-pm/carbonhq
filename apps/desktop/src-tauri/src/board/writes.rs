@@ -96,8 +96,9 @@ impl Engine {
             .collect()
     }
 
-    /// The `message.posted` a new thread or reply appends, checked.
-    fn posting(&self, state: &State, caller: &Caller, body: &Value) -> Answer<(String, Value)> {
+    /// The `message.posted` a new thread or reply appends, checked, its handles
+    /// settled into mentions, and what became of each handle.
+    fn posting(&self, state: &State, caller: &Caller, body: &Value) -> Answer<(String, Value, Vec<Value>)> {
         let text = body["text"].as_str().unwrap_or_default();
         let attachments = self.attachments(&body["attachments"])?;
         checked_text(text, attachments.len())?;
@@ -132,6 +133,7 @@ impl Engine {
             require(state, caller, "label", &channel)?;
         }
         checked_blocks(self, state, text)?;
+        let (text, mentions) = settled(state, caller, text);
         let payload = json!({
             "channel": channel,
             "text": text,
@@ -146,7 +148,7 @@ impl Engine {
             "from": null,
             "attachments": attachments,
         });
-        Ok((channel, payload))
+        Ok((channel, payload, mentions))
     }
 
     /// A new thread or a reply. A client ID makes a retry answer the post that landed.
@@ -156,9 +158,7 @@ impl Engine {
         if let Some(index) = key.as_ref().and_then(|k| state.keys.get(k)) {
             return Ok(json!({ "message": state.view(&state.messages[index]) }));
         }
-        let (_, mut payload) = self.posting(&state, caller, body)?;
-        let (text, mentions) = settled(&state, caller, payload["text"].as_str().unwrap_or_default());
-        payload["text"] = json!(text);
+        let (_, mut payload, mentions) = self.posting(&state, caller, body)?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let index = state.head() + events.len() as u64 + 1;
         if payload["thread"].is_null() {
@@ -422,7 +422,7 @@ impl Engine {
             require(&state, caller, "label", &m.channel)?;
             (m.id, m.thread.clone(), m.channel.clone())
         } else {
-            let (channel, mut payload) = self.posting(&state, caller, body)?;
+            let (channel, mut payload, _) = self.posting(&state, caller, body)?;
             let index = state.head() + events.len() as u64 + 1;
             payload["thread"] = json!(index.to_string());
             events.push(("message.posted".into(), payload, key));
@@ -517,7 +517,7 @@ impl Engine {
                 o.remove("re");
                 o.remove("after");
             }
-            let (_, mut payload) = self.posting(&state, caller, &one)?;
+            let (_, mut payload, _) = self.posting(&state, caller, &one)?;
             payload["thread"] = json!(root(at).to_string());
             if let Some(b) = &batch {
                 payload["batch"] = json!({ "key": b, "request": asked });

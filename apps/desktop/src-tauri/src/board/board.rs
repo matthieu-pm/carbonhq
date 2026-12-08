@@ -293,7 +293,7 @@ async fn renew(board: Arc<Native>, task: String, session: String) {
 /// Whether Carbon may post in `channel`: only the owner reads it, as its grants
 /// say now rather than when Carbon made it, or the user let Carbon post there
 /// after being told who does.
-async fn may_post(board: &dyn Board, channel: &str) -> Result<bool> {
+pub(crate) async fn may_post(board: &dyn Board, channel: &str) -> Result<bool> {
     if service()?.saved.lock().await.allowed.iter().any(|c| c == channel) {
         return Ok(true);
     }
@@ -521,6 +521,29 @@ mod tests {
             .expect("an event in time")
             .expect("the follow still open")
             .expect("an event Carbon reads")
+    }
+
+    #[tokio::test]
+    async fn an_atom_writes_and_works_tasks_as_its_own_profile() {
+        let b = scratch::open();
+        let atom = b.board.as_profile("buildie");
+        assert_eq!((atom.principal(), atom.handle()), ("local:user:ada".to_owned(), "ada".to_owned()));
+        let root = atom.post("atoms/buildie", "Ask @ada/buildie", &Default::default(), "k1").await.unwrap();
+        assert_eq!(root.by.profile.as_deref(), Some("buildie"));
+        assert_eq!(root.text, "Ask @[local:user:ada+buildie]");
+        let reply = b.board.reply(&root.id, "noted", "k2").await.unwrap();
+        assert_eq!(reply.by.profile.as_deref(), Some("carbon"));
+        assert_eq!(atom.thread(&reply.id).await.unwrap().replies.len(), 1);
+        assert_eq!(atom.threads("atoms/buildie", 10).await.unwrap()["threads"].as_array().unwrap().len(), 1);
+
+        let task = atom.create_task("atoms/buildie", "Fix @ada/buildie", &Default::default(), "t1").await.unwrap();
+        assert_eq!(task.text, "Fix @[local:user:ada+buildie]");
+        assert_eq!(atom.create_task("atoms/buildie", "Fix it", &Default::default(), "t1").await.unwrap().id, task.id);
+        atom.claim(&task.id).await.unwrap();
+        atom.renew(&task.id).await.unwrap();
+        atom.complete(&task.id, "done").await.unwrap();
+        let task = b.board.thread(&task.id).await.unwrap().message;
+        assert_eq!(task.task.unwrap()["state"], "completed");
     }
 
     #[tokio::test]

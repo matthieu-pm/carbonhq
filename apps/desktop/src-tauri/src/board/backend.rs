@@ -148,11 +148,18 @@ pub(crate) struct Filters {
     pub mention: Option<String>,
 }
 
-/// What Carbon asks of a board. Writes go out as [`PROFILE`].
+/// What Carbon asks of a board. Writes go out as [`PROFILE`] unless
+/// [`Board::as_profile`] names another, the way each Atom writes as its own.
 #[async_trait]
 pub(crate) trait Board: Send + Sync {
     /// The principal Carbon writes for, what its own posts are told apart by.
     fn principal(&self) -> String;
+    /// That principal's handle, as `@<handle>/<profile>` mentions spell it.
+    #[allow(dead_code)]
+    fn handle(&self) -> String;
+    /// The same board, writing as `profile` by the same principal.
+    #[allow(dead_code)]
+    fn as_profile(&self, profile: &str) -> Box<dyn Board>;
     async fn channel_exists(&self, path: &str) -> Result<bool>;
     /// Makes a channel only the owner reads.
     async fn create_private_channel(&self, path: &str) -> Result<()>;
@@ -167,8 +174,18 @@ pub(crate) trait Board: Send + Sync {
     async fn post(&self, channel: &str, text: &str, labels: &BTreeMap<String, String>, key: &str) -> Result<Message>;
     /// A reply in the thread of `id`. The key makes a retried reply post once.
     async fn reply(&self, id: &str, text: &str, key: &str) -> Result<Message>;
+    /// The whole thread of any message in it, root first.
     #[allow(dead_code)]
     async fn thread(&self, id: &str) -> Result<Thread>;
+    /// A channel's newest `limit` threads, as Board's `GET /threads` answers them.
+    #[allow(dead_code)]
+    async fn threads(&self, channel: &str, limit: usize) -> Result<Value>;
+    /// A new thread that is a task. The key makes a retried create land once.
+    #[allow(dead_code)]
+    async fn create_task(&self, channel: &str, text: &str, labels: &BTreeMap<String, String>, key: &str) -> Result<Message>;
+    /// Claims the task `id` for [`LEASE_SECS`].
+    #[allow(dead_code)]
+    async fn claim(&self, id: &str) -> Result<Claimed>;
     /// The oldest ready task in `path` carrying every label, waiting up to `wait` for one.
     async fn claim_ready(&self, path: &str, labels: &[(String, String)], wait: Duration) -> Result<Option<Claimed>>;
     async fn renew(&self, id: &str) -> Result<()>;
@@ -182,7 +199,7 @@ pub(crate) struct Native {
     caller: Caller,
     /// The claims Carbon holds, by task, kept on disk so a restarted server
     /// can still complete or release what it claimed before.
-    claims: Mutex<HashMap<String, (u64, String)>>,
+    claims: Arc<Mutex<HashMap<String, (u64, String)>>>,
     claims_path: PathBuf,
 }
 
@@ -199,7 +216,13 @@ impl Native {
         let claims_path = engine.dir.join("carbon-claims.json");
         let claims = std::fs::read(&claims_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let caller = Caller::new(engine.owner.clone(), Some(PROFILE.into()));
-        Native { engine, caller, claims: Mutex::new(claims), claims_path }
+        Native { engine, caller, claims: Arc::new(Mutex::new(claims)), claims_path }
+    }
+
+    fn keep_claim(&self, task: &Message, claim: &Value) {
+        let epoch = claim["epoch"].as_u64().unwrap_or(0);
+        let token = claim["token"].as_str().unwrap_or_default().to_owned();
+        self.keep(&task.id, Some((epoch, token)));
     }
 
     fn keep(&self, id: &str, claim: Option<(u64, String)>) {
@@ -226,6 +249,19 @@ impl Native {
 impl Board for Native {
     fn principal(&self) -> String {
         self.engine.owner.id.clone()
+    }
+
+    fn handle(&self) -> String {
+        self.engine.owner.handle.clone()
+    }
+
+    fn as_profile(&self, profile: &str) -> Box<dyn Board> {
+        Box::new(Native {
+            engine: self.engine.clone(),
+            caller: Caller::new(self.engine.owner.clone(), Some(profile.into())),
+            claims: self.claims.clone(),
+            claims_path: self.claims_path.clone(),
+        })
     }
 
     async fn channel_exists(&self, path: &str) -> Result<bool> {
@@ -291,6 +327,23 @@ impl Board for Native {
         read(self.engine.thread(&self.caller, id, None, None).map_err(refused)?)
     }
 
+    async fn threads(&self, channel: &str, limit: usize) -> Result<Value> {
+        let f = EngineFilters { channel: Some(channel.to_owned()), ..Default::default() };
+        self.engine.threads(&self.caller, &f, None, None, limit).map_err(refused)
+    }
+
+    async fn create_task(&self, channel: &str, text: &str, labels: &BTreeMap<String, String>, key: &str) -> Result<Message> {
+        let body = json!({ "channel": channel, "text": text, "labels": labels, "id": key });
+        read(self.engine.create_task(&self.caller, &body).map_err(refused)?["task"].take())
+    }
+
+    async fn claim(&self, id: &str) -> Result<Claimed> {
+        let mut answer = self.engine.claim(&self.caller, id, &json!({ "lease": LEASE_SECS })).map_err(refused)?;
+        let task: Message = read(answer["task"].take())?;
+        self.keep_claim(&task, &answer["claim"]);
+        Ok(Claimed { task })
+    }
+
     async fn claim_ready(&self, path: &str, labels: &[(String, String)], wait: Duration) -> Result<Option<Claimed>> {
         let label: serde_json::Map<String, Value> = labels.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let body = json!({ "channel": path, "label": label, "lease": LEASE_SECS, "wait": wait.as_secs_f64().min(300.0) });
@@ -299,9 +352,7 @@ impl Board for Native {
             return Ok(None);
         }
         let task: Message = read(answer["task"].take())?;
-        let epoch = answer["claim"]["epoch"].as_u64().unwrap_or(0);
-        let token = answer["claim"]["token"].as_str().unwrap_or_default().to_owned();
-        self.keep(&task.id, Some((epoch, token)));
+        self.keep_claim(&task, &answer["claim"]);
         Ok(Some(Claimed { task }))
     }
 
