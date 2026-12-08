@@ -142,9 +142,6 @@ pub async fn request(request: SecretRequest, sink: &Sink) -> Result<Value, Strin
             fields,
             mut target,
         } => {
-            if matches!(target, SecretTarget::BoardCredential) {
-                return Err("Connect Board from Settings → Integrations.".into());
-            }
             validate(&purpose, &fields, &target)?;
             let session = store::get_session_index_item(&session_id)
                 .await
@@ -235,57 +232,6 @@ pub async fn request(request: SecretRequest, sink: &Sink) -> Result<Value, Strin
     }
 }
 
-/// A card Carbon itself asks for, from Settings rather than an agent's turn. It is
-/// filed under `session`, a name no real session has, and replaces any card
-/// still pending there, so a second press never leaves two forms open.
-pub fn request_settings(
-    session: &str,
-    purpose: &str,
-    field: &str,
-    label: &str,
-    target: SecretTarget,
-    sink: &Sink,
-) -> Result<Value, String> {
-    let fields = vec![SecretField { name: field.into(), label: label.into() }];
-    validate(purpose, &fields, &target)?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let r = Handoff {
-        id: id.clone(),
-        session_id: session.into(),
-        agent: "Carbon".into(),
-        purpose: purpose.into(),
-        fields,
-        target,
-        cwd: String::new(),
-        expires_at: now() + TTL,
-        state: "pending".into(),
-        settled_at: None,
-        message: None,
-        output: None,
-        exit_code: None,
-        keep_file: false,
-        keep_blocked: None,
-        submit_label: None,
-        browser: None,
-        temp_path: PathBuf::new(),
-    };
-    {
-        let mut requests = REQUESTS.lock().unwrap();
-        for old in requests.values_mut().filter(|r| r.session_id == session && r.state == "pending") {
-            old.state = "cancelled".into();
-            old.settled_at = Some(now());
-        }
-        requests.insert(id.clone(), r.clone());
-    }
-    changed(session, sink);
-    let (session, sink) = (session.to_owned(), sink.clone());
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(TTL as u64)).await;
-        let _ = decide(&session, &id, "expired", &sink);
-    });
-    serde_json::to_value(r).map_err(|_| "Could not format hand-off.".into())
-}
-
 fn validate(purpose: &str, fields: &[SecretField], target: &SecretTarget) -> Result<(), String> {
     if purpose.trim().is_empty() || purpose.len() > 2000 || fields.is_empty() || fields.len() > 16 {
         return Err("Give a purpose and between one and sixteen named secret fields.".into());
@@ -305,12 +251,6 @@ fn validate(purpose: &str, fields: &[SecretField], target: &SecretTarget) -> Res
         SecretTarget::FigmaCredential => {
             if fields.len() != 1 || fields[0].name != "FIGMA_TOKEN" {
                 return Err("Expected one Figma token.".into());
-            }
-            None
-        }
-        SecretTarget::BoardCredential => {
-            if fields.len() != 1 || fields[0].name != "VERCEL_TOKEN" {
-                return Err("Expected one Vercel token.".into());
             }
             None
         }
@@ -502,11 +442,6 @@ fn claim(session: &str, id: &str, values: &Values, keep_file: bool) -> Result<Ha
 }
 
 async fn execute(r: &Handoff, values: &Values) -> Result<(Option<String>, Option<i32>), String> {
-    // Settings asked for this one, so there is no session or folder to recheck.
-    if matches!(r.target, SecretTarget::BoardCredential) {
-        crate::board::save_token(&values.0["VERCEL_TOKEN"]).await?;
-        return Ok((None, None));
-    }
     let current = store::get_session_index_item(&r.session_id)
         .await
         .map_err(|_| "Could not check session.")?
@@ -520,7 +455,6 @@ async fn execute(r: &Handoff, values: &Values) -> Result<(Option<String>, Option
             crate::issues::set_credential("canvas.figma", Some(&values.0["FIGMA_TOKEN"])).await?;
             Ok((None, None))
         }
-        SecretTarget::BoardCredential => unreachable!("answered above"),
         SecretTarget::Command { command } => run(command, &r.cwd, &values.0, None).await,
         SecretTarget::File { path, command } => {
             let body = env_file(&values.0)?;

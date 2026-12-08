@@ -69,7 +69,7 @@ Atoms hand work to each other with `carbon session send <session id>`, reading i
 
 ## Not built
 
-- Event triggers beyond a check for an Atom: no Slack, GitHub or Linear webhooks, and no Atom channel on Board. Automations can start on Board messages ([board.md](board.md)), and a Board channel can carry Slack or GitHub through Board's own syncs.
+- Event triggers beyond a check for an Atom: no Slack, GitHub or Linear webhooks, and no Atom channel on Carbon Board yet. Automations can start on Carbon Board messages ([board.md](board.md)). Carbon Board syncs nothing, so Slack and GitHub do not reach it.
 - A one-off reminder an Atom sets for itself. It can ask the user to add a routine.
 - Atoms on other machines, and on the iOS app.
 - Group chats of several Atoms, as in Grok Bot.

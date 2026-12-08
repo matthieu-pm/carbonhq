@@ -1,15 +1,27 @@
-//! Vercel Board, connected per Carbon server: the connection, the listener that
-//! follows each Board-triggered automation's channel, the worker that claims
-//! tasks, and the settler that answers on Board once a run ends. See
-//! docs/board.md.
-#[path = "cli.rs"]
-pub(crate) mod cli;
+//! Carbon Board, kept by the Carbon server itself: the store and its HTTP API,
+//! and on top of them the listener that follows each Board-triggered
+//! automation's channel, the worker that claims tasks, and the settler that
+//! answers on the board once a run ends. Always on, offline, and running while
+//! the app is closed. See docs/board.md.
+#[path = "access.rs"]
+pub(crate) mod access;
+#[path = "backend.rs"]
+pub(crate) mod backend;
+#[path = "blocks.rs"]
+pub(crate) mod blocks;
+#[path = "engine.rs"]
+pub(crate) mod engine;
+#[path = "http.rs"]
+pub(crate) mod http;
 #[path = "trigger.rs"]
 pub(crate) mod trigger;
+#[path = "writes.rs"]
+mod writes;
 
 use crate::{automations, sink::Sink, store, Fail};
 use anyhow::{anyhow, bail, Context, Result};
-use cli::{Board, Cli, Filters, Target};
+use backend::{Board, Filters, Native};
+use engine::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -20,36 +32,12 @@ use std::{
 };
 use tokio::{sync::Notify, task::JoinHandle};
 use trigger::{Mode, Trigger};
-use zeroize::Zeroizing;
 
-/// Where the Vercel access token lives in `credentials.json`.
-const CREDENTIAL: &str = "board.vercel";
-/// The pseudo-session a Settings sign-in card is filed under.
-pub const SETTINGS_SESSION: &str = "board-settings";
 pub const CHANGED: &str = "board_changed";
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct Connection {
-    target: Target,
-    /// For the page: the team's and the board's names, as the user picked them.
-    #[serde(default)]
-    team_name: Option<String>,
-    #[serde(default)]
-    board_name: Option<String>,
-    /// The connected principal (`vercel:user:u_…`), what Carbon's own posts are told apart by.
-    actor: String,
-    #[serde(default)]
-    handle: Option<String>,
-    #[serde(default)]
-    email: Option<String>,
-}
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
-    #[serde(default)]
-    connection: Option<Connection>,
     /// Channels others can read that the user let Carbon post in anyway.
     #[serde(default)]
     allowed: Vec<String>,
@@ -59,12 +47,14 @@ struct Service {
     home: PathBuf,
     saved: tokio::sync::Mutex<Saved>,
     sink: Sink,
+    engine: Arc<Engine>,
+    board: Arc<Native>,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static RECONCILE: LazyLock<Notify> = LazyLock::new(Notify::new);
 static SETTLE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
-/// What runs on Board's behalf, so a disconnect can stop all of it.
+/// What runs on the board's behalf.
 #[derive(Default)]
 struct Runtime {
     /// Per automation: the key it was started for, and its task.
@@ -81,17 +71,21 @@ fn runtime() -> std::sync::MutexGuard<'static, Runtime> {
 }
 
 fn service() -> Result<&'static Service> {
-    SERVICE.get().context("Board could not start. Check the Carbon server log.")
+    SERVICE.get().context("Carbon Board could not start. Check the Carbon server log.")
+}
+
+/// The board this server keeps, for the HTTP API.
+pub(crate) fn engine() -> Option<Arc<Engine>> {
+    SERVICE.get().map(|s| s.engine.clone())
+}
+
+/// The board as Carbon's own features use it: automations now, Atoms next.
+pub(crate) fn board() -> Result<Arc<Native>> {
+    Ok(service()?.board.clone())
 }
 
 fn path(home: &Path) -> PathBuf {
     home.join("board.json")
-}
-
-/// Carbon's own `HOME` for Board's CLI on a team board. Its token cache and its
-/// claims live here, and no `vercel login` on this machine is ever read.
-fn cli_home(home: &Path) -> PathBuf {
-    home.join("board")
 }
 
 impl Service {
@@ -109,48 +103,21 @@ impl Service {
     }
 }
 
-async fn token() -> Option<Zeroizing<String>> {
-    crate::issues::credential(CREDENTIAL).await.map(Zeroizing::new)
-}
-
-/// A client for `target`, with the stored token where the target needs one.
-async fn client_for(target: &Target) -> Result<Cli> {
-    let service = service()?;
-    let (token, home) = match target {
-        Target::Team { .. } => {
-            let token = token().await.context("Sign in to Vercel first.")?;
-            let home = cli_home(&service.home);
-            std::fs::create_dir_all(&home)?;
-            restrict(&home);
-            (Some(token), Some(home))
-        }
-        // A board at a URL is reached as this machine's user, which is how `vb serve` signs its token.
-        Target::Url { .. } => (None, None),
-    };
-    Ok(Cli { program: cli::program().await?, target: target.clone(), token, home, xdg: None })
-}
-
-fn restrict(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-}
-
-async fn connection() -> Option<Connection> {
-    SERVICE.get()?.saved.lock().await.connection.clone()
-}
-
-async fn client() -> Result<(Arc<dyn Board>, Connection)> {
-    let connection = connection().await.context("Board is not connected on this server.")?;
-    Ok((Arc::new(client_for(&connection.target).await?), connection))
-}
-
-/// Loads the connection and starts the supervisor and the settler. Runs after
-/// automations, whose runs and cursors it reads.
+/// Opens the board under `<home>/board` and starts the supervisor, the settler
+/// and the lease sweeper. Runs after automations, whose runs and cursors it reads.
 pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     let saved: Saved = store::read_json(&path(home)).await?;
+    let engine = Arc::new(Engine::open(&home.join("board"), access::Principal::owner())?);
+    let board = Arc::new(Native::new(engine.clone()));
     SERVICE
-        .set(Service { home: home.to_owned(), saved: tokio::sync::Mutex::new(saved), sink })
+        .set(Service { home: home.to_owned(), saved: tokio::sync::Mutex::new(saved), sink, engine: engine.clone(), board })
         .map_err(|_| anyhow!("Board already started"))?;
+    tokio::spawn(async move {
+        loop {
+            engine.sweep();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
     tokio::spawn(async {
         loop {
             supervise().await;
@@ -172,12 +139,12 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     Ok(())
 }
 
-/// Asks the supervisor to match what runs to the automations and the connection.
+/// Asks the supervisor to match what runs to the automations.
 pub(crate) fn reconcile() {
     RECONCILE.notify_one();
 }
 
-/// Asks the settler to answer on Board for runs that just ended.
+/// Asks the settler to answer on the board for runs that just ended.
 pub(crate) fn settle_soon() {
     SETTLE.notify_one();
 }
@@ -192,13 +159,10 @@ fn set_live(id: &str, state: &str, detail: Option<String>) {
 }
 
 async fn supervise() {
-    let connection = connection().await;
+    let Ok(board) = board() else { return };
     let subs = automations::subscriptions().await;
     let mut rt = runtime();
-    let wanted: HashMap<String, String> = subs
-        .iter()
-        .map(|s| (s.id.clone(), serde_json::to_string(&(&s.trigger, &connection)).unwrap_or_default()))
-        .collect();
+    let wanted: HashMap<String, String> = subs.iter().map(|s| (s.id.clone(), serde_json::to_string(&s.trigger).unwrap_or_default())).collect();
     rt.tasks.retain(|id, (key, handle)| {
         let keep = wanted.get(id) == Some(key) && !handle.is_finished();
         if !keep {
@@ -211,33 +175,20 @@ async fn supervise() {
         if rt.tasks.contains_key(&sub.id) {
             continue;
         }
-        let Some(connection) = connection.clone() else {
-            rt.live.insert(sub.id.clone(), json!({ "state": "disconnected", "detail": "Connect Board in Settings → Integrations." }));
-            continue;
-        };
         let key = wanted[&sub.id].clone();
         let id = sub.id.clone();
         let handle = match sub.trigger.mode {
-            Mode::Events => tokio::spawn(listen(sub.id.clone(), sub.trigger, connection)),
-            Mode::Worker => tokio::spawn(work(sub.id.clone(), sub.trigger, connection)),
+            Mode::Events => tokio::spawn(listen(sub.id.clone(), sub.trigger, board.clone())),
+            Mode::Worker => tokio::spawn(work(sub.id.clone(), sub.trigger, board.clone())),
         };
         rt.tasks.insert(id, (key, handle));
     }
 }
 
-/// Where a reader finds a message again. A board at a URL serves its inspector
-/// beside it; Vercel's documents no page for a message, so the read command is the way back.
-fn link(connection: &Connection, message: &cli::Message) -> String {
-    match &connection.target {
-        Target::Url { url } => {
-            let origin = url.split("/api/").next().unwrap_or(url);
-            format!("{origin}/c/{}?thread={}", message.channel, message.root())
-        }
-        Target::Team { team, board } => {
-            let named = board.as_deref().map(|b| format!(" --name {b}")).unwrap_or_default();
-            format!("vercel board read {} --scope {team}{named}", message.id)
-        }
-    }
+/// Where a reader finds a message again: Carbon Board has no page of its own,
+/// so the run records the channel and thread a client reads.
+fn link(message: &backend::Message) -> String {
+    format!("{} #{}", message.channel, message.root())
 }
 
 fn filters(trigger: &Trigger) -> Filters {
@@ -255,43 +206,39 @@ async fn backoff(id: &str, attempt: &mut u32, error: &anyhow::Error) {
 }
 
 /// Follows one automation's channel from its saved cursor, for as long as it is wanted.
-async fn listen(id: String, trigger: Trigger, connection: Connection) {
+async fn listen(id: String, trigger: Trigger, board: Arc<Native>) {
     let mut attempt = 0;
     loop {
-        let result: Result<()> = async {
-            let board = client_for(&connection.target).await?;
-            follow(&board, &id, &trigger, &connection).await
-        }
-        .await;
-        if let Err(error) = result {
+        if let Err(error) = follow(board.as_ref(), &id, &trigger).await {
             backoff(&id, &mut attempt, &error).await;
         }
     }
 }
 
-/// One follow, until the stream ends. A new trigger starts at the channel's head.
-async fn follow(board: &dyn Board, id: &str, trigger: &Trigger, connection: &Connection) -> Result<()> {
+/// One follow, until the stream ends. A new trigger starts at the board's head.
+async fn follow(board: &dyn Board, id: &str, trigger: &Trigger) -> Result<()> {
     let saved = automations::subscriptions().await.into_iter().find(|s| s.id == id).and_then(|s| s.cursor);
     let cursor = match saved {
         Some(cursor) => cursor,
         None => {
-            let head = board.head(&trigger.channel).await?;
+            let head = board.head().await?;
             automations::advance(id, &head).await?;
             head
         }
     };
     let mut follow = board.follow(&trigger.channel, &filters(trigger), &cursor).await?;
     set_live(id, "following", None);
+    let me = board.principal();
     while let Some(event) = follow.events.recv().await {
         let event = event?;
-        let link = event.message.as_ref().map(|m| link(connection, m)).unwrap_or_default();
-        automations::deliver(id, &event, &connection.actor, &link).await?;
+        let link = event.message.as_ref().map(link).unwrap_or_default();
+        automations::deliver(id, &event, &me, &link).await?;
     }
-    bail!("Board stopped sending events.")
+    bail!("The board stopped sending events.")
 }
 
 /// Claims ready tasks one at a time while the automation is free.
-async fn work(id: String, trigger: Trigger, connection: Connection) {
+async fn work(id: String, trigger: Trigger, board: Arc<Native>) {
     let mut attempt = 0;
     loop {
         if automations::is_busy(&id).await {
@@ -301,12 +248,11 @@ async fn work(id: String, trigger: Trigger, connection: Connection) {
         }
         set_live(&id, "waiting", None);
         let result: Result<()> = async {
-            let board: Arc<dyn Board> = Arc::new(client_for(&connection.target).await?);
-            let Some(claimed) = board.claim_ready(&trigger.channel, &trigger.label_pairs(), Duration::from_secs(cli::LEASE_SECS)).await? else {
+            let Some(claimed) = board.claim_ready(&trigger.channel, &trigger.label_pairs(), Duration::from_secs(backend::LEASE_SECS)).await? else {
                 return Ok(());
             };
             let task_id = claimed.task.id.clone();
-            match automations::start_task(&id, &claimed, &link(&connection, &claimed.task)).await {
+            match automations::start_task(&id, &claimed, &link(&claimed.task)).await {
                 Ok(Some(session)) => {
                     let renewal = tokio::spawn(renew(board.clone(), task_id, session.clone()));
                     runtime().renewals.insert(session, renewal);
@@ -328,15 +274,15 @@ async fn work(id: String, trigger: Trigger, connection: Connection) {
 }
 
 /// Keeps a claimed task's lease while its run goes on, renewing at a third of the lease.
-async fn renew(board: Arc<dyn Board>, task: String, session: String) {
+async fn renew(board: Arc<Native>, task: String, session: String) {
     loop {
-        tokio::time::sleep(Duration::from_secs(cli::LEASE_SECS / 3)).await;
+        tokio::time::sleep(Duration::from_secs(backend::LEASE_SECS / 3)).await;
         if !automations::running(&session).await {
             break;
         }
         if let Err(error) = board.renew(&task).await {
             eprintln!("[board renew] task {task}: {error:#}");
-            if cli::reason(&error) == Some("claim_lost") {
+            if backend::reason(&error) == Some("claim_lost") {
                 break;
             }
         }
@@ -344,16 +290,14 @@ async fn renew(board: Arc<dyn Board>, task: String, session: String) {
     runtime().renewals.remove(&session);
 }
 
-/// Whether Carbon may post in `channel`: only the user reads it, as its grants
-/// and syncs say now rather than when Carbon made it, or the user let Carbon
-/// post there after being told who does.
-async fn may_post(board: &dyn Board, connection: &Connection, channel: &str) -> Result<bool> {
+/// Whether Carbon may post in `channel`: only the owner reads it, as its grants
+/// say now rather than when Carbon made it, or the user let Carbon post there
+/// after being told who does.
+async fn may_post(board: &dyn Board, channel: &str) -> Result<bool> {
     if service()?.saved.lock().await.allowed.iter().any(|c| c == channel) {
         return Ok(true);
     }
-    let grants = board.grants().await?;
-    let syncs = board.syncs(channel).await?;
-    Ok(trigger::readers(&grants, channel, &connection.actor, connection.email.as_deref(), &syncs).private)
+    Ok(board.readers(channel).await?.is_empty())
 }
 
 async fn settle_all() {
@@ -364,14 +308,11 @@ async fn settle_all() {
     }
 }
 
-/// Answers on Board for one finished run: completes or releases its task, and
-/// replies in its thread where the automation asks. Refusals are recorded and
-/// the run settled; anything else is retried on the next pass.
+/// Answers on the board for one finished run: completes or releases its task,
+/// and replies in its thread where the automation asks. Refusals are recorded
+/// and the run settled; anything else is retried on the next pass.
 async fn settle(run: &automations::Unsettled) -> Result<()> {
-    let Some(connection) = connection().await else {
-        return automations::settled(&run.run_id, None, Some("Nothing posted: Board was disconnected.".into())).await;
-    };
-    let board = client_for(&connection.target).await?;
+    let board = board()?;
     let b = &run.board;
     let rest_at = match &run.session_id {
         Some(id) => format!("Carbon session “{}” ({id})", run.title),
@@ -381,7 +322,7 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
         (Some(session), true) => automations::result_text(session).await.unwrap_or_else(|| "Done.".into()),
         _ => format!("The run did not finish: {}", run.detail.as_deref().unwrap_or("it failed")),
     };
-    let allowed = may_post(&board, &connection, &b.channel).await?;
+    let allowed = may_post(board.as_ref(), &b.channel).await?;
     let wants_reply = run.trigger.as_ref().is_some_and(|t| t.reply);
     let mut notes = Vec::new();
     let mut reply_id = None;
@@ -396,7 +337,7 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
                     notes.push(format!("Replied in the thread (#{}).", message.id));
                     reply_id = Some(message.id);
                 }
-                Err(e) if cli::reason(&e).is_some() => notes.push(format!("Reply refused: {e}")),
+                Err(e) if backend::reason(&e).is_some() => notes.push(format!("Reply refused: {e}")),
                 Err(e) => return Err(e),
             }
         }
@@ -415,209 +356,95 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
         };
         match outcome {
             Ok(text) => notes.push(text),
-            Err(e) if cli::reason(&e) == Some("claim_lost") => {
+            Err(e) if backend::reason(&e) == Some("claim_lost") => {
                 notes.push(format!("The claim on task #{} ended before the run did, so Carbon left it as it is.", b.message_id))
             }
-            Err(e) if cli::reason(&e).is_some() => notes.push(format!("Task #{}: {e}", b.message_id)),
+            Err(e) if backend::reason(&e).is_some() => notes.push(format!("Task #{}: {e}", b.message_id)),
             Err(e) => return Err(e),
         }
     }
     automations::settled(&run.run_id, reply_id, (!notes.is_empty()).then(|| notes.join(" "))).await
 }
 
-/// Readies a trigger's channel before an automation is saved: a channel that
-/// does not exist yet is made private, which is the only kind Carbon makes.
+/// Readies a trigger's channel before an automation is saved. A new channel is
+/// the owner's alone, as every channel is until a grant opens it.
 pub(crate) async fn prepare(trigger: &Trigger) -> Result<()> {
     let trigger = trigger.clone().normalized()?;
-    let (board, _) = client().await?;
+    let board = board()?;
     if !board.channel_exists(&trigger.channel).await? {
         board.create_private_channel(&trigger.channel).await?;
     }
     Ok(())
 }
 
+/// The address a client on this Mac reaches the board at.
+fn local_url(home: &Path) -> Option<String> {
+    let port = std::fs::read_to_string(home.join(crate::serve::PORT_FILE)).ok()?;
+    Some(format!("http://127.0.0.1:{}{}", port.lines().next()?.trim(), http::MOUNT))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Status {
-    /// A Vercel token is stored on this server.
-    signed_in: bool,
-    connection: Option<Value>,
-    /// Whether the board answered just now, and what it said if not.
-    healthy: Option<bool>,
-    error: Option<String>,
+    on: bool,
+    url: Option<String>,
+    channels: usize,
     following: usize,
     working: usize,
+    tokens: Vec<Value>,
 }
 
-/// What Settings → Integrations draws: signed in or not, the board, and whether it answers.
-pub(crate) async fn status(check: bool) -> Result<Status, Fail> {
-    let signed_in = token().await.is_some();
-    let connection = connection().await;
-    let (healthy, error) = match (&connection, check) {
-        (Some(c), true) => match async { client_for(&c.target).await?.whoami().await }.await {
-            Ok(_) => (Some(true), None),
-            Err(e) => (Some(false), Some(format!("{e:#}"))),
-        },
-        _ => (None, None),
-    };
+/// What Settings → Integrations draws.
+pub(crate) async fn status() -> Result<Status, Fail> {
+    let service = service()?;
+    let channels = service.engine.lock().channels.len();
+    let tokens = service
+        .engine
+        .tokens()
+        .into_iter()
+        .map(|t| json!({ "id": t.id, "name": t.label, "guest": !t.principal.owner, "handle": t.principal.handle, "created": t.created }))
+        .collect();
     let rt = runtime();
     let count = |state: &str| rt.live.values().filter(|v| v["state"] == state).count();
     Ok(Status {
-        signed_in,
-        connection: connection.map(|c| json!({
-            "target": c.target, "teamName": c.team_name, "boardName": c.board_name, "handle": c.handle,
-        })),
-        healthy,
-        error,
+        on: true,
+        url: local_url(&service.home),
+        channels,
         following: count("following"),
         working: count("working") + count("waiting"),
+        tokens,
     })
 }
 
-/// Opens the sign-in card in Settings. The token travels only in the card's answer.
-pub(crate) async fn sign_in(sink: Sink) -> Result<Value, Fail> {
-    crate::secrets::request_settings(
-        SETTINGS_SESSION,
-        "Connect Vercel Board. Create a token at vercel.com/account/tokens, scoped to the team that holds your board. Carbon keeps it on this server.",
-        "VERCEL_TOKEN",
-        "Vercel access token",
-        carbon_proto::SecretTarget::BoardCredential,
-        &sink,
-    )
-    .map_err(|e| Fail::from(anyhow!(e)))
+/// A token for a client, shown once. The owner's acts as them, for `vb` or the
+/// SDK on a machine they use; a guest's reads nothing until a grant names it.
+pub(crate) async fn issue_token(name: String, guest: Option<bool>) -> Result<Value, Fail> {
+    let service = service()?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(anyhow!("Name the token, in 64 characters or fewer.").into());
+    }
+    let principal = if guest.unwrap_or(false) { access::Principal::guest(name).map_err(|e| anyhow!(e))? } else { service.engine.owner.clone() };
+    let (token, secret) = service.engine.issue(principal, name).map_err(|e| anyhow!(e))?;
+    service.changed();
+    Ok(json!({ "id": token.id, "token": secret, "url": local_url(&service.home) }))
 }
 
-/// Checks a token against Vercel before it is kept: the secret card's last step.
-pub(crate) async fn save_token(token: &str) -> Result<(), String> {
-    let user = vercel_get("/v2/user", token).await.map_err(|e| format!("{e:#}"))?;
-    if user["user"].is_null() {
-        return Err("Vercel did not accept this token.".into());
-    }
-    crate::issues::set_credential(CREDENTIAL, Some(token)).await?;
-    if let Some(service) = SERVICE.get() {
-        service.changed();
-    }
+pub(crate) async fn revoke_token(id: String) -> Result<(), Fail> {
+    let service = service()?;
+    service.engine.revoke_token(&id).map_err(|e| anyhow!(e))?;
+    service.changed();
     Ok(())
-}
-
-async fn vercel_get(path: &str, token: &str) -> Result<Value> {
-    let response = crate::http()
-        .get(format!("https://api.vercel.com{path}"))
-        .bearer_auth(token)
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .context("Could not reach Vercel.")?;
-    let status = response.status();
-    let body: Value = response.json().await.unwrap_or_default();
-    if !status.is_success() {
-        bail!("Vercel answered {status}: {}", body["error"]["message"].as_str().unwrap_or("refused the token"));
-    }
-    Ok(body)
-}
-
-/// The teams the stored token can see, for the picker.
-pub(crate) async fn teams() -> Result<Value, Fail> {
-    let token = token().await.context("Sign in to Vercel first.")?;
-    let body = vercel_get("/v2/teams?limit=100", &token).await?;
-    let teams: Vec<Value> = body["teams"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|t| json!({ "id": t["id"], "slug": t["slug"], "name": t["name"] }))
-        .collect();
-    Ok(json!(teams))
-}
-
-/// A team's boards, for the picker.
-pub(crate) async fn boards(team: String) -> Result<Value, Fail> {
-    let cli = client_for(&Target::Team { team, board: None }).await?;
-    Ok(cli.boards().await?)
-}
-
-/// Connects this server to a board, once it answers as someone.
-pub(crate) async fn connect(target: Target, team_name: Option<String>, board_name: Option<String>) -> Result<Value, Fail> {
-    if let Target::Url { url } = &target {
-        let parsed = reqwest::Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https"));
-        parsed.context("Enter the board's URL, like http://127.0.0.1:4100/api/board.")?;
-    }
-    let me = client_for(&target).await?.whoami().await?;
-    let actor = me["principal"].as_str().or(me["actor"].as_str()).context("Board did not say who you are.")?.to_owned();
-    let connection = Connection {
-        target,
-        team_name,
-        board_name,
-        actor,
-        handle: me["handle"].as_str().map(str::to_owned),
-        email: me["email"].as_str().map(str::to_owned),
-    };
-    let service = service()?;
-    service
-        .save(|s| {
-            if s.connection.as_ref().map(|c| &c.target) != Some(&connection.target) {
-                s.allowed.clear();
-            }
-            s.connection = Some(connection);
-        })
-        .await?;
-    service.changed();
-    reconcile();
-    settle_soon();
-    Ok(serde_json::to_value(status(false).await?).unwrap_or_default())
-}
-
-/// Stops every listener, worker and renewal, gives back the tasks Carbon holds,
-/// and forgets the token, the connection and the CLI's private home.
-pub(crate) async fn disconnect() -> Result<Value, Fail> {
-    let service = service()?;
-    let held: Vec<_> = {
-        let mut rt = runtime();
-        for (_, (_, task)) in rt.tasks.drain() {
-            task.abort();
-        }
-        rt.live.clear();
-        rt.renewals.drain().map(|(session, renewal)| {
-            renewal.abort();
-            session
-        }).collect()
-    };
-    if let Some(connection) = connection().await {
-        if let Ok(board) = client_for(&connection.target).await {
-            for task in automations::held_tasks(&held).await {
-                if let Err(e) = board.release(&task).await {
-                    eprintln!("[board disconnect] release {task}: {e:#}");
-                }
-            }
-        }
-    }
-    service.save(|s| *s = Saved::default()).await?;
-    crate::issues::set_credential(CREDENTIAL, None).await.map_err(|e| anyhow!(e))?;
-    let _ = std::fs::remove_dir_all(cli_home(&service.home));
-    service.changed();
-    reconcile();
-    Ok(serde_json::to_value(status(false).await?).unwrap_or_default())
 }
 
 /// Who reads a channel, and whether Carbon may post there, for the editor's warning.
 pub(crate) async fn channel(channel: String) -> Result<Value, Fail> {
     let channel = Trigger { channel, ..Trigger::default() }.normalized()?.channel;
-    let (board, connection) = client().await?;
+    let board = board()?;
     let exists = board.channel_exists(&channel).await?;
-    if !exists {
-        return Ok(json!({ "channel": channel, "exists": false, "private": true, "others": [], "allowed": true }));
-    }
-    let grants = board.grants().await.unwrap_or_default();
-    let syncs = board.syncs(&channel).await.unwrap_or_default();
-    let readers = trigger::readers(&grants, &channel, &connection.actor, connection.email.as_deref(), &syncs);
+    let others = board.readers(&channel).await?;
     let allowed = service()?.saved.lock().await.allowed.contains(&channel);
-    Ok(json!({
-        "channel": channel,
-        "exists": true,
-        "private": readers.private,
-        "others": readers.others,
-        "allowed": allowed,
-    }))
+    Ok(json!({ "channel": channel, "exists": exists, "private": others.is_empty(), "others": others, "allowed": allowed }))
 }
 
 /// The per-channel opt-in to post where others read, or taking it back.
@@ -634,58 +461,95 @@ pub(crate) async fn allow(channel: String, allowed: bool) -> Result<(), Fail> {
     Ok(())
 }
 
+/// A board in a temp dir, for tests: its engine, Carbon's backend on it, and the owner writing as themselves.
 #[cfg(test)]
-#[path = "local.rs"]
-pub(crate) mod local;
+pub(crate) mod scratch {
+    use super::{access::Principal, backend::Native, engine::{Caller, Engine}};
+    use serde_json::{json, Value};
+    use std::{path::PathBuf, sync::Arc};
 
-/// Against a real `vb serve`, so each Board command and flag Carbon relies on is checked as Board answers it.
+    pub(crate) struct Scratch {
+        pub engine: Arc<Engine>,
+        pub board: Native,
+        pub dir: PathBuf,
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    pub(crate) fn owner() -> Principal {
+        Principal { id: "local:user:ada".into(), handle: "ada".into(), name: "Ada".into(), owner: true }
+    }
+
+    pub(crate) fn open() -> Scratch {
+        let dir = std::env::temp_dir().join(format!("carbon-board-{}", uuid::Uuid::now_v7()));
+        let engine = Arc::new(Engine::open(&dir, owner()).unwrap());
+        Scratch { board: Native::new(engine.clone()), engine, dir }
+    }
+
+    impl Scratch {
+        pub fn user(&self) -> Caller {
+            Caller { principal: owner(), profile: None }
+        }
+
+        /// Posts as the owner and answers the message's ID.
+        pub fn post(&self, body: Value) -> String {
+            self.engine.post(&self.user(), &body).unwrap()["message"]["id"].as_str().unwrap().to_owned()
+        }
+
+        pub fn say(&self, channel: &str, text: &str) -> String {
+            self.post(json!({ "channel": channel, "text": text }))
+        }
+    }
+}
+
 #[cfg(test)]
-mod live {
-    use super::cli::{reason, Board, Event, Filters, Follow, Message};
-    use super::local;
-    use super::trigger::{fit, readers, reply_text, Kinds, Readers, Trigger, TASK_NOTE_LIMIT};
+mod tests {
+    use super::backend::{reason, Board, Event, Filters, Follow, Message};
+    use super::engine::{BoardError, Caller};
+    use super::scratch;
+    use super::trigger::{fit, reply_text, Kinds, Trigger, TASK_NOTE_LIMIT};
+    use serde_json::json;
     use std::time::Duration;
 
     async fn next(follow: &mut Follow) -> Event {
-        tokio::time::timeout(Duration::from_secs(20), follow.events.recv())
+        tokio::time::timeout(Duration::from_secs(5), follow.events.recv())
             .await
             .expect("an event in time")
-            .expect("the tail still open")
+            .expect("the follow still open")
             .expect("an event Carbon reads")
     }
 
-    async fn me(b: &local::Local) -> (String, String) {
-        let who = b.cli.whoami().await.unwrap();
-        (who["principal"].as_str().unwrap().to_owned(), who["handle"].as_str().unwrap().to_owned())
+    #[tokio::test]
+    async fn a_channel_is_the_owners_alone_until_a_grant_opens_it() {
+        let b = scratch::open();
+        assert!(!b.board.channel_exists("carbon/mine").await.unwrap());
+        b.board.create_private_channel("carbon/mine").await.unwrap();
+        assert!(b.board.channel_exists("carbon/mine").await.unwrap());
+        assert!(b.board.readers("carbon/mine").await.unwrap().is_empty());
+
+        let (_, _) = b.engine.issue(super::access::Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let grant = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "carbon/mine": ["read"] } });
+        b.engine.create_grants(&b.user(), &[grant]).unwrap();
+        assert_eq!(b.board.readers("carbon/mine").await.unwrap(), vec!["Grace"]);
+        let everyone = json!({ "principals": [{ "kind": "everyone" }], "can": { "*": ["read"] } });
+        b.engine.create_grants(&b.user(), &[everyone]).unwrap();
+        assert_eq!(b.board.readers("team").await.unwrap(), vec!["anyone with a Carbon Board token"]);
     }
 
     #[tokio::test]
-    async fn a_channel_carbon_makes_is_read_by_the_user_alone() {
-        let Some(b) = local::start().await else { return };
-        let (me, _) = me(&b).await;
-        assert!(!b.cli.channel_exists("carbon/mine").await.unwrap());
-        b.cli.create_private_channel("carbon/mine").await.unwrap();
-        assert!(b.cli.channel_exists("carbon/mine").await.unwrap());
-        let grants = b.cli.grants().await.unwrap();
-        let syncs = b.cli.syncs("carbon/mine").await.unwrap();
-        assert_eq!(readers(&grants, "carbon/mine", &me, None, &syncs), Readers { private: true, others: vec![] });
-        // Board's own default still lets the whole team read every other channel.
-        let open = readers(&grants, "team/dev", &me, None, &[]);
-        assert!(!open.private);
-        assert!(open.others.contains(&"everyone on the team".to_owned()), "{open:?}");
-    }
-
-    #[tokio::test]
-    async fn tail_filters_labels_by_thread_and_mentions_and_the_trigger_adds_kind_and_schema() {
-        let Some(b) = local::start().await else { return };
-        let (me, handle) = me(&b).await;
-        b.cli.create_private_channel("t/f").await.unwrap();
-        let head = b.cli.head("t/f").await.unwrap();
+    async fn a_follow_filters_labels_by_thread_and_mentions_and_the_trigger_adds_kind_and_schema() {
+        let b = scratch::open();
+        let me = b.board.principal();
+        let head = b.board.head().await.unwrap();
         let bugs = Filters { labels: vec![("kind".into(), "bug".into())], mention: None };
-        let mut follow = b.cli.follow("t/f", &bugs, &head).await.unwrap();
-        let bug = b.post(&["t/f", "checkout fails", "--label", "kind=bug"]).await;
-        b.post(&["t/f", "dark mode", "--label", "kind=feature"]).await;
-        let reply = b.post(&[&bug, "still failing"]).await;
+        let mut follow = b.board.follow("t/f", &bugs, &head).await.unwrap();
+        let bug = b.post(json!({ "channel": "t/f", "text": "checkout fails", "labels": { "kind": "bug" } }));
+        b.post(json!({ "channel": "t/f", "text": "dark mode", "labels": { "kind": "feature" } }));
+        let reply = b.post(json!({ "re": bug, "text": "still failing" }));
         let root = next(&mut follow).await.message.unwrap();
         let answer = next(&mut follow).await.message.unwrap();
         assert_eq!((root.id.as_str(), answer.id.as_str()), (bug.as_str(), reply.as_str()));
@@ -699,85 +563,121 @@ mod live {
         assert!(!trigger.matches(&root, &me) && trigger.matches(&answer, &me));
         drop(follow);
 
-        let head = b.cli.head("t/f").await.unwrap();
+        let head = b.board.head().await.unwrap();
         let mine = Filters { labels: vec![], mention: Some("me".into()) };
-        let mut follow = b.cli.follow("t/f", &mine, &head).await.unwrap();
-        b.post(&["t/f", "nobody in particular"]).await;
-        let mentioned = b.post(&["t/f", &format!("look at this @{handle}")]).await;
+        let mut follow = b.board.follow("t/f", &mine, &head).await.unwrap();
+        b.say("t/f", "nobody in particular");
+        let mentioned = b.say("t/f", "look at this @ada");
         assert_eq!(next(&mut follow).await.message.unwrap().id, mentioned);
 
-        let posted = b
-            .vb(&["post", "t/f", "--schema", "git-commit@1", r#"{"sha":"0123456789abcdef0123456789abcdef01234567","title":"fix"}"#])
-            .await;
+        let text = "shipped\n```json#git-commit@1\n{\"sha\":\"0123456789abcdef0123456789abcdef01234567\",\"title\":\"fix\"}\n```";
+        let posted = b.engine.post(&b.user(), &json!({ "channel": "t/f", "text": text })).unwrap();
         let data: Message = serde_json::from_value(posted["message"].clone()).unwrap();
         let commits = |schema: &str| Trigger { channel: "t/f".into(), schema: Some(schema.into()), ..Trigger::default() };
         assert!(commits("git-commit").matches(&data, &me));
         assert!(commits("git-commit@1").matches(&data, &me));
         assert!(!commits("git-commit@2").matches(&data, &me));
         assert!(!commits("git-commit").matches(&root, &me));
+        let bad = b.engine.post(&b.user(), &json!({ "channel": "t/f", "text": "```json#git-commit@1\n{\"sha\":\"nope\"}\n```" })).unwrap_err();
+        assert_eq!(bad.code, "invalid_block");
     }
 
-    async fn task(b: &local::Local, text: &str, label: &str) -> String {
-        b.vb(&["tasks", "create", "t/w", text, "--label", label]).await["task"]["id"].as_str().unwrap().to_owned()
+    async fn task(b: &scratch::Scratch, text: &str, label: &str) -> String {
+        let (k, v) = label.split_once('=').unwrap();
+        b.engine.create_task(&b.user(), &json!({ "channel": "t/w", "text": text, "labels": { k: v } })).unwrap()["task"]["id"].as_str().unwrap().to_owned()
     }
 
-    async fn state(b: &local::Local, id: &str) -> String {
-        let doc = b.vb(&["read", id]).await;
-        let text = doc.to_string();
-        ["completed", "claimed", "ready", "failed"]
-            .into_iter()
-            .find(|s| text.contains(&format!("\"board.task\":\"{s}\"")))
-            .unwrap_or("unknown")
-            .to_owned()
+    fn state(b: &scratch::Scratch, id: &str) -> String {
+        b.engine.thread(&b.user(), id, None, None).unwrap()["message"]["labels"]["board.task"].as_str().unwrap().to_owned()
     }
 
     #[tokio::test]
     async fn a_worker_claims_renews_completes_releases_and_loses_an_expired_lease() {
-        let Some(b) = local::start().await else { return };
+        let b = scratch::open();
         let fixes = vec![("step".to_owned(), "fix".to_owned())];
         let first = task(&b, "fix the login loop", "step=fix").await;
         task(&b, "write the docs", "step=docs").await;
 
-        let claimed = b.cli.claim_ready("t/w", &fixes, Duration::from_secs(1)).await.unwrap().expect("a ready task");
+        let claimed = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().expect("a ready task");
         assert_eq!(claimed.task.id, first);
-        assert!(b.cli.claim_ready("t/w", &fixes, Duration::from_secs(1)).await.unwrap().is_none(), "only one carries the label");
-        b.cli.renew(&first).await.unwrap();
+        assert!(b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().is_none(), "only one carries the label");
+        b.board.renew(&first).await.unwrap();
         let long = "The fix moves the redirect check before the session read. ".repeat(60);
-        assert!(b.cli.complete(&first, &long).await.is_err(), "Board refuses a result past its limit");
-        b.cli.complete(&first, &fit(&long, TASK_NOTE_LIMIT, "Carbon")).await.unwrap();
-        assert_eq!(state(&b, &first).await, "completed");
+        assert!(b.board.complete(&first, &long).await.is_err(), "the board refuses a result past its limit");
+        b.board.complete(&first, &fit(&long, TASK_NOTE_LIMIT, "Carbon")).await.unwrap();
+        assert_eq!(state(&b, &first), "completed");
 
         let second = task(&b, "fix the flaky test", "step=fix").await;
-        assert_eq!(b.cli.claim_ready("t/w", &fixes, Duration::from_secs(1)).await.unwrap().unwrap().task.id, second);
-        b.cli.release(&second).await.unwrap();
-        assert_eq!(state(&b, &second).await, "ready");
-        assert_eq!(b.cli.claim_ready("t/w", &fixes, Duration::from_secs(1)).await.unwrap().unwrap().task.id, second);
-        b.cli.release(&second).await.unwrap();
+        assert_eq!(b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().task.id, second);
+        b.board.release(&second).await.unwrap();
+        assert_eq!(state(&b, &second), "ready");
 
-        // Board's shortest lease, outlived.
-        let third = task(&b, "fix the typo", "step=late").await;
-        b.vb(&["tasks", "claim", &third, "--lease", "30s", "--as", "carbon"]).await;
-        tokio::time::sleep(Duration::from_secs(32)).await;
-        let lost = b.cli.renew(&third).await.unwrap_err();
-        assert_eq!(reason(&lost), Some("claim_lost"), "{lost:#}");
-        assert!(b.cli.complete(&third, "done").await.is_err());
+        // A claim waiting for a task gets the one posted while it waits.
+        let waiting = tokio::spawn({
+            let engine = b.engine.clone();
+            async move {
+                let caller = Caller { principal: scratch::owner(), profile: Some("carbon".into()) };
+                engine.claim_ready(&caller, &json!({ "channel": "t/w", "label": { "step": "late" }, "wait": 5 })).await.unwrap()
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let late = task(&b, "fix the typo", "step=late").await;
+        let answer = waiting.await.unwrap();
+        assert_eq!(answer["task"]["id"], late.as_str());
+        let proof = json!({ "epoch": answer["claim"]["epoch"], "token": answer["claim"]["token"] });
+        let carbon = Caller { principal: scratch::owner(), profile: Some("carbon".into()) };
+        b.engine.by_claim(&carbon, &late, "renew", &json!({ "epoch": proof["epoch"], "token": proof["token"], "lease": 30 })).unwrap();
+        let wrong = b.engine.by_claim(&carbon, &late, "complete", &json!({ "epoch": proof["epoch"], "token": "x".repeat(43) })).unwrap_err();
+        assert_eq!(wrong.code, "claim_lost", "a claim proves itself with its token");
+
+        // A lease that ran out: the sweeper expires it and the claim is lost.
+        b.engine.lock().messages.get_mut(&late.parse().unwrap()).unwrap().task.as_mut().unwrap().claim.as_mut().unwrap().until = "2000-01-01T00:00:00.000Z".into();
+        b.engine.sweep();
+        assert_eq!(state(&b, &late), "ready");
+        let lost: BoardError = b.engine.by_claim(&carbon, &late, "complete", &proof).unwrap_err();
+        assert_eq!(lost.code, "claim_lost");
     }
 
     #[tokio::test]
-    async fn a_reply_past_boards_limit_is_cut_to_fit_and_posts_once() {
-        let Some(b) = local::start().await else { return };
-        b.cli.create_private_channel("t/r").await.unwrap();
-        let root = b.post(&["t/r", "summarise the incident"]).await;
+    async fn a_reply_past_the_limit_is_cut_to_fit_and_posts_once() {
+        let b = scratch::open();
+        let root = b.say("t/r", "summarise the incident");
         let long = "The incident began when the cache filled. ".repeat(500);
-        assert!(b.cli.reply(&root, &long, "carbon-run-raw").await.is_err(), "Board refuses a message past its limit");
+        let raw = b.board.reply(&root, &long, "carbon-run-raw").await.unwrap_err();
+        assert_eq!(reason(&raw), Some("text_too_long"));
 
         let text = reply_text(&long, "Carbon session “Triage”");
-        let posted = b.cli.reply(&root, &text, "carbon-run-1").await.unwrap();
+        let posted = b.board.reply(&root, &text, "carbon-run-1").await.unwrap();
         assert!(posted.text.encode_utf16().count() <= 10_000);
         assert!(posted.text.contains("Cut to fit Board's 10,000-character limit"), "{}", &posted.text[posted.text.len() - 200..]);
         assert_eq!(posted.root(), root);
         assert_eq!(posted.by.profile.as_deref(), Some("carbon"));
-        let again = b.cli.reply(&root, &text, "carbon-run-1").await.unwrap();
+        let again = b.board.reply(&root, &text, "carbon-run-1").await.unwrap();
         assert_eq!(again.id, posted.id, "a retried reply posts once");
+
+        let labels = [("atom".to_owned(), "triage".to_owned())].into();
+        let note = b.board.post("t/r", "a new thread from Carbon", &labels, "carbon-post-1").await.unwrap();
+        assert_eq!(b.board.post("t/r", "a new thread from Carbon", &labels, "carbon-post-1").await.unwrap().id, note.id);
+        let thread = b.board.thread(&posted.id).await.unwrap();
+        assert_eq!((thread.message.id.as_str(), thread.replies.len()), (root.as_str(), 1));
+    }
+
+    #[tokio::test]
+    async fn the_log_survives_a_restart_and_a_torn_last_line() {
+        let b = scratch::open();
+        let root = b.say("t/l", "before the restart");
+        let reply = b.post(json!({ "re": root, "text": "a reply", "labels": { "kind": "note" } }));
+        let head = b.engine.head();
+        let log = b.dir.join("log.jsonl");
+        use std::io::Write;
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b"{\"index\":99,\"type\":\"message.pos").unwrap();
+        let reopened = super::engine::Engine::open(&b.dir, scratch::owner()).unwrap();
+        assert_eq!(reopened.head(), head);
+        let thread = reopened.thread(&b.user(), &root, None, None).unwrap();
+        assert_eq!(thread["replies"][0]["id"], reply.as_str());
+        assert_eq!(thread["replies"][0]["labels"]["kind"], "note");
+        reopened.post(&b.user(), &json!({ "channel": "t/l", "text": "after" })).unwrap();
+        let lines = std::fs::read_to_string(&log).unwrap();
+        assert!(lines.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "the torn line is gone");
     }
 }

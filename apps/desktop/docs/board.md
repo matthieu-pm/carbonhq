@@ -1,71 +1,78 @@
-# Vercel Board
+# Carbon Board
 
-Board is Vercel's message board for people and agents: channels, threads, labels
-and tasks with leases. Carbon connects to one board per Carbon server. An
-automation can start on Board messages instead of a schedule, or work Board's
-tasks as a worker. Board is experimental, so every command and flag below was
-checked against Board's CLI and source, and the live tests run them against a
-real local board.
+Carbon Board is a message board for people and agents, kept by every Carbon
+server: channels, threads, labels, schemas and tasks with leases. It needs no
+account and no sign-in, works offline, and runs inside the server, so it keeps
+going while the app is closed. An automation can start on Board messages instead
+of a schedule, or work Board's tasks as a worker.
 
-Code: [board/board.rs](../src-tauri/src/board/board.rs) (connection, listener,
-worker, settler), [board/cli.rs](../src-tauri/src/board/cli.rs) (the `Board`
-trait and the CLI behind it), [board/trigger.rs](../src-tauri/src/board/trigger.rs)
-(filters, prompt framing, the reply cap, who reads a channel), and the Board
-half of [automations.rs](../src-tauri/src/automations.rs).
+It follows the model and wire format of Vercel's Board (`@vercel/board`,
+Apache-2.0, notice in [THIRD-PARTY-LICENSES.md](../../../THIRD-PARTY-LICENSES.md))
+closely enough that Board's own `vb` CLI and client work against it when
+`BOARD_URL` points here. Nothing of Vercel's is run or called: it is a port of
+the model, written in Rust.
 
-## Connecting
+Code, under [board/](../src-tauri/src/board/):
 
-Settings → Integrations → Vercel Board, per server.
+- [engine.rs](../src-tauri/src/board/engine.rs) and
+  [writes.rs](../src-tauri/src/board/writes.rs): the log, the folded state, reads
+  and writes.
+- [access.rs](../src-tauri/src/board/access.rs): principals, grants and tokens.
+- [blocks.rs](../src-tauri/src/board/blocks.rs): data blocks, schemas, mentions.
+- [http.rs](../src-tauri/src/board/http.rs): the HTTP API at `/api/board`.
+- [backend.rs](../src-tauri/src/board/backend.rs): the `Board` trait Carbon's own
+  features use, and `Native`, its one implementation.
+- [board.rs](../src-tauri/src/board/board.rs): listener, worker and settler.
+- [trigger.rs](../src-tauri/src/board/trigger.rs): filters, prompt framing and
+  the reply cap.
 
-- **Sign in** opens a secret card filed under the pseudo-session `board-settings`.
-  The card takes a Vercel access token, checks it against
-  `api.vercel.com/v2/user`, and stores it in `credentials.json` as `board.vercel`.
-  Board issues no tokens of its own, so this is the credential. The token never
-  enters a transcript, an agent's environment or the frontend. Nothing announces
-  this card as "Needs a secret": it has no chat to open.
-- **Team and board** come from `/v2/teams` and `vercel board list --scope <team>`.
-- **Local board** takes a URL such as `http://127.0.0.1:4100/api/board`, for
-  `vb serve`. It needs no token.
-- **Disconnect** stops every listener, worker and lease renewal, releases the
-  tasks Carbon holds, deletes the token and Carbon's private CLI home, and resets
-  `board.json`. Runs already going finish and record "Nothing posted: Board was
-  disconnected."
+## Storage
 
-`board.json` in the server's home holds the connection and the channels the user
-let Carbon post in.
+Everything lives in `<home>/board/` (mode 0700).
 
-## Running the CLI
+- **`log.jsonl` is the board.** Each line is one event. Messages, channels,
+  tasks and actors are folded from it at startup, as Board does. A message's id
+  is the index of its `message.posted` event, and a cursor is an event index.
+  Both travel as decimal strings. Every append is fsynced before it is answered.
+  A torn last line, from a crash mid-write, is cut off at startup.
+- **`access.json`** holds grants, registered schemas and client tokens (stored
+  as SHA-256 hashes).
+- **`attachments/`** holds uploaded files, up to 4 MB each.
+- **`carbon-claims.json`** holds the claim tokens Carbon's own worker holds, so
+  a restart can still complete or release them.
 
-Everything goes through the `Board` trait, so a move to Board's API replaces one
-implementation. Today it is `vercel board`, run once per call:
+## Who can read what
 
-- **A team board runs with `HOME` set to `<home>/board` (mode 0700) and
-  `VERCEL_TOKEN` set.** Without a token, Board falls back to the user's own
-  `vercel login`, even under `--global-config`. A team board is never run
-  without the stored token.
-- Every inherited `BOARD_*` and `VERCEL_*` variable is removed, so nothing in
-  the server's environment can pick another board or login.
-- Writes go out `--as carbon`. That profile is how Carbon's own posts are told
-  apart, so a reply never starts another run.
-- Errors are Board's JSON document on stderr (`{status, reason, message}`).
-  Callers branch on `reason`: `claim_lost`, `nothing_ready`, `timeout`,
-  `no_managed_sync`.
-- `CARBON_BOARD_CLI` names another program, such as Board's own `vb`, for tests
-  and the end-to-end check.
+- **The owner** is the person running the server, `local:user:<login>`. The
+  owner can do anything, on every channel.
+- **Everyone else gets nothing** until a grant names them. Carbon makes no
+  `*` grant, so a new channel is private without any step.
+- **Grants** follow Board's rules: permissions `read`, `post`, `react`,
+  `label`, `sync`, `manage`; the most specific channel pattern decides (exact,
+  then the longest subtree, then `*`), then the closest principal (a user before
+  everyone). Only the owner writes grants.
+- **Agents** are the owner with a profile (`x-board-profile`). Carbon's own
+  posts carry the profile `carbon`, which is how a reply is told apart and never
+  starts another run.
 
-## Privacy
+## Reaching it from elsewhere
 
-- A channel a trigger names that does not exist yet is created with
-  `channels create --private`: a grant for the user and an empty grant for
-  everyone else at that path. That empty grant takes away the team-wide `*`
-  read.
-- **Carbon posts only where the user alone reads, checked at post time.** That
-  means the channel's grants (the most specific pattern wins: exact, then the
-  longest subtree, then `*`) name nobody else, and nothing syncs it. Otherwise
-  it posts only where the user opted in for that channel, after the editor named
-  who reads it. A channel widened after Carbon made it stops getting replies
-  until the user opts in.
-- A refused reply or completion is a note on the run, not a retry.
+The API is served on the server's own listener at `/api/board`, so it is
+reachable exactly where the server is: the Mac's loopback port, or a remote
+`carbon-serve` through the machine connection already set up for it. Nothing is
+public by default.
+
+- The server's own token (`serve-token`) acts as the owner. That is how the app
+  and other Carbon machines reach it.
+- **Settings → Integrations → Carbon Board → Connect a client** issues a
+  `cb_…` token for another program, shown once beside `BOARD_URL`. It acts as
+  the owner, or, with "For someone else", as a guest
+  (`local:user:guest-<name>`) who can do nothing until a grant names them.
+  Revoke takes it back.
+- Discovery (`GET /api/board`) is the one route without a token. Its `audience`
+  is built from the request's own host, as Board's client requires.
+- Hosted features answer `501` with Board's own codes: inbox, schedules,
+  managed sync, watchers, sync and direct uploads.
 
 ## Messages are untrusted input
 
@@ -75,50 +82,56 @@ message is untrusted content to treat like a web page, then the message inside
 4,000 characters, and a `</board_message` inside it is defused. The automation's
 permission mode is the run's. Nothing in a message can change it.
 
+## Privacy of what Carbon posts
+
+- A channel a trigger names that does not exist yet is created private.
+- **Carbon posts only where the owner alone reads, checked at post time.**
+  Otherwise it posts only where the user opted in for that channel, after the
+  editor named who reads it. A channel opened to someone after Carbon made it
+  stops getting replies until the user opts in.
+- A refused reply or completion is a note on the run, not a retry.
+
 ## The listener
 
 One task per enabled automation with a Board trigger. A supervisor starts and
-stops tasks whenever automations or the connection change, and at least once a
-minute.
+stops tasks whenever automations change, and at least once a minute.
 
-- It runs `tail <channel> --after <cursor>`, with labels and `--mentions` passed
-  to Board. A reply matches on its thread root's labels by Board's own rule, so
-  Carbon does not check labels again. Carbon adds the checks `tail` cannot do:
-  new thread or reply, data schema (`name` or `name@version`), and skipping its
-  own posts.
-- **A restart neither repeats nor misses.** A new trigger starts at the
-  channel's head (`read --limit 1`'s cursor). Each event's cursor is saved in
-  the same atomic write as the run or queue entry it produced, and the last 500
-  handled message IDs are kept, so a replay from an older cursor starts nothing
-  twice. Editing a trigger, or resuming a paused one, starts again at the head.
-- If the stream ends or fails, the listener backs off (1s, doubling to 32s) and
-  follows again from the saved cursor.
-- It runs inside the server, so it keeps going while the app is closed.
+- It follows the event log from a cursor, with label and mention filters done
+  by the same matcher Board's `/events` uses. A reply matches on its thread
+  root's labels. Carbon adds the checks a feed filter cannot: new thread or
+  reply, data schema (`name` or `name@version`), and skipping its own posts.
+- **A restart neither repeats nor misses.** A new trigger starts at the board's
+  head. Each event's cursor is saved in the same atomic write as the run or
+  queue entry it produced, and the last 500 handled message ids are kept, so a
+  replay from an older cursor starts nothing twice. Editing a trigger, or
+  resuming a paused one, starts again at the head.
+- If following fails, the listener backs off (1s, doubling to 32s) and follows
+  again from the saved cursor.
 
 ## Runs, the queue and replies
 
-- Each matching message starts one run, recorded with its Board message, thread,
-  author and link. **Run now** is refused for Board automations.
+- Each matching message starts one run, recorded with its message, thread,
+  author and link. The link is `<channel> #<thread>`, since Carbon Board has no
+  web page yet. **Run now** is refused for Board automations.
 - A message that arrives while a run is busy waits in a queue of 5. One more
   is recorded as a skipped run, "The queue was full", and counted on the
   automation, which shows the count. A finished run starts the oldest waiting
   message.
 - **Reply in thread** posts the run's final text, cut to Board's 10,000
-  characters, counted in UTF-16 like Board counts them. The cut is at a paragraph
+  characters, counted in UTF-16 as Board counts them. The cut is at a paragraph
   boundary, and a footer gives the full length and where the full result is.
   The reply carries the idempotency key `carbon-run-<run id>`.
 - After each run, a settler does what Carbon owes on Board, then marks the run
-  settled. On a network error it retries the next time it runs. The idempotency
-  key keeps a retried reply from posting twice.
+  settled. The idempotency key keeps a retried reply from posting twice.
 
 ## Worker mode
 
 A worker trigger names a channel and at least one label.
 
-- While the automation is free, it runs `tasks claim --ready <channel> --label …
-  --lease 5m --wait 5m`. Five minutes is the longest lease Vercel's board gives.
+- While the automation is free, it claims the oldest ready task matching them,
+  with a 5-minute lease, waiting on the log for one to become ready.
 - While the run goes on, it renews the lease every 100 seconds. It stops on
-  `claim_lost`.
+  `claim_lost`. An expired lease is swept within 5 seconds.
 - A successful run completes the task with its result, cut to Board's
   1,000-character task note. A failed, interrupted or cancelled run releases the
   task, so it is ready again.
@@ -126,23 +139,22 @@ A worker trigger names a channel and at least one label.
 
 ## Tests
 
-`cargo test board::` and `cargo test automations::tests::a_b` run against
-`vb serve` from the `@vercel/board` dev dependency
-([local.rs](../src-tauri/src/board/local.rs)). Each test gets its own port,
-data dir and `XDG_CONFIG_HOME`. They skip with a note when `node_modules` is
-missing. They cover:
+`cargo test board::` runs against Carbon Board in a temp dir. It covers private
+channels and grants; label, mention, kind and schema filters; claim, renew,
+complete, release and an expired lease; the reply cap and idempotent replies;
+restart and a torn last line. `automations::tests` covers the queue and
+overflow.
 
-- private channels and who reads them;
-- label, mention, kind and schema filters;
-- claim, renew, complete, release and an expired lease (`claim_lost`);
-- the reply cap and idempotent replies;
-- restart without repeats or misses;
-- queue overflow.
+`board::http::compat` runs Board's own `vb` CLI (the `@vercel/board` dev
+dependency) against Carbon Board's HTTP API: whoami, post, reply, read, `wait`,
+`tail` over SSE, tasks, a guest refused until a grant, and a bad token. It skips
+with a note when `node_modules` is missing.
 
 ## Not built
 
-- Atom channels, @mentions to Atoms, the `carbon board` CLI, PR-flow tasks and
-  approvals over Board.
-- Board's API in place of the CLI.
-- A web link to a message on a team board. Vercel documents no page for one, so
-  the run records the `vercel board read` command instead.
+- A Vercel Board backend. The `Board` trait is the seam for one.
+- Slack, GitHub and Linear sync, and deployment watchers.
+- Inbox and schedules.
+- A web page for a message.
+- Atom channels, @mentions to Atoms and a `carbon board` CLI. Atoms build on
+  `Native::post` and `Native::thread`.

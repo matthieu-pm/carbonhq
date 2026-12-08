@@ -623,6 +623,10 @@ pub async fn listen(
             let served = match request_line(&stream).await {
                 Some(line) if line.starts_with("GET /file?") => file(stream, &token).await,
                 Some(line) if line.starts_with("POST /upload?") => upload(stream, &token).await,
+                Some(line) if crate::board::http::is_route(&line) => {
+                    crate::board::http::serve(stream, token.clone()).await;
+                    Ok(())
+                }
                 Some(line) if crate::videos::studio::is_route(&line) => {
                     crate::videos::studio::serve_route(stream, token.clone()).await;
                     Ok(())
@@ -1453,13 +1457,9 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
         delete_automation(id: String) => crate::automations::delete(id).await;
         run_automation(id: String) => crate::automations::run_now(id, sink).await;
-        board_status(check: Option<bool>) => crate::board::status(check.unwrap_or(false)).await;
-        board_sign_in() => crate::board::sign_in(sink).await;
-        board_teams() => crate::board::teams().await;
-        board_boards(team: String) => crate::board::boards(team).await;
-        board_connect(target: crate::board::cli::Target, team_name: Option<String>, board_name: Option<String>) =>
-            crate::board::connect(target, team_name, board_name).await;
-        board_disconnect() => crate::board::disconnect().await;
+        board_status() => crate::board::status().await;
+        board_issue_token(name: String, guest: Option<bool>) => crate::board::issue_token(name, guest).await;
+        board_revoke_token(id: String) => crate::board::revoke_token(id).await;
         board_channel(channel: String) => crate::board::channel(channel).await;
         board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
         atom_list() => crate::atoms::list().await;

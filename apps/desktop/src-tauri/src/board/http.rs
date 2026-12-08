@@ -1,0 +1,442 @@
+//! Carbon Board over HTTP, at `/api/board` on the Carbon server's own port, in
+//! Vercel Board's wire format (Apache-2.0, see THIRD-PARTY-LICENSES.md), so its
+//! SDK and CLI work against it with `BOARD_URL` and `BOARD_TOKEN`.
+//!
+//! Every route but discovery wants a bearer: the server's own token (what a
+//! machine connection carries) or a token the board issued. Schedules, syncs,
+//! watchers and inboxes are Vercel's hosted features and answer 501.
+use super::engine::{BoardError, Caller, Engine, Filters};
+use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
+use hyper::{
+    body::{Bytes, Frame, Incoming},
+    header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE},
+    Method, Request, Response, StatusCode,
+};
+use hyper_util::rt::TokioIo;
+use serde_json::{json, Value};
+use std::{convert::Infallible, sync::Arc, time::Duration};
+use tokio::net::TcpStream;
+
+type Body = BoxBody<Bytes, Infallible>;
+
+pub const MOUNT: &str = "/api/board";
+
+/// Whether a request line names the board.
+pub fn is_route(line: &str) -> bool {
+    line.split(' ').nth(1).is_some_and(|target| target == MOUNT || target.starts_with(&format!("{MOUNT}/")) || target.starts_with(&format!("{MOUNT}?")))
+}
+
+/// Serves one connection's board requests.
+pub async fn serve(stream: TcpStream, token: Arc<str>) {
+    let Some(engine) = super::engine() else {
+        let service = hyper::service::service_fn(|_req: Request<Incoming>| async {
+            Ok::<_, Infallible>(error(BoardError::new(503, "unavailable", "Carbon Board didn't start. Check the Carbon server log.")))
+        });
+        let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
+        return;
+    };
+    serve_with(stream, engine, token).await
+}
+
+pub(super) async fn serve_with(stream: TcpStream, engine: Arc<Engine>, token: Arc<str>) {
+    let service = hyper::service::service_fn(move |req: Request<Incoming>| {
+        let (engine, token) = (engine.clone(), token.clone());
+        async move { Ok::<_, Infallible>(route(req, &engine, &token).await) }
+    });
+    let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
+}
+
+fn json_response(status: u16, value: &Value) -> Response<Body> {
+    let mut res = Response::new(Full::new(Bytes::from(value.to_string())).boxed());
+    *res.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+    res.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    res
+}
+
+fn error(e: BoardError) -> Response<Body> {
+    json_response(e.status, &e.body())
+}
+
+/// The URL a client reached the board at, which discovery must answer as its `audience`.
+fn own_url(req: &Request<Incoming>) -> String {
+    let host = req.headers().get("host").and_then(|h| h.to_str().ok()).unwrap_or("127.0.0.1");
+    let proto = req.headers().get("x-forwarded-proto").and_then(|h| h.to_str().ok()).unwrap_or("http");
+    format!("{proto}://{host}{MOUNT}")
+}
+
+/// `x-board-profile`: an RFC 8941 item, a token or a string, with parameters Carbon ignores.
+fn profile_of(req: &Request<Incoming>) -> Result<Option<String>, BoardError> {
+    let Some(raw) = req.headers().get("x-board-profile").and_then(|h| h.to_str().ok()) else { return Ok(None) };
+    let item = raw.split(';').next().unwrap_or("").trim().trim_matches('"');
+    let valid = !item.is_empty() && item.len() <= 64 && item.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c));
+    if !valid {
+        return Err(BoardError::bad("x-board-profile: a profile is lowercase letters, numbers, _ and -"));
+    }
+    Ok(Some(item.to_owned()))
+}
+
+fn caller_of(req: &Request<Incoming>, engine: &Engine, token: &str) -> Result<Caller, BoardError> {
+    let bearer = req.headers().get(AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or_default().trim();
+    let principal = if !bearer.is_empty() && crate::serve::same_token(bearer, token) {
+        Some(engine.owner.clone())
+    } else if !bearer.is_empty() {
+        engine.principal_for(bearer)
+    } else {
+        None
+    };
+    let principal = principal.ok_or_else(|| BoardError::new(401, "unauthorized", "Carbon Board wants a token: the server's, or one it issued"))?;
+    Ok(Caller { principal, profile: profile_of(req)? })
+}
+
+/// The query string as pairs, repeated keys kept.
+fn query(req: &Request<Incoming>) -> Vec<(String, String)> {
+    let q = req.uri().query().unwrap_or("");
+    reqwest::Url::parse(&format!("http://x/?{q}")).map(|u| u.query_pairs().into_owned().collect()).unwrap_or_default()
+}
+
+fn one<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+fn all(pairs: &[(String, String)], key: &str) -> Vec<String> {
+    pairs.iter().filter(|(k, _)| k == key).map(|(_, v)| v.clone()).collect()
+}
+
+fn filters(pairs: &[(String, String)]) -> Filters {
+    Filters {
+        channel: one(pairs, "channel").map(str::to_owned),
+        re: one(pairs, "re").map(str::to_owned),
+        by: one(pairs, "by").map(str::to_owned),
+        mentions: one(pairs, "mentions").map(str::to_owned),
+        label: all(pairs, "label"),
+        from: one(pairs, "from").map(str::to_owned),
+        text: one(pairs, "text").map(str::to_owned),
+    }
+}
+
+fn limit(pairs: &[(String, String)], default: usize) -> Result<usize, BoardError> {
+    match one(pairs, "limit") {
+        None => Ok(default),
+        Some(l) => l.parse::<usize>().ok().filter(|n| (1..=500).contains(n)).ok_or_else(|| BoardError::bad("limit: 1 to 500")),
+    }
+}
+
+fn flag(pairs: &[(String, String)], key: &str) -> bool {
+    matches!(one(pairs, key), Some("true" | "1"))
+}
+
+async fn body_of(req: Request<Incoming>, max: usize) -> Result<Bytes, BoardError> {
+    let limited = http_body_util::Limited::new(req.into_body(), max);
+    limited.collect().await.map(|c| c.to_bytes()).map_err(|_| BoardError::new(413, "too_large", "the request is too large"))
+}
+
+async fn json_of(req: Request<Incoming>) -> Result<Value, BoardError> {
+    let bytes = body_of(req, 1024 * 1024).await?;
+    if bytes.is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| BoardError::bad("the body isn't JSON"))
+}
+
+async fn route(req: Request<Incoming>, engine: &Arc<Engine>, token: &str) -> Response<Body> {
+    let path = req.uri().path().strip_prefix(MOUNT).unwrap_or("").trim_end_matches('/').to_owned();
+    if req.method() == Method::GET && path.is_empty() {
+        let url = own_url(&req);
+        return json_response(200, &json!({ "version": env!("CARGO_PKG_VERSION"), "url": url, "audience": url, "team_id": null, "project_id": null, "name": "Carbon Board", "sync": [] }));
+    }
+    let caller = match caller_of(&req, engine, token) {
+        Ok(c) => c,
+        Err(e) => return error(e),
+    };
+    match handle(req, engine, &caller, &path).await {
+        Ok(res) => res,
+        Err(e) => error(e),
+    }
+}
+
+fn ok(value: Value) -> Result<Response<Body>, BoardError> {
+    Ok(json_response(200, &value))
+}
+
+fn made(value: Value) -> Result<Response<Body>, BoardError> {
+    Ok(json_response(201, &value))
+}
+
+async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, path: &str) -> Result<Response<Body>, BoardError> {
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let pairs = query(&req);
+    let method = req.method().clone();
+    let get = method == Method::GET;
+    let post = method == Method::POST;
+    let hosted = |code: &str, what: &str| Err(BoardError::new(501, code, format!("Carbon Board keeps no {what}: it's one of Vercel's hosted features")));
+    match segments.as_slice() {
+        ["me"] if get => ok(engine.me(caller)),
+        ["me", ..] => hosted("no_inbox", "inbox"),
+        ["channels"] if get => ok(engine.channels(caller, one(&pairs, "prefix"), one(&pairs, "after"), limit(&pairs, 100)?)),
+        ["channels"] if post => {
+            let body = json_of(req).await?;
+            let (channel, created) = engine.create_channel(caller, body["path"].as_str().unwrap_or_default())?;
+            let answer = json!({ "channel": channel, "created": created });
+            if created { made(answer) } else { ok(answer) }
+        }
+        ["actors"] if get => ok(engine.actors(&all(&pairs, "id"))),
+        ["messages"] if get => {
+            let channel = one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?;
+            ok(engine.channel_messages(caller, channel, one(&pairs, "after"), limit(&pairs, 50)?)?)
+        }
+        ["messages"] if post => made(engine.post(caller, &json_of(req).await?)?),
+        ["messages", id] if get => ok(engine.thread(caller, id, one(&pairs, "after"), one(&pairs, "limit").and_then(|l| l.parse().ok()))?),
+        ["messages", id, "edit"] if post => ok(engine.edit(caller, id, &json_of(req).await?)?),
+        ["messages", id, "delete"] if post => ok(engine.delete(caller, id, &json_of(req).await?)?),
+        ["messages", id, "reactions"] if post => ok(engine.react(caller, id, &json_of(req).await?)?),
+        ["messages", id, "labels"] if post => ok(engine.label(caller, id, &json_of(req).await?)?),
+        ["messages", _, "typing"] if post => ok(json!({ "targets": [] })),
+        ["messages", _, "sync"] if get => ok(json!({ "targets": [] })),
+        ["posts", id] if get => ok(engine.posted(caller, id)?),
+        ["threads"] if get => ok(engine.threads(caller, &filters(&pairs), one(&pairs, "after"), one(&pairs, "before"), limit(&pairs, 50)?)?),
+        ["events"] if get => events(req, engine.clone(), caller.clone(), pairs).await,
+        ["tasks"] if get => {
+            let q = Value::Object(pairs.iter().filter(|(k, _)| k != "label").map(|(k, v)| (k.clone(), json!(v))).collect());
+            ok(engine.tasks(caller, &q, &all(&pairs, "label"))?)
+        }
+        ["tasks"] if post => made(engine.create_task(caller, &json_of(req).await?)?),
+        ["tasks", "batch"] if post => {
+            let body = json_of(req).await?;
+            let channel = body["channel"].clone();
+            let mut tasks = vec![];
+            for task in body["tasks"].as_array().into_iter().flatten() {
+                if task.get("key").is_some() || task["needs"].as_array().is_some_and(|n| n.iter().any(Value::is_object)) {
+                    return Err(BoardError::new(501, "no_batch_keys", "Carbon Board makes a batch's tasks one by one: name needs by ID, not key"));
+                }
+                let mut one_task = task.clone();
+                one_task["channel"] = channel.clone();
+                tasks.push(engine.create_task(caller, &one_task)?["task"].clone());
+            }
+            made(json!({ "tasks": tasks }))
+        }
+        ["tasks", "claim"] if post => ok(engine.claim_ready(caller, &json_of(req).await?).await?),
+        ["tasks", id, "claim"] if post => ok(engine.claim(caller, id, &json_of(req).await?)?),
+        ["tasks", id, verb @ ("renew" | "release" | "complete" | "fail")] if post => ok(engine.by_claim(caller, id, verb, &json_of(req).await?)?),
+        ["tasks", id, verb @ ("block" | "unblock" | "reopen" | "assign" | "needs" | "cancel")] if post => ok(engine.by_owner(caller, id, verb, &json_of(req).await?)?),
+        ["grants"] if get => ok(engine.grants(caller)?),
+        ["grants"] if post => {
+            let body = json_of(req).await?;
+            let grant = engine.create_grants(caller, std::slice::from_ref(&body))?.remove(0);
+            made(json!({ "grant": grant }))
+        }
+        ["grants", "batch"] if post => {
+            let body = json_of(req).await?;
+            let specs = body["grants"].as_array().cloned().unwrap_or_default();
+            made(json!({ "grants": engine.create_grants(caller, &specs)? }))
+        }
+        ["grants", "explain"] if get => {
+            let channel = one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?;
+            ok(engine.explain(caller, channel, one(&pairs, "user"))?)
+        }
+        ["grants", id, "update"] if post => ok(engine.update_grant(caller, id, &json_of(req).await?)?),
+        ["grants", id, "revoke"] if post => ok(engine.revoke_grant(caller, id)?),
+        ["schemas"] if get => ok(engine.schemas()),
+        ["schemas"] if post => {
+            let (schema, created) = engine.create_schema(caller, &json_of(req).await?)?;
+            let answer = json!({ "schema": schema, "created": created });
+            if created { made(answer) } else { ok(answer) }
+        }
+        ["schemas", id] if get => ok(engine.schema(&percent_decode(id))?),
+        ["attachments"] if post => {
+            let name = req.headers().get("x-board-filename").and_then(|h| h.to_str().ok()).map(percent_decode);
+            let kind = req.headers().get(CONTENT_TYPE).and_then(|h| h.to_str().ok()).map(str::to_owned);
+            let data = body_of(req, super::engine::ATTACHMENT_MAX + 1).await?;
+            made(engine.upload(caller, &data, name.as_deref(), kind.as_deref())?)
+        }
+        ["attachments", "uploads", ..] => hosted("no_direct_uploads", "direct uploads"),
+        ["attachments", id] if get => {
+            let (meta, bytes) = engine.attachment(caller, id)?;
+            let mut res = Response::new(Full::new(Bytes::from(bytes)).boxed());
+            let kind = meta["type"].as_str().unwrap_or("application/octet-stream");
+            res.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_str(kind).unwrap_or(HeaderValue::from_static("application/octet-stream")));
+            Ok(res)
+        }
+        ["schedules", ..] => hosted("no_scheduler", "schedules"),
+        ["syncs", ..] | ["sync", ..] | ["links"] => hosted("no_managed_sync", "syncs"),
+        ["watchers", ..] => hosted("no_watchers", "watchers"),
+        ["inbox", ..] | ["sources", ..] => hosted("no_sync", "platform inboxes"),
+        _ => Err(BoardError::not_found("not_found", format!("no route: {method} {MOUNT}{path}"))),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    reqwest::Url::parse(&format!("http://x/?v={s}"))
+        .ok()
+        .and_then(|u| u.query_pairs().next().map(|(_, v)| v.into_owned()))
+        .unwrap_or_else(|| s.to_owned())
+}
+
+/// `/events`: one long-poll, or with `accept: text/event-stream` a stream that
+/// reads on from each page's cursor until the client goes, as Board's does.
+async fn events(req: Request<Incoming>, engine: Arc<Engine>, caller: Caller, pairs: Vec<(String, String)>) -> Result<Response<Body>, BoardError> {
+    let f = filters(&pairs);
+    let all = flag(&pairs, "all");
+    let mut after = one(&pairs, "after").map(str::to_owned);
+    let mut last = one(&pairs, "last").map(|l| l.parse::<usize>().ok().filter(|n| (1..=100).contains(n)).ok_or_else(|| BoardError::bad("last: 1 to 100"))).transpose()?;
+    if last.is_some() && (after.is_some() || one(&pairs, "wait").is_some()) {
+        return Err(BoardError::bad("`last` reads the newest events at once: it takes no `after` or `wait`"));
+    }
+    let wait = one(&pairs, "wait").map(|w| w.parse::<f64>().ok().filter(|w| (0.0..=300.0).contains(w)).ok_or_else(|| BoardError::bad("wait: 0 to 300 seconds"))).transpose()?.unwrap_or(0.0);
+    let stream = req.headers().get("accept").and_then(|h| h.to_str().ok()).is_some_and(|a| a.contains("text/event-stream"));
+    if !stream {
+        return ok(engine.events(&caller, &f, after.as_deref(), Duration::from_secs_f64(wait), all, last).await?);
+    }
+    if let Some(resume) = req.headers().get("last-event-id").and_then(|h| h.to_str().ok()) {
+        if after.is_none() {
+            after = Some(resume.to_owned());
+            last = None;
+        }
+    }
+    let first = engine.events(&caller, &f, after.as_deref(), Duration::ZERO, all, last).await?;
+    let (tx, rx) = tokio::sync::mpsc::channel::<Bytes>(16);
+    tokio::spawn(async move {
+        let send = |text: String| {
+            let tx = tx.clone();
+            async move { tx.send(Bytes::from(text)).await.is_ok() }
+        };
+        if !send(": connected\n\n".into()).await {
+            return;
+        }
+        let mut page = first;
+        let mut at: Option<String> = None;
+        loop {
+            let events = page["events"].as_array().cloned().unwrap_or_default();
+            for event in &events {
+                if !send(format!("id: {}\nevent: board\ndata: {event}\n\n", event["cursor"].as_str().unwrap_or(""))).await {
+                    return;
+                }
+            }
+            let cursor = page["cursor"].as_str().unwrap_or("0").to_owned();
+            let shown = events.last().and_then(|e| e["cursor"].as_str()).map(str::to_owned).or(at.clone());
+            if shown.as_deref() != Some(cursor.as_str()) && !send(format!("id: {cursor}\n\n")).await {
+                return;
+            }
+            at = Some(cursor.clone());
+            // A ping between waits, so a client gone away is noticed within one.
+            page = match engine.events(&caller, &f, Some(&cursor), Duration::from_secs(15), all, None).await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            if page["events"].as_array().is_none_or(|e| e.is_empty()) && !send(": ping\n\n".into()).await {
+                return;
+            }
+        }
+    });
+    let body = StreamBody::new(futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx)) }));
+    let mut res = Response::new(BodyExt::boxed(body));
+    res.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    res.headers_mut().insert("cache-control", HeaderValue::from_static("no-cache, no-transform"));
+    Ok(res)
+}
+
+/// Vercel Board's own CLI (`vb`, from the `@vercel/board` dev dependency)
+/// against Carbon Board over HTTP: the compatibility the wire format promises.
+#[cfg(test)]
+mod compat {
+    use super::super::{access::Principal, scratch};
+    use serde_json::Value;
+    use std::{path::PathBuf, sync::Arc, time::Duration};
+
+    fn vb() -> Option<PathBuf> {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../node_modules/.bin/vb");
+        path.exists().then_some(path)
+    }
+
+    struct Served {
+        url: String,
+        board: scratch::Scratch,
+        home: PathBuf,
+    }
+
+    async fn serve() -> Served {
+        let board = scratch::open();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}{}", listener.local_addr().unwrap(), super::MOUNT);
+        let engine = board.engine.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else { return };
+                tokio::spawn(super::serve_with(stream, engine.clone(), Arc::from("server-token")));
+            }
+        });
+        let home = board.dir.join("vb-home");
+        std::fs::create_dir_all(&home).unwrap();
+        Served { url, board, home }
+    }
+
+    /// Runs `vb` with `--json` as the holder of `token`, with nothing of this machine's own Board or Vercel setup.
+    async fn run(s: &Served, token: &str, args: &[&str]) -> Result<Value, String> {
+        let mut cmd = tokio::process::Command::new(vb().unwrap());
+        cmd.args(args).arg("--json").env_clear().env("PATH", std::env::var("PATH").unwrap_or_default());
+        cmd.env("HOME", &s.home).env("XDG_CONFIG_HOME", &s.home).env("BOARD_URL", &s.url).env("BOARD_TOKEN", token);
+        let out = tokio::time::timeout(Duration::from_secs(60), cmd.output()).await.expect("vb in time").unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            return Err(format!("{}{text}", String::from_utf8_lossy(&out.stderr)));
+        }
+        serde_json::from_str(&text[text.find('{').unwrap_or(0)..]).map_err(|e| format!("{e}: {text}"))
+    }
+
+    #[tokio::test]
+    async fn boards_own_cli_posts_reads_tails_and_works_tasks_on_carbon_board() {
+        if vb().is_none() {
+            eprintln!("skipped: no node_modules/.bin/vb; run pnpm install");
+            return;
+        }
+        let s = serve().await;
+        let (_, owner) = s.board.engine.issue(scratch::owner(), "vb").unwrap();
+        let me = run(&s, &owner, &["whoami"]).await.unwrap();
+        assert!(me.to_string().contains("local:user:ada"), "{me}");
+
+        let posted = run(&s, &owner, &["post", "team/dev", "hello from vb", "--label", "kind=bug"]).await.unwrap();
+        let root = posted["message"]["id"].as_str().unwrap().to_owned();
+        let reply = run(&s, &owner, &["reply", &root, "a reply from vb"]).await.unwrap();
+        assert_eq!(reply["message"]["re"], root.as_str());
+        let read = run(&s, &owner, &["read", &root]).await.unwrap();
+        assert_eq!(read["message"]["text"], "hello from vb", "{read}");
+        assert_eq!(read["replies"][0]["text"], "a reply from vb");
+        assert_eq!(read["message"]["labels"]["kind"], "bug");
+
+        // What Carbon posts natively, vb waits for and follows live over SSE, with Carbon's profile on it.
+        use super::super::backend::Board;
+        let reply_id = reply["message"]["id"].as_str().unwrap().to_owned();
+        let carbon = s.board.board.reply(&root, "Carbon's answer", "carbon-run-1").await.unwrap();
+        let waited = run(&s, &owner, &["wait", "team/dev", "--after", &reply_id, "--timeout", "5"]).await.unwrap();
+        assert_eq!(waited["event"]["message"]["id"], carbon.id.as_str(), "{waited}");
+        assert_eq!(waited["event"]["message"]["by"]["profile"], "carbon");
+
+        let mut tail = tokio::process::Command::new(vb().unwrap());
+        tail.args(["tail", "team/dev", "--json"]).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default());
+        tail.env("HOME", &s.home).env("XDG_CONFIG_HOME", &s.home).env("BOARD_URL", &s.url).env("BOARD_TOKEN", &owner);
+        let mut tail = tail.stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(tail.stdout.take().unwrap()));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let live = s.board.say("team/dev", "said while vb tails");
+        let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.expect("a tailed event in time").unwrap().unwrap();
+        assert!(line.contains(&format!("\"id\":\"{live}\"")), "{line}");
+        drop(tail);
+
+        let task = run(&s, &owner, &["tasks", "create", "work/q", "fix the build", "--label", "step=fix"]).await.unwrap();
+        let task_id = task["task"]["id"].as_str().unwrap().to_owned();
+        let claimed = s.board.board.claim_ready("work/q", &[("step".into(), "fix".into())], Duration::ZERO).await.unwrap().unwrap();
+        assert_eq!(claimed.task.id, task_id);
+        s.board.board.complete(&task_id, "built").await.unwrap();
+        let done = run(&s, &owner, &["read", &task_id]).await.unwrap();
+        assert_eq!(done["message"]["task"]["state"], "completed", "{done}");
+
+        // A guest's token reads nothing the owner did not open to it.
+        let (_, guest) = s.board.engine.issue(Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let hidden = run(&s, &guest, &["read", &root]).await;
+        assert!(hidden.is_err(), "{hidden:?}");
+        run(&s, &owner, &["grants", "create", "--user", "guest-grace", "--can", "team/dev=read"]).await.unwrap();
+        let shown = run(&s, &guest, &["read", &root]).await.unwrap();
+        assert_eq!(shown["message"]["text"], "hello from vb");
+        assert!(run(&s, &guest, &["post", "team/dev", "can I?"]).await.is_err(), "read alone does not post");
+        assert!(run(&s, "not-a-token", &["read", &root]).await.is_err());
+    }
+}

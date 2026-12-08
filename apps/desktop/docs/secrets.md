@@ -31,7 +31,6 @@ so a duplicate submission cannot execute it twice. Outcomes are `used`,
 | File with command | Write a private dotenv file; pass its path through `CARBON_SECRET_FILE` and `{secret_file}` placeholders. Delete it after the command unless the user explicitly chooses to keep it. |
 | File without command | Require the user to choose Keep. Create the approved file without replacing an existing one. |
 | Browser | Prepare and recheck the approved origin, fields and submit control, then fill and submit through the browser backend. |
-| Board credential | Opened by Settings alone, never an agent, under the pseudo-session `board-settings`. Check the Vercel token with Vercel, then store it as `board.vercel` in `credentials.json` (see [board.md](board.md)). |
 
 Temporary files live under `<home>/secret-handoffs/<request-id>/`. Directories
 are private and files are created at `0600` without replacement. Kept files

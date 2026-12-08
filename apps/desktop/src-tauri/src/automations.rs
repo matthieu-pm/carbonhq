@@ -1,7 +1,7 @@
 //! The server owns the clock. A cursor and its reserved session ID reach disk in one rename.
 use crate::{
     board::{
-        cli::{Claimed, Event, Message},
+        backend::{Claimed, Event, Message},
         trigger::{Mode, Trigger as BoardTrigger},
     },
     events::{AgentEvent, AgentEventPayload, ApprovalPolicy, TurnStatus},
@@ -1037,18 +1037,6 @@ pub(crate) async fn running(session: &str) -> bool {
     }
 }
 
-/// The Board tasks claimed by the runs in `sessions`, for a disconnect to give back.
-pub(crate) async fn held_tasks(sessions: &[String]) -> Vec<String> {
-    let Some(service) = SERVICE.get() else { return vec![] };
-    let state = service.state.lock().await;
-    state
-        .runs
-        .iter()
-        .filter(|r| r.session_id.as_ref().is_some_and(|s| sessions.contains(s)))
-        .filter_map(|r| r.board.as_ref().filter(|b| b.task && !b.settled).map(|b| b.message_id.clone()))
-        .collect()
-}
-
 /// A finished Board run whose reply, completion or release is not done yet.
 pub(crate) struct Unsettled {
     pub run_id: String,
@@ -1840,7 +1828,7 @@ mod tests {
         spec
     }
 
-    async fn next_event(follow: &mut crate::board::cli::Follow) -> Event {
+    async fn next_event(follow: &mut crate::board::backend::Follow) -> Event {
         tokio::time::timeout(Duration::from_secs(20), follow.events.recv())
             .await
             .expect("an event in time")
@@ -1857,68 +1845,72 @@ mod tests {
 
     #[tokio::test]
     async fn a_board_trigger_resumes_after_a_restart_with_no_repeat_and_no_miss() {
-        use crate::board::{cli::{Board, Filters}, local};
-        let Some(b) = local::start().await else { return };
-        let me = b.cli.whoami().await.unwrap()["principal"].as_str().unwrap().to_owned();
+        use crate::board::{backend::{Board, Filters}, scratch};
+        let b = scratch::open();
+        let me = b.board.principal();
         let path = b.dir.join("automations.json");
         let all = Filters::default();
-        b.cli.create_private_channel("t/x").await.unwrap();
-        b.post(&["t/x", "before the trigger existed"]).await;
+        b.say("t/x", "before the trigger existed");
 
         let now = Utc::now();
         let mut s = State::default();
         let id = s.save(None, board_spec("t/x"), now).unwrap();
         // A new trigger starts at the head, as the listener's first follow does.
-        let head = b.cli.head("t/x").await.unwrap();
+        let head = b.board.head().await.unwrap();
         s.automation(&id).unwrap().board.get_or_insert_default().cursor = Some(head.clone());
         persist(&path, &s).unwrap();
 
-        let mut follow = b.cli.follow("t/x", &all, &head).await.unwrap();
-        let one = b.post(&["t/x", "one"]).await;
-        let two = b.post(&["t/x", "two"]).await;
+        let mut follow = b.board.follow("t/x", &all, &head).await.unwrap();
+        let one = b.say("t/x", "one");
+        let two = b.say("t/x", "two");
         for _ in 0..2 {
             let event = next_event(&mut follow).await;
             s.deliver(&id, &event, &me, "link", now).unwrap();
             persist(&path, &s).unwrap();
         }
         drop(follow);
-        let three = b.post(&["t/x", "three, while the server was down"]).await;
+        let three = b.say("t/x", "three, while the server was down");
 
         let mut s: State = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let cursor = s.automations[0].board.as_ref().unwrap().cursor.clone().unwrap();
-        let mut follow = b.cli.follow("t/x", &all, &cursor).await.unwrap();
+        let mut follow = b.board.follow("t/x", &all, &cursor).await.unwrap();
         let event = next_event(&mut follow).await;
         assert_eq!(event.message.as_ref().unwrap().id, three, "the saved cursor resumes after the last event handled");
         assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Queued);
-        let four = b.post(&["t/x", "four"]).await;
+        let four = b.say("t/x", "four");
         let event = next_event(&mut follow).await;
         s.deliver(&id, &event, &me, "link", now).unwrap();
         persist(&path, &s).unwrap();
         drop(follow);
 
-        // A crash between Board's answer and the write replays events: none runs twice.
-        let mut replay = b.cli.follow("t/x", &all, &head).await.unwrap();
+        // A crash between the board's answer and the write replays events: none runs twice.
+        let mut replay = b.board.follow("t/x", &all, &head).await.unwrap();
         for _ in 0..4 {
             let event = next_event(&mut replay).await;
             assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Ignored);
         }
         assert_eq!(taken(&s), vec![one, two, three, four]);
+
+        // Carbon's own reply in the thread starts nothing.
+        let mut follow = b.board.follow("t/x", &all, &b.board.head().await.unwrap()).await.unwrap();
+        b.board.reply(&taken(&s)[0], "done", "carbon-run-x").await.unwrap();
+        let event = next_event(&mut follow).await;
+        assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Ignored);
     }
 
     #[tokio::test]
     async fn a_busy_board_trigger_queues_five_then_counts_overflow_and_drains_in_order() {
-        use crate::board::{cli::{Board, Filters}, local};
-        let Some(b) = local::start().await else { return };
-        let me = b.cli.whoami().await.unwrap()["principal"].as_str().unwrap().to_owned();
-        b.cli.create_private_channel("t/q").await.unwrap();
+        use crate::board::{backend::{Board, Filters}, scratch};
+        let b = scratch::open();
+        let me = b.board.principal();
         let now = Utc::now();
         let mut s = State::default();
         let id = s.save(None, board_spec("t/q"), now).unwrap();
-        let head = b.cli.head("t/q").await.unwrap();
-        let mut follow = b.cli.follow("t/q", &Filters::default(), &head).await.unwrap();
+        let head = b.board.head().await.unwrap();
+        let mut follow = b.board.follow("t/q", &Filters::default(), &head).await.unwrap();
         let mut posted = vec![];
         for n in 0..7 {
-            posted.push(b.post(&["t/q", &format!("message {n}")]).await);
+            posted.push(b.say("t/q", &format!("message {n}")));
         }
         let mut deliveries = vec![];
         for _ in 0..7 {

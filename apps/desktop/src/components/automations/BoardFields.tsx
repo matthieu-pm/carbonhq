@@ -5,7 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { invoke } from "@/lib/transport";
 import type { BoardTrigger } from "./types";
 
-/** `board_channel`'s answer: who besides the user reads a channel, by its grants and syncs. */
+/** `board_channel`'s answer: who besides the user reads a channel, by its grants. */
 export type ChannelReaders = {
   channel: string;
   exists: boolean;
@@ -14,15 +14,14 @@ export type ChannelReaders = {
   allowed: boolean;
 };
 
-type Connection = { signedIn: boolean; connection: unknown | null };
 
 /// Who reads `channel`, asked once typing settles. `error` is the board's own word.
 export function useBoardChannel(channel: string, server: string) {
   const [state, setState] = useState<{ channel: string; value?: ChannelReaders; error?: string }>({ channel: "" });
   const [connected, setConnected] = useState<boolean>();
   useEffect(() => {
-    void invoke<Connection>("board_status", { check: false }, server).then(
-      (s) => setConnected(!!s.connection),
+    void invoke<{ on: boolean }>("board_status", {}, server).then(
+      (s) => setConnected(s.on),
       () => setConnected(false),
     );
   }, [server]);
@@ -78,7 +77,7 @@ export default function BoardFields({
   if (readers.connected === false)
     return (
       <p role="alert" className="text-ui text-destructive">
-        Connect Board in Settings → Integrations first.
+        Carbon Board isn't running on this server. Update it from Settings → Servers.
       </p>
     );
   return (
