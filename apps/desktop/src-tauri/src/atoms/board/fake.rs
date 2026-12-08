@@ -3,7 +3,7 @@
 //! `@<handle>/<profile>` is settled to `@[actor]`, and every post is an event
 //! with a cursor. Live checks against Carbon Board itself sit beside step 1's.
 use super::{Backend, Me};
-use crate::board::cli::{Author, By, Event, Filters, Message};
+use crate::board::backend::{Author, By, Event, Filters, Message};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use serde_json::{json, Value};

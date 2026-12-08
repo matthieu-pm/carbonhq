@@ -5,7 +5,7 @@
 //! See docs/atoms.md.
 use super::{Service, Subject};
 use crate::board::{
-    cli::{Event, Filters, Message, PROFILE},
+    backend::{Event, Filters, Message, PROFILE},
     trigger::{self, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex, OnceLock, RwLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
     time::Duration,
 };
 use tokio::{
@@ -68,17 +68,20 @@ pub(crate) trait Backend: Send + Sync {
     async fn release(&self, profile: &str, id: &str) -> Result<Value>;
 }
 
-static BACKEND: RwLock<Option<Arc<dyn Backend>>> = RwLock::new(None);
+/// The Carbon Board adapter, rebuilt only when the board's engine is a new one.
+static NATIVE: Mutex<Option<(usize, Arc<dyn Backend>)>> = Mutex::new(None);
 
-/// Puts a board behind the Atoms, or takes it away. The board's own start calls
-/// this whenever it comes up or changes.
-pub(crate) fn set_backend(backend: Option<Arc<dyn Backend>>) {
-    *BACKEND.write().unwrap_or_else(|e| e.into_inner()) = backend;
-    reconcile();
-}
-
+/// The board behind the Atoms: Carbon Board in this process, once it is up.
 fn backend() -> Option<Arc<dyn Backend>> {
-    BACKEND.read().unwrap_or_else(|e| e.into_inner()).clone()
+    let engine = crate::board::engine()?;
+    let id = Arc::as_ptr(&engine) as usize;
+    let mut slot = NATIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, b)) = slot.as_ref().filter(|(at, _)| *at == id) {
+        return Some(b.clone());
+    }
+    let b: Arc<dyn Backend> = Arc::new(native::Native::new(engine));
+    *slot = Some((id, b.clone()));
+    Some(b)
 }
 
 static RECONCILE: LazyLock<Notify> = LazyLock::new(Notify::new);
@@ -124,9 +127,11 @@ pub(super) fn start(service: &'static Service) {
     tokio::spawn(async move {
         loop {
             supervise(service).await;
+            // Carbon Board may start after the Atoms; look again soon until it is up.
+            let wait = if backend().is_some() { 60 } else { 5 };
             tokio::select! {
                 _ = RECONCILE.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
             }
         }
     });
@@ -856,13 +861,14 @@ pub(crate) fn normalize_channel(channel: &str) -> Result<String> {
     Ok(Trigger { channel: channel.to_owned(), ..Trigger::default() }.normalized()?.channel)
 }
 
+mod native;
 #[cfg(test)]
 pub(crate) mod fake;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::cli::By;
+    use crate::board::backend::By;
 
     fn me() -> Me {
         Me { principal: "local:user:ada".into(), handle: Some("ada".into()) }

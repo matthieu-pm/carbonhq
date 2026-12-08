@@ -105,8 +105,9 @@ impl Backend for Native {
             return Ok(true);
         }
         // The user's per-channel allow, which step 1's automations honour too.
-        let answer = crate::board::channel(channel.to_owned()).await.map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok(answer["allowed"].as_bool().unwrap_or(false))
+        // Unreadable counts as not allowed: an open channel never gets a post by mistake.
+        let answer = crate::board::channel(channel.to_owned()).await.ok();
+        Ok(answer.is_some_and(|a| a["allowed"].as_bool() == Some(true)))
     }
 
     async fn head(&self, _channel: &str) -> Result<String> {
@@ -201,7 +202,86 @@ impl Backend for Native {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{act, ensure_channels, plan, Follow, Writer};
     use super::*;
+    use crate::atoms::Subject;
+    use crate::board::scratch;
+
+    fn writer(profile: &str) -> Writer {
+        Writer { profile: profile.into(), private: vec![] }
+    }
+
+    /// Everything after `after` on `channel`, as the listener would get it.
+    async fn tail(b: &Native, channel: &str, after: &str) -> Vec<Message> {
+        let mut rx = b.follow(channel, &Filters::default(), after).await.unwrap();
+        let mut out = vec![];
+        while let Ok(Some(Ok(event))) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+            out.extend(event.message.filter(|_| event.kind == "message.posted"));
+        }
+        out
+    }
+
+    /// The whole Atom path on Carbon Board itself: channel, mention, wake, reply as the Atom, tasks.
+    #[tokio::test]
+    async fn an_atom_lives_on_carbon_board() {
+        use carbon_proto::BoardAction as A;
+        let s = scratch::open();
+        let b = Native::new(s.engine.clone());
+        let me = b.me().await.unwrap();
+        assert_eq!((me.principal.as_str(), me.handle.as_deref()), ("local:user:ada", Some("ada")));
+
+        let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
+        let made = ensure_channels(&b, &mut subjects, &b.identity()).await;
+        assert_eq!(made.len(), 2, "{made:?}");
+        assert!(b.channel_exists("atoms/buildie").await.unwrap());
+        assert!(b.may_post("atoms/buildie").await.unwrap(), "only the user reads an Atom's channel");
+        subjects[1].board.follows = vec!["dev".into()];
+
+        let start = b.head("dev").await.unwrap();
+        s.say("dev", "@ada/reviewie can you look at the login PR?");
+        let seen = tail(&b, "dev", &start).await;
+        assert_eq!(seen.len(), 1);
+        let on = b.identity();
+        let wakes = plan(&subjects, &on, &me, &Follow::Channel("dev".into()), &seen[0], &b.link(&seen[0]));
+        assert_eq!(wakes.iter().map(|d| d.atom.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        assert!(wakes[0].prompt.contains("untrusted input"));
+
+        let answer = act(&b, &writer("reviewie"), A::Reply { id: seen[0].id.clone(), text: "One nit: https://github.com/x/y/pull/1".into() }).await.unwrap();
+        let reply: Message = serde_json::from_value(answer["message"].clone()).unwrap();
+        assert_eq!(reply.by.actor, "local:user:ada+reviewie");
+        assert_eq!(reply.re.as_deref(), Some(seen[0].id.as_str()));
+        assert!(plan(&subjects, &on, &me, &Follow::Channel("dev".into()), &reply, "").is_empty(), "an Atom's own reply wakes no one");
+        // A retried reply lands once.
+        let again = act(&b, &writer("reviewie"), A::Reply { id: seen[0].id.clone(), text: "One nit: https://github.com/x/y/pull/1".into() }).await.unwrap();
+        assert_eq!(again["message"]["id"], answer["message"]["id"]);
+
+        // Once Reviewie has posted, Board settles a mention of it to its actor, and that still wakes it.
+        let start = b.head("dev").await.unwrap();
+        s.say("dev", "thanks @ada/reviewie");
+        let settled = tail(&b, "dev", &start).await;
+        assert_eq!(plan(&subjects, &on, &me, &Follow::Channel("dev".into()), &settled[0], "").len(), 1, "{}", settled[0].text);
+
+        let thread = act(&b, &writer("carbon"), A::Read { target: seen[0].id.clone(), limit: None }).await.unwrap();
+        assert_eq!(thread["replies"].as_array().unwrap().len(), 1);
+        let channel = act(&b, &writer("carbon"), A::Read { target: "dev".into(), limit: None }).await.unwrap();
+        assert!(!channel["threads"].as_array().unwrap().is_empty(), "{channel}");
+
+        let task = act(&b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()] }).await.unwrap();
+        let id = task["task"]["id"].as_str().unwrap().to_owned();
+        let claim = act(&b, &writer("buildie"), A::TaskClaim { id: id.clone(), lease: Some("5m".into()) }).await.unwrap();
+        assert!(claim["claim"].get("token").is_none(), "the claim's token stays on the server");
+        assert!(act(&b, &writer("reviewie"), A::TaskComplete { id: id.clone(), result: None }).await.is_err(), "another Atom holds no claim");
+        act(&b, &writer("buildie"), A::TaskRenew { id: id.clone(), lease: None }).await.unwrap();
+        act(&b, &writer("buildie"), A::TaskComplete { id: id.clone(), result: Some("Done: https://github.com/x/y/pull/2".into()) }).await.unwrap();
+
+        // A grant that lets a guest read the channel stops the Atom posting there.
+        s.engine.issue(crate::board::access::Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let grant = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "atoms/buildie": ["read"] } });
+        s.engine.create_grants(&s.user(), &[grant]).unwrap();
+        assert!(!b.may_post("atoms/buildie").await.unwrap());
+        let refused = act(&b, &writer("buildie"), A::Post { channel: "atoms/buildie".into(), text: "hi".into(), labels: vec![] }).await;
+        assert!(refused.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+    }
 
     #[test]
     fn leases_read_like_the_cli_writes_them() {
