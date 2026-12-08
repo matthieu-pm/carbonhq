@@ -1169,6 +1169,10 @@ mod tests {
         Caller::new(principal, None)
     }
 
+    fn grace_caller() -> Caller {
+        Caller::new(Principal::guest("Grace").unwrap(), None)
+    }
+
     /// Grants Grace `can` on `path` and answers the grant's id.
     fn grant(s: &Scratch, path: &str, can: &[&str]) -> String {
         let spec = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { path: can } });
@@ -1206,20 +1210,30 @@ mod tests {
         assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
         assert!(b.readers("atoms/buildie-2").await.unwrap().is_empty());
 
-        // A reader of everything under `atoms/` can't read the Atom's channel:
-        // Board makes it owner-only, or the Atom takes none and says so.
+        // A reader of everything under `atoms/` can't read a channel made after:
+        // Board closes the exact path as it makes it.
         grant(&s, "atoms/", &["read"]);
         let mut subjects = vec![Subject::test("b", "Reviewie")];
-        match &ensure_channels(b, &mut subjects, ON).await[0].1 {
-            Ok(channel) => assert!(b.readers(channel).await.unwrap().is_empty(), "{channel} is readable by others"),
-            Err(e) => assert!(e.starts_with("Found no channel only you can read; tried atoms/reviewie,"), "{e}"),
+        assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("b".into(), Ok("atoms/reviewie".into()))]);
+        assert!(b.readers("atoms/reviewie").await.unwrap().is_empty());
+        s.say("atoms/reviewie", "for the user alone");
+        let peek = s.engine.channel_messages(&grace_caller(), "atoms/reviewie", None, 10).unwrap();
+        assert!(peek["messages"].as_array().unwrap().is_empty());
+
+        // Every name taken by someone else: the Atom says so and holds no channel.
+        for n in ["atoms/shippie", "atoms/shippie-2", "atoms/shippie-3", "atoms/shippie-4", "atoms/shippie-5"] {
+            grant(&s, n, &["read"]);
+            s.say(n, "here first");
         }
+        let mut subjects = vec![Subject::test("c", "Shippie")];
+        let err = ensure_channels(b, &mut subjects, ON).await[0].1.clone().unwrap_err();
+        assert!(err.starts_with("Found no channel only you can read; tried atoms/shippie,"), "{err}");
+        assert_eq!(subjects[0].board.channel, None);
     }
 
     /// A channel someone else wrote in is never adopted, even once nobody but
     /// the user can read it: Board refuses it and the Atom moves to the next name.
     #[tokio::test]
-    #[ignore = "needs step 1's safe adoption in create_private_channel (channel_not_private)"]
     async fn an_atom_never_adopts_a_channel_someone_else_wrote_in() {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
