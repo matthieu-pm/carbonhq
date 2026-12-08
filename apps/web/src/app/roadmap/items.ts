@@ -31,6 +31,50 @@ export type Theme = {
 
 export const THEMES: Theme[] = [
   {
+    id: "atoms",
+    lead: "Atoms.",
+    rest: "An assistant you come back to.",
+    blurb: "Give an Atom a role, then let it remember, run routines and hand off work.",
+    items: [
+      {
+        title: "An assistant with memory",
+        art: "atom-memory",
+        body: "Give your Atom a role and a look. It keeps its own chat, and you can read or edit what it remembers in its Library.",
+        status: "early",
+        docs: "/using-carbon/atoms#set-its-role-and-review-memory",
+        wide: true,
+      },
+      {
+        title: "Scheduled routines",
+        art: "atom-routines",
+        body: "Run a recurring check even after closing the app, as long as the Carbon server stays running.",
+        status: "early",
+        docs: "/using-carbon/atoms#create-a-routine",
+      },
+      {
+        title: "Hand off to a task",
+        art: "atom-tasks",
+        body: "Start work in a separate project session, then follow that task from your Atom’s Activity.",
+        status: "early",
+        docs: "/using-carbon/atoms#follow-a-delegated-task",
+      },
+      {
+        title: "Answer in the Atom chat",
+        art: "atom-questions",
+        body: "When a task your Atom started directly asks a question or needs permission, answer without leaving the Atom chat.",
+        status: "early",
+        docs: "/using-carbon/atoms#follow-a-delegated-task",
+      },
+      {
+        title: "Pick up where you left off",
+        art: "atom-tabs",
+        body: "Each Atom keeps its own tabs and last view, so you can switch away and return to the same place.",
+        status: "early",
+        docs: "/using-carbon/atoms#follow-a-delegated-task",
+      },
+    ],
+  },
+  {
     id: "coding",
     lead: "Coding.",
     rest: "Every agent, side by side.",

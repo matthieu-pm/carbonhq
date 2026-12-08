@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowRight, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, KeyRound, Layers, MousePointer2, PenTool, Square, TerminalSquare, Type } from "lucide-react";
+import { ArrowRight, Atom, BookOpen, CalendarClock, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, KeyRound, Layers, MousePointer2, PenTool, Square, TerminalSquare, Type } from "lucide-react";
 
 import { ClaudeGlyph } from "@/components/ClaudeGlyph";
 import { FxGlyph } from "@/components/FxGlyph";
@@ -1027,8 +1027,110 @@ function SaferSpawn() {
   );
 }
 
+function AtomMemory() {
+  return (
+    <div className="flex h-full items-center justify-center gap-2.5 text-[11px]">
+      <div className={cx(PANEL, "w-[178px] p-2.5")}>
+        <p className="flex items-center gap-1.5 font-medium"><Atom className={cx("size-3.5", PURPLE)} /> Scout</p>
+        <p className={cx("mt-2 rounded-md bg-foreground/5 px-2 py-1.5", MUTED)}>Always include a testing section.</p>
+        <p className={cx("mt-1 px-2 py-1", hm.appear)} style={at(0.25)}>I’ll remember that.</p>
+      </div>
+      <ArrowRight className={cx("size-4 shrink-0", FAINT, hm.appear)} style={at(0.36)} />
+      <div className={cx(PANEL, "w-[154px] p-2.5")}>
+        <p className={cx("flex items-center gap-1.5", FAINT)}><BookOpen className="size-3.5" /> Library / Memory</p>
+        <div className={cx("mt-2 rounded-md border border-border px-2 py-1.5", r.rise)} style={at(0.41)}>
+          <p>Release notes</p>
+          <p className={MUTED}>Include testing</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AtomRoutines() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[208px] p-2.5")}>
+        <p className={cx("flex items-center gap-1.5", FAINT)}><CalendarClock className="size-3.5" /> Activity / Routines</p>
+        <p className="mt-2 font-medium">Weekly release check</p>
+        <p className={MUTED}>Fridays at 09:00</p>
+        <div className="mt-2 border-t border-border pt-2">
+          <Swap s={0.29} before={<span className={MUTED}>Next run · Friday</span>} after={
+            <span className="flex items-center gap-1.5">
+              <Status s={0.62} />
+              <Swap s={0.62} before="Checking merged PRs…" after={<span className={GREEN}>Release summary ready</span>} />
+            </span>
+          } />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AtomTasks() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[208px] p-2.5")}>
+        <p className="flex items-center gap-1.5"><Atom className={cx("size-3.5", PURPLE)} /> Scout <span className={FAINT}>/ Tasks</span></p>
+        <p className={cx("mt-2", MUTED)}>Review Friday’s release notes.</p>
+        <div className={cx("mt-2 flex items-center gap-2 rounded-md border border-border p-2", r.rise)} style={at(0.24)}>
+          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+          <div className="flex-1"><p>Review release notes</p><p className={FAINT}>carbonhq · Task</p></div>
+          <Status s={0.61} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AtomQuestions() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[208px] p-2.5")}>
+        <p className="flex items-center gap-1.5"><Atom className={cx("size-3.5", PURPLE)} /> Scout</p>
+        <div className={cx("mt-2 rounded-md border border-border p-2", r.rise)} style={at(0.13)}>
+          <p className={FAINT}>Review release notes</p>
+          <p className="mt-0.5">Include beta changes?</p>
+          <div className="mt-1.5">
+            <Swap s={0.5} before={<span className={cx(CHIP, MUTED)}>Stable only</span>} after={
+              <span className={cx(CHIP, GREEN)}><Check className="size-3" /> Replied: Stable only</span>
+            } />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AtomTabs() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[216px] overflow-hidden")}>
+        <div className="flex items-center gap-1.5 border-b border-border p-2">
+          <Atom className={cx("size-3.5 shrink-0", PURPLE)} />
+          <span className={CHIP}>Scout</span>
+          <span className={cx(CHIP, "relative")}>
+            <span className={cx("pointer-events-none absolute inset-0 rounded-md bg-foreground/10", hm.appear)} style={at(0.38)} />
+            Review notes
+          </span>
+        </div>
+        <div className="p-2.5">
+          <Swap s={0.38} before={<span className={MUTED}>Switching back to Scout…</span>} after={
+            <span><span className={FAINT}>Review notes / Plan</span><span className="mt-1 block">Verify the changelog</span></span>
+          } />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /// Every card's art, by the `art` key its item carries. `dur` is one loop.
 export const ART = {
+  "atom-memory": { Draw: AtomMemory, dur: "9s" },
+  "atom-routines": { Draw: AtomRoutines, dur: "8s" },
+  "atom-tasks": { Draw: AtomTasks, dur: "8s" },
+  "atom-questions": { Draw: AtomQuestions, dur: "8s" },
+  "atom-tabs": { Draw: AtomTabs, dur: "7s" },
   harnesses: { Draw: Harnesses, dur: "9s" },
   worktrees: { Draw: Worktrees, dur: "8s" },
   changes: { Draw: Changes, dur: "8s" },
