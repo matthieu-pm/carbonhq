@@ -1,15 +1,15 @@
 {
-  "version": "0.32.8",
-  "notes": "### Improved\n\n- **Each Atom keeps its own tabs.** Switching Atoms brings back the tabs and view you left open on that one. Open full view moves a tab from the side pane into the main area, and Exit full view puts it back.\n- **The Atom's name floats over its chat.** Messages scroll behind it, and the first one clears it at the top. Click it to open the Atom's details.\n\n### Fixed\n\n- **The titlebar no longer jumps** when you switch between an Atom and its tasks.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-07T18:52:52.007Z",
+  "version": "0.32.9",
+  "notes": "### New\n\n- **Reorder Atoms by dragging.** Drag an Atom within the list or the favorites grid, or across to add or remove a favorite. The right-click menu has Move up, Move down and favorites too, and so do ⌥↑, ⌥↓ and ⌘⇧S on a selected Atom. Favorites hold up to 24.\n- **Atom order and favorites follow the server**, so every app connected to it shows the same list. Favorites saved by an older build move over on first load.\n\n### Improved\n\n- **An Atom's tabs are one row, like a task's.** The Atom is the Chat tab, its tasks sit beside it, and a tool you expand joins the same row instead of opening a second one. Picking another Atom switches the row.\n- **Opening a task tab shows the task's own row**, with an \"Atom /\" link back to its Atom. Back and the Atoms list lead there too, and the task tab stays open. Tabs saved by an older build come back under the right Atom.\n- **A lighter tool rail in Atom chats.** It drops Atom, Changes, PR, Issues and Plan. Tasks keep every tool.\n- **Favoriting from an Atom's profile** says when it worked, and why when it didn't.\n- **Settings uses one icon set throughout.**\n- **Less clutter.** The shortcut hints at the foot of the session list and beside tab rows are gone. The shortcuts still work and are listed in Settings → Shortcuts.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-08T10:03:01.009Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmliRk9iZzBFMW9lNFpDdDYrKytOVkVBK0dRc3F6K2N3cVpNOUU2NEJTZ20xNlVZTnU5TEFCNVc3WWltMzlvdm9uZEE0Y0NPYSt0U0hLRWNRZ2Y2YWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5NTQyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjgKLzFBZS8xb0l4am16bVI3SCtTNmRDLzJnTzZqais4anArZmM4b3BVeWZLMWxvTW9YQXRZVE5TWU5aVDdSUWIzUjh2Uk90dnEvRTRoK1V5SE90VStzQWc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.8/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpRbUVOc2trVFU3RVZpbGxCVUdCUTc0MmRpcGFJMTE3UVdlNmhPY0pPY0Yrcysvek1kVTI2K29tQmlYU1grdHlVcklCN0R1Q2VON0dqbHBQV0owT1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI0MTU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjkKQndOaENKa0U3Nm16d3l1dkRzV3hZUk1jMGFKTUVzcVJrK3FiOXNlZ0JYbWZ5c0VJcnNtcnFmQnVaUEZmNzBPeFNrVzdOR3pja0RScitTN0ZHa3JQRGc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.9/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmliRk9iZzBFMW9lNFpDdDYrKytOVkVBK0dRc3F6K2N3cVpNOUU2NEJTZ20xNlVZTnU5TEFCNVc3WWltMzlvdm9uZEE0Y0NPYSt0U0hLRWNRZ2Y2YWdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5NTQyCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjgKLzFBZS8xb0l4am16bVI3SCtTNmRDLzJnTzZqais4anArZmM4b3BVeWZLMWxvTW9YQXRZVE5TWU5aVDdSUWIzUjh2Uk90dnEvRTRoK1V5SE90VStzQWc9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.8/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmpRbUVOc2trVFU3RVZpbGxCVUdCUTc0MmRpcGFJMTE3UVdlNmhPY0pPY0Yrcysvek1kVTI2K29tQmlYU1grdHlVcklCN0R1Q2VON0dqbHBQV0owT1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI0MTU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMyLjkKQndOaENKa0U3Nm16d3l1dkRzV3hZUk1jMGFKTUVzcVJrK3FiOXNlZ0JYbWZ5c0VJcnNtcnFmQnVaUEZmNzBPeFNrVzdOR3pja0RScitTN0ZHa3JQRGc9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.32.9/Carbon_universal.app.tar.gz"
     }
   }
 }
