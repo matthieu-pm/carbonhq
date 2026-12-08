@@ -303,6 +303,8 @@ pub struct SecretField {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SecretTarget {
     FigmaCredential,
+    /// A Vercel access token for Board, asked for by Settings, never by an agent.
+    BoardCredential,
     Command { command: Vec<String> },
     File { path: String, command: Vec<String> },
     Browser { origin: String, fields: Vec<SecretSelector>, submit: String },

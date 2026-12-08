@@ -41,7 +41,7 @@ import type { ProjectMark } from "@/lib/projectAppearance";
 import { isProvisional, nextMainSeq, provisionalId, retireOldestProvisional } from "@/lib/provisional";
 import { questionDrafts } from "@/lib/questionDrafts";
 import { deliverAnswer } from "@/lib/askClaims";
-import { usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
+import { BOARD_SETTINGS_SESSION, usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
 import { mergeMissed, missedEvents, replayedQueueIds, resetToTail, type LiveState, type SessionRecovery } from "@/lib/resync";
 import { forgetTranscript, keepTranscript, takeTranscript } from "@/lib/keptTranscripts";
 import { playNotification } from "@/lib/sound";
@@ -3447,6 +3447,7 @@ useEffect(() => {
   const seen = new Set<string>();
   const listening = listen<{ sessionId: string; requests: SecretHandoff[] }>("secret_requests_changed", ({ payload, server }) => {
     noteSession(payload.sessionId, server);
+    if (payload.sessionId === BOARD_SETTINGS_SESSION) return;
     const fresh = payload.requests.some((request) => request.state === "pending" && !seen.has(request.id));
     for (const request of payload.requests) seen.add(request.id);
     if (fresh) announce(payload.sessionId, "asking", "Needs a secret", false);

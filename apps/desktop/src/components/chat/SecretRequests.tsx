@@ -13,7 +13,7 @@ function view(request: SecretHandoff): SecretRequestView {
       ...target,
       fields: target.fields.map((field) => ({ id: field.name, selector: field.selector })),
       submit: { selector: target.submit, label: request.submitLabel ?? undefined },
-    } : target.kind === "figma_credential" ? target : { ...target, cwd: request.cwd },
+    } : target.kind === "figma_credential" || target.kind === "board_credential" ? target : { ...target, cwd: request.cwd },
     expiresAt: request.expiresAt,
     status: request.clientError && request.state === "pending" ? "unconfirmed" : request.state,
     message: request.clientError ?? request.message ?? undefined,

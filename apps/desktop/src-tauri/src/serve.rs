@@ -216,6 +216,9 @@ pub async fn run(port: u16) -> Result<()> {
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
     }
+    if let Err(error) = crate::board::start(&home, sink.clone()).await {
+        eprintln!("[board startup] {error:#}");
+    }
     if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
         eprintln!("[atoms startup] {error:#}");
     }
@@ -253,6 +256,9 @@ pub async fn run_mac() -> Result<()> {
     write_port_file(&home, port).await?;
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
+    }
+    if let Err(error) = crate::board::start(&home, sink.clone()).await {
+        eprintln!("[board startup] {error:#}");
     }
     if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
         eprintln!("[atoms startup] {error:#}");
@@ -1430,7 +1436,7 @@ type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 
 /// Session starts can descend through the full agent handshake. Keep the general command table off that stack.
 async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
-    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") && !cmd.starts_with("atom_") {
+    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") && !cmd.starts_with("atom_") && !cmd.starts_with("board_") {
         return Box::pin(dispatch_core(cmd, args, sink, canvas_watch, figma_credentials)).await;
     }
     table! { cmd, args;
@@ -1447,6 +1453,15 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
         delete_automation(id: String) => crate::automations::delete(id).await;
         run_automation(id: String) => crate::automations::run_now(id, sink).await;
+        board_status(check: Option<bool>) => crate::board::status(check.unwrap_or(false)).await;
+        board_sign_in() => crate::board::sign_in(sink).await;
+        board_teams() => crate::board::teams().await;
+        board_boards(team: String) => crate::board::boards(team).await;
+        board_connect(target: crate::board::cli::Target, team_name: Option<String>, board_name: Option<String>) =>
+            crate::board::connect(target, team_name, board_name).await;
+        board_disconnect() => crate::board::disconnect().await;
+        board_channel(channel: String) => crate::board::channel(channel).await;
+        board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
         atom_list() => crate::atoms::list().await;
         atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness) => crate::atoms::create(name, look, harness).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;

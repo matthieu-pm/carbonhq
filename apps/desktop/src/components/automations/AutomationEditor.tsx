@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Clock3 } from "lucide-react";
+import { Clock3, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, inputClassName } from "@/components/ui/input";
@@ -8,7 +8,9 @@ import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { displayPath, invoke } from "@/lib/transport";
 import { honoursMode } from "@/lib/permission";
 import type { Harness, Model, Project } from "@/types/events";
+import BoardFields, { useBoardChannel, type ChannelReaders } from "./BoardFields";
 import {
+  blankBoardTrigger,
   frequencies,
   MAX_INTERVAL,
   MIN_INTERVAL,
@@ -161,6 +163,23 @@ export function ScheduleFields({ schedule, onChange: scheduleChange }: {
   );
 }
 
+const defaultSchedule = (): Schedule => ({
+  frequency: "daily",
+  time: "09:00:00",
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  date: null,
+  weekday: null,
+  every: null,
+});
+
+/// Whether this trigger, as typed, can post where it listens without an opt-in still to give.
+function postsUnchecked(spec: Spec, readers: ChannelReaders | undefined, allow: boolean) {
+  const board = spec.board;
+  if (!board || !(board.reply || board.mode === "worker")) return false;
+  if (!readers) return true;
+  return !readers.private && !readers.allowed && !allow;
+}
+
 export default function AutomationEditor({
   automation,
   server,
@@ -187,16 +206,13 @@ export default function AutomationEditor({
         harness: agents.find((agent) => !missing(agent)) ?? agents[0],
         model: "",
         stance: "manual",
-        schedule: {
-          frequency: "daily",
-          time: "09:00:00",
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          date: null,
-          weekday: null,
-          every: null,
-        },
+        schedule: defaultSchedule(),
+        board: null,
       },
   );
+  const board = spec.board ?? null;
+  const readers = useBoardChannel(board?.channel ?? "", server);
+  const [allow, setAllow] = useState(false);
   const offered = stances.filter((s) => spec.harness && honoursMode(spec.harness, s.id));
   const [models, setModels] = useState<Model[]>([]);
   const [modelError, setModelError] = useState("");
@@ -204,6 +220,7 @@ export default function AutomationEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const schedule = spec.schedule;
+  const fromBoard = !!automation?.spec.board;
   const update = (patch: Partial<Spec>) => setSpec((s) => ({ ...s, ...patch }));
   const scheduleChange = (patch: Partial<Schedule>) => update({ schedule: { ...schedule, ...patch } });
   useEffect(() => {
@@ -224,6 +241,7 @@ export default function AutomationEditor({
     };
   }, [spec.harness, server]);
   useEffect(() => {
+    if (board) return;
     let current = true;
     const timeout = window.setTimeout(() => {
       void invoke<string>("preview_automation", { schedule }, server).then(
@@ -239,19 +257,23 @@ export default function AutomationEditor({
       current = false;
       window.clearTimeout(timeout);
     };
-  }, [schedule, server]);
+  }, [schedule, server, board]);
   const unchanged = automation && JSON.stringify(schedule) === JSON.stringify(automation.spec.schedule);
   const finished = unchanged && schedule.frequency === "once" && !automation.nextRun;
   const next = !finished && preview?.schedule === schedule ? preview.at : null;
   const expiredWhilePaused = unchanged && schedule.frequency === "once" && !automation.enabled
     && automation.nextRun && new Date(automation.nextRun).getTime() <= Date.now();
-  const valid = !!unchanged || !!next;
+  const valid = board
+    ? readers.connected === true && !!board.channel.trim() && (board.mode !== "worker" || board.labels.length > 0) && !postsUnchecked(spec, readers.value, allow)
+    : !!unchanged || !!next;
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (saving || !valid) return;
     setSaving(true);
     setError("");
     try {
+      if (board && allow && readers.value && !readers.value.private)
+        await invoke("board_allow_channel", { channel: board.channel, allowed: true }, server);
       onSaved(await invoke<string>("save_automation", { id: automation?.id, spec }, server));
     } catch (e) {
       setError(String(e));
@@ -360,17 +382,62 @@ export default function AutomationEditor({
               Runs every command and edit without asking. Nobody is there to stop it, so keep the prompt narrow.
             </p>
           )}
-          <ScheduleFields schedule={schedule} onChange={scheduleChange} />
-          <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
-            <Clock3 className="size-4 shrink-0" />
-            {next
-              ? (automation && !automation.enabled ? "When resumed · " : "Next run · ") + stamp(next, schedule.timezone)
-              : finished
-                ? "Schedule finished"
-                : expiredWhilePaused
-                  ? "The scheduled time has passed. Resuming will mark this run as skipped."
-                  : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
-          </p>
+          <div className="grid gap-1.5 border-t border-border pt-4 text-ui font-medium">
+            Starts on
+            <div role="radiogroup" aria-label="Starts on" className="grid grid-cols-2 gap-2">
+              {([
+                [false, Clock3, "A schedule"],
+                [true, MessagesSquare, "Board messages"],
+              ] as const).map(([onBoard, Icon, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  role="radio"
+                  aria-checked={!!board === onBoard}
+                  className={
+                    "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left " +
+                    (!!board === onBoard ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40")
+                  }
+                  onClick={() => {
+                    if (onBoard === !!board) return;
+                    // A Board automation's own schedule is parked in the past, so it starts over.
+                    update(
+                      onBoard
+                        ? { board: automation?.spec.board ?? blankBoardTrigger() }
+                        : { board: null, schedule: fromBoard ? defaultSchedule() : schedule },
+                    );
+                  }}
+                >
+                  <Icon className="size-4 shrink-0 text-muted-foreground" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {board ? (
+            <BoardFields
+              trigger={board}
+              readers={readers}
+              allow={allow}
+              bypass={spec.stance === "bypassPermissions"}
+              onAllow={setAllow}
+              onChange={(patch) => update({ board: { ...board, ...patch } })}
+            />
+          ) : (
+            <>
+              <ScheduleFields schedule={schedule} onChange={scheduleChange} />
+              <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
+                <Clock3 className="size-4 shrink-0" />
+                {next
+                  ? (automation && !automation.enabled ? "When resumed · " : "Next run · ") + stamp(next, schedule.timezone)
+                  : finished
+                    ? "Schedule finished"
+                    : expiredWhilePaused
+                      ? "The scheduled time has passed. Resuming will mark this run as skipped."
+                      : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
+              </p>
+            </>
+          )}
           {error && (
             <p role="alert" className="text-ui text-destructive">
               {error}

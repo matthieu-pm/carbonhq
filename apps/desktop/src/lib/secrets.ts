@@ -4,6 +4,7 @@ import { invoke, listen, noteSession, serverOfSession } from "@/lib/transport";
 
 export type SecretTarget =
   | { kind: "figma_credential" }
+  | { kind: "board_credential" }
   | { kind: "command"; command: string[] }
   | { kind: "file"; path: string; command: string[] }
   | { kind: "browser"; origin: string; fields: { name: string; selector: string }[]; submit: string };
@@ -26,6 +27,10 @@ export type SecretHandoff = {
   submitLabel: string | null;
   clientError?: string;
 };
+
+/// The pseudo-session a Settings sign-in card is filed under. It has no chat,
+/// so nothing may announce it or offer to open it.
+export const BOARD_SETTINGS_SESSION = "board-settings";
 
 const bySession = new Map<string, SecretHandoff[]>();
 const revisions = new Map<string, number>();

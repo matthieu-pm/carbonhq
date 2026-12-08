@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, Pencil, Play, Plus } from "lucide-react";
+import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, MessagesSquare, Pencil, Play, Plus } from "lucide-react";
 import { QuickTimerOutline18 } from "@/components/icons/nucleo";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
@@ -13,13 +13,24 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { openLink } from "@/lib/openLink";
 import { honoursMode } from "@/lib/permission";
 import { serverName, useServers } from "@/lib/servers";
 import { displayPath, invoke, LOCAL, serverOfPath } from "@/lib/transport";
 import type { Harness, Project } from "@/types/events";
 import { inputClassName } from "@/components/ui/input";
 import AutomationEditor from "./AutomationEditor";
-import { cadence, stamp, stances, weekdays, type Automation, type Inventory, type Run } from "./types";
+import {
+  boardCadence,
+  cadence,
+  QUEUE_CAP,
+  stamp,
+  stances,
+  weekdays,
+  type Automation,
+  type Inventory,
+  type Run,
+} from "./types";
 
 const labels = {
   running: "Running",
@@ -43,6 +54,52 @@ function ResultLabel({ run }: { run?: Run }) {
     >
       {labels[run.status]}
     </span>
+  );
+}
+
+/// What a Board automation is doing now, in a line.
+function boardNow(a: Automation) {
+  const board = a.spec.board!;
+  const live = a.live;
+  const queued = a.board?.queue.length ?? 0;
+  const waiting = queued ? ` · ${queued} waiting` : "";
+  if (!a.enabled) return "Paused";
+  switch (live?.state) {
+    case "following":
+      return `Listening on ${board.channel}${waiting}`;
+    case "waiting":
+      return `Waiting for tasks in ${board.channel}`;
+    case "working":
+      return "Working on a task";
+    case "error":
+      return `Board: ${live.detail ?? "not answering"}. Retrying.`;
+    case "disconnected":
+      return live.detail ?? "Board is not connected.";
+    default:
+      return `Starting${waiting}`;
+  }
+}
+
+/// A run's Board message: who wrote it and where, with the way back to it.
+function BoardSource({ run }: { run: Run }) {
+  const b = run.board!;
+  const web = /^https?:\/\//.test(b.link);
+  return (
+    <>
+      <p className="text-muted-foreground">
+        {b.task ? "Task" : "Message"} #{b.messageId} in {b.channel} · {b.author}
+        {web && (
+          <>
+            {" · "}
+            <button type="button" className="cursor-pointer underline" onClick={(e) => openLink(b.link, e)}>
+              Open on Board
+            </button>
+          </>
+        )}
+      </p>
+      {!web && b.link && <code className="block truncate text-muted-foreground">{b.link}</code>}
+      {b.note && <p className="break-words text-muted-foreground">{b.note}</p>}
+    </>
   );
 }
 
@@ -160,7 +217,9 @@ function AutomationList({
           <div className="flex flex-col items-center gap-2 rounded-xl border border-border px-6 py-14 text-center">
             <CalendarClock className="mb-1 size-6 text-muted-foreground" />
             <h2 className="text-sm font-medium">No automations yet</h2>
-            <p className="text-ui text-muted-foreground">Schedule a prompt to start a fresh session in your project.</p>
+            <p className="text-ui text-muted-foreground">
+              Schedule a prompt, or start one from Board messages, in a fresh session in your project.
+            </p>
           </div>
         )}
         <div className="grid gap-3">
@@ -172,7 +231,11 @@ function AutomationList({
             const active = runs.some((r) => r.status === "running" || r.status === "needs_approval");
             const open = selected === a.id;
             const Chevron = open ? ChevronDown : ChevronRight;
-            const next = !a.enabled
+            const board = spec.board;
+            const overflow = a.board?.overflow ?? 0;
+            const next = board
+              ? boardNow(a)
+              : !a.enabled
               ? "Paused"
               : a.nextRun
                 ? "Next · " + stamp(a.nextRun, schedule.timezone)
@@ -185,12 +248,16 @@ function AutomationList({
                   aria-expanded={open}
                   onClick={() => setSelected(open ? null : a.id)}
                 >
-                  <QuickTimerOutline18 className="size-4 shrink-0 text-muted-foreground" />
+                  {board ? (
+                    <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <QuickTimerOutline18 className="size-4 shrink-0 text-muted-foreground" />
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{spec.name}</span>
                     <span className="block text-ui text-muted-foreground">
                       {next}
-                      {a.enabled && a.nextRun && " · " + schedule.timezone}
+                      {!board && a.enabled && a.nextRun && " · " + schedule.timezone}
                     </span>
                     {!open && runs[0]?.detail && (
                       <span className="block truncate text-ui text-muted-foreground">{runs[0].detail}</span>
@@ -210,28 +277,43 @@ function AutomationList({
                         {spec.stance !== "manual" && " · " + (stances.find((s) => s.id === spec.stance)?.label ?? spec.stance)}
                       </p>
                       <p className="whitespace-pre-wrap break-words text-sm">{spec.prompt}</p>
-                      <p className="mt-2 text-ui text-muted-foreground">
-                        {cadence(schedule)}
-                        {schedule.frequency === "weekly" && " · " + weekdays[schedule.weekday ?? 0]}
-                        {schedule.date && " · " + schedule.date}
-                        {schedule.frequency !== "interval" && " · " + schedule.time.slice(0, 5)} · {schedule.timezone}
-                      </p>
+                      {board ? (
+                        <p className="mt-2 text-ui text-muted-foreground">
+                          {boardCadence(board)}
+                          {board.reply && " · replies in the thread"}
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-ui text-muted-foreground">
+                          {cadence(schedule)}
+                          {schedule.frequency === "weekly" && " · " + weekdays[schedule.weekday ?? 0]}
+                          {schedule.date && " · " + schedule.date}
+                          {schedule.frequency !== "interval" && " · " + schedule.time.slice(0, 5)} · {schedule.timezone}
+                        </p>
+                      )}
+                      {overflow > 0 && (
+                        <p role="status" className="mt-2 text-ui text-amber-600 dark:text-amber-400">
+                          {overflow} {overflow === 1 ? "message was" : "messages were"} dropped while {QUEUE_CAP} waited
+                          {a.board?.overflowAt && ", the last " + stamp(a.board.overflowAt, schedule.timezone)}.
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={active || busy}
-                        onClick={() => void action("run_automation", a.id)}
-                      >
-                        <Play />
-                        Run now
-                      </Button>
+                      {!board && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={active || busy}
+                          onClick={() => void action("run_automation", a.id)}
+                        >
+                          <Play />
+                          Run now
+                        </Button>
+                      )}
                       <Button size="sm" variant="outline" onClick={() => setEditor(a)}>
                         <Pencil />
                         Edit
                       </Button>
-                      {(a.nextRun || !a.enabled) && (
+                      {(a.nextRun || !a.enabled || board) && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -254,9 +336,10 @@ function AutomationList({
                             <div className="min-w-0">
                               <ResultLabel run={run} />
                               <p className="text-muted-foreground">
-                                {run.scheduledFor ? "Scheduled" : "Manual"} ·{" "}
+                                {run.board ? "Board" : run.scheduledFor ? "Scheduled" : "Manual"} ·{" "}
                                 {stamp(run.scheduledFor ?? run.at, schedule.timezone)}
                               </p>
+                              {run.board && <BoardSource run={run} />}
                               {run.detail && <p className="break-words text-muted-foreground">{run.detail}</p>}
                             </div>
                             {run.sessionId && (
@@ -300,7 +383,8 @@ function AutomationList({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.spec.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the schedule and its history. You can still open its sessions from Home.
+              This removes the {deleting?.spec.board ? "trigger" : "schedule"} and its history. You can still open its
+              sessions from Home.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

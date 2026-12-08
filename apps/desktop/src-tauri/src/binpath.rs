@@ -368,6 +368,13 @@ async fn speaks_app_server(bin: &Path) -> bool {
     String::from_utf8_lossy(&output.stdout).contains("app-server")
 }
 
+/// The Vercel CLI, whose `vercel board` is how Carbon reaches Board. Looked up
+/// each time rather than cached: it is called once per connection or follow,
+/// and an install or update while Carbon runs should count.
+pub async fn vercel() -> Option<PathBuf> {
+    resolve("vercel").await
+}
+
 /// The `carbon` the reader's own shell runs, which a CLI installed with
 /// `CARBON_INSTALL_DIR` can put ahead of the app's copy in `~/.local/bin`.
 pub async fn shell_carbon() -> Option<PathBuf> {
