@@ -67,6 +67,7 @@ import {
   setAnnotateHandler,
   useBrowserTabs,
 } from "@/lib/browser";
+import { linkRoute } from "@/lib/linkRoute";
 import { setLinkOpener } from "@/lib/openLink";
 import { setSurfaceOpener } from "@/lib/surfaceOpen";
 import { repoChanged } from "@/lib/prSync";
@@ -130,7 +131,7 @@ import { useLegacyFavorites } from "@/components/atoms/useAtomFavorites";
 import { FAVORITES_FULL, favoritesFull, toggleFavorite } from "@/components/atoms/atomOrder";
 import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
-import { showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock } from "@/components/atoms/atomDock";
+import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import { activeAtomTab, atomTabId, claimTaskOwners, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, moveTaskTab, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, rowAtom, rowTasks, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type AtomTaskTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
@@ -2250,16 +2251,21 @@ function App() {
   }, [designOpen]);
 
   // A link in the transcript opens as a new tab in the session's browser and
-  // opens its Browser tab where the reader last put it.
+  // opens its Browser tab where the reader last put it. On an Atom's chat that
+  // is the Atom's own Browser, and the reader stays on the Atom.
   // ⌘-click, or no session to hold one, goes to the system browser.
+  const linkAtom = useRef<AtomRef | null>(null);
+  linkAtom.current = atomComposerKey && shownAtom ? { id: shownAtom.id, sessionId: shownAtom.sessionId } : null;
+  const changeAtomDocks = useRef(atomDocks.change);
+  changeAtomDocks.current = atomDocks.change;
   useEffect(() => {
     setLinkOpener((url, { external }) => {
-      const originAtom = visibleAtom.current;
-      const sessionId = originAtom ?? selectedSessionId;
-      if (!sessionId) {
+      const route = linkRoute(linkAtom.current, selectedSessionId);
+      if (route.to === "system") {
         void openUrl(url).catch(console.error);
         return;
       }
+      const sessionId = route.to === "atom" ? route.atom.sessionId : route.sessionId;
       // The session is named outright: the read lands after an await, and by
       // then the reader may be on another session whose pane must stay put.
       const gen = navGen.current;
@@ -2268,13 +2274,10 @@ function App() {
           if (external) return void openUrl(reached).catch(console.error);
           void openInBrowser(sessionId, reached, true)
             .then(() => {
-              if (originAtom) {
-                if (visibleAtom.current !== originAtom || gen !== navGen.current) return;
-                setFullPage(null);
-                void handleSelectSessionIndexItem(originAtom);
-              }
-              setBrowserWanted(sessionId);
               trackBrowserOpen(reached);
+              if (route.to === "session") return setBrowserWanted(sessionId);
+              if (visibleAtom.current !== sessionId || gen !== navGen.current) return;
+              changeAtomDocks.current(route.atom, showAtomLink);
             })
             .catch(() => {
               // Answered by the system browser, so the pane has nothing to say.
@@ -2290,7 +2293,7 @@ function App() {
       );
     });
     return () => setLinkOpener(null);
-  }, [selectedSessionId, navGen, setError, setFullPage, handleSelectSessionIndexItem]);
+  }, [selectedSessionId, navGen, setError]);
 
   const openBrowserChat = useCallback(() => {
     setViewTab("chat");

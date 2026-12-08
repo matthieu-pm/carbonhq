@@ -62,6 +62,12 @@ export function showAtomTool(dock: AtomDock, tab: AtomPaneTab): AtomDock {
   return showAtomTab(dock, tab);
 }
 
+/// A link opened from the Atom's chat: its Browser, in the row when expanded
+/// there, else in the side pane — where ⌘T's blank tab lands.
+export function showAtomLink(dock: AtomDock): AtomDock {
+  return showAtomTool(dock, "browser");
+}
+
 function lastSideTab(dock: AtomDock): AtomPaneTab | null {
   return dock.side.at(-1) ?? (dock.terminals ? "terminal" : dock.full.includes("atom") ? null : "atom");
 }
