@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expandAtomTab, newAtomDock, showAtomLink } from "@/components/atoms/atomDock";
 import { linkRoute } from "./linkRoute";
+import { openLink, setLinkOpener } from "./openLink";
 
 const atom = { id: "atom-1", sessionId: "atom-chat" };
 
@@ -17,6 +18,26 @@ describe("linkRoute", () => {
 
   it("falls back to the system browser with nothing to hold a tab", () => {
     expect(linkRoute(null, null)).toEqual({ to: "system" });
+  });
+});
+
+// The path in the recording of #323: a plain click on a source link in an
+// Atom's message ("Vercel Board docs"), which `AtomLink` hands to `openLink`.
+describe("a plain click on an Atom message's link", () => {
+  afterEach(() => setLinkOpener(null));
+
+  it("reaches the app's opener to open in Carbon, not the system browser", () => {
+    const opener = vi.fn();
+    setLinkOpener(opener);
+    openLink("https://vercel.com/docs/board", { metaKey: false, ctrlKey: false });
+    expect(opener).toHaveBeenCalledWith("https://vercel.com/docs/board", { external: false });
+  });
+
+  it("goes to the system browser on ⌘-click", () => {
+    const opener = vi.fn();
+    setLinkOpener(opener);
+    openLink("https://vercel.com/docs/board", { metaKey: true, ctrlKey: false });
+    expect(opener).toHaveBeenCalledWith("https://vercel.com/docs/board", { external: true });
   });
 });
 
