@@ -1,7 +1,7 @@
 import { REPO } from "@/lib/links";
 
 const STABLE_MANIFEST = "https://matthieu-pm.github.io/carbonhq/stable.json";
-const BETA_DOWNLOAD = `${REPO}/releases/download/v0.32.10/Carbon_0.32.10_universal.dmg`;
+const BETA_DOWNLOAD = `${REPO}/releases/download/v0.33.0/Carbon_0.33.0_universal.dmg`;
 
 /// Offer the published beta until a stable desktop installer is available.
 export async function macosDownload(): Promise<string> {
