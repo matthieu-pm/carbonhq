@@ -216,6 +216,9 @@ pub async fn run(port: u16) -> Result<()> {
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
     }
+    if let Err(error) = crate::board::start(&home, sink.clone()).await {
+        eprintln!("[board startup] {error:#}");
+    }
     if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
         eprintln!("[atoms startup] {error:#}");
     }
@@ -253,6 +256,9 @@ pub async fn run_mac() -> Result<()> {
     write_port_file(&home, port).await?;
     if let Err(error) = crate::automations::start(&home, sink.clone()).await {
         eprintln!("[automations startup] {error:#}");
+    }
+    if let Err(error) = crate::board::start(&home, sink.clone()).await {
+        eprintln!("[board startup] {error:#}");
     }
     if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
         eprintln!("[atoms startup] {error:#}");
@@ -617,6 +623,10 @@ pub async fn listen(
             let served = match request_line(&stream).await {
                 Some(line) if line.starts_with("GET /file?") => file(stream, &token).await,
                 Some(line) if line.starts_with("POST /upload?") => upload(stream, &token).await,
+                Some(line) if crate::board::http::is_route(&line) => {
+                    crate::board::http::serve(stream, token.clone()).await;
+                    Ok(())
+                }
                 Some(line) if crate::videos::studio::is_route(&line) => {
                     crate::videos::studio::serve_route(stream, token.clone()).await;
                     Ok(())
@@ -1430,7 +1440,7 @@ type CanvasWatch = Arc<std::sync::Mutex<Option<notify::RecommendedWatcher>>>;
 
 /// Session starts can descend through the full agent handshake. Keep the general command table off that stack.
 async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<CanvasWatch>, figma_credentials: bool) -> Result<Value, Value> {
-    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") && !cmd.starts_with("atom_") {
+    if cmd != "orchestrate" && cmd != "list_automations" && !cmd.ends_with("_automation") && !cmd.starts_with("atom_") && !cmd.starts_with("board_") {
         return Box::pin(dispatch_core(cmd, args, sink, canvas_watch, figma_credentials)).await;
     }
     table! { cmd, args;
@@ -1447,6 +1457,12 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
         delete_automation(id: String) => crate::automations::delete(id).await;
         run_automation(id: String) => crate::automations::run_now(id, sink).await;
+        board_status() => crate::board::status().await;
+        board_issue_token(name: String, guest: Option<bool>) => crate::board::issue_token(name, guest).await;
+        board_revoke_token(id: String) => crate::board::revoke_token(id).await;
+        board_channel(channel: String) => crate::board::channel(channel).await;
+        board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
+        board_retry_task(id: String) => crate::board::retry(id).await;
         atom_list() => crate::atoms::list().await;
         atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness) => crate::atoms::create(name, look, harness).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;

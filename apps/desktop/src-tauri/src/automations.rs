@@ -1,5 +1,9 @@
 //! The server owns the clock. A cursor and its reserved session ID reach disk in one rename.
 use crate::{
+    board::{
+        backend::{Claimed, Event, Message},
+        trigger::{Mode, Trigger as BoardTrigger},
+    },
     events::{AgentEvent, AgentEventPayload, ApprovalPolicy, TurnStatus},
     harness::Harness,
     models::ModelId,
@@ -28,6 +32,11 @@ const MAX_INTERVAL: u32 = 12 * 60;
 /// A 5-minute interval claims 288 runs a day, and every claim rewrites this
 /// file whole and the page draws every run.
 const KEPT_RUNS: usize = 100;
+/// Board messages waiting while a run is busy. Small on purpose: a burst past it
+/// is a channel this automation cannot keep up with, which the page says.
+pub(crate) const QUEUE_CAP: usize = 5;
+/// Board message IDs remembered per automation, so a replay after a restart starts nothing twice.
+const HANDLED_CAP: usize = 500;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -129,10 +138,42 @@ pub(crate) struct Spec {
     /// Saved before stances existed, an automation keeps asking for every action.
     #[serde(default = "manual")]
     stance: ApprovalPolicy,
+    /// Runs on Board messages instead of the clock. `schedule` stays on disk,
+    /// parked on a date long past, so a build that predates this field reads
+    /// the file and never fires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board: Option<BoardTrigger>,
 }
 
 fn manual() -> ApprovalPolicy {
     ApprovalPolicy::Manual
+}
+
+/// A Board message held while a run is busy.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Queued {
+    message: Message,
+    link: String,
+    at: Instant,
+}
+
+/// Where a Board trigger stands. The cursor and the handled IDs are written in
+/// the same rename as the run or queue entry a message produced, so a restart
+/// resumes after it and never runs it twice.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BoardState {
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    handled: std::collections::VecDeque<String>,
+    #[serde(default)]
+    queue: Vec<Queued>,
+    #[serde(default)]
+    overflow: u32,
+    #[serde(default)]
+    overflow_at: Option<Instant>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -142,6 +183,11 @@ struct Automation {
     spec: Spec,
     enabled: bool,
     next_run: Option<Instant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board: Option<BoardState>,
+    /// The listener's word on this automation, filled in for the page alone.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    live: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -155,6 +201,51 @@ enum Status {
     Interrupted,
 }
 
+/// The Board message or task a run came from, and what Carbon did with it after.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunBoard {
+    pub channel: String,
+    pub message_id: String,
+    pub thread: String,
+    pub author: String,
+    pub link: String,
+    /// A claimed task, settled when the run ends.
+    #[serde(default)]
+    pub task: bool,
+    /// Whether the reply, completion or release is done, so a restart finishes the rest.
+    #[serde(default)]
+    pub settled: bool,
+    #[serde(default)]
+    pub reply_id: Option<String>,
+    /// What happened on Board after the run, in words.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// The claim this run works under, kept so settlement after a restart writes
+    /// with this claim and no later one. Never sent to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<crate::board::backend::Lease>,
+    /// The run was stopped and its task held, until the user retries it.
+    #[serde(default)]
+    pub held: bool,
+    /// The board ended this run's claim while it ran.
+    #[serde(default)]
+    pub lease_lost: bool,
+}
+
+impl Run {
+    /// Ended because someone asked: a turn that finished anyway is a success.
+    fn stopped(&self) -> bool {
+        self.stop_requested && self.status != Status::Succeeded
+    }
+
+    /// Never pruned: a running one's completion still has to find it, an unsettled
+    /// one still owes Board an answer, and a held one carries the only Retry.
+    fn kept(&self) -> bool {
+        self.status == Status::Running || self.board.as_ref().is_some_and(|b| !b.settled || b.held)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Run {
@@ -165,6 +256,13 @@ struct Run {
     session_id: Option<String>,
     status: Status,
     detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board: Option<RunBoard>,
+    /// Someone asked this run to stop: Stop in the app or `carbon session stop`. Written
+    /// before the interrupt is sent, so neither a crashed agent nor a lost server, which
+    /// also end a turn as interrupted, is ever taken for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stop_requested: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -174,6 +272,30 @@ pub(crate) struct State {
 }
 
 type Job = (Spec, String);
+
+/// What one Board event did to an automation.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Delivery {
+    /// Not a new message this trigger takes, or one already handled.
+    Ignored,
+    Queued,
+    /// The queue was full; the message is recorded as a skipped run.
+    Overflow,
+    Launch,
+}
+
+/// A schedule that never comes round, kept on a Board automation for builds
+/// that read `schedule` as required.
+fn dormant(timezone: String) -> Schedule {
+    Schedule {
+        frequency: Frequency::Once,
+        timezone,
+        time: NaiveTime::MIN,
+        date: NaiveDate::from_ymd_opt(2000, 1, 1),
+        weekday: None,
+        every: None,
+    }
+}
 
 enum Trigger {
     Manual,
@@ -189,7 +311,7 @@ impl State {
             .context("Automation no longer exists.")
     }
 
-    fn save(&mut self, id: Option<String>, spec: Spec, now: Instant) -> Result<String> {
+    fn save(&mut self, id: Option<String>, mut spec: Spec, now: Instant) -> Result<String> {
         ensure!(
             !spec.name.trim().is_empty() && !spec.prompt.trim().is_empty(),
             "Enter a name and a prompt."
@@ -198,21 +320,39 @@ impl State {
             spec.harness.controls().modes.contains(&spec.stance),
             "This agent can't run under that stance."
         );
+        if let Some(trigger) = spec.board.take() {
+            spec.board = Some(trigger.normalized()?);
+            spec.schedule = dormant(spec.schedule.timezone.clone());
+        }
         if let Some(id) = id {
             let a = self.automation(&id)?;
-            if a.spec.schedule != spec.schedule {
-                a.next_run = Some(spec.schedule.preview(now)?);
+            if spec.board.is_some() {
+                a.next_run = None;
+                // A new channel or filter starts at the channel's head, not in another's backlog.
+                if a.spec.board != spec.board {
+                    a.board = Some(BoardState::default());
+                }
+            } else {
+                a.board = None;
+                if a.spec.schedule != spec.schedule || a.spec.board.is_some() {
+                    a.next_run = Some(spec.schedule.preview(now)?);
+                }
             }
             a.spec = spec;
             return Ok(id);
         }
         let id = Uuid::now_v7().to_string();
-        let next_run = Some(spec.schedule.preview(now)?);
+        let (next_run, board) = match spec.board {
+            Some(_) => (None, Some(BoardState::default())),
+            None => (Some(spec.schedule.preview(now)?), None),
+        };
         self.automations.push(Automation {
             id: id.clone(),
             spec,
             enabled: true,
             next_run,
+            board,
+            live: None,
         });
         Ok(id)
     }
@@ -221,6 +361,11 @@ impl State {
         let a = self.automation(id)?;
         let resuming = enabled && !a.enabled;
         a.enabled = enabled;
+        if resuming && a.spec.board.is_some() {
+            // A pause means what was posted meanwhile is not this automation's.
+            a.board.get_or_insert_default().cursor = None;
+            return Ok(());
+        }
         if resuming {
             if a.spec.schedule.frequency == Frequency::Once {
                 if a.next_run.is_some_and(|due| due <= now) {
@@ -271,6 +416,7 @@ impl State {
             };
         } else {
             ensure!(!busy, "This automation already has an active run.");
+            ensure!(a.spec.board.is_none(), "This automation runs on Board messages.");
         }
         let job = reason
             .is_none()
@@ -287,27 +433,215 @@ impl State {
                 Status::Running
             },
             detail: reason.map(str::to_owned),
+            board: None,
+            stop_requested: false,
         });
         self.prune(id);
         Ok(job)
     }
 
-    /// Drops this automation's oldest finished runs past `KEPT_RUNS`. A running
-    /// one is never dropped, since its completion still has to find it.
+    fn busy(&self, id: &str) -> bool {
+        self.runs.iter().any(|r| r.automation_id == id && r.status == Status::Running)
+    }
+
+    /// A run for one Board message or task: its prompt framed as untrusted
+    /// content, and the message recorded on the run.
+    fn launch_board(&mut self, id: &str, message: &Message, link: &str, lease: Option<&crate::board::backend::Lease>, now: Instant) -> Result<Job> {
+        let task = lease.is_some();
+        let a = self.automation(id)?;
+        let mut spec = a.spec.clone();
+        spec.prompt = crate::board::trigger::frame(&spec.prompt, message, link, task);
+        let session = Uuid::now_v7().to_string();
+        self.runs.push(Run {
+            id: Uuid::now_v7().to_string(),
+            automation_id: id.into(),
+            at: now,
+            scheduled_for: None,
+            session_id: Some(session.clone()),
+            status: Status::Running,
+            detail: None,
+            board: Some(RunBoard {
+                channel: message.channel.clone(),
+                message_id: message.id.clone(),
+                thread: message.root().to_owned(),
+                author: message.author_label(),
+                link: link.to_owned(),
+                task,
+                settled: false,
+                reply_id: None,
+                note: None,
+                lease: lease.cloned(),
+                held: false,
+                lease_lost: false,
+            }),
+            stop_requested: false,
+        });
+        self.prune(id);
+        Ok((spec, session))
+    }
+
+    /// One followed event: the cursor moves past it in the same write as
+    /// whatever it starts, so a restart resumes after it.
+    fn deliver(&mut self, id: &str, event: &Event, me: &str, link: &str, now: Instant) -> Result<(Delivery, Option<Job>)> {
+        let busy = self.busy(id);
+        let a = self.automation(id)?;
+        let trigger = a.spec.board.clone().context("This automation no longer runs on Board messages.")?;
+        let enabled = a.enabled;
+        let state = a.board.get_or_insert_default();
+        state.cursor = Some(event.cursor.clone());
+        let Some(message) = event.message.as_ref().filter(|_| event.kind == "message.posted") else {
+            return Ok((Delivery::Ignored, None));
+        };
+        if !enabled || trigger.mode != Mode::Events || !trigger.matches(message, me) || state.handled.contains(&message.id) {
+            return Ok((Delivery::Ignored, None));
+        }
+        state.handled.push_back(message.id.clone());
+        while state.handled.len() > HANDLED_CAP {
+            state.handled.pop_front();
+        }
+        if !busy {
+            return Ok((Delivery::Launch, Some(self.launch_board(id, message, link, None, now)?)));
+        }
+        if state.queue.len() < QUEUE_CAP {
+            state.queue.push(Queued { message: message.clone(), link: link.to_owned(), at: now });
+            return Ok((Delivery::Queued, None));
+        }
+        state.overflow += 1;
+        state.overflow_at = Some(now);
+        self.runs.push(Run {
+            id: Uuid::now_v7().to_string(),
+            automation_id: id.into(),
+            at: now,
+            scheduled_for: None,
+            session_id: None,
+            status: Status::Skipped,
+            detail: Some(format!("The queue was full ({QUEUE_CAP} messages waiting).")),
+            board: Some(RunBoard {
+                channel: message.channel.clone(),
+                message_id: message.id.clone(),
+                thread: message.root().to_owned(),
+                author: message.author_label(),
+                link: link.to_owned(),
+                task: false,
+                settled: true,
+                reply_id: None,
+                note: None,
+                lease: None,
+                held: false,
+                lease_lost: false,
+            }),
+            stop_requested: false,
+        });
+        self.prune(id);
+        Ok((Delivery::Overflow, None))
+    }
+
+    /// The oldest queued message, once the automation is free again.
+    fn next_queued(&mut self, id: &str, now: Instant) -> Result<Option<Job>> {
+        if self.busy(id) {
+            return Ok(None);
+        }
+        let a = self.automation(id)?;
+        if !a.enabled || a.spec.board.is_none() {
+            return Ok(None);
+        }
+        let Some(state) = a.board.as_mut().filter(|s| !s.queue.is_empty()) else {
+            return Ok(None);
+        };
+        let next = state.queue.remove(0);
+        self.launch_board(id, &next.message, &next.link, None, now).map(Some)
+    }
+
+    /// A task the worker claimed. `None` where it should not have: the automation
+    /// stopped being a worker, or got busy, so the caller releases the task.
+    fn claim_task(&mut self, id: &str, claimed: &Claimed, link: &str, now: Instant) -> Result<Option<Job>> {
+        if self.busy(id) {
+            return Ok(None);
+        }
+        let a = self.automation(id)?;
+        if !a.enabled || a.spec.board.as_ref().is_none_or(|t| t.mode != Mode::Worker) {
+            return Ok(None);
+        }
+        self.launch_board(id, &claimed.task, link, Some(&claimed.lease), now).map(Some)
+    }
+
+    /// Drops this automation's oldest finished runs past `KEPT_RUNS`, never one
+    /// `Run::kept` keeps.
     fn prune(&mut self, id: &str) {
         let finished = self
             .runs
             .iter()
-            .filter(|r| r.automation_id == id && r.status != Status::Running)
+            .filter(|r| r.automation_id == id && !r.kept())
             .count();
         let mut excess = finished.saturating_sub(KEPT_RUNS);
         self.runs.retain(|r| {
-            if excess == 0 || r.automation_id != id || r.status == Status::Running {
+            if excess == 0 || r.automation_id != id || r.kept() {
                 return true;
             }
             excess -= 1;
             false
         });
+    }
+
+    /// Closes the run in `session`, answering its automation and whether Board waits on it.
+    fn finish(&mut self, session: &str, status: Status, detail: Option<String>) -> (Option<String>, bool) {
+        let Some(run) = self.active(session) else { return (None, false) };
+        // A run that lost its claim worked on what became someone else's task.
+        if run.board.as_ref().is_some_and(|b| b.lease_lost) {
+            run.status = Status::Failed;
+            run.detail = Some("The board ended this run's claim on its task, so Carbon stopped it.".into());
+        } else {
+            run.status = status;
+            run.detail = detail;
+        }
+        (Some(run.automation_id.clone()), run.board.is_some())
+    }
+
+    /// Records that the board ended the claim of the run in `session`, whether or not its
+    /// turn has ended since: a finished run not yet settled must not publish either.
+    fn lose_lease(&mut self, session: &str) {
+        let run = self.runs.iter_mut().rev().find(|r| r.session_id.as_deref() == Some(session));
+        let Some(run) = run.filter(|r| r.board.as_ref().is_some_and(|b| !b.settled)) else { return };
+        run.board.as_mut().unwrap().lease_lost = true;
+        if run.status == Status::Succeeded {
+            run.status = Status::Failed;
+            run.detail = Some("The board ended this run's claim on its task, so Carbon stopped it.".into());
+        }
+    }
+
+    /// Finished Board runs that still owe Board an answer.
+    fn unsettled(&self) -> Vec<Unsettled> {
+        self.runs
+            .iter()
+            .filter(|r| !matches!(r.status, Status::Running | Status::NeedsApproval))
+            .filter_map(|r| {
+                let board = r.board.clone().filter(|b| !b.settled)?;
+                let lease_lost = board.lease_lost;
+                let automation = self.automations.iter().find(|a| a.id == r.automation_id);
+                Some(Unsettled {
+                    run_id: r.id.clone(),
+                    trigger: automation.and_then(|a| a.spec.board.clone()),
+                    board,
+                    succeeded: r.status == Status::Succeeded && !lease_lost,
+                    stopped: r.stopped(),
+                    lease_lost,
+                    detail: r.detail.clone(),
+                    session_id: r.session_id.clone(),
+                    title: automation.map(|a| a.spec.name.clone()).unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Marks the run in `session` as stopped on purpose, before the interrupt goes out.
+    fn request_stop(&mut self, session: &str) -> bool {
+        match self.active(session) {
+            Some(run) => {
+                run.stop_requested = true;
+                true
+            }
+            None => false,
+        }
     }
 
     fn active(&mut self, session: &str) -> Option<&mut Run> {
@@ -322,6 +656,7 @@ struct Service {
     path: PathBuf,
     state: Mutex<State>,
     completions: mpsc::UnboundedSender<(String, Status, Option<String>)>,
+    sink: Sink,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 
@@ -351,14 +686,23 @@ impl Service {
         } else {
             detail
         };
-        self.update(|s| {
-            if let Some(run) = s.active(session) {
-                run.status = status;
-                run.detail = detail;
-            }
-            Ok(())
-        })
-        .await
+        let (automation, board) = self.update(|s| Ok(s.finish(session, status, detail))).await?;
+        if board {
+            crate::board::settle_soon();
+        }
+        if let Some(id) = automation {
+            self.launch_queued(&id).await;
+        }
+        Ok(())
+    }
+
+    /// Starts the next queued Board message, if the automation is free.
+    async fn launch_queued(&self, id: &str) {
+        match self.update(|s| s.next_queued(id, Utc::now())).await {
+            Ok(Some(job)) => launch(job, self.sink.clone()),
+            Ok(None) => {}
+            Err(e) => eprintln!("[automation queue] {e:#}"),
+        }
     }
 }
 
@@ -486,6 +830,7 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
             path,
             state: Mutex::new(state),
             completions,
+            sink: sink.clone(),
         })
         .map_err(|_| anyhow!("Scheduler already started"))?;
     let service = service()?;
@@ -620,6 +965,14 @@ fn launch((spec, session): Job, sink: Sink) {
 /// Join durable run outcomes with the same live approvals the session can answer.
 pub(crate) async fn list() -> Result<State, Fail> {
     let mut view = service()?.state.lock().await.clone();
+    for a in &mut view.automations {
+        if let Some(board) = &mut a.board {
+            board.handled.clear();
+        }
+        if a.spec.board.is_some() {
+            a.live = Some(crate::board::live(&a.id));
+        }
+    }
     if view.runs.is_empty() {
         return Ok(view);
     }
@@ -642,6 +995,9 @@ pub(crate) async fn list() -> Result<State, Fail> {
         {
             run.status = Status::NeedsApproval;
         }
+        if let Some(board) = &mut run.board {
+            board.lease = None;
+        }
     }
     Ok(view)
 }
@@ -659,28 +1015,37 @@ async fn ensure_agent_available(harness: Harness) -> Result<()> {
 pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail> {
     attached(&spec.project).await?;
     ensure_agent_available(spec.harness).await?;
-    Ok(service()?
+    if let Some(trigger) = &spec.board {
+        crate::board::prepare(trigger).await?;
+    }
+    let id = service()?
         .update(|state| state.save(id, spec, Utc::now()))
-        .await?)
+        .await?;
+    crate::board::reconcile();
+    Ok(id)
 }
 
 /// Resuming a recurring schedule starts at its next future occurrence.
 pub(crate) async fn enable(id: String, enabled: bool) -> Result<(), Fail> {
-    Ok(service()?
+    service()?
         .update(|s| s.enable(&id, enabled, Utc::now()))
-        .await?)
+        .await?;
+    crate::board::reconcile();
+    Ok(())
 }
 
 /// Session transcripts outlive their automation.
 pub(crate) async fn delete(id: String) -> Result<(), Fail> {
-    Ok(service()?
+    service()?
         .update(|s| {
             s.automation(&id)?;
             s.automations.retain(|a| a.id != id);
             s.runs.retain(|r| r.automation_id != id);
             Ok(())
         })
-        .await?)
+        .await?;
+    crate::board::reconcile();
+    Ok(())
 }
 
 /// Manual triggers share the active-run lock while leaving the clock alone.
@@ -692,6 +1057,180 @@ pub(crate) async fn run_now(id: String, sink: Sink) -> Result<(), Fail> {
         launch(job, sink);
     }
     Ok(())
+}
+
+/// A Board trigger as the listener needs it.
+pub(crate) struct Subscription {
+    pub id: String,
+    pub trigger: BoardTrigger,
+    pub cursor: Option<String>,
+}
+
+/// Every enabled automation with a Board trigger.
+pub(crate) async fn subscriptions() -> Vec<Subscription> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    let state = service.state.lock().await;
+    state
+        .automations
+        .iter()
+        .filter(|a| a.enabled)
+        .filter_map(|a| {
+            Some(Subscription {
+                id: a.id.clone(),
+                trigger: a.spec.board.clone()?,
+                cursor: a.board.as_ref().and_then(|b| b.cursor.clone()),
+            })
+        })
+        .collect()
+}
+
+/// Hands one followed event to its automation, launching a run when it starts one.
+pub(crate) async fn deliver(id: &str, event: &Event, me: &str, link: &str) -> Result<Delivery> {
+    let service = service()?;
+    let (delivery, job) = service.update(|s| s.deliver(id, event, me, link, Utc::now())).await?;
+    if let Some(job) = job {
+        launch(job, service.sink.clone());
+    }
+    Ok(delivery)
+}
+
+/// Moves a trigger's cursor past events that started nothing, written lazily by the listener.
+pub(crate) async fn advance(id: &str, cursor: &str) -> Result<()> {
+    service()?
+        .update(|s| {
+            s.automation(id)?.board.get_or_insert_default().cursor = Some(cursor.to_owned());
+            Ok(())
+        })
+        .await
+}
+
+pub(crate) async fn is_busy(id: &str) -> bool {
+    match SERVICE.get() {
+        Some(service) => service.state.lock().await.busy(id),
+        None => true,
+    }
+}
+
+/// Starts a run for a claimed task, or answers false where the worker should give it back.
+pub(crate) async fn start_task(id: &str, claimed: &Claimed, link: &str) -> Result<Option<String>> {
+    let service = service()?;
+    let job = service.update(|s| s.claim_task(id, claimed, link, Utc::now())).await?;
+    Ok(job.map(|job| {
+        let session = job.1.clone();
+        launch(job, service.sink.clone());
+        session
+    }))
+}
+
+/// Whether the run in `session` is still going, which is what keeps a lease renewed.
+pub(crate) async fn running(session: &str) -> bool {
+    match SERVICE.get() {
+        Some(service) => service.state.lock().await.runs.iter().any(|r| {
+            r.session_id.as_deref() == Some(session) && r.status == Status::Running
+        }),
+        None => false,
+    }
+}
+
+/// A finished Board run whose reply, completion or release is not done yet.
+pub(crate) struct Unsettled {
+    pub run_id: String,
+    pub trigger: Option<BoardTrigger>,
+    pub board: RunBoard,
+    pub succeeded: bool,
+    /// Someone stopped it: its task is held rather than given back.
+    pub stopped: bool,
+    /// Its claim ended while it ran, so the run was stopped and nothing it made is posted.
+    pub lease_lost: bool,
+    pub detail: Option<String>,
+    pub session_id: Option<String>,
+    pub title: String,
+}
+
+pub(crate) async fn unsettled() -> Vec<Unsettled> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    service.state.lock().await.unsettled()
+}
+
+/// Records what Carbon did on Board after a run, so it is never done twice.
+pub(crate) async fn settled(run_id: &str, reply_id: Option<String>, note: Option<String>, held: bool) -> Result<()> {
+    service()?
+        .update(|s| {
+            if let Some(board) = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()) {
+                board.settled = true;
+                board.reply_id = reply_id.or(board.reply_id.take());
+                board.note = note;
+                board.held = held;
+                // Spent: nothing after settlement may write with this claim.
+                board.lease = None;
+            }
+            Ok(())
+        })
+        .await
+}
+
+/// The task a stopped run holds, if it still holds one.
+pub(crate) async fn held_task(run_id: &str) -> Result<String> {
+    let state = service()?.state.lock().await;
+    let board = state.runs.iter().find(|r| r.id == run_id).and_then(|r| r.board.as_ref()).filter(|b| b.held);
+    board.map(|b| b.message_id.clone()).context("That run holds no task.")
+}
+
+/// Marks a stopped run's task no longer held, once Board shows the hold gone.
+pub(crate) async fn unheld(run_id: &str, note: &str) -> Result<()> {
+    service()?
+        .update(|s| {
+            if let Some(board) = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()) {
+                board.held = false;
+                board.note = Some(format!("{} {note}", board.note.as_deref().unwrap_or_default()).trim().to_owned());
+            }
+            Ok(())
+        })
+        .await
+}
+
+/// Every run still holding a task, as (run, task), for reconciling against Board.
+pub(crate) async fn held_runs() -> Vec<(String, String)> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    let state = service.state.lock().await;
+    state.runs.iter().filter_map(|r| r.board.as_ref().filter(|b| b.held).map(|b| (r.id.clone(), b.message_id.clone()))).collect()
+}
+
+/// Records that someone asked the run in `session` to stop. A no-op for a session no
+/// automation runs.
+pub(crate) async fn request_stop(session: &str) -> Result<()> {
+    let Some(service) = SERVICE.get() else { return Ok(()) };
+    if !service.state.lock().await.runs.iter().any(|r| r.status == Status::Running && r.session_id.as_deref() == Some(session)) {
+        return Ok(());
+    }
+    service.update(|s| Ok(s.request_stop(session))).await.map(|_| ())
+}
+
+/// Records that the board ended the claim of the run in `session`.
+pub(crate) async fn lose_lease(session: &str) -> Result<()> {
+    service()?.update(|s| Ok(s.lose_lease(session))).await
+}
+
+/// The text of a run's first turn, whole: what a reply or a task's result carries.
+pub(crate) async fn result_text(session: &str) -> Option<String> {
+    let path = store::get_session_path(session).await.ok()?;
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let mut lines = BufReader::new(file).lines();
+    let mut last_text = None;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(event) = serde_json::from_str::<AgentEvent>(&line) else { continue };
+        if event.subagent.is_some() {
+            continue;
+        }
+        match event.payload {
+            AgentEventPayload::TurnCompleted { final_text, .. } => {
+                return final_text.filter(|t| !t.trim().is_empty()).or(last_text);
+            }
+            AgentEventPayload::AssistantText { text, .. } => last_text = Some(text),
+            _ => {}
+        }
+    }
+    last_text
 }
 
 /// What `carbon automation new|edit` sets, already resolved against the caller.
@@ -969,6 +1508,7 @@ pub(crate) async fn create_from(change: Change) -> Result<serde_json::Value> {
         model: change.model.clone().unwrap_or_default(),
         schedule: parse_schedule(&text, timezone)?,
         stance: ApprovalPolicy::Manual,
+        board: None,
     };
     spec.apply(Change {
         schedule: None,
@@ -1038,6 +1578,7 @@ mod tests {
             model: ModelId::new("opus"),
             schedule,
             stance: ApprovalPolicy::Manual,
+            board: None,
         }
     }
 
@@ -1383,6 +1924,7 @@ mod tests {
             path: root.join("automations.json"),
             state: Mutex::new(state),
             completions: mpsc::unbounded_channel().0,
+            sink: Sink::new(|_, _| {}),
         };
         let manual = || service.update(|s| s.claim(&id, now, Trigger::Manual));
         let (a, b) = tokio::join!(manual(), manual());
@@ -1404,5 +1946,230 @@ mod tests {
         assert_eq!(saved.runs[1].status, Status::Skipped);
         assert_eq!(saved.runs[1].scheduled_for, Some(due));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn worker_spec(channel: &str) -> Spec {
+        let mut spec = board_spec(channel);
+        let trigger = spec.board.as_mut().unwrap();
+        trigger.mode = Mode::Worker;
+        trigger.labels = vec!["step=fix".into()];
+        spec
+    }
+
+    /// A run on a claimed task, its session and its claim.
+    async fn worker_run(s: &mut State, id: &str, b: &crate::board::scratch::Scratch, text: &str) -> String {
+        use crate::board::backend::Board;
+        b.engine.create_task(&b.user(), &serde_json::json!({ "channel": "t/w", "text": text, "labels": { "step": "fix" } })).unwrap();
+        let claimed = b.board.claim_ready("t/w", &[("step".into(), "fix".into())], Duration::ZERO).await.unwrap().unwrap();
+        s.claim_task(id, &claimed, "link", Utc::now()).unwrap().expect("the worker takes it").1
+    }
+
+    /// The run a restart reads back: saved, read again, and closed as `recover` closes one
+    /// whose turn never finished.
+    fn restarted(s: &State) -> State {
+        let mut s: State = serde_json::from_slice(&serde_json::to_vec(s).unwrap()).unwrap();
+        for run in s.runs.iter_mut().filter(|r| r.status == Status::Running) {
+            run.status = Status::Interrupted;
+        }
+        s
+    }
+
+    #[tokio::test]
+    async fn only_a_stop_someone_asked_for_holds_a_task_and_a_restart_keeps_the_difference() {
+        let b = crate::board::scratch::open();
+        let mut s = State::default();
+        let id = s.save(None, worker_spec("t/w"), Utc::now()).unwrap();
+
+        // Stop pressed: the intent is written, then the turn ends as interrupted.
+        let session = worker_run(&mut s, &id, &b, "stopped by the user").await;
+        assert!(s.request_stop(&session));
+        s.active(&session).unwrap().status = Status::Interrupted;
+        assert!(s.runs.last().unwrap().stopped());
+
+        // The agent's process died: the turn ends the same way, with no intent behind it.
+        let session = worker_run(&mut s, &id, &b, "the agent crashed").await;
+        s.active(&session).unwrap().status = Status::Interrupted;
+        assert!(!s.runs.last().unwrap().stopped(), "a crash gives the task back");
+
+        // Stop pressed but the turn finished first: that is a success.
+        let session = worker_run(&mut s, &id, &b, "finished anyway").await;
+        s.request_stop(&session);
+        s.active(&session).unwrap().status = Status::Succeeded;
+        assert!(!s.runs.last().unwrap().stopped());
+
+        // The server went down mid-run, once after a Stop and once with none.
+        let session = worker_run(&mut s, &id, &b, "stopped, then the server died").await;
+        s.request_stop(&session);
+        let after = restarted(&s);
+        assert!(after.runs.last().unwrap().stopped());
+        s.active(&session).unwrap().status = Status::Interrupted;
+        let session = worker_run(&mut s, &id, &b, "the server died").await;
+        let after = restarted(&s);
+        assert!(!after.runs.iter().find(|r| r.session_id.as_deref() == Some(session.as_str())).unwrap().stopped());
+
+        assert!(!s.request_stop("a session no automation runs"));
+        s.active(&session).unwrap().status = Status::Interrupted;
+        let owed: Vec<_> = s.unsettled().into_iter().map(|u| u.stopped).collect();
+        assert_eq!(owed, vec![true, false, false, true, false], "Board hears of the two asked-for stops alone");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_lost_its_claim_fails_and_owes_board_nothing_but_a_note() {
+        let b = crate::board::scratch::open();
+        let mut s = State::default();
+        let id = s.save(None, worker_spec("t/w"), Utc::now()).unwrap();
+        let session = worker_run(&mut s, &id, &b, "canceled while it ran").await;
+        s.lose_lease(&session);
+        // The interrupt that follows ends the turn; even a turn that finished first is no success.
+        s.finish(&session, Status::Succeeded, Some("All fixed.".into()));
+        let run = s.runs.last().unwrap();
+        assert_eq!(run.status, Status::Failed);
+        assert!(!run.stopped(), "losing the claim is not a Stop, so nothing is held");
+        let owed = s.unsettled().pop().unwrap();
+        assert!(owed.lease_lost && !owed.succeeded && !owed.stopped);
+        // A loss seen only after the turn finished still keeps the run from publishing.
+        let session = worker_run(&mut s, &id, &b, "finished, then found its claim gone").await;
+        s.finish(&session, Status::Succeeded, Some("All fixed.".into()));
+        s.lose_lease(&session);
+        assert_eq!(s.runs.last().unwrap().status, Status::Failed);
+        let owed = s.unsettled().pop().unwrap();
+        assert!(owed.lease_lost && !owed.succeeded);
+    }
+
+    #[test]
+    fn a_held_or_unsettled_run_outlives_the_history_limit() {
+        let now = at("2026-11-30T00:00:00Z");
+        let mut s = State::default();
+        let id = s.save(None, spec(schedule(Frequency::Daily)), now).unwrap();
+        let board = |held, settled| RunBoard {
+            channel: "t/x".into(), message_id: "1".into(), thread: "1".into(), author: "ada".into(), link: "link".into(),
+            task: true, settled, reply_id: None, note: None, lease: None, held, lease_lost: false,
+        };
+        let (_, session) = s.claim(&id, now, Trigger::Manual).unwrap().unwrap();
+        let run = s.active(&session).unwrap();
+        (run.status, run.board) = (Status::Interrupted, Some(board(true, true)));
+        let held = run.id.clone();
+        let (_, session) = s.claim(&id, now, Trigger::Manual).unwrap().unwrap();
+        let run = s.active(&session).unwrap();
+        (run.status, run.board) = (Status::Failed, Some(board(false, false)));
+        let owing = run.id.clone();
+        for _ in 0..KEPT_RUNS + 5 {
+            let (_, session) = s.claim(&id, now, Trigger::Manual).unwrap().unwrap();
+            s.active(&session).unwrap().status = Status::Succeeded;
+        }
+        s.claim(&id, now, Trigger::Manual).unwrap();
+        assert!(s.runs.iter().any(|r| r.id == held), "the held run keeps its Retry");
+        assert!(s.runs.iter().any(|r| r.id == owing), "the unsettled run still owes Board an answer");
+        assert_eq!(s.runs.iter().filter(|r| !r.kept()).count(), KEPT_RUNS);
+    }
+
+    fn board_spec(channel: &str) -> Spec {
+        let mut spec = spec(schedule(Frequency::Daily));
+        spec.board = Some(BoardTrigger { channel: channel.into(), reply: true, ..BoardTrigger::default() });
+        spec
+    }
+
+    async fn next_event(follow: &mut crate::board::backend::Follow) -> Event {
+        tokio::time::timeout(Duration::from_secs(20), follow.events.recv())
+            .await
+            .expect("an event in time")
+            .expect("the tail still open")
+            .expect("an event Carbon reads")
+    }
+
+    /// Every message that started a run or waits in the queue, in order.
+    fn taken(s: &State) -> Vec<String> {
+        let ran = s.runs.iter().filter(|r| r.status != Status::Skipped).filter_map(|r| r.board.as_ref()).map(|b| b.message_id.clone());
+        let queued = s.automations[0].board.iter().flat_map(|b| &b.queue).map(|q| q.message.id.clone());
+        ran.chain(queued).collect()
+    }
+
+    #[tokio::test]
+    async fn a_board_trigger_resumes_after_a_restart_with_no_repeat_and_no_miss() {
+        use crate::board::{backend::{Board, Filters}, scratch};
+        let b = scratch::open();
+        let me = b.board.principal();
+        let path = b.dir.join("automations.json");
+        let all = Filters::default();
+        b.say("t/x", "before the trigger existed");
+
+        let now = Utc::now();
+        let mut s = State::default();
+        let id = s.save(None, board_spec("t/x"), now).unwrap();
+        // A new trigger starts at the head, as the listener's first follow does.
+        let head = b.board.head().await.unwrap();
+        s.automation(&id).unwrap().board.get_or_insert_default().cursor = Some(head.clone());
+        persist(&path, &s).unwrap();
+
+        let mut follow = b.board.follow("t/x", &all, &head).await.unwrap();
+        let one = b.say("t/x", "one");
+        let two = b.say("t/x", "two");
+        for _ in 0..2 {
+            let event = next_event(&mut follow).await;
+            s.deliver(&id, &event, &me, "link", now).unwrap();
+            persist(&path, &s).unwrap();
+        }
+        drop(follow);
+        let three = b.say("t/x", "three, while the server was down");
+
+        let mut s: State = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let cursor = s.automations[0].board.as_ref().unwrap().cursor.clone().unwrap();
+        let mut follow = b.board.follow("t/x", &all, &cursor).await.unwrap();
+        let event = next_event(&mut follow).await;
+        assert_eq!(event.message.as_ref().unwrap().id, three, "the saved cursor resumes after the last event handled");
+        assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Queued);
+        let four = b.say("t/x", "four");
+        let event = next_event(&mut follow).await;
+        s.deliver(&id, &event, &me, "link", now).unwrap();
+        persist(&path, &s).unwrap();
+        drop(follow);
+
+        // A crash between the board's answer and the write replays events: none runs twice.
+        let mut replay = b.board.follow("t/x", &all, &head).await.unwrap();
+        for _ in 0..4 {
+            let event = next_event(&mut replay).await;
+            assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Ignored);
+        }
+        assert_eq!(taken(&s), vec![one, two, three, four]);
+
+        // Carbon's own reply in the thread starts nothing.
+        let mut follow = b.board.follow("t/x", &all, &b.board.head().await.unwrap()).await.unwrap();
+        b.board.reply(&taken(&s)[0], "done", "carbon-run-x").await.unwrap();
+        let event = next_event(&mut follow).await;
+        assert_eq!(s.deliver(&id, &event, &me, "link", now).unwrap().0, Delivery::Ignored);
+    }
+
+    #[tokio::test]
+    async fn a_busy_board_trigger_queues_five_then_counts_overflow_and_drains_in_order() {
+        use crate::board::{backend::{Board, Filters}, scratch};
+        let b = scratch::open();
+        let me = b.board.principal();
+        let now = Utc::now();
+        let mut s = State::default();
+        let id = s.save(None, board_spec("t/q"), now).unwrap();
+        let head = b.board.head().await.unwrap();
+        let mut follow = b.board.follow("t/q", &Filters::default(), &head).await.unwrap();
+        let mut posted = vec![];
+        for n in 0..7 {
+            posted.push(b.say("t/q", &format!("message {n}")));
+        }
+        let mut deliveries = vec![];
+        for _ in 0..7 {
+            let event = next_event(&mut follow).await;
+            deliveries.push(s.deliver(&id, &event, &me, "link", now).unwrap().0);
+        }
+        use Delivery::*;
+        assert_eq!(deliveries, vec![Launch, Queued, Queued, Queued, Queued, Queued, Overflow]);
+        let state = s.automations[0].board.as_ref().unwrap();
+        assert_eq!((state.queue.len(), state.overflow), (QUEUE_CAP, 1));
+        let dropped = s.runs.iter().find(|r| r.status == Status::Skipped).unwrap();
+        assert_eq!(dropped.board.as_ref().unwrap().message_id, posted[6]);
+        assert!(dropped.detail.as_deref().unwrap().contains("queue was full"));
+
+        assert!(s.next_queued(&id, now).unwrap().is_none(), "nothing starts while the run is busy");
+        s.runs.iter_mut().find(|r| r.status == Status::Running).unwrap().status = Status::Succeeded;
+        let (spec, _) = s.next_queued(&id, now).unwrap().expect("the oldest waiting message");
+        assert!(spec.prompt.contains("message 1") && spec.prompt.contains("<board_message"));
+        assert_eq!(s.automations[0].board.as_ref().unwrap().queue.len(), QUEUE_CAP - 1);
     }
 }

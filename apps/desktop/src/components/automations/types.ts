@@ -18,8 +18,58 @@ export type Spec = {
   model: string;
   schedule: Schedule;
   stance: ApprovalPolicy;
+  /** Present when Board messages start the runs; the schedule is then parked. */
+  board?: BoardTrigger | null;
 };
-export type Automation = { id: string; spec: Spec; enabled: boolean; nextRun: string | null };
+
+export type BoardTrigger = {
+  channel: string;
+  /** `worker` claims ready tasks by label instead of following messages. */
+  mode: "events" | "worker";
+  messages: "any" | "threads" | "replies";
+  /** `key=value` each. */
+  labels: string[];
+  schema: string | null;
+  /** `me`, or a handle. */
+  mention: string | null;
+  reply: boolean;
+};
+
+export type BoardState = {
+  cursor: string | null;
+  queue: { message: { id: string; text: string }; link: string; at: string }[];
+  overflow: number;
+  overflowAt: string | null;
+};
+
+/** The listener's state on the server, for this page alone. */
+export type BoardLive = {
+  state: "starting" | "following" | "waiting" | "working" | "error" | "disconnected";
+  detail?: string | null;
+};
+
+export type Automation = {
+  id: string;
+  spec: Spec;
+  enabled: boolean;
+  nextRun: string | null;
+  board?: BoardState | null;
+  live?: BoardLive | null;
+};
+
+export type RunBoard = {
+  channel: string;
+  messageId: string;
+  thread: string;
+  author: string;
+  link: string;
+  task: boolean;
+  settled: boolean;
+  replyId: string | null;
+  note: string | null;
+  /** Stopped, its task held on Board until Retry. */
+  held?: boolean;
+};
 export type Run = {
   id: string;
   automationId: string;
@@ -28,6 +78,7 @@ export type Run = {
   at: string;
   status: "running" | "needs_approval" | "succeeded" | "failed" | "skipped" | "interrupted";
   detail: string | null;
+  board?: RunBoard | null;
 };
 export type Inventory = { automations: Automation[]; runs: Run[] };
 
@@ -46,6 +97,28 @@ export const stances: { id: ApprovalPolicy; label: string }[] = [
   { id: "plan", label: "Plan" },
   { id: "bypassPermissions", label: "Bypass permissions" },
 ];
+
+export const QUEUE_CAP = 5;
+
+export const blankBoardTrigger = (): BoardTrigger => ({
+  channel: "",
+  mode: "events",
+  messages: "any",
+  labels: [],
+  schema: null,
+  mention: null,
+  reply: false,
+});
+
+/** One line saying what starts the runs. */
+export function boardCadence(trigger: BoardTrigger) {
+  const labels = trigger.labels.length ? ` labelled ${trigger.labels.join(", ")}` : "";
+  if (trigger.mode === "worker") return `Tasks in ${trigger.channel}${labels}`;
+  const kind = { any: "Messages", threads: "New threads", replies: "Replies" }[trigger.messages];
+  const mention = trigger.mention ? ` mentioning ${trigger.mention === "me" ? "you" : "@" + trigger.mention}` : "";
+  const schema = trigger.schema ? ` with ${trigger.schema} data` : "";
+  return `${kind} in ${trigger.channel}${labels}${schema}${mention}`;
+}
 
 export const MIN_INTERVAL = 5;
 export const MAX_INTERVAL = 12 * 60;

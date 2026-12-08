@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useId, useState } from "react";
+import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
+import SettingRow from "@/components/settings/SettingRow";
+import { Button } from "@/components/ui/button";
+import { Input, inputClassName } from "@/components/ui/input";
+import Spinner from "@/components/ui/spinner";
+import { serverName, useServers } from "@/lib/servers";
+import { invoke, listen, LOCAL } from "@/lib/transport";
+
+type Token = { id: string; name: string; guest: boolean; handle: string; created: string };
+type Status = { on: boolean; url: string | null; channels: number; following: number; working: number; tokens: Token[] };
+type Issued = { id: string; token: string; url: string | null };
+
+function describe(status: Status, where: string) {
+  const running = status.following + status.working;
+  const load = running ? ` · ${status.following} listening, ${status.working} working` : "";
+  const channels = `${status.channels} ${status.channels === 1 ? "channel" : "channels"}`;
+  return `On (${where}) · ${channels}${load}. Private to you: nobody else reads a channel unless you grant it.`;
+}
+
+/// Carbon Board, kept by each Carbon server: always on, nothing to sign in to.
+/// Clients such as Board's own `vb` reach it with a token issued here.
+export default function BoardRow() {
+  const id = useId();
+  const remotes = useServers();
+  const [server, setServer] = useState(LOCAL);
+  const [status, setStatus] = useState<Status>();
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [issued, setIssued] = useState<Issued>();
+
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await invoke<Status>("board_status", {}, server));
+      setError("");
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [server]);
+  useEffect(() => {
+    setStatus(undefined);
+    setIssued(undefined);
+    setAdding(false);
+    void refresh();
+    const off = listen("board_changed", ({ server: from }) => {
+      if (from === server) void refresh();
+    });
+    return () => void off.then((f) => f());
+  }, [server, refresh]);
+
+  const machine = remotes.length > 0 && (
+    <select aria-label="Machine" className={inputClassName} value={server} onChange={(e) => setServer(e.target.value)}>
+      <option value={LOCAL}>{serverName(LOCAL)}</option>
+      {remotes.map((s) => (
+        <option key={s.id} value={s.id} disabled={s.status !== "connected"}>
+          {s.name}
+        </option>
+      ))}
+    </select>
+  );
+
+  const description = status ? describe(status, serverName(server)) : error ? "Not running on this server." : "Checking…";
+
+  return (
+    <div className="flex flex-col gap-3">
+      <SettingRow id={id} label="Carbon Board" description={description} trailing={machine}>
+        {!status && !error ? (
+          <Spinner className="size-4 text-muted-foreground" />
+        ) : (
+          <Button id={id} variant="outline" size="sm" disabled={!status} onClick={() => setAdding((v) => !v)}>
+            Connect a client
+          </Button>
+        )}
+      </SettingRow>
+      {adding && !issued && (
+        <IssueForm
+          server={server}
+          onIssued={(i) => {
+            setIssued(i);
+            void refresh();
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+      {issued && <IssuedToken issued={issued} onDone={() => (setIssued(undefined), setAdding(false))} />}
+      {status && status.tokens.length > 0 && <Tokens server={server} tokens={status.tokens} onChanged={refresh} />}
+      {error && <p className="text-ui text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function IssueForm({ server, onIssued, onCancel }: { server: string; onIssued: (i: Issued) => void; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const [guest, setGuest] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <form
+      className="grid gap-2 rounded-lg border p-3 text-ui"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+          onIssued(await invoke<Issued>("board_issue_token", { name: name.trim(), guest }, server));
+        } catch (err) {
+          setError(String(err));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="grid gap-1.5 font-medium">
+        Name
+        <Input autoFocus placeholder="vb on my laptop" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={guest} onChange={(e) => setGuest(e.target.checked)} />
+        <span>
+          <span className="block font-medium">For someone else</span>
+          <span className="text-muted-foreground">
+            A guest reads and writes nothing until you grant them a channel. Without this, the token acts as you.
+          </span>
+        </span>
+      </label>
+      <div className="flex justify-end gap-1.5">
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy || !name.trim()}>
+          Create token
+        </Button>
+      </div>
+      {error && <p className="text-destructive">{error}</p>}
+    </form>
+  );
+}
+
+function IssuedToken({ issued, onDone }: { issued: Issued; onDone: () => void }) {
+  const env = `BOARD_URL=${issued.url ?? "<this server's address>/api/board"}\nBOARD_TOKEN=${issued.token}`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="grid gap-2 rounded-lg border p-3 text-ui">
+      <p>Copy this now: Carbon keeps only a hash of the token, so it can't show it again.</p>
+      <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs select-all">{env}</pre>
+      <div className="flex justify-end gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void navigator.clipboard.writeText(env).then(() => setCopied(true))}
+        >
+          {copied ? "Copied" : "Copy"}
+        </Button>
+        <Button size="sm" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Tokens({ server, tokens, onChanged }: { server: string; tokens: Token[]; onChanged: () => void }) {
+  const [revoking, setRevoking] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  return (
+    <ul className="grid gap-1 text-ui">
+      {tokens.map((t) => (
+        <li key={t.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-1 hover:bg-muted/50">
+          <span className="min-w-0 truncate">
+            {t.name}
+            <span className="text-muted-foreground"> · {t.guest ? `guest, @${t.handle}` : "acts as you"}</span>
+          </span>
+          {revoking === t.id ? (
+            <CancelOrConfirm
+              verb="Revoke"
+              busy={busy}
+              onCancel={() => setRevoking(undefined)}
+              onConfirm={async () => {
+                setBusy(true);
+                try {
+                  await invoke("board_revoke_token", { id: t.id }, server);
+                  setRevoking(undefined);
+                  onChanged();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => setRevoking(t.id)}>
+              Revoke
+            </Button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}

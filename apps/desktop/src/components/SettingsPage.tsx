@@ -40,6 +40,7 @@ import {
   pickFileOpener,
 } from "@/lib/openWith";
 import AccountsSettings from "@/components/settings/AccountsSettings";
+import BoardRow from "@/components/settings/BoardSettings";
 import AgentsSettings from "@/components/settings/AgentsSettings";
 import McpSettings from "@/components/settings/McpSettings";
 import SkillsSettings from "@/components/settings/SkillsSettings";
@@ -260,6 +261,7 @@ export default function SettingsPage({
                 nothing names a group the reader cannot reach. Connecting
                 happens on the issues page. */}
             <IssueTrackerRow {...integrations} />
+            <BoardRow />
           </Section>
         ),
         about: (

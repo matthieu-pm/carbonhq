@@ -30,6 +30,8 @@ pub mod auto_continue;
 mod atoms;
 #[cfg(any(feature = "serve", feature = "desktop"))]
 mod automations;
+#[path = "board/board.rs"]
+mod board;
 pub mod binpath;
 #[cfg(all(feature = "cef", target_os = "macos"))]
 #[path = "cef/cef.rs"]
@@ -726,6 +728,8 @@ async fn interrupt_session(
     session_id: &str,
     sink: Sink,
 ) -> Result<(), Fail> {
+    // Said before the interrupt, so the turn it ends is already known as a Stop.
+    automations::request_stop(session_id).await?;
     Ok(manager().interrupt(session_id, &sink).await?)
 }
 
