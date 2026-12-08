@@ -120,7 +120,7 @@ struct Tab {
     closing: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Layout {
     x: f64,
     y: f64,
@@ -128,12 +128,12 @@ struct Layout {
     height: f64,
     visible: bool,
     hole: Option<Hole>,
-    cut: Option<Cut>,
+    cuts: Vec<Cut>,
 }
 
-/// A popover open over the page from outside the pane — the usage card off
-/// the rail. Cut away like the composer, so the page stays live rather than
-/// freezing behind a still under a modal lock.
+/// A surface open over the page from outside the pane — the usage card off
+/// the rail, a notice card. Cut away like the composer, so the page stays
+/// live rather than freezing behind a still under a modal lock.
 #[derive(Clone, Copy, Deserialize)]
 pub struct Cut {
     x: f64,
@@ -767,7 +767,7 @@ fn child_window_info() -> Result<WindowInfo, String> {
     let app = APP.get().ok_or("Chromium is not available in this build")?;
     let window = app.get_webview_window("main").ok_or("no main window")?;
     let parent = window.ns_view().map_err(|e| e.to_string())?;
-    let layout = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| *l);
+    let layout = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| l.clone());
     let bounds = layout
         .map(|l| Rect { x: l.x as i32, y: l.y as i32, width: l.width as i32, height: l.height as i32 })
         .unwrap_or(Rect { x: 0, y: 0, width: 800, height: 600 });
@@ -833,7 +833,7 @@ fn apply_layout() {
         touch(id);
         wake(id);
     }
-    let layout = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| *l);
+    let layout = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| l.clone());
     let views: Vec<(i32, usize, Browser)> = TABS
         .lock()
         .unwrap()
@@ -857,14 +857,14 @@ fn apply_layout() {
         // out at a shot's or recording's size, and the pane draws a still.
         let show = shown == Some(id) && !automation::covered(id);
         if show {
-            if let (Some(layout), Some(parent)) = (layout, unsafe { view.superview() }) {
+            if let (Some(layout), Some(parent)) = (layout.as_ref(), unsafe { view.superview() }) {
                 let parent_height = parent.bounds().size.height;
                 let frame = NSRect::new(
                     NSPoint::new(layout.x, parent_height - layout.y - layout.height),
                     NSSize::new(layout.width, layout.height),
                 );
                 view.setFrame(frame);
-                cut_hole(view, &layout, parent_height);
+                cut_hole(view, layout, parent_height);
             }
             round_foot(view);
             if let Some(host) = browser.host() {
@@ -948,7 +948,7 @@ fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
             shapes.push(CutShape { rect, radius: orb.diameter / 2.0, round: true });
         }
     }
-    if let Some(c) = layout.cut.filter(|c| on_page(c.x, c.y, c.width, c.height)) {
+    for c in layout.cuts.iter().filter(|c| on_page(c.x, c.y, c.width, c.height)) {
         shapes.push(CutShape { rect: in_parent(c.x, c.y, c.width, c.height), radius: c.radius, round: false });
     }
     view.setWantsLayer(true);
@@ -2167,9 +2167,10 @@ pub fn browser_layout(
     height: f64,
     visible: bool,
     hole: Option<Hole>,
-    cut: Option<Cut>,
+    cuts: Option<Vec<Cut>>,
 ) -> Result<(), String> {
-    *LAYOUT.lock().unwrap() = Some((session_id, Layout { x, y, width, height, visible, hole, cut }));
+    let cuts = cuts.unwrap_or_default();
+    *LAYOUT.lock().unwrap() = Some((session_id, Layout { x, y, width, height, visible, hole, cuts }));
     on_main(apply_layout)
 }
 
