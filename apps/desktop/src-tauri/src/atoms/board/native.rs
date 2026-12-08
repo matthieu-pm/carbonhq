@@ -48,7 +48,7 @@ impl Native {
     }
 
     fn caller(&self, profile: Option<&str>) -> Caller {
-        Caller { principal: self.engine.owner.clone(), profile: profile.map(str::to_owned) }
+        Caller::new(self.engine.owner.clone(), profile.map(str::to_owned))
     }
 
     fn proof(&self, profile: &str, id: &str) -> Value {
