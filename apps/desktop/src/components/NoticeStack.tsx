@@ -5,6 +5,7 @@ import { Check } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import ShortcutKeys from "@/components/ShortcutKeys";
+import { useBrowserCut } from "@/hooks/useBrowserCut";
 import { useHotkey } from "@/hooks/useHotkey";
 import {
   dismissNotice,
@@ -153,6 +154,11 @@ function NoticeCard({
   const [hovered, setHovered] = useState(false);
   const worktree = notice.kind === "worktree";
 
+  // The browser page is a native view above the DOM, so a card over it is
+  // cut out of the page rather than drawn behind it.
+  const [card, setCard] = useState<HTMLDivElement | null>(null);
+  useBrowserCut(card, true);
+
   const bar = useRef<HTMLSpanElement>(null);
   const timer = useRef<Animation | null>(null);
   const duration = done ? CONFIRM_MS : NOTICE_TTL_MS[notice.kind];
@@ -199,6 +205,7 @@ function NoticeCard({
 
   return (
     <Alert
+      ref={setCard}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       // `flex` beats the component's own `grid`: that layout is for a title

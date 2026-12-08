@@ -804,18 +804,22 @@ export function setBrowserHole(next: Hole | null) {
 }
 
 type Cut = { x: number; y: number; width: number; height: number; radius: number };
-let cut: Cut | null = null;
+const cuts = new Map<object, Cut>();
 
-/// Where a popover from outside the pane sits over the page, in CSS pixels,
+/// Where a surface from outside the pane sits over the page, in CSS pixels,
 /// or `null` once it closes. Cut away like the composer, so the page stays
 /// live under it instead of freezing behind a still the way a modal does.
-export function setBrowserCut(next: Cut | null) {
+/// Keyed by its owner, since a stack of notices and the usage card can all
+/// be up at once.
+export function setBrowserCut(owner: object, next: Cut | null) {
+  const cut = cuts.get(owner);
   const same =
     next === cut ||
     (!!next && !!cut && next.x === cut.x && next.y === cut.y && next.width === cut.width &&
       next.height === cut.height && next.radius === cut.radius);
   if (same) return;
-  cut = next;
+  if (next) cuts.set(owner, next);
+  else cuts.delete(owner);
   cancelAnimationFrame(holeFrame);
   holeFrame = requestAnimationFrame(present);
 }
@@ -934,7 +938,9 @@ function present() {
         radius: hole.radius * z,
         orb: hole.orb && { x: hole.orb.x * z, y: hole.orb.y * z, diameter: hole.orb.diameter * z },
       },
-      cut: cut && { x: cut.x * z, y: cut.y * z, width: cut.width * z, height: cut.height * z, radius: cut.radius * z },
+      cuts: [...cuts.values()].map((c) => ({
+        x: c.x * z, y: c.y * z, width: c.width * z, height: c.height * z, radius: c.radius * z,
+      })),
     })
       .catch(() => undefined)
       .then(() => {
