@@ -171,7 +171,8 @@ import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
 import { cycledModels } from "@/lib/starredModels";
-import ViewTabs, { closeActiveTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
+import NewTab, { type NewTabAction } from "@/components/layout/NewTab";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/16/solid";
 import Orb from "@/components/Orb";
 import AtomAvatar from "@/components/atoms/AtomAvatar";
@@ -180,7 +181,7 @@ import { attachmentKey, clearAttachments, pickAttachments, restoreAttachments } 
 import { addAnnotations, restoreAnnotations, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { useCodeTheme } from "@/hooks/useCodeTheme";
 import { openIsFor, refreshActiveDoc, saveActiveDoc, useDocs } from "@/hooks/useDocs";
-import { closeFile, linkCanvas, useOpenFiles } from "@/hooks/useOpenFiles";
+import { closeFile, linkCanvas, openInFiles, useOpenFiles } from "@/hooks/useOpenFiles";
 import { useFullscreen } from "@/hooks/useFullscreen";
 import { useGlass } from "@/hooks/useGlass";
 import { warmHighlighter } from "@/hooks/useHighlighter";
@@ -718,7 +719,7 @@ function App() {
 
   const browserSessionId = selectedSessionId ?? newTaskId;
   const savedViewTab = viewTabs[browserSessionId] ?? "chat";
-  const viewTab = selectedSessionId || savedViewTab === "browser" ? savedViewTab : "chat";
+  const viewTab = selectedSessionId || savedViewTab === "browser" || savedViewTab === "newtab" ? savedViewTab : "chat";
 
   /// The picked issue as the one-element list the panel reads.
   ///
@@ -973,7 +974,7 @@ function App() {
     });
   };
   const setViewTab = useCallback((tab: ViewTab) => {
-    if (selectedSessionId || tab === "chat" || tab === "browser") {
+    if (selectedSessionId || tab === "chat" || tab === "browser" || tab === "newtab") {
       setViewTabs((prev) => ({ ...prev, [browserSessionId]: tab }));
     }
   }, [selectedSessionId, browserSessionId]);
@@ -1609,7 +1610,7 @@ function App() {
   // The counter brings the view forward; the active path is what ⌘W closes.
   // Which files are open past that is the view's own business, where a doc's
   // tab row has to exist in the panel before the panel is drawn.
-  const { opened: filesOpened, active: activeFile } = useOpenFiles(selectedSessionId);
+  const { opened: filesOpened, openedBy: filesOpenedBy, active: activeFile } = useOpenFiles(selectedSessionId);
   const hasDocsTab = docs.length > 0;
   // Read here for the PR tab's reason too: the row has to know the tab exists
   // before the panel draws it, and the card's "View plan" button opens it.
@@ -2228,7 +2229,7 @@ function App() {
   useEffect(() => {
     if (filesOpened === lastFileOpened.current) return;
     lastFileOpened.current = filesOpened;
-    if (!issuesOpen) setViewTab("files");
+    if (!issuesOpen && filesOpenedBy === selectedSessionId) setViewTab("files");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filesOpened]);
 
@@ -3089,10 +3090,16 @@ function App() {
   // A serial rather than an event: Spaces mounts on first open, after the
   // chord that opened it, so an event fired now would land on nothing.
   const [pageCreateSerial, setPageCreateSerial] = useState(0);
-  useHotkey("page.new", () => {
+  const [deckCreateSerial, setDeckCreateSerial] = useState(0);
+  const newPage = () => {
     openSpaces();
     setPageCreateSerial((serial) => serial + 1);
-  }, { enabled: pagesEnabled });
+  };
+  const newDeck = () => {
+    openSpaces();
+    setDeckCreateSerial((serial) => serial + 1);
+  };
+  useHotkey("page.new", newPage, { enabled: pagesEnabled });
   // Leaves Spaces too: it covers the sheet, so the page would open behind it.
   const openIssues = () => {
     setAutomationPlace(false);
@@ -3148,6 +3155,8 @@ function App() {
   const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
   const showTerminal = () => changeDock((d) => ({ ...d, terminals: true, active: "terminal" }));
   const terminalControls = useRef<TerminalControls>(null);
+  // A New tab's Terminal with no pane mounted to take `addFull`.
+  const [fullTerminalAsked, setFullTerminalAsked] = useState(false);
   const [fullTerminalHost, setFullTerminalHost] = useState<HTMLDivElement | null>(null);
   const fullTerminal = dock.fullTerminals.find((tab) => terminalView(tab.id) === viewTab);
   const expandTerminal = (tab: TerminalTab, hasSideShells: boolean) => {
@@ -3192,7 +3201,7 @@ function App() {
   };
   const closeView = (tab: PanelTab) => changeDock((d) => closeDockTab(d, tab));
   const changesVisible = visibleTool("changes");
-  const fullTool = viewTab !== "chat" && viewTab !== "files" ? viewTab : null;
+  const fullTool = viewTab !== "chat" && viewTab !== "files" && viewTab !== "newtab" ? viewTab : null;
   useHotkey("terminal.toggle", toggleTerminal, { enabled: !!terminalSession, platformOnly: true });
   // Off the index, never the snapshot: `session_changed` writes only there.
   const selectedItem = sessionIndexItems.find((i) => i.sessionId === selectedSessionId);
@@ -3289,7 +3298,7 @@ function App() {
       onSendNow={() => stopAtom(atom)}
     />
   );
-  const atomComposer = (atom: Atom) => {
+  const atomComposer = (atom: Atom, floating = false) => {
     const item = atomItems.find((i) => i.sessionId === atom.sessionId) ?? null;
     const model = canvasModelFor(LOCAL, item, atomPicks[atom.sessionId]);
     const pane = paneState(atom.sessionId);
@@ -3335,7 +3344,8 @@ function App() {
         sessions={sessionIndexItems}
         issueTrackers={integrations.connected}
         issuesConnected={issuesConnected}
-        placeholder={pane.busy ? "Queue a follow-up…" : `Message ${atom.name}…`}
+        floating={floating}
+        placeholder={pane.busy ? "Queue a follow-up…" : floating ? "Do anything" : `Message ${atom.name}…`}
         held={item ? null : "Starting…"}
         busy={pane.busy}
         modelTakesImages={model.model?.acceptsImages ?? true}
@@ -3797,6 +3807,7 @@ function App() {
       }}
       transcript={selectedItem ? () => <Chat {...paneState(selectedItem.sessionId)} {...paneChat} crowded rail={false} /> : undefined}
       composer={composer(true)}
+      goToChat={selectedItem ? () => setViewTab("chat") : undefined}
     />
   );
   const toolBodies = shownSession && {
@@ -3822,6 +3833,45 @@ function App() {
     plan: <PlanPanel sessionId={selectedSessionId} />,
     issue: <IssuePanel sessionId={selectedSessionId} issues={sessionIssues} onUnlink={unlinkIssue} {...issueData} />,
   };
+  // The New tab's tools for the session on screen, or for a new task, which
+  // has only its browser. Each settles the New tab first, so what it opens
+  // takes the New tab's slot in the row.
+  const fromNewTab = (open: () => void) => () => {
+    settleNewTab(browserSessionId);
+    open();
+  };
+  const openUrlFromNewTab = (url: string) => {
+    settleNewTab(browserSessionId);
+    if (shownSession) changeDock((d) => expandTab(d, "browser"));
+    setPendingTab(browserSessionId, true);
+    setViewTab("browser");
+    void openInBrowser(browserSessionId, url, true).catch(() => undefined);
+  };
+  const newTabTools: NewTabAction[] = [
+    ...(shownSession ? [
+      { tool: "changes" as const, open: fromNewTab(() => expandView("changes")) },
+      { tool: "terminal" as const, open: fromNewTab(() => {
+        if (terminalControls.current) terminalControls.current.addFull();
+        else setFullTerminalAsked(true);
+      }) },
+    ] : []),
+    { tool: "browser", open: fromNewTab(() => {
+      if (shownSession) return expandView("browser");
+      setPendingTab(browserSessionId, true);
+      setViewTab("browser");
+    }) },
+    ...(shownSession ? [{ tool: "files" as const, open: fromNewTab(() => setViewTab("files")) }] : []),
+    ...(pagesEnabled ? [
+      { tool: "page" as const, open: fromNewTab(newPage) },
+      { tool: "slides" as const, open: fromNewTab(newDeck) },
+    ] : []),
+    ...(shownSession ? (["design", "docs", "issue", "plan"] as const)
+      .filter((tab) => tabs.includes(tab))
+      .map((tab) => ({ tool: tab, open: fromNewTab(() => {
+        if (tab === "design" && selectedCanvas) openSessionCanvas(selectedCanvas);
+        expandView(tab);
+      }) })) : []),
+  ];
   const atomPageProps = {
     detailsOpen: !!shownAtomDock?.open && shownAtomDock.active === "atom", onToggleDetails: toggleAtomDetails,
     onMoveAtom: atoms.move,
@@ -3841,6 +3891,8 @@ function App() {
     uncovered: atomUncovered,
     chat: atomChat,
     composer: atomComposer,
+    onOpenChat: () => shownAtom && changeAtomDock((d) => ({ ...d, main: "chat" })),
+    busy: (id: string) => paneState(id).busy,
     onOpenSession: openInAtoms,
   };
   // The Atom whose row is up, lit or behind one of its tasks. A task tab keeps
@@ -3877,7 +3929,6 @@ function App() {
     designCanvas: selectedCanvas,
     fullTools: dock.full,
     fullTerminals: dock.fullTerminals,
-    addTerminal: () => terminalControls.current?.addFull(),
     closeTerminal: (id) => terminalControls.current?.close(id),
     availableTools: tabs,
     openTool: showPanel,
@@ -3935,7 +3986,7 @@ function App() {
         </MountOnce>
         {pagesEnabled && (
         <MountOnce when={spacesOpen || preview === "spaces"}>
-          <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} videoRequest={videoRequest} createSerial={pageCreateSerial}
+          <SpacesView onSession={(id) => goToSession(() => void selectAndLeaveCrew(id))} active={spacesOpen && !settingsOpen} projects={projects} request={pageRequest} videoRequest={videoRequest} createSerial={pageCreateSerial} deckSerial={deckCreateSerial}
             sidebarCollapsed={collapsed} onExpandSidebar={() => setCollapsed(false)}
             peek={preview === "spaces"} onPeekHover={over => hoverPeek("spaces", over)}
             onNavigate={openSpaces}
@@ -4108,6 +4159,7 @@ function App() {
           rail={sideRail} mainHost={atomMainHost} viewsHost={atomViewsHost}
           siblings={atomRowSiblings} alignX={tabsStart} presence={presenceOf(shownAtom)} visible={!settingsOpen} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)}
+          newPage={pagesEnabled ? newPage : undefined} newDeck={pagesEnabled ? newDeck : undefined}
           details={
             <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
               open={!settingsOpen && (shownAtomDock.main === "atom" || (shownAtomDock.open && shownAtomDock.active === "atom"))}
@@ -4117,8 +4169,9 @@ function App() {
               favoriteRefusal={favoritesFull(atoms.inventory?.atoms ?? []) ? FAVORITES_FULL : undefined}
               act={atoms.act} onOpenSession={openInAtoms} />
           } />
-      ) : terminalSession && (dock.active || dock.fullTerminals.length > 0) && <Suspense fallback={null}>
+      ) : terminalSession && (dock.active || dock.fullTerminals.length > 0 || fullTerminalAsked) && <Suspense fallback={null}>
         <TerminalPane key={terminalSession} sessionId={terminalSession} hide={hideDock}
+          openFull={fullTerminalAsked ? () => setFullTerminalAsked(false) : undefined}
           refresh={panelRefresh} sideOpen={!!dock.active} fullHost={fullTerminalHost} fullId={fullTerminal?.id}
           fullTabs={dock.fullTerminals} controls={terminalControls} expandTerminal={expandTerminal}
           browserSession={browserSessionId} rail={sideRail} contentHost={setSideHost} views={dock.side}
@@ -4385,6 +4438,24 @@ function App() {
           </MountOnce>
         </TabBody>
       )}
+      <TabBody active={!issuesOpen && viewTab === "newtab"}>
+        <NewTab
+          sessionId={browserSessionId}
+          context="session"
+          active={!issuesOpen && !spacesOpen && !settingsOpen && !designOpen && viewTab === "newtab"}
+          cwd={shownSession?.cwd ?? null}
+          tools={newTabTools}
+          openFile={(path) => {
+            settleNewTab(browserSessionId);
+            openInFiles(browserSessionId, path);
+            setViewTab("files");
+          }}
+          openUrl={openUrlFromNewTab}
+          close={() => {
+            if (!closeActiveTab()) setViewTab("chat");
+          }}
+        />
+      </TabBody>
     </AppShell>
     </div>
     {collapsed && <MountOnce when={preview === "home"}>

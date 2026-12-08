@@ -39,7 +39,7 @@ import "./spaces.css";
 /// Spaces fills the shell's sheet beside the rail, its own sidebar included,
 /// while the task shell keeps its place hidden underneath. The body is one
 /// pane per tab (`lib/spaceTabs`); the sidebar acts on the lit one.
-export default function SpacesView({ active, projects, visibleProjects, request, videoRequest, createSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose }: {
+export default function SpacesView({ active, projects, visibleProjects, request, videoRequest, createSerial = 0, deckSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose }: {
   onSession: (id: string) => void;
   active: boolean;
   projects: Project[];
@@ -49,6 +49,8 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   videoRequest?: { target: VideoTarget; title: string; serial: number } | null;
   /// Bumped by ⌘⇧P; each new value creates one Page.
   createSerial?: number;
+  /// Bumped by a New tab's Slides; each new value creates one slide deck.
+  deckSerial?: number;
   /// The task sidebar's collapse, shared: one toggle and one ⌘B for both.
   sidebarCollapsed?: boolean;
   onExpandSidebar?: () => void;
@@ -182,6 +184,14 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   // A request is consumed once, like `request` above.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, createSerial]);
+  const handledDeck = useRef(deckSerial);
+  useEffect(() => {
+    if (active && deckSerial !== handledDeck.current) {
+      handledDeck.current = deckSerial;
+      void create(undefined, true);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, deckSerial]);
   // Opens the sidebar too, as on Home: the field lives there.
   useHotkey("search", () => { onExpandSidebar?.(); setSearchOpen(true); search.current?.select(); }, { enabled: active, page: true });
   useHotkey("tab.close", () => {

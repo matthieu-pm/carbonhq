@@ -79,6 +79,9 @@ const EMPTY: SessionFiles = { open: [], active: null };
 /// What tells `App` to bring the view forward — the count cannot, since
 /// reopening an open file leaves it unchanged.
 let opened = 0;
+/// The session the latest of those opens was for, so a view only comes forward
+/// for its own session's files: an Atom's Files and a task's share this store.
+let openedBy: string | null = null;
 
 /// Bumped on every change. `useSyncExternalStore` subscribes to *this* rather
 /// than to a built snapshot, so each caller's view is derived from the session
@@ -154,6 +157,7 @@ export function openInFiles(sid: string | null, path: string, line?: number): vo
 
   linkCanvas(sid, path);
   opened += 1;
+  openedBy = sid;
   const { open } = state(sid);
 
   if (open.some((file) => file.path === path)) {
@@ -244,12 +248,12 @@ function getVersion() {
   return version;
 }
 
-type FilesSnapshot = SessionFiles & { opened: number };
+type FilesSnapshot = SessionFiles & { opened: number; openedBy: string | null };
 
 /// One session's view of the store. Exported so the split between sessions can
 /// be read without a renderer.
 export function openFilesFor(sid: string | null): FilesSnapshot {
-  return { ...(sid ? state(sid) : EMPTY), opened };
+  return { ...(sid ? state(sid) : EMPTY), opened, openedBy };
 }
 
 /// A session's open files, and which one its viewer is showing.
@@ -278,7 +282,10 @@ function watch(paths: string[]): Promise<unknown> {
 }
 
 /// Keeps the open files current with the files underneath them.
-export function useOpenFilesWatcher(sid: string | null) {
+///
+/// Only while `active`: the watch set is one per scope, so of two Files views
+/// mounted (a task's and an Atom's) the one on screen owns it.
+export function useOpenFilesWatcher(sid: string | null, active = true) {
   const { open } = useOpenFiles(sid);
   // A joined key rather than the array, so a render that rebuilds the list
   // without changing the set does not re-arm the watcher. Only ever a
@@ -287,6 +294,7 @@ export function useOpenFilesWatcher(sid: string | null) {
   const key = open.map((file) => file.path).join("\n");
 
   useEffect(() => {
+    if (!active) return;
     // A tab put back from the last run has had no read issued yet.
     if (sid) {
       for (const file of state(sid).open) {
@@ -295,11 +303,13 @@ export function useOpenFilesWatcher(sid: string | null) {
     }
     void watch(openFilesFor(sid).open.map((file) => file.path));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, sid]);
+  }, [key, sid, active]);
 
   // The view unmounts when no session is selected, and a watcher left armed
   // there emits into nothing for the rest of the run.
-  useEffect(() => () => void watch([]), []);
+  useEffect(() => {
+    if (active) return () => void watch([]);
+  }, [active]);
 
   // Re-registered per session rather than held with `[]` deps and a ref: the
   // watch set is this session's files, so an event arriving under a listener

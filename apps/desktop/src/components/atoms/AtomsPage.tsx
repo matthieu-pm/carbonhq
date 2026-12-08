@@ -29,6 +29,7 @@ import type { Chord } from "@/lib/shortcuts";
 import { changesOrder, favoriteMove, FAVORITES_FULL, favoritesFull, fullRefusal, sendMove, stepMove, type AtomMove } from "./atomOrder";
 import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
+import { MiniChat } from "@/components/chat/FloatingComposer";
 import AtomAvatar from "./AtomAvatar";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 
@@ -56,7 +57,11 @@ export type AtomsPageProps = {
   /// Tasks still waiting on something the chat draws no card for (`uncoveredAsks`).
   uncovered?: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
-  composer: (atom: Atom) => ReactNode;
+  /// `floating` draws it inside the mini chat over a New tab or a tool tab.
+  composer: (atom: Atom, floating?: boolean) => ReactNode;
+  /// Back to the Atom's Chat tab from the mini chat.
+  onOpenChat?: () => void;
+  busy?: (sessionId: string) => boolean;
   onOpenSession: (id: string) => void;
 };
 
@@ -98,7 +103,7 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, .
           <AtomList {...props} currentId={selectedId} active={active} />
         </SidebarFrame>
       </SlidingSidebar>
-      <div className="content-backdrop flex min-w-0 flex-1 flex-col">
+      <div className="content-backdrop relative flex min-w-0 flex-1 flex-col">
         <div ref={mainHost} className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", fullView && "flex-1")} />
         {error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
@@ -387,8 +392,14 @@ function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: Atom
             </div>
           </div>
         )}
-        <div className="atom-composer shrink-0">{props.composer(atom)}</div>
+        {visible && <div className="atom-composer shrink-0">{props.composer(atom)}</div>}
       </section>
+      {/* One composer at a time: off Chat it moves into the mini chat, inside
+          the same conversation context, so its draft and reply carry over. */}
+      {!visible && props.onOpenChat && (
+        <MiniChat busy={props.busy?.(atom.sessionId) ?? false} composer={props.composer(atom, true)}
+          onOpenChat={props.onOpenChat} session={atom.sessionId} />
+      )}
     </AtomConversation>
   );
 }

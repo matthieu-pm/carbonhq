@@ -6,7 +6,8 @@ import { isTerminalView, terminalView, type TerminalTab, type TerminalView } fro
 
 export type AtomTool = "atom" | PanelTab;
 export type AtomPaneTab = AtomTool | "terminal";
-export type AtomMainTab = "chat" | AtomTool | TerminalView;
+/// `newtab` and `files` fill the view only; neither docks in the side pane.
+export type AtomMainTab = "chat" | "newtab" | "files" | AtomTool | TerminalView;
 
 /// One Atom's main and side tabs, keyed by Atom even when its chat resets.
 export type AtomDock = {
