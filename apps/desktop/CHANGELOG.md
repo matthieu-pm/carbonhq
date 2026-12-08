@@ -33,6 +33,26 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.32.9 · 2026-12-08 · beta · notify
+
+### New
+
+- **Reorder Atoms by dragging.** Drag an Atom within the list or the favorites grid, or across to add or remove a favorite. The right-click menu has Move up, Move down and favorites too, and so do ⌥↑, ⌥↓ and ⌘⇧S on a selected Atom. Favorites hold up to 24.
+- **Atom order and favorites follow the server**, so every app connected to it shows the same list. Favorites saved by an older build move over on first load.
+
+### Improved
+
+- **An Atom's tabs are one row, like a task's.** The Atom is the Chat tab, its tasks sit beside it, and a tool you expand joins the same row instead of opening a second one. Picking another Atom switches the row.
+- **Opening a task tab shows the task's own row**, with an "Atom /" link back to its Atom. Back and the Atoms list lead there too, and the task tab stays open. Tabs saved by an older build come back under the right Atom.
+- **A lighter tool rail in Atom chats.** It drops Atom, Changes, PR, Issues and Plan. Tasks keep every tool.
+- **Favoriting from an Atom's profile** says when it worked, and why when it didn't.
+- **Settings uses one icon set throughout.**
+- **Less clutter.** The shortcut hints at the foot of the session list and beside tab rows are gone. The shortcuts still work and are listed in Settings → Shortcuts.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.32.8 · 2026-12-07 · beta · notify
 
 ### Improved
