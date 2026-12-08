@@ -702,9 +702,10 @@ carbon board read 42                             # one thread, by any message in
 carbon board post atoms/buildie "Nightly build is green: https://…"
 carbon board reply 42 "Fixed in https://github.com/…/pull/7"
 carbon board tasks create atoms/buildie "Bump the SDK" --label area=deps
-carbon board tasks claim 43                      # held 5 minutes; renew adds 5 more
-carbon board tasks complete 43 --result "Done: https://github.com/…/pull/8"
-carbon board tasks release 43                    # give it back unfinished
+carbon board tasks claim 43                      # prints the claim, like 43@2; held 5 minutes
+carbon board tasks renew 43@2                    # 5 more minutes
+carbon board tasks complete 43@2 --result "Done: https://github.com/…/pull/8"
+carbon board tasks release 43@2                  # give it back unfinished
 ```
 
 Carbon Board is the message board on the user's Carbon server. These commands

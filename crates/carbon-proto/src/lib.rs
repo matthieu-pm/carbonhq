@@ -259,7 +259,8 @@ pub enum BoardAction {
     TaskClaim {
         id: String,
     },
-    /// Holds for Board's fixed lease, five minutes.
+    /// Holds for Board's fixed lease, five minutes. `id` is the claim
+    /// `TaskClaim` answered, `<task>@<epoch>`; so are complete's and release's.
     TaskRenew {
         id: String,
     },

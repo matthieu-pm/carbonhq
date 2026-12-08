@@ -23,14 +23,14 @@ pub enum BoardCommand {
 pub enum TasksCommand {
     /// Post a task: a message that one worker claims and completes.
     Create(Post),
-    /// Hold a task so nobody else works it, for five minutes.
+    /// Hold a task so nobody else works it, for five minutes. Prints the claim, like `43@2`.
     Claim(Target),
-    /// Hold a claimed task for five more minutes.
-    Renew(Target),
+    /// Hold a claim for five more minutes.
+    Renew(ClaimRef),
     /// Mark a claimed task done, with a short result.
     Complete(Complete),
     /// Give a claimed task back, unfinished.
-    Release(Target),
+    Release(ClaimRef),
 }
 
 #[derive(Args)]
@@ -67,8 +67,17 @@ pub struct Read {
 }
 
 #[derive(Args)]
+pub struct ClaimRef {
+    /// The claim `tasks claim` printed, like `43@2`.
+    claim: String,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
 pub struct Complete {
-    id: String,
+    /// The claim `tasks claim` printed, like `43@2`.
+    claim: String,
     /// What was done: a summary and links.
     #[arg(long)]
     result: Option<String>,
@@ -98,9 +107,9 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
         BoardCommand::Whoami(a) => (A::Whoami, a.json),
         BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels }, a.json),
         BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id }, a.json),
-        BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.id }, a.json),
-        BoardCommand::Tasks(TasksCommand::Complete(a)) => (A::TaskComplete { id: a.id, result: a.result }, a.json),
-        BoardCommand::Tasks(TasksCommand::Release(a)) => (A::TaskRelease { id: a.id }, a.json),
+        BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.claim }, a.json),
+        BoardCommand::Tasks(TasksCommand::Complete(a)) => (A::TaskComplete { id: a.claim, result: a.result }, a.json),
+        BoardCommand::Tasks(TasksCommand::Release(a)) => (A::TaskRelease { id: a.claim }, a.json),
     };
     let read = matches!(action, A::Read { .. });
     let whoami = matches!(action, A::Whoami);
@@ -116,9 +125,9 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
     } else if whoami {
         println!("{} on {}", str_of(&data, "profile"), str_of(&data, "board"));
     } else {
-        // A write prints the id it made or touched, for the next command.
+        // A write prints what the next command names: a claim's reference, else the id it made or touched.
         let message = ["message", "task"].iter().map(|k| &data[k]).find(|m| m.is_object());
-        let id = message.map(|m| str_of(m, "id")).unwrap_or("");
+        let id = data["claim"].as_str().or(message.map(|m| str_of(m, "id"))).unwrap_or("");
         println!("{id}");
     }
     Ok(())

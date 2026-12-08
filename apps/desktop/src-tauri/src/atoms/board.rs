@@ -176,30 +176,34 @@ fn leaf(channel: &str) -> &str {
 /// an Atom to a new channel, since its name is how people mention it.
 fn wanted_channel(name: &str, current: Option<&str>, taken: &HashSet<String>) -> String {
     let base = slug(name);
-    if let Some(current) = current {
-        let l = leaf(current);
-        let suffixed = l
-            .strip_prefix(&base)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        if current.starts_with("atoms/") && (l == base || suffixed) {
+    if let Some(current) = current.filter(|c| c.starts_with("atoms/")) {
+        let leaf = leaf(current);
+        let n = leaf.rsplit_once('-').and_then(|(_, n)| n.parse::<usize>().ok()).filter(|n| *n >= 2);
+        // Recognized by the same formatting that made it, since a long base is cut to fit the suffix.
+        if leaf == base || n.is_some_and(|n| candidate(&base, n) == leaf) {
             return current.to_owned();
         }
     }
     let mut n = 1;
     loop {
-        let candidate = if n == 1 { base.clone() } else {
-            let tail = format!("-{n}");
-            let mut head = base.clone();
-            head.truncate(32 - tail.len());
-            format!("{}{tail}", head.trim_end_matches('-'))
-        };
-        let channel = format!("atoms/{candidate}");
+        let channel = format!("atoms/{}", candidate(&base, n));
         if !taken.contains(&channel) || current == Some(channel.as_str()) {
             return channel;
         }
         n += 1;
     }
+}
+
+/// The `n`th name for an Atom whose slug is `base`: the slug, then `<slug>-2`
+/// and on, the slug cut so the whole stays within 32 characters.
+fn candidate(base: &str, n: usize) -> String {
+    if n == 1 {
+        return base.to_owned();
+    }
+    let tail = format!("-{n}");
+    let mut head = base.to_owned();
+    head.truncate(32 - tail.len());
+    format!("{}{tail}", head.trim_end_matches('-'))
 }
 
 /// The channel an Atom holds on the board behind `on`, if Carbon made it there.
@@ -787,6 +791,9 @@ fn secret_kind(text: &str) -> Option<&'static str> {
 /// Who a `carbon board` call writes as: the Atom whose chat it came from, else `carbon`.
 struct Writer {
     profile: String,
+    /// The session the command came from, which owns the claims it makes.
+    /// An Atom reset mints a new session, so its old claims go out of reach.
+    holder: String,
     /// The Atom's private lines, for an Atom.
     private: Vec<PrivateLine>,
 }
@@ -795,8 +802,8 @@ async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> W
     let subjects = super::subjects(service).await;
     let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
     match atom {
-        Some(s) => Writer { profile: profile(s, Some(on)), private: private_lines(&super::private_files(service, &s.id).await) },
-        None => Writer { profile: PROFILE.to_owned(), private: vec![] },
+        Some(s) => Writer { profile: profile(s, Some(on)), holder: s.session_id.clone(), private: private_lines(&super::private_files(service, &s.id).await) },
+        None => Writer { profile: PROFILE.to_owned(), holder: session.unwrap_or("terminal").to_owned(), private: vec![] },
     }
 }
 
@@ -876,43 +883,79 @@ async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) 
         }
         A::TaskClaim { id } => {
             let claimed = atom.claim(&id).await?;
-            leases().insert((p.to_owned(), id), claimed.lease);
-            json!({ "task": claimed.task })
+            let claim = format!("{}@{}", claimed.task.id, claimed.lease.epoch);
+            leases().insert(ClaimKey::new(writer, &claim)?, claimed.lease);
+            json!({ "task": claimed.task, "claim": claim })
         }
-        A::TaskRenew { id } => {
-            atom.renew(&id, &lease(p, &id)?).await?;
-            json!({ "task": { "id": id }, "outcome": "renewed" })
+        A::TaskRenew { id: claim } => {
+            let (key, lease) = held(writer, &claim)?;
+            settle(&key, atom.renew(&key.task, &lease).await, false)?;
+            json!({ "task": { "id": key.task }, "claim": claim, "outcome": "renewed" })
         }
-        A::TaskComplete { id, result } => {
-            let held = lease(p, &id)?;
+        A::TaskComplete { id: claim, result } => {
+            let (key, lease) = held(writer, &claim)?;
             let result = result.unwrap_or_default();
             if !result.is_empty() {
                 guard(writer, &result)?;
-                checked_channel(b, &channel_of(b, &id).await?).await?;
+                checked_channel(b, &channel_of(b, &key.task).await?).await?;
             }
-            atom.complete(&id, &held, &result).await?;
-            leases().remove(&(p.to_owned(), id.clone()));
-            json!({ "task": { "id": id }, "outcome": "completed" })
+            settle(&key, atom.complete(&key.task, &lease, &result).await, true)?;
+            json!({ "task": { "id": key.task }, "outcome": "completed" })
         }
-        A::TaskRelease { id } => {
-            atom.release(&id, &lease(p, &id)?).await?;
-            leases().remove(&(p.to_owned(), id.clone()));
-            json!({ "task": { "id": id }, "outcome": "released" })
+        A::TaskRelease { id: claim } => {
+            let (key, lease) = held(writer, &claim)?;
+            settle(&key, atom.release(&key.task, &lease).await, true)?;
+            json!({ "task": { "id": key.task }, "outcome": "released" })
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
     })
 }
 
-/// The leases Atoms hold, by profile and task. A lease is the claim's proof,
-/// so it never leaves the server, and one Atom never finds another's. Kept in
-/// memory: an Atom's turn ends with the server, and its claim then lapses.
-fn leases() -> std::sync::MutexGuard<'static, HashMap<(String, String), Lease>> {
-    static LEASES: LazyLock<Mutex<HashMap<(String, String), Lease>>> = LazyLock::new(Mutex::default);
+/// One claim as the session that made it names it: `<task>@<epoch>`, the
+/// reference `tasks claim` prints and renew, complete and release take back.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ClaimKey {
+    holder: String,
+    profile: String,
+    task: String,
+    epoch: u64,
+}
+
+impl ClaimKey {
+    fn new(writer: &Writer, claim: &str) -> Result<Self> {
+        let (task, epoch) = claim
+            .split_once('@')
+            .and_then(|(t, e)| Some((t, e.parse().ok()?)))
+            .filter(|(t, _)| !t.is_empty())
+            .with_context(|| format!("Name the claim as `tasks claim` printed it, like 43@2, not {claim:?}."))?;
+        Ok(Self { holder: writer.holder.clone(), profile: writer.profile.clone(), task: task.to_owned(), epoch })
+    }
+}
+
+/// The leases Carbon holds for `carbon board` claims. A lease is the claim's
+/// proof, so it never leaves the server. Each is bound to the session, profile
+/// and claim that made it, so a later claim of the same task, an Atom reset or
+/// another Atom never reaches it. Kept in memory: a server restart ends the
+/// turns that held them, and the claims lapse.
+fn leases() -> std::sync::MutexGuard<'static, HashMap<ClaimKey, Lease>> {
+    static LEASES: LazyLock<Mutex<HashMap<ClaimKey, Lease>>> = LazyLock::new(Mutex::default);
     LEASES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn lease(profile: &str, id: &str) -> Result<Lease> {
-    leases().get(&(profile.to_owned(), id.to_owned())).cloned().with_context(|| format!("claim_not_held: {profile} holds no claim on #{id}"))
+fn held(writer: &Writer, claim: &str) -> Result<(ClaimKey, Lease)> {
+    let key = ClaimKey::new(writer, claim)?;
+    let lease = leases().get(&key).cloned().with_context(|| format!("claim_not_held: this session holds no claim {claim}"))?;
+    Ok((key, lease))
+}
+
+/// Forgets `key` once its claim is over: finished, or lost to Board. Only that
+/// claim goes, never a newer one on the same task.
+fn settle(key: &ClaimKey, result: Result<()>, finished: bool) -> Result<()> {
+    let lost = result.as_ref().err().and_then(crate::board::backend::reason) == Some("claim_lost");
+    if (finished && result.is_ok()) || lost {
+        leases().remove(key);
+    }
+    result
 }
 
 /// Posts a short copy of a handoff between two Atoms in the recipient's
@@ -934,7 +977,7 @@ pub(crate) async fn mirror_handoff(from_session: &str, to_session: &str, text: &
 
 async fn mirror(backend: &dyn Board, from: &Subject, to: &Subject, private: Vec<PrivateLine>, text: &str, id: &str) -> Result<()> {
     let Some(channel) = channel_on(to, ON).filter(|_| to.board.enabled) else { return Ok(()) };
-    let writer = Writer { profile: profile(from, Some(ON)), private };
+    let writer = Writer { profile: profile(from, Some(ON)), holder: from.session_id.clone(), private };
     if guard(&writer, text).is_err() || !may_post(backend, channel).await? {
         return Ok(());
     }
@@ -1030,6 +1073,11 @@ mod tests {
         assert_eq!(wanted_channel("Buildie", None, &taken), "atoms/buildie-2");
         assert_eq!(wanted_channel("Buildie", Some("atoms/buildie-2"), &taken), "atoms/buildie-2");
         assert_eq!(wanted_channel("Buildie", Some("atoms/buildie"), &taken), "atoms/buildie");
+        // A long name's fallback is cut to fit its suffix and still read as its own.
+        let long = "Abcdefghijklmnopqrstuvwxyzabcdefgh";
+        let cut = format!("atoms/{}", candidate(&slug(long), 2));
+        assert_eq!(wanted_channel(long, Some(&cut), &[cut.clone()].into()), cut);
+        assert_ne!(wanted_channel("Buildie", Some("atoms/buildie-x2"), &none), "atoms/buildie-x2");
         // A blank Atom names itself, and moves to the channel its name says.
         assert_eq!(wanted_channel("Reviewie", Some("atoms/new-atom"), &taken), "atoms/reviewie");
     }
@@ -1104,7 +1152,7 @@ mod tests {
         let lines = private_lines(&files);
         let shown: Vec<&str> = lines.iter().map(|l| l.shown.as_str()).collect();
         assert_eq!(shown, ["- Never push to main without the user saying so first.", "name: staging", "The user's staging database password rotates every Monday at 9.", "Lives in Lyon.", "PIN 4821"]);
-        let writer = Writer { profile: "buildie".into(), private: lines };
+        let writer = Writer { profile: "buildie".into(), holder: String::new(), private: lines };
         // Whole lines, however they are cased, punctuated or bulleted.
         assert!(guard(&writer, "fyi: the user's staging database password rotates every monday at 9.").is_err());
         assert!(guard(&writer, "Rule: never push to main without the user saying so first").is_err());
@@ -1121,7 +1169,7 @@ mod tests {
 
     #[test]
     fn credentials_never_go_up() {
-        let writer = Writer { profile: "carbon".into(), private: vec![] };
+        let writer = Writer { profile: "carbon".into(), holder: String::new(), private: vec![] };
         for secret in [
             "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "export OPENAI_API_KEY=\"sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa\"",
@@ -1150,7 +1198,7 @@ mod tests {
     use carbon_proto::BoardAction as A;
 
     fn writer(profile: &str) -> Writer {
-        Writer { profile: profile.into(), private: vec![] }
+        Writer { profile: profile.into(), holder: format!("s-{profile}"), private: vec![] }
     }
 
     fn post(channel: &str, text: &str) -> A {
@@ -1315,7 +1363,7 @@ mod tests {
 
         // A short memory fact stays off the board, on every writing path.
         let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
-        let remembering = Writer { profile: "buildie".into(), private: private.clone() };
+        let remembering = Writer { profile: "buildie".into(), holder: "s-buildie".into(), private: private.clone() };
         let root = first["message"]["id"].as_str().unwrap().to_owned();
         for action in [
             post("atoms/buildie", "Ada lives in Lyon"),
@@ -1354,20 +1402,86 @@ mod tests {
             .await
             .unwrap();
         let id = made["task"]["id"].as_str().unwrap().to_owned();
-        let claim = act(b, &writer("buildie"), A::TaskClaim { id: id.clone() }).await.unwrap();
-        assert!(!claim.to_string().contains("token"), "the claim's proof stays on the server: {claim}");
-        // Another Atom holds no claim on it, though Carbon keeps the proof for both.
-        for action in [A::TaskRenew { id: id.clone() }, A::TaskComplete { id: id.clone(), result: None }, A::TaskRelease { id: id.clone() }] {
+        let claimed = act(b, &writer("buildie"), A::TaskClaim { id: id.clone() }).await.unwrap();
+        assert!(!claimed.to_string().contains("token"), "the claim's proof stays on the server: {claimed}");
+        let claim = claimed["claim"].as_str().unwrap().to_owned();
+        assert!(claim.starts_with(&format!("{id}@")), "{claim}");
+        // Another Atom holds no claim on it, even naming the claim.
+        for action in [A::TaskRenew { id: claim.clone() }, A::TaskComplete { id: claim.clone(), result: None }, A::TaskRelease { id: claim.clone() }] {
             let e = act(b, &writer("reviewie"), action).await.unwrap_err();
             assert!(e.to_string().starts_with("claim_not_held"), "{e}");
         }
-        act(b, &writer("buildie"), A::TaskRenew { id: id.clone() }).await.unwrap();
-        let leak = A::TaskComplete { id: id.clone(), result: Some("token ghp_0123456789abcdefghij0123".into()) };
+        // A bare task id names no claim.
+        assert!(act(b, &writer("buildie"), A::TaskRenew { id: id.clone() }).await.unwrap_err().to_string().contains("like 43@2"));
+        act(b, &writer("buildie"), A::TaskRenew { id: claim.clone() }).await.unwrap();
+        let leak = A::TaskComplete { id: claim.clone(), result: Some("token ghp_0123456789abcdefghij0123".into()) };
         assert!(act(b, &writer("buildie"), leak).await.is_err(), "a task result is guarded too");
-        act(b, &writer("buildie"), A::TaskComplete { id: id.clone(), result: Some("Done: https://github.com/x/y/pull/2".into()) }).await.unwrap();
+        act(b, &writer("buildie"), A::TaskComplete { id: claim.clone(), result: Some("Done: https://github.com/x/y/pull/2".into()) }).await.unwrap();
         let task = b.thread(&id).await.unwrap().message.task.unwrap();
         assert_eq!(task["state"], "completed");
+        assert!(held(&writer("buildie"), &claim).is_err(), "a finished claim is forgotten");
         assert!(act(b, &writer("buildie"), A::TaskCreate { channel: "x".into(), text: "t".into(), labels: vec!["nolabel".into()] }).await.is_err());
+    }
+
+    /// A claim stays with the command that made it: a later claim of the same
+    /// task by the same Atom, or by its session after a reset, is never reached
+    /// by an older one, and a late finish of a lost claim forgets only that claim.
+    #[tokio::test]
+    async fn a_claim_stays_with_the_session_and_claim_that_made_it() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let mut subjects = vec![Subject::test("a", "Buildie")];
+        ensure_channels(b, &mut subjects, ON).await;
+        // Its own sessions: the lease store is one per process, shared by tests running at once.
+        let before = Writer { holder: "s-claims-before".into(), ..writer("buildie") };
+        let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![] }).await.unwrap();
+        let id = made["task"]["id"].as_str().unwrap().to_owned();
+
+        // The first claim lapses on the board while its session still has it.
+        let first = act(b, &before, A::TaskClaim { id: id.clone() }).await.unwrap()["claim"].as_str().unwrap().to_owned();
+        let (key, lease) = held(&before, &first).unwrap();
+        b.as_profile("buildie").release(&key.task, &lease).await.unwrap();
+
+        // The same Atom claims again: a new claim, the same profile, the same session.
+        let second = act(b, &before, A::TaskClaim { id: id.clone() }).await.unwrap()["claim"].as_str().unwrap().to_owned();
+        assert_ne!(first, second);
+        // A late finish of the lapsed claim is refused and forgets that claim alone.
+        let late = act(b, &before, A::TaskComplete { id: first.clone(), result: Some("late".into()) }).await.unwrap_err();
+        assert_eq!(crate::board::backend::reason(&late), Some("claim_lost"), "{late:#}");
+        assert!(held(&before, &first).is_err());
+        assert!(held(&before, &second).is_ok(), "the newer claim survives");
+
+        // After a reset the Atom has a new session: its old one can't reach the new
+        // session's claim, nor the new one the old.
+        let after = Writer { holder: "s-claims-after-reset".into(), ..writer("buildie") };
+        act(b, &before, A::TaskRelease { id: second.clone() }).await.unwrap();
+        let third = act(b, &after, A::TaskClaim { id: id.clone() }).await.unwrap()["claim"].as_str().unwrap().to_owned();
+        for claim in [&second, &third] {
+            let e = act(b, &before, A::TaskComplete { id: claim.clone(), result: None }).await.unwrap_err();
+            assert!(e.to_string().starts_with("claim_not_held"), "{e}");
+        }
+        assert!(act(b, &after, A::TaskRenew { id: second.clone() }).await.is_err());
+        act(b, &after, A::TaskComplete { id: third, result: Some("Rotated.".into()) }).await.unwrap();
+        assert_eq!(b.thread(&id).await.unwrap().message.task.unwrap()["state"], "completed");
+    }
+
+    /// A long name whose first channel stays refused keeps its fallback from
+    /// one pass to the next, so its profile and address never move.
+    #[tokio::test]
+    async fn a_long_names_fallback_channel_holds_across_passes() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let name = "Abcdefghijklmnopqrstuvwxyzabcdefgh";
+        let base = format!("atoms/{}", slug(name));
+        assert_eq!(slug(name).len(), 32);
+        grace(&s);
+        grant(&s, &base, &["read"]);
+        let mut subjects = vec![Subject::test("a", name)];
+        let first = ensure_channels(b, &mut subjects, ON).await;
+        let fallback = first[0].1.clone().unwrap();
+        assert_eq!(fallback, format!("atoms/{}", candidate(&slug(name), 2)));
+        assert!(ensure_channels(b, &mut subjects, ON).await.is_empty(), "a second pass keeps {fallback}");
+        assert_eq!(subjects[0].board.channel.as_deref(), Some(fallback.as_str()));
     }
 
     #[tokio::test]
