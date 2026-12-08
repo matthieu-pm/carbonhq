@@ -16,7 +16,6 @@ import TabStrip from "@/components/layout/TabStrip";
 import AgentBeam from "@/components/browser/AgentBeam";
 import Favicon, { hostOf } from "@/components/browser/Favicon";
 import GlobeFilledIcon from "@/components/icons/GlobeFilledIcon";
-import ShortcutKeys from "@/components/ShortcutKeys";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDragReorder } from "@/hooks/useDragReorder";
@@ -241,6 +240,9 @@ type PaneProps = {
   fullTabs: TerminalTab[];
   fullId?: string;
   controls: Ref<TerminalControls>;
+  /// Opens one full-view shell on mount, then calls back: how a New tab's
+  /// Terminal reaches a pane that was not mounted to take `addFull`.
+  openFull?: () => void;
   expandTerminal?: (tab: TerminalTab, hasSideShells: boolean) => void;
   onTerminalList: (tabs: TerminalTab[]) => void;
   contentHost: (node: HTMLDivElement | null) => void;
@@ -263,7 +265,7 @@ const LEAD: TabKey = "lead";
 export default function TerminalPane({
   sessionId, browserSession, rail, contentHost, terminals, views, selectedView, refresh,
   showView, expandView, closeView, showTerminal, hide, sideOpen, fullHost, fullTabs, fullId, controls, expandTerminal, onTerminalList,
-  lead,
+  openFull, lead,
 }: PaneProps) {
   // What the pane draws in `contentHost` rather than a shell.
   const viewing = !!selectedView || !!lead?.active;
@@ -356,6 +358,19 @@ export default function TerminalPane({
       if (mounted.current) setBusy(false);
     }
   }
+  // A ref, not the effect alone: a mount effect runs twice under StrictMode,
+  // and each run would open a shell.
+  const fullAsked = useRef(false);
+  useEffect(() => {
+    if (!openFull || fullAsked.current) return;
+    fullAsked.current = true;
+    void load(true, () => mounted.current, true).finally(() => {
+      fullAsked.current = false;
+      openFull();
+    });
+    // Once per request: the parent clears `openFull` when it is answered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!openFull]);
   useImperativeHandle(controls, () => ({
     addFull: () => { if (!busy) void load(true, () => mounted.current, true); },
     close: (id) => { if (!busy) void close(id); },
@@ -503,14 +518,11 @@ export default function TerminalPane({
               {lit?.kind === "browser" ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button type="button" aria-label="New tab" onClick={newBrowserTab} className={PLUS}>
+                    <button type="button" aria-label="New browser tab" onClick={newBrowserTab} className={PLUS}>
                       <Plus className="size-3.5" />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    New tab
-                    <ShortcutKeys ids={["browser.newTab"]} />
-                  </TooltipContent>
+                  <TooltipContent side="bottom">New browser tab</TooltipContent>
                 </Tooltip>
               ) : lit?.kind === "terminal" ? (
                 <Tooltip>
@@ -532,7 +544,6 @@ export default function TerminalPane({
                     <DropdownMenuItem onSelect={newBrowserTab}>
                       <GlobeFilledIcon className={MARK} />
                       Browser tab
-                      <ShortcutKeys ids={["browser.newTab"]} className="ml-auto shrink-0 pl-4" />
                     </DropdownMenuItem>
                     <DropdownMenuItem disabled={busy} onSelect={newTerminal}>
                       <TerminalOutline18 className="size-4 shrink-0 text-muted-foreground" />

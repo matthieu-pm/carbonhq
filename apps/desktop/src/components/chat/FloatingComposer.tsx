@@ -4,6 +4,7 @@ import { ChevronDown, MessageCircle, Minus } from "lucide-react";
 import AgentIcon from "@/components/AgentIcon";
 import Orb from "@/components/Orb";
 import SessionMenu, { type SessionActions } from "@/components/chat/SessionMenu";
+import { ChatBubbleOutline18 } from "@/components/icons/nucleo/ChatBubbleOutline18";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -43,11 +44,19 @@ export default function FloatingComposer({
   transcript,
   composer,
   canvas = false,
+  goToChat,
+  title,
 }: {
   canvas?: boolean;
+  /// Shown in place of the session's own title: an Atom's name.
+  title?: string;
+  /// Returns to the Chat tab; absent where there is no Chat tab to go to.
+  goToChat?: () => void;
   item: SessionIndexItem | null;
   busy: boolean;
-  actions: Omit<SessionActions, "onRename"> & { onRename: (title: string) => void };
+  /// Absent for an Atom's chat, whose menu only copies and opens its folder:
+  /// renaming, pinning, forking, settling or deleting it would undo the Atom.
+  actions?: Omit<SessionActions, "onRename"> & { onRename: (title: string) => void };
   /// Mounted only while the card is open.
   transcript?: () => ReactNode;
   composer: ReactNode;
@@ -78,14 +87,14 @@ export default function FloatingComposer({
           title={item.title}
           onDone={(title) => {
             setRenaming(false);
-            if (title && title !== item.title) actions.onRename(title);
+            if (title && title !== item.title) actions?.onRename(title);
           }}
         />
       ) : (
-        <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{item.title}</span>
+        <span className="pointer-events-none relative ml-1 min-w-0 truncate text-ui font-medium">{title ?? item.title}</span>
       )}
       {item && (
-        <SessionMenu item={item} busy={busy} actions={{ ...actions, onRename: () => setRenaming(true) }}>
+        <SessionMenu item={item} busy={busy} actions={actions && { ...actions, onRename: () => setRenaming(true) }}>
           <Button
             type="button"
             variant="ghost"
@@ -101,12 +110,14 @@ export default function FloatingComposer({
   );
   return <FloatingComposerCard heading={heading} busy={busy} transcript={item ? transcript : undefined} composer={composer}
     stored={stored} setStored={setStored} expanded={expanded} setExpanded={setExpanded}
-    hidden={hidden} setHidden={setHidden} session={item?.sessionId} canvas={canvas} />;
+    hidden={hidden} setHidden={setHidden} session={item?.sessionId} canvas={canvas} goToChat={goToChat} />;
 }
 
 export function FloatingComposerCard({
   heading, busy, transcript, composer, stored, setStored, expanded, setExpanded, hidden, setHidden, session, canvas = false,
+  goToChat,
 }: {
+  goToChat?: () => void;
   heading: ReactNode;
   busy: boolean;
   transcript?: () => ReactNode;
@@ -260,6 +271,15 @@ export function FloatingComposerCard({
           {heading}
           <span className="flex-1" />
           {busy && <Orb state="working" label="Working" size={16} className="pointer-events-none relative mr-1" />}
+          {/* Labelled, not an icon: the card's other way out of a tab is
+              folding the chat in, and this one is a different place. */}
+          {goToChat && (
+            <Button type="button" variant="ghost" size="xs" onClick={goToChat}
+              aria-label="Go to Chat" className="relative shrink-0 text-muted-foreground">
+              <ChatBubbleOutline18 className="size-3.5" />
+              Chat
+            </Button>
+          )}
           <span className="relative">
             <HeaderIconButton label="Minimise" onClick={() => setHidden(true)}>
               <Minus className="size-4" />

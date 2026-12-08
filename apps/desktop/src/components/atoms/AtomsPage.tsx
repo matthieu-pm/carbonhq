@@ -57,6 +57,9 @@ export type AtomsPageProps = {
   uncovered?: ReadonlySet<string>;
   chat: (atom: Atom) => ReactNode;
   composer: (atom: Atom) => ReactNode;
+  /// The session's floating card, holding the composer while a New tab, a
+  /// Page or an expanded tool fills the view.
+  floating?: (atom: Atom) => ReactNode;
   onOpenSession: (id: string) => void;
 };
 
@@ -98,7 +101,7 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, .
           <AtomList {...props} currentId={selectedId} active={active} />
         </SidebarFrame>
       </SlidingSidebar>
-      <div className="content-backdrop flex min-w-0 flex-1 flex-col">
+      <div className="content-backdrop relative flex min-w-0 flex-1 flex-col">
         <div ref={mainHost} className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", fullView && "flex-1")} />
         {error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
@@ -387,8 +390,11 @@ function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: Atom
             </div>
           </div>
         )}
-        <div className="atom-composer shrink-0">{props.composer(atom)}</div>
+        {visible && <div className="atom-composer shrink-0">{props.composer(atom)}</div>}
       </section>
+      {/* One composer at a time: off Chat it moves into the floating card,
+          inside the same conversation context, so its draft carries over. */}
+      {!visible && props.floating?.(atom)}
     </AtomConversation>
   );
 }

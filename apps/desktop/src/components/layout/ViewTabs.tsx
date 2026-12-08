@@ -4,9 +4,10 @@ import {
   ChatBubbleOvalLeftIcon,
 
 } from "@heroicons/react/16/solid";
-import { terminalView, terminalLabel, isTerminalView, type TerminalTab, type TerminalView } from "@/lib/sessionDock";
+import { terminalView, terminalLabel, type TerminalTab, type TerminalView } from "@/lib/sessionDock";
 import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
-import { Folder, Plus, X } from "lucide-react";
+import { Folder, X } from "lucide-react";
+import { PlusOutline18 } from "@/components/icons/nucleo/PlusOutline18";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 
 import AgentBeam from "@/components/browser/AgentBeam";
@@ -19,12 +20,6 @@ import Orb from "@/components/Orb";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import TabMenu from "@/components/browser/TabMenu";
 import { ContextMenuTrigger } from "@/components/ui/context-menu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +42,9 @@ import {
   usePendingTab,
 } from "@/lib/browser";
 import { useCanvasActivity } from "@/lib/canvasActivity";
+import { closeDocTab, docView, flushDoc, isDocView, useDocTabs, type DocView } from "@/lib/docTabs";
+import { PageOutline18 } from "@/components/icons/nucleo/PageOutline18";
+import { SlideshowOutline18 } from "@/components/icons/nucleo/SlideshowOutline18";
 import type { CanvasFile } from "@/lib/canvasFile";
 import { tabLabels } from "@/lib/fileTree";
 import {
@@ -63,7 +61,11 @@ import { cn } from "@/lib/utils";
 /// Which view fills the main column.
 export const VIEW_TABS = ["chat", "files", ...PANEL_TABS] as const;
 
-export type ViewTab = (typeof VIEW_TABS)[number] | TerminalView;
+/// One New tab of the row's; + and ⌘T each open another, as a browser's do.
+export type NewTabView = `newtab:${string}`;
+export const isNewTabView = (tab: string | null | undefined): tab is NewTabView => !!tab?.startsWith("newtab:");
+
+export type ViewTab = (typeof VIEW_TABS)[number] | TerminalView | NewTabView | DocView;
 
 /// The pointer crosses this row on its way to everything below it, so a
 /// tooltip waits for a hover that means it — the crew's own delay.
@@ -88,6 +90,34 @@ export function closeActiveTab(): boolean {
 }
 
 const fileTabs = new Set<string>();
+
+/// Each row's New tabs, in the order they were opened.
+const newTabs = new Map<string, NewTabView[]>();
+let newTabSerial = 0;
+/// A New tab that turned into something not on screen yet: the view still
+/// reads it until a terminal or a page arrives, and must not draw it back.
+const settling = new Map<string, NewTabView>();
+/// Where a New tab stood when it turned into something else, so whatever it
+/// became takes its slot even when that arrives a render or a round trip later
+/// (a terminal, a page).
+const heirSlots = new Map<string, { at: number; until: number }>();
+const rowListeners = new Set<() => void>();
+
+/// The New tab `view` is turning into a tool, a page or a file: it leaves the
+/// row, and the next tab to arrive takes its place — or `heir`, a tab already
+/// in the row, as a Page created before the New tab let go is.
+export function settleNewTab(sessionId: string, view: string | null, heir?: TabKey) {
+  const list = newTabs.get(sessionId) ?? [];
+  if (!isNewTabView(view) || !list.includes(view)) return;
+  newTabs.set(sessionId, list.filter((v) => v !== view));
+  settling.set(sessionId, view);
+  const order = orders.get(sessionId) ?? [];
+  const at = order.indexOf(view);
+  if (at !== -1 && heir && order.includes(heir)) {
+    orders.set(sessionId, order.filter((key) => key !== heir).map((key) => (key === view ? heir : key)));
+  } else if (at !== -1) heirSlots.set(sessionId, { at, until: Date.now() + 3000 });
+  for (const listener of rowListeners) listener();
+}
 
 /// Solid marks, the way a page's favicon is a filled mark rather than a line
 /// drawing, in the muted grey every icon here takes.
@@ -127,7 +157,7 @@ export type RowSiblings = { before: SiblingTab[]; after: SiblingTab[]; move: (ke
 /// diff, the browser's pages and the open files are all tabs of it, and any of
 /// them can be dragged anywhere. Files with nothing open keeps a stand-in tab
 /// so it can still be reached; the browser has none. ⌘1–⌘9 go by position, and +
-/// at the end opens a page.
+/// at the end, or ⌘T, opens the New tab, whose body the row's owner draws.
 ///
 /// **It never scrolls.** Tabs shrink together — the active one holds its full
 /// width, the rest give way to 100px and past that to an icon — so every tab
@@ -151,7 +181,7 @@ export default function ViewTabs({
   siblings,
   chatIcon,
   closeChat,
-  fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal, addTerminal,
+  fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal,
 }: {
   active?: boolean;
   /// Mid-turn: off Chat, the chat tab's icon says so, since the transcript
@@ -179,7 +209,6 @@ export default function ViewTabs({
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
   closeTerminal: (id: string) => void;
-  addTerminal: () => void;
   availableTools: readonly PanelTab[];
   openTool: (tab: PanelTab) => void;
   restoreTool: (tab: PanelTab) => void;
@@ -208,6 +237,10 @@ export default function ViewTabs({
   const { open: openFiles, active: activeFile } = useOpenFiles(sessionId);
   const files = filesEnabled ? openFiles : [];
   const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    rowListeners.add(bump);
+    return () => void rowListeners.delete(bump);
+  }, []);
   const fileLabels = tabLabels(files.map((f) => f.path));
 
   // The view on screen always has its tab, however it was reached — the Diff
@@ -223,11 +256,28 @@ export default function ViewTabs({
     }
     bump();
   };
+  // Drawn while lit, so a view reached any other way — an Atom's saved dock —
+  // still has its tab.
+  if (settling.get(sessionId) !== tab) settling.delete(sessionId);
+  let openNewTabs = newTabs.get(sessionId) ?? [];
+  if (isNewTabView(tab) && !openNewTabs.includes(tab) && !settling.has(sessionId)) {
+    openNewTabs = [...openNewTabs, tab];
+    newTabs.set(sessionId, openNewTabs);
+  }
   const newTab = () => {
-    if (repoTabs) openTool("browser");
-    else onChange("browser");
-    setPendingTab(sessionId, true);
+    const view: NewTabView = `newtab:${++newTabSerial}`;
+    newTabs.set(sessionId, [...(newTabs.get(sessionId) ?? []), view]);
+    onChange(view);
+    bump();
   };
+  const docs = useDocTabs(sessionId);
+  // Leaving a doc tab saves its editor, as leaving a Page in Spaces does.
+  const litDoc = useRef<DocView | null>(null);
+  useEffect(() => {
+    const last = litDoc.current;
+    litDoc.current = isDocView(tab) ? tab : null;
+    if (last && last !== tab) flushDoc(sessionId, last);
+  }, [tab, sessionId]);
   // From anywhere, whatever else is open: the chord every browser gives it.
   useHotkey("browser.newTab", newTab, { enabled: active });
 
@@ -247,6 +297,27 @@ export default function ViewTabs({
       rename,
     },
     ...(extraTab ? [extraTab] : []),
+    ...openNewTabs.map((view) => ({
+      key: view,
+      icon: <PlusOutline18 className="size-3.5 shrink-0 text-muted-foreground" />,
+      label: "New tab",
+      active: tab === view,
+      pick: () => onChange(view),
+      close: () => {
+        newTabs.set(sessionId, (newTabs.get(sessionId) ?? []).filter((v) => v !== view));
+        bump();
+      },
+    })),
+    ...docs.map((doc) => ({
+      key: docView(doc),
+      icon: doc.deck
+        ? <SlideshowOutline18 className="size-3.5 shrink-0 text-muted-foreground" />
+        : <PageOutline18 className="size-3.5 shrink-0 text-muted-foreground" />,
+      label: doc.title || (doc.deck ? "Untitled deck" : "Untitled"),
+      active: tab === docView(doc),
+      pick: () => onChange(docView(doc)),
+      close: () => closeDocTab(sessionId, docView(doc)),
+    })),
     ...fullTools.filter((view) => view !== "browser").map((view) => ({
       key: view,
       icon: view === "design" && designWorking
@@ -327,9 +398,14 @@ export default function ViewTabs({
   ];
 
   const byKey = new Map(present.map((item) => [item.key, item]));
-  const order = reconcile(orders.get(sessionId) ?? DEFAULT_ORDER, [
-    ...byKey.keys(),
-  ]);
+  const before0 = orders.get(sessionId) ?? DEFAULT_ORDER;
+  let order = reconcile(before0, [...byKey.keys()]);
+  const heir = heirSlots.get(sessionId);
+  if (heir) {
+    const arrived = order.find((key) => !before0.includes(key));
+    if (arrived) order = moveKey(order, arrived, Math.min(heir.at, order.length - 1));
+    if (arrived || Date.now() > heir.until) heirSlots.delete(sessionId);
+  }
   orders.set(sessionId, order);
   const items = order.map((key) => byKey.get(key)!);
   const asItem = (tab: SiblingTab): Item => ({ ...tab, key: `conv:${tab.key}`, active: false, sibling: true });
@@ -438,21 +514,6 @@ export default function ViewTabs({
     };
   });
 
-  const offer = [
-    ...(repoTabs ? availableTools.filter((view) => view !== "browser" && !fullTools.includes(view)).map((view) => ({
-      key: view, label: PANEL_LABELS[view], icon: <SessionToolIcon tab={view} />, add: () => openTool(view),
-    })) : []),
-    filesEnabled && !filesShown &&
-      files.length === 0 && {
-        key: "files",
-        icon: FOLDER,
-        label: "Files",
-        add: () => {
-          setFilesShown(true);
-          onChange("files");
-        },
-      },
-  ].filter((o) => !!o);
   const plusClass =
     "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground disabled:opacity-50";
 
@@ -483,54 +544,17 @@ export default function ViewTabs({
       ))}
       {/* Last, after every tab, where a browser keeps it. Past the items, so
           the drag hook leaves it alone. */}
-      {tab && isTerminalView(tab) ? (
-        <Tooltip delayDuration={TIP_DELAY}>
-          <TooltipTrigger asChild>
-            <button type="button" aria-label="New terminal" onClick={addTerminal} className={plusClass}>
-              <Plus className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">New terminal</TooltipContent>
-        </Tooltip>
-      ) : offer.length > 0 ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" aria-label="Add a tab" className={plusClass}>
-              <Plus className="size-3.5" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-auto min-w-40">
-            {offer.map((o) => (
-              <DropdownMenuItem key={o.key} onSelect={o.add}>
-                {o.icon}
-                {o.label}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuItem onSelect={repoTabs ? () => openTool("browser") : newTab}>
-              <GlobeFilledIcon className={MARK} />
-              Browser
-              <ShortcutKeys ids={["browser.newTab"]} className="ml-auto shrink-0 pl-4" />
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        <Tooltip delayDuration={TIP_DELAY}>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="New tab"
-              onClick={newTab}
-              className={plusClass}
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            New tab
-            <ShortcutKeys ids={["browser.newTab"]} />
-          </TooltipContent>
-        </Tooltip>
-      )}
+      <Tooltip delayDuration={TIP_DELAY}>
+        <TooltipTrigger asChild>
+          <button type="button" aria-label="New tab" onClick={newTab} className={plusClass}>
+            <PlusOutline18 className="size-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          New tab
+          <ShortcutKeys ids={["browser.newTab"]} />
+        </TooltipContent>
+      </Tooltip>
     </TabStrip>
   );
 }

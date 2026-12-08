@@ -3,10 +3,13 @@ import { useCallback, useEffect, useState } from "react";
 import { tabOrder, type PanelTab } from "@/components/RightPanel";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { isTerminalView, terminalView, type TerminalTab, type TerminalView } from "@/lib/sessionDock";
+import type { NewTabView } from "@/components/layout/ViewTabs";
+import type { DocView } from "@/lib/docTabs";
 
 export type AtomTool = "atom" | PanelTab;
 export type AtomPaneTab = AtomTool | "terminal";
-export type AtomMainTab = "chat" | AtomTool | TerminalView;
+/// New tabs and Pages fill the view only; neither docks in the side pane.
+export type AtomMainTab = "chat" | NewTabView | DocView | AtomTool | TerminalView;
 
 /// One Atom's main and side tabs, keyed by Atom even when its chat resets.
 export type AtomDock = {
@@ -63,7 +66,7 @@ export function showAtomTool(dock: AtomDock, tab: AtomPaneTab): AtomDock {
 }
 
 /// A link opened from the Atom's chat: its Browser, in the row when expanded
-/// there, else in the side pane — where ⌘T's blank tab lands.
+/// there, else in the side pane, beside the reader's chat.
 export function showAtomLink(dock: AtomDock): AtomDock {
   return showAtomTool(dock, "browser");
 }

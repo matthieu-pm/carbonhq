@@ -86,7 +86,7 @@ export const SHORTCUTS = [
   { id: "panel.tab.prev", label: "Previous side tab", group: "Panels and views", chord: k("[", { alt: true, code: "BracketLeft" }) },
   { id: "panel.tab.next", label: "Next side tab", group: "Panels and views", chord: k("]", { alt: true, code: "BracketRight" }) },
   { id: "panel.refresh", label: "Refresh panel or reload page", group: "Panels and views", chord: k("r") },
-  { id: "browser.newTab", label: "New browser tab", group: "Panels and views", chord: k("t") },
+  { id: "browser.newTab", label: "New tab", group: "Panels and views", chord: k("t") },
   { id: "doc.save", label: "Save doc", group: "Panels and views", chord: k("s") },
   { id: "subtab.prev", label: "Previous tab in the view or panel", group: "Panels and views", chord: k("ArrowLeft", { shift: true }) },
   { id: "subtab.next", label: "Next tab in the view or panel", group: "Panels and views", chord: k("ArrowRight", { shift: true }) },
