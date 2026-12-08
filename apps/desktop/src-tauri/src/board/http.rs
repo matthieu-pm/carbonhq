@@ -484,7 +484,7 @@ mod compat {
         let task_id = task["task"]["id"].as_str().unwrap().to_owned();
         let claimed = s.board.board.claim_ready("work/q", &[("step".into(), "fix".into())], Duration::ZERO).await.unwrap().unwrap();
         assert_eq!(claimed.task.id, task_id);
-        s.board.board.complete(&task_id, "built").await.unwrap();
+        s.board.board.complete(&task_id, &claimed.lease, "built").await.unwrap();
         let done = run(&s, &owner, &["read", &task_id]).await.unwrap();
         assert_eq!(done["message"]["task"]["state"], "completed", "{done}");
 

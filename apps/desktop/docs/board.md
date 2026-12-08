@@ -46,8 +46,9 @@ Everything lives in `<home>/board/` (mode 0700).
 - **`access.json`** holds grants, registered schemas and client tokens (stored
   as SHA-256 hashes).
 - **`attachments/`** holds uploaded files, up to 4 MB each.
-- **`carbon-claims.json`** holds the claim tokens Carbon's own worker holds, so
-  a restart can still complete or release them.
+- **Each worker run keeps its own claim** (epoch and token) in
+  `automations.json`, so a restart still finishes the task with that claim. Its
+  copy is dropped once settled, and never sent to the app.
 
 ## Who can read what
 
@@ -151,12 +152,28 @@ A worker trigger names a channel and at least one label.
 
 - While the automation is free, it claims the oldest ready task matching them,
   with a 5-minute lease, waiting on the log for one to become ready.
+- **A run works under its own claim, start to end.** The claim's epoch and
+  token go with the run, into renewal and settlement, and the board fences
+  every claim write on both. A run whose claim ended, by an expired lease or
+  a release, can't renew, finish, release or hold the claim that replaced it.
+  It gets `claim_lost`, and Carbon leaves the task alone.
 - While the run goes on, it renews the lease every 100 seconds. It stops on
   `claim_lost`. An expired lease is swept within 5 seconds.
-- A successful run completes the task with its result, cut to Board's
-  1,000-character task note. A failed, interrupted or cancelled run releases the
-  task, so it is ready again.
 - A task claimed while the automation cannot take it is released at once.
+
+How a run ends decides what happens to its task:
+
+1. **Success completes it**, with the run's result cut to Board's
+   1,000-character task note.
+2. **Stop holds it.** Someone pressing Stop does not want the work redone.
+   Carbon ends its claim and blocks the task, with the reason "Stopped in
+   Carbon". The block lives in the board's log, so it survives a restart, and
+   no worker claims a blocked task. The run reads "task #N is held until you
+   retry it", and **Retry task** on it unblocks the task. The next free worker
+   then claims it. Unblocking it on Board does the same.
+3. **Any other failure releases it to ready**, and the next claim picks it up
+   on its own. That includes a run the server lost by stopping mid-turn,
+   which nobody chose to stop. So does a lease that expires.
 
 ## Tests
 

@@ -342,12 +342,19 @@ function AutomationList({
                               {run.board && <BoardSource run={run} />}
                               {run.detail && <p className="break-words text-muted-foreground">{run.detail}</p>}
                             </div>
-                            {run.sessionId && (
-                              <Button size="sm" variant="ghost" onClick={() => onSession(run.sessionId!, server)}>
-                                Open session
-                                <ArrowUpRight />
-                              </Button>
-                            )}
+                            <div className="flex shrink-0 items-center gap-1">
+                              {run.board?.held && (
+                                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action("board_retry_task", run.id)}>
+                                  Retry task
+                                </Button>
+                              )}
+                              {run.sessionId && (
+                                <Button size="sm" variant="ghost" onClick={() => onSession(run.sessionId!, server)}>
+                                  Open session
+                                  <ArrowUpRight />
+                                </Button>
+                              )}
+                            </div>
                           </li>
                         ))}
                       </ul>

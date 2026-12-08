@@ -67,6 +67,8 @@ export type RunBoard = {
   settled: boolean;
   replyId: string | null;
   note: string | null;
+  /** Stopped, its task held on Board until Retry. */
+  held?: boolean;
 };
 export type Run = {
   id: string;

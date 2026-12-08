@@ -221,6 +221,13 @@ pub(crate) struct RunBoard {
     /// What happened on Board after the run, in words.
     #[serde(default)]
     pub note: Option<String>,
+    /// The claim this run works under, kept so settlement after a restart writes
+    /// with this claim and no later one. Never sent to the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<crate::board::backend::Lease>,
+    /// The run was stopped and its task held, until the user retries it.
+    #[serde(default)]
+    pub held: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -235,6 +242,9 @@ struct Run {
     detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     board: Option<RunBoard>,
+    /// Interrupted by the server going away, not by anyone pressing Stop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lost: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -406,6 +416,7 @@ impl State {
             },
             detail: reason.map(str::to_owned),
             board: None,
+            lost: false,
         });
         self.prune(id);
         Ok(job)
@@ -417,7 +428,8 @@ impl State {
 
     /// A run for one Board message or task: its prompt framed as untrusted
     /// content, and the message recorded on the run.
-    fn launch_board(&mut self, id: &str, message: &Message, link: &str, task: bool, now: Instant) -> Result<Job> {
+    fn launch_board(&mut self, id: &str, message: &Message, link: &str, lease: Option<&crate::board::backend::Lease>, now: Instant) -> Result<Job> {
+        let task = lease.is_some();
         let a = self.automation(id)?;
         let mut spec = a.spec.clone();
         spec.prompt = crate::board::trigger::frame(&spec.prompt, message, link, task);
@@ -440,7 +452,10 @@ impl State {
                 settled: false,
                 reply_id: None,
                 note: None,
+                lease: lease.cloned(),
+                held: false,
             }),
+            lost: false,
         });
         self.prune(id);
         Ok((spec, session))
@@ -466,7 +481,7 @@ impl State {
             state.handled.pop_front();
         }
         if !busy {
-            return Ok((Delivery::Launch, Some(self.launch_board(id, message, link, false, now)?)));
+            return Ok((Delivery::Launch, Some(self.launch_board(id, message, link, None, now)?)));
         }
         if state.queue.len() < QUEUE_CAP {
             state.queue.push(Queued { message: message.clone(), link: link.to_owned(), at: now });
@@ -492,7 +507,10 @@ impl State {
                 settled: true,
                 reply_id: None,
                 note: None,
+                lease: None,
+                held: false,
             }),
+            lost: false,
         });
         self.prune(id);
         Ok((Delivery::Overflow, None))
@@ -511,7 +529,7 @@ impl State {
             return Ok(None);
         };
         let next = state.queue.remove(0);
-        self.launch_board(id, &next.message, &next.link, false, now).map(Some)
+        self.launch_board(id, &next.message, &next.link, None, now).map(Some)
     }
 
     /// A task the worker claimed. `None` where it should not have: the automation
@@ -524,7 +542,7 @@ impl State {
         if !a.enabled || a.spec.board.as_ref().is_none_or(|t| t.mode != Mode::Worker) {
             return Ok(None);
         }
-        self.launch_board(id, &claimed.task, link, true, now).map(Some)
+        self.launch_board(id, &claimed.task, link, Some(&claimed.lease), now).map(Some)
     }
 
     /// Drops this automation's oldest finished runs past `KEPT_RUNS`. A running
@@ -706,16 +724,22 @@ async fn recover(state: &mut State) -> Result<bool> {
             .context("Run has no reserved session")?;
         (run.status, run.detail) = match first_turn(id).await {
             Ok((Some(status), detail)) => (status, detail),
-            Ok((None, _)) => (
-                Status::Interrupted,
-                Some("Server stopped before the turn finished.".into()),
-            ),
-            Err(error) => (
-                Status::Interrupted,
-                Some(format!(
-                    "Could not verify the turn after restart: {error:#}"
-                )),
-            ),
+            Ok((None, _)) => {
+                run.lost = true;
+                (
+                    Status::Interrupted,
+                    Some("Server stopped before the turn finished.".into()),
+                )
+            }
+            Err(error) => {
+                run.lost = true;
+                (
+                    Status::Interrupted,
+                    Some(format!(
+                        "Could not verify the turn after restart: {error:#}"
+                    )),
+                )
+            }
         };
         if store::get_session_index_item(id).await?.is_none() {
             run.session_id = None;
@@ -903,6 +927,9 @@ pub(crate) async fn list() -> Result<State, Fail> {
         {
             run.status = Status::NeedsApproval;
         }
+        if let Some(board) = &mut run.board {
+            board.lease = None;
+        }
     }
     Ok(view)
 }
@@ -1043,6 +1070,8 @@ pub(crate) struct Unsettled {
     pub trigger: Option<BoardTrigger>,
     pub board: RunBoard,
     pub succeeded: bool,
+    /// Someone stopped it: its task is held rather than given back.
+    pub stopped: bool,
     pub detail: Option<String>,
     pub session_id: Option<String>,
     pub title: String,
@@ -1063,6 +1092,7 @@ pub(crate) async fn unsettled() -> Vec<Unsettled> {
                 trigger: automation.and_then(|a| a.spec.board.clone()),
                 board,
                 succeeded: r.status == Status::Succeeded,
+                stopped: r.status == Status::Interrupted && !r.lost,
                 detail: r.detail.clone(),
                 session_id: r.session_id.clone(),
                 title: automation.map(|a| a.spec.name.clone()).unwrap_or_default(),
@@ -1072,15 +1102,31 @@ pub(crate) async fn unsettled() -> Vec<Unsettled> {
 }
 
 /// Records what Carbon did on Board after a run, so it is never done twice.
-pub(crate) async fn settled(run_id: &str, reply_id: Option<String>, note: Option<String>) -> Result<()> {
+pub(crate) async fn settled(run_id: &str, reply_id: Option<String>, note: Option<String>, held: bool) -> Result<()> {
     service()?
         .update(|s| {
             if let Some(board) = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()) {
                 board.settled = true;
                 board.reply_id = reply_id.or(board.reply_id.take());
                 board.note = note;
+                board.held = held;
+                // Spent: nothing after settlement may write with this claim.
+                board.lease = None;
             }
             Ok(())
+        })
+        .await
+}
+
+/// The task a stopped run held, and marks it no longer held: what Retry does
+/// before giving the task back on Board.
+pub(crate) async fn take_held(run_id: &str) -> Result<String> {
+    service()?
+        .update(|s| {
+            let board = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()).filter(|b| b.held).context("That run holds no task.")?;
+            board.held = false;
+            board.note = Some(format!("{} Retried.", board.note.as_deref().unwrap_or_default()).trim().to_owned());
+            Ok(board.message_id.clone())
         })
         .await
 }

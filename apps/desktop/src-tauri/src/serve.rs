@@ -1462,6 +1462,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_revoke_token(id: String) => crate::board::revoke_token(id).await;
         board_channel(channel: String) => crate::board::channel(channel).await;
         board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
+        board_retry_task(id: String) => crate::board::retry(id).await;
         atom_list() => crate::atoms::list().await;
         atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness) => crate::atoms::create(name, look, harness).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;

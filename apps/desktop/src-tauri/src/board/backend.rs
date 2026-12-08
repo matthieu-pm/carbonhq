@@ -7,9 +7,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
-    path::PathBuf,
-    sync::{Arc, Mutex},
+    collections::BTreeMap,
+    sync::Arc,
     time::Duration,
 };
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -117,10 +116,26 @@ pub(crate) struct Thread {
     pub replies: Vec<Message>,
 }
 
-/// What a claim answers: the task's root.
+/// One claim on a task: its epoch and token. A run carries its own from claim to
+/// settlement, so a run that lost its claim can never renew, finish or release the
+/// one that replaced it: the board fences every claim write on both.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Lease {
+    pub epoch: u64,
+    pub token: String,
+}
+
+impl Lease {
+    fn proof(&self) -> Value {
+        json!({ "epoch": self.epoch, "token": self.token })
+    }
+}
+
+/// What a claim answers: the task's root and the claim on it.
 #[derive(Clone, Debug)]
 pub(crate) struct Claimed {
     pub task: Message,
+    pub lease: Lease,
 }
 
 /// The `code` of a board's refusal anywhere in an error's chain, which is what a caller branches on.
@@ -190,19 +205,21 @@ pub(crate) trait Board: Send + Sync {
     async fn claim(&self, id: &str) -> Result<Claimed>;
     /// The oldest ready task in `path` carrying every label, waiting up to `wait` for one.
     async fn claim_ready(&self, path: &str, labels: &[(String, String)], wait: Duration) -> Result<Option<Claimed>>;
-    async fn renew(&self, id: &str) -> Result<()>;
-    async fn complete(&self, id: &str, result: &str) -> Result<()>;
-    async fn release(&self, id: &str) -> Result<()>;
+    /// Extends `lease` by [`LEASE_SECS`]. Refused `claim_lost` once it is not the task's claim.
+    async fn renew(&self, id: &str, lease: &Lease) -> Result<()>;
+    async fn complete(&self, id: &str, lease: &Lease, result: &str) -> Result<()>;
+    /// Gives the task back to `ready`, for whoever claims next.
+    async fn release(&self, id: &str, lease: &Lease) -> Result<()>;
+    /// Ends `lease` and holds the task as blocked, so no worker claims it until [`Board::retry`].
+    async fn hold(&self, id: &str, lease: &Lease, reason: &str) -> Result<()>;
+    /// Lets a held task be claimed again. A task no longer held is left as it is.
+    async fn retry(&self, id: &str) -> Result<()>;
 }
 
 /// Carbon Board in this process, written to as the owner's `carbon` profile.
 pub(crate) struct Native {
     engine: Arc<Engine>,
     caller: Caller,
-    /// The claims Carbon holds, by task, kept on disk so a restarted server
-    /// can still complete or release what it claimed before.
-    claims: Arc<Mutex<HashMap<String, (u64, String)>>>,
-    claims_path: PathBuf,
 }
 
 fn refused(e: BoardError) -> anyhow::Error {
@@ -215,36 +232,14 @@ fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 
 impl Native {
     pub fn new(engine: Arc<Engine>) -> Self {
-        let claims_path = engine.dir.join("carbon-claims.json");
-        let claims = std::fs::read(&claims_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let caller = Caller::new(engine.owner.clone(), Some(PROFILE.into()));
-        Native { engine, caller, claims: Arc::new(Mutex::new(claims)), claims_path }
+        Native { engine, caller }
     }
+}
 
-    fn keep_claim(&self, task: &Message, claim: &Value) {
-        let epoch = claim["epoch"].as_u64().unwrap_or(0);
-        let token = claim["token"].as_str().unwrap_or_default().to_owned();
-        self.keep(&task.id, Some((epoch, token)));
-    }
-
-    fn keep(&self, id: &str, claim: Option<(u64, String)>) {
-        let mut claims = self.claims.lock().unwrap_or_else(|e| e.into_inner());
-        match claim {
-            Some(c) => claims.insert(id.to_owned(), c),
-            None => claims.remove(id),
-        };
-        if let Ok(bytes) = serde_json::to_vec(&*claims) {
-            let _ = crate::store::write_private_atomic(&self.claims_path, &bytes);
-        }
-    }
-
-    fn proof(&self, id: &str) -> Value {
-        let claims = self.claims.lock().unwrap_or_else(|e| e.into_inner());
-        match claims.get(id) {
-            Some((epoch, token)) => json!({ "epoch": epoch, "token": token }),
-            None => json!({ "epoch": 0, "token": "" }),
-        }
-    }
+fn claimed(mut answer: Value) -> Result<Claimed> {
+    let lease: Lease = read(answer["claim"].take())?;
+    Ok(Claimed { task: read(answer["task"].take())?, lease })
 }
 
 #[async_trait]
@@ -258,12 +253,7 @@ impl Board for Native {
     }
 
     fn as_profile(&self, profile: &str) -> Box<dyn Board> {
-        Box::new(Native {
-            engine: self.engine.clone(),
-            caller: Caller::new(self.engine.owner.clone(), Some(profile.into())),
-            claims: self.claims.clone(),
-            claims_path: self.claims_path.clone(),
-        })
+        Box::new(Native { engine: self.engine.clone(), caller: Caller::new(self.engine.owner.clone(), Some(profile.into())) })
     }
 
     async fn channel_exists(&self, path: &str) -> Result<bool> {
@@ -339,42 +329,47 @@ impl Board for Native {
     }
 
     async fn claim(&self, id: &str) -> Result<Claimed> {
-        let mut answer = self.engine.claim(&self.caller, id, &json!({ "lease": LEASE_SECS })).map_err(refused)?;
-        let task: Message = read(answer["task"].take())?;
-        self.keep_claim(&task, &answer["claim"]);
-        Ok(Claimed { task })
+        claimed(self.engine.claim(&self.caller, id, &json!({ "lease": LEASE_SECS })).map_err(refused)?)
     }
 
     async fn claim_ready(&self, path: &str, labels: &[(String, String)], wait: Duration) -> Result<Option<Claimed>> {
         let label: serde_json::Map<String, Value> = labels.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let body = json!({ "channel": path, "label": label, "lease": LEASE_SECS, "wait": wait.as_secs_f64().min(300.0) });
-        let mut answer = self.engine.claim_ready(&self.caller, &body).await.map_err(refused)?;
+        let answer = self.engine.claim_ready(&self.caller, &body).await.map_err(refused)?;
         if answer["task"].is_null() {
             return Ok(None);
         }
-        let task: Message = read(answer["task"].take())?;
-        self.keep_claim(&task, &answer["claim"]);
-        Ok(Some(Claimed { task }))
+        claimed(answer).map(Some)
     }
 
-    async fn renew(&self, id: &str) -> Result<()> {
-        let mut body = self.proof(id);
+    async fn renew(&self, id: &str, lease: &Lease) -> Result<()> {
+        let mut body = lease.proof();
         body["lease"] = json!(LEASE_SECS);
         self.engine.by_claim(&self.caller, id, "renew", &body).map_err(refused)?;
         Ok(())
     }
 
-    async fn complete(&self, id: &str, result: &str) -> Result<()> {
-        let mut body = self.proof(id);
+    async fn complete(&self, id: &str, lease: &Lease, result: &str) -> Result<()> {
+        let mut body = lease.proof();
         body["result"] = json!(result);
         self.engine.by_claim(&self.caller, id, "complete", &body).map_err(refused)?;
-        self.keep(id, None);
         Ok(())
     }
 
-    async fn release(&self, id: &str) -> Result<()> {
-        self.engine.by_claim(&self.caller, id, "release", &self.proof(id)).map_err(refused)?;
-        self.keep(id, None);
+    async fn release(&self, id: &str, lease: &Lease) -> Result<()> {
+        self.engine.by_claim(&self.caller, id, "release", &lease.proof()).map_err(refused)?;
+        Ok(())
+    }
+
+    async fn hold(&self, id: &str, lease: &Lease, reason: &str) -> Result<()> {
+        let mut body = lease.proof();
+        body["reason"] = json!(reason);
+        self.engine.by_owner(&self.caller, id, "block", &body).map_err(refused)?;
+        Ok(())
+    }
+
+    async fn retry(&self, id: &str) -> Result<()> {
+        self.engine.by_owner(&self.caller, id, "unblock", &json!({})).map_err(refused)?;
         Ok(())
     }
 }
