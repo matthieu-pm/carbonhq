@@ -157,6 +157,9 @@ A worker trigger names a channel and at least one label.
   every claim write on both. A run whose claim ended, by an expired lease or
   a release, can't renew, finish, release or hold the claim that replaced it.
   It gets `claim_lost`, and Carbon leaves the task alone.
+- **A claim also names the profile that took it.** Writing with another
+  profile's claim, one Atom's from another or Carbon's own, answers
+  `claim_not_yours`, even holding the right epoch and token.
 - While the run goes on, it renews the lease every 100 seconds. It stops on
   `claim_lost`. An expired lease is swept within 5 seconds.
 - A task claimed while the automation cannot take it is released at once.

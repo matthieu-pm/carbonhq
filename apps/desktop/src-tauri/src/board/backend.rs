@@ -116,11 +116,16 @@ pub(crate) struct Thread {
     pub replies: Vec<Message>,
 }
 
-/// One claim on a task: its epoch and token. A run carries its own from claim to
-/// settlement, so a run that lost its claim can never renew, finish or release the
-/// one that replaced it: the board fences every claim write on both.
+/// One claim on a task: who took it, its epoch and its token. A run carries its own
+/// from claim to settlement, so a run that lost its claim can never renew, finish or
+/// release the one that replaced it: the board fences every claim write on epoch and
+/// token. The actor binds it to the profile that claimed, so one Atom can never write
+/// with another's claim either.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub(crate) struct Lease {
+    /// Filled in by the backend: a board's claim answer does not say who claimed.
+    #[serde(default)]
+    pub actor: String,
     pub epoch: u64,
     pub token: String,
 }
@@ -237,9 +242,20 @@ impl Native {
     }
 }
 
-fn claimed(mut answer: Value) -> Result<Claimed> {
-    let lease: Lease = read(answer["claim"].take())?;
-    Ok(Claimed { task: read(answer["task"].take())?, lease })
+impl Native {
+    fn claimed(&self, mut answer: Value) -> Result<Claimed> {
+        let mut lease: Lease = read(answer["claim"].take())?;
+        lease.actor = self.caller.actor_id();
+        Ok(Claimed { task: read(answer["task"].take())?, lease })
+    }
+
+    /// The claim proof to write with, once `lease` is this profile's own.
+    fn proof(&self, lease: &Lease) -> Result<Value> {
+        if lease.actor != self.caller.actor_id() {
+            return Err(refused(BoardError::new(403, "claim_not_yours", format!("that claim is {}'s, not {}'s", lease.actor, self.caller.actor_id()))));
+        }
+        Ok(lease.proof())
+    }
 }
 
 #[async_trait]
@@ -329,7 +345,7 @@ impl Board for Native {
     }
 
     async fn claim(&self, id: &str) -> Result<Claimed> {
-        claimed(self.engine.claim(&self.caller, id, &json!({ "lease": LEASE_SECS })).map_err(refused)?)
+        self.claimed(self.engine.claim(&self.caller, id, &json!({ "lease": LEASE_SECS })).map_err(refused)?)
     }
 
     async fn claim_ready(&self, path: &str, labels: &[(String, String)], wait: Duration) -> Result<Option<Claimed>> {
@@ -339,30 +355,30 @@ impl Board for Native {
         if answer["task"].is_null() {
             return Ok(None);
         }
-        claimed(answer).map(Some)
+        self.claimed(answer).map(Some)
     }
 
     async fn renew(&self, id: &str, lease: &Lease) -> Result<()> {
-        let mut body = lease.proof();
+        let mut body = self.proof(lease)?;
         body["lease"] = json!(LEASE_SECS);
         self.engine.by_claim(&self.caller, id, "renew", &body).map_err(refused)?;
         Ok(())
     }
 
     async fn complete(&self, id: &str, lease: &Lease, result: &str) -> Result<()> {
-        let mut body = lease.proof();
+        let mut body = self.proof(lease)?;
         body["result"] = json!(result);
         self.engine.by_claim(&self.caller, id, "complete", &body).map_err(refused)?;
         Ok(())
     }
 
     async fn release(&self, id: &str, lease: &Lease) -> Result<()> {
-        self.engine.by_claim(&self.caller, id, "release", &lease.proof()).map_err(refused)?;
+        self.engine.by_claim(&self.caller, id, "release", &self.proof(lease)?).map_err(refused)?;
         Ok(())
     }
 
     async fn hold(&self, id: &str, lease: &Lease, reason: &str) -> Result<()> {
-        let mut body = lease.proof();
+        let mut body = self.proof(lease)?;
         body["reason"] = json!(reason);
         self.engine.by_owner(&self.caller, id, "block", &body).map_err(refused)?;
         Ok(())

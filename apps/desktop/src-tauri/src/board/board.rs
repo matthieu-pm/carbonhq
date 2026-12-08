@@ -569,6 +569,17 @@ mod tests {
         assert_eq!(task.text, "Fix @[local:user:ada+buildie]");
         assert_eq!(atom.create_task("atoms/buildie", "Fix it", &Default::default(), "t1").await.unwrap().id, task.id);
         let claimed = atom.claim(&task.id).await.unwrap();
+        assert_eq!(claimed.lease.actor, "local:user:ada+buildie");
+        // Another Atom, or Carbon's own profile, holding this claim's proof still can't write with it.
+        let other = b.board.as_profile("triage");
+        for refused in [
+            other.renew(&task.id, &claimed.lease).await,
+            other.complete(&task.id, &claimed.lease, "not mine").await,
+            other.release(&task.id, &claimed.lease).await,
+            b.board.hold(&task.id, &claimed.lease, "not mine").await,
+        ] {
+            assert_eq!(reason(&refused.unwrap_err()), Some("claim_not_yours"));
+        }
         atom.renew(&task.id, &claimed.lease).await.unwrap();
         atom.complete(&task.id, &claimed.lease, "done").await.unwrap();
         let task = b.board.thread(&task.id).await.unwrap().message;
