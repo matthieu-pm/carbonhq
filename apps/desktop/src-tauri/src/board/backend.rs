@@ -161,7 +161,9 @@ pub(crate) trait Board: Send + Sync {
     #[allow(dead_code)]
     fn as_profile(&self, profile: &str) -> Box<dyn Board>;
     async fn channel_exists(&self, path: &str) -> Result<bool>;
-    /// Makes a channel only the owner reads.
+    /// Makes a channel only the owner reads, whatever grants its parents carry, or takes
+    /// one that already is. Refuses `channel_not_private` for one anyone else made, wrote
+    /// in or reads.
     async fn create_private_channel(&self, path: &str) -> Result<()>;
     /// Who besides the owner reads `path`, by name. Empty means private.
     async fn readers(&self, path: &str) -> Result<Vec<String>>;
@@ -269,8 +271,7 @@ impl Board for Native {
     }
 
     async fn create_private_channel(&self, path: &str) -> Result<()> {
-        // Every channel is the owner's alone until a grant opens it.
-        self.engine.create_channel(&self.caller, path).map_err(refused)?;
+        self.engine.create_private_channel(&self.caller, path).map_err(refused)?;
         Ok(())
     }
 

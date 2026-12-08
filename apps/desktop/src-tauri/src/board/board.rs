@@ -367,12 +367,17 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
 }
 
 /// Readies a trigger's channel before an automation is saved. A new channel is
-/// the owner's alone, as every channel is until a grant opens it.
+/// the owner's alone, closed to every grant on its parents. One that turned out
+/// shared is still listened to: posting there is decided by [`may_post`].
 pub(crate) async fn prepare(trigger: &Trigger) -> Result<()> {
     let trigger = trigger.clone().normalized()?;
     let board = board()?;
     if !board.channel_exists(&trigger.channel).await? {
-        board.create_private_channel(&trigger.channel).await?;
+        if let Err(e) = board.create_private_channel(&trigger.channel).await {
+            if backend::reason(&e) != Some("channel_not_private") {
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }
@@ -544,6 +549,51 @@ mod tests {
         atom.complete(&task.id, "done").await.unwrap();
         let task = b.board.thread(&task.id).await.unwrap().message;
         assert_eq!(task.task.unwrap()["state"], "completed");
+    }
+
+    #[tokio::test]
+    async fn a_private_channel_inherits_no_reader_and_adopts_only_what_is_the_owners_alone() {
+        let b = scratch::open();
+        let grace = super::access::Principal::guest("Grace").unwrap();
+        b.engine.issue(grace.clone(), "Grace").unwrap();
+        let as_grace = Caller::new(grace.clone(), None);
+        let grant = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "atoms/": ["read", "post"] } });
+        b.engine.create_grants(&b.user(), &[grant]).unwrap();
+        assert_eq!(b.board.readers("atoms/buildie").await.unwrap(), vec!["Grace"]);
+
+        // A grant on the parent opens nothing made private under it, now or after.
+        b.board.create_private_channel("atoms/buildie").await.unwrap();
+        assert!(b.board.readers("atoms/buildie").await.unwrap().is_empty());
+        let root = b.say("atoms/buildie", "only for the owner");
+        assert!(b.engine.thread(&as_grace, &root, None, None).is_err());
+        assert!(b.engine.post(&as_grace, &json!({ "channel": "atoms/buildie", "text": "let me in" })).is_err());
+
+        // A channel someone else made, or wrote in, is never adopted.
+        b.engine.post(&as_grace, &json!({ "channel": "atoms/grace", "text": "mine" })).unwrap();
+        let made_by_grace = b.board.create_private_channel("atoms/grace").await.unwrap_err();
+        assert_eq!(reason(&made_by_grace), Some("channel_not_private"));
+        b.say("atoms/shared", "owner first");
+        b.engine.post(&as_grace, &json!({ "channel": "atoms/shared", "text": "me too" })).unwrap();
+        let written_in = b.board.create_private_channel("atoms/shared").await.unwrap_err();
+        assert_eq!(reason(&written_in), Some("channel_not_private"));
+        assert!(b.engine.create_private_channel(&as_grace, "atoms/new").is_err());
+
+        // One the owner made and alone wrote in is adopted, and closed for good.
+        b.say("carbon/notes", "owner only");
+        b.board.create_private_channel("carbon/notes").await.unwrap();
+        let later = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "carbon/": ["read"] } });
+        b.engine.create_grants(&b.user(), &[later]).unwrap();
+        assert!(b.board.readers("carbon/notes").await.unwrap().is_empty());
+        // Read by someone already, it is refused rather than closed under them.
+        b.say("atoms/open", "owner only");
+        assert_eq!(reason(&b.board.create_private_channel("atoms/open").await.unwrap_err()), Some("channel_not_private"));
+
+        // Not even everyone's grant on `*` opens them, and taking one again changes nothing.
+        let everyone = json!({ "principals": [{ "kind": "everyone" }], "can": { "*": ["read"] } });
+        b.engine.create_grants(&b.user(), &[everyone]).unwrap();
+        assert!(b.board.readers("atoms/buildie").await.unwrap().is_empty());
+        assert!(b.board.readers("carbon/notes").await.unwrap().is_empty());
+        b.board.create_private_channel("atoms/buildie").await.unwrap();
     }
 
     #[tokio::test]

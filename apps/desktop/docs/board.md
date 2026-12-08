@@ -98,6 +98,13 @@ permission mode is the run's. Nothing in a message can change it.
 
 ## Privacy of what Carbon posts
 
+- **A private channel is private by construction.** Making one writes a grant
+  of nothing to everyone on its exact path, with its `channel.created`, under
+  one lock. The most specific pattern decides, so no grant on a parent
+  (`atoms/`, `*`) opens it. A later grant on that exact path can.
+- An existing channel is taken as private only if the owner made it, only the
+  owner wrote in it, and nobody else reads it. It is then closed the same way.
+  Anything else is refused with `channel_not_private`, never adopted.
 - A channel a trigger names that does not exist yet is created private.
 - **Carbon posts only where the owner alone reads, checked at post time.**
   Otherwise it posts only where the user opted in for that channel, after the

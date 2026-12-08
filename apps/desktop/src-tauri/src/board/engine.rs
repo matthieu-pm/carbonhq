@@ -199,6 +199,10 @@ pub struct Channel {
     pub last_index: u64,
     pub messages: u64,
     pub threads: u64,
+    /// The principal whose event made it: a `channel.created`, or the first post in it.
+    pub by: String,
+    /// Every principal that has posted in it.
+    pub authors: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -324,7 +328,8 @@ impl State {
         match record.kind.as_str() {
             "message.posted" => {
                 let message = posted_message(record);
-                let channel = self.channels.entry(message.channel.clone()).or_insert_with(|| Channel { path: message.channel.clone(), ..Default::default() });
+                let channel = self.channels.entry(message.channel.clone()).or_insert_with(|| Channel { path: message.channel.clone(), by: message.principal().to_owned(), ..Default::default() });
+                channel.authors.insert(message.principal().to_owned());
                 channel.last_index = index;
                 channel.messages += 1;
                 match message.re {
@@ -342,7 +347,8 @@ impl State {
             }
             "channel.created" => {
                 let path = str_of(p, "channel");
-                self.channels.entry(path.clone()).or_insert(Channel { path, ..Default::default() });
+                let by = p["by"]["principal"].as_str().unwrap_or_default().to_owned();
+                self.channels.entry(path.clone()).or_insert(Channel { path, by, ..Default::default() });
             }
             "actor.seen" => {
                 let id = str_of(p, "actor");
@@ -1001,6 +1007,66 @@ impl Engine {
         }
         let c = &state.channels[path];
         Ok((json!({ "path": c.path, "lastIndex": c.last_index, "messages": c.messages, "threads": c.threads }), created))
+    }
+
+    /// Makes `path` a channel only the owner reads, or takes one that already is, under one
+    /// lock. A new channel gets an exact-path grant to everyone of nothing before its
+    /// `channel.created`, so no grant on a parent (`atoms/`, `*`) ever opens it: the most
+    /// specific pattern decides. An existing channel is refused with `channel_not_private`
+    /// unless the owner made it, only the owner wrote in it, and nobody else reads it now.
+    /// Answers whether it was made.
+    pub fn create_private_channel(&self, caller: &Caller, path: &str) -> Answer<bool> {
+        if !valid_channel(path) {
+            return Err(BoardError::bad("path: invalid channel path"));
+        }
+        if caller.principal.id != self.owner.id {
+            return Err(BoardError::forbidden("only the board's owner makes a private channel"));
+        }
+        let mut state = self.lock();
+        let not_private = |why: String| BoardError::conflict("channel_not_private", format!("{path} {why}"));
+        let guests: Vec<Principal> = state.config.tokens.iter().map(|t| t.principal.clone()).filter(|p| !p.owner).collect();
+        let exists = state.channels.contains_key(path);
+        if let Some(c) = state.channels.get(path) {
+            if c.by != self.owner.id {
+                return Err(not_private(format!("was made by {}", c.by)));
+            }
+            if let Some(other) = c.authors.iter().find(|a| **a != self.owner.id) {
+                return Err(not_private(format!("has posts by {other}")));
+            }
+            let readers = super::access::readers(path, &state.config.grants, &guests);
+            if !readers.is_empty() {
+                return Err(not_private(format!("is read by {}", readers.join(", "))));
+            }
+        }
+        let closed_already = state.config.grants.iter().any(|g| g.principals == [super::access::Who::Everyone] && matches!(g.can.get(path), Some(super::access::Can::Some(c)) if c.is_empty()));
+        if exists && closed_already {
+            return Ok(false);
+        }
+        // The grant lands first: a crash before the channel leaves only a closed, empty path.
+        let before = state.config.clone();
+        state.config.next_grant += 1;
+        let closed = super::access::Grant {
+            id: format!("g{}", state.config.next_grant),
+            principals: vec![super::access::Who::Everyone],
+            can: [(path.to_owned(), super::access::Can::Some(vec![]))].into_iter().collect(),
+            by: Some(caller.actor_id()),
+            at: Some(now()),
+        };
+        state.config.grants.push(closed);
+        if let Err(e) = self.save_config(&state) {
+            state.config = before;
+            return Err(e);
+        }
+        if !exists {
+            let mut events: Vec<_> = self.seen(&state, caller).into_iter().collect();
+            events.push(("channel.created".into(), json!({ "channel": path, "by": caller.author() }), None));
+            self.append(&mut state, events)?;
+        }
+        let readers = super::access::readers(path, &state.config.grants, &guests);
+        if !readers.is_empty() {
+            return Err(not_private(format!("is read by {}", readers.join(", "))));
+        }
+        Ok(!exists)
     }
 
     pub fn actors(&self, ids: &[String]) -> Value {
