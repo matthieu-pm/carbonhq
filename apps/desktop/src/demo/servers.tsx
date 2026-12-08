@@ -16,6 +16,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "streamdown/styles.css";
 
+import type { BrowserTab } from "@/lib/browser";
 import type { ServerInfo } from "@/types/events";
 
 const query = new URLSearchParams(location.search);
@@ -115,6 +116,52 @@ if (query.get("remote")) {
   addRemote(query.get("remoteUrl") ?? "ws://127.0.0.1:7319", query.get("remote")!, query.get("remoteName") ?? "vps", "vps1");
 }
 
+/// A stand-in for the app's Chromium, which a page cannot embed: each
+/// session's tab list, reported as CEF reports it, so a link clicked here
+/// has a tab to land in and the strips show where it went. Pages draw nothing.
+const fakeTabs = new Map<string, BrowserTab[]>();
+let fakeTabId = 0;
+function fakeBrowser(cmd: string, a: Record<string, unknown>): { handled: boolean; value?: unknown } {
+  const sessionId = String(a.sessionId ?? "");
+  const tabs = fakeTabs.get(sessionId) ?? [];
+  const report = (next: BrowserTab[]) => {
+    fakeTabs.set(sessionId, next);
+    void emit("browser_tabs", { sessionId, tabs: next });
+  };
+  switch (cmd) {
+    case "browser_open": {
+      const url = String(a.url);
+      const title = url.replace(/^https?:\/\//, "");
+      const lit = tabs.find((t) => t.active);
+      if (lit && !a.newTab) {
+        report(tabs.map((t) => (t.active ? { ...t, url, title } : t)));
+      } else {
+        const tab: BrowserTab = { id: ++fakeTabId, url, title, favicon: "", loading: false, active: true, canGoBack: false, canGoForward: false, error: null };
+        report([...tabs.map((t) => ({ ...t, active: false })), tab]);
+      }
+      return { handled: true, value: null };
+    }
+    case "browser_tabs":
+      return { handled: true, value: tabs };
+    case "browser_activate":
+      report(tabs.map((t) => ({ ...t, active: t.id === a.id })));
+      return { handled: true, value: null };
+    case "browser_close": {
+      const at = tabs.findIndex((t) => t.id === a.id);
+      const rest = tabs.filter((t) => t.id !== a.id);
+      const next = tabs[at]?.active ? rest.map((t, i) => ({ ...t, active: i === Math.min(at, rest.length - 1) })) : rest;
+      report(next);
+      return { handled: true, value: null };
+    }
+    case "browser_layout":
+    case "browser_nav":
+    case "browser_devtools":
+      return { handled: true, value: null };
+    default:
+      return { handled: false };
+  }
+}
+
 mockConvertFileSrc("macos");
 /// The desktop bridge names its installation as the shells' owner, and a page
 /// with Tauri mocked is taken for that bridge, so the demo names one.
@@ -125,6 +172,8 @@ const withOwner = (cmd: string, args: Record<string, unknown> = {}) =>
 mockIPC(
   async (cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
+    const browser = fakeBrowser(cmd, a);
+    if (browser.handled) return browser.value;
     switch (cmd) {
       case "list_servers":
         return remotes.map((r) => r.info);
