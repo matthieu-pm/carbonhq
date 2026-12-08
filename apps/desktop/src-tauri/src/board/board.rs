@@ -274,21 +274,89 @@ async fn work(id: String, trigger: Trigger, board: Arc<Native>) {
 }
 
 /// Keeps a run's own claim while the run goes on, renewing at a third of the lease.
-/// Stops once the board says the claim is no longer this one.
+/// A claim the board ended stops the run: a run with no claim is working on what is
+/// now someone else's task. The loss is recorded first, so settlement posts nothing.
 async fn renew(board: Arc<Native>, task: String, lease: backend::Lease, session: String) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(backend::LEASE_SECS / 3)).await;
-        if !automations::running(&session).await {
-            break;
-        }
-        if let Err(error) = board.renew(&task, &lease).await {
+    let every = Duration::from_secs(backend::LEASE_SECS / 3);
+    if heartbeat(board.as_ref(), &task, &lease, every, || automations::running(&session)).await {
+        eprintln!("[board renew] task {task}: the claim ended, stopping the run");
+        if let Err(error) = automations::lose_lease(&session).await {
             eprintln!("[board renew] task {task}: {error:#}");
-            if backend::reason(&error) == Some("claim_lost") {
-                break;
+        }
+        if let Ok(service) = service() {
+            if let Err(error) = crate::session::manager().interrupt(&session, &service.sink).await {
+                eprintln!("[board renew] stopping {session}: {error:#}");
             }
         }
     }
     runtime().renewals.remove(&session);
+}
+
+/// Renews `lease` every `every` while `running` says the run goes on. Answers true
+/// once the board refuses it for good, the claim being over; a write the board
+/// could not make is tried again at the next beat.
+async fn heartbeat<F, Fut>(board: &dyn Board, task: &str, lease: &backend::Lease, every: Duration, running: F) -> bool
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    loop {
+        tokio::time::sleep(every).await;
+        if !running().await {
+            return false;
+        }
+        match board.renew(task, lease).await {
+            Ok(()) => {}
+            Err(error) if final_refusal(&error) => return true,
+            Err(error) => eprintln!("[board renew] task {task}: {error:#}"),
+        }
+    }
+}
+
+/// A refusal that settles the matter. `unavailable` is Board failing to write its
+/// log, which a later pass tries again.
+fn final_refusal(error: &anyhow::Error) -> bool {
+    backend::reason(error).is_some_and(|r| r != "unavailable")
+}
+
+/// The reason a stopped run's hold carries. It names the run, which is how a later
+/// pass tells that hold from anyone else's.
+fn hold_reason(run_id: &str) -> String {
+    format!("Stopped in Carbon (run {run_id}). Retry it from the automation to run it again.")
+}
+
+/// Whether `task` is still held by the hold `run_id` put on it, as Board says now.
+async fn held_by(board: &dyn Board, task: &str, run_id: &str) -> Result<bool> {
+    let thread = match board.thread(task).await {
+        Ok(thread) => thread,
+        Err(error) if final_refusal(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let t = thread.message.task.unwrap_or_default();
+    Ok(t["state"] == "blocked" && t["blocked"]["reason"].as_str() == Some(hold_reason(run_id).as_str()))
+}
+
+/// Holds a stopped run's task with its claim. Answers true when the task is held by
+/// this run, including by a hold written before a crash kept the run from saying so.
+async fn hold_task(board: &dyn Board, task: &str, lease: &backend::Lease, run_id: &str) -> Result<bool> {
+    match board.hold(task, lease, &hold_reason(run_id)).await {
+        Ok(()) => Ok(true),
+        Err(error) if final_refusal(&error) => held_by(board, task, run_id).await,
+        Err(error) => Err(error),
+    }
+}
+
+/// Lifts the hold `run_id` put on `task`, answering what became of it. Fails, and
+/// leaves the run's Retry in place, while Board cannot write.
+async fn lift_hold(board: &dyn Board, task: &str, run_id: &str) -> Result<&'static str> {
+    if !held_by(board, task, run_id).await? {
+        return Ok("The hold was already lifted on Board.");
+    }
+    match board.retry(task).await {
+        Ok(()) => Ok("Retried."),
+        Err(error) if final_refusal(&error) && !held_by(board, task, run_id).await? => Ok("The hold was already lifted on Board."),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether Carbon may post in `channel`: only the owner reads it, as its grants
@@ -307,12 +375,26 @@ async fn settle_all() {
             eprintln!("[board settle] run {}: {error:#}", run.run_id);
         }
     }
+    // A hold lifted on Board, or by a Retry whose own record never landed, frees its run.
+    let Ok(board) = board() else { return };
+    for (run_id, task) in automations::held_runs().await {
+        match held_by(board.as_ref(), &task, &run_id).await {
+            Ok(false) => {
+                if let Err(error) = automations::unheld(&run_id, "The hold was lifted on Board.").await {
+                    eprintln!("[board settle] run {run_id}: {error:#}");
+                }
+            }
+            Ok(true) => {}
+            Err(error) => eprintln!("[board settle] run {run_id}: {error:#}"),
+        }
+    }
 }
 
 /// Answers on the board for one finished run, with that run's own claim: completes
 /// its task on success, holds it when someone stopped the run, and releases it on any
-/// other failure. Replies in its thread where the automation asks. Refusals are
-/// recorded and the run settled; anything else is retried on the next pass.
+/// other failure. Replies in its thread where the automation asks. A run whose claim
+/// the board ended posts nothing. Refusals are recorded and the run settled; a write
+/// Board could not make is retried on the next pass.
 async fn settle(run: &automations::Unsettled) -> Result<()> {
     let board = board()?;
     let b = &run.board;
@@ -329,7 +411,10 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
     let mut notes = Vec::new();
     let mut reply_id = None;
 
-    if wants_reply && (run.succeeded || run.detail.is_some()) {
+    if run.lease_lost {
+        notes.push(format!("The board ended the claim on task #{} while the run went on, so Carbon stopped the run and posted nothing.", b.message_id));
+    }
+    if wants_reply && !run.lease_lost && (run.succeeded || run.detail.is_some()) {
         if !allowed {
             notes.push(format!("Did not reply: others can read {}. Allow posting there in the automation.", b.channel));
         } else {
@@ -339,7 +424,7 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
                     notes.push(format!("Replied in the thread (#{}).", message.id));
                     reply_id = Some(message.id);
                 }
-                Err(e) if backend::reason(&e).is_some() => notes.push(format!("Reply refused: {e}")),
+                Err(e) if final_refusal(&e) => notes.push(format!("Reply refused: {e}")),
                 Err(e) => return Err(e),
             }
         }
@@ -349,7 +434,7 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
     if let (true, None) = (b.task, &b.lease) {
         notes.push(format!("Carbon kept no claim on task #{}, so it left the task for its lease to run out.", b.message_id));
     }
-    if let (true, Some(lease)) = (b.task, &b.lease) {
+    if let (true, Some(lease), false) = (b.task, &b.lease, run.lease_lost) {
         let outcome = if run.succeeded {
             let note = if allowed {
                 trigger::fit(&result, trigger::TASK_NOTE_LIMIT, if reply_id.is_some() { "the reply in this thread" } else { &rest_at })
@@ -358,10 +443,12 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
             };
             board.complete(&b.message_id, lease, &note).await.map(|()| format!("Completed task #{}.", b.message_id))
         } else if run.stopped {
-            let reason = "Stopped in Carbon. Retry it from the automation to run it again.";
-            let answer = board.hold(&b.message_id, lease, reason).await;
-            held = answer.is_ok();
-            answer.map(|()| format!("Stopped: task #{} is held until you retry it.", b.message_id))
+            held = hold_task(board.as_ref(), &b.message_id, lease, &run.run_id).await?;
+            if held {
+                Ok(format!("Stopped: task #{} is held until you retry it.", b.message_id))
+            } else {
+                Ok(format!("Stopped. Task #{} had moved on before Carbon could hold it, so it was left as it is.", b.message_id))
+            }
         } else {
             board.release(&b.message_id, lease).await.map(|()| format!("Released task #{}.", b.message_id))
         };
@@ -370,22 +457,19 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
             Err(e) if backend::reason(&e) == Some("claim_lost") => {
                 notes.push(format!("The claim on task #{} ended before the run did, so Carbon left it as it is.", b.message_id))
             }
-            Err(e) if backend::reason(&e).is_some() => notes.push(format!("Task #{}: {e}", b.message_id)),
+            Err(e) if final_refusal(&e) => notes.push(format!("Task #{}: {e}", b.message_id)),
             Err(e) => return Err(e),
         }
     }
     automations::settled(&run.run_id, reply_id, (!notes.is_empty()).then(|| notes.join(" ")), held).await
 }
 
-/// Gives back the task a stopped run held, so the worker can claim it again.
+/// Gives back the task a stopped run held, so the worker can claim it again. The
+/// run keeps its Retry until Board shows that run's hold gone.
 pub(crate) async fn retry(run_id: String) -> Result<(), Fail> {
-    let task = automations::take_held(&run_id).await?;
-    if let Err(e) = board()?.retry(&task).await {
-        // A task someone already took back, finished or canceled is not held any more.
-        if backend::reason(&e).is_none() {
-            return Err(e.into());
-        }
-    }
+    let task = automations::held_task(&run_id).await?;
+    let note = lift_hold(board()?.as_ref(), &task, &run_id).await?;
+    automations::unheld(&run_id, note).await?;
     SETTLE.notify_one();
     Ok(())
 }
@@ -751,6 +835,80 @@ mod tests {
         let lease = reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
         reopened.release(&failed, &lease).await.unwrap();
         assert_eq!(reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().task.id, failed);
+    }
+
+    #[tokio::test]
+    async fn a_hold_survives_a_failed_write_and_a_restart_between_writes_and_keeps_retry_until_lifted() {
+        use super::{held_by, hold_task, lift_hold};
+        let b = scratch::open();
+        let fixes = vec![("step".to_owned(), "fix".to_owned())];
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+
+        // Board cannot write: settlement fails, to be tried again, and the claim stands.
+        b.engine.fail_writes(true);
+        let failed = hold_task(&b.board, &id, &lease, "run-1").await.unwrap_err();
+        assert_eq!(reason(&failed), Some("unavailable"));
+        assert_eq!(state(&b, &id), "claimed");
+        b.engine.fail_writes(false);
+        assert!(hold_task(&b.board, &id, &lease, "run-1").await.unwrap());
+
+        // The hold landed but the run never recorded it. The next pass writes with a spent
+        // claim, and Board's own record of this run's hold answers for it, after a reopen too.
+        let engine = std::sync::Arc::new(super::engine::Engine::open(&b.dir, scratch::owner()).unwrap());
+        let reopened = super::backend::Native::new(engine.clone());
+        assert!(hold_task(&reopened, &id, &lease, "run-1").await.unwrap(), "the restarted run still holds it");
+        assert!(!held_by(&reopened, &id, "run-2").await.unwrap(), "another run's settlement does not");
+
+        // Retry while Board cannot write keeps the hold, so the run keeps its Retry.
+        engine.fail_writes(true);
+        assert_eq!(reason(&lift_hold(&reopened, &id, "run-1").await.unwrap_err()), Some("unavailable"));
+        assert!(held_by(&reopened, &id, "run-1").await.unwrap());
+        engine.fail_writes(false);
+        assert_eq!(lift_hold(&reopened, &id, "run-1").await.unwrap(), "Retried.");
+        assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "ready");
+        // The Retry's own record failed to save: a second one finds the hold gone and says so.
+        assert_eq!(lift_hold(&reopened, &id, "run-1").await.unwrap(), "The hold was already lifted on Board.");
+
+        // A task that moved on before the stopped run could hold it is left as it is.
+        let fresh = reopened.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+        reopened.complete(&id, &fresh, "done").await.unwrap();
+        assert!(!hold_task(&reopened, &id, &lease, "run-3").await.unwrap());
+        assert_eq!(reopened.thread(&id).await.unwrap().message.task.unwrap()["state"], "completed");
+    }
+
+    #[tokio::test]
+    async fn the_heartbeat_ends_a_run_whose_claim_was_canceled_and_rides_out_a_failed_write() {
+        use super::heartbeat;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let b = scratch::open();
+        let fixes = vec![("step".to_owned(), "fix".to_owned())];
+        let beat = Duration::from_millis(20);
+        let id = task(&b, "fix the login loop", "step=fix").await;
+        let lease = b.board.claim_ready("t/w", &fixes, Duration::ZERO).await.unwrap().unwrap().lease;
+
+        // A write Board could not make is no loss: the run goes on until it ends by itself.
+        b.engine.fail_writes(true);
+        let beats = AtomicUsize::new(0);
+        let lost = heartbeat(&b.board, &id, &lease, beat, || async { beats.fetch_add(1, Ordering::SeqCst) < 3 }).await;
+        assert!(!lost);
+        b.engine.fail_writes(false);
+        assert_eq!(state(&b, &id), "claimed");
+
+        // The owner cancels the task mid-run: the next beat finds the claim over.
+        let running = tokio::spawn({
+            let engine = b.engine.clone();
+            let (id, lease) = (id.clone(), lease.clone());
+            async move {
+                let board = super::backend::Native::new(engine);
+                heartbeat(&board, &id, &lease, beat, || async { true }).await
+            }
+        });
+        tokio::time::sleep(beat * 3).await;
+        assert!(!running.is_finished(), "a live claim keeps beating");
+        b.engine.by_owner(&b.user(), &id, "cancel", &json!({ "reason": "no longer needed" })).unwrap();
+        let lost = tokio::time::timeout(Duration::from_secs(5), running).await.expect("the heartbeat noticed").unwrap();
+        assert!(lost);
     }
 
     #[tokio::test]

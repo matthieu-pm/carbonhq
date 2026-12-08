@@ -160,8 +160,15 @@ A worker trigger names a channel and at least one label.
 - **A claim also names the profile that took it.** Writing with another
   profile's claim, one Atom's from another or Carbon's own, answers
   `claim_not_yours`, even holding the right epoch and token.
-- While the run goes on, it renews the lease every 100 seconds. It stops on
-  `claim_lost`. An expired lease is swept within 5 seconds.
+- While the run goes on, it renews the lease every 100 seconds. An expired
+  lease is swept within 5 seconds.
+- **A run that loses its claim is stopped.** Any refusal of a renewal but
+  `unavailable` means the claim is over: expired, canceled, or taken by
+  someone else. Carbon records the loss, then interrupts the agent. That is
+  not a Stop, so nothing is held. The run reads Failed whatever its turn
+  said, posts no reply and leaves the task alone, since it now belongs to
+  whoever claimed it next. `unavailable`, Board failing to write, is retried
+  at the next beat.
 - A task claimed while the automation cannot take it is released at once.
 
 How a run ends decides what happens to its task:
@@ -169,22 +176,43 @@ How a run ends decides what happens to its task:
 1. **Success completes it**, with the run's result cut to Board's
    1,000-character task note.
 2. **Stop holds it.** Someone pressing Stop does not want the work redone.
-   Carbon ends its claim and blocks the task, with the reason "Stopped in
-   Carbon". The block lives in the board's log, so it survives a restart, and
-   no worker claims a blocked task. The run reads "task #N is held until you
-   retry it", and **Retry task** on it unblocks the task. The next free worker
-   then claims it. Unblocking it on Board does the same.
+   Stop in the app and `carbon session stop` write that intent onto the run
+   *before* the interrupt goes out, so it survives the server going down.
+   Carbon then ends its claim and blocks the task, with the reason "Stopped in
+   Carbon (run <id>)". The block lives in the board's log, so it survives a
+   restart, and no worker claims a blocked task. The run reads "task #N is
+   held until you retry it", and **Retry task** on it unblocks the task. The
+   next free worker then claims it. Unblocking it on Board does the same.
 3. **Any other failure releases it to ready**, and the next claim picks it up
-   on its own. That includes a run the server lost by stopping mid-turn,
-   which nobody chose to stop. So does a lease that expires.
+   on its own. An agent whose process died and a run the server lost mid-turn
+   both end as interrupted, but nobody asked for either, so both release. So
+   does a lease that expires.
+
+**Every Board write after a run can be retried, and the hold names its run.**
+Settlement retries a write Board answered `unavailable` on the next pass,
+and a reply carries a key, so it posts once. The run's id in the hold's
+reason is how Carbon tells its own hold from anyone else's:
+
+- Settlement interrupted after the hold landed retries with a spent claim.
+  Board refuses it, Carbon finds its own hold on the task, and the run still
+  reads held.
+- Retry lifts the hold first and clears the run's Retry only after. A failed
+  write leaves both in place. A hold already gone, lifted on Board or by a
+  Retry whose record never saved, clears it, and every settle pass checks
+  held runs for that.
+- Run history keeps only the newest runs, but never drops a held run or one
+  that still owes Board an answer.
 
 ## Tests
 
 `cargo test board::` runs against Carbon Board in a temp dir. It covers private
 channels and grants; label, mention, kind and schema filters; claim, renew,
 complete, release and an expired lease; the reply cap and idempotent replies;
-restart and a torn last line. `automations::tests` covers the queue and
-overflow.
+restart and a torn last line; a hold surviving a failed write and a restart
+between writes; and the renewal heartbeat ending on a canceled claim.
+`automations::tests` covers the queue and overflow, Stop against a crashed
+agent before and after a restart, a lost claim, and history keeping held
+runs.
 
 `board::http::compat` runs Board's own `vb` CLI (the `@vercel/board` dev
 dependency) against Carbon Board's HTTP API: whoami, post, reply, read, `wait`,

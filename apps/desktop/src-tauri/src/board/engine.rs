@@ -807,6 +807,17 @@ impl Engine {
         Ok(Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner })
     }
 
+    /// Makes every write fail as a full disk would, or lets them through again.
+    #[cfg(test)]
+    pub(crate) fn fail_writes(&self, fail: bool) {
+        let mut state = self.lock();
+        state.file = if fail {
+            None
+        } else {
+            Some(std::fs::OpenOptions::new().append(true).open(self.dir.join("log.jsonl")).unwrap())
+        };
+    }
+
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
