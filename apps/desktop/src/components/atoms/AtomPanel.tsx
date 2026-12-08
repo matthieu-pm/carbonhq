@@ -164,7 +164,7 @@ function ChannelLine({ channel, access }: { channel: string; access: ChannelAcce
       </p>
       {access.state === "shared" && (
         <p role="status" className="text-amber-600 dark:text-amber-400">
-          Not private: {access.others.join(", ")} can read it or wrote in it. The Atom posts here only if you allow it on Board.
+          Not private: {access.others.join(", ")} can read it. The Atom posts here only if you allow it on Board.
         </p>
       )}
       {access.state === "unknown" && <p className="text-muted-foreground">Couldn't check who can read it.</p>}

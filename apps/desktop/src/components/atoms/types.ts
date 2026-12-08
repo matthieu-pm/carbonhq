@@ -47,7 +47,7 @@ export type AtomBoard = {
   enabled: boolean;
   /** Null until the channel is made, and while Board is off. */
   channel: string | null;
-  /** Who besides the user reads the channel or wrote in it. Null when the board couldn't say. */
+  /** Who besides the user reads the channel. Null when the board couldn't say. */
   others?: string[] | null;
   follows: string[];
   /** What it posts as. */

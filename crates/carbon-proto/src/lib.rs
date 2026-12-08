@@ -255,15 +255,13 @@ pub enum BoardAction {
         #[serde(default)]
         labels: Vec<String>,
     },
+    /// Holds for Board's fixed lease, five minutes.
     TaskClaim {
         id: String,
-        #[serde(default)]
-        lease: Option<String>,
     },
+    /// Holds for Board's fixed lease, five minutes.
     TaskRenew {
         id: String,
-        #[serde(default)]
-        lease: Option<String>,
     },
     TaskComplete {
         id: String,

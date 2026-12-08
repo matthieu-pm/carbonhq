@@ -23,10 +23,10 @@ pub enum BoardCommand {
 pub enum TasksCommand {
     /// Post a task: a message that one worker claims and completes.
     Create(Post),
-    /// Hold a task so nobody else works it, for a lease.
-    Claim(Claim),
-    /// Hold a claimed task for another lease.
-    Renew(Claim),
+    /// Hold a task so nobody else works it, for five minutes.
+    Claim(Target),
+    /// Hold a claimed task for five more minutes.
+    Renew(Target),
     /// Mark a claimed task done, with a short result.
     Complete(Complete),
     /// Give a claimed task back, unfinished.
@@ -67,16 +67,6 @@ pub struct Read {
 }
 
 #[derive(Args)]
-pub struct Claim {
-    id: String,
-    /// How long to hold it, like `5m`. Defaults to the board's.
-    #[arg(long)]
-    lease: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Args)]
 pub struct Complete {
     id: String,
     /// What was done: a summary and links.
@@ -107,8 +97,8 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
         BoardCommand::Read(a) => (A::Read { target: a.target, limit: a.limit }, a.json),
         BoardCommand::Whoami(a) => (A::Whoami, a.json),
         BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels }, a.json),
-        BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id, lease: a.lease }, a.json),
-        BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.id, lease: a.lease }, a.json),
+        BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id }, a.json),
+        BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.id }, a.json),
         BoardCommand::Tasks(TasksCommand::Complete(a)) => (A::TaskComplete { id: a.id, result: a.result }, a.json),
         BoardCommand::Tasks(TasksCommand::Release(a)) => (A::TaskRelease { id: a.id }, a.json),
     };

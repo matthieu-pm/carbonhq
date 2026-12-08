@@ -56,7 +56,7 @@ describe("channelAccess", () => {
     expect(channelAccess({ others: [] })).toEqual({ state: "private" });
   });
 
-  it("names who else reads or wrote", () => {
+  it("names who else reads it", () => {
     expect(channelAccess({ others: ["Grace"] })).toEqual({ state: "shared", others: ["Grace"] });
   });
 
