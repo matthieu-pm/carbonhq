@@ -198,7 +198,7 @@ impl Native {
     pub fn new(engine: Arc<Engine>) -> Self {
         let claims_path = engine.dir.join("carbon-claims.json");
         let claims = std::fs::read(&claims_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let caller = Caller { principal: engine.owner.clone(), profile: Some(PROFILE.into()) };
+        let caller = Caller::new(engine.owner.clone(), Some(PROFILE.into()));
         Native { engine, caller, claims: Mutex::new(claims), claims_path }
     }
 
@@ -248,7 +248,7 @@ impl Board for Native {
 
     async fn follow(&self, path: &str, filters: &Filters, after: &str) -> Result<Follow> {
         let engine = self.engine.clone();
-        let caller = Caller { principal: self.engine.owner.clone(), profile: None };
+        let caller = Caller::new(self.engine.owner.clone(), None);
         let f = EngineFilters {
             channel: Some(path.to_owned()),
             label: filters.labels.iter().map(|(k, v)| format!("{k}={v}")).collect(),

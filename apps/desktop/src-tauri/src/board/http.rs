@@ -5,6 +5,7 @@
 //! Every route but discovery wants a bearer: the server's own token (what a
 //! machine connection carries) or a token the board issued. Schedules, syncs,
 //! watchers and inboxes are Vercel's hosted features and answer 501.
+use super::access::{parse_can, Can};
 use super::engine::{BoardError, Caller, Engine, Filters};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
 use hyper::{
@@ -14,7 +15,7 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 use tokio::net::TcpStream;
 
 type Body = BoxBody<Bytes, Infallible>;
@@ -64,15 +65,43 @@ fn own_url(req: &Request<Incoming>) -> String {
     format!("{proto}://{host}{MOUNT}")
 }
 
-/// `x-board-profile`: an RFC 8941 item, a token or a string, with parameters Carbon ignores.
-fn profile_of(req: &Request<Incoming>) -> Result<Option<String>, BoardError> {
-    let Some(raw) = req.headers().get("x-board-profile").and_then(|h| h.to_str().ok()) else { return Ok(None) };
-    let item = raw.split(';').next().unwrap_or("").trim().trim_matches('"');
+/// `x-board-profile`: an RFC 8941 item, a token or a string, and its `avatar` parameter.
+fn profile_of(req: &Request<Incoming>) -> Result<(Option<String>, Option<String>), BoardError> {
+    let Some(raw) = req.headers().get("x-board-profile").and_then(|h| h.to_str().ok()).filter(|r| !r.trim().is_empty()) else { return Ok((None, None)) };
+    let mut parts = raw.split(';');
+    let item = parts.next().unwrap_or("").trim().trim_matches('"').to_ascii_lowercase();
     let valid = !item.is_empty() && item.len() <= 64 && item.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c));
     if !valid {
         return Err(BoardError::bad("x-board-profile: a profile is lowercase letters, numbers, _ and -"));
     }
-    Ok(Some(item.to_owned()))
+    let avatar = parts
+        .filter_map(|p| p.trim().split_once('='))
+        .find(|(k, _)| k.trim() == "avatar")
+        .map(|(_, v)| v.trim().trim_matches('"').to_owned())
+        .filter(|v| v.starts_with("https://") || v.starts_with("http://"));
+    Ok((Some(item), avatar))
+}
+
+/// `x-board-can`, `dev/=read,post;ci/=read` or `*=` for nothing: what a proxy holding the token lets through.
+fn can_of(req: &Request<Incoming>) -> Result<Option<BTreeMap<String, Can>>, BoardError> {
+    if req.headers().contains_key("x-board-scope") {
+        return Err(BoardError::new(400, "invalid_scope", "x-board-scope is x-board-can now: send the same value as x-board-can"));
+    }
+    let Some(raw) = req.headers().get("x-board-can").and_then(|h| h.to_str().ok()) else { return Ok(None) };
+    let invalid = |m: String| BoardError::new(400, "invalid_scope", m);
+    let mut map = serde_json::Map::new();
+    for entry in raw.split(';').map(str::trim).filter(|e| !e.is_empty()) {
+        let (pattern, list) = entry.split_once('=').ok_or_else(|| invalid(format!("x-board-can entry {entry} needs =: write pattern=permissions, like dev/=read,post")))?;
+        let list = list.trim();
+        let can = if list == "all" { json!("all") } else { json!(list.split(',').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>()) };
+        if map.insert(pattern.trim().to_owned(), can).is_some() {
+            return Err(invalid(format!("x-board-can lists {} twice", pattern.trim())));
+        }
+    }
+    if map.is_empty() {
+        return Err(invalid("x-board-can is empty: write pattern=permissions, like dev/=read,post".into()));
+    }
+    parse_can(&Value::Object(map)).map(Some).map_err(|e| invalid(e.message))
 }
 
 fn caller_of(req: &Request<Incoming>, engine: &Engine, token: &str) -> Result<Caller, BoardError> {
@@ -85,7 +114,8 @@ fn caller_of(req: &Request<Incoming>, engine: &Engine, token: &str) -> Result<Ca
         None
     };
     let principal = principal.ok_or_else(|| BoardError::new(401, "unauthorized", "Carbon Board wants a token: the server's, or one it issued"))?;
-    Ok(Caller { principal, profile: profile_of(req)? })
+    let (profile, avatar) = profile_of(req)?;
+    Ok(Caller { principal, profile, avatar, can: can_of(req)? })
 }
 
 /// The query string as pairs, repeated keys kept.
@@ -163,7 +193,8 @@ fn made(value: Value) -> Result<Response<Body>, BoardError> {
 }
 
 async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, path: &str) -> Result<Response<Body>, BoardError> {
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let decoded: Vec<String> = path.trim_start_matches('/').split('/').map(percent_decode).collect();
+    let segments: Vec<&str> = decoded.iter().map(String::as_str).collect();
     let pairs = query(&req);
     let method = req.method().clone();
     let get = method == Method::GET;
@@ -200,20 +231,8 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
             ok(engine.tasks(caller, &q, &all(&pairs, "label"))?)
         }
         ["tasks"] if post => made(engine.create_task(caller, &json_of(req).await?)?),
-        ["tasks", "batch"] if post => {
-            let body = json_of(req).await?;
-            let channel = body["channel"].clone();
-            let mut tasks = vec![];
-            for task in body["tasks"].as_array().into_iter().flatten() {
-                if task.get("key").is_some() || task["needs"].as_array().is_some_and(|n| n.iter().any(Value::is_object)) {
-                    return Err(BoardError::new(501, "no_batch_keys", "Carbon Board makes a batch's tasks one by one: name needs by ID, not key"));
-                }
-                let mut one_task = task.clone();
-                one_task["channel"] = channel.clone();
-                tasks.push(engine.create_task(caller, &one_task)?["task"].clone());
-            }
-            made(json!({ "tasks": tasks }))
-        }
+        ["tasks", "batch"] if post => made(engine.create_tasks(caller, &json_of(req).await?)?),
+        ["tasks", "batch", id] if get => ok(engine.created_tasks(caller, id, one(&pairs, "request"))?),
         ["tasks", "claim"] if post => ok(engine.claim_ready(caller, &json_of(req).await?).await?),
         ["tasks", id, "claim"] if post => ok(engine.claim(caller, id, &json_of(req).await?)?),
         ["tasks", id, verb @ ("renew" | "release" | "complete" | "fail")] if post => ok(engine.by_claim(caller, id, verb, &json_of(req).await?)?),
@@ -231,6 +250,9 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
         }
         ["grants", "explain"] if get => {
             let channel = one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?;
+            if let Some((kind, _)) = pairs.iter().find(|(k, _)| !matches!(k.as_str(), "channel" | "user")) {
+                return Err(BoardError::new(422, "unsupported_principal", format!("Carbon Board grants people and everyone, not {kind}")));
+            }
             ok(engine.explain(caller, channel, one(&pairs, "user"))?)
         }
         ["grants", id, "update"] if post => ok(engine.update_grant(caller, id, &json_of(req).await?)?),
@@ -241,7 +263,7 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
             let answer = json!({ "schema": schema, "created": created });
             if created { made(answer) } else { ok(answer) }
         }
-        ["schemas", id] if get => ok(engine.schema(&percent_decode(id))?),
+        ["schemas", id] if get => ok(engine.schema(id)?),
         ["attachments"] if post => {
             let name = req.headers().get("x-board-filename").and_then(|h| h.to_str().ok()).map(percent_decode);
             let kind = req.headers().get(CONTENT_TYPE).and_then(|h| h.to_str().ok()).map(str::to_owned);
@@ -258,17 +280,33 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
         }
         ["schedules", ..] => hosted("no_scheduler", "schedules"),
         ["syncs", ..] | ["sync", ..] | ["links"] => hosted("no_managed_sync", "syncs"),
-        ["watchers", ..] => hosted("no_watchers", "watchers"),
+        // Vercel's own API answers watchers this way to anything but a deployment, and Board's clients read it as "none here".
+        ["watchers"] if get => ok(json!({ "watchers": [] })),
+        ["watchers", ..] => Err(BoardError::new(403, "watchers_need_project", "Carbon Board keeps no watchers: it's one of Vercel's hosted features")),
         ["inbox", ..] | ["sources", ..] => hosted("no_sync", "platform inboxes"),
         _ => Err(BoardError::not_found("not_found", format!("no route: {method} {MOUNT}{path}"))),
     }
 }
 
+/// `%XX` escapes decoded, and nothing else: a path keeps its `+`, which a query would read as a space.
 fn percent_decode(s: &str) -> String {
-    reqwest::Url::parse(&format!("http://x/?v={s}"))
-        .ok()
-        .and_then(|u| u.query_pairs().next().map(|(_, v)| v.into_owned()))
-        .unwrap_or_else(|| s.to_owned())
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
 }
 
 /// `/events`: one long-poll, or with `accept: text/event-stream` a stream that
@@ -380,6 +418,27 @@ mod compat {
             return Err(format!("{}{text}", String::from_utf8_lossy(&out.stderr)));
         }
         serde_json::from_str(&text[text.find('{').unwrap_or(0)..]).map_err(|e| format!("{e}: {text}"))
+    }
+
+    /// Board's own conformance kit, run whole. A skip is a hosted feature or a GitHub/project
+    /// principal, which Carbon Board does not keep; a failure is a protocol difference.
+    #[tokio::test]
+    async fn boards_conformance_kit_finds_no_failure() {
+        if vb().is_none() {
+            eprintln!("skipped: no node_modules/.bin/vb; run pnpm install");
+            return;
+        }
+        let s = serve().await;
+        let mut cmd = tokio::process::Command::new(vb().unwrap());
+        cmd.args(["conformance", "--json"]).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default());
+        cmd.env("HOME", &s.home).env("XDG_CONFIG_HOME", &s.home).env("BOARD_URL", &s.url).env("BOARD_TOKEN", "server-token");
+        let out = tokio::time::timeout(Duration::from_secs(300), cmd.output()).await.expect("conformance in time").unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let report: Value = serde_json::from_str(&text[text.find('{').unwrap_or(0)..]).unwrap_or_else(|e| panic!("{e}: {text}{}", String::from_utf8_lossy(&out.stderr)));
+        let checks = report["checks"].as_array().expect("checks");
+        let failed: Vec<String> = checks.iter().filter(|c| c["status"] == "failed").map(|c| format!("{}: {}", c["name"], c["detail"])).collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        assert!(checks.iter().filter(|c| c["status"] == "passed").count() >= 60, "{report}");
     }
 
     #[tokio::test]

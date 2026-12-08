@@ -142,7 +142,7 @@ pub fn who_from(input: &Value) -> Result<Who, BoardError> {
             let id = if id.contains(':') { id.to_owned() } else { format!("local:user:{id}") };
             Ok(Who::User { id })
         }
-        Some(other) => Err(BoardError::new(400, "unsupported_principal", format!("Carbon Board grants people and everyone, not {other}"))),
+        Some(other) => Err(BoardError::new(422, "unsupported_principal", format!("Carbon Board grants people and everyone, not {other}"))),
         None => Err(BoardError::bad("principals: each names a kind")),
     }
 }
@@ -187,6 +187,8 @@ pub struct Access {
     subtrees: Vec<(String, BTreeSet<&'static str>)>,
     /// The deciding pattern and grants per pattern, for `explain`.
     deciding: BTreeMap<String, (&'static str, Vec<String>)>,
+    /// `x-board-can`'s narrowing, decided by the same rule and intersected with the rest.
+    narrow: Option<Box<Access>>,
 }
 
 impl Access {
@@ -229,8 +231,26 @@ impl Access {
         access
     }
 
+    /// This access narrowed to what `can` allows as well, as Board does with `x-board-can`.
+    pub fn narrowed(mut self, can: &BTreeMap<String, Can>) -> Self {
+        let mut narrow = Access::default();
+        for (pattern, c) in can {
+            let permissions = c.permissions();
+            if pattern == "*" {
+                narrow.all = Some(permissions);
+            } else if let Some(path) = pattern.strip_suffix('/') {
+                narrow.subtrees.push((path.to_owned(), permissions));
+            } else {
+                narrow.exact.insert(pattern.clone(), permissions);
+            }
+        }
+        narrow.subtrees.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        self.narrow = Some(Box::new(narrow));
+        self
+    }
+
     pub fn reads_all(&self) -> bool {
-        self.everything
+        self.everything && self.narrow.is_none()
     }
 
     /// The pattern deciding `channel`, and what it gives there.
@@ -253,11 +273,16 @@ impl Access {
     }
 
     pub fn can(&self, permission: &str, channel: &str) -> bool {
-        self.decide(channel).1.contains(permission)
+        self.decide(channel).1.contains(permission) && self.narrow.as_ref().is_none_or(|n| n.can(permission, channel))
     }
 
     /// Whether `permission` is given anywhere, for a claim across a subtree.
     pub fn anywhere(&self, permission: &str) -> bool {
+        if let Some(n) = &self.narrow {
+            let mut wide = self.clone();
+            wide.narrow = None;
+            return n.anywhere(permission) && wide.anywhere(permission);
+        }
         self.everything
             || self.all.as_ref().is_some_and(|p| p.contains(permission))
             || self.exact.values().chain(self.subtrees.iter().map(|(_, p)| p)).any(|p| p.contains(permission))
@@ -265,6 +290,17 @@ impl Access {
 
     /// `/me`'s `can`: what each pattern gives, implications included.
     pub fn summary(&self) -> Value {
+        if let Some(n) = &self.narrow {
+            let mut wide = self.clone();
+            wide.narrow = None;
+            let Value::Object(entries) = n.summary() else { return json!({}) };
+            let kept = entries.into_iter().map(|(pattern, can)| {
+                let probe = pattern.strip_suffix('/').unwrap_or(&pattern);
+                let allowed: Vec<Value> = can.as_array().into_iter().flatten().filter(|p| p.as_str().is_some_and(|p| wide.can(p, probe))).cloned().collect();
+                (pattern, Value::Array(allowed))
+            });
+            return Value::Object(kept.collect());
+        }
         if self.everything {
             return json!({ "*": PERMISSIONS });
         }

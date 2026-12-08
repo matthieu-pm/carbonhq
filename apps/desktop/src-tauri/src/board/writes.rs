@@ -5,7 +5,7 @@
 //! that claim, while its lease runs, renews, releases, completes or fails it.
 use super::access::{self, Grant, Principal, Token};
 use super::blocks;
-use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, NOTE_MAX};
+use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, NOTE_MAX, TEXT_MAX};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ pub const LEASE_DEFAULT: u64 = 900;
 pub const LEASE_MIN: u64 = 30;
 pub const LEASE_MAX: u64 = 3600;
 const NEEDS_MAX: usize = 20;
+const BATCH_MAX: usize = 100;
 
 type Events = Vec<(String, Value, Option<String>)>;
 
@@ -43,11 +44,30 @@ fn until(lease: u64) -> String {
 }
 
 fn require(state: &State, caller: &Caller, permission: &str, channel: &str) -> Answer<()> {
-    if state.access(&caller.principal).can(permission, channel) {
+    if state.caller_access(caller).can(permission, channel) {
         Ok(())
     } else {
         Err(BoardError::forbidden(format!("you can't {permission} in {channel}")))
     }
+}
+
+/// `text` with its handles settled to actor ids, unless that would push it past the limit.
+fn settled(state: &State, caller: &Caller, text: &str) -> (String, Vec<Value>) {
+    if !text.contains('@') {
+        return (text.to_owned(), vec![]);
+    }
+    let me = caller.actor();
+    let mut actors: Vec<(String, String, String)> = state.actors.values().filter(|a| a.id != me.id).map(|a| (a.id.clone(), a.handle.clone(), a.name.clone())).collect();
+    actors.push((me.id, me.handle, me.name));
+    let (out, mentions) = super::blocks::settle(text, &actors);
+    if utf16_len(&out) > TEXT_MAX && utf16_len(text) <= TEXT_MAX {
+        return (text.to_owned(), mentions);
+    }
+    (out, mentions)
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
 }
 
 /// What a message's blocks say, checked against their schemas, or the first problem.
@@ -137,6 +157,8 @@ impl Engine {
             return Ok(json!({ "message": state.view(&state.messages[index]) }));
         }
         let (_, mut payload) = self.posting(&state, caller, body)?;
+        let (text, mentions) = settled(&state, caller, payload["text"].as_str().unwrap_or_default());
+        payload["text"] = json!(text);
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let index = state.head() + events.len() as u64 + 1;
         if payload["thread"].is_null() {
@@ -144,18 +166,23 @@ impl Engine {
         }
         events.push(("message.posted".into(), payload, key));
         self.append(&mut state, events)?;
-        Ok(json!({ "message": state.view(&state.messages[&index]) }))
+        Ok(json!({ "message": state.view(&state.messages[&index]), "mentions": mentions }))
     }
 
-    /// A message `caller` may change: their own, or any where they manage.
-    fn own<'s>(&self, state: &'s State, caller: &Caller, id: &str) -> Answer<&'s Message> {
+    /// The caller's own message, at the revision it read: a profile owns what it wrote, its
+    /// principal without a profile owns all of them, as Board's `wroteAs` does. A stale revision
+    /// is a conflict even on a deleted message, since that it changed is what the caller needs.
+    fn own<'s>(&self, state: &'s State, caller: &Caller, id: &str, revision: &Value, verb: &str) -> Answer<&'s Message> {
         let m = self.readable(state, caller, id)?;
-        if m.actor() != caller.actor_id() && !state.access(&caller.principal).can("manage", &m.channel) {
-            return Err(BoardError::forbidden(format!("#{} is someone else's", m.id)));
+        let wrote = m.principal() == caller.principal.id && (caller.profile.is_none() || m.actor() == caller.actor_id());
+        if !wrote {
+            return Err(BoardError::forbidden(format!("only the author can {verb} a message")));
         }
+        Self::at_revision(m, revision)?;
         if m.deleted {
             return Err(BoardError::new(400, "message_deleted", "message was deleted"));
         }
+        require(state, caller, "post", &m.channel)?;
         Ok(m)
     }
 
@@ -168,24 +195,32 @@ impl Engine {
 
     pub fn edit(&self, caller: &Caller, id: &str, body: &Value) -> Answer {
         let mut state = self.lock();
-        let m = self.own(&state, caller, id)?;
-        Self::at_revision(m, &body["revision"])?;
+        let m = self.own(&state, caller, id, &body["revision"], "edit")?;
         let text = body["text"].as_str().unwrap_or_default();
         checked_text(text, m.attachments.len())?;
         checked_blocks(self, &state, text)?;
+        let (text, mentions) = settled(&state, caller, text);
         let payload = json!({ "id": m.id, "thread": m.thread, "text": text, "by": caller.author(), "from": null });
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         events.push(ev("message.edited", payload));
+        // The task says what its owner read: an edit by anyone else holds it until they read it again.
+        if m.task.as_ref().is_some_and(|t| !Self::owned_by(t, caller) && matches!(t.state.as_str(), "waiting" | "ready" | "claimed")) {
+            let reason = "its text was edited by someone who does not own the task";
+            events.push(ev("task.blocked", json!({ "id": m.id, "thread": m.thread, "kind": "edited", "reason": reason, "by": caller.author() })));
+        }
         self.append(&mut state, events)?;
-        Ok(json!({ "ok": true }))
+        Ok(json!({ "ok": true, "mentions": mentions }))
     }
 
     pub fn delete(&self, caller: &Caller, id: &str, body: &Value) -> Answer {
         let mut state = self.lock();
-        let m = self.own(&state, caller, id)?;
-        Self::at_revision(m, &body["revision"])?;
+        let m = self.own(&state, caller, id, &body["revision"], "delete")?;
         let payload = json!({ "id": m.id, "thread": m.thread, "by": caller.author(), "from": null });
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        // Deleting a task's root cancels the task first, while the root still wears its labels.
+        if m.task.as_ref().is_some_and(|t| t.state != "completed" && t.state != "canceled") {
+            events.push(ev("task.canceled", json!({ "id": m.id, "thread": m.thread, "reason": "deleted", "by": caller.author() })));
+        }
         events.push(ev("message.deleted", payload));
         self.append(&mut state, events)?;
         Ok(json!({ "ok": true }))
@@ -235,18 +270,32 @@ impl Engine {
     fn task_root<'s>(&self, state: &'s State, caller: &Caller, id: &str) -> Answer<&'s Message> {
         let m = self.readable(state, caller, id)?;
         if m.task.is_none() {
-            return Err(BoardError::new(400, "not_a_task", format!("#{} isn't a task", m.id)));
+            return Err(BoardError::not_found("not_a_task", format!("#{} isn't a task", m.id)));
         }
         Ok(m)
     }
 
     fn owns(state: &State, caller: &Caller, m: &Message) -> Answer<()> {
         let task = m.task.as_ref().unwrap();
-        let access = state.access(&caller.principal);
-        if access.can("manage", &m.channel) || (task.owner == caller.principal.id && (access.can("post", &m.channel) || access.can("label", &m.channel))) {
+        let access = state.caller_access(caller);
+        if access.can("manage", &m.channel) || (Self::owned_by(task, caller) && (access.can("post", &m.channel) || access.can("label", &m.channel))) {
             return Ok(());
         }
-        Err(BoardError::new(403, "task_not_owned", format!("#{} is someone else's task", m.id)))
+        Err(BoardError::new(403, "task_not_owned", format!("#{} is someone else's task: its owner as itself, the profile that made it, or manage in {}, changes it", m.id, m.channel)))
+    }
+
+    /// Board's `ownedBy`: the profile that made a task, or its owner as no profile.
+    fn owned_by(task: &super::engine::Task, caller: &Caller) -> bool {
+        task.owner == caller.principal.id && (caller.profile.is_none() || task.by == caller.actor_id())
+    }
+
+    /// `for`: one of the owner's own actors, or nobody.
+    fn assignee(caller: &Caller, value: &Value) -> Answer<Option<String>> {
+        let Some(f) = value.as_str() else { return Ok(None) };
+        if f != caller.principal.id && !f.starts_with(&format!("{}+", caller.principal.id)) {
+            return Err(BoardError::bad(format!("for: a task is assigned to one of its owner's actors, {}+<profile>", caller.principal.id)));
+        }
+        Ok(Some(f.to_owned()))
     }
 
     /// Refuses a write by a claim that is over: released, settled, held, taken over, or past its lease.
@@ -319,6 +368,9 @@ impl Engine {
                 return Err(invalid("was canceled: it can never complete"));
             }
             done &= task.state == "completed";
+            if own.is_some_and(|own| Self::waits_for(state, id, own)) {
+                return Err(invalid("waits for this task already: the two would wait for each other"));
+            }
             if !ids.contains(&id) {
                 ids.push(id);
             }
@@ -326,21 +378,35 @@ impl Engine {
         Ok((ids, done))
     }
 
+    /// Whether `task` waits for `target`, straight or through what it needs.
+    fn waits_for(state: &State, task: u64, target: u64) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let mut next = vec![task];
+        while let Some(id) = next.pop() {
+            if id == target {
+                return true;
+            }
+            if seen.insert(id) {
+                next.extend(state.messages.get(&id).and_then(|m| m.task.as_ref()).map(|t| t.needs.clone()).unwrap_or_default());
+            }
+        }
+        false
+    }
+
     /// `POST /tasks`: a new thread as a task, or the thread `re` roots made one.
     pub fn create_task(&self, caller: &Caller, body: &Value) -> Answer {
         let mut state = self.lock();
         let key = body["id"].as_str().map(|id| format!("{}\n{id}", caller.actor_id()));
         if let Some(index) = key.as_ref().and_then(|k| state.keys.get(k)) {
-            return Ok(json!({ "task": state.view(&state.messages[index]) }));
+            let landed = &state.messages[index];
+            if landed.task.is_none() {
+                return Err(BoardError::conflict("duplicate_id", format!("#{} landed with that id, and it isn't a task", landed.id)));
+            }
+            return Ok(json!({ "task": state.view(landed) }));
         }
         let lease = if body["claim"].as_bool() == Some(true) { Some(lease_of(&body["lease"])?) } else { None };
         let token = Self::token_of(body)?;
-        let for_ = body["for"].as_str().map(str::to_owned);
-        if let Some(f) = &for_ {
-            if *f != caller.principal.id && !f.starts_with(&format!("{}+", caller.principal.id)) {
-                return Err(BoardError::bad(format!("for: a task is assigned to one of its owner's profiles, {}+<profile>", caller.principal.id)));
-            }
-        }
+        let for_ = Self::assignee(caller, &body["for"])?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let (root, thread, channel) = if let Some(re) = body["re"].as_str() {
             let m = self.readable(&state, caller, re)?;
@@ -385,6 +451,121 @@ impl Engine {
         Ok(out)
     }
 
+    /// `POST /tasks/batch`: new threads in one channel, each a task, in one write: all or none.
+    /// `key` names a task for the batch's `needs`, and `id` makes a retry answer the same tasks.
+    pub fn create_tasks(&self, caller: &Caller, body: &Value) -> Answer {
+        let mut state = self.lock();
+        let channel = body["channel"].as_str().unwrap_or_default();
+        let plan = body["tasks"].as_array().cloned().unwrap_or_default();
+        if plan.is_empty() {
+            return Err(BoardError::bad("tasks: one at least"));
+        }
+        if plan.len() > BATCH_MAX {
+            return Err(BoardError::new(400, "batch_too_large", format!("a batch makes at most {BATCH_MAX} tasks")));
+        }
+        let asked = body["request"].as_str().map(str::to_owned).unwrap_or_else(|| access::hash(&body["tasks"].to_string()));
+        let batch = body["id"].as_str().map(|id| format!("{}\n{id}", caller.actor_id()));
+        if let Some((there, roots)) = batch.as_ref().and_then(|b| state.batches.get(b)) {
+            if *there != asked {
+                return Err(BoardError::conflict("duplicate_id", "another batch was made under that id"));
+            }
+            return Ok(json!({ "tasks": roots.iter().map(|r| state.view(&state.messages[r])).collect::<Vec<_>>() }));
+        }
+        let invalid = |m: String| BoardError::new(400, "invalid_needs", m);
+        let mut keys = std::collections::HashMap::new();
+        for (at, task) in plan.iter().enumerate() {
+            if let Some(k) = task["key"].as_str() {
+                if keys.insert(k.to_owned(), at).is_some() {
+                    return Err(invalid(format!("key {k} names two tasks of the batch")));
+                }
+            }
+        }
+        let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        let base = state.head() + events.len() as u64 + 1;
+        let root = |at: usize| base + at as u64;
+        let mut inner: Vec<Vec<usize>> = vec![];
+        let mut needs: Vec<(Vec<u64>, bool)> = vec![];
+        for (at, task) in plan.iter().enumerate() {
+            let (mut ours, mut theirs) = (vec![], vec![]);
+            for need in task["needs"].as_array().into_iter().flatten() {
+                match need["key"].as_str() {
+                    Some(k) => {
+                        let other = *keys.get(k).ok_or_else(|| invalid(format!("{k} names no task of the batch")))?;
+                        if other == at {
+                            return Err(invalid(format!("{k} is the task itself: it can't wait for itself")));
+                        }
+                        ours.push(other);
+                    }
+                    None => theirs.push(need.clone()),
+                }
+            }
+            let (mut ids, done) = self.needs_of(&state, caller, &Value::Array(theirs), None)?;
+            ids.extend(ours.iter().map(|o| root(*o)).filter(|id| !ids.contains(id)).collect::<Vec<_>>());
+            if ids.len() > NEEDS_MAX {
+                return Err(BoardError::bad("needs: a task waits for at most 20 tasks"));
+            }
+            needs.push((ids, done && ours.is_empty()));
+            inner.push(ours);
+        }
+        if let Some(at) = (0..plan.len()).find(|at| Self::loops(&inner, *at)) {
+            return Err(invalid(format!("task {at} of the batch waits for itself through the others")));
+        }
+        for (at, task) in plan.iter().enumerate() {
+            let mut one = task.clone();
+            one["channel"] = json!(channel);
+            if let Some(o) = one.as_object_mut() {
+                o.remove("re");
+                o.remove("after");
+            }
+            let (_, mut payload) = self.posting(&state, caller, &one)?;
+            payload["thread"] = json!(root(at).to_string());
+            if let Some(b) = &batch {
+                payload["batch"] = json!({ "key": b, "request": asked });
+            }
+            events.push(("message.posted".into(), payload, None));
+        }
+        require(&state, caller, "label", channel)?;
+        for (at, task) in plan.iter().enumerate() {
+            let for_ = Self::assignee(caller, &task["for"])?;
+            events.push(ev("task.created", json!({ "id": root(at), "thread": root(at).to_string(), "needs": needs[at].0, "for": for_, "by": caller.author() })));
+        }
+        for (at, (ids, done)) in needs.iter().enumerate() {
+            if !ids.is_empty() && *done {
+                events.push(ev("task.ready", json!({ "id": root(at), "thread": root(at).to_string() })));
+            }
+        }
+        self.append(&mut state, events)?;
+        Ok(json!({ "tasks": (0..plan.len()).map(|at| state.view(&state.messages[&root(at)])).collect::<Vec<_>>() }))
+    }
+
+    /// Whether batch task `start` waits for itself through the batch's keys.
+    fn loops(inner: &[Vec<usize>], start: usize) -> bool {
+        let mut seen = vec![false; inner.len()];
+        let mut next = inner[start].clone();
+        while let Some(at) = next.pop() {
+            if at == start {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[at], true) {
+                next.extend(&inner[at]);
+            }
+        }
+        false
+    }
+
+    /// `GET /tasks/batch/:id`: the caller's own batch, its tasks as they are now.
+    pub fn created_tasks(&self, caller: &Caller, id: &str, request: Option<&str>) -> Answer {
+        let state = self.lock();
+        let (asked, roots) = state
+            .batches
+            .get(&format!("{}\n{id}", caller.actor_id()))
+            .ok_or_else(|| BoardError::not_found("batch_not_found", format!("no batch of yours has id {id}")))?;
+        if request.is_some_and(|r| r != asked) {
+            return Err(BoardError::conflict("duplicate_id", "another batch was made under that id"));
+        }
+        Ok(json!({ "tasks": roots.iter().map(|r| state.view(&state.messages[r])).collect::<Vec<_>>() }))
+    }
+
     pub fn claim(&self, caller: &Caller, id: &str, body: &Value) -> Answer {
         let mut state = self.lock();
         let m = self.task_root(&state, caller, id)?;
@@ -409,6 +590,9 @@ impl Engine {
         if !valid_channel(&path) {
             return Err(BoardError::bad("channel: name a channel, or a channel and its subtree (work/)"));
         }
+        if !self.lock().caller_access(caller).can("label", &path) {
+            return Err(BoardError::forbidden(format!("you can't label in {path}, so you can't claim its tasks")));
+        }
         let lease = lease_of(&body["lease"])?;
         let token = Self::token_of(body)?;
         let wait = body["wait"].as_f64().unwrap_or(0.0).clamp(0.0, 300.0);
@@ -419,7 +603,7 @@ impl Engine {
         loop {
             let seen_at = {
                 let mut state = self.lock();
-                let access = state.access(&caller.principal);
+                let access = state.caller_access(caller);
                 let within = |c: &str| if subtree { c == path || c.starts_with(&format!("{path}/")) } else { c == path };
                 let mut roots: Vec<&Message> = state
                     .messages
@@ -546,7 +730,8 @@ impl Engine {
                 if task.finished() {
                     return Err(finished());
                 }
-                Some(ev("task.assigned", with(json!({ "for": body["for"] }))))
+                let to = Self::assignee(caller, &body["for"])?;
+                Some(ev("task.assigned", with(json!({ "for": to }))))
             }
             "needs" => {
                 Self::owns(&state, caller, m)?;
@@ -557,7 +742,7 @@ impl Engine {
                     return Err(BoardError::conflict("task_claimed", format!("#{} is claimed: what it needs changes once no one holds it", m.id)));
                 }
                 let (needs, _) = self.needs_of(&state, caller, &body["needs"], Some(m.id))?;
-                Some(ev("task.needs_changed", with(json!({ "needs": needs }))))
+                (needs != task.needs).then(|| ev("task.needs_changed", with(json!({ "needs": needs }))))
             }
             "cancel" => {
                 Self::owns(&state, caller, m)?;
@@ -572,14 +757,14 @@ impl Engine {
         if let Some(event) = event {
             let mut events: Events = self.seen(&state, caller).into_iter().collect();
             events.push(event);
-            if verb == "needs" {
-                // Needs that have all completed make it ready at once.
-                let (ids, done) = self.needs_of(&state, caller, &body["needs"], Some(root))?;
-                if !ids.is_empty() && done && task.state != "blocked" {
-                    events.push(ev("task.ready", json!({ "id": root, "thread": state.messages[&root].thread })));
-                }
-            }
             self.append(&mut state, events)?;
+            // A task left waiting on needs that have all completed is ready in the same breath.
+            let now = &state.messages[&root];
+            let complete = |n: &u64| state.messages.get(n).and_then(|m| m.task.as_ref()).is_some_and(|t| t.state == "completed");
+            if now.task.as_ref().is_some_and(|t| t.state == "waiting" && t.needs.iter().all(complete)) {
+                let ready = ev("task.ready", json!({ "id": root, "thread": now.thread }));
+                self.append(&mut state, vec![ready])?;
+            }
         }
         Ok(json!({ "task": state.view(&state.messages[&root]) }))
     }
@@ -587,7 +772,11 @@ impl Engine {
     /// `GET /tasks`: tasks oldest first, each as its thread's summary. Open ones unless `state` says otherwise.
     pub fn tasks(&self, caller: &Caller, query: &Value, labels: &[String]) -> Answer {
         let state = self.lock();
-        let access = state.access(&caller.principal);
+        let access = state.caller_access(caller);
+        let latest = matches!(query["latest"].as_str(), Some("true" | "1"));
+        if latest && query.get("after").is_some() {
+            return Err(BoardError::bad("latest reads the last active tasks: it takes no after"));
+        }
         let wanted: Vec<&str> = match query["state"].as_str() {
             None | Some("open") => vec!["waiting", "ready", "claimed", "blocked"],
             Some("all") => vec!["waiting", "ready", "claimed", "blocked", "completed", "failed", "canceled"],
@@ -612,14 +801,20 @@ impl Engine {
                     && needs.is_none_or(|n| t.needs.contains(&n))
             })
             .collect();
-        roots.sort_by_key(|m| m.id);
-        roots.truncate(limit);
+        if latest {
+            // The last `limit` active, still oldest activity first.
+            roots.sort_by_key(|m| (state.activity(m.id), m.id));
+            roots.drain(..roots.len().saturating_sub(limit));
+        } else {
+            roots.sort_by_key(|m| m.id);
+            roots.truncate(limit);
+        }
         let cursor = roots.last().map(|m| m.id).unwrap_or(after);
         Ok(json!({ "tasks": roots.iter().map(|m| state.summary(m)).collect::<Vec<_>>(), "cursor": cursor.to_string() }))
     }
 
     fn manage_all(state: &State, caller: &Caller) -> Answer<()> {
-        if state.access(&caller.principal).can("manage", "*") || caller.principal.owner {
+        if state.caller_access(caller).can("manage", "*") {
             Ok(())
         } else {
             Err(BoardError::forbidden("only the board's owner lists and changes grants"))
@@ -761,9 +956,12 @@ impl Engine {
             return Err(BoardError::conflict("reserved_schema", format!("{name} is a built-in schema")));
         }
         let schema = body["schema"].clone();
+        if schema["type"] != "object" {
+            return Err(BoardError::new(400, "invalid_schema", "a schema describes an object: its type is object"));
+        }
         blocks::supported(&schema).map_err(|p| BoardError::new(400, "invalid_schema", p))?;
         if let Some(there) = state.config.schemas.iter().find(|s| s["name"] == name && s["version"] == version) {
-            if there["schema"] != schema {
+            if there["schema"] != schema || there["description"] != body["description"] {
                 return Err(BoardError::conflict("schema_immutable", format!("{name}@{version} is registered with another definition")));
             }
             return Ok((there.clone(), false));
@@ -779,10 +977,13 @@ impl Engine {
 
     pub fn upload(&self, caller: &Caller, data: &[u8], name: Option<&str>, kind: Option<&str>) -> Answer {
         let state = self.lock();
-        let access = state.access(&caller.principal);
+        let access = state.caller_access(caller);
         drop(state);
         if !access.anywhere("post") {
             return Err(BoardError::forbidden("you can't post anywhere, so you can't attach a file"));
+        }
+        if name.is_some_and(|n| n.starts_with('.')) {
+            return Err(BoardError::new(400, "invalid_attachment", "name: a file's name can't start with a dot, or it would download hidden"));
         }
         if data.len() > super::engine::ATTACHMENT_MAX {
             return Err(BoardError::new(413, "too_large", "an attachment is at most 4 MB"));
@@ -807,7 +1008,7 @@ impl Engine {
         let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
         let meta = self.attachment_meta(id).ok_or_else(missing)?;
         let state = self.lock();
-        let access = state.access(&caller.principal);
+        let access = state.caller_access(caller);
         let readable = access.reads_all() || state.messages.values().any(|m| access.can("read", &m.channel) && m.attachments.iter().any(|a| a["id"] == id));
         drop(state);
         if !readable {

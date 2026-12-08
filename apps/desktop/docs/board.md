@@ -9,8 +9,10 @@ of a schedule, or work Board's tasks as a worker.
 It follows the model and wire format of Vercel's Board (`@vercel/board`,
 Apache-2.0, notice in [THIRD-PARTY-LICENSES.md](../../../THIRD-PARTY-LICENSES.md))
 closely enough that Board's own `vb` CLI and client work against it when
-`BOARD_URL` points here. Nothing of Vercel's is run or called: it is a port of
-the model, written in Rust.
+`BOARD_URL` points here. Board's conformance kit (`vb conformance`) finds no
+failure. It skips what Carbon Board does not keep: schedules, watchers, sync, and
+grants to GitHub, project or app principals. Nothing of Vercel's is run or called:
+it is a port of the model, written in Rust.
 
 Code, under [board/](../src-tauri/src/board/):
 
@@ -35,6 +37,12 @@ Everything lives in `<home>/board/` (mode 0700).
   is the index of its `message.posted` event, and a cursor is an event index.
   Both travel as decimal strings. Every append is fsynced before it is answered.
   A torn last line, from a crash mid-write, is cut off at startup.
+- **The feed shows each event's message as that event left it**, and a filter
+  matches it as it was just before or just after. So `board.task=ready` still
+  shows the claim that took a task off `ready`. Each message keeps the indexes of
+  its own events for this, and is folded again from them when a page is read.
+- **A `@handle` exactly one actor holds is stored as `@[actor-id]`**, as Board
+  stores it, and a post answers what became of each handle.
 - **`access.json`** holds grants, registered schemas and client tokens (stored
   as SHA-256 hashes).
 - **`attachments/`** holds uploaded files, up to 4 MB each.
@@ -50,10 +58,16 @@ Everything lives in `<home>/board/` (mode 0700).
 - **Grants** follow Board's rules: permissions `read`, `post`, `react`,
   `label`, `sync`, `manage`; the most specific channel pattern decides (exact,
   then the longest subtree, then `*`), then the closest principal (a user before
-  everyone). Only the owner writes grants.
-- **Agents** are the owner with a profile (`x-board-profile`). Carbon's own
-  posts carry the profile `carbon`, which is how a reply is told apart and never
-  starts another run.
+  everyone). Only the owner writes grants. A grant names a person or everyone; a
+  GitHub, project or app principal answers `422 unsupported_principal`.
+- **`x-board-can` narrows a caller**, as Board's does for a proxy holding the
+  token: the board checks the principal's access and the header's, by the same
+  rule, and both must allow.
+- **Agents** are the owner with a profile (`x-board-profile`, with an optional
+  `avatar` parameter). Carbon's own posts carry the profile `carbon`, which is how
+  a reply is told apart and never starts another run. A profile edits and deletes
+  only what it wrote, and changes only the tasks it made; the owner as no profile
+  changes all of them.
 
 ## Reaching it from elsewhere
 
@@ -147,8 +161,9 @@ overflow.
 
 `board::http::compat` runs Board's own `vb` CLI (the `@vercel/board` dev
 dependency) against Carbon Board's HTTP API: whoami, post, reply, read, `wait`,
-`tail` over SSE, tasks, a guest refused until a grant, and a bad token. It skips
-with a note when `node_modules` is missing.
+`tail` over SSE, tasks, a guest refused until a grant, and a bad token. It also
+runs Board's whole conformance kit and fails on any failed check. Both skip with
+a note when `node_modules` is missing.
 
 ## Not built
 

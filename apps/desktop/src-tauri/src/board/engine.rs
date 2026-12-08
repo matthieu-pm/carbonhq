@@ -8,7 +8,7 @@
 //! Everything lives under `<home>/board/`: `log.jsonl` (the events), and
 //! `access.json`, `schemas.json` and `attachments/` beside it. The log is the
 //! only copy of what was said; the folded state is rebuilt from it at start.
-use super::access::{Access, Grant, Principal, Token};
+use super::access::{Access, Can, Grant, Principal, Token};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -208,11 +208,12 @@ pub struct Actor {
     pub handle: String,
     pub name: String,
     pub via: Option<Value>,
+    pub avatar: Option<String>,
 }
 
 impl Actor {
     fn view(&self) -> Value {
-        let mut v = json!({ "kind": self.kind, "handle": self.handle, "name": self.name, "avatar": null, "verified": true });
+        let mut v = json!({ "kind": self.kind, "handle": self.handle, "name": self.name, "avatar": self.avatar, "verified": true });
         if let Some(via) = &self.via {
             v["via"] = via.clone();
         }
@@ -225,9 +226,17 @@ impl Actor {
 pub struct Caller {
     pub principal: Principal,
     pub profile: Option<String>,
+    /// The profile's picture, from `x-board-profile`'s `avatar` parameter.
+    pub avatar: Option<String>,
+    /// `x-board-can`: what a proxy holding the credential lets this caller do. It only narrows.
+    pub can: Option<BTreeMap<String, Can>>,
 }
 
 impl Caller {
+    pub fn new(principal: Principal, profile: Option<String>) -> Self {
+        Caller { principal, profile, avatar: None, can: None }
+    }
+
     pub fn actor_id(&self) -> String {
         match &self.profile {
             Some(p) => format!("{}+{p}", self.principal.id),
@@ -243,7 +252,7 @@ impl Caller {
     pub fn author(&self) -> Value {
         json!({ "actor": self.actor_id(), "principal": self.principal.id, "profile": self.profile })
     }
-    fn actor(&self) -> Actor {
+    pub(super) fn actor(&self) -> Actor {
         match &self.profile {
             Some(p) => Actor {
                 id: self.actor_id(),
@@ -251,8 +260,9 @@ impl Caller {
                 handle: self.handle(),
                 name: p.clone(),
                 via: Some(json!({ "name": self.principal.handle, "environment": null })),
+                avatar: self.avatar.clone(),
             },
-            None => Actor { id: self.actor_id(), kind: "person".into(), handle: self.principal.handle.clone(), name: self.principal.name.clone(), via: None },
+            None => Actor { id: self.actor_id(), kind: "person".into(), handle: self.principal.handle.clone(), name: self.principal.name.clone(), via: None, avatar: None },
         }
     }
 }
@@ -277,6 +287,10 @@ pub(super) struct State {
     pub channels: BTreeMap<String, Channel>,
     pub actors: BTreeMap<String, Actor>,
     pub keys: HashMap<String, u64>,
+    /// Each message's own events, by index, so the feed can show it as it stood at any of them.
+    pub history: HashMap<u64, Vec<u64>>,
+    /// Batches of tasks by `<actor>\n<id>`: what was asked, and the roots made, in order.
+    pub batches: HashMap<String, (String, Vec<u64>)>,
     pub config: Config,
     file: Option<std::fs::File>,
 }
@@ -307,27 +321,9 @@ impl State {
     fn fold(&mut self, record: &Record) {
         let p = &record.payload;
         let index = record.index;
-        let changed = match record.kind.as_str() {
+        match record.kind.as_str() {
             "message.posted" => {
-                let message = Message {
-                    id: index,
-                    channel: str_of(p, "channel"),
-                    text: str_of(p, "text"),
-                    re: id_of(p, "re"),
-                    reply_to: id_of(p, "replyTo"),
-                    thread: str_of(p, "thread"),
-                    labels: serde_json::from_value(p["labels"].clone()).unwrap_or_default(),
-                    reactions: BTreeMap::new(),
-                    by: p["by"].clone(),
-                    no_sync: p["noSync"].as_bool().unwrap_or(false),
-                    created_at: record.created_at.clone(),
-                    edited_at: None,
-                    deleted: false,
-                    attachments: p["attachments"].as_array().cloned().unwrap_or_default(),
-                    task: None,
-                    version: index,
-                    revision: index,
-                };
+                let message = posted_message(record);
                 let channel = self.channels.entry(message.channel.clone()).or_insert_with(|| Channel { path: message.channel.clone(), ..Default::default() });
                 channel.last_index = index;
                 channel.messages += 1;
@@ -338,30 +334,39 @@ impl State {
                 if let Some(key) = &record.key {
                     self.keys.insert(key.clone(), index);
                 }
+                self.history.entry(index).or_default().push(index);
+                if let (Some(key), Some(asked)) = (p["batch"]["key"].as_str(), p["batch"]["request"].as_str()) {
+                    self.batches.entry(key.to_owned()).or_insert_with(|| (asked.to_owned(), vec![])).1.push(index);
+                }
                 self.messages.insert(index, message);
-                None
             }
             "channel.created" => {
                 let path = str_of(p, "channel");
                 self.channels.entry(path.clone()).or_insert(Channel { path, ..Default::default() });
-                None
             }
             "actor.seen" => {
                 let id = str_of(p, "actor");
-                let actor = Actor { id: id.clone(), kind: str_of(p, "kind"), handle: str_of(p, "handle"), name: str_of(p, "name"), via: p.get("via").cloned() };
+                let actor = Actor { id: id.clone(), kind: str_of(p, "kind"), handle: str_of(p, "handle"), name: str_of(p, "name"), via: p.get("via").cloned(), avatar: p["avatar"].as_str().map(str::to_owned) };
                 self.actors.insert(id, actor);
-                None
             }
-            _ => id_of(p, "id").and_then(|id| self.messages.get_mut(&id)).and_then(|m| fold_message(m, &record.kind, p, &record.created_at).then_some(m.id)),
-        };
-        if let Some(id) = changed {
-            if let Some(m) = self.messages.get_mut(&id) {
-                m.version = index;
-                if matches!(record.kind.as_str(), "message.edited" | "message.deleted") {
-                    m.revision = index;
+            _ => {
+                let id = id_of(p, "id").filter(|id| self.messages.contains_key(id));
+                if let Some(id) = id {
+                    self.history.entry(id).or_default().push(index);
+                    step(self.messages.get_mut(&id).unwrap(), record);
                 }
             }
         }
+    }
+
+    /// Message `id` as it stood once event `through` had landed, folded again from its own events.
+    pub fn message_as_of(&self, id: u64, through: u64) -> Option<Message> {
+        let mut events = self.history.get(&id)?.iter().take_while(|i| **i <= through);
+        let mut m = posted_message(self.records.get((*events.next()? - 1) as usize)?);
+        for i in events {
+            step(&mut m, &self.records[(*i - 1) as usize]);
+        }
+        Some(m)
     }
 
     pub fn actor_view(&self, id: &str) -> Value {
@@ -420,6 +425,49 @@ impl State {
 
     pub fn access(&self, principal: &Principal) -> Access {
         Access::of(principal, &self.config.grants)
+    }
+
+    /// What `caller` may do: its principal's access, narrowed by its `x-board-can`.
+    pub fn caller_access(&self, caller: &Caller) -> Access {
+        let access = self.access(&caller.principal);
+        match &caller.can {
+            Some(can) => access.narrowed(can),
+            None => access,
+        }
+    }
+}
+
+/// The message a `message.posted` record starts.
+fn posted_message(record: &Record) -> Message {
+    let (p, index) = (&record.payload, record.index);
+    Message {
+        id: index,
+        channel: str_of(p, "channel"),
+        text: str_of(p, "text"),
+        re: id_of(p, "re"),
+        reply_to: id_of(p, "replyTo"),
+        thread: str_of(p, "thread"),
+        labels: serde_json::from_value(p["labels"].clone()).unwrap_or_default(),
+        reactions: BTreeMap::new(),
+        by: p["by"].clone(),
+        no_sync: p["noSync"].as_bool().unwrap_or(false),
+        created_at: record.created_at.clone(),
+        edited_at: None,
+        deleted: false,
+        attachments: p["attachments"].as_array().cloned().unwrap_or_default(),
+        task: None,
+        version: index,
+        revision: index,
+    }
+}
+
+/// One later event on a message, moving its version, and its revision on an edit or delete.
+fn step(m: &mut Message, record: &Record) {
+    if fold_message(m, &record.kind, &record.payload, &record.created_at) {
+        m.version = record.index;
+        if matches!(record.kind.as_str(), "message.edited" | "message.deleted") {
+            m.revision = record.index;
+        }
     }
 }
 
@@ -621,7 +669,7 @@ pub(super) struct Matcher<'a> {
 
 impl<'a> Matcher<'a> {
     pub fn new(filters: &'a Filters, me: &'a Caller, state: &State) -> Self {
-        Matcher { filters, access: state.access(&me.principal), me }
+        Matcher { filters, access: state.caller_access(me), me }
     }
 
     pub fn readable(&self, channel: &str) -> bool {
@@ -666,10 +714,12 @@ impl<'a> Matcher<'a> {
         if let Some(who) = &f.mentions {
             let said = super::blocks::mentions(&m.text);
             let who = who.trim_start_matches('@').to_lowercase();
+            // A handle one actor holds is stored as `@[actor-id]`, so a handle also matches its actors' ids.
             let hit = if who == "me" {
                 said.iter().any(|t| *t == self.me.actor_id().to_lowercase() || *t == self.me.handle().to_lowercase())
             } else {
-                said.iter().any(|t| *t == who || t.starts_with(&format!("{who}/")))
+                let held = |h: &str| h == who || h.starts_with(&format!("{who}/"));
+                said.iter().any(|t| held(t) || state.actors.get(t.as_str()).is_some_and(|a| held(&a.handle.to_lowercase())))
             };
             if !hit {
                 return false;
@@ -735,6 +785,8 @@ impl Engine {
             records: vec![],
             messages: HashMap::new(),
             replies: HashMap::new(),
+            history: HashMap::new(),
+            batches: HashMap::new(),
             channels: BTreeMap::new(),
             actors: BTreeMap::new(),
             keys: HashMap::new(),
@@ -781,9 +833,9 @@ impl Engine {
     /// The `actor.seen` a write by `caller` brings first, where the board has not seen it as it is.
     pub(super) fn seen(&self, state: &State, caller: &Caller) -> Option<(String, Value, Option<String>)> {
         let actor = caller.actor();
-        let known = state.actors.get(&actor.id).is_some_and(|a| a.handle == actor.handle && a.name == actor.name && a.kind == actor.kind);
+        let known = state.actors.get(&actor.id).is_some_and(|a| a.handle == actor.handle && a.name == actor.name && a.kind == actor.kind && a.avatar == actor.avatar);
         (!known).then(|| {
-            let mut p = json!({ "actor": actor.id, "kind": actor.kind, "handle": actor.handle, "name": actor.name, "avatar": null, "verified": true });
+            let mut p = json!({ "actor": actor.id, "kind": actor.kind, "handle": actor.handle, "name": actor.name, "avatar": actor.avatar, "verified": true });
             if let Some(via) = actor.via {
                 p["via"] = via;
             }
@@ -805,9 +857,13 @@ impl Engine {
         if HIDDEN.contains(&record.kind.as_str()) && !all {
             return None;
         }
-        let message = concerns(record).and_then(|id| state.messages.get(&id));
+        // As Board's feed does: the message as the event left it, matched as it was before or after.
+        let id = concerns(record);
+        let after = id.and_then(|id| state.message_as_of(id, record.index));
+        let before = id.filter(|_| record.kind != "message.posted").and_then(|id| state.message_as_of(id, record.index - 1));
+        let message = after.as_ref().or(before.as_ref());
         let visible = match message {
-            Some(m) => matcher.readable(&m.channel) && (!criteria || matcher.matches(m, state)),
+            Some(m) => matcher.readable(&m.channel) && (!criteria || [&before, &after].into_iter().flatten().any(|m| matcher.matches(m, state))),
             None => all && matcher.access.reads_all() && !criteria,
         };
         if !visible {
@@ -898,10 +954,10 @@ impl Engine {
             "kind": if caller.profile.is_some() { "agent" } else { "person" },
             "handle": caller.handle(),
             "name": caller.profile.clone().unwrap_or_else(|| caller.principal.name.clone()),
-            "avatar": null,
+            "avatar": caller.avatar,
             "profile": caller.profile,
             "expiresAt": null,
-            "can": state.access(&caller.principal).summary(),
+            "can": state.caller_access(caller).summary(),
         });
         if caller.profile.is_some() {
             v["via"] = json!({ "name": caller.principal.handle, "environment": null });
@@ -911,7 +967,7 @@ impl Engine {
 
     pub fn channels(&self, caller: &Caller, prefix: Option<&str>, after: Option<&str>, limit: usize) -> Value {
         let state = self.lock();
-        let access = state.access(&caller.principal);
+        let access = state.caller_access(caller);
         let mut rows: Vec<&Channel> = state
             .channels
             .values()
@@ -933,7 +989,7 @@ impl Engine {
             return Err(BoardError::bad("path: invalid channel path"));
         }
         let mut state = self.lock();
-        let access = state.access(&caller.principal);
+        let access = state.caller_access(caller);
         if !(access.can("read", path) && access.can("post", path)) {
             return Err(BoardError::forbidden(format!("you can't post in {path}")));
         }
@@ -965,7 +1021,7 @@ impl Engine {
     pub(super) fn readable<'s>(&self, state: &'s State, caller: &Caller, id: &str) -> Answer<&'s Message> {
         let not_found = || BoardError::not_found("message_not_found", format!("message not found: #{id}"));
         let m = index_of(id).and_then(|i| state.messages.get(&i)).ok_or_else(not_found)?;
-        if !state.access(&caller.principal).can("read", &m.channel) {
+        if !state.caller_access(caller).can("read", &m.channel) {
             return Err(not_found());
         }
         Ok(m)
@@ -987,19 +1043,25 @@ impl Engine {
     /// One channel's messages, oldest first: the newest `limit`, or those after `after`.
     pub fn channel_messages(&self, caller: &Caller, channel: &str, after: Option<&str>, limit: usize) -> Answer {
         let state = self.lock();
-        if !state.access(&caller.principal).can("read", channel) {
+        if !state.caller_access(caller).can("read", channel) {
             return Ok(json!({ "messages": [], "cursor": state.head().to_string() }));
         }
         let mut all: Vec<&Message> = state.messages.values().filter(|m| m.channel == channel && !m.deleted).collect();
         all.sort_by_key(|m| m.id);
-        let picked: Vec<&Message> = match after.and_then(index_of) {
+        let forward = after.and_then(index_of);
+        let picked: Vec<&Message> = match forward {
             Some(a) => all.into_iter().filter(|m| m.id > a).take(limit).collect(),
             None => {
                 let skip = all.len().saturating_sub(limit);
                 all.into_iter().skip(skip).collect()
             }
         };
-        Ok(json!({ "messages": picked.iter().map(|m| state.view(m)).collect::<Vec<_>>(), "cursor": state.head().to_string() }))
+        // A forward page its limit cut short stops at its last message, so reading on reaches the rest.
+        let cursor = match picked.last() {
+            Some(last) if forward.is_some() && picked.len() == limit => last.id,
+            _ => state.head(),
+        };
+        Ok(json!({ "messages": picked.iter().map(|m| state.view(m)).collect::<Vec<_>>(), "cursor": cursor.to_string() }))
     }
 
     /// Threads with a matching message, one summary each, by latest activity.
@@ -1016,10 +1078,15 @@ impl Engine {
         let after = after.and_then(index_of);
         let before = before.and_then(index_of);
         roots.retain(|(at, _)| after.is_none_or(|a| *at > a) && before.is_none_or(|b| *at < b));
-        roots.sort_by(|a, b| b.0.cmp(&a.0));
-        let more = roots.len() > limit;
+        // Board's order: forward from `after` oldest first; otherwise the newest page, still oldest first.
+        let forward = after.is_some();
+        roots.sort_by(|a, b| if forward { a.0.cmp(&b.0) } else { b.0.cmp(&a.0) });
+        let more = !forward && roots.len() > limit;
         roots.truncate(limit);
         let older = if more { roots.last().map(|(at, _)| json!(at.to_string())) } else { None };
+        if !forward {
+            roots.reverse();
+        }
         Ok(json!({
             "threads": roots.iter().map(|(_, r)| state.summary(r)).collect::<Vec<_>>(),
             "cursor": state.head().to_string(),

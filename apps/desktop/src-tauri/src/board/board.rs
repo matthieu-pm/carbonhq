@@ -492,7 +492,7 @@ pub(crate) mod scratch {
 
     impl Scratch {
         pub fn user(&self) -> Caller {
-            Caller { principal: owner(), profile: None }
+            Caller::new(owner(), None)
         }
 
         /// Posts as the owner and answers the message's ID.
@@ -616,7 +616,7 @@ mod tests {
         let waiting = tokio::spawn({
             let engine = b.engine.clone();
             async move {
-                let caller = Caller { principal: scratch::owner(), profile: Some("carbon".into()) };
+                let caller = Caller::new(scratch::owner(), Some("carbon".into()));
                 engine.claim_ready(&caller, &json!({ "channel": "t/w", "label": { "step": "late" }, "wait": 5 })).await.unwrap()
             }
         });
@@ -625,7 +625,7 @@ mod tests {
         let answer = waiting.await.unwrap();
         assert_eq!(answer["task"]["id"], late.as_str());
         let proof = json!({ "epoch": answer["claim"]["epoch"], "token": answer["claim"]["token"] });
-        let carbon = Caller { principal: scratch::owner(), profile: Some("carbon".into()) };
+        let carbon = Caller::new(scratch::owner(), Some("carbon".into()));
         b.engine.by_claim(&carbon, &late, "renew", &json!({ "epoch": proof["epoch"], "token": proof["token"], "lease": 30 })).unwrap();
         let wrong = b.engine.by_claim(&carbon, &late, "complete", &json!({ "epoch": proof["epoch"], "token": "x".repeat(43) })).unwrap_err();
         assert_eq!(wrong.code, "claim_lost", "a claim proves itself with its token");

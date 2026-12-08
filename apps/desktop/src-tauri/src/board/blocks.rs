@@ -232,10 +232,17 @@ fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "._-".contains(c)
 }
 
-/// What `text` mentions, lowercased: each `@handle`, `@person/agent` and `@[actor-id]`.
-pub fn mentions(text: &str) -> Vec<String> {
+/// A mention in prose: `@handle` (lowercased) or `@[actor-id]`, with its span in chars.
+struct Span {
+    start: usize,
+    end: usize,
+    exact: bool,
+    name: String,
+}
+
+fn spans(text: &str) -> Vec<Span> {
     let chars: Vec<char> = prose(text).chars().collect();
-    let mut out: Vec<String> = vec![];
+    let mut out = vec![];
     let mut i = 0;
     while i < chars.len() {
         let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || "_@.-".contains(chars[i - 1]));
@@ -247,7 +254,7 @@ pub fn mentions(text: &str) -> Vec<String> {
             if let Some(end) = chars[i + 2..].iter().position(|c| *c == ']') {
                 let id: String = chars[i + 2..i + 2 + end].iter().collect();
                 if !id.is_empty() && !id.contains(char::is_whitespace) {
-                    out.push(id);
+                    out.push(Span { start: i, end: i + end + 3, exact: true, name: id });
                 }
                 i += end + 3;
                 continue;
@@ -261,16 +268,60 @@ pub fn mentions(text: &str) -> Vec<String> {
         while name.ends_with(['.', '_', '-', '/']) {
             name.pop();
         }
+        let after = i + 1 + name.chars().count();
         // `@slack:U0456` continues into an ID; `@ada:` is punctuation.
-        let continues = chars.get(i + 1 + name.chars().count()) == Some(&':') && chars.get(i + 2 + name.chars().count()).is_some_and(|c| !c.is_whitespace());
+        let continues = chars.get(after) == Some(&':') && chars.get(after + 1).is_some_and(|c| !c.is_whitespace());
         if !name.is_empty() && name.matches('/').count() <= 1 && !continues {
-            out.push(name.to_lowercase());
+            out.push(Span { start: i, end: after, exact: false, name: name.to_lowercase() });
         }
         i = j.max(i + 1);
     }
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|m| seen.insert(m.clone()));
     out
+}
+
+/// What `text` mentions, lowercased: each `@handle`, `@person/agent` and `@[actor-id]`.
+pub fn mentions(text: &str) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    spans(text).into_iter().map(|s| s.name).filter(|m| seen.insert(m.clone())).collect()
+}
+
+/// `text` with each `@handle` exactly one actor holds written as `@[actor-id]`, as Board stores
+/// it, and what became of each handle: `{written, actor, candidates}`. `actors` is `(id, handle, name)`.
+pub fn settle(text: &str, actors: &[(String, String, String)]) -> (String, Vec<Value>) {
+    let view = |(id, handle, name): &(String, String, String)| json!({ "id": id, "handle": handle, "name": name });
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    let mut found: Vec<(String, Value)> = vec![];
+    for span in spans(text).into_iter().filter(|s| !s.exact) {
+        let written: String = chars[span.start..span.end].iter().collect();
+        let mention = match found.iter().find(|(h, _)| *h == span.name) {
+            Some((_, m)) => m.clone(),
+            None => {
+                let holdable = |a: &&(String, String, String)| !a.0.contains([']', ' ', '\n', '\t']);
+                let full: Vec<_> = actors.iter().filter(holdable).filter(|a| a.1.to_lowercase() == span.name).collect();
+                let under: Vec<_> = if !full.is_empty() || span.name.contains('/') {
+                    full.clone()
+                } else {
+                    actors.iter().filter(holdable).filter(|a| a.1.to_lowercase().rsplit('/').next() == Some(span.name.as_str())).collect()
+                };
+                let m = match full.as_slice() {
+                    [one] => json!({ "written": written, "actor": view(one), "candidates": [] }),
+                    _ => json!({ "written": written, "actor": null, "candidates": under.into_iter().map(view).collect::<Vec<_>>() }),
+                };
+                found.push((span.name.clone(), m.clone()));
+                m
+            }
+        };
+        out.extend(&chars[at..span.start]);
+        match mention["actor"]["id"].as_str() {
+            Some(id) => out.push_str(&format!("@[{id}]")),
+            None => out.push_str(&written),
+        }
+        at = span.end;
+    }
+    out.extend(&chars[at..]);
+    (out, found.into_iter().map(|(_, m)| m).collect())
 }
 
 #[cfg(test)]
