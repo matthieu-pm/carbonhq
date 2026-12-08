@@ -38,7 +38,16 @@ const ATOMS: Atom[] = ([
       id: "r1", name: "Triage new issues", enabled: true, nextRun: soon(40), check: "gh issue list --json number,updatedAt",
       prompt: "Look for issues opened or changed since your last triage.", schedule: schedule("09:00:00", "interval", 30),
       last: { at: soon(-30), outcome: "unchanged", detail: null },
+    }, {
+      id: "r1b", name: "Failed deploys", enabled: true, nextRun: null, check: null,
+      prompt: "Find why the deploy failed and say what to do.", schedule: schedule("09:00:00"),
+      board: { channel: "deploys", mode: "events", messages: "threads", labels: ["state=failed"], schema: null, mention: null, reply: true },
+      last: { at: soon(-90), outcome: "sent", detail: "Board #41 from @ada" },
     }],
+    board: {
+      enabled: true, channel: "atoms/triage", follows: ["dev", "carbon/triage"], profile: "triage",
+      mention: "@ada/triage", live: { state: "following", detail: null },
+    },
   },
   {
     id: "a3", name: "Briefing", role: "Writes a morning briefing: yesterday's sessions, open PRs and today's issues.",

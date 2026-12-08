@@ -2,8 +2,11 @@
 //! under `<home>/atoms/<id>/`, which holds its role (`AGENTS.md`) and its memory
 //! (`memory/`, one fact per file). The server owns them, so routines keep firing
 //! with the window closed. See docs/atoms.md.
+pub(crate) mod board;
+
 use crate::{
     automations::Schedule,
+    board::trigger::{Mode, Trigger as BoardTrigger},
     events::{ApprovalPolicy, MessageSender},
     harness::Harness,
     models::ModelId,
@@ -63,6 +66,38 @@ struct Atom {
     /// `State::atoms`, each taking its own Atoms from it.
     #[serde(default)]
     favorite: bool,
+    #[serde(default)]
+    board: AtomBoard,
+}
+
+/// An Atom on Carbon Board. A record from before Board reads as switched on,
+/// so an existing Atom gets its channel the first time the board is up.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AtomBoard {
+    /// Follows its channel and the channels below. Off keeps the channel, and
+    /// stops waking the Atom and making channels for it.
+    #[serde(default = "yes")]
+    enabled: bool,
+    /// The private channel Carbon made for it, `atoms/<name>`.
+    #[serde(default)]
+    channel: Option<String>,
+    /// The board `channel` was made on, so another board gets its own.
+    #[serde(default)]
+    on: Option<String>,
+    /// More channels where an @mention of it wakes it.
+    #[serde(default)]
+    follows: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for AtomBoard {
+    fn default() -> Self {
+        Self { enabled: true, channel: None, on: None, follows: Vec::new() }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,6 +110,10 @@ pub(crate) struct RoutineSpec {
     /// when its output differs from the previous run's.
     #[serde(default)]
     check: Option<String>,
+    /// Runs on Board messages instead of the clock, waking the Atom's own chat.
+    /// The schedule is kept as the editor sent it and never fires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board: Option<BoardTrigger>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -143,6 +182,8 @@ pub(crate) struct AtomView {
     created: String,
     routines: Vec<Routine>,
     favorite: bool,
+    /// Its channel, follows, profile and the listener's word on it.
+    board: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -152,6 +193,34 @@ pub(crate) struct Inventory {
     /// their sessions out of the Tasks sidebar, reset ones included.
     root: String,
     atoms: Vec<AtomView>,
+    /// Carbon Board is up on this server.
+    board: bool,
+}
+
+/// What the Board side reads of an Atom: its live name, settings and Board-triggered routines.
+#[derive(Clone)]
+pub(crate) struct Subject {
+    id: String,
+    session_id: String,
+    name: String,
+    board: AtomBoard,
+    routines: Vec<BoardRoutine>,
+}
+
+#[derive(Clone)]
+pub(crate) struct BoardRoutine {
+    id: String,
+    name: String,
+    prompt: String,
+    enabled: bool,
+    trigger: BoardTrigger,
+}
+
+#[cfg(test)]
+impl Subject {
+    pub(crate) fn test(id: &str, name: &str) -> Self {
+        Self { id: id.into(), session_id: format!("s-{id}"), name: name.into(), board: AtomBoard::default(), routines: vec![] }
+    }
 }
 
 #[derive(Serialize)]
@@ -410,19 +479,19 @@ fn sender(atom: &Atom, title: &str) -> MessageSender {
 /// turn, and a server stopping then loses it while the check's hash, saved as
 /// sent, hides the change from every later run. `occurrence` names this run, so
 /// a retry of it is recognised rather than sent twice.
-async fn deliver(atom: &Atom, prompt: &str, from: &str, occurrence: &str) -> Result<()> {
-    store::get_session_index_item(&atom.session_id)
+async fn deliver(session_id: &str, prompt: &str, from: &str, id: &str) -> Result<()> {
+    store::get_session_index_item(session_id)
         .await?
         .context("This Atom's chat is gone. Reset it to start a new one.")?;
-    let id = format!("atom-routine-{occurrence}");
     let receipt = carbon_proto::OperationReceipt {
-        request_id: id.clone(),
-        operation_id: id,
-        session_id: atom.session_id.clone(),
+        request_id: id.to_owned(),
+        operation_id: id.to_owned(),
+        session_id: session_id.to_owned(),
         worktree_name: None,
     };
+    let sender = MessageSender { session_id: session_id.to_owned(), title: from.to_owned(), machine: None };
     session::manager()
-        .accept_inbox(&receipt, &format!("[{from}]\n\n{prompt}"), Some(sender(atom, from)))
+        .accept_inbox(&receipt, &format!("[{from}]\n\n{prompt}"), Some(sender))
         .await?;
     Ok(())
 }
@@ -446,6 +515,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         created: Utc::now().to_rfc3339(),
         routines: Vec::new(),
         favorite: false,
+        board: AtomBoard::default(),
     };
     service.update(|s| {
         let mut n = 2;
@@ -474,16 +544,20 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         return Err(e);
     }
     write_roster(service).await?;
+    board::reconcile();
     bootstrap(service, &atom, "Read ATOM.md and AGENTS.md in your folder. Greet the user in one line and ask what they want you to do.").await?;
     Ok(atom)
 }
 
 async fn view(service: &Service) -> Result<Inventory> {
     let atoms = service.state.lock().await.atoms.clone();
+    let identity = board::identity().await;
     let mut views = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let folder = service.folder(&atom.id);
         let (name, role) = read_identity(&folder, &atom.name).await;
+        let subject = subject(&atom, name.clone());
+        let board = board::view(&subject, identity.as_ref().map(|i| &i.0), identity.as_ref().map(|i| i.1.as_str()));
         views.push(AtomView {
             id: atom.id,
             name,
@@ -496,12 +570,96 @@ async fn view(service: &Service) -> Result<Inventory> {
             created: atom.created,
             routines: atom.routines,
             favorite: atom.favorite,
+            board,
         });
     }
     Ok(Inventory {
         root: service.root().to_string_lossy().into_owned(),
         atoms: views,
+        board: identity.is_some(),
     })
+}
+
+fn subject(atom: &Atom, name: String) -> Subject {
+    Subject {
+        id: atom.id.clone(),
+        session_id: atom.session_id.clone(),
+        name,
+        board: atom.board.clone(),
+        routines: atom
+            .routines
+            .iter()
+            .filter_map(|r| {
+                Some(BoardRoutine {
+                    id: r.id.clone(),
+                    name: r.spec.name.clone(),
+                    prompt: r.spec.prompt.clone(),
+                    enabled: r.enabled,
+                    trigger: r.spec.board.clone()?,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// Every Atom as the Board side reads it, live names included.
+async fn subjects(service: &Service) -> Vec<Subject> {
+    let atoms = service.state.lock().await.atoms.clone();
+    let mut out = Vec::with_capacity(atoms.len());
+    for atom in &atoms {
+        let (name, _) = read_identity(&service.folder(&atom.id), &atom.name).await;
+        out.push(subject(atom, name));
+    }
+    out
+}
+
+/// Records the channel Carbon made for an Atom on the board behind `on`.
+async fn record_channel(service: &Service, id: &str, channel: &str, on: &str) -> Result<()> {
+    service
+        .update(|s| {
+            let board = &mut atom_mut(s, id)?.board;
+            board.channel = Some(channel.to_owned());
+            board.on = Some(on.to_owned());
+            Ok(())
+        })
+        .await
+}
+
+/// A Board-triggered routine's last run, for its card.
+async fn routine_ran(service: &Service, atom: &str, routine: &str, error: Option<String>, detail: String) {
+    let result = service
+        .update(|s| {
+            routine_mut(s, atom, routine)?.last = Some(RoutineRun {
+                at: Utc::now(),
+                outcome: if error.is_some() { Outcome::Failed } else { Outcome::Sent },
+                detail: Some(error.unwrap_or(detail)),
+            });
+            Ok(())
+        })
+        .await;
+    if let Err(e) = result {
+        eprintln!("[atom board routine] {e:#}");
+    }
+}
+
+/// `AGENTS.md` and every memory file, which nothing the Atom posts on Board may repeat.
+async fn private_files(service: &Service, id: &str) -> Vec<String> {
+    let folder = service.folder(id);
+    let mut out = Vec::new();
+    if let Ok(text) = tokio::fs::read_to_string(folder.join("AGENTS.md")).await {
+        out.push(text);
+    }
+    if let Ok(mut dir) = tokio::fs::read_dir(folder.join("memory")).await {
+        while let Ok(Some(entry)) = dir.next_entry().await {
+            let plain = entry.file_type().await.is_ok_and(|t| t.is_file());
+            if plain && entry.metadata().await.is_ok_and(|m| m.len() <= MEMORY_FILE_MAX) {
+                if let Ok(text) = tokio::fs::read_to_string(entry.path()).await {
+                    out.push(text);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Loads the saved Atoms and starts their routine clock.
@@ -525,6 +683,7 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
         }
     }
     let _ = write_roster(service).await;
+    board::start(service);
     tokio::spawn(async move {
         restore_chats(service).await;
         let mut ticks = 0u32;
@@ -723,7 +882,7 @@ async fn fire(service: &Service, atom_id: &str, routine_id: &str) -> Result<()> 
             ));
         }
         let occurrence = format!("{routine_id}-{}", Utc::now().timestamp_millis());
-        deliver(&atom, &prompt, &format!("Routine: {}", routine.spec.name), &occurrence).await?;
+        deliver(&atom.session_id, &prompt, &format!("Routine: {}", routine.spec.name), &format!("atom-routine-{occurrence}")).await?;
         Ok((Outcome::Sent, None, new_hash))
     }
     .await;
@@ -1009,13 +1168,23 @@ pub(crate) async fn write_memory(
 }
 
 /// Adds a routine, or replaces one's spec keeping its check baseline.
-pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: RoutineSpec) -> Result<String, Fail> {
+pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: RoutineSpec) -> Result<String, Fail> {
     if spec.name.trim().is_empty() || spec.prompt.trim().is_empty() {
         return Err(anyhow!("Enter a name and a prompt.").into());
     }
     let now = Utc::now();
-    let next = spec.schedule.preview(now)?;
-    Ok(service()?
+    let next = match spec.board.take() {
+        Some(trigger) => {
+            let trigger = trigger.normalized()?;
+            if trigger.mode == Mode::Worker {
+                return Err(anyhow!("A routine wakes the Atom on messages. Claiming tasks is an automation's worker mode.").into());
+            }
+            spec.board = Some(trigger);
+            None
+        }
+        None => Some(spec.schedule.preview(now)?),
+    };
+    let saved = service()?
         .update(|s| {
             let a = atom_mut(s, &atom)?;
             if let Some(id) = id {
@@ -1027,8 +1196,8 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: Routine
                 if r.spec.check != spec.check {
                     r.check_hash = None;
                 }
-                if r.spec.schedule != spec.schedule {
-                    r.next_run = Some(next);
+                if r.spec.schedule != spec.schedule || r.spec.board.is_some() != spec.board.is_some() {
+                    r.next_run = next;
                 }
                 r.spec = spec;
                 return Ok(id);
@@ -1038,13 +1207,15 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: Routine
                 id: id.clone(),
                 spec,
                 enabled: true,
-                next_run: Some(next),
+                next_run: next,
                 check_hash: None,
                 last: None,
             });
             Ok(id)
         })
-        .await?)
+        .await?;
+    board::reconcile();
+    Ok(saved)
 }
 
 pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> Result<(), Fail> {
@@ -1052,13 +1223,14 @@ pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> R
     Ok(service()?
         .update(|s| {
             let r = routine_mut(s, &atom, &id)?;
-            if enabled && !r.enabled {
+            if enabled && !r.enabled && r.spec.board.is_none() {
                 r.next_run = r.spec.schedule.next(now)?;
             }
             r.enabled = enabled;
             Ok(())
         })
         .await?)
+    .inspect(|_| board::reconcile())
 }
 
 pub(crate) async fn delete_routine(atom: String, id: String) -> Result<(), Fail> {
@@ -1073,11 +1245,48 @@ pub(crate) async fn delete_routine(atom: String, id: String) -> Result<(), Fail>
             Ok(())
         })
         .await?)
+    .inspect(|_| board::reconcile())
+}
+
+/// Turns an Atom's Board side on or off. Off keeps its channel and follows,
+/// and stops it waking on Board.
+pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> {
+    service()?
+        .update(|s| {
+            atom_mut(s, &id)?.board.enabled = enabled;
+            Ok(())
+        })
+        .await?;
+    board::reconcile();
+    Ok(())
+}
+
+/// Adds or removes a channel where an @mention wakes the Atom.
+pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
+    let channel = board::normalize_channel(&channel)?;
+    service()?
+        .update(|s| {
+            let a = atom_mut(s, &id)?;
+            ensure!(a.board.channel.as_deref() != Some(channel.as_str()), "That is this Atom's own channel.");
+            a.board.follows.retain(|c| c != &channel);
+            if follow {
+                ensure!(a.board.follows.len() < 20, "An Atom follows 20 channels at most.");
+                a.board.follows.push(channel);
+            }
+            Ok(())
+        })
+        .await?;
+    board::reconcile();
+    Ok(())
 }
 
 /// Runs a routine now, check included, leaving its schedule alone.
 pub(crate) async fn run_routine(atom: String, id: String) -> Result<(), Fail> {
     let service = service()?;
+    let found = service.atom(&atom).await?;
+    if found.routines.iter().any(|r| r.id == id && r.spec.board.is_some()) {
+        return Err(anyhow!("This routine runs on Board messages.").into());
+    }
     let Some(run) = claim_run(service, &id) else {
         return Err(anyhow!("That routine is already running.").into());
     };

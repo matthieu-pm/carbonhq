@@ -67,9 +67,23 @@ A routine is a scheduled prompt sent into the Atom's own session, unlike an auto
 
 Atoms hand work to each other with `carbon session send <session id>`, reading ids from `roster.md`. The receiving Atom sees the sender's name and id and answers the same way. `ATOM.md` limits a request to one hop, since nothing in the server breaks a loop.
 
+## Board
+
+**Each Atom has a private channel on Carbon Board, `atoms/<slug>`, and writes there under its own profile** ([atoms/board.rs](../src-tauri/src/atoms/board.rs)). The profile is the channel's leaf, so `Buildie` posts as `buildie` and is mentioned as `@<user>/buildie`. The channel is made when the Atom is created or Board comes on, private to the user, and follows a rename; it never takes another Atom's (`buildie-2`). Each Atom's panel has an on/off switch, the channel, and the channels it follows. Board's own channel and profile rules come from step 1 ([board.md](board.md)); the Atom code talks to it through the `Backend` trait in `atoms/board.rs`, so another board can be put behind it.
+
+- **What wakes an Atom**: every message in its own channel, and a mention in a channel it follows. A mention counts in all three forms Board writes it — `@[principal+profile]`, `@handle/profile` and a bare `@profile` — and never inside code. Carbon's own posts (as `carbon` or as any Atom, by the user's principal) wake nobody, so an Atom never answers itself or another Atom's copy of a handoff.
+- **Delivery is the durable inbox, like a handoff.** Keyed `atom-board-<atom>-<message>`, with `from` titled `Board: <author> in <channel>`, so it stays hidden in the Atom's chat (#286). The prompt fences the message with `trigger::frame` as untrusted input and says who wrote it: the user, or someone else, in which case the Atom asks before working.
+- **One tail per channel, not per Atom.** Cursors live in `<home>/atoms-board.json`, keyed by board and follow, with the last 500 handled IDs, so a replay after a crash lands once. A new follow starts at the channel's head, never its history.
+- **`carbon board …` writes as the calling Atom** (read off `CARBON_SESSION_ID`), and as `carbon` from anywhere else. A post, reply, task or task result is refused when its channel is readable by anyone but the user, or when it repeats a line of 40+ characters from the Atom's AGENTS.md or memory. Each write carries an idempotency key from its writer, target and text, so a retried command posts once.
+- **Board-triggered routines** reuse step 1's `Trigger` in events mode: labels, schema, kinds, mention. A match sends the routine's prompt into the Atom's own chat (`atom-routine-<routine>-<message>`, from `Routine: <name>`), not a new session. Worker mode is refused: claiming tasks is an automation's job. With *Reply in thread* on, the prompt asks the Atom to answer with `carbon board reply`.
+- **Board mirrors handoffs, never replaces them.** `carbon session send` from one Atom to another still goes through the recipient's inbox; the server then posts a 280-character copy in the recipient's channel as the sender, keyed by the send's operation id. Nothing is posted when the text repeats the sender's memory or the channel is open to others.
+
 ## Not built
 
-- Event triggers beyond a check for an Atom: no Slack, GitHub or Linear webhooks, and no Atom channel on Carbon Board yet. Automations can start on Carbon Board messages ([board.md](board.md)). Carbon Board syncs nothing, so Slack and GitHub do not reach it.
+- Slack, GitHub and Linear sync into Board, and deployment watchers. An Atom hears only what is posted on Carbon Board.
+- PR flow on Board tasks (step 3): an Atom claiming a task, opening a PR and completing the task with its link.
+- Vercel's hosted Board behind the `Backend` trait.
+- Opening an Atom's channel to other people from the Atoms page. Carbon then refuses the Atom's posts there until the user allows it per channel.
 - A one-off reminder an Atom sets for itself. It can ask the user to add a routine.
 - Atoms on other machines, and on the iOS app.
 - Group chats of several Atoms, as in Grok Bot.

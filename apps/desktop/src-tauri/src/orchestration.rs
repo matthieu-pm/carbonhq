@@ -845,6 +845,7 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
         Request::Pages(request) => Ok(Response::Pages {
             data: crate::pages::request(request, app).await.map_err(anyhow::Error::msg)?,
         }),
+        Request::Board(request) => Ok(Response::Board { data: crate::atoms::board::request(request).await? }),
         Request::Video(carbon_proto::VideoRequest::Save { path, session_id }) => {
             let saved = crate::videos::save_space_video(app.clone(), path, session_id).await.map_err(anyhow::Error::msg)?;
             Ok(Response::Video { data: serde_json::to_value(saved)? })
@@ -1994,6 +1995,7 @@ async fn send_message(
         None => sender(&send).await,
     };
     let prompt = attribute(&send.prompt, from.as_ref());
+    mirror_on_board(&send, &target.session_id, receipt);
 
     if let Some(options) = &send.task {
         if !send.durable { bail!("tracked sends require durable delivery"); }
@@ -2047,6 +2049,23 @@ async fn send_message(
     Ok(Response::Sent {
         queued: outcome.queued.is_some(),
     })
+}
+
+/// A handoff between two Atoms also goes up on Carbon Board, in the recipient's
+/// channel, as the sender. Best effort and off the send's path: the message
+/// itself always travels through Carbon.
+fn mirror_on_board(send: &SendMessage, to: &str, receipt: Option<&carbon_proto::OperationReceipt>) {
+    let Some(from) = send.from_session_id.clone() else { return };
+    let id = match receipt {
+        Some(r) => r.operation_id.clone(),
+        None => uuid::Uuid::now_v7().to_string(),
+    };
+    let (to, text) = (to.to_owned(), send.prompt.clone());
+    tokio::spawn(async move {
+        if let Err(e) = crate::atoms::board::mirror_handoff(&from, &to, &text, &id).await {
+            eprintln!("[board mirror] {e:#}");
+        }
+    });
 }
 
 /// The prompt as the receiving *agent* will read it, with its sender named.

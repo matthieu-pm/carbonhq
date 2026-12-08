@@ -1,5 +1,5 @@
 import { parseAtomReply } from "@/lib/atomReply";
-import type { Schedule } from "@/components/automations/types";
+import type { BoardTrigger, Schedule } from "@/components/automations/types";
 import type { AgentEvent, Harness, SessionIndexItem, SessionStatus } from "@/types/events";
 
 /// Hand-written to match `atoms.rs`, like the automation types beside it.
@@ -9,6 +9,8 @@ export type RoutineSpec = {
   schedule: Schedule;
   /** A shell command; the Atom wakes only when its output changes. */
   check: string | null;
+  /** Runs on Board messages instead of the schedule, which is kept and never fires. */
+  board?: BoardTrigger | null;
 };
 
 export type RoutineRun = {
@@ -37,9 +39,23 @@ export type Atom = {
   routines: Routine[];
   /** In the favorites grid. Both the grid and the list follow `atoms`' order. */
   favorite: boolean;
+  board?: AtomBoard;
 };
 
-export type AtomInventory = { root: string; atoms: Atom[] };
+/// `atoms::board::view`: the Atom's side of Carbon Board.
+export type AtomBoard = {
+  enabled: boolean;
+  /** Null until the channel is made, and while Board is off. */
+  channel: string | null;
+  follows: string[];
+  /** What it posts as. */
+  profile: string;
+  /** How to mention it: `@<user>/<profile>`. */
+  mention: string | null;
+  live: { state: "off" | "following" | "paused" | "error"; detail: string | null };
+};
+
+export type AtomInventory = { root: string; atoms: Atom[]; board?: boolean };
 
 export type MemoryFile = { path: string; text: string | null; modified: string | null };
 

@@ -11,6 +11,7 @@
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
 mod automation;
+mod board;
 mod canvas;
 mod discovery;
 mod draft;
@@ -88,6 +89,9 @@ enum Command {
     /// Schedule prompts that run on their own, and list, run, pause or remove them.
     #[command(subcommand, arg_required_else_help = true)]
     Automation(automation::AutomationCommand),
+    /// Post, reply, read and work tasks on this server's Carbon Board.
+    #[command(subcommand, arg_required_else_help = true)]
+    Board(board::BoardCommand),
     /// Edit project canvases and drive the desktop Design workspace.
     Canvas(canvas::CanvasArgs),
     /// Create and edit Pages and slide decks in Spaces.
@@ -531,6 +535,7 @@ fn run() -> Result<(), String> {
         }
         Command::Draft(command) => draft::run(command),
         Command::Automation(command) => automation::run(command),
+        Command::Board(command) => board::run(command),
         Command::Canvas(args) => canvas::run(args),
         Command::Pages(command) => pages::run(command),
         Command::Secret(command) => secret::run(command),

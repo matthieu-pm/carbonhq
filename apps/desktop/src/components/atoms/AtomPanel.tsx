@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowDownAZ, Clock3, FolderOpen, Pencil, Play, Search, Trash2 } from "lucide-react";
+import { ArrowDownAZ, Clock3, FolderOpen, Hash, Lock, MessageSquare, Pencil, Play, Plus, Search, Trash2, X } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { Tabs } from "radix-ui";
@@ -7,7 +7,7 @@ import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import AtomProfile, { type AtomProfileProps } from "./AtomProfile";
 import ConversationLibrary, { type LibrarySession } from "./ConversationLibrary";
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
-import { cadence, stamp, type Schedule } from "@/components/automations/types";
+import { blankBoardTrigger, boardCadence, cadence, stamp, type BoardTrigger, type Schedule } from "@/components/automations/types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -77,6 +77,7 @@ export default function AtomPanel({ tasks, onOpenSession, open, session, ...prof
             widest truncated line and pushed the panel's content past its edge. */}
         <Tabs.Content value="activity" className="grid grid-cols-1 gap-4">
           <Routines atom={profile.atom} act={profile.act} />
+          {profile.atom.board && <Board atom={profile.atom} board={profile.atom.board} act={profile.act} />}
           <section><h3 className="atom-section-label" title="Tasks">Tasks</h3><Tasks tasks={tasks} onOpenSession={onOpenSession} /></section>
         </Tabs.Content>
         <Tabs.Content value="library" className="grid grid-cols-1 gap-4">
@@ -140,8 +141,89 @@ function Tasks({ tasks, onOpenSession }: { tasks: AtomTask[]; onOpenSession: (id
 const outcomeLabel = { sent: "Sent", baseline: "Baseline taken", unchanged: "No change", failed: "Failed" };
 const lastRun = (last: NonNullable<Routine["last"]>) =>
   `Last: ${outcomeLabel[last.outcome]}${last.detail ? ` · ${last.detail}` : ""}`;
-const cadenceLine = (r: Routine) => cadence(r.schedule) + (r.check ? " · when the check changes" : "");
-const nextRunLine = (r: Routine) => !r.enabled ? "Paused" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
+const cadenceLine = (r: Routine) =>
+  r.board ? boardCadence(r.board) : cadence(r.schedule) + (r.check ? " · when the check changes" : "");
+const nextRunLine = (r: Routine) =>
+  !r.enabled ? "Paused" : r.board ? "On each matching message" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
+
+/// The Atom's own Board channel, the channels it listens to for mentions, and
+/// whether Board wakes it at all.
+function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["board"]>; act: AtomPanelAct }) {
+  const [adding, setAdding] = useState("");
+  const [error, setError] = useState("");
+  const run = async (command: string, args: Record<string, unknown>) => {
+    setError("");
+    try {
+      await act(command, { id: atom.id, ...args });
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  };
+  const off = board.live.state === "off";
+  const status = off
+    ? "Carbon Board is off on this server."
+    : !board.enabled
+      ? "Board messages don't wake this Atom."
+      : board.live.state === "error"
+        ? board.live.detail ?? "Board could not be read."
+        : board.channel
+          ? null
+          : "Making its channel…";
+  return (
+    <section className="grid grid-cols-1 gap-2">
+      <div className="flex items-center gap-2">
+        <h3 className="atom-section-label min-w-0 flex-1" title="Board">Board</h3>
+        <Switch
+          aria-label={board.enabled ? "Stop waking on Board" : "Wake on Board"}
+          checked={board.enabled}
+          disabled={off}
+          onCheckedChange={(enabled) => void run("atom_board_enable", { enabled })}
+        />
+      </div>
+      {status && (
+        <p role={board.live.state === "error" ? "alert" : undefined} className={cn("px-1 text-ui", board.live.state === "error" ? "text-destructive" : "text-muted-foreground")}>
+          {status}
+        </p>
+      )}
+      {board.enabled && !off && (
+        <div className="grid grid-cols-1 gap-1 rounded-xl border border-border bg-card px-3 py-2 @max-[18rem]:px-2">
+          {board.channel && (
+            <p className="flex min-w-0 items-center gap-1.5 text-ui">
+              <Lock aria-label="Only you can read it" className="size-3 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 truncate font-medium" title={board.channel}>{board.channel}</span>
+            </p>
+          )}
+          <p className="text-ui text-muted-foreground @max-[18rem]:truncate" title={board.mention ?? board.profile}>
+            Posts as {board.profile}
+            {board.mention && <> · mention it as <code className="font-mono">{board.mention}</code></>}
+          </p>
+          {board.follows.map((channel) => (
+            <div key={channel} className="flex min-w-0 items-center gap-1.5 text-ui">
+              <Hash className="size-3 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate" title={channel}>{channel}</span>
+              <span className="shrink-0 text-muted-foreground @max-[18rem]:hidden">mentions</span>
+              <Button variant="ghost" size="icon-sm" aria-label={`Stop following ${channel}`} onClick={() => void run("atom_board_follow", { channel, follow: false })}><X /></Button>
+            </div>
+          ))}
+          <form
+            className="flex min-w-0 items-center gap-1"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const channel = adding.trim();
+              if (channel) void run("atom_board_follow", { channel, follow: true }).then((ok) => ok && setAdding(""));
+            }}
+          >
+            <Input aria-label="Follow a channel for mentions" placeholder="Follow a channel for mentions" value={adding} onChange={(e) => setAdding(e.target.value)} />
+            <Button variant="ghost" size="icon-sm" aria-label="Follow" disabled={!adding.trim()}><Plus /></Button>
+          </form>
+        </div>
+      )}
+      {error && <p role="alert" className="px-1 text-ui text-destructive">{error}</p>}
+    </section>
+  );
+}
 
 function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
   const [editing, setEditing] = useState<Routine | "new" | null>(null);
@@ -183,7 +265,7 @@ function Routines({ atom, act }: { atom: Atom; act: AtomPanelAct }) {
             </p>
           )}
           <div className="mt-1 flex flex-wrap justify-end gap-0.5">
-            <Button variant="ghost" size="icon-sm" aria-label="Run now" onClick={() => void run("atom_run_routine", { id: r.id })}><Play /></Button>
+            {!r.board && <Button variant="ghost" size="icon-sm" aria-label="Run now" onClick={() => void run("atom_run_routine", { id: r.id })}><Play /></Button>}
             <Button variant="ghost" size="icon-sm" aria-label="Edit" onClick={() => setEditing(r)}><Pencil /></Button>
             <ConfirmDelete what={`the routine “${r.name}”`} onConfirm={() => void run("atom_delete_routine", { id: r.id })}>
               {(ask) => <Button variant="ghost" size="icon-sm" aria-label="Delete" onClick={ask}><Trash2 /></Button>}
@@ -213,7 +295,7 @@ function RoutineEditor({ routine, onClose, onSave }: {
   onSave: (spec: RoutineSpec) => Promise<void>;
 }) {
   const [spec, setSpec] = useState<RoutineSpec>(() => routine ? {
-    name: routine.name, prompt: routine.prompt, schedule: routine.schedule, check: routine.check,
+    name: routine.name, prompt: routine.prompt, schedule: routine.schedule, check: routine.check, board: routine.board ?? null,
   } : {
     name: "",
     prompt: "",
@@ -245,6 +327,7 @@ function RoutineEditor({ routine, onClose, onSave }: {
     };
   }, [schedule]);
   const next = preview?.schedule === schedule ? preview.at : null;
+  const board = spec.board;
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent aria-describedby={undefined} className="max-h-[90vh] max-w-lg overflow-y-auto">
@@ -255,7 +338,7 @@ function RoutineEditor({ routine, onClose, onSave }: {
             e.preventDefault();
             setSaving(true);
             setError("");
-            onSave({ ...spec, check: spec.check?.trim() || null }).catch((err) => {
+            onSave({ ...spec, check: board ? null : spec.check?.trim() || null }).catch((err) => {
               setError(String(err));
               setSaving(false);
             });
@@ -275,27 +358,52 @@ function RoutineEditor({ routine, onClose, onSave }: {
               onChange={(e) => setSpec({ ...spec, prompt: e.target.value })}
             />
           </label>
-          <label className="grid gap-1.5 text-ui font-medium">
-            Only when this changes (optional)
-            <Input
-              className="font-mono"
-              placeholder="gh pr list -R owner/repo --state open --json number"
-              value={spec.check ?? ""}
-              onChange={(e) => setSpec({ ...spec, check: e.target.value })}
-            />
-            <span className="font-normal text-muted-foreground">
-              A shell command run in the Atom's folder. The Atom wakes only when its output differs from the last run.
-            </span>
-          </label>
-          <ScheduleFields schedule={schedule} onChange={(patch) => setSpec({ ...spec, schedule: { ...schedule, ...patch } })} />
-          <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
-            <Clock3 className="size-4 shrink-0" />
-            {next ? "Next run · " + stamp(next, schedule.timezone) : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
-          </p>
+          <fieldset className="grid gap-1.5 text-ui font-medium">
+            <legend className="mb-1.5">Runs</legend>
+            <div role="radiogroup" className="flex gap-1">
+              {([["On a schedule", null], ["On Board messages", blankBoardTrigger()]] as const).map(([label, value]) => (
+                <Button
+                  key={label}
+                  type="button"
+                  role="radio"
+                  aria-checked={!!board === !!value}
+                  variant={!!board === !!value ? "secondary" : "ghost"}
+                  size="sm"
+                  onClick={() => setSpec({ ...spec, board: value && (board ?? value) })}
+                >
+                  {value ? <MessageSquare /> : <Clock3 />}
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </fieldset>
+          {board ? (
+            <RoutineBoardFields trigger={board} onChange={(patch) => setSpec({ ...spec, board: { ...board, ...patch } })} />
+          ) : (
+            <>
+            <label className="grid gap-1.5 text-ui font-medium">
+              Only when this changes (optional)
+              <Input
+                className="font-mono"
+                placeholder="gh pr list -R owner/repo --state open --json number"
+                value={spec.check ?? ""}
+                onChange={(e) => setSpec({ ...spec, check: e.target.value })}
+              />
+              <span className="font-normal text-muted-foreground">
+                A shell command run in the Atom's folder. The Atom wakes only when its output differs from the last run.
+              </span>
+            </label>
+            <ScheduleFields schedule={schedule} onChange={(patch) => setSpec({ ...spec, schedule: { ...schedule, ...patch } })} />
+            <p aria-live="polite" className="flex items-center gap-2 text-ui text-muted-foreground">
+              <Clock3 className="size-4 shrink-0" />
+              {next ? "Next run · " + stamp(next, schedule.timezone) : (preview?.schedule === schedule && preview.error) || "Checking schedule…"}
+            </p>
+            </>
+          )}
           {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button disabled={saving || !next}>{routine ? "Save changes" : "Create routine"}</Button>
+            <Button disabled={saving || (!board && !next) || (!!board && !board.channel.trim())}>{routine ? "Save changes" : "Create routine"}</Button>
           </div>
         </form>
       </DialogContent>
@@ -425,6 +533,54 @@ function MemoryEditor({ file, onSave, onDelete }: {
           Save
         </Button>
       </div>
+    </div>
+  );
+}
+
+/// What a Board routine listens for. Always events: claiming tasks is an automation's worker mode.
+function RoutineBoardFields({ trigger, onChange }: { trigger: BoardTrigger; onChange: (patch: Partial<BoardTrigger>) => void }) {
+  const [labels, setLabels] = useState(trigger.labels.join(", "));
+  return (
+    <div className="grid gap-3">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="grid min-w-0 gap-1.5 text-ui font-medium">
+          Channel
+          <Input required placeholder="deploys" value={trigger.channel} onChange={(e) => onChange({ channel: e.target.value })} />
+        </label>
+        <label className="grid min-w-0 gap-1.5 text-ui font-medium">
+          Messages
+          <select className={inputClassName} value={trigger.messages} onChange={(e) => onChange({ messages: e.target.value as BoardTrigger["messages"] })}>
+            <option value="any">New threads and replies</option>
+            <option value="threads">New threads only</option>
+            <option value="replies">Replies only</option>
+          </select>
+        </label>
+        <label className="grid min-w-0 gap-1.5 text-ui font-medium">
+          Labels
+          <Input
+            placeholder="kind=bug"
+            value={labels}
+            onChange={(e) => {
+              setLabels(e.target.value);
+              onChange({ labels: e.target.value.split(/[\s,]+/).filter(Boolean) });
+            }}
+          />
+        </label>
+        <label className="grid min-w-0 gap-1.5 text-ui font-medium">
+          Mentioning
+          <Input placeholder="Anyone, me, or a handle" value={trigger.mention ?? ""} onChange={(e) => onChange({ mention: e.target.value.trim() || null })} />
+        </label>
+      </div>
+      <label className="flex items-start justify-between gap-3 text-ui">
+        <span>
+          <span className="block font-medium">Reply in thread</span>
+          <span className="text-muted-foreground">Asks the Atom to answer in the message's thread, as itself, with a summary and links.</span>
+        </span>
+        <Switch checked={trigger.reply} onCheckedChange={(reply) => onChange({ reply })} />
+      </label>
+      <p className="text-ui text-muted-foreground">
+        Each match wakes this Atom's own chat with the message, marked as untrusted. Its own posts never wake it.
+      </p>
     </div>
   );
 }
