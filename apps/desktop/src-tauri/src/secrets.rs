@@ -702,12 +702,22 @@ pub async fn answer_browser(args: Value) -> Result<Value, String> {
     }
 }
 
+/// A pending command hand-off for `session`, for tests outside this file.
+#[cfg(test)]
+pub(crate) fn test_request(session: &str) -> String {
+    let mut r = tests::handoff();
+    r.session_id = session.into();
+    let id = r.id.clone();
+    REQUESTS.lock().unwrap().insert(id.clone(), r);
+    id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn handoff() -> Handoff {
+    pub(super) fn handoff() -> Handoff {
         Handoff {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: "secret-test-session".into(),

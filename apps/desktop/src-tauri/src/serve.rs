@@ -1502,6 +1502,8 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
         board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
+        board_answer_ask(id: String, option_id: Option<String>, answers: Option<HashMap<String, String>>, deny_secret: Option<bool>) => crate::atoms::asks::board_answer_ask(id, option_id, answers, deny_secret).await.map_err(crate::Fail::from);
+        board_ask_plan(session_id: String) => ok(crate::atoms::asks::board_ask_plan(&session_id));
         board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
         atom_own_channel(name: String) => crate::atoms::own_channel(name).await;
@@ -1889,6 +1891,14 @@ mod tests {
         assert_eq!(call(&sink, "board_set_thread_settled", json!({ "id": root, "settled": false })).await, Value::Null);
         assert_eq!(call(&sink, "board_threads", json!({ "settled": true })).await, json!([]));
         assert_eq!(call(&sink, "board_reply", json!({ "id": root, "text": "Reopened", "alsoPost": false })).await["re"], root);
+
+        let ask = call(&sink, "board_post", json!({
+            "channel": "releases", "text": "Permission request", "labels": { "carbon.ask": "permission" },
+        })).await;
+        let ask_id = ask["id"].as_str().unwrap();
+        let refused = dispatch("board_set_thread_settled", json!({ "id": ask_id, "settled": true }), sink.clone(), None, false).await.unwrap_err();
+        assert_eq!(refused, "An Atom request closes when it is answered or the turn ends.");
+        assert_eq!(call(&sink, "board_reply", json!({ "id": ask_id, "text": "deny", "alsoPost": false })).await["re"], ask_id);
 
         let made = call(&sink, "board_make_task", json!({ "fromPostId": root })).await;
         assert_eq!(made["id"], root);

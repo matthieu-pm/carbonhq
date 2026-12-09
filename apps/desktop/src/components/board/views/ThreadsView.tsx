@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BoardChannel, BoardPost, BoardThreadCard } from "@/lib/board/types";
 import type { BoardMention } from "../BoardComposer";
-import { BoardPostRow } from "../BoardPostRow";
+import { BoardPostRow, type BoardLink } from "../BoardPostRow";
 import { ThreadSettleButton } from "../BoardThreadPane";
 import { BoardViewChannelIcon, BoardViewEmpty, BoardViewSearch, type AtomLooks } from "./BoardViewParts";
 import { OPENS_TAB } from "@/lib/newTabIntent";
@@ -29,7 +29,7 @@ type ThreadsViewProps = {
   getMentions?: (channel: string) => readonly BoardMention[];
   onOpenThread: (id: string) => void;
   onReply: (reply: Reply) => Promise<void>;
-  onOpenLink?: (link: BoardPost["links"][number]) => void;
+  onOpenLink?: (link: BoardLink) => void;
   renderReplyComposer: (props: ReplyComposer) => ReactNode;
 };
 
@@ -74,7 +74,8 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, get
       )}
       {newest && <BoardPostRow post={newest} mentions={mentions} onLink={onOpenLink} />}
       {settleError && <p role="alert" className="text-sm text-destructive">{settleError}</p>}
-      {!root.settled && renderReplyComposer({ root, onSend: (text, alsoPost, attachments) => onReply({ id: root.id, text, alsoPost, attachments }) })}
+      {!root.settled && root.labels["carbon.ask"] !== "secret" &&
+        renderReplyComposer({ root, onSend: (text, alsoPost, attachments) => onReply({ id: root.id, text, alsoPost, attachments }) })}
     </article>
   );
 }

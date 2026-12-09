@@ -47,7 +47,9 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
         </div>}
         {postingNotice}
         {settleError && <p role="alert" className="text-sm text-destructive">{settleError}</p>}
-        {root.settled ? (
+        {root.labels["carbon.ask"] === "secret" ? (
+          <p className="mt-3 text-ui text-muted-foreground">This card takes no replies. Provide the secret on the card, or deny it there.</p>
+        ) : root.settled ? (
           <p role="status" className="text-sm text-muted-foreground">Thread settled. Unsettle it to reply.</p>
         ) : (
           <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
@@ -58,11 +60,12 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
 }
 
 export function ThreadSettleButton({ root, disabled, onError }: {
-  root: Pick<BoardPost, "id" | "settled">;
+  root: Pick<BoardPost, "id" | "labels" | "settled">;
   disabled?: boolean;
   onError: (message: string | null) => void;
 }) {
   const [pending, setPending] = useState(false);
+  if ("carbon.ask" in root.labels) return null;
 
   async function toggleSettled() {
     setPending(true);
