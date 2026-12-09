@@ -7,6 +7,7 @@ import type { BoardChannel, BoardPost, BoardThreadCard } from "@/lib/board/types
 import type { BoardMention } from "../BoardComposer";
 import { BoardPostRow } from "../BoardPostRow";
 import { BoardViewChannelIcon, BoardViewEmpty, BoardViewSearch, type AtomLooks } from "./BoardViewParts";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 const names = new Intl.ListFormat(undefined, { type: "conjunction" });
 
@@ -46,7 +47,7 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, get
     <article className="board-thread-card">
       <header className="board-thread-card-heading">
         <h2 className="min-w-0">
-          <button type="button" className="board-thread-channel" onClick={() => onOpenThread(root.id)}>
+          <button type="button" {...OPENS_TAB} className="board-thread-channel" onClick={() => onOpenThread(root.id)}>
             <BoardViewChannelIcon path={root.channel} channel={channel} atomLooks={atomLooks} size={14} />
             <span className="truncate" title={root.channel}>{root.channel}</span>
           </button>
@@ -60,7 +61,7 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, get
       </header>
       <BoardPostRow post={root} mentions={mentions} onLink={onOpenLink} />
       {hiddenCount > 0 && (
-        <button type="button" className="board-thread-more" onClick={() => onOpenThread(root.id)}>
+        <button type="button" {...OPENS_TAB} className="board-thread-more" onClick={() => onOpenThread(root.id)}>
           {hiddenCount} more {hiddenCount === 1 ? "reply" : "replies"}
         </button>
       )}

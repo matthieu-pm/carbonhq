@@ -1,190 +1,382 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import {
-  activateAtomTab,
-  returnsToLoan,
-  activeAtomTab,
-  claimTaskOwners,
-  closeAtomTab,
+  activate,
+  activeView,
+  ATOMS_INBOX,
+  closeTab,
+  coerceAtomsTabs,
+  editAtomsTabs,
+  follow,
+  land,
+  forgetAtomsTabs,
   giveBack,
-  coerceAtomTabs,
-  EMPTY_ATOM_TABS,
-  moveAtomTab,
-  openAtomTab,
-  openTaskTab,
-  reconcileAtomTabs,
+  initialTabs,
   lendSelection,
-  liveTaskTabs,
-  moveTaskTab,
-  rowAtom,
-  rowTasks,
+  migrateAtomTabs,
+  moveTab,
+  navigate,
+  newTabDocument,
+  openTab,
+  readAtomsTabs,
+  reorderRow,
+  returnsToLoan,
+  sessionDestination,
   sessionTabsPlace,
+  settle,
   settleLoan,
-  type AtomTabsState,
+  stepTab,
+  tabShowing,
+  viewKey,
+  viewOf,
+  type AtomsClick,
+  type AtomsTabsState,
+  type AtomsView,
 } from "./atomTabs";
+import { wantsNewTab, withNewTabIntent } from "./newTabIntent";
 
-const ids = (s: AtomTabsState) => s.tabs.map((t) => t.id);
+const atom = (atomId: string): AtomsView => ({ kind: "atom", atomId });
+const task = (sessionId: string, atomId?: string): AtomsView => ({ kind: "task", sessionId, ...(atomId ? { atomId } : {}) });
+const threads: AtomsView = { kind: "board", route: { kind: "threads" } };
+const all = () => true;
+const go = (state: AtomsTabsState, ...views: AtomsView[]) => views.reduce((s, v) => navigate(s, v), state);
 
-describe("atom tabs", () => {
-  it("keeps one Atom tab: picking another Atom switches it in place", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = moveAtomTab(s, "atom:a", 1);
-    s = openAtomTab(s, "b");
-    expect(ids(s)).toEqual(["task:t1", "atom:b"]);
-    expect(activeAtomTab(s)).toEqual({ kind: "atom", id: "atom:b", atomId: "b" });
-    s = openAtomTab(s, "a");
-    expect(ids(s)).toEqual(["task:t1", "atom:a"]);
+describe("Atoms tabs", () => {
+  it("start on the Board's Inbox, with no Atom picked", () => {
+    expect(activeView(initialTabs())).toEqual(ATOMS_INBOX);
   });
 
-  it("opens task tabs beside the lit one, never another Atom tab", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = activateAtomTab(s, "atom:a");
-    s = openTaskTab(s, "t2");
-    expect(ids(s)).toEqual(["atom:a", "task:t2", "task:t1"]);
-    // From a task tab, an Atom pick takes the Atom tab back to where it stood.
-    s = openAtomTab(s, "b");
-    expect(ids(s)).toEqual(["atom:b", "task:t2", "task:t1"]);
-    expect(s.active).toBe("atom:b");
+  it("navigate the lit tab and never open one", () => {
+    const s = go(initialTabs(), atom("a"), atom("b"));
+    expect(s.tabs).toHaveLength(1);
+    expect(activeView(s)).toEqual(atom("b"));
   });
 
-  it("leads the row with the Atom tab when there was none", () => {
-    const s = openAtomTab(openTaskTab(EMPTY_ATOM_TABS, "t1"), "a");
-    expect(ids(s)).toEqual(["atom:a", "task:t1"]);
-    expect(s.active).toBe("atom:a");
+  it("walk Inbox → an Atom → a Board view → a task and back again in one tab", () => {
+    let s = go(initialTabs(), atom("a"), threads, task("t", "a"));
+    const back = (n: number) => { for (let i = 0; i < n; i++) s = stepTab(s, -1, all)!.state; };
+    back(1);
+    expect(activeView(s)).toEqual(threads);
+    back(2);
+    expect(activeView(s)).toEqual(ATOMS_INBOX);
+    expect(stepTab(s, -1, all)).toBeNull();
+    s = stepTab(s, 1, all)!.state;
+    expect(activeView(s)).toEqual(atom("a"));
   });
 
-  it("moves to a tab already open rather than opening a second", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    const again = openTaskTab(activateAtomTab(s, "atom:a"), "t1");
-    expect(ids(again)).toEqual(ids(s));
-    expect(again.active).toBe("task:t1");
-    expect(openAtomTab(again, "a").active).toBe("atom:a");
-    // Opening the lit tab again changes nothing at all.
-    const lit = openAtomTab(s, "a");
-    expect(openAtomTab(lit, "a")).toBe(lit);
+  it("keep Back and Forward per tab", () => {
+    let s = go(initialTabs(), atom("a"));
+    s = openTab(s, ATOMS_INBOX, false, "two");
+    s = go(s, atom("b"));
+    expect(stepTab(s, -1, all)!.view).toEqual(ATOMS_INBOX);
+    s = activate(s, s.tabs[0].id);
+    expect(activeView(s)).toEqual(atom("a"));
+    expect(stepTab(s, -1, all)!.view).toEqual(ATOMS_INBOX);
   });
 
-  it("closing the lit task tab goes back to its Atom's row", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = openTaskTab(s, "t2");
-    s = activateAtomTab(s, "task:t1");
-    s = closeAtomTab(s, "task:t1");
-    expect(s.active).toBe("atom:a");
-    expect(s.tabs.map((t) => t.id)).toEqual(["atom:a", "task:t2"]);
+  it("step over a view that is gone, and say so past either end", () => {
+    const s = go(initialTabs(), atom("gone"), atom("b"));
+    expect(stepTab(s, -1, (v) => v.kind !== "atom" || v.atomId !== "gone")!.view).toEqual(ATOMS_INBOX);
+    expect(stepTab(s, 1, all)).toBeNull();
   });
 
-  it("with no Atom left, closing the lit task hands over to the right, else the left", () => {
-    let s: AtomTabsState = { tabs: [{ kind: "task", id: "task:t1", sessionId: "t1" }, { kind: "task", id: "task:t2", sessionId: "t2" }], active: "task:t1" };
-    s = closeAtomTab(s, "task:t1");
-    expect(s.active).toBe("task:t2");
-    expect(closeAtomTab(s, "task:t2")).toEqual({ tabs: [], active: null });
+  it("open new tabs beside the lit one, lit unless in the background", () => {
+    const home = initialTabs();
+    const first = home.tabs[0].id;
+    const bg = openTab(home, atom("a"), true, "a");
+    expect(bg.active).toBe(first);
+    const lit = openTab(bg, ATOMS_INBOX, false, "n");
+    expect(lit.tabs.map((t) => t.id)).toEqual([first, "n", "a"]);
+    expect(lit.active).toBe("n");
   });
 
-  it("closing a tab off screen keeps the lit one", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = openTaskTab(s, "t2");
-    expect(closeAtomTab(s, "task:t1")).toEqual({ ...s, tabs: s.tabs.filter((t) => t.id !== "task:t1") });
-    expect(closeAtomTab(s, "task:missing")).toBe(s);
+  it("find a tab already showing a task", () => {
+    const s = openTab(initialTabs(), task("t"), true, "x");
+    expect(tabShowing(s, task("t", "a"))?.id).toBe("x");
+    expect(tabShowing(s, task("u"))).toBeNull();
   });
 
-  it("reorders", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = openTaskTab(s, "t2");
-    expect(ids(moveAtomTab(s, "task:t2", 0))).toEqual(["task:t2", "atom:a", "task:t1"]);
-    expect(ids(moveAtomTab(s, "atom:a", 99))).toEqual(["task:t1", "task:t2", "atom:a"]);
+  it("close to the right-hand neighbour, else the left, and never the last tab", () => {
+    const one = initialTabs();
+    expect(closeTab(one, one.tabs[0].id)).toBe(one);
+    let s = openTab(openTab(one, atom("a"), false, "a"), atom("b"), false, "b");
+    s = activate(s, "a");
+    expect(closeTab(s, "a").active).toBe("b");
+    expect(closeTab(activate(s, "b"), "b").active).toBe("a");
   });
 
-  it("drops a settled or deleted task, going back to its Atom", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = openTaskTab(s, "t2");
-    s = activateAtomTab(s, "task:t1");
-    s = reconcileAtomTabs(s, ["a"], new Set(["t2"]));
-    expect(ids(s)).toEqual(["atom:a", "task:t2"]);
-    expect(s.active).toBe("atom:a");
+  it("move, and keep the same state when nothing moved", () => {
+    const s = openTab(openTab(initialTabs(), atom("a"), false, "a"), atom("b"), false, "b");
+    expect(moveTab(s, "b", 0).tabs.map((t) => t.id)[0]).toBe("b");
+    expect(moveTab(s, "b", 2)).toBe(s);
   });
 
-  it("switches a deleted Atom's tab to the first Atom left, in place", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "gone");
-    s = openTaskTab(s, "t1");
-    s = moveAtomTab(s, "atom:gone", 1);
-    const lit = activateAtomTab(s, "atom:gone");
-    expect(reconcileAtomTabs(lit, ["x", "y"], new Set(["t1"]))).toEqual({
-      tabs: [{ kind: "task", id: "task:t1", sessionId: "t1" }, { kind: "atom", id: "atom:x", atomId: "x" }],
-      active: "atom:x",
+  it("place a dragged tab around the lit tab's block of views", () => {
+    expect(reorderRow(["a", "b"], "lit", ["c"], "c", 0)).toEqual(["c", "a", "b", "lit"]);
+    expect(reorderRow(["a", "b"], "lit", ["c"], "a", 2)).toEqual(["b", "lit", "a", "c"]);
+  });
+
+  it("settle a view without a history entry", () => {
+    const s = settle(go(initialTabs(), task("t")), atom("a"));
+    expect(activeView(s)).toEqual(atom("a"));
+    expect(stepTab(s, -1, all)!.view).toEqual(ATOMS_INBOX);
+    expect(stepTab(s, 1, all)).toBeNull();
+  });
+});
+
+describe("the New tab", () => {
+  const fresh = (atomId?: string): AtomsView => ({ kind: "new", ...(atomId ? { atomId } : {}) });
+
+  it("is a tab of its own, lit, beside the one + was pressed in, recording that tab's Atom", () => {
+    const s = openTab(go(initialTabs(), atom("a")), fresh("a"), false, "n");
+    expect(s.active).toBe("n");
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([atom("a"), fresh("a")]);
+  });
+
+  it("moves on to what a card or a URL opens, and Back returns to it", () => {
+    let s = go(openTab(initialTabs(), fresh("a"), false, "n"), atom("a"));
+    expect(activeView(s)).toEqual(atom("a"));
+    s = stepTab(s, -1, all)!.state;
+    expect(activeView(s)).toEqual(fresh("a"));
+    expect(stepTab(s, -1, all)).toBeNull();
+  });
+
+  it("keeps its Atom, or none, across a restart, and drops a bad one", () => {
+    const saved = { tabs: [
+      { id: "x", history: { stack: [{ kind: "new", atomId: "a" }], index: 0 } },
+      { id: "y", history: { stack: [{ kind: "new" }, { kind: "new", atomId: 7 }], index: 1 } },
+    ], active: "y" };
+    const s = coerceAtomsTabs(saved);
+    expect(s.tabs.map((t) => t.history.stack)).toEqual([[fresh("a")], [fresh(), fresh()]]);
+    expect(activeView(s)).toEqual(fresh());
+  });
+});
+
+describe("a Board thread", () => {
+  const inThread = (thread: string, kind: "inbox" | "channel" = "inbox"): AtomsView =>
+    ({ kind: "board", route: kind === "channel" ? { kind, path: "general", thread } : { kind, thread } });
+
+  it("is a place in the tab's trail, so Back closes it", () => {
+    const s = go(initialTabs(), inThread("p1"), inThread("p2"));
+    expect(activeView(s)).toEqual(inThread("p2"));
+    expect(stepTab(s, -1, all)!.view).toEqual(inThread("p1"));
+    expect(stepTab(stepTab(s, -1, all)!.state, -1, all)!.view).toEqual(ATOMS_INBOX);
+  });
+
+  it("is each tab's own: a new Inbox tab opens with none, and changing it there leaves the first", () => {
+    let s = go(initialTabs(), inThread("p1"));
+    const first = s.tabs[0].id;
+    s = openTab(s, ATOMS_INBOX, false, "two");
+    expect(activeView(s)).toEqual(ATOMS_INBOX);
+    s = go(s, inThread("p2"));
+    expect(activeView(activate(s, first))).toEqual(inThread("p1"));
+  });
+
+  it("opens in a tab of its own, with the one beside the list untouched", () => {
+    const s = openTab(go(initialTabs(), inThread("p1")), inThread("p2", "channel"), true, "bg");
+    expect(activeView(s)).toEqual(inThread("p1"));
+    expect(viewOf(s.tabs[1])).toEqual(inThread("p2", "channel"));
+  });
+
+  it("survives a restart, and a Tasks route never keeps one", () => {
+    const saved = { tabs: [{ id: "z", history: { stack: [inThread("p1"), inThread("p2", "channel"),
+      { kind: "board", route: { kind: "tasks", thread: "p3" } }], index: 1 } }], active: "z" };
+    const s = coerceAtomsTabs(saved);
+    expect(s.tabs[0].history.stack).toEqual([inThread("p1"), inThread("p2", "channel"), { kind: "board", route: { kind: "tasks" } }]);
+    expect(activeView(s)).toEqual(inThread("p2", "channel"));
+  });
+});
+
+describe("a link resolved after its click", () => {
+  // Open run looks the run up before it can go anywhere; meanwhile the reader
+  // may light another tab, close this one, open Settings or leave the page.
+  // The click, tab and view were taken before the lookup.
+  // Two tabs, the first lit: an Atom's chat, then an Inbox tab "b".
+  const twoTabs = () => { const s = openTab(go(initialTabs(), atom("a")), ATOMS_INBOX, false, "b"); return activate(s, s.tabs[0].id); };
+  const clickIn = (s: AtomsTabsState, newTab = false): AtomsClick => ({ newTab, tab: s.active, at: viewKey(activeView(s)) });
+  // A run's session as the routing sees it: "atom-chat" is Atom a's own
+  // chat, "live" an active task of Atom a, anything else settled or gone.
+  const run = (sessionId?: string) => sessionDestination(sessionId, {
+    atomChat: (id) => (id === "atom-chat" ? "a" : undefined),
+    active: (id) => id === "live",
+    atomOf: () => "a",
+  });
+
+  it("resolves a run to an Atom's chat, a task, a settled session or Automations", () => {
+    expect(run("atom-chat")).toEqual({ kind: "view", view: atom("a") });
+    expect(run("live")).toEqual({ kind: "view", view: task("live", "a") });
+    expect(run("settled")).toEqual({ kind: "away", to: "session", sessionId: "settled" });
+    expect(run(undefined)).toEqual({ kind: "away", to: "automations" });
+  });
+
+  it("lands a task in the tab it was clicked in, leaving the lit one alone", () => {
+    const start = twoTabs();
+    const later = land(activate(start, "b"), run("live"), clickIn(start), true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.active).toBe("b");
+    expect(activeView(later.state)).toEqual(ATOMS_INBOX);
+    expect(viewOf(later.state.tabs[0])).toEqual(task("live", "a"));
+  });
+
+  it("opens a ⌘- or middle-clicked task behind the tab it was clicked in", () => {
+    const start = twoTabs();
+    const later = land(activate(start, "b"), run("live"), clickIn(start, true), true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.active).toBe("b");
+    expect(later.state.tabs.map((t) => viewOf(t))).toEqual([atom("a"), task("live", "a"), ATOMS_INBOX]);
+  });
+
+  it("leaves the page for a settled session or Automations only while the reader is where they clicked", () => {
+    const s = twoTabs();
+    expect(land(s, run("settled"), clickIn(s), true)).toEqual({ kind: "away", to: "session", sessionId: "settled" });
+    expect(land(s, run(undefined), clickIn(s), true)).toEqual({ kind: "away", to: "automations" });
+  });
+
+  it("never takes over the page once the reader moved on", () => {
+    const s = twoTabs();
+    const click = clickIn(s);
+    for (const to of [run("settled"), run(undefined)]) {
+      // Another tab lit, the tab moved elsewhere, the tab closed, Settings or another page up.
+      expect(land(activate(s, "b"), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(go(s, atom("c")), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(closeTab(s, s.active), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(s, to, click, false)).toEqual({ kind: "stale" });
+    }
+  });
+
+  it("refuses a ⌘- or middle-click that would leave the page, wherever the reader is", () => {
+    const s = twoTabs();
+    for (const to of [run("settled"), run(undefined)]) {
+      expect(land(s, to, clickIn(s, true), true)).toEqual({ kind: "refused" });
+      expect(land(activate(s, "b"), to, clickIn(s, true), false)).toEqual({ kind: "refused" });
+    }
+  });
+
+  it("goes nowhere when its tab was closed, and never opens a second tab on one task", () => {
+    const s = twoTabs();
+    expect(follow(s, task("t"), { newTab: false, tab: "gone", at: "" })).toBe(s);
+    const shown = openTab(s, task("t"), true, "t");
+    expect(follow(shown, task("t"), { newTab: true, tab: "b", at: "" })).toBe(shown);
+  });
+});
+
+describe("a New tab's Page or Slides created after a delay", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    forgetAtomsTabs();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+  });
+  const NEW_A: AtomsView = { kind: "new", atomId: "a" };
+  // Tab "b" on the Inbox, then Atom a's New tab "n", lit: the + just pressed.
+  const start = () => editAtomsTabs(() => openTab(openTab(initialTabs(), ATOMS_INBOX, false, "b"), NEW_A, false, "n"));
+  const clickNow = (): AtomsClick => { const s = readAtomsTabs(); return { newTab: false, tab: s.active, at: viewKey(activeView(s)) }; };
+  // What App's `show` does for an Atom's document: move the asking tab on to the Atom.
+  const run = async (kind: "page" | "slides", meanwhile: () => void) => {
+    start();
+    const click = clickNow();
+    let finish!: (doc: string) => void;
+    const shown: { doc: string; lit: boolean }[] = [];
+    const made = newTabDocument(click, () => new Promise<string>((done) => { finish = done; }), (doc, lit) => {
+      shown.push({ doc, lit });
+      editAtomsTabs((s) => follow(s, atom("a"), click));
     });
-    // Off screen it switches without taking the light from the task.
-    expect(reconcileAtomTabs(s, ["x"], new Set(["t1"])).active).toBe("task:t1");
-    expect(reconcileAtomTabs(openAtomTab(EMPTY_ATOM_TABS, "gone"), [], new Set())).toEqual(EMPTY_ATOM_TABS);
-  });
+    meanwhile();
+    finish(`${kind}-1`);
+    return { doc: await made, shown, state: readAtomsTabs() };
+  };
 
-  it("puts the Atom tab back at the front when the strip holds none", () => {
-    const s = openTaskTab(EMPTY_ATOM_TABS, "t1");
-    const next = reconcileAtomTabs(s, ["a", "b"], new Set(["t1"]));
-    expect(ids(next)).toEqual(["atom:a", "task:t1"]);
-    expect(next.active).toBe("task:t1");
-  });
-
-  it("drops nothing of a kind not yet read", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    expect(reconcileAtomTabs(s, null, null)).toBe(s);
-    expect(ids(reconcileAtomTabs(s, ["a"], null))).toEqual(["atom:a", "task:t1"]);
-    expect(ids(reconcileAtomTabs(s, null, new Set()))).toEqual(["atom:a"]);
-  });
-
-  it("opens an Atom on an empty strip once the roster is read", () => {
-    expect(reconcileAtomTabs(EMPTY_ATOM_TABS, null, null)).toBe(EMPTY_ATOM_TABS);
-    expect(reconcileAtomTabs(EMPTY_ATOM_TABS, ["a", "b"], null)).toEqual({
-      tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }],
-      active: "atom:a",
+  for (const kind of ["page", "slides"] as const) {
+    it(`${kind}: moves the tab that asked on to its Atom when nothing changed`, async () => {
+      const { doc, shown, state } = await run(kind, () => {});
+      expect(doc).toBe(`${kind}-1`);
+      expect(shown).toEqual([{ doc, lit: true }]);
+      expect(state.active).toBe("n");
+      expect(activeView(state)).toEqual(atom("a"));
     });
+
+    it(`${kind}: moves only the tab that asked when another was lit meanwhile`, async () => {
+      const { shown, state } = await run(kind, () => editAtomsTabs((s) => activate(s, "b")));
+      expect(shown).toEqual([{ doc: `${kind}-1`, lit: false }]);
+      expect(state.active).toBe("b");
+      expect(activeView(state)).toEqual(ATOMS_INBOX);
+      expect(viewOf(state.tabs.find((t) => t.id === "n")!)).toEqual(atom("a"));
+    });
+
+    it(`${kind}: leaves every tab alone when the asking tab moved on or closed`, async () => {
+      for (const meanwhile of [
+        () => editAtomsTabs((s) => navigate(s, atom("c"))),
+        () => editAtomsTabs((s) => closeTab(s, "n")),
+      ]) {
+        const { doc, shown, state } = await run(kind, meanwhile);
+        expect(doc).toBe(`${kind}-1`);
+        expect(shown).toEqual([]);
+        expect(state.tabs.some((t) => viewKey(viewOf(t)) === viewKey(atom("a")))).toBe(false);
+      }
+    });
+  }
+});
+
+describe("Atoms tabs across a restart", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    forgetAtomsTabs();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
   });
 
-  it("keeps what is saved and drops what it cannot draw", () => {
-    const raw = {
+  it("round-trip tabs and their histories", () => {
+    editAtomsTabs((s) => openTab(go(s, atom("a"), threads), task("t"), true, "t"));
+    forgetAtomsTabs();
+    const s = readAtomsTabs();
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([threads, task("t")]);
+    expect(stepTab(s, -1, all)!.view).toEqual(atom("a"));
+  });
+
+  it("drop a bad tab or entry, never the row", () => {
+    const s = coerceAtomsTabs({
       tabs: [
-        { kind: "atom", atomId: "a" },
-        { kind: "task", sessionId: "t1" },
-        { kind: "task", sessionId: "t1" },
-        { kind: "atom" },
-        { kind: "page", id: "x" },
+        { id: "x", history: { stack: [{ kind: "atom", atomId: "a" }, { kind: "nope" }, { kind: "board", route: { kind: "inbox" } }], index: 2 } },
+        { id: "y", history: "bad" },
         null,
       ],
-      active: "task:t1",
-    };
-    expect(coerceAtomTabs(raw)).toEqual({
-      tabs: [
-        { kind: "atom", id: "atom:a", atomId: "a" },
-        { kind: "task", id: "task:t1", sessionId: "t1" },
-      ],
-      active: "task:t1",
+      active: "y",
     });
-    expect(coerceAtomTabs({ ...raw, active: "atom:missing" }).active).toBe("atom:a");
+    expect(s.tabs).toHaveLength(1);
+    expect(s.active).toBe("x");
+    expect(viewOf(s.tabs[0])).toEqual(ATOMS_INBOX);
   });
 
-  it("keeps one Atom tab from a strip an earlier build saved with several", () => {
-    const raw = {
-      tabs: [{ kind: "atom", atomId: "a" }, { kind: "task", sessionId: "t1" }, { kind: "atom", atomId: "b" }],
-      active: "atom:b",
-    };
-    expect(coerceAtomTabs(raw)).toEqual({
-      tabs: [{ kind: "task", id: "task:t1", sessionId: "t1" }, { kind: "atom", id: "atom:b", atomId: "b" }],
-      active: "atom:b",
-    });
-    expect(ids(coerceAtomTabs({ ...raw, active: "task:t1" }))).toEqual(["atom:a", "task:t1"]);
+  it("migrate the old strip: its Atom tab and task tabs, lit as it was", () => {
+    const old = { tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }, { kind: "task", id: "task:t", sessionId: "t", atomId: "a" }], active: "task:t" };
+    const s = migrateAtomTabs(old)!;
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([atom("a"), task("t", "a")]);
+    expect(activeView(s)).toEqual(task("t", "a"));
+    expect(coerceAtomsTabs(null, old).tabs).toHaveLength(2);
+    expect(activeView(coerceAtomsTabs(null, null))).toEqual(ATOMS_INBOX);
   });
 
-  it("starts from the Atom picked before tabs existed", () => {
-    expect(coerceAtomTabs(null, "a")).toEqual({ tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }], active: "atom:a" });
-    expect(coerceAtomTabs({ tabs: [] }, "a").active).toBe("atom:a");
-    expect(coerceAtomTabs("junk", null)).toEqual(EMPTY_ATOM_TABS);
+  it("prefer the new format once one is saved", () => {
+    const saved = { tabs: [{ id: "z", history: { stack: [threads], index: 0 } }], active: "z" };
+    expect(coerceAtomsTabs(saved, { tabs: [{ kind: "atom", id: "atom:a", atomId: "a" }], active: "atom:a" }).tabs.map((t) => t.id)).toEqual(["z"]);
+  });
+});
+
+describe("the new-tab intent", () => {
+  it("holds for one dispatch, never past it", () => {
+    expect(wantsNewTab()).toBe(false);
+    let seen = false;
+    withNewTabIntent(() => { seen = wantsNewTab(); });
+    expect(seen).toBe(true);
+    expect(wantsNewTab()).toBe(false);
   });
 });
 
@@ -235,34 +427,12 @@ describe("the Tasks page's selection", () => {
 });
 
 describe("the session's view tabs", () => {
-  it("are the titlebar's row on the Tasks page and on a task tab, never on an Atom's chat", () => {
-    const task = openTaskTab(EMPTY_ATOM_TABS, "t1");
-    const atom = openAtomTab(EMPTY_ATOM_TABS, "a");
-    expect(sessionTabsPlace(false, activeAtomTab(task))).toBe("titlebar");
-    expect(sessionTabsPlace(true, activeAtomTab(task))).toBe("titlebar");
-    expect(sessionTabsPlace(true, activeAtomTab(atom))).toBe("none");
-    expect(sessionTabsPlace(true, null)).toBe("none");
-  });
-});
-
-describe("the active list the strip prunes against", () => {
-  const item = (sessionId: string, archived = false) => ({ sessionId, archived });
-
-  it("keeps the tasks still active and drops the settled", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1");
-    s = openTaskTab(s, "t2");
-    const live = liveTaskTabs(s, [item("chat"), item("t1"), item("t2", true)]);
-    expect(live).toEqual(new Set(["t1"]));
-    expect(ids(reconcileAtomTabs(s, ["a"], live))).toEqual(["atom:a", "task:t1"]);
-  });
-
-  it("closes nothing while the list is unread, as after the sidebar flips to settled", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "new");
-    expect(liveTaskTabs(s, null)).toBeNull();
-    expect(liveTaskTabs(s, [])).toBeNull();
-    expect(reconcileAtomTabs(s, ["a"], liveTaskTabs(s, null))).toBe(s);
+  it("are the titlebar's row on the Tasks page and on a task, never on an Atom's chat or the Board", () => {
+    const task = { kind: "task", sessionId: "t1" } as const;
+    expect(sessionTabsPlace(false, task)).toBe("titlebar");
+    expect(sessionTabsPlace(true, task)).toBe("titlebar");
+    expect(sessionTabsPlace(true, atom("a"))).toBe("none");
+    expect(sessionTabsPlace(true, ATOMS_INBOX)).toBe("none");
   });
 });
 
@@ -294,105 +464,5 @@ describe("stepping back to the Tasks page during a loan", () => {
     expect(returnsToLoan(null, "t1", null)).toBe(false);
     expect(returnsToLoan(draftLoan, "other", null)).toBe(false);
     expect(returnsToLoan({ from: { session: "s1", draft: null }, task: "t1" }, "t1", "s2")).toBe(false);
-  });
-});
-
-describe("each Atom's row", () => {
-  it("opens a task in its Atom's row, switching the Atom tab to it", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1", "b");
-    expect(rowAtom(s)).toBe("b");
-    expect(s.active).toBe("task:t1");
-    expect(s.tabs).toContainEqual({ kind: "task", id: "task:t1", sessionId: "t1", atomId: "b" });
-    // Lit again later, it brings its own Atom back.
-    s = openAtomTab(s, "a");
-    s = openTaskTab(s, "t1");
-    expect(rowAtom(s)).toBe("b");
-  });
-
-  it("shows only the Atom's own tasks, with an unowned old tab going by its starter", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1", "a");
-    s = openTaskTab(s, "t2", "b");
-    s = { ...s, tabs: [...s.tabs, { kind: "task", id: "task:old", sessionId: "old" }] };
-    const owner = (id: string) => (id === "old" ? "a" : null);
-    expect(rowTasks(s, "a", owner).map((t) => t.sessionId)).toEqual(["t1", "old"]);
-    expect(rowTasks(s, "b", owner).map((t) => t.sessionId)).toEqual(["t2"]);
-    expect(rowTasks(s, "b", () => null).map((t) => t.sessionId)).toEqual(["t2", "old"]);
-  });
-
-  it("moves a task among its row and leaves other rows' tabs in place", () => {
-    let s = openAtomTab(EMPTY_ATOM_TABS, "a");
-    s = openTaskTab(s, "t1", "a");
-    s = openTaskTab(s, "x", "b");
-    s = openTaskTab(s, "t2", "a");
-    s = openTaskTab(s, "t3", "a");
-    const before = ids(s);
-    const row = rowTasks(s, "a", () => null).map((t) => t.sessionId);
-    const first = moveTaskTab(s, row, "t3", 0);
-    expect(rowTasks(first, "a", () => null).map((t) => t.sessionId)).toEqual(["t3", ...row.filter((id) => id !== "t3")]);
-    expect(ids(first).indexOf("task:x")).toBeGreaterThan(-1);
-    const back = moveTaskTab(first, rowTasks(first, "a", () => null).map((t) => t.sessionId), "t3", 99);
-    expect(rowTasks(back, "a", () => null).map((t) => t.sessionId)).toEqual(row.filter((id) => id !== "t3").concat("t3"));
-    expect(moveTaskTab(s, row, "missing", 0)).toBe(s);
-    expect(ids(s)).toEqual(before);
-  });
-
-  it("keeps a task's Atom through a save", () => {
-    const s = openTaskTab(openAtomTab(EMPTY_ATOM_TABS, "a"), "t1", "a");
-    expect(coerceAtomTabs(JSON.parse(JSON.stringify(s)))).toEqual(s);
-  });
-  describe("a strip saved before task tabs knew their Atom", () => {
-    const legacy = { tabs: [{ kind: "atom", atomId: "A" }, { kind: "atom", atomId: "B" }, { kind: "task", sessionId: "bt" }], active: "task:bt" };
-    const owners: Record<string, string> = { bt: "B" };
-    const ownerOf = (id: string) => owners[id] ?? null;
-    const roster = ["A", "B"];
-    const restored = () => claimTaskOwners(coerceAtomTabs(legacy), ownerOf, roster);
-
-    it("gives the lit task to its own Atom, not the first one saved", () => {
-      const s = restored();
-      expect(rowAtom(s)).toBe("B");
-      expect(s.active).toBe("task:bt");
-      expect(s.tabs).toEqual([{ kind: "atom", id: "atom:B", atomId: "B" }, { kind: "task", id: "task:bt", sessionId: "bt", atomId: "B" }]);
-      expect(rowTasks(s, "B", () => null).map((t) => t.sessionId)).toEqual(["bt"]);
-    });
-
-    it("waits for an owner it cannot read yet", () => {
-      const s = coerceAtomTabs(legacy);
-      expect(claimTaskOwners(s, () => null, null)).toBe(s);
-      expect(claimTaskOwners(s, () => null, roster)).toBe(s);
-      // The index read first: the owner is kept, the row waits for the roster.
-      const owned = claimTaskOwners(s, ownerOf, null);
-      expect(rowAtom(owned)).toBe("A");
-      expect(rowAtom(claimTaskOwners(owned, () => null, roster))).toBe("B");
-    });
-
-    it("returns to the task's Atom with the task still in its row", () => {
-      const back = openAtomTab(restored(), "B");
-      expect(back.active).toBe("atom:B");
-      expect(rowTasks(back, "B", () => null).map((t) => t.sessionId)).toEqual(["bt"]);
-    });
-
-    it("lands on the task's Atom when the task closes", () => {
-      expect(closeAtomTab(restored(), "task:bt")).toEqual({ tabs: [{ kind: "atom", id: "atom:B", atomId: "B" }], active: "atom:B" });
-    });
-
-    it("keeps the owner through another save and load", () => {
-      const again = coerceAtomTabs(JSON.parse(JSON.stringify(restored())));
-      expect(claimTaskOwners(again, () => null, roster)).toBe(again);
-      expect(rowAtom(again)).toBe("B");
-      expect(again.tabs.find((t) => t.kind === "task")).toMatchObject({ atomId: "B" });
-    });
-
-    it("leaves a strip whose lit task already sits in its Atom's row alone", () => {
-      const s = restored();
-      expect(claimTaskOwners(s, ownerOf, roster)).toBe(s);
-    });
-
-    it("never hands the row back to a deleted Atom", () => {
-      const s = reconcileAtomTabs(restored(), ["A"], new Set(["bt"]));
-      expect(rowAtom(s)).toBe("A");
-      expect(claimTaskOwners(s, ownerOf, ["A"])).toBe(s);
-    });
   });
 });

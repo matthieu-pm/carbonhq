@@ -263,6 +263,7 @@ mockIPC((command, input) => {
 
 function Demo() {
   const [view, setView] = useState<View>("inbox");
+  const [thread, setThread] = useState<string>();
   const [fixture, setFixture] = useState<Fixture>("unread");
   const sentLabel = useSyncExternalStore(sentChanged.subscribe, () => sent);
   const overview = useBoardOverview();
@@ -288,7 +289,7 @@ function Demo() {
                   key={id}
                   aria-current={view === id || undefined}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-muted aria-current:bg-sidebar-accent"
-                  onClick={() => setView(id)}
+                  onClick={() => { setView(id); setThread(undefined); }}
                 >
                   <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />{label}
                 </button>
@@ -312,7 +313,8 @@ function Demo() {
           <main className="content-backdrop flex min-h-0 min-w-0 overflow-hidden rounded-r-lg">
             <BoardView
               key={fixture}
-              route={{ kind: view }}
+              route={{ kind: view, thread }}
+              onThread={setThread}
               overview={overview.data}
               loading={overview.loading}
               error={overview.error}

@@ -35,6 +35,7 @@ import { fileSrc } from "@/lib/transport";
 import { useSendProgress } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 import type { Annotation, ImageRef, IssueRef, MessageSender } from "@/types/events";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 /// The user's own text, echoed from the event log rather than local state — the
 /// backend synthesizes and persists it, so this renders the same live or replayed.
@@ -170,6 +171,7 @@ export default function UserMessage({
       {from && (
         <button
           type="button"
+          {...OPENS_TAB}
           onClick={() => onOpenSession?.(from.sessionId)}
           disabled={!onOpenSession}
           className="message-sender flex max-w-[85%] cursor-pointer items-center gap-1 text-ui text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default disabled:hover:text-muted-foreground"
@@ -349,6 +351,7 @@ export default function UserMessage({
                     key={i}
                     type="button"
                     className={cn(SEGMENT_COLOR.session, "cursor-pointer hover:underline")}
+                    {...OPENS_TAB}
                     onClick={() => onOpenSession(sessionId)}
                   >
                     <SessionAvatar

@@ -119,6 +119,21 @@ export function settleNewTab(sessionId: string, view: string | null, heir?: TabK
   for (const listener of rowListeners) listener();
 }
 
+/// A New tab view minted into `sessionId`'s row from outside it: the Atoms
+/// page's + opens a tab whose Board row starts on one.
+export function mintNewTab(sessionId: string): NewTabView {
+  const view: NewTabView = `newtab:${++newTabSerial}`;
+  newTabs.set(sessionId, [...(newTabs.get(sessionId) ?? []), view]);
+  for (const listener of rowListeners) listener();
+  return view;
+}
+
+/// Takes a New tab view out of its row with nothing taking its place.
+export function dropNewTab(sessionId: string, view: NewTabView) {
+  newTabs.set(sessionId, (newTabs.get(sessionId) ?? []).filter((v) => v !== view));
+  for (const listener of rowListeners) listener();
+}
+
 /// Solid marks, the way a page's favicon is a filled mark rather than a line
 /// drawing, in the muted grey every icon here takes.
 const MARK = "size-4 shrink-0 text-muted-foreground";
@@ -182,6 +197,7 @@ export default function ViewTabs({
   chatIcon,
   hideChat = false,
   closeChat,
+  onNewTab,
   fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal,
 }: {
   active?: boolean;
@@ -208,6 +224,8 @@ export default function ViewTabs({
   chatIcon?: React.ReactNode;
   hideChat?: boolean;
   closeChat?: () => void;
+  /// + and ⌘T, given by a row whose new tabs are not its own (the Atoms page's).
+  onNewTab?: () => void;
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
   closeTerminal: (id: string) => void;
@@ -266,12 +284,12 @@ export default function ViewTabs({
     openNewTabs = [...openNewTabs, tab];
     newTabs.set(sessionId, openNewTabs);
   }
-  const newTab = () => {
+  const newTab = onNewTab ?? (() => {
     const view: NewTabView = `newtab:${++newTabSerial}`;
     newTabs.set(sessionId, [...(newTabs.get(sessionId) ?? []), view]);
     onChange(view);
     bump();
-  };
+  });
   const docs = useDocTabs(sessionId);
   // Leaving a doc tab saves its editor, as leaving a Page in Spaces does.
   const litDoc = useRef<DocView | null>(null);
@@ -281,7 +299,7 @@ export default function ViewTabs({
     if (last && last !== tab) flushDoc(sessionId, last);
   }, [tab, sessionId]);
   // From anywhere, whatever else is open: the chord every browser gives it.
-  useHotkey("browser.newTab", newTab, { enabled: active });
+  useHotkey("browser.newTab", newTab, { enabled: active && !onNewTab });
 
   const present: Item[] = [
     ...(!hideChat ? [{

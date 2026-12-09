@@ -8,8 +8,9 @@ import BoardTasksView from "./tasks/BoardTasksView";
 import type { TaskLooks } from "./tasks/TaskParts";
 import { BoardCrossChannelView, type BoardViewAtom } from "./views/BoardCrossChannelView";
 
-export function BoardView({ route, overview, atoms, onLink, taskLooks, error, loading, offline, refresh, onSettings, channel }: {
+export function BoardView({ route, onThread, overview, atoms, onLink, taskLooks, error, loading, offline, refresh, onSettings, channel }: {
   route: BoardRoute;
+  onThread: (id?: string) => void;
   overview?: BoardOverview;
   atoms: readonly BoardViewAtom[];
   onLink?: (link: BoardLink) => void;
@@ -19,7 +20,7 @@ export function BoardView({ route, overview, atoms, onLink, taskLooks, error, lo
   refresh: () => void;
   onSettings: () => void;
   taskLooks?: TaskLooks;
-  channel: (path: string) => ReactNode;
+  channel: (path: string, thread: string | undefined) => ReactNode;
 }) {
   if (offline) return <BoardState kind="offline" onRetry={refresh} />;
   if (overview?.state === "off") return <BoardState kind="off" onSettings={onSettings} />;
@@ -27,13 +28,13 @@ export function BoardView({ route, overview, atoms, onLink, taskLooks, error, lo
   if (!overview && loading) return <BoardState kind="loading" title={route.kind === "channel" ? route.path : BOARD_LABELS[route.kind]} />;
 
   switch (route.kind) {
-    case "channel": return channel(route.path);
+    case "channel": return channel(route.path, route.thread);
     case "tasks": return <BoardTasksView looks={taskLooks}
       onOpenRun={onLink && ((target) => onLink({ kind: "run", label: "Open run", target }))}
       onOpenSession={onLink && ((target) => onLink({ kind: "session", label: "Open session", target }))} />;
     case "inbox":
     case "threads":
     case "mentions":
-      return <BoardCrossChannelView key={route.kind} view={route.kind} overview={overview} atoms={atoms} onOpenLink={onLink} />;
+      return <BoardCrossChannelView key={route.kind} view={route.kind} threadId={route.thread} onThread={onThread} overview={overview} atoms={atoms} onOpenLink={onLink} />;
   }
 }

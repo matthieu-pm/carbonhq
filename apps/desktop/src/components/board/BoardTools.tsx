@@ -17,12 +17,15 @@ import type { Project } from "@/types/events";
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
 
 export const BOARD_TOOL_ROW = "board-workspace";
+/// The row an Atoms page New tab leads: the Board's tools are every Board
+/// tab's, and none of them belongs beside a New tab.
+const NEW_TAB_ROW = "atoms-new-tab";
 const TOOLS: PanelTab[] = ["browser", "design"];
 const EMPTY: PanelTab[] = [];
 const noop = () => {};
 
 export function BoardTools({
-  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal,
+  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal, onNewTab, lead, bare = false,
 }: {
   active: boolean;
   showTitleTools: boolean;
@@ -36,6 +39,13 @@ export function BoardTools({
   setView: (view: ViewTab | null) => void;
   onAttach: (pick?: (path: string) => void) => void;
   onOpenTerminal?: (mode: "tab" | "pane" | "toggle") => void;
+  /// + and ⌘T: a new Atoms tab.
+  onNewTab?: () => void;
+  /// The Atoms tab the Board is shown in, leading the row as an Atom's chat
+  /// tab leads its own: the view or channel's name and mark, and its close.
+  lead: { title: string; icon: ReactNode; close?: () => void };
+  /// The lit tab is the Atoms page's New tab: the row shows the tabs alone.
+  bare?: boolean;
 }) {
   const [canvasTab, setCanvasTab] = useState(false);
   const library = useCanvasLibrary(projects, active && view === "design");
@@ -77,10 +87,11 @@ export function BoardTools({
   return <PageHotkeys.Provider value>
     {active && viewsHost && createPortal(
       <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
-        <ViewTabs active={active} sessionId={BOARD_TOOL_ROW} hideChat title="Board" label="Board tabs"
-          tab={view} onChange={setView} alignX={alignX} siblings={siblings} repoTabs={false}
-          fullTools={canvasTab ? ["design"] : EMPTY} fullTerminals={[]} closeTerminal={noop}
-          availableTools={TOOLS} openTool={(tool) => tool === "design" ? addCanvas() : showBrowser()}
+        <ViewTabs active={active} sessionId={bare ? NEW_TAB_ROW : BOARD_TOOL_ROW} title={lead.title} chatIcon={lead.icon} closeChat={lead.close}
+          label="Board tabs" tab={view ?? "chat"} onChange={(tab) => setView(tab === "chat" ? null : tab)}
+          alignX={alignX} siblings={siblings} repoTabs={false} onNewTab={onNewTab}
+          fullTools={canvasTab && !bare ? ["design"] : EMPTY} fullTerminals={[]} closeTerminal={noop}
+          availableTools={bare ? EMPTY : TOOLS} openTool={(tool) => tool === "design" ? addCanvas() : showBrowser()}
           restoreTool={(tool) => { if (tool === "design") setCanvasTab(true); }}
           closeTool={(tool) => { if (tool === "design") setCanvasTab(false); }} />
         {showTitleTools && <div role="group" aria-label="Board tools" className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -94,7 +105,7 @@ export function BoardTools({
       </div>, viewsHost)}
     {mainHost && createPortal(<>
       {body}
-      <DocTabBodies row={BOARD_TOOL_ROW} tab={view} visible={active} projects={projects} />
+      <DocTabBodies row={BOARD_TOOL_ROW} tab={view} visible={active && !bare} projects={projects} />
     </>, mainHost)}
   </PageHotkeys.Provider>;
 }

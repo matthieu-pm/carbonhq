@@ -64,13 +64,9 @@ describe("nav history", () => {
     expect(h.stack).toHaveLength(2);
     expect(step(h, -1, all)!.place).toEqual(tasks(null));
   });
-  it("tells an Atom's tab from its task's, and folds the page's tabless first frame", () => {
-    const atoms = (tab: string | null) => ({ page: "atoms" as const, sessionId: null, tab });
-    let h = walk(atoms(null), atoms("atom:a"), atoms("task:t"));
-    expect(h.stack.map(placeKey)).toEqual(["tasks:", "atoms:atom:a", "atoms:task:t"]);
-    const back = step(h, -1, () => true);
-    expect(back && placeKey(back.place)).toBe("atoms:atom:a");
-    h = walk(atoms("atom:a"), atoms("atom:a"));
-    expect(h.stack.length).toBe(2);
+  it("keeps the Atoms page one place, whatever it shows", () => {
+    const atoms = { page: "atoms" as const, sessionId: null };
+    const h = walk(atoms, { ...atoms, sessionId: "s" }, tasks("x"));
+    expect(h.stack.map(placeKey)).toEqual(["tasks:", "atoms", "tasks:x"]);
   });
 });

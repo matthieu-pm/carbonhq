@@ -36,6 +36,7 @@ import { splitIssueProposal, useIssueReview } from "@/lib/issueDraft";
 import { loadOlder } from "@/lib/olderPages";
 import { firstMount, grow, mountedTurns } from "@/lib/turnWindow";
 import type { SessionSnapshot } from "@/types/events";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 type ChatProps = {
   session: SessionSnapshot | null;
@@ -240,6 +241,7 @@ function ChildAskCard({
         <button
           type="button"
           className="min-w-0 truncate font-medium text-foreground underline-offset-2 hover:underline"
+          {...OPENS_TAB}
           onClick={open}
         >
           {child.title}

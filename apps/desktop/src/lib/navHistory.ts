@@ -5,8 +5,9 @@ import type { CanvasFile, CanvasLocation } from "@/hooks/useCanvasLibrary";
 
 export type PagePlace =
   | { page: "tasks" | "issues" | "spaces" | "automations"; sessionId: string | null }
-  // `tab` is the Atoms page's lit tab, so Back from a task tab lands on its Atom.
-  | { page: "atoms"; sessionId: string | null; tab: string | null }
+  // One place however the Atoms page moves: each of its tabs keeps its own
+  // trail (atomTabs.ts), and Back steps that first.
+  | { page: "atoms"; sessionId: string | null }
   | { page: "design-spaces" | "design-issues" }
   | { page: "canvas"; location: CanvasLocation; file: CanvasFile | null };
 export type Place = PagePlace | { page: "settings"; tab: SettingsTab; returnTo: PagePlace };
@@ -25,7 +26,6 @@ export function placeKey(place: Place): string {
   }
   if (place.page === "settings") return `settings:${place.tab}`;
   if (place.page === "tasks") return `tasks:${place.sessionId ?? ""}`;
-  if (place.page === "atoms") return `atoms:${place.tab ?? ""}`;
   return place.page;
 }
 
@@ -33,12 +33,6 @@ export function placeKey(place: Place): string {
 export function visit(history: NavHistory, place: Place): NavHistory {
   const here = history.stack[history.index];
   if (here && placeKey(here) === placeKey(place)) return history;
-  // The Atoms page before its tabs load names none; the first tab it lights
-  // is the same visit, not one Back should stop on.
-  if (here?.page === "atoms" && here.tab === null && place.page === "atoms") {
-    const stack = [...history.stack.slice(0, history.index), place];
-    return { stack, index: stack.length - 1 };
-  }
   const stack = [...history.stack.slice(0, history.index + 1), place].slice(-DEPTH);
   return { stack, index: stack.length - 1 };
 }

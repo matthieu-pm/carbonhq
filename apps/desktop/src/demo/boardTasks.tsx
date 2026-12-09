@@ -175,7 +175,7 @@ function Demo() {
                     ))}
                 </aside>
                 <main className="content-backdrop min-h-0 min-w-0 max-sm:row-span-full">
-                    <BoardView route={{ kind: "tasks" }} atoms={[]} taskLooks={LOOKS}
+                    <BoardView route={{ kind: "tasks" }} onThread={() => {}} atoms={[]} taskLooks={LOOKS}
                         overview={{ state: "on", channels: [], counts: { inbox: 3, threads: 2, mentions: 1, tasks: 6 } }}
                         onLink={({ kind, target }) => setOpened(`Opened ${kind} ${target}`)}
                         refresh={() => {}} onSettings={() => {}} channel={() => null} />
