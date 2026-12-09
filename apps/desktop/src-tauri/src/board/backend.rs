@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::Duration,
 };
@@ -199,6 +199,8 @@ pub(crate) trait Board: Send + Sync {
     /// The whole thread of any message in it, root first.
     #[allow(dead_code)]
     async fn thread(&self, id: &str) -> Result<Thread>;
+    /// The owner's profiles that already replied in the thread when `id` was posted.
+    async fn reply_profiles_before(&self, id: &str) -> Result<BTreeSet<String>>;
     /// A channel's newest `limit` threads, as Board's `GET /threads` answers them.
     #[allow(dead_code)]
     async fn threads(&self, channel: &str, limit: usize) -> Result<Value>;
@@ -348,6 +350,15 @@ impl Board for Native {
 
     async fn thread(&self, id: &str) -> Result<Thread> {
         read(self.engine.thread(&self.caller, id, None, None).map_err(refused)?)
+    }
+
+    async fn reply_profiles_before(&self, id: &str) -> Result<BTreeSet<String>> {
+        let state = self.engine.lock();
+        let message = self.engine.readable(&state, &self.caller, id).map_err(refused)?;
+        Ok(state.replies_of(message.root()).into_iter()
+            .filter(|reply| reply.id < message.id && !reply.deleted && reply.principal() == self.caller.principal.id)
+            .filter_map(|reply| reply.by["profile"].as_str().map(str::to_owned))
+            .collect())
     }
 
     async fn threads(&self, channel: &str, limit: usize) -> Result<Value> {

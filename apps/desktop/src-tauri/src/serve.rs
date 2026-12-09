@@ -1493,6 +1493,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         atom_run_routine(atom: String, id: String) => crate::atoms::run_routine(atom, id).await;
         atom_board_enable(id: String, enabled: bool) => crate::atoms::board_enable(id, enabled).await;
         atom_board_follow(id: String, channel: String, follow: bool) => crate::atoms::board_follow(id, channel, follow).await;
+        atom_board_follow_mode(id: String, channel: String, mode: crate::atoms::BoardFollowMode) => crate::atoms::board_follow_mode(id, channel, mode).await;
         atom_move(id: String, favorite: bool, before: Option<String>) => crate::atoms::move_atom(id, favorite, before).await;
         atom_import_favorites(ids: Vec<String>) => crate::atoms::import_favorites(ids).await;
     }

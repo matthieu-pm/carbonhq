@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
@@ -85,9 +85,20 @@ pub(crate) struct AtomBoard {
     /// The board `channel` was made on, so another board gets its own.
     #[serde(default)]
     on: Option<String>,
-    /// More channels where an @mention of it wakes it.
+    /// Other channels it follows.
     #[serde(default)]
     follows: Vec<String>,
+    #[serde(default)]
+    follow_modes: BTreeMap<String, BoardFollowMode>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum BoardFollowMode {
+    #[default]
+    Mentions,
+    Thread,
+    All,
 }
 
 fn yes() -> bool {
@@ -96,7 +107,26 @@ fn yes() -> bool {
 
 impl Default for AtomBoard {
     fn default() -> Self {
-        Self { enabled: true, channel: None, on: None, follows: Vec::new() }
+        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new() }
+    }
+}
+
+impl AtomBoard {
+    fn follow_mode(&self, channel: &str) -> Option<BoardFollowMode> {
+        self.follows.iter().any(|c| c == channel).then(|| self.follow_modes.get(channel).copied().unwrap_or_default())
+    }
+
+    fn set_follow(&mut self, channel: String, follow: bool) -> Result<()> {
+        ensure!(self.channel.as_deref() != Some(channel.as_str()), "That is this Atom's own channel.");
+        if !follow {
+            self.follows.retain(|c| c != &channel);
+            self.follow_modes.remove(&channel);
+        } else if self.follow_mode(&channel).is_none() {
+            ensure!(self.follows.len() < 20, "An Atom follows 20 channels at most.");
+            self.follow_modes.insert(channel.clone(), BoardFollowMode::All);
+            self.follows.push(channel);
+        }
+        Ok(())
     }
 }
 
@@ -1260,22 +1290,27 @@ pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> 
     Ok(())
 }
 
-/// Adds or removes a channel where an @mention wakes the Atom.
+/// Adds or removes a channel whose messages can wake the Atom.
 pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
     let channel = board::normalize_channel(&channel)?;
     service()?
+        .update(|s| atom_mut(s, &id)?.board.set_follow(channel, follow))
+        .await?;
+    board::reconcile();
+    Ok(())
+}
+
+/// Changes what wakes an Atom in a channel it already follows.
+pub(crate) async fn board_follow_mode(id: String, channel: String, mode: BoardFollowMode) -> Result<(), Fail> {
+    let channel = board::normalize_channel(&channel)?;
+    service()?
         .update(|s| {
-            let a = atom_mut(s, &id)?;
-            ensure!(a.board.channel.as_deref() != Some(channel.as_str()), "That is this Atom's own channel.");
-            a.board.follows.retain(|c| c != &channel);
-            if follow {
-                ensure!(a.board.follows.len() < 20, "An Atom follows 20 channels at most.");
-                a.board.follows.push(channel);
-            }
+            let board = &mut atom_mut(s, &id)?.board;
+            ensure!(board.follow_mode(&channel).is_some(), "This Atom no longer follows that channel.");
+            board.follow_modes.insert(channel, mode);
             Ok(())
         })
         .await?;
-    board::reconcile();
     Ok(())
 }
 
@@ -1383,6 +1418,23 @@ mod tests {
             state.atoms.iter().filter(|a| a.favorite == fav).map(|a| a.id.as_str()).collect::<Vec<_>>().join("")
         };
         (pick(true), pick(false))
+    }
+
+    #[test]
+    fn existing_follows_keep_mentions_and_new_follows_default_to_all_messages() {
+        let mut board: AtomBoard = serde_json::from_value(serde_json::json!({ "follows": ["dev"] })).unwrap();
+        assert_eq!(board.follow_mode("dev"), Some(BoardFollowMode::Mentions));
+        board.set_follow("dev".into(), true).unwrap();
+        assert_eq!(board.follow_mode("dev"), Some(BoardFollowMode::Mentions));
+        board.set_follow("deploys".into(), true).unwrap();
+        assert_eq!(board.follow_mode("deploys"), Some(BoardFollowMode::All));
+        board.follow_modes.insert("deploys".into(), BoardFollowMode::Thread);
+        let mut board: AtomBoard = serde_json::from_value(serde_json::to_value(board).unwrap()).unwrap();
+        assert_eq!(board.follow_mode("deploys"), Some(BoardFollowMode::Thread));
+        board.set_follow("deploys".into(), false).unwrap();
+        assert_eq!(board.follow_mode("deploys"), None);
+        board.set_follow("deploys".into(), true).unwrap();
+        assert_eq!(board.follow_mode("deploys"), Some(BoardFollowMode::All));
     }
 
     #[test]
