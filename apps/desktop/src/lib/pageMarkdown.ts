@@ -1,12 +1,9 @@
 import type { MarkdownParseHelpers, MarkdownToken } from "@tiptap/core";
 
-const RICH_PAGE_LIMIT = 32 * 1024;
-
 export const PAGE_TABLE_CELL_CONTENT = "paragraph";
 
 /// The rich editor must not rewrite constructs its Markdown schema cannot preserve.
 export function richMarkdownReason(markdown: string): string | null {
-  if (new TextEncoder().encode(markdown).length > RICH_PAGE_LIMIT) return "Large Pages open in source mode to keep editing responsive.";
   if (/^\uFEFF?(?:---|\+\+\+)\s*\r?\n/.test(markdown)) return "This Page contains frontmatter. Edit its source to preserve it.";
 
   let fence: string | null = null;
