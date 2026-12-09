@@ -140,7 +140,7 @@ import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
 import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
-import { parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
+import { acknowledgeFocus, parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
@@ -927,12 +927,18 @@ function App() {
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
-  // The MCP server or skill a Board chip asked Settings to show.
+  // The MCP server or skill a Board chip asked Settings to show. A one-shot request: the
+  // pane acknowledges it once shown, and leaving Settings or its tab drops it, so an
+  // ordinary visit later never replays it.
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
+  const settingsFocused = useCallback((n: number) => setSettingsFocus((current) => acknowledgeFocus(current, n)), []);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsTab("appearance");
   }, []);
+  useEffect(() => {
+    if (!settingsOpen) setSettingsFocus(null);
+  }, [settingsOpen]);
   const openChangelog = useCallback(() => {
     setSettingsTab("changelog");
     setSettingsOpen(true);
@@ -4841,8 +4847,9 @@ function App() {
       collapsed={collapsed}
       onClose={closeSettings}
       tab={settingsTab}
-      onTabChange={setSettingsTab}
+      onTabChange={(tab) => { setSettingsFocus(null); setSettingsTab(tab); }}
       focus={settingsFocus}
+      onFocused={settingsFocused}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}

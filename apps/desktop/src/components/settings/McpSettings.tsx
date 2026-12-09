@@ -137,21 +137,27 @@ function blankServer(transport: McpTransport): McpServerEntry {
 /// **Status is a second, slower read.** The list comes off the files and is
 /// on screen at once; upstream connection checks take seconds, so the dots
 /// fill in after the list.
-export default function McpSettings({ projects, focus }: { projects: Project[]; focus?: { key: string; n: number } }) {
+export default function McpSettings({ projects, focus, onFocused }: {
+  projects: Project[];
+  focus?: { key: string; n: number };
+  onFocused?: (n: number) => void;
+}) {
   const { sources, status, busy, checking, error, refresh, save, remove, logout } = useMcpServers();
   const [lit, setLit] = useState<string | null>(null);
   const focused = useRef(0);
-  // Once per click, and only once the list is in: a refresh must not pull the reader back.
+  // A Board chip shows its server once. A list without it may be a cached one a refresh is
+  // about to replace, so the request waits for a list that has it.
   useEffect(() => {
     if (!focus || focus.n === focused.current || !sources) return;
-    focused.current = focus.n;
     const source = sources.find((s) => s.servers.some((server) => mcpRowMatches(focus.key, s.id, server.name)));
     const server = source?.servers.find((entry) => mcpRowMatches(focus.key, source.id, entry.name));
     if (!source || !server) return;
+    focused.current = focus.n;
     const id = `${source.id}\n${server.name}`;
     setLit(id);
     requestAnimationFrame(() => document.querySelector(`[data-mcp-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }));
-  }, [focus, sources]);
+    onFocused?.(focus.n);
+  }, [focus, sources, onFocused]);
   useEffect(() => {
     if (!lit) return;
     const timer = window.setTimeout(() => setLit(null), 2500);

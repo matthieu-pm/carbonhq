@@ -16,6 +16,7 @@ vi.mock("@/lib/transport", async (original) => ({
   ...await original<typeof import("@/lib/transport")>(),
   invoke: vi.fn(async () => []),
   listen: vi.fn(async () => () => {}),
+  fileSrc: (path: string) => `asset://localhost${path}`,
 }));
 
 const TEXT = [
@@ -169,4 +170,28 @@ it("keeps a live tab's icon when a slower Board history read lands with an older
   // History fills only the origin no tab speaks for, with its newest visit.
   expect(markOf(fresh)?.getAttribute("src")).toBe("https://fresh.example/fresh.svg");
   expect(markOf(other)?.getAttribute("src")).toBe("https://history.example/new.svg");
+});
+
+it("draws a Carbon mention as a chip beside ordinary links, with the post's files under them", async () => {
+  const seen: BoardLink[] = [];
+  const text = "Plan in [Board demo plan](carbon://page/01PAGE), spec at https://example.com/spec.";
+  const withFiles: BoardPost = {
+    ...post(text),
+    attachments: [
+      { id: "f1", name: "shot.png", type: "image/png", size: 1747, path: "/tmp/shot.png" },
+      { id: "f2", name: "notes.zip", type: "application/zip", size: 2048, path: "/tmp/notes.zip" },
+    ],
+  };
+  await act(async () => root.render(<BoardPostRow post={withFiles} onLink={(link) => seen.push(link)} />));
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+
+  const chip = host.querySelector<HTMLButtonElement>(".board-ref-chip");
+  expect(chip?.dataset.kind).toBe("page");
+  expect(chip?.textContent).toContain("Board demo plan");
+  expect([...host.querySelectorAll("a.board-link")].map((a) => a.getAttribute("href"))).toEqual(["https://example.com/spec"]);
+  await act(async () => chip!.click());
+  expect(seen).toEqual([{ kind: "ref", label: "01PAGE", target: "carbon://page/01PAGE" }]);
+
+  expect(host.querySelector(".board-files img")).not.toBeNull();
+  expect(host.querySelector(".board-files")?.textContent).toContain("notes.zip");
 });

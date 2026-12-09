@@ -111,6 +111,7 @@ export default function SettingsPage({
   tab,
   onTabChange,
   focus,
+  onFocused,
   rail,
   navigation,
   collapsed = false,
@@ -186,6 +187,8 @@ export default function SettingsPage({
   cwd: string;
   /// An entry to open on its tab, asked for by a Board chip.
   focus?: SettingsFocus | null;
+  /// Acknowledges `focus` once its entry is shown.
+  onFocused?: (n: number) => void;
 }) {
   const transcription = useTranscriptionSettings(open);
 
@@ -242,8 +245,8 @@ export default function SettingsPage({
         servers: <ServersSettings />,
         accounts: <AccountsSettings cwd={cwd} />,
         agents: <AgentsSettings cwd={cwd} />,
-        mcp: <McpSettings projects={projects} focus={focus?.tab === "mcp" ? focus : undefined} />,
-        skills: <SkillsSettings focus={focus?.tab === "skills" ? focus : undefined} />,
+        mcp: <McpSettings projects={projects} focus={focus?.tab === "mcp" ? focus : undefined} onFocused={onFocused} />,
+        skills: <SkillsSettings focus={focus?.tab === "skills" ? focus : undefined} onFocused={onFocused} />,
         transcription: (
           <TranscriptionSettings
             status={transcription.status}

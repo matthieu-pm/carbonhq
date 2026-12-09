@@ -202,6 +202,12 @@ export function settingsFocusFor(ref: ParsedReference, previous: SettingsFocus |
   return { tab: ref.kind === "mcp" ? "mcp" : "skills", key: ref.id, n: (previous?.n ?? 0) + 1 };
 }
 
+/// `current` once request `n` was carried out: gone if it is still the one asked for, kept
+/// if a newer click replaced it meanwhile.
+export function acknowledgeFocus(current: SettingsFocus | null, n: number): SettingsFocus | null {
+  return current?.n === n ? null : current;
+}
+
 /// Whether the MCP row of `name` in source `sourceId` is the one `key` names. Two files can
 /// each hold a server of one name, so a key names its source too; a chip posted before
 /// keys did carries the bare name and matches every row of it.

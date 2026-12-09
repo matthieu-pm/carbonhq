@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { mentionSpan } from "@/lib/mention";
 import {
+  acknowledgeFocus,
   mcpRowMatches,
   referenceOpensTab,
   settingsFocusFor,
@@ -127,6 +128,14 @@ describe("chips that open Settings", () => {
     // Each click counts, so the same chip twice focuses its row again.
     expect(review.n).toBe(4);
     expect(settingsFocusFor({ kind: "page", id: "p" }, review)).toBeNull();
+  });
+
+  it("drops a request once shown, but never a newer one that replaced it", () => {
+    const first = { tab: "skills" as const, key: "/s/deploy", n: 1 };
+    const second = { tab: "mcp" as const, key: "claude-user\ngithub", n: 2 };
+    expect(acknowledgeFocus(first, 1)).toBeNull();
+    expect(acknowledgeFocus(second, 1)).toBe(second);
+    expect(acknowledgeFocus(null, 1)).toBeNull();
   });
 
   it("tells two servers of one name apart by their source", () => {
