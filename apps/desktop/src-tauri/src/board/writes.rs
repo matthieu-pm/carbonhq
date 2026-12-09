@@ -52,13 +52,18 @@ fn require(state: &State, caller: &Caller, permission: &str, channel: &str) -> A
 }
 
 /// `text` with its handles settled to actor ids, unless that would push it past the limit.
-fn settled(state: &State, caller: &Caller, text: &str) -> (String, Vec<Value>) {
+fn settled(state: &State, owner: &Principal, caller: &Caller, text: &str) -> (String, Vec<Value>) {
     if !text.contains('@') {
         return (text.to_owned(), vec![]);
     }
     let me = caller.actor();
     let mut actors: Vec<(String, String, String)> = state.actors.values().filter(|a| a.id != me.id).map(|a| (a.id.clone(), a.handle.clone(), a.name.clone())).collect();
     actors.push((me.id, me.handle, me.name));
+    // The user is on their own board before they first post, so `@<login>` from an
+    // Atom on a fresh board still reaches them.
+    if !actors.iter().any(|a| a.0 == owner.id) {
+        actors.push((owner.id.clone(), owner.handle.clone(), owner.name.clone()));
+    }
     let (out, mentions) = super::blocks::settle(text, &actors);
     if utf16_len(&out) > TEXT_MAX && utf16_len(text) <= TEXT_MAX {
         return (text.to_owned(), mentions);
@@ -148,7 +153,7 @@ impl Engine {
             require(state, caller, "label", &channel)?;
         }
         checked_blocks(self, state, text)?;
-        let (text, mentions) = settled(state, caller, text);
+        let (text, mentions) = settled(state, &self.owner, caller, text);
         let payload = json!({
             "channel": channel,
             "text": text,
@@ -228,7 +233,7 @@ impl Engine {
         let text = body["text"].as_str().unwrap_or_default();
         checked_text(text, m.attachments.len())?;
         checked_blocks(self, &state, text)?;
-        let (text, mentions) = settled(&state, caller, text);
+        let (text, mentions) = settled(&state, &self.owner, caller, text);
         let payload = json!({ "id": m.id, "thread": m.thread, "text": text, "by": caller.author(), "from": null });
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         events.push(ev("message.edited", payload));
@@ -437,6 +442,7 @@ impl Engine {
         let token = Self::token_of(body)?;
         let for_ = Self::assignee(caller, &body["for"])?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        let mut mentions = vec![];
         let (root, thread, channel) = if let Some(re) = body["re"].as_str() {
             let m = self.readable(&state, caller, re)?;
             if m.re.is_some() {
@@ -451,7 +457,8 @@ impl Engine {
             require(&state, caller, "label", &m.channel)?;
             (m.id, m.thread.clone(), m.channel.clone())
         } else {
-            let (channel, mut payload, _) = self.posting(&state, caller, body)?;
+            let (channel, mut payload, settled) = self.posting(&state, caller, body)?;
+            mentions = settled;
             let index = state.head() + events.len() as u64 + 1;
             payload["thread"] = json!(index.to_string());
             events.push(("message.posted".into(), payload, key));
@@ -474,6 +481,9 @@ impl Engine {
         }
         self.append(&mut state, events)?;
         let mut out = json!({ "task": state.view(&state.messages[&root]) });
+        if !mentions.is_empty() {
+            out["mentions"] = json!(mentions);
+        }
         if let Some(c) = claim {
             out["claim"] = c;
         }

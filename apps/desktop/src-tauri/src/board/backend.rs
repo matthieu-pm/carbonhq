@@ -157,6 +157,14 @@ pub(crate) struct Claimed {
     pub lease: Lease,
 }
 
+/// Where [`Board::publish`] writes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Publish<'a> {
+    Post { channel: &'a str, labels: &'a BTreeMap<String, String> },
+    Reply { id: &'a str },
+    Task { channel: &'a str, labels: &'a BTreeMap<String, String> },
+}
+
 /// The `code` of a board's refusal anywhere in an error's chain, which is what a caller branches on.
 pub(crate) fn reason(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<BoardError>().map(|r| r.code.as_str())
@@ -246,6 +254,12 @@ pub(crate) trait Board: Send + Sync {
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool>;
     /// Copies an attachment the writer reads to `dest`, readable by this user alone.
     async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()>;
+    /// Uploads a file off this machine's disk, ready for [`Board::publish`] to carry.
+    /// Readable by its uploader alone until a post names it.
+    async fn attach(&self, path: &std::path::Path) -> Result<BoardFile>;
+    /// A post, reply or task carrying files: the message, and what became of each
+    /// `@handle` in it, as Board's post answers.
+    async fn publish(&self, to: Publish<'_>, text: &str, attachments: &[String], key: &str) -> Result<(Message, Vec<Value>)>;
     /// The text and channel of the message `id` names, when every principal in `readers` may
     /// read it. A backend that can't check answers `None`, so a mention never carries more
     /// than its writer posted.
@@ -466,6 +480,30 @@ impl Board for Native {
 
     async fn mentioned(&self, id: &str, readers: &[String]) -> Option<(String, String)> {
         self.engine.read_by_all(id, readers)
+    }
+
+    async fn attach(&self, path: &std::path::Path) -> Result<BoardFile> {
+        let view = super::ui::attach_file(&self.engine, &self.caller, &path.to_string_lossy()).await.map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+        read(view)
+    }
+
+    async fn publish(&self, to: Publish<'_>, text: &str, attachments: &[String], key: &str) -> Result<(Message, Vec<Value>)> {
+        let (mut answer, slot) = match to {
+            Publish::Post { channel, labels } => {
+                let body = json!({ "channel": channel, "text": text, "labels": labels, "attachments": attachments, "id": key });
+                (self.engine.post(&self.caller, &body).map_err(refused)?, "message")
+            }
+            Publish::Reply { id } => {
+                let body = json!({ "re": id, "text": text, "attachments": attachments, "id": key });
+                (self.engine.post(&self.caller, &body).map_err(refused)?, "message")
+            }
+            Publish::Task { channel, labels } => {
+                let body = json!({ "channel": channel, "text": text, "labels": labels, "attachments": attachments, "id": key });
+                (self.engine.create_task(&self.caller, &body).map_err(refused)?, "task")
+            }
+        };
+        let mentions = answer["mentions"].as_array().cloned().unwrap_or_default();
+        Ok((read(answer[slot].take())?, mentions))
     }
 
     async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()> {

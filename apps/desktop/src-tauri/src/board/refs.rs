@@ -155,23 +155,13 @@ async fn issues(query: &str) -> Vec<Reference> {
 }
 
 async fn canvases(query: &str) -> Vec<Reference> {
-    let Ok(projects) = crate::projects::list_projects().await else { return vec![] };
-    let mut out = Vec::new();
-    for project in projects {
-        let Ok(library) = crate::canvas_library::list(project.path.clone()).await else { continue };
-        for (folder, name) in library.live() {
-            if out.len() >= PER_KIND {
-                return out;
-            }
-            if !matches(query, &[&name, &folder, &project.name]) {
-                continue;
-            }
-            let path = std::path::Path::new(&project.path).join("canvases").join(&folder).join(format!("{name}.canvas.json"));
-            let path = path.to_string_lossy().into_owned();
-            out.push(Reference { kind: "canvas".into(), id: path.clone(), title: name, detail: Some(project.name.clone()), link: Some(path) });
-        }
-    }
-    out
+    all_canvases()
+        .await
+        .into_iter()
+        .map(|n| n.reference)
+        .filter(|r| matches(query, &[&r.title, &r.id, r.detail.as_deref().unwrap_or_default()]))
+        .take(PER_KIND)
+        .collect()
 }
 
 async fn mcp_servers(query: &str) -> Vec<Reference> {
@@ -320,6 +310,234 @@ pub(crate) async fn resolve(readers: &Readers<'_>, text: &str) -> Vec<Reference>
     out
 }
 
+/// `encodeURIComponent`, as the composer writes an id, with `(` and `)` encoded too:
+/// [`parse`] ends an href at its first `)`.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `[Title](carbon://kind/id)`, the composer's `referenceMarkdown`: brackets in the
+/// title escaped and runs of space folded, so the link stays one link.
+pub(crate) fn markdown(r: &Reference) -> String {
+    let title = if r.title.trim().is_empty() { r.id.as_str() } else { r.title.trim() };
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ").replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+    let url = match (&r.link, r.kind.as_str()) {
+        (Some(link), "issue") if link.starts_with("https://") || link.starts_with("http://") => format!("?url={}", encode(link)),
+        _ => String::new(),
+    };
+    format!("[{title}]({SCHEME}{}/{}{url})", r.kind, encode(&r.id))
+}
+
+/// One Carbon item a `--ref` can name, and the other names it answers to.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Named {
+    pub reference: Reference,
+    /// A title, a profile, a source-qualified name: matched without case.
+    pub aliases: Vec<String>,
+}
+
+/// Everything the refs of one post can name, loaded once for the kinds they ask for.
+/// Board tasks and threads are not here: they are read off the post's own board.
+#[derive(Default)]
+pub(crate) struct Catalog {
+    pub items: Vec<Named>,
+    /// Lookups that fell short without failing the post, like Linear not answering.
+    pub warnings: Vec<String>,
+}
+
+/// How long one issue lookup may hold a post up.
+const ISSUE_LOOKUP: Duration = Duration::from_secs(5);
+
+/// A ref as written, `kind:id`, split. The CLI checked the kind; a request from
+/// elsewhere is checked again here.
+pub(crate) fn split_ref(written: &str) -> anyhow::Result<(&str, &str)> {
+    match written.split_once(':') {
+        Some((kind, id)) if KINDS.contains(&kind) && !id.trim().is_empty() => Ok((kind, id.trim())),
+        _ => anyhow::bail!("--ref {written}: write it as kind:id, with a kind of {}.", KINDS.join(", ")),
+    }
+}
+
+impl Catalog {
+    /// The items of each kind `written` names. Issues are looked up one by one, since
+    /// the tracker is searched rather than listed.
+    pub(crate) async fn load(written: &[String]) -> Self {
+        let mut kinds: Vec<&str> = written.iter().filter_map(|w| split_ref(w).ok()).map(|(k, _)| k).collect();
+        kinds.dedup();
+        let mut out = Catalog::default();
+        for kind in KINDS.iter().filter(|k| kinds.contains(k)) {
+            match *kind {
+                "session" => {
+                    for s in crate::store::read_index().await.unwrap_or_default() {
+                        out.items.push(Named { reference: session(&s.session_id, &s.title, &s.cwd), aliases: vec![] });
+                    }
+                }
+                "page" => {
+                    for p in crate::pages::list_pages(None, None, None).await.unwrap_or_default() {
+                        out.items.push(Named { reference: page(&p.id, &p.title), aliases: vec![p.title] });
+                    }
+                }
+                "canvas" => out.items.extend(all_canvases().await),
+                "mcp" => {
+                    for source in crate::mcp_servers::list_mcp_servers().await.unwrap_or_default() {
+                        let label = source.label.clone().unwrap_or_else(|| source.path.clone());
+                        for server in source.servers {
+                            let aliases = vec![server.name.clone(), format!("{}/{}", source.id, server.name), format!("{label}/{}", server.name)];
+                            let reference = Reference { kind: "mcp".into(), id: format!("{}\n{}", source.id, server.name), title: server.name, detail: Some(label.clone()), link: None };
+                            out.items.push(Named { reference, aliases });
+                        }
+                    }
+                }
+                "skill" => {
+                    let listing = crate::skills::list_skills(Some(false)).await.map(|l| l.roots).unwrap_or_default();
+                    let mut seen = HashSet::new();
+                    for s in listing.into_iter().flat_map(|root| root.skills).filter(|s| seen.insert(s.path.clone())) {
+                        out.items.push(Named { reference: skill(&s.path, &s.name, Some(s.description)), aliases: vec![s.name] });
+                    }
+                }
+                "atom" => {
+                    for a in crate::atoms::board::roster().await {
+                        let aliases = vec![a.name.clone(), a.profile.clone(), format!("@{}", a.profile)];
+                        out.items.push(Named { reference: atom(a), aliases });
+                    }
+                }
+                "issue" => {
+                    for id in written.iter().filter_map(|w| split_ref(w).ok()).filter(|(k, _)| *k == "issue").map(|(_, id)| id) {
+                        let (reference, warning) = issue(id).await;
+                        out.items.push(Named { reference, aliases: vec![] });
+                        out.warnings.extend(warning);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The one item `kind:id` names: by id, else by a name only it answers to.
+    pub(crate) fn pick(&self, kind: &str, id: &str) -> anyhow::Result<Reference> {
+        let of_kind = || self.items.iter().filter(|n| n.reference.kind == kind);
+        let wanted = if kind == "canvas" && id.starts_with('/') {
+            std::fs::canonicalize(id).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| id.to_owned())
+        } else {
+            id.to_owned()
+        };
+        if let Some(found) = of_kind().find(|n| n.reference.id == wanted) {
+            return Ok(found.reference.clone());
+        }
+        let lower = id.to_lowercase();
+        let by_name: Vec<&Named> = of_kind().filter(|n| n.aliases.iter().any(|a| a.to_lowercase() == lower)).collect();
+        match by_name.as_slice() {
+            [one] => Ok(one.reference.clone()),
+            [] => anyhow::bail!("--ref {kind}:{id}: no {} here by that id or name. {}", noun(kind), where_to_look(kind)),
+            many => {
+                let ids: Vec<String> = many.iter().map(|n| n.reference.id.replace('\n', "/")).collect();
+                anyhow::bail!("--ref {kind}:{id}: several {}s go by that name. Name one by id: {}.", noun(kind), ids.join(", "))
+            }
+        }
+    }
+}
+
+fn noun(kind: &str) -> &'static str {
+    match kind {
+        "session" => "session",
+        "page" => "Page",
+        "canvas" => "canvas",
+        "mcp" => "MCP server",
+        "skill" => "skill",
+        "atom" => "Atom",
+        "issue" => "issue",
+        "task" => "Board task",
+        _ => "Board thread",
+    }
+}
+
+fn where_to_look(kind: &str) -> &'static str {
+    match kind {
+        "session" => "`carbon session ls --all --json` lists session ids.",
+        "page" => "`carbon pages list` lists Pages.",
+        "canvas" => "Name a canvas by its file's path or its name; `carbon canvas list` lists them.",
+        "mcp" => "Name it as Settings does, or as <source>/<name>.",
+        "skill" => "Name it by its name or its folder's path.",
+        "atom" => "Name it by its name or Board profile.",
+        _ => "",
+    }
+}
+
+/// Every live canvas in every attached project, keyed by its file's path.
+async fn all_canvases() -> Vec<Named> {
+    let Ok(projects) = crate::projects::list_projects().await else { return vec![] };
+    let mut out = Vec::new();
+    for project in projects {
+        let Ok(library) = crate::canvas_library::list(project.path.clone()).await else { continue };
+        for (folder, name) in library.live() {
+            let path = std::path::Path::new(&project.path).join("canvases").join(&folder).join(format!("{name}.canvas.json"));
+            let path = path.to_string_lossy().into_owned();
+            let aliases = vec![name.clone(), format!("{}/{name}", project.name)];
+            out.push(Named { reference: Reference { kind: "canvas".into(), id: path.clone(), title: name, detail: Some(project.name.clone()), link: Some(path) }, aliases });
+        }
+    }
+    out
+}
+
+/// An issue as its tracker names it now. A tracker that cannot answer still gets a
+/// chip, with the id for a title and a warning, since a post should not wait on Linear.
+async fn issue(id: &str) -> (Reference, Option<String>) {
+    let github = crate::issues::IssueTracker::of(id) == crate::issues::IssueTracker::Github;
+    let read = tokio::time::timeout(ISSUE_LOOKUP, crate::issues::get_issue(id.to_owned(), None)).await;
+    match read {
+        Ok(Ok(found)) => {
+            let i = found.issue;
+            (Reference { kind: "issue".into(), id: i.identifier, title: i.title, detail: i.team, link: Some(i.url) }, None)
+        }
+        failed => {
+            let why = match failed {
+                Ok(Err(e)) => format!("{e:?}"),
+                _ => "it didn't answer in time".into(),
+            };
+            // A GitHub issue's page follows from its id, so its chip still opens.
+            let link = github
+                .then(|| id.split_once('#').map(|(repo, n)| format!("https://github.com/{repo}/issues/{n}")))
+                .flatten();
+            let reference = Reference { kind: "issue".into(), id: id.into(), title: id.into(), detail: None, link };
+            (reference, Some(format!("Couldn't read {id} from its tracker ({why}), so its chip shows the id alone.")))
+        }
+    }
+}
+
+/// A Board task or thread named by a post on `board` in `channel`. Its title and channel
+/// show only where everyone reading `channel` may read it: the user alone, or the same
+/// channel. Anywhere else it reads as its number, as #375 resolves a mention.
+pub(crate) async fn board_item(board: &dyn super::backend::Board, kind: &str, id: &str, channel: &str, shared: bool) -> anyhow::Result<Reference> {
+    let thread = board.thread(id).await.map_err(|_| anyhow::anyhow!("--ref {kind}:{id}: no Board message #{id}."))?;
+    let root = thread.message;
+    let is_task = root.task.as_ref().is_some_and(|t| !t.is_null());
+    if kind == "task" && !is_task {
+        anyhow::bail!("--ref task:{id}: #{} is a thread, not a task. Write --ref thread:{id}.", root.id);
+    }
+    let fallback = Reference {
+        kind: kind.into(),
+        id: root.id.clone(),
+        title: format!("{} #{}", if kind == "task" { "Task" } else { "Thread" }, root.id),
+        detail: None,
+        link: Some(format!("carbon board read {}", root.id)),
+    };
+    if shared && root.channel != channel {
+        return Ok(fallback);
+    }
+    Ok(match board.mentioned(&root.id, &[board.principal()]).await {
+        Some((text, at)) if !first_line(&text).is_empty() => Reference { title: first_line(&text), detail: Some(at), ..fallback },
+        _ => fallback,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +554,88 @@ mod tests {
         assert_eq!(found[1].url.as_deref(), Some("https://linear.app/x/issue/CBN-12"));
         assert_eq!(found[3].url, None, "only a web link opens an issue");
         assert_eq!(parse(r"[Plan \[draft\] v2](carbon://page/p)")[0].label, "Plan [draft] v2");
+    }
+
+    fn named(kind: &str, id: &str, title: &str, aliases: &[&str]) -> Named {
+        Named {
+            reference: Reference { kind: kind.into(), id: id.into(), title: title.into(), detail: None, link: None },
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+        }
+    }
+
+    fn catalog() -> Catalog {
+        let mut issue = named("issue", "CBN-12", "Fix [login] (again)", &[]);
+        issue.reference.link = Some("https://linear.app/x/issue/CBN-12".into());
+        Catalog {
+            items: vec![
+                named("session", "0195aaaa-0000", "Rich Board posts", &[]),
+                named("page", "01JPAGE", "Q3 roadmap", &["Q3 roadmap"]),
+                named("canvas", "/p/canvases/Board.canvas.json", "Board", &["Board", "carbonhq/Board"]),
+                named("mcp", "project:/p\ngithub", "github", &["github", "project:/p/github"]),
+                named("mcp", "user\ngithub", "github", &["github", "user/github"]),
+                named("skill", "/s/carbon", "carbon", &["carbon"]),
+                named("atom", "a1", "Buildie", &["Buildie", "buildie", "@buildie"]),
+                issue,
+            ],
+            warnings: vec![],
+        }
+    }
+
+    #[test]
+    fn every_local_kind_is_named_by_id_or_by_a_name_only_it_answers_to() {
+        let c = catalog();
+        let id = |kind: &str, written: &str| c.pick(kind, written).map(|r| r.id).map_err(|e| e.to_string());
+        assert_eq!(id("session", "0195aaaa-0000").unwrap(), "0195aaaa-0000");
+        assert_eq!(id("page", "01JPAGE").unwrap(), "01JPAGE");
+        assert_eq!(id("page", "q3 ROADMAP").unwrap(), "01JPAGE");
+        assert_eq!(id("canvas", "carbonhq/Board").unwrap(), "/p/canvases/Board.canvas.json");
+        assert_eq!(id("mcp", "user/github").unwrap(), "user\ngithub");
+        assert_eq!(id("skill", "carbon").unwrap(), "/s/carbon");
+        assert_eq!(id("atom", "@buildie").unwrap(), "a1");
+        assert_eq!(id("issue", "CBN-12").unwrap(), "CBN-12");
+        let ambiguous = id("mcp", "github").unwrap_err();
+        assert!(ambiguous.contains("several MCP servers") && ambiguous.contains("project:/p/github, user/github"), "{ambiguous}");
+        assert!(id("session", "nope").unwrap_err().contains("carbon session ls --all --json"));
+        assert!(id("page", "nope").unwrap_err().contains("carbon pages list"));
+        assert!(id("atom", "a1x").unwrap_err().contains("no Atom here"));
+        assert!(split_ref("shell:rm").is_err());
+        assert!(split_ref("page:").is_err());
+        assert_eq!(split_ref("page: 01J ").unwrap(), ("page", "01J"));
+    }
+
+    #[test]
+    fn a_chip_is_written_as_the_composer_writes_it_and_reads_back_whole() {
+        let c = catalog();
+        for (kind, id) in [("session", "0195aaaa-0000"), ("page", "01JPAGE"), ("canvas", "Board"), ("mcp", "user/github"), ("skill", "carbon"), ("atom", "a1"), ("issue", "CBN-12")] {
+            let r = c.pick(kind, id).unwrap();
+            let text = markdown(&r);
+            let back = parse(&format!("Done: {text} and more."));
+            assert_eq!(back.len(), 1, "{text}");
+            assert_eq!((back[0].kind.as_str(), back[0].id.as_str(), back[0].label.as_str()), (r.kind.as_str(), r.id.as_str(), r.title.as_str()), "{text}");
+        }
+        let issue = markdown(&c.pick("issue", "CBN-12").unwrap());
+        assert_eq!(issue, r"[Fix \[login\] (again)](carbon://issue/CBN-12?url=https%3A%2F%2Flinear.app%2Fx%2Fissue%2FCBN-12)");
+        assert_eq!(parse(&issue)[0].url.as_deref(), Some("https://linear.app/x/issue/CBN-12"));
+        assert_eq!(markdown(&c.pick("mcp", "user/github").unwrap()), "[github](carbon://mcp/user%0Agithub)");
+        let odd = Reference { kind: "canvas".into(), id: "/p/canvases/a (1).canvas.json".into(), title: "a (1)".into(), ..Default::default() };
+        assert_eq!(parse(&markdown(&odd))[0].id, "/p/canvases/a (1).canvas.json", "a paren in an id cannot end the link");
+    }
+
+    #[tokio::test]
+    async fn a_board_task_or_thread_shows_its_title_only_to_readers_who_may_see_it() {
+        use crate::board::{backend::Board, scratch};
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let root = s.say("dev", "Release checklist\nmore");
+        let reply = s.post(serde_json::json!({ "re": root, "text": "a reply" }));
+        let thread = board_item(b, "thread", &reply, "atoms/buildie", false).await.unwrap();
+        assert_eq!((thread.id.as_str(), thread.title.as_str(), thread.detail.as_deref()), (root.as_str(), "Release checklist", Some("dev")));
+        // Others read the post's channel: a thread elsewhere reads as its number alone.
+        let shared = board_item(b, "thread", &root, "atoms/buildie", true).await.unwrap();
+        assert_eq!((shared.title, shared.detail), (format!("Thread #{root}"), None));
+        let same_channel = board_item(b, "thread", &root, "dev", true).await.unwrap();
+        assert_eq!(same_channel.title, "Release checklist");
+        assert!(board_item(b, "task", &root, "dev", false).await.unwrap_err().to_string().contains("is a thread, not a task"));
+        assert!(board_item(b, "thread", "404", "dev", false).await.unwrap_err().to_string().contains("no Board message #404"));
     }
 }
