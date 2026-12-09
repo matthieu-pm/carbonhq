@@ -15,6 +15,8 @@ pub(crate) mod engine;
 pub(crate) mod http;
 #[path = "trigger.rs"]
 pub(crate) mod trigger;
+#[path = "ui.rs"]
+pub(crate) mod ui;
 #[path = "writes.rs"]
 mod writes;
 
@@ -51,6 +53,11 @@ struct Service {
     board: Arc<Native>,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
+static START_ERROR: OnceLock<String> = OnceLock::new();
+
+pub(super) fn start_error() -> Option<&'static str> {
+    START_ERROR.get().map(String::as_str)
+}
 static RECONCILE: LazyLock<Notify> = LazyLock::new(Notify::new);
 static SETTLE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
@@ -79,6 +86,13 @@ pub(crate) fn engine() -> Option<Arc<Engine>> {
     SERVICE.get().map(|s| s.engine.clone())
 }
 
+/// Refreshes views when the scheduler saves a run already linked to a post.
+pub(crate) fn run_changed(channel: &str) {
+    if let Some(service) = SERVICE.get() {
+        service.engine.changed([channel.to_owned()]);
+    }
+}
+
 /// The board as Carbon's own features use it: automations now, Atoms next.
 pub(crate) fn board() -> Result<Arc<Native>> {
     Ok(service()?.board.clone())
@@ -97,17 +111,22 @@ impl Service {
         *saved = next;
         Ok(())
     }
-
-    fn changed(&self) {
-        let _ = self.sink.emit(CHANGED, json!({}));
-    }
 }
 
 /// Opens the board under `<home>/board` and starts the supervisor, the settler
 /// and the lease sweeper. Runs after automations, whose runs and cursors it reads.
 pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
-    let saved: Saved = store::read_json(&path(home)).await?;
-    let engine = Arc::new(Engine::open(&home.join("board"), access::Principal::owner())?);
+    let opened = async {
+        let saved: Saved = store::read_json(&path(home)).await?;
+        let engine = Engine::open(&home.join("board"), access::Principal::owner())?;
+        Ok::<_, anyhow::Error>((saved, engine))
+    }.await;
+    let (saved, engine) = opened.map_err(|error| {
+        let _ = START_ERROR.set("Carbon Board could not start. Check the Carbon server log.".into());
+        error
+    })?;
+    let engine = Arc::new(engine);
+    let _ = engine.sink.set(sink.clone());
     let board = Arc::new(Native::new(engine.clone()));
     SERVICE
         .set(Service { home: home.to_owned(), saved: tokio::sync::Mutex::new(saved), sink, engine: engine.clone(), board })
@@ -500,7 +519,16 @@ async fn settle(run: &automations::Unsettled) -> Result<()> {
 
 /// Gives back the task a stopped run held, so the worker can claim it again. The
 /// run keeps its Retry until Board shows that run's hold gone.
-pub(crate) async fn retry(run_id: String) -> Result<(), Fail> {
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_retry_task(id: String) -> Result<(), Fail> {
+    if engine::index_of(&id).is_some() {
+        let engine = &service()?.engine;
+        let caller = engine::Caller::new(engine.owner.clone(), None);
+        engine.by_owner(&caller, &id, "unblock", &Value::Null).map_err(anyhow::Error::from)?;
+        SETTLE.notify_one();
+        return Ok(());
+    }
+    let run_id = id;
     let task = automations::held_task(&run_id).await?;
     let note = lift_hold(board()?.as_ref(), &task, &run_id).await?;
     automations::unheld(&run_id, note).await?;
@@ -573,14 +601,12 @@ pub(crate) async fn issue_token(name: String, guest: Option<bool>) -> Result<Val
     }
     let principal = if guest.unwrap_or(false) { access::Principal::guest(name).map_err(|e| anyhow!(e))? } else { service.engine.owner.clone() };
     let (token, secret) = service.engine.issue(principal, name).map_err(|e| anyhow!(e))?;
-    service.changed();
     Ok(json!({ "id": token.id, "token": secret, "url": local_url(&service.home) }))
 }
 
 pub(crate) async fn revoke_token(id: String) -> Result<(), Fail> {
     let service = service()?;
     service.engine.revoke_token(&id).map_err(|e| anyhow!(e))?;
-    service.changed();
     Ok(())
 }
 
@@ -597,14 +623,16 @@ pub(crate) async fn channel(channel: String) -> Result<Value, Fail> {
 /// The per-channel opt-in to post where others read, or taking it back.
 pub(crate) async fn allow(channel: String, allowed: bool) -> Result<(), Fail> {
     let channel = Trigger { channel, ..Trigger::default() }.normalized()?.channel;
-    service()?
+    let service = service()?;
+    service
         .save(|s| {
             s.allowed.retain(|c| c != &channel);
             if allowed {
-                s.allowed.push(channel);
+                s.allowed.push(channel.clone());
             }
         })
         .await?;
+    service.engine.changed([channel]);
     Ok(())
 }
 
