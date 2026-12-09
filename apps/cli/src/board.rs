@@ -1,4 +1,4 @@
-use carbon_proto::{BoardAction, BoardExtras, BoardRequest, Request, Response};
+use carbon_proto::{BoardAction, BoardRequest, Request, Response};
 use clap::{Args, Subcommand};
 use serde_json::Value;
 
@@ -38,13 +38,14 @@ pub struct Post {
     /// The channel, like `atoms/buildie`.
     channel: String,
     /// The message. Write a summary and links, never memory or anything private.
-    /// `@handle` mentions someone, like `@matthieu`.
+    /// `@handle` mentions someone, like `@matthieu`; `[Title](carbon://session/<id>)`
+    /// draws a chip that opens a Carbon item.
     text: String,
     /// A label, as key=value. Repeat for several.
     #[arg(long = "label", value_name = "KEY=VALUE")]
     labels: Vec<String>,
     #[command(flatten)]
-    extras: Extras,
+    files: Files,
     #[arg(long)]
     json: bool,
 }
@@ -53,38 +54,31 @@ pub struct Post {
 pub struct Reply {
     /// Any message in the thread.
     id: String,
-    /// The message. `@handle` mentions someone, like `@matthieu`.
+    /// The message, with `@handle` mentions and `carbon://` chips as in `post`.
     text: String,
     #[command(flatten)]
-    extras: Extras,
+    files: Files,
     #[arg(long)]
     json: bool,
 }
 
 /// Board's limit, stated again so an 11th file is refused before anything uploads.
 const FILES_PER_MESSAGE: usize = 10;
-const REF_KINDS: &[&str] = &["session", "page", "canvas", "issue", "task", "thread", "atom", "mcp", "skill"];
 
 #[derive(Args)]
-pub struct Extras {
+pub struct Files {
     /// A file to attach: a screenshot, a recording, a PDF. Up to 10, 100 MB each. Repeat for several.
     #[arg(long = "attach", value_name = "PATH")]
     attachments: Vec<String>,
-    /// A Carbon item to link as a chip, as KIND:ID. Kinds: session, page, canvas, issue,
-    /// task, thread, atom, mcp, skill. `session` alone is this session. Repeat for several.
-    #[arg(long = "ref", value_name = "KIND:ID")]
-    refs: Vec<String>,
 }
 
-impl Extras {
-    /// Paths made absolute against this directory, since the server reads them from its
-    /// own, and refs checked for shape, so a typo is named before anything uploads.
-    fn checked(self) -> Result<BoardExtras, String> {
+impl Files {
+    /// Paths made absolute against this directory, since the server reads them from its own.
+    fn checked(self) -> Result<Vec<String>, String> {
         if self.attachments.len() > FILES_PER_MESSAGE {
             return Err(format!("A Board message holds {FILES_PER_MESSAGE} files; this names {}.", self.attachments.len()));
         }
-        let attachments = self
-            .attachments
+        self.attachments
             .iter()
             .map(|path| {
                 let absolute = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
@@ -93,26 +87,8 @@ impl Extras {
                 }
                 Ok(absolute.to_string_lossy().into_owned())
             })
-            .collect::<Result<_, _>>()?;
-        let refs = self.refs.iter().map(|r| reference(r, parent_session_id().as_deref())).collect::<Result<_, _>>()?;
-        Ok(BoardExtras { attachments, refs })
+            .collect()
     }
-}
-
-/// One `--ref`, as the server takes it: `kind:id`, with `session` alone naming this session.
-fn reference(written: &str, session: Option<&str>) -> Result<String, String> {
-    let (kind, id) = written.split_once(':').unwrap_or((written, ""));
-    let kind = kind.trim().to_lowercase();
-    if !REF_KINDS.contains(&kind.as_str()) {
-        return Err(format!("--ref {written}: the kind is one of {}.", REF_KINDS.join(", ")));
-    }
-    let id = match (id.trim(), kind.as_str(), session) {
-        ("", "session", Some(own)) => own,
-        ("", "session", None) => return Err("--ref session names this session, and this isn't a Carbon session. Write --ref session:<id>.".into()),
-        ("", _, _) => return Err(format!("--ref {written}: write it as {kind}:<id>.")),
-        (id, _, _) => id,
-    };
-    Ok(format!("{kind}:{id}"))
 }
 
 #[derive(Args)]
@@ -161,11 +137,11 @@ pub struct Json {
 pub fn run(command: BoardCommand) -> Result<(), String> {
     use BoardAction as A;
     let (action, json) = match command {
-        BoardCommand::Post(a) => (A::Post { channel: a.channel, text: a.text, labels: a.labels, extras: a.extras.checked()? }, a.json),
-        BoardCommand::Reply(a) => (A::Reply { id: a.id, text: a.text, extras: a.extras.checked()? }, a.json),
+        BoardCommand::Post(a) => (A::Post { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.checked()? }, a.json),
+        BoardCommand::Reply(a) => (A::Reply { id: a.id, text: a.text, attachments: a.files.checked()? }, a.json),
         BoardCommand::Read(a) => (A::Read { target: a.target, limit: a.limit }, a.json),
         BoardCommand::Whoami(a) => (A::Whoami, a.json),
-        BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels, extras: a.extras.checked()? }, a.json),
+        BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.checked()? }, a.json),
         BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id }, a.json),
         BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.claim }, a.json),
         BoardCommand::Tasks(TasksCommand::Complete(a)) => (A::TaskComplete { id: a.claim, result: a.result }, a.json),
@@ -247,23 +223,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_ref_is_checked_for_shape_and_bare_session_is_this_one() {
-        assert_eq!(reference("session", Some("abc")).unwrap(), "session:abc");
-        assert_eq!(reference("Page:01J", None).unwrap(), "page:01J");
-        assert_eq!(reference("mcp:github", None).unwrap(), "mcp:github");
-        assert!(reference("session", None).unwrap_err().contains("session:<id>"));
-        assert!(reference("page", None).unwrap_err().contains("page:<id>"));
-        assert!(reference("shell:rm", None).unwrap_err().contains("one of session, page"));
-    }
-
-    #[test]
     fn eleven_files_or_a_missing_one_are_refused_before_anything_uploads() {
-        let eleven = Extras { attachments: vec!["Cargo.toml".into(); 11], refs: vec![] };
+        let eleven = Files { attachments: vec!["Cargo.toml".into(); 11] };
         assert!(eleven.checked().unwrap_err().contains("holds 10 files"));
-        let missing = Extras { attachments: vec!["no/such/file.png".into()], refs: vec![] };
+        let missing = Files { attachments: vec!["no/such/file.png".into()] };
         assert_eq!(missing.checked().unwrap_err(), "No file at no/such/file.png.");
-        let here = Extras { attachments: vec!["Cargo.toml".into()], refs: vec![] }.checked().unwrap();
-        assert!(std::path::Path::new(&here.attachments[0]).is_absolute());
+        let here = Files { attachments: vec!["Cargo.toml".into()] }.checked().unwrap();
+        assert!(std::path::Path::new(&here[0]).is_absolute());
     }
 
     #[test]

@@ -125,8 +125,8 @@ public by default.
   its source and name, `<source id>\n<name>`, the key of its Settings row, since
   two files can each hold one of a name.
 
-- **`carbon board post`, `reply` and `tasks create` take `--attach` and `--ref`**
-  (#377). The CLI makes each path absolute and the server reads it, through the
+- **`carbon board post`, `reply` and `tasks create` take `--attach`** (#377).
+  The CLI makes each path absolute and the server reads it, through the
   composer's own upload (`attach_file`), so limits, types and previews match.
   `FileScope` decides what a path may be: whatever the session could open,
   except Carbon's own data (this home, the shared config, every `~/.carbon*`),
@@ -134,12 +134,11 @@ public by default.
   AGENTS.md, and the chat images, browser recordings and screenshots of its
   session and the sessions it started. Paths are judged canonical, so `..` and
   symlinks reach nothing more. Every file is checked before any uploads, and a
-  text file up to 1 MB goes through the post guard. A `--ref kind:id` is looked
-  up and written as the composer writes a mention: a local item by id, or by a
-  name only it answers to; a Board task or thread shows its title only where
-  the post's readers may read it, else its number. The guard runs again over
-  the chips' titles. Requests carrying either need protocol v35, since a v34
-  server would post the words alone and answer success.
+  text file up to 1 MB goes through the post guard. A request carrying files
+  needs protocol v35, since a v34 server would post the words alone and answer
+  success. `tasks complete` takes none: a result is a note, not a message. A
+  CLI post mentions Carbon items by writing the `carbon://` link itself, which
+  the carbon skill documents per kind.
 - **The user can be mentioned before they have posted.** `@<login>` from an
   Atom settles to the owner on a fresh board, where the owner is no actor yet.
 

@@ -7,7 +7,6 @@ use super::{BoardFollowMode, Service, Subject};
 use crate::board::{
     backend::{Board, Event, Filters, Lease, Message, Publish, PROFILE},
     engine::{ATTACHMENTS_PER_MESSAGE, ATTACHMENT_MAX},
-    refs::{self, Catalog},
     trigger::{self, Context as MessageContext, SavedFile, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -1127,45 +1126,21 @@ fn unresolved(mentions: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// A post, reply or task from `carbon board`, with its refs drawn as chips after the
-/// words and its files uploaded. `key` names the write for retries; files and refs join
-/// it only when present, so a plain post keeps the key it always had. The channel was
-/// checked by the caller; the guard runs again over the chips, since a title is words too.
-async fn publish(b: &dyn Board, writer: &Writer, to: Publish<'_>, channel: &str, text: &str, extras: carbon_proto::BoardExtras, key_parts: &[&str]) -> Result<Value> {
-    let mut warnings = vec![];
-    let text = if extras.refs.is_empty() {
-        text.to_owned()
-    } else {
-        let catalog = Catalog::load(&extras.refs).await;
-        warnings.extend(catalog.warnings.iter().cloned());
-        let shared = !b.readers(channel).await?.is_empty();
-        let mut chips: Vec<String> = vec![];
-        for written in &extras.refs {
-            let (kind, id) = refs::split_ref(written)?;
-            let found = match kind {
-                "task" | "thread" => refs::board_item(b, kind, id, channel, shared).await?,
-                _ => catalog.pick(kind, id)?,
-            };
-            let chip = refs::markdown(&found);
-            if !chips.contains(&chip) {
-                chips.push(chip);
-            }
-        }
-        format!("{}\n\n{}", text.trim_end(), chips.join(" "))
-    };
-    guard(writer, &text)?;
-    let files = admitted(writer, &extras.attachments)?;
+/// A post, reply or task from `carbon board`, with its files uploaded. `key` names the
+/// write for retries; the files join it only when present, so a plain post keeps the key
+/// it always had. The caller checked the channel and ran the guard over the words.
+async fn publish(b: &dyn Board, writer: &Writer, to: Publish<'_>, text: &str, attachments: &[String], key_parts: &[&str]) -> Result<Value> {
+    let files = admitted(writer, attachments)?;
     let atom = b.as_profile(&writer.profile);
     let mut ids = Vec::with_capacity(files.len());
     for file in &files {
         ids.push(atom.attach(file).await?.id);
     }
     let mut parts: Vec<&str> = key_parts.to_vec();
-    parts.extend(extras.refs.iter().chain(&extras.attachments).map(String::as_str));
-    let (message, mentions) = atom.publish(to, &text, &ids, &key(&parts)).await?;
-    warnings.extend(unresolved(&mentions));
+    parts.extend(attachments.iter().map(String::as_str));
+    let (message, mentions) = atom.publish(to, text, &ids, &key(&parts)).await?;
     let slot = if matches!(to, Publish::Task { .. }) { "task" } else { "message" };
-    Ok(json!({ slot: message, "warnings": warnings }))
+    Ok(json!({ slot: message, "warnings": unresolved(&mentions) }))
 }
 
 async fn checked_channel(backend: &dyn Board, channel: &str) -> Result<()> {
@@ -1223,24 +1198,23 @@ async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) 
     let p = writer.profile.as_str();
     let atom = b.as_profile(p);
     Ok(match action {
-        A::Post { channel, text, labels, extras } => {
+        A::Post { channel, text, labels, attachments } => {
             guard(writer, &text)?;
             checked_channel(b, &channel).await?;
             let labels = pairs(&labels)?;
-            publish(b, writer, Publish::Post { channel: &channel, labels: &labels }, &channel, &text, extras, &[p, &channel, &text]).await?
+            publish(b, writer, Publish::Post { channel: &channel, labels: &labels }, &text, &attachments, &[p, &channel, &text]).await?
         }
-        A::Reply { id, text, extras } => {
+        A::Reply { id, text, attachments } => {
             guard(writer, &text)?;
-            let channel = channel_of(b, &id).await?;
-            checked_channel(b, &channel).await?;
-            publish(b, writer, Publish::Reply { id: &id }, &channel, &text, extras, &[p, &id, &text]).await?
+            checked_channel(b, &channel_of(b, &id).await?).await?;
+            publish(b, writer, Publish::Reply { id: &id }, &text, &attachments, &[p, &id, &text]).await?
         }
         A::Read { target, limit } => read(b, &target, limit).await?,
-        A::TaskCreate { channel, text, labels, extras } => {
+        A::TaskCreate { channel, text, labels, attachments } => {
             guard(writer, &text)?;
             checked_channel(b, &channel).await?;
             let labels = pairs(&labels)?;
-            publish(b, writer, Publish::Task { channel: &channel, labels: &labels }, &channel, &text, extras, &[p, "task", &channel, &text]).await?
+            publish(b, writer, Publish::Task { channel: &channel, labels: &labels }, &text, &attachments, &[p, "task", &channel, &text]).await?
         }
         A::TaskClaim { id } => {
             let claimed = atom.claim(&id).await?;
@@ -1568,7 +1542,7 @@ mod tests {
     }
 
     fn post(channel: &str, text: &str) -> A {
-        A::Post { channel: channel.into(), text: text.into(), labels: vec![], extras: Default::default() }
+        A::Post { channel: channel.into(), text: text.into(), labels: vec![], attachments: vec![] }
     }
 
     /// What `listen` would hand `plan`: every message posted on `channel` after `after`.
@@ -1820,13 +1794,13 @@ mod tests {
         assert!(d.prompt.contains(&format!("carbon board reply {}", asked.id)));
 
         let text = "One nit: https://github.com/x/y/pull/1";
-        let answer = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), extras: Default::default() }).await.unwrap();
+        let answer = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), attachments: vec![] }).await.unwrap();
         let reply: Message = serde_json::from_value(answer["message"].clone()).unwrap();
         assert_eq!(reply.by.actor, "local:user:ada+reviewie");
         assert_eq!(reply.re.as_deref(), Some(asked.id.as_str()));
         assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new(), None, &none).is_empty(), "an Atom's own reply wakes no one");
         // A retried reply lands once.
-        let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), extras: Default::default() }).await.unwrap();
+        let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), attachments: vec![] }).await.unwrap();
         assert_eq!(again["message"]["id"], answer["message"]["id"]);
 
         // Once Reviewie has posted, Board settles a mention of it to its actor, and that still wakes it.
@@ -2040,8 +2014,8 @@ mod tests {
         let root = first["message"]["id"].as_str().unwrap().to_owned();
         for action in [
             post("atoms/buildie", "Ada lives in Lyon"),
-            A::Reply { id: root.clone(), text: "she lives in lyon!".into(), extras: Default::default() },
-            A::TaskCreate { channel: "atoms/buildie".into(), text: "Lives in Lyon".into(), labels: vec![], extras: Default::default() },
+            A::Reply { id: root.clone(), text: "she lives in lyon!".into(), attachments: vec![] },
+            A::TaskCreate { channel: "atoms/buildie".into(), text: "Lives in Lyon".into(), labels: vec![], attachments: vec![] },
         ] {
             assert!(act(b, &remembering, action).await.unwrap_err().to_string().contains("memory"));
         }
@@ -2061,7 +2035,7 @@ mod tests {
         assert_eq!(b.readers("atoms/buildie").await.unwrap(), vec!["Grace"]);
         let refused = act(b, &writer("buildie"), post("atoms/buildie", "hi")).await;
         assert!(refused.unwrap_err().to_string().contains("Others can read atoms/buildie"));
-        assert!(act(b, &writer("buildie"), A::Reply { id: root, text: "hi".into(), extras: Default::default() }).await.is_err());
+        assert!(act(b, &writer("buildie"), A::Reply { id: root, text: "hi".into(), attachments: vec![] }).await.is_err());
         assert!(act(b, &writer("buildie"), A::Read { target: "atoms/buildie".into(), limit: None }).await.is_ok());
     }
 
@@ -2071,7 +2045,7 @@ mod tests {
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
         ensure_channels(b, &mut subjects, ON).await;
-        let made = act(b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()], extras: Default::default() })
+        let made = act(b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()], attachments: vec![] })
             .await
             .unwrap();
         let id = made["task"]["id"].as_str().unwrap().to_owned();
@@ -2093,7 +2067,7 @@ mod tests {
         let task = b.thread(&id).await.unwrap().message.task.unwrap();
         assert_eq!(task["state"], "completed");
         assert!(held(&writer("buildie"), &claim).is_err(), "a finished claim is forgotten");
-        assert!(act(b, &writer("buildie"), A::TaskCreate { channel: "x".into(), text: "t".into(), labels: vec!["nolabel".into()], extras: Default::default() }).await.is_err());
+        assert!(act(b, &writer("buildie"), A::TaskCreate { channel: "x".into(), text: "t".into(), labels: vec!["nolabel".into()], attachments: vec![] }).await.is_err());
     }
 
     /// A claim stays with the command that made it: a later claim of the same
@@ -2107,7 +2081,7 @@ mod tests {
         ensure_channels(b, &mut subjects, ON).await;
         // Its own sessions: the lease store is one per process, shared by tests running at once.
         let before = Writer { holder: "s-claims-before".into(), ..writer("buildie") };
-        let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![], extras: Default::default() }).await.unwrap();
+        let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![], attachments: vec![] }).await.unwrap();
         let id = made["task"]["id"].as_str().unwrap().to_owned();
 
         // The first claim lapses on the board while its session still has it.
@@ -2286,60 +2260,50 @@ mod tests {
         Writer { profile: "buildie".into(), holder: OWN.into(), private, files: scope }
     }
 
-    fn extras(attachments: &[String], refs: &[&str]) -> carbon_proto::BoardExtras {
-        carbon_proto::BoardExtras { attachments: attachments.to_vec(), refs: refs.iter().map(|r| r.to_string()).collect() }
-    }
 
     fn uploads(s: &Scratch) -> usize {
         std::fs::read_dir(s.dir.join("attachments")).map(|d| d.count()).unwrap_or(0)
     }
 
     #[tokio::test]
-    async fn a_cli_post_carries_files_chips_and_a_mention_of_the_user() {
+    async fn a_cli_post_carries_files_a_carbon_link_and_a_mention_of_the_user() {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
         ensure_channels(b, &mut subjects, ON).await;
         let d = disk();
         let w = buildie(d.scope());
-        let task = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Ship rich posts".into(), labels: vec![], extras: Default::default() })
+        let task = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Ship rich posts".into(), labels: vec![], attachments: vec![] })
             .await
             .unwrap()["task"]["id"]
             .as_str()
             .unwrap()
             .to_owned();
-        let files = [d.at("project/shot.png"), d.at("project/clip.mp4"), d.at(&format!("home/browser/recordings/{CHILD}/flow.mp4"))];
-        let answer = act(
-            b,
-            &w,
-            A::Reply { id: task.clone(), text: "In review, @ada. And @nobody.".into(), extras: extras(&files, &[&format!("task:{task}"), &format!("thread:{task}")]) },
-        )
-        .await
-        .unwrap();
+        let files = vec![d.at("project/shot.png"), d.at("project/clip.mp4"), d.at(&format!("home/browser/recordings/{CHILD}/flow.mp4"))];
+        let text = format!("In review, @ada. And @nobody. [Rich posts](carbon://session/{CHILD})");
+        let reply = |attachments: Vec<String>| A::Reply { id: task.clone(), text: text.clone(), attachments };
+        let answer = act(b, &w, reply(files.clone())).await.unwrap();
         // The user never posted on this board, and is mentioned all the same.
         let m = &answer["message"];
-        assert!(m["text"].as_str().unwrap().starts_with("In review, @[local:user:ada]. And @nobody."), "{m}");
-        assert!(m["text"].as_str().unwrap().ends_with(&format!("[Ship rich posts](carbon://task/{task}) [Ship rich posts](carbon://thread/{task})")), "{m}");
+        let posted = m["text"].as_str().unwrap();
+        assert_eq!(posted, format!("In review, @[local:user:ada]. And @nobody. [Rich posts](carbon://session/{CHILD})"));
+        let chips = crate::board::refs::parse(posted);
+        assert_eq!((chips[0].kind.as_str(), chips[0].id.as_str(), chips[0].label.as_str()), ("session", CHILD, "Rich posts"));
         let names: Vec<&str> = m["attachments"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["shot.png", "clip.mp4", "flow.mp4"]);
         assert_eq!(m["attachments"][0]["type"], "image/png");
         assert_eq!(m["attachments"][1]["type"], "video/mp4");
         assert_eq!(answer["warnings"], json!(["@nobody matched nobody on this board, so it stays plain text."]));
 
-        // A retry lands once; the same words with another file are a new post.
-        let again = act(b, &w, A::Reply { id: task.clone(), text: "In review, @ada. And @nobody.".into(), extras: extras(&files, &[&format!("task:{task}"), &format!("thread:{task}")]) })
-            .await
-            .unwrap();
-        assert_eq!(again["message"]["id"], m["id"]);
-        let other = act(b, &w, A::Reply { id: task.clone(), text: "In review, @ada. And @nobody.".into(), extras: extras(&files[..1], &[]) }).await.unwrap();
-        assert_ne!(other["message"]["id"], m["id"]);
+        // A retry lands once; the same words with other files are a new post.
+        assert_eq!(act(b, &w, reply(files.clone())).await.unwrap()["message"]["id"], m["id"]);
+        assert_ne!(act(b, &w, reply(files[..1].to_vec())).await.unwrap()["message"]["id"], m["id"]);
 
-        // `tasks create` takes them too.
-        let made = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Check it".into(), labels: vec![], extras: extras(&files[..1], &[&format!("task:{task}")]) })
+        // `tasks create` takes files too.
+        let made = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Check it".into(), labels: vec![], attachments: files[..1].to_vec() })
             .await
             .unwrap();
         assert_eq!(made["task"]["attachments"][0]["name"], "shot.png");
-        assert!(made["task"]["text"].as_str().unwrap().contains(&format!("(carbon://task/{task})")));
     }
 
     #[tokio::test]
@@ -2382,7 +2346,7 @@ mod tests {
         }
 
         // Limits and the guard refuse the whole post before anything uploads.
-        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], extras: extras(&attachments, &[]) };
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments };
         let error = |a| async { act(b, &w, a).await.unwrap_err().to_string() };
         assert!(error(post(vec![good.clone(); 11])).await.contains("holds 10 files"));
         assert!(error(post(vec![good.clone(), d.at("project/.env")])).await.contains("starts with a dot"));
@@ -2401,34 +2365,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn files_and_chips_go_only_where_carbon_may_post_and_the_guard_reads_the_chips() {
+    async fn files_go_only_where_carbon_may_post() {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
         ensure_channels(b, &mut subjects, ON).await;
         let d = disk();
         let w = buildie(d.scope());
-
-        // A thread's title is words in the post, so one repeating memory is refused.
-        let leaky = s.say("atoms/buildie", "Lives in Lyon.");
-        let chip = A::Post { channel: "atoms/buildie".into(), text: "See this".into(), labels: vec![], extras: extras(&[], &[&format!("thread:{leaky}")]) };
-        assert!(act(b, &w, chip).await.unwrap_err().to_string().contains("repeats your memory"));
-        // A task named as a task must be one, and a message that does not exist is said so.
-        let error = |r: &str| {
-            let action = A::Post { channel: "atoms/buildie".into(), text: "See".into(), labels: vec![], extras: extras(&[], &[r]) };
-            async { act(b, &w, action).await.unwrap_err().to_string() }
-        };
-        assert!(error(&format!("task:{leaky}")).await.contains("is a thread, not a task"));
-        assert!(error("thread:999").await.contains("no Board message #999"));
-        assert!(error("shell:rm").await.contains("write it as kind:id"));
-
+        let root = s.say("atoms/buildie", "Release checklist");
         // Once someone else reads the channel, nothing is uploaded or posted there.
         grace(&s);
         grant(&s, "atoms/buildie", &["read"]);
-        let shared = A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], extras: extras(&[d.at("project/shot.png")], &["thread:1"]) };
-        assert!(act(b, &w, shared).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
-        let reply = A::Reply { id: leaky.clone(), text: "Evidence".into(), extras: extras(&[d.at("project/shot.png")], &[]) };
+        let files = vec![d.at("project/shot.png")];
+        let post = A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments: files.clone() };
+        assert!(act(b, &w, post).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+        let reply = A::Reply { id: root.clone(), text: "Evidence".into(), attachments: files.clone() };
         assert!(act(b, &w, reply).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+        let task = A::TaskCreate { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments: files };
+        assert!(act(b, &w, task).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
         assert_eq!(uploads(&s), 0);
     }
 }

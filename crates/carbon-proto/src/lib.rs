@@ -68,8 +68,8 @@ use std::path::PathBuf;
 /// v32 adds `canvas rename`.
 /// v33 adds `carbon video save`.
 /// v34 adds `carbon board`: posts, replies, reads and tasks on the server's Carbon Board.
-/// v35 adds files and reference chips to `carbon board` posts. A v34 server would post
-/// the words alone and answer success, so only a post carrying either requires v35.
+/// v35 adds files to `carbon board` posts. A v34 server would post the words alone and
+/// answer success, so only a post carrying files requires v35.
 pub const PROTOCOL_VERSION: u32 = 35;
 
 pub mod canvas;
@@ -175,7 +175,7 @@ impl Request {
             Request::Pages(_) => 14,
             Request::Secret(_) => 15,
             Request::Video(_) => 33,
-            Request::Board(board) if board.action.carries_extras() => 35,
+            Request::Board(board) if board.action.carries_files() => 35,
             Request::Board(_) => 34,
             // v12 is when the wrapper itself arrived. A newer request inside it
             // has to stamp its own version, or a v12 app parses the wrapper and
@@ -244,14 +244,18 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        #[serde(default, flatten)]
-        extras: BoardExtras,
+        /// Absolute paths on the server, each uploaded as one Board attachment. Left
+        /// out of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     Reply {
         id: String,
         text: String,
-        #[serde(default, flatten)]
-        extras: BoardExtras,
+        /// Absolute paths on the server, each uploaded as one Board attachment. Left
+        /// out of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// A channel's threads, or the whole thread holding a message ID.
     Read {
@@ -264,8 +268,10 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        #[serde(default, flatten)]
-        extras: BoardExtras,
+        /// Absolute paths on the server, each uploaded as one Board attachment. Left
+        /// out of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// Holds for Board's fixed lease, five minutes.
     TaskClaim {
@@ -286,30 +292,11 @@ pub enum BoardAction {
     Whoami,
 }
 
-/// What a post carries beside its words. Left out of the line when empty, so a
-/// plain post is the shape v34 servers already read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoardExtras {
-    /// Absolute paths on the server, each uploaded as one Board attachment.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<String>,
-    /// `<kind>:<id>`, each drawn as a reference chip.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub refs: Vec<String>,
-}
-
-impl BoardExtras {
-    pub fn is_empty(&self) -> bool {
-        self.attachments.is_empty() && self.refs.is_empty()
-    }
-}
-
 impl BoardAction {
-    /// Files or refs a v34 server would drop while answering success.
-    fn carries_extras(&self) -> bool {
+    /// Files a v34 server would drop while answering success.
+    fn carries_files(&self) -> bool {
         match self {
-            BoardAction::Post { extras, .. } | BoardAction::Reply { extras, .. } | BoardAction::TaskCreate { extras, .. } => !extras.is_empty(),
+            BoardAction::Post { attachments, .. } | BoardAction::Reply { attachments, .. } | BoardAction::TaskCreate { attachments, .. } => !attachments.is_empty(),
             _ => false,
         }
     }
@@ -1825,7 +1812,7 @@ mod tests {
             .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::Whoami })])
             .chain([&Request::Board(BoardRequest {
                 session_id: None,
-                action: BoardAction::Reply { id: "1".into(), text: "Done".into(), extras: BoardExtras { refs: vec!["session:x".into()], ..Default::default() } },
+                action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["/tmp/a.png".into()] },
             })])
             .map(Request::version)
             .max();
@@ -1834,10 +1821,10 @@ mod tests {
     }
 
     #[test]
-    fn a_board_post_needs_v35_only_when_it_carries_files_or_refs() {
+    fn a_board_post_needs_v35_only_when_it_carries_files() {
         let plain = Request::Board(BoardRequest {
             session_id: None,
-            action: BoardAction::Post { channel: "c".into(), text: "t".into(), labels: vec![], extras: BoardExtras::default() },
+            action: BoardAction::Post { channel: "c".into(), text: "t".into(), labels: vec![], attachments: vec![] },
         });
         assert_eq!(plain.version(), 34);
         let line = serde_json::to_value(&plain).unwrap();
@@ -1846,14 +1833,14 @@ mod tests {
             channel: "c".into(),
             text: "t".into(),
             labels: vec![],
-            extras: BoardExtras { attachments: vec!["/tmp/a.png".into()], refs: vec![] },
+            attachments: vec!["/tmp/a.png".into()],
         };
         let rich = Request::Board(BoardRequest { session_id: None, action: rich });
         assert_eq!(rich.version(), 35);
         let line = serde_json::to_string(&rich).unwrap();
         assert!(line.contains(r#""attachments":["/tmp/a.png"]"#), "{line}");
         let back: Request = serde_json::from_str(&line).unwrap();
-        assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { extras, .. }, .. }) if extras.attachments == ["/tmp/a.png"]));
+        assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["/tmp/a.png"]));
     }
 
     #[test]
