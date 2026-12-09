@@ -267,7 +267,7 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
         ["attachments"] if post => {
             let name = req.headers().get("x-board-filename").and_then(|h| h.to_str().ok()).map(percent_decode);
             let kind = req.headers().get(CONTENT_TYPE).and_then(|h| h.to_str().ok()).map(str::to_owned);
-            let data = body_of(req, super::engine::ATTACHMENT_MAX + 1).await?;
+            let data = body_of(req, super::engine::INLINE_ATTACHMENT_MAX + 1).await?;
             made(engine.upload(caller, &data, name.as_deref(), kind.as_deref())?)
         }
         ["attachments", "uploads", ..] => hosted("no_direct_uploads", "direct uploads"),
@@ -289,7 +289,7 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
 }
 
 /// `%XX` escapes decoded, and nothing else: a path keeps its `+`, which a query would read as a space.
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

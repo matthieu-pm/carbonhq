@@ -317,7 +317,8 @@ fn asset_url(page: &str, asset: &str) -> String {
     format!("carbon-asset://{page}/{asset}")
 }
 
-fn mime_type(name: &str) -> &'static str {
+/// The type a file's extension names, `application/octet-stream` for anything else.
+pub(crate) fn mime_type(name: &str) -> &'static str {
     match Path::new(name)
         .extension()
         .and_then(|s| s.to_str())

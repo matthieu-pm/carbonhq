@@ -56,7 +56,10 @@ Everything lives in `<home>/board/` (mode 0700).
   stores it, and a post answers what became of each handle.
 - **`access.json`** holds grants, registered schemas and client tokens (stored
   as SHA-256 hashes).
-- **`attachments/`** holds uploaded files, up to 4 MB each.
+- **`attachments/`** holds uploaded files, up to 100 MB each and ten to a
+  message, Board's own limits. Each file's `<id>.json` names its uploader
+  (`by`), which no view carries. A PDF attached from the app also gets
+  `<id>.preview.png`, its first page drawn by macOS's `sips`.
 - **Each worker run keeps its own claim** (epoch and token) in
   `automations.json`, so a restart still finishes the task with that claim. Its
   copy is dropped once settled, and never sent to the app.
@@ -99,6 +102,26 @@ public by default.
   is built from the request's own host, as Board's client requires.
 - Hosted features answer `501` with Board's own codes: inbox, schedules,
   managed sync, watchers, sync and direct uploads.
+
+## Files and mentions
+
+- **The composer attaches through `board_attach`**, which copies a file off this
+  machine's disk (drop, paste, or the + menu). The HTTP route still takes Board's
+  4 MB inline uploads alone, and answers direct uploads `501`.
+- **A file is readable by its uploader until a post carries it**, then by whoever
+  reads that post. A post may name only files its author uploaded or can already
+  read, so a file in a private channel cannot be re-posted somewhere public by
+  someone who guessed its id.
+- **`/file` serves a Board file with its recorded type** only from an allowlist of
+  images, video, audio and PDF (`served_type`). Anything else goes out as
+  `application/octet-stream`, so an uploaded HTML file is never rendered.
+- **Mentions are markdown links**, `[Title](carbon://<kind>/<id>)`, with kinds
+  page, issue, task, thread, canvas, mcp, skill, session and atom
+  ([refs.rs](../src-tauri/src/board/refs.rs), [context.ts](../src/lib/board/context.ts)).
+  `#` in the composer searches them through `board_references`; `@` lists Atoms
+  first, then the same results. The Markdown sanitizer strips `carbon://`, so
+  `linkPages` rewrites a valid one to `#carbon-ref=` and the post row draws a chip
+  that opens the item. Any other client sees a plain link.
 
 ## The Atoms page
 

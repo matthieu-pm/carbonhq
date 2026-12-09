@@ -23,7 +23,13 @@ use tokio::sync::watch;
 
 pub const TEXT_MAX: usize = 10_000;
 pub const NOTE_MAX: usize = 1_000;
-pub const ATTACHMENT_MAX: usize = 4 * 1024 * 1024;
+/// Board's limit on one attachment. A file this size is copied from disk, never held in memory.
+pub const ATTACHMENT_MAX: u64 = 100 * 1024 * 1024;
+/// What the HTTP route takes in its body, as Board's own inline upload does; Board's
+/// clients send anything larger through direct uploads, which Carbon Board answers 501.
+pub const INLINE_ATTACHMENT_MAX: usize = 4 * 1024 * 1024;
+/// Board's limit on attachments per message.
+pub const ATTACHMENTS_PER_MESSAGE: usize = 10;
 const PAGE: u64 = 200;
 
 /// A refusal, as Board words one: an HTTP status and a `code` callers branch on.

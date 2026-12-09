@@ -6,7 +6,7 @@
 use super::{BoardFollowMode, Service, Subject};
 use crate::board::{
     backend::{Board, Event, Filters, Lease, Message, PROFILE},
-    trigger::{self, Trigger},
+    trigger::{self, Context as MessageContext, SavedFile, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -353,6 +353,36 @@ fn atom_prompt(message: &Message, me: &Me, why: &Why) -> String {
         "A message on Carbon Board {what}. {author} Answer in its thread with `carbon board reply {id} \"…\"`, which posts under your own name, and only when an answer helps. Post task summaries and links only: never your memory, AGENTS.md or anything private.",
         id = message.id,
     )
+}
+
+/// Where a message's files land in an Atom's folder, which is where its agent runs, so
+/// it reads them without asking: one folder per message, each file numbered so two of
+/// one name never collide, and named so no path leaves that folder.
+fn saved_files(folder: &std::path::Path, message: &Message) -> Vec<SavedFile> {
+    let dir = folder.join("board-files").join(safe_name(&message.id));
+    message
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(n, f)| SavedFile {
+            id: f.id.clone(),
+            name: f.name.clone(),
+            kind: f.kind.clone(),
+            size: f.size,
+            path: dir.join(format!("{}-{}", n + 1, safe_name(&f.name))),
+        })
+        .collect()
+}
+
+/// A file name with nothing that could climb out of its folder or hide it.
+fn safe_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' })
+        .take(120)
+        .collect();
+    let kept = kept.trim().trim_start_matches('.');
+    if kept.is_empty() { "file".into() } else { kept.into() }
 }
 
 /// One inbox entry per Atom and message, so a replay delivers nothing twice.
@@ -725,7 +755,7 @@ struct Delivery {
 /// Who one posted message wakes on `follow`, and with what prompt. Pure, so
 /// the rules are tested without a board or a server.
 /// `generation` is the log `message.id` counts in, for each follow's start.
-fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Message, earlier_replies: &BTreeSet<String>, generation: Option<&str>) -> Vec<Delivery> {
+fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Message, earlier_replies: &BTreeSet<String>, generation: Option<&str>, context: &dyn Fn(&str) -> MessageContext) -> Vec<Delivery> {
     let link = link(message);
     match follow {
         Follow::Channel(channel) => recipients(subjects, on, me, channel, message, earlier_replies, generation)
@@ -733,7 +763,7 @@ fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Mess
             .map(|(subject, why)| Delivery {
                 atom: subject.id.clone(),
                 session: subject.session_id.clone(),
-                prompt: trigger::frame(&atom_prompt(message, me, &why), message, &link, false),
+                prompt: trigger::frame_with(&atom_prompt(message, me, &why), message, &link, false, &context(&subject.id)),
                 from: format!("Board: {} in {}", message.author_label(), message.channel),
                 operation: operation(&subject.id, &message.id),
                 routine: None,
@@ -756,7 +786,7 @@ fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Mess
             vec![Delivery {
                 atom: atom.clone(),
                 session: subject.session_id.clone(),
-                prompt: trigger::frame(&ask, message, &link, false),
+                prompt: trigger::frame_with(&ask, message, &link, false, &context(atom)),
                 from: format!("Routine: {}", r.name),
                 operation: format!("atom-routine-{}-{}", r.id, message.id),
                 routine: Some(r.id.clone()),
@@ -789,7 +819,18 @@ async fn handle(service: &'static Service, backend: &dyn Board, me: &Me, on: &st
     let subjects = super::subjects(service).await;
     let earlier_replies = earlier_replies(backend, &subjects, follow, message).await?;
     let generation = backend.generation().await?;
-    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref()) {
+    let refs = crate::board::refs::resolve(crate::board::engine().as_deref(), &message.text).await;
+    let context = |atom: &str| MessageContext { files: saved_files(&service.folder(atom), message), refs: refs.clone() };
+    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref(), &context) {
+        for file in saved_files(&service.folder(&d.atom), message) {
+            // A replay finds the copy already made.
+            if file.path.exists() {
+                continue;
+            }
+            if let Err(e) = backend.save_attachment(&file.id, &file.path).await {
+                eprintln!("atoms: couldn't save Board file {} for {}: {e:#}", file.id, d.atom);
+            }
+        }
         let sent = super::deliver(&d.session, &d.prompt, &d.from, &d.operation).await;
         if let Some(routine) = &d.routine {
             let detail = format!("Board #{} from {}", message.id, message.author_label());
@@ -1134,6 +1175,10 @@ mod tests {
     use super::*;
     use crate::board::backend::By;
 
+    fn none(_: &str) -> MessageContext {
+        MessageContext::default()
+    }
+
     fn me() -> Me {
         Me { principal: "local:user:ada".into(), handle: Some("ada".into()) }
     }
@@ -1403,6 +1448,70 @@ mod tests {
 
     /// The whole Atom path on Carbon Board: mention, wake, reply as the Atom, read, retry.
     #[tokio::test]
+    async fn an_atom_wakes_with_the_messages_files_saved_in_its_folder_and_its_mentions_resolved() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let me = super::me(b);
+        let mut subjects = vec![Subject::test("a", "Buildie")];
+        ensure_channels(b, &mut subjects, ON).await;
+        let channel = subjects[0].board.channel.clone().unwrap();
+        let files = s.dir.join("picked");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("shot.png"), b"png bytes").unwrap();
+        std::fs::write(files.join("spec.pdf"), b"%PDF-1.4").unwrap();
+        let owner = s.user();
+        let upload = |name: &str, kind: &str, shown: &str| {
+            s.engine.upload_file(&owner, &files.join(name), Some(shown), Some(kind)).unwrap()["attachment"]["id"].as_str().unwrap().to_owned()
+        };
+        let ids = [upload("shot.png", "image/png", "shot.png"), upload("spec.pdf", "application/pdf", "a/../\"/><x>evil.pdf")];
+        let roadmap = s.say("dev", "Roadmap for Q3");
+
+        let start = b.head().await.unwrap();
+        let text = format!("Read these, and [Roadmap for Q3](carbon://thread/{roadmap}) and [Gone](carbon://page/nope)");
+        s.post(json!({ "channel": channel, "text": text, "attachments": ids }));
+        let seen = tail(b, &channel, &start).await;
+        let message = &seen[0];
+        assert_eq!(message.attachments.len(), 2);
+
+        let folder = s.dir.join("atoms/a");
+        let refs = crate::board::refs::resolve(Some(&s.engine), &message.text).await;
+        let context = |atom: &str| {
+            assert_eq!(atom, "a");
+            MessageContext { files: saved_files(&folder, message), refs: refs.clone() }
+        };
+        let wakes = plan(&subjects, ON, &me, &Follow::Channel(channel.clone()), message, &BTreeSet::new(), None, &context);
+        let prompt = &wakes[0].prompt;
+        let fence = prompt.find("<board_message").unwrap();
+        let end = prompt.rfind("</board_message>").unwrap();
+        let inside = &prompt[fence..end];
+        let shot = folder.join(format!("board-files/{}/1-shot.png", message.id));
+        assert!(inside.contains(&format!("<file name=\"shot.png\" type=\"image/png\" size=\"9\" path=\"{}\"/>", shot.display())), "{prompt}");
+        // A hostile name stays one attribute and its copy stays in the message's folder.
+        let pdf = folder.join(format!("board-files/{}/2-a_.._____x_evil.pdf", message.id));
+        assert!(inside.contains("name=\"a/../ /›‹x›evil.pdf\""), "{prompt}");
+        assert!(inside.contains(&format!("path=\"{}\"", pdf.display())), "{prompt}");
+        assert!(inside.contains(&format!("<reference kind=\"thread\" id=\"{roadmap}\" title=\"Roadmap for Q3\" detail=\"dev\" link=\"carbon board read {roadmap}\"/>")), "{prompt}");
+        assert!(inside.contains("<reference kind=\"page\" id=\"nope\" title=\"Gone\""), "a mention that no longer resolves keeps its posted label: {prompt}");
+        assert!(prompt[..fence].contains("saved at the paths listed with it"), "{prompt}");
+        assert_eq!(prompt.matches("</board_message>").count(), 1);
+
+        for file in saved_files(&folder, message) {
+            b.save_attachment(&file.id, &file.path).await.unwrap();
+        }
+        assert_eq!(std::fs::read(&shot).unwrap(), b"png bytes");
+        assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-1.4");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&shot).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(shot.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        // A writer that cannot read the channel cannot copy its file out.
+        let grace = grace(&s);
+        assert_eq!(s.engine.attachment_file(&grace, &ids[0]).unwrap_err().code, "attachment_not_found");
+    }
+
+    #[tokio::test]
     async fn a_mention_wakes_the_atom_and_its_reply_lands_in_the_thread_under_its_name() {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
@@ -1418,7 +1527,7 @@ mod tests {
         assert_eq!(seen.len(), 1);
         let asked = &seen[0];
         let follow = Follow::Channel("dev".into());
-        let wakes = plan(&subjects, ON, &me, &follow, asked, &BTreeSet::new(), None);
+        let wakes = plan(&subjects, ON, &me, &follow, asked, &BTreeSet::new(), None, &none);
         assert_eq!(wakes.len(), 1);
         let d = &wakes[0];
         assert_eq!((d.atom.as_str(), d.session.as_str()), ("b", "s-b"));
@@ -1433,7 +1542,7 @@ mod tests {
         let reply: Message = serde_json::from_value(answer["message"].clone()).unwrap();
         assert_eq!(reply.by.actor, "local:user:ada+reviewie");
         assert_eq!(reply.re.as_deref(), Some(asked.id.as_str()));
-        assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new(), None).is_empty(), "an Atom's own reply wakes no one");
+        assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new(), None, &none).is_empty(), "an Atom's own reply wakes no one");
         // A retried reply lands once.
         let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into() }).await.unwrap();
         assert_eq!(again["message"]["id"], answer["message"]["id"]);
@@ -1442,7 +1551,7 @@ mod tests {
         let start = b.head().await.unwrap();
         s.say("dev", "thanks @ada/reviewie");
         let settled = tail(b, "dev", &start).await;
-        assert_eq!(plan(&subjects, ON, &me, &follow, &settled[0], &BTreeSet::new(), None).len(), 1, "{}", settled[0].text);
+        assert_eq!(plan(&subjects, ON, &me, &follow, &settled[0], &BTreeSet::new(), None, &none).len(), 1, "{}", settled[0].text);
 
         let thread = act(b, &writer("carbon"), A::Read { target: asked.id.clone(), limit: None }).await.unwrap();
         assert_eq!(thread["replies"].as_array().unwrap().len(), 1);
@@ -1480,7 +1589,7 @@ mod tests {
         let mut woke = Vec::new();
         for event in &events {
             let earlier = earlier_replies(b, &subjects, &follow, event).await.unwrap();
-            let deliveries = plan(&subjects, ON, &me, &follow, event, &earlier, None);
+            let deliveries = plan(&subjects, ON, &me, &follow, event, &earlier, None, &none);
             woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
         }
         assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a"], vec![], vec!["a", "b"], vec!["a"]]);
@@ -1550,7 +1659,7 @@ mod tests {
         let generation = b.generation().await.unwrap();
         let woke: Vec<Vec<String>> = events
             .iter()
-            .map(|e| plan(&subjects, ON, &me, &follow, e, &BTreeSet::new(), generation.as_deref()).into_iter().map(|d| d.atom).collect())
+            .map(|e| plan(&subjects, ON, &me, &follow, e, &BTreeSet::new(), generation.as_deref(), &none).into_iter().map(|d| d.atom).collect())
             .collect();
         assert_eq!(woke, [vec!["a", "r"], vec!["a", "r"], vec!["a", "n", "r"]]);
     }
@@ -1585,7 +1694,7 @@ mod tests {
         let start = start_cursor(&cursors, b, ON, &key, floor).await.unwrap();
         let seen = tail(b, "dev", &start).await;
         assert_eq!(seen.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [first.as_str()]);
-        let woke: Vec<String> = plan(&subjects[..1], ON, &me, &follow, &seen[0], &BTreeSet::new(), generation.as_deref()).into_iter().map(|d| d.atom).collect();
+        let woke: Vec<String> = plan(&subjects[..1], ON, &me, &follow, &seen[0], &BTreeSet::new(), generation.as_deref(), &none).into_iter().map(|d| d.atom).collect();
         assert_eq!(woke, ["n"]);
 
         // A listener with a saved cursor on this log keeps it.
@@ -1784,7 +1893,7 @@ mod tests {
         assert_eq!(copy.by.profile.as_deref(), Some("buildie"));
         assert_eq!(copy.text, format!("{header}{text}"));
         // The handoff already reached Reviewie's inbox through Carbon; the copy must not wake it again.
-        assert!(plan(&subjects, ON, &super::me(b), &Follow::Channel("atoms/reviewie".into()), &copy, &BTreeSet::new(), None).is_empty());
+        assert!(plan(&subjects, ON, &super::me(b), &Follow::Channel("atoms/reviewie".into()), &copy, &BTreeSet::new(), None, &none).is_empty());
 
         mirror(b, &subjects[0], &subjects[1], vec![], &format!("{text}x"), "op-2").await.unwrap();
         let newest = read(b, "atoms/reviewie", Some(1)).await.unwrap();
@@ -1812,7 +1921,7 @@ mod tests {
         let follow = Follow::Routine { atom: "a".into(), routine: "r1".into(), trigger };
         let mut failed = message("deploys", "Deploy failed on main", None);
         failed.by = By { actor: "vercel:team:acme".into(), principal: "vercel:team:acme".into(), profile: None };
-        let d = plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None);
+        let d = plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None, &none);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].session.as_str(), d[0].from.as_str()), ("s-a", "Routine: Triage deploys"));
         assert_eq!(d[0].routine.as_deref(), Some("r1"));
@@ -1823,8 +1932,8 @@ mod tests {
         // Carbon's own answer in that channel starts no second run.
         let mut answer = message("deploys", "Rolled back.", Some("buildie"));
         answer.re = Some(failed.id.clone());
-        assert!(plan(&subjects, "b", &me(), &follow, &answer, &BTreeSet::new(), None).is_empty());
+        assert!(plan(&subjects, "b", &me(), &follow, &answer, &BTreeSet::new(), None, &none).is_empty());
         subjects[0].routines[0].enabled = false;
-        assert!(plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None).is_empty());
+        assert!(plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None, &none).is_empty());
     }
 }

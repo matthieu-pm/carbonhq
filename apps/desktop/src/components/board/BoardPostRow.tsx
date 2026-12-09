@@ -7,9 +7,11 @@ import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/componen
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
+import { BoardFiles, BoardReferenceChip } from "./BoardFiles";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type BoardLink = BoardPost["links"][number];
@@ -28,7 +30,7 @@ function reactionGlyph(name: string) {
   const code = name === "+1" ? "thumbsup" : name;
   return REACTIONS.find(([value]) => value === code)?.[1] ?? `:${name}:`;
 }
-const LINK_ICONS = { run: QuickTimerGlyph18, session: MsgWriting, pr: GitPullRequest, atom: MsgWriting, url: Link2 };
+const LINK_ICONS = { run: QuickTimerGlyph18, session: MsgWriting, pr: GitPullRequest, atom: MsgWriting, url: Link2, ref: Link2 };
 
 export function boardTime(at: string) {
   const time = new Date(at);
@@ -90,10 +92,20 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   };
   const components: MarkdownComponents = {
     p: ({ children: content }) => <p>{mentionText(content)}</p>,
-    ...(onLink && { a: ({ href, children: text }) => <a href={href} onClick={(event) => {
-      event.preventDefault();
-      if (href && /^https?:\/\//i.test(href)) onLink({ kind: "url", label: href, target: href });
-    }}>{text}</a> }),
+    a: ({ href, children: text }) => {
+      // A mention of a Carbon thing draws as a chip that opens it, never as a link out.
+      const reference = referenceFromAnchor(href);
+      if (reference) {
+        return <BoardReferenceChip reference={reference} onOpen={onLink && ((ref) => onLink({
+          kind: "ref", label: String(ref.id), target: referenceHref({ kind: ref.kind, id: ref.id, link: ref.url }),
+        }))}>{text}</BoardReferenceChip>;
+      }
+      if (!onLink) return <a href={href}>{text}</a>;
+      return <a href={href} onClick={(event) => {
+        event.preventDefault();
+        if (href && /^https?:\/\//i.test(href)) onLink({ kind: "url", label: href, target: href });
+      }}>{text}</a>;
+    },
   };
   return (
     <article aria-label={`Post by ${post.author.name}`} className={cn("board-post", selected && "board-post-selected")}
@@ -106,6 +118,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
           <time dateTime={post.createdAt}>{boardTime(post.createdAt)}</time>
         </div>
         <Markdown components={components} className="board-markdown">{post.text}</Markdown>
+        {!!post.attachments?.length && <BoardFiles files={post.attachments} />}
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => {
             const Icon = LINK_ICONS[link.kind];

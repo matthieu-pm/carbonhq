@@ -9,16 +9,16 @@ import { applyMention, mentionSpan } from "./mention";
 /// doesn't depending only on where the cursor is.
 describe("mentionSpan", () => {
   it("opens on the @ that starts the line", () => {
-    expect(mentionSpan("@src/lib", 8)).toEqual({ start: 0, end: 8, query: "src/lib" });
+    expect(mentionSpan("@src/lib", 8)).toEqual({ trigger: "@", start: 0, end: 8, query: "src/lib" });
   });
 
   it("opens as soon as the @ is typed, with nothing after it", () => {
-    expect(mentionSpan("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(mentionSpan("@", 1)).toEqual({ trigger: "@", start: 0, end: 1, query: "" });
   });
 
   it("finds a mention in the middle of a sentence", () => {
     const text = "look at @src/App.tsx please";
-    expect(mentionSpan(text, 19)).toEqual({ start: 8, end: 20, query: "src/App.tsx" });
+    expect(mentionSpan(text, 19)).toEqual({ trigger: "@", start: 8, end: 20, query: "src/App.tsx" });
   });
 
   it("finds the mention the caret is in when there are several", () => {
