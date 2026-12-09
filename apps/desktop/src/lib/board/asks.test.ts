@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { askClaimed } from "@/lib/askClaims";
-import { planOf } from "@/lib/plan";
+import { planOf, setPlan } from "@/lib/plan";
 import { answerBoardAsk, loadBoardPlan, PENDING, saveBoardPlan, type BoardAnswered } from "./asks";
 import type { BoardAsk } from "./types";
 
@@ -65,6 +65,21 @@ describe("loadBoardPlan", () => {
     expect(await loadBoardPlan("task-board", call)).toBe("1. Add the table");
     expect(call).toHaveBeenCalledWith("board_ask_plan", { sessionId: "task-board" });
     expect(planOf("task-board")).toBe("1. Add the table");
+  });
+
+  it("keeps a plan the session saved while the lookup was out", async () => {
+    let deliver!: (plan: string) => void;
+    const loading = loadBoardPlan("task-late", () => new Promise((resolve) => { deliver = resolve; }));
+    setPlan("task-late", "2. Newer plan");
+    deliver("1. Older plan on Board");
+    expect(await loading).toBe(null);
+    expect(planOf("task-late")).toBe("2. Newer plan");
+  });
+
+  it("keeps a plan the session saved before the lookup", async () => {
+    setPlan("task-held", "2. Newer plan");
+    expect(await loadBoardPlan("task-held", async () => "1. Older plan on Board")).toBe(null);
+    expect(planOf("task-held")).toBe("2. Newer plan");
   });
 
   it("leaves things as they are when the server has none or can't say", async () => {

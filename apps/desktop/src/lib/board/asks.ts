@@ -1,5 +1,5 @@
 import { deliverAnswer } from "@/lib/askClaims";
-import { planAsked, setPlan } from "@/lib/plan";
+import { planAsked, planOf, setPlan } from "@/lib/plan";
 import { invoke, LOCAL } from "@/lib/transport";
 import type { BoardAsk } from "./types";
 
@@ -40,11 +40,15 @@ export function saveBoardPlan(ask: BoardAsk): string | null {
 /// Fetches the plan `sessionId` last put up as a Board card, for a task opened
 /// after its plan was approved from another Board client: no card ever drew in
 /// Carbon to save it. A server without the command reads as no plan.
+///
+/// A fallback only: a plan the session's own card saved, before the lookup or
+/// while it was out, is newer than anything Board holds, so it is kept.
 export async function loadBoardPlan(
   sessionId: string,
   call: (command: string, args: Record<string, unknown>) => Promise<string | null> = (command, args) => invoke<string | null>(command, args, LOCAL),
 ): Promise<string | null> {
   const plan = await call("board_ask_plan", { sessionId }).catch(() => null);
-  if (plan) setPlan(sessionId, plan);
+  if (!plan || planOf(sessionId) !== null) return null;
+  setPlan(sessionId, plan);
   return plan;
 }
