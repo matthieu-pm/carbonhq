@@ -127,7 +127,7 @@
 .board-thread .board-post { padding-bottom: 12px; }
 .board-thread .board-post + .board-post { margin-top: 12px; }
 .board-thread .board-post-selected { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
-.board-post-body { display: grid; min-width: 0; gap: 4px; flex: 1; overflow-wrap: anywhere; }
+.board-post-body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; flex: 1; overflow-wrap: anywhere; }
 .board-post-byline { align-items: baseline; display: flex; flex-wrap: wrap; gap: 6px; }
 .board-post-byline strong { font-weight: 650; }
 .board-post-byline span, .board-post-byline time { color: var(--muted-foreground); font-size: 12px; }

@@ -15,6 +15,7 @@ import { OPENS_TAB } from "@/lib/newTabIntent";
 import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
+import { BoardAskCard } from "./BoardAskCard";
 import "./board.css";
 
 export type BoardLink = BoardPost["links"][number];
@@ -149,7 +150,11 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
           {post.author.via && <span>via {post.author.via}</span>}
           <time dateTime={post.createdAt}>{boardTime(post.createdAt)}</time>
         </div>
-        <BoardMarkdown text={post.text} onLink={onLink} />
+        {/* An open ask draws as the card that answers it; its text is for readers without Carbon. */}
+        {post.ask && post.ask.status.state !== "done"
+          ? <BoardAskCard postId={post.id} ask={post.ask} onError={(reason) => setError(String(reason))}
+            onOpenSession={onLink && ((sessionId) => onLink({ kind: "session", label: post.ask?.task ?? "Task", target: sessionId }))} />
+          : <BoardMarkdown text={post.text} onLink={onLink} />}
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => <BoardChip key={index} link={link} onLink={onLink} />)}
         </div>}

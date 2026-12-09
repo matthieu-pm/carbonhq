@@ -1477,6 +1477,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
         board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
+        board_answer_ask(id: String, option_id: Option<String>, answers: Option<HashMap<String, String>>, deny_secret: Option<bool>) => crate::atoms::asks::board_answer_ask(id, option_id, answers, deny_secret).await.map_err(crate::Fail::from);
         board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
         atom_own_channel(name: String) => crate::atoms::own_channel(name).await;

@@ -108,6 +108,9 @@ struct Post<'a> {
     unread: bool,
     reactions: Vec<Reaction<'a>>,
     links: Vec<Link<'a>>,
+    /// An Atom's ask posted here, which the app draws as a card to answer (#367).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ask: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -459,6 +462,7 @@ impl<'a> View<'a> {
                 })
                 .collect(),
             links: self.links(message),
+            ask: root.then(|| crate::atoms::asks::view(&message.id.to_string())).flatten(),
         }
     }
 
@@ -733,6 +737,7 @@ impl<'a> View<'a> {
                 unread: false,
                 reactions: vec![],
                 links: vec![],
+                ask: None,
             });
         }
         history
