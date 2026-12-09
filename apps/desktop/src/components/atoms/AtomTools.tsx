@@ -45,10 +45,11 @@ export function atomTabLabel(tab: AtomPaneTab) {
 }
 
 /// The titlebar's tool buttons for the Atom page, with Atom details first.
-export function AtomToolButtons({ atom, dock, onDock }: {
+export function AtomToolButtons({ atom, dock, onDock, onOpenTerminal }: {
   atom: Atom;
   dock: AtomDock;
   onDock: (update: (dock: AtomDock) => AtomDock) => void;
+  onOpenTerminal?: () => void;
 }) {
   return (
     <div role="group" aria-label="Atom tools" className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -56,7 +57,7 @@ export function AtomToolButtons({ atom, dock, onDock }: {
         <HeaderIconButton key={tab} label={atomTabLabel(tab)}
           expanded={(dock.open && dock.active === tab) || dock.main === tab || (tab === "terminal" && isTerminalView(dock.main))}
           shortcut={tab === "terminal" ? "terminal.toggle" : undefined}
-          onClick={() => onDock((d) => showAtomTool(d, tab))}>
+          onClick={tab === "terminal" && onOpenTerminal ? onOpenTerminal : () => onDock((d) => showAtomTool(d, tab))}>
           {tab === "atom" ? <AtomAvatar look={atom.look} presence="idle" size={16} />
             : tab === "terminal" ? <TerminalOutline18 className="size-4" />
             : <SessionToolIcon tab={tab} className="size-4" />}
@@ -77,7 +78,7 @@ function Empty({ children }: { children: ReactNode }) {
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
   atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask,
-  pages = false,
+  pages = false, openFullTerminal,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -105,6 +106,7 @@ export default function AtomTools({
   onStopTask: (taskId: string) => void;
   /// Spaces is on, so a New tab offers Page and Slides.
   pages?: boolean;
+  openFullTerminal?: () => void;
 }) {
   const sessionId = atom.sessionId;
   const session = pane.session;
@@ -260,6 +262,7 @@ export default function AtomTools({
           fullTabs={dock.fullTerminals}
           fullId={visible ? fullShell?.id : undefined}
           controls={controls}
+          openFull={openFullTerminal}
           expandTerminal={(shell, hasSideShells) => onDock((d) => expandAtomTerminal(d, shell, hasSideShells))}
           onTerminalList={(tabs) => onDock((d) => reconcileAtomTerminals(d, tabs))}
           lead={detailsFull ? undefined : {

@@ -141,7 +141,7 @@ import { useBoardOverview } from "@/hooks/useBoard";
 import type { BoardChannel as BoardChannelData } from "@/lib/board/types";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
-import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
+import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import { activeAtomTab, atomTabId, claimTaskOwners, closeAtomTab, editAtomTabs, giveBack, lendSelection, liveTaskTabs, moveTaskTab, openAtomTab, openTaskTab, reconcileAtomTabs, returnsToLoan, rowAtom, rowTasks, sessionTabsPlace, settleLoan, useAtomTabs, type AtomTab, type AtomTaskTab, type SelectionLoan } from "@/lib/atomTabs";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
@@ -653,6 +653,7 @@ function App() {
   const [boardTabs, setBoardTabs] = useState<BoardRoute[]>([]);
   const [boardRoute, setBoardRoute] = useState<BoardRoute>();
   const [boardToolView, setBoardToolView] = useState<ViewTab | null>(null);
+  const [boardTerminalRequest, setBoardTerminalRequest] = useState<string>();
   const [creatingBoardChannel, setCreatingBoardChannel] = useState(false);
   const [createdBoardChannel, setCreatedBoardChannel] = useState<BoardChannelData>();
   const boardOverview = useBoardOverview();
@@ -671,7 +672,11 @@ function App() {
     });
     return () => { void subscription.then((remove) => remove(), () => {}); };
   }, [atomsOpen, refreshBoard]);
-  const clearBoardSelection = () => { setBoardRoute(undefined); setBoardToolView(null); };
+  const clearBoardSelection = () => {
+    setBoardRoute(undefined);
+    setBoardToolView(null);
+    setBoardTerminalRequest(undefined);
+  };
   const rememberBoardTab = (route: BoardRoute) => {
     setBoardTabs((current) => current.some((tab) => boardRouteKey(tab) === boardRouteKey(route)) ? current : [...current, route]);
   };
@@ -680,6 +685,7 @@ function App() {
     rememberBoardTab(route);
     setBoardRoute(route);
     setBoardToolView(null);
+    setBoardTerminalRequest(undefined);
   };
   const closeBoardTab = (route: BoardRoute) => {
     const key = boardRouteKey(route);
@@ -3944,6 +3950,20 @@ function App() {
       }) })) : []),
   ];
   const boardChannels = boardOverview.data?.channels ?? [];
+  const boardChannelPath = boardRoute?.kind === "channel" ? boardRoute.path : undefined;
+  const boardChannelOwnerId = boardChannels.find((channel) => channel.path === boardChannelPath)?.atomId;
+  const boardAtom = boardChannelPath ? atoms.inventory?.atoms.find((atom) =>
+    boardChannelOwnerId ? atom.id === boardChannelOwnerId : atom.board?.channel === boardChannelPath,
+  ) : undefined;
+  const terminalAtom = boardShown ? boardAtom ?? shownAtom : null;
+  const openBoardTerminal = terminalAtom ? (mode: "tab" | "pane" | "toggle") => {
+    pickAtom(terminalAtom.id);
+    if (mode === "tab") {
+      setBoardTerminalRequest(terminalAtom.sessionId);
+    } else {
+      atomDocks.change(terminalAtom, mode === "toggle" ? toggleAtomTerminal : (dock) => showAtomTool(dock, "terminal"));
+    }
+  } : undefined;
   const activeBoardRoute = boardShown && !boardToolView ? boardRoute : undefined;
   const boardSiblings: SiblingTab[] = boardTabs.map((route) => ({
     key: boardRouteKey(route),
@@ -4268,7 +4288,8 @@ function App() {
             </div>
           )}
           {atomsOpen && shownAtom && shownAtomDock && (
-            <AtomToolButtons atom={shownAtom} dock={shownAtomDock} onDock={(update) => { clearBoardSelection(); changeAtomDock(update); }} />
+            <AtomToolButtons atom={shownAtom} dock={shownAtomDock} onDock={(update) => { clearBoardSelection(); changeAtomDock(update); }}
+              onOpenTerminal={openBoardTerminal && (() => openBoardTerminal("pane"))} />
           )}
           {canvasEditorOpen && canvasDock && (
             <HeaderIconButton label="Canvas chat" expanded={canvasChatVisible} onClick={() => canvasDock.setOpen(!canvasChatVisible)}>
@@ -4323,7 +4344,7 @@ function App() {
         <MountOnce when={boardTabs.length > 0 && boardOwnRow}>
           <BoardTools active={boardOwnRow && !settingsOpen} showTitleTools={!shownAtom} viewsHost={atomViewsHost} mainHost={atomMainHost} alignX={tabsStart}
             siblings={boardRow} projects={projects} pages={pagesEnabled}
-            view={boardToolView} setView={setBoardToolView}
+            view={boardToolView} setView={setBoardToolView} onOpenTerminal={openBoardTerminal}
             onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
         </MountOnce>
         {atomsOpen && shownAtom && shownAtomDock ? (
@@ -4335,6 +4356,9 @@ function App() {
           rail={sideRail} mainHost={boardOwnRow ? null : atomMainHost} viewsHost={boardOwnRow ? null : atomViewsHost}
           siblings={atomRowSiblings} alignX={tabsStart} presence={presenceOf(shownAtom)} visible={!settingsOpen && !boardShown} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)}
+          openFullTerminal={!boardShown && !settingsOpen && boardTerminalRequest === shownAtom.sessionId
+            ? () => setBoardTerminalRequest((current) => current === shownAtom.sessionId ? undefined : current)
+            : undefined}
           pages={pagesEnabled}
           details={
             <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
