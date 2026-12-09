@@ -85,13 +85,14 @@ type InboxViewProps = {
   unreadCount?: number;
   selectedThreadId?: string;
   onOpenThread: (id: string) => void;
+  pagination?: { loading: boolean; error?: string; onLoad: () => void };
 };
 
 const noChannels: readonly BoardChannel[] = [];
 
 /// The Inbox lets the reader triage across channels without losing the open thread.
 export function InboxView({
-  rows, channels = noChannels, atomLooks, unreadCount, selectedThreadId, onOpenThread,
+  rows, channels = noChannels, atomLooks, unreadCount, selectedThreadId, onOpenThread, pagination,
 }: InboxViewProps) {
   const [filters, setFilters] = useState(emptyFilters);
   const [query, setQuery] = useState("");
@@ -177,6 +178,14 @@ export function InboxView({
           >
             {filtering ? "Try another search or filter." : "Posts from your channels will appear here."}
           </BoardViewEmpty>
+        )}
+        {pagination && (
+          <div className="flex flex-col items-center gap-2 py-3">
+            {pagination.error && <p role="alert" className="text-xs text-destructive">{pagination.error}</p>}
+            <Button type="button" size="sm" variant="outline" disabled={pagination.loading} onClick={pagination.onLoad}>
+              {pagination.loading ? "Loading…" : pagination.error ? "Retry loading more" : "Load more"}
+            </Button>
+          </div>
         )}
       </div>
     </section>

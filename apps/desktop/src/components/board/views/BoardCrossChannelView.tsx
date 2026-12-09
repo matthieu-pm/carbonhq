@@ -31,6 +31,8 @@ type ViewProps = {
 };
 
 type ListProps = ViewProps & { selectedThreadId?: string };
+type InboxPage = NonNullable<ReturnType<typeof useBoardInbox>["data"]>;
+type InboxPages = InboxPage & { first: InboxPage; loading: boolean; error?: string };
 
 function ReadError({ detail, onRetry }: { detail: string; onRetry: () => void }) {
   return (
@@ -59,18 +61,51 @@ function BoardResults<T>({ query, title, children }: {
   );
 }
 
-function LiveInbox({ overview, atomLooks, onOpenThread, selectedThreadId }: ListProps) {
+function PagedInbox({ first, overview, atomLooks, onOpenThread, selectedThreadId }: ListProps & { first: InboxPage }) {
+  const [loaded, setLoaded] = useState<InboxPages>(() => ({ ...first, first, loading: false }));
+  // Read changes and new replies can move rows across an earlier cursor.
+  if (loaded.first !== first) {
+    setLoaded({ ...first, first, loading: false });
+  }
+
+  async function loadMore() {
+    const cursor = loaded.cursor;
+    if (!cursor || loaded.loading) return;
+    setLoaded(previous => ({ ...previous, loading: true, error: undefined }));
+    try {
+      const next = await invoke<InboxPage>("board_inbox", { cursor }, LOCAL);
+      setLoaded(previous => {
+        if (previous.first !== first) return previous;
+        const rows = new Map(previous.rows.map(row => [row.root.id, row]));
+        for (const row of next.rows) {
+          if (!rows.has(row.root.id)) rows.set(row.root.id, row);
+        }
+        return { first, rows: [...rows.values()], cursor: next.cursor, loading: false };
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      setLoaded(previous => previous.first === first ? { ...previous, loading: false, error: detail } : previous);
+    }
+  }
+
+  return (
+    <InboxView
+      rows={loaded.rows}
+      channels={overview?.channels}
+      unreadCount={overview?.counts.inbox}
+      atomLooks={atomLooks}
+      selectedThreadId={selectedThreadId}
+      onOpenThread={onOpenThread}
+      pagination={loaded.cursor ? { loading: loaded.loading, error: loaded.error, onLoad: loadMore } : undefined}
+    />
+  );
+}
+
+function LiveInbox(props: ListProps) {
   const inbox = useBoardInbox();
   return (
     <BoardResults query={inbox} title="Inbox">
-      {data => <InboxView
-        rows={data.rows}
-        channels={overview?.channels}
-        unreadCount={overview?.counts.inbox}
-        atomLooks={atomLooks}
-        selectedThreadId={selectedThreadId}
-        onOpenThread={onOpenThread}
-      />}
+      {first => <PagedInbox first={first} {...props} />}
     </BoardResults>
   );
 }
@@ -190,7 +225,7 @@ export function BoardCrossChannelView({ view, overview, atoms, onOpenLink }: {
   function getMentions(path: string): BoardMention[] {
     const followers = overview?.channels.find(channel => channel.path === path)?.followers;
     return atoms.flatMap(atom => {
-      const handle = atom.board?.mention || (atom.board?.profile ? `@${atom.board.profile}` : "");
+      const handle = atom.board?.profile ? `@${atom.board.profile}` : atom.board?.mention;
       if (!handle) return [];
       return [{
         id: atom.id, name: atom.name, look: atom.look, handle, role: atom.role,

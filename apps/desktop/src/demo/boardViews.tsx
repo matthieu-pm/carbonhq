@@ -21,7 +21,7 @@ const scout: BoardAuthor = { id: "scout", kind: "atom", name: "Scout", via: "mat
 const triage: BoardAuthor = { id: "triage", kind: "atom", name: "Triage", via: "matthieu" };
 const briefing: BoardAuthor = { id: "briefing", kind: "atom", name: "Briefing", via: "matthieu" };
 const atoms = [
-  { id: buildie.id, name: buildie.name, role: "Builds and ships releases", look: "carbon-blue", board: { profile: "buildie", mention: "@buildie" } },
+  { id: buildie.id, name: buildie.name, role: "Builds and ships releases", look: "carbon-blue", board: { profile: "buildie", mention: "@matthieu/buildie" } },
   { id: scout.id, name: scout.name, role: "Researches libraries and APIs", look: "carbon-teal", board: { profile: "scout", mention: "@scout" } },
   { id: triage.id, name: triage.name, role: "Labels new issues", look: "carbon-violet", board: { profile: "triage", mention: "@triage" } },
   { id: briefing.id, name: briefing.name, role: "Writes the morning briefing", look: "carbon-yellow", board: { profile: "briefing", mention: "@briefing" } },
@@ -129,7 +129,7 @@ const views = [
   { id: "mentions", label: "Mentions", Icon: AtSign },
 ] as const;
 type View = (typeof views)[number]["id"];
-type Fixture = "unread" | "read" | "empty";
+type Fixture = "unread" | "read" | "many" | "empty";
 
 let chosenFixture: Fixture = "unread";
 let threads = fixtures;
@@ -143,7 +143,11 @@ function relay(path?: string) {
 
 function setFixtureData(fixture: Fixture) {
   chosenFixture = fixture;
-  threads = fixtures;
+  threads = fixture === "many"
+    ? [...fixtures, ...Array.from({ length: 44 }, (_, index) => (
+      thread(post(String(200 + index), prod, matt, `Archived Board note ${index + 1}`, 10_000 + index))
+    ))]
+    : fixtures;
   sent = "";
   sentChanged.emit();
   relay();
@@ -156,8 +160,8 @@ function activity(thread: BoardThread) {
 mockIPC((command, input) => {
   if (command !== "server_invoke" || !input || !("cmd" in input)) return;
   const items = chosenFixture === "empty" ? [] : threads.map(({ root, replies }) => ({
-    root: { ...root, unread: chosenFixture === "unread" && root.unread },
-    replies: replies.map(post => ({ ...post, unread: chosenFixture === "unread" && post.unread })),
+    root: { ...root, unread: chosenFixture !== "read" && root.unread },
+    replies: replies.map(post => ({ ...post, unread: chosenFixture !== "read" && post.unread })),
   }));
   const allMentions = items.flatMap(({ root, replies }) => [root, ...replies]).filter(post => post.text.includes("@matthieu"));
   const cards = items.filter(({ root }) => root.id === docs.id || root.id === build.id).sort((a, b) => activity(b) - activity(a));
@@ -175,10 +179,18 @@ mockIPC((command, input) => {
           tasks: items.filter(({ root }) => root.task).length,
         },
       } satisfies BoardOverview;
-    case "board_inbox":
-      return { rows: [...items]
+    case "board_inbox": {
+      const start = "cursor" in params && typeof params.cursor === "string"
+        ? Number(/^fixture:(\d+)$/.exec(params.cursor)?.[1]) : 0;
+      if (!Number.isSafeInteger(start)) throw new Error("That Inbox cursor is invalid.");
+      const end = start + 50;
+      const rows = [...items]
         .sort((a, b) => Number(b.root.unread) - Number(a.root.unread) || activity(b) - activity(a))
-        .map(({ root, replies }) => ({ root, latest: replies.at(-1) })) };
+        // Repeat the boundary row to exercise deduplication in the view.
+        .slice(Math.max(0, start - 1), end)
+        .map(({ root, replies }) => ({ root, latest: replies.at(-1) }));
+      return { rows, cursor: items.length > end ? `fixture:${end}` : undefined };
+    }
     case "board_threads":
       return cards.map(({ root, replies }) => ({ root, latest: replies.slice(-1), hidden: Math.max(0, replies.length - 1) }));
     case "board_mentions":
@@ -286,12 +298,13 @@ function Demo() {
               Fixture
               <select aria-label="Fixture" className="min-w-0 rounded-md border border-border bg-card p-1.5 text-foreground" value={fixture} onChange={event => {
                 const value = event.currentTarget.value;
-                if (value !== "unread" && value !== "read" && value !== "empty") return;
+                if (value !== "unread" && value !== "read" && value !== "many" && value !== "empty") return;
                 setFixtureData(value);
                 setFixture(value);
               }}>
                 <option value="unread">With unread</option>
                 <option value="read">All read</option>
+                <option value="many">More than 50 posts</option>
                 <option value="empty">Empty</option>
               </select>
             </label>
