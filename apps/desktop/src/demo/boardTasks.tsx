@@ -62,9 +62,15 @@ function post(task: BoardTask, id: string, text: string, minutesAgo: number): Bo
 }
 
 function exampleHistory(task: BoardTask) {
+    const created = {
+        ...post(task, `created-${task.id}`, `Created by ${task.createdBy.name}`, 0),
+        createdAt: task.createdAt,
+        author: task.createdBy,
+    };
     switch (task.id) {
         case "46":
             return [
+                created,
                 post(task, "claim-ops", "Claimed by Ops · claim 46@1", 52),
                 post(task, "expired", "Lease expired. Back to ready", 46),
                 post(task, "claim-buildie", "Claimed by Buildie · claim 46@2", 6),
@@ -72,11 +78,12 @@ function exampleHistory(task: BoardTask) {
             ];
         case "43":
             return [
+                created,
                 post(task, "claim-buildie", "Claimed by Buildie · claim 43@1", 260),
                 post(task, "stopped", "Stopped in Carbon. Run 8f2c held the task", 240),
             ];
         default:
-            return [];
+            return [created];
     }
 }
 
@@ -92,7 +99,8 @@ mockIPC(async (command, payload) => {
     if (cmd === "board_tasks") return [...tasks];
     if (!args || typeof args !== "object" || !("id" in args)) throw new Error("A task id is required.");
 
-    const task = tasks.find(item => cmd === "board_retry_task" ? item.runId === args.id : item.id === args.id);
+    const unblocking = cmd === "board_retry_task" && typeof args.id === "string" && /^\d+$/.test(args.id);
+    const task = tasks.find(item => cmd === "board_retry_task" && !unblocking ? item.runId === args.id : item.id === args.id);
     if (!task) throw new Error("Task unavailable.");
     const entries = history.get(task.id) ?? exampleHistory(task);
     if (cmd === "board_task") return { task, history: entries };
@@ -100,7 +108,7 @@ mockIPC(async (command, payload) => {
     const held = task.state === "blocked" && task.heldReason;
     let summary: string;
     if (cmd === "board_release_task" && task.state === "claimed") summary = "Claim released";
-    else if (cmd === "board_retry_task" && held) summary = "Task retried";
+    else if (cmd === "board_retry_task" && held) summary = unblocking ? "Task unblocked." : "Task retried";
     else throw new Error("This action is unavailable for the current task.");
 
     const waits = task.blockedBy.some(id => tasks.find(item => item.id === id)?.state !== "done");

@@ -49,9 +49,9 @@ export default function BoardTasksView({ looks, onOpenRun, onOpenSession }: Prop
         if (action === "release") {
             await invoke("board_release_task", { id: task.id }, LOCAL);
         } else {
-            // Carbon retries a stopped run's task by lifting the hold that run owns.
-            if (!task.runId) throw new Error("The stopped run is unavailable.");
-            await invoke("board_retry_task", { id: task.runId }, LOCAL);
+            const id = action === "unblock" ? task.id : task.runId;
+            if (!id) throw new Error("The stopped run is unavailable.");
+            await invoke("board_retry_task", { id }, LOCAL);
         }
         refresh();
     };

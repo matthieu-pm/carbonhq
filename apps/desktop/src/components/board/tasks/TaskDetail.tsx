@@ -66,9 +66,11 @@ export default function TaskDetail({
     useEffect(() => { heading.current?.focus(); }, []);
     const [pending, setPending] = useState<TaskAction | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
-    const held = task.state === "blocked" && !!task.heldReason;
+    const heldReason = task.state === "blocked" ? task.heldReason : undefined;
     const claim = task.state === "claimed" ? task.claim : undefined;
     const runId = task.runId;
+    const stopped = heldReason?.startsWith("Stopped in Carbon (run ");
+    const canRetry = stopped && !!runId && heldReason?.startsWith(`Stopped in Carbon (run ${runId})`);
     const sessionId = task.sessionId;
     const by = task.createdBy;
 
@@ -106,12 +108,12 @@ export default function TaskDetail({
                         <Undo2 />Release
                     </Button>
                 )}
-                {held && (
+                {heldReason && (
                     <>
-                        {runId && <Button type="button" size="sm" disabled={pending !== null} onClick={() => void act("retry")}>
+                        {canRetry && <Button type="button" size="sm" disabled={pending !== null} onClick={() => void act("retry")}>
                             <RotateCcw />Retry task
                         </Button>}
-                        <Button type="button" size="sm" variant="outline" disabled={pending !== null || !runId} onClick={() => void act("unblock")}>Unblock</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={pending !== null} onClick={() => void act("unblock")}>Unblock</Button>
                     </>
                 )}
                 {runId && onOpenRun && (
@@ -126,16 +128,16 @@ export default function TaskDetail({
                 )}
             </div>
             {actionError && <p role="alert" className="text-destructive">{actionError}</p>}
-            {held && (
+            {stopped && (
                 <div className="board-task-notice">
                     <TaskStateIcon state="blocked" />
-                    <p>{runId ? "Stop held this task so nobody redoes it. Retry gives it back to the next free worker." : "This task is held. The stopped run is unavailable."}</p>
+                    <p>Stop held this task so nobody redoes it. {canRetry ? "Retry gives it back to the next free worker." : "Unblock lifts the hold."}</p>
                 </div>
             )}
             <dl className="board-task-properties">
                 <Property label="State">
                     <span className="board-task-chip board-task-inline"><TaskStateIcon state={task.state} />{TASK_STATES[task.state]}</span>
-                    {held && runId && <span className="ml-2 text-muted-foreground">Held until you retry it</span>}
+                    {heldReason && <span className="ml-2 text-muted-foreground">{canRetry ? "Held until you retry it" : "Held until you unblock it"}</span>}
                 </Property>
                 {claim && (
                     <>
@@ -148,7 +150,7 @@ export default function TaskDetail({
                         <Property label="Lease"><TaskLease endsAt={claim.leaseEndsAt} now={now} /></Property>
                     </>
                 )}
-                {held && <Property label="Reason">{task.heldReason}</Property>}
+                {heldReason && <Property label="Reason">{heldReason}</Property>}
                 <Property label="Depends on"><Relations ids={task.blockedBy} tasks={tasks} onSelect={onSelectTask} /></Property>
                 <Property label="Blocks"><Relations ids={task.blocks} tasks={tasks} onSelect={onSelectTask} /></Property>
                 <Property label="Labels">
@@ -173,7 +175,7 @@ export default function TaskDetail({
                 <h3>Result</h3>
                 {task.result
                     ? <p className="board-task-prose">{task.result}</p>
-                    : <p className="text-muted-foreground">{held
+                    : <p className="text-muted-foreground">{stopped
                         ? "No result. The run was stopped before it finished."
                         : "No result yet."}</p>}
             </section>
@@ -181,12 +183,8 @@ export default function TaskDetail({
                 <h3>History</h3>
                 {historyError && <p role="alert" className="text-destructive">{historyError}</p>}
                 {historyLoading && !history && <p role="status" className="text-muted-foreground">Loading history…</p>}
+                {history?.length === 0 && <p className="text-muted-foreground">No history yet.</p>}
                 <ol className="board-task-history">
-                    <li>
-                        <TaskStateIcon state="ready" />
-                        <span>Created by {by.name}</span>
-                        <time dateTime={task.createdAt}>{relativeTime(task.createdAt)}</time>
-                    </li>
                     {history?.map(post => (
                         <li key={post.id}>
                             <CircleDashed aria-hidden className="board-task-icon text-muted-foreground" />
