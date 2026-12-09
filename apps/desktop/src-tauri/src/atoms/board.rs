@@ -28,7 +28,7 @@ const ADOPT_TRIES: usize = 5;
 const HANDLED_CAP: usize = 500;
 /// How much of a handoff goes up as its copy. Board is a mirror: the whole
 /// message stays in Carbon, and less of it on Board is less to leak.
-const MIRROR_TEXT: usize = 280;
+const MIRROR_TEXT: usize = 5_000;
 
 /// Who the server is on the board.
 #[derive(Clone, Debug)]
@@ -1086,7 +1086,7 @@ async fn mirror(backend: &dyn Board, from: &Subject, to: &Subject, private: Vec<
         "Handoff from {} to {} through Carbon:\n\n{}",
         from.name,
         to.name,
-        trigger::fit(text, MIRROR_TEXT, "Carbon")
+        trigger::fit_for(text, MIRROR_TEXT, "Carbon", "the handoff preview")
     );
     backend.as_profile(&writer.profile).post(channel, &body, &Default::default(), &format!("carbon-handoff-{id}")).await?;
     Ok(())
@@ -1772,17 +1772,26 @@ mod tests {
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
         ensure_channels(b, &mut subjects, ON).await;
+        let text = format!("{}🔧", "x".repeat(4_998));
+        let header = "Handoff from Buildie to Reviewie through Carbon:\n\n";
         // A retried send mirrors once.
-        mirror(b, &subjects[0], &subjects[1], vec![], "Please review PR 12.", "op-1").await.unwrap();
-        mirror(b, &subjects[0], &subjects[1], vec![], "Please review PR 12.", "op-1").await.unwrap();
+        mirror(b, &subjects[0], &subjects[1], vec![], &text, "op-1").await.unwrap();
+        mirror(b, &subjects[0], &subjects[1], vec![], &text, "op-1").await.unwrap();
         let copies = read(b, "atoms/reviewie", None).await.unwrap();
         let copies = copies["threads"].as_array().unwrap();
         assert_eq!(copies.len(), 1, "{copies:?}");
         let copy: Message = serde_json::from_value(copies[0]["message"].clone()).unwrap();
         assert_eq!(copy.by.profile.as_deref(), Some("buildie"));
-        assert!(copy.text.starts_with("Handoff from Buildie to Reviewie through Carbon:"), "{}", copy.text);
+        assert_eq!(copy.text, format!("{header}{text}"));
         // The handoff already reached Reviewie's inbox through Carbon; the copy must not wake it again.
         assert!(plan(&subjects, ON, &super::me(b), &Follow::Channel("atoms/reviewie".into()), &copy, &BTreeSet::new(), None).is_empty());
+
+        mirror(b, &subjects[0], &subjects[1], vec![], &format!("{text}x"), "op-2").await.unwrap();
+        let newest = read(b, "atoms/reviewie", Some(1)).await.unwrap();
+        let preview = newest["threads"][0]["message"]["text"].as_str().unwrap().strip_prefix(header).unwrap();
+        assert_eq!(preview.encode_utf16().count(), 5_000);
+        assert!(preview.contains("the handoff preview's 5,000-character limit"));
+        assert!(preview.ends_with("in Carbon._"));
 
         // A switched-off recipient, or a channel others read: nothing is posted.
         let before = s.engine.head();
