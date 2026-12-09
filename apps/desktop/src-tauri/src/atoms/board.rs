@@ -634,15 +634,7 @@ async fn listen(service: &'static Service, backend: Arc<dyn Board>, me: Me, on: 
 async fn follow_once(service: &'static Service, backend: &dyn Board, me: &Me, on: &str, follow: &Follow) -> Result<()> {
     let cursors = cursors()?;
     let key = follow.key();
-    let cursor = match cursors.position(on, &key).await.cursor {
-        Some(cursor) => cursor,
-        None => {
-            // A new follow starts at the head, never in the channel's backlog.
-            let head = backend.head().await?;
-            cursors.advance(on, &key, &head, None).await?;
-            head
-        }
-    };
+    let cursor = start_cursor(cursors, backend, on, &key).await?;
     let mut follow_ = backend.follow(follow.channel(), &follow.filters(), &cursor).await?;
     let events = &mut follow_.events;
     runtime().errors.remove(&key);
@@ -652,6 +644,17 @@ async fn follow_once(service: &'static Service, backend: &dyn Board, me: &Me, on
         cursors.advance(on, &key, &event.cursor, handled.as_deref()).await?;
     }
     Ok(())
+}
+
+/// Where a follow resumes: its saved cursor, or the head for a new one, so a
+/// channel picked at creation wakes on what comes next and never on its history.
+async fn start_cursor(cursors: &Cursors, backend: &dyn Board, on: &str, key: &str) -> Result<String> {
+    if let Some(cursor) = cursors.position(on, key).await.cursor {
+        return Ok(cursor);
+    }
+    let head = backend.head().await?;
+    cursors.advance(on, key, &head, None).await?;
+    Ok(head)
 }
 
 /// One prompt to put in an Atom's inbox.
@@ -1427,6 +1430,25 @@ mod tests {
             woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
         }
         assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a"], vec![], vec!["a", "b"], vec!["a"]]);
+    }
+
+    #[tokio::test]
+    async fn a_new_follow_starts_at_the_head_and_a_known_one_resumes() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let file = s.dir.join("atom-cursors.json");
+        let key = Follow::Channel("dev".into()).key();
+        s.say("dev", "History from before the Atom existed");
+
+        let cursors = Cursors::load(file.clone());
+        let start = start_cursor(&cursors, b, ON, &key).await.unwrap();
+        s.say("dev", "First message after creation");
+        let seen = tail(b, "dev", &start).await;
+        assert_eq!(seen.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["First message after creation"]);
+
+        // A restart reads the saved cursor rather than jumping to the head.
+        let reopened = Cursors::load(file.clone());
+        assert_eq!(start_cursor(&reopened, b, ON, &key).await.unwrap(), start);
     }
 
     #[tokio::test]
