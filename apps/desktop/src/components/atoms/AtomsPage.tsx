@@ -32,7 +32,7 @@ import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
 import NewAtomBoardStep from "./NewAtomBoardStep";
-import { boardStep, followsToSave, type NewFollow } from "./newAtomFollows";
+import { boardStep, followsToSave, NEW_FOLLOW_MODE } from "./newAtomFollows";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
@@ -429,7 +429,8 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [onBoardStep, setOnBoardStep] = useState(false);
-  const [follows, setFollows] = useState<NewFollow[]>([]);
+  const [channels, setChannels] = useState<string[]>([]);
+  const [mode, setMode] = useState(NEW_FOLLOW_MODE);
   const overview = useBoardOverview();
   const step = boardStep(overview.data, overview.error);
   const ready = Boolean(name.trim() && agent);
@@ -438,7 +439,7 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
     setBusy(true);
     setError("");
     try {
-      onCreated(await act<string>("atom_create", { name: name.trim(), look, harness: agent, follows: followsToSave(follows, step) }));
+      onCreated(await act<string>("atom_create", { name: name.trim(), look, harness: agent, follows: followsToSave(channels, mode, step) }));
     } catch (e) {
       setError(String(e));
       setBusy(false);
@@ -455,7 +456,7 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
         }}>
           {onBoardStep ? (
             <fieldset disabled={busy} className="grid min-w-0 gap-4">
-              <NewAtomBoardStep step={step} picked={follows} onChange={setFollows} />
+              <NewAtomBoardStep step={step} picked={channels} mode={mode} onPick={setChannels} onMode={setMode} />
             </fieldset>
           ) : (
             <fieldset disabled={busy} className="grid min-w-0 gap-4">

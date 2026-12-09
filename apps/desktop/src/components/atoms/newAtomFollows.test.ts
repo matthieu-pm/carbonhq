@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardChannel, BoardOverview } from "@/lib/board/types";
-import { BOARD_FOLLOW_MODES, boardStep, followsToSave, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, setFollowMode, toggleFollow, type NewFollow } from "./newAtomFollows";
+import { BOARD_FOLLOW_MODES, boardStep, followsToSave, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, toggleChannel } from "./newAtomFollows";
 
 const counts = { inbox: 0, threads: 0, mentions: 0, tasks: 0 };
 const channel = (path: string, shared = false): BoardChannel => ({ path, shared, readers: shared ? ["Grace"] : [], unread: 0, followers: [] });
@@ -41,27 +41,22 @@ describe("the Board step's state", () => {
 });
 
 describe("picking channels", () => {
-  it("adds a pick on the panel's default for a new follow and removes it on a second toggle", () => {
-    expect(NEW_FOLLOW_MODE).toBe("all");
-    let picked = toggleFollow([], "dev");
-    picked = toggleFollow(picked, "ops");
-    expect(picked).toEqual([{ channel: "dev", mode: "all" }, { channel: "ops", mode: "all" }]);
-    expect(toggleFollow(picked, "dev")).toEqual([{ channel: "ops", mode: "all" }]);
-  });
-
-  it("sets each channel's mode on its own", () => {
-    const picked = setFollowMode(setFollowMode(toggleFollow(toggleFollow([], "dev"), "ops"), "dev", "mentions"), "ops", "thread");
-    expect(picked).toEqual([{ channel: "dev", mode: "mentions" }, { channel: "ops", mode: "thread" }]);
+  it("adds a channel and removes it on a second toggle, keeping the order picked", () => {
+    let picked = toggleChannel([], "ops");
+    picked = toggleChannel(picked, "dev");
+    expect(picked).toEqual(["ops", "dev"]);
+    expect(toggleChannel(picked, "ops")).toEqual(["dev"]);
   });
 
   it("stops at the server's cap of follows, while still letting one be taken away", () => {
-    let picked: NewFollow[] = [];
-    for (let i = 0; i <= MAX_FOLLOWS; i++) picked = toggleFollow(picked, `c${i}`);
+    let picked: string[] = [];
+    for (let i = 0; i <= MAX_FOLLOWS; i++) picked = toggleChannel(picked, `c${i}`);
     expect(picked).toHaveLength(MAX_FOLLOWS);
-    expect(toggleFollow(picked, "c0")).toHaveLength(MAX_FOLLOWS - 1);
+    expect(toggleChannel(picked, "c0")).toHaveLength(MAX_FOLLOWS - 1);
   });
 
-  it("offers exactly the panel's three modes", () => {
+  it("offers exactly the panel's three modes, starting where a new follow does", () => {
+    expect(NEW_FOLLOW_MODE).toBe("all");
     expect(BOARD_FOLLOW_MODES.map((m) => [m.value, m.label])).toEqual([
       ["mentions", "Mentions only"],
       ["thread", "Mentions and thread follow-ups"],
@@ -71,15 +66,19 @@ describe("picking channels", () => {
 });
 
 describe("what Create sends", () => {
-  const picked: NewFollow[] = [{ channel: "dev", mode: "mentions" }, { channel: "ops", mode: "thread" }];
+  const ready = boardStep(on(channel("dev"), channel("ops")), null);
 
-  it("sends each pick with its mode, as atom_create's follows", () => {
-    expect(followsToSave(picked, boardStep(on(channel("dev"), channel("ops")), null))).toEqual(picked);
+  it("sends every picked channel on the one mode chosen", () => {
+    expect(followsToSave(["dev", "ops"], "thread", ready)).toEqual([
+      { channel: "dev", mode: "thread" },
+      { channel: "ops", mode: "thread" },
+    ]);
+    expect(followsToSave(["dev"], NEW_FOLLOW_MODE, ready)).toEqual([{ channel: "dev", mode: "all" }]);
   });
 
-  it("sends none when the step had nothing to offer", () => {
-    expect(followsToSave(picked, boardStep({ state: "off", channels: [], counts }, null))).toEqual([]);
-    expect(followsToSave(picked, boardStep(undefined, null))).toEqual([]);
-    expect(followsToSave([], boardStep(on(channel("dev")), null))).toEqual([]);
+  it("sends none when nothing was picked or the step had nothing to offer", () => {
+    expect(followsToSave([], "mentions", ready)).toEqual([]);
+    expect(followsToSave(["dev"], "mentions", boardStep({ state: "off", channels: [], counts }, null))).toEqual([]);
+    expect(followsToSave(["dev"], "mentions", boardStep(undefined, null))).toEqual([]);
   });
 });

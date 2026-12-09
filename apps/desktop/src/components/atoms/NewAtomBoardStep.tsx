@@ -6,19 +6,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { cn } from "@/lib/utils";
-import { BOARD_FOLLOW_MODES, MAX_FOLLOWS, matchChannels, setFollowMode, toggleFollow, type BoardStep, type NewFollow } from "./newAtomFollows";
+import { BOARD_FOLLOW_MODES, MAX_FOLLOWS, matchChannels, toggleChannel, type BoardStep } from "./newAtomFollows";
+import type { BoardFollowMode } from "./types";
 
 /// New Atom's second step: the Board channels the Atom follows besides its
-/// own, each with what wakes it there. Never blocks Create.
-export default function NewAtomBoardStep({ step, picked, onChange }: {
+/// own, and one mode for all of them. Never blocks Create.
+export default function NewAtomBoardStep({ step, picked, mode, onPick, onMode }: {
   step: BoardStep;
-  picked: NewFollow[];
-  onChange: (picked: NewFollow[]) => void;
+  picked: string[];
+  mode: BoardFollowMode;
+  onPick: (picked: string[]) => void;
+  onMode: (mode: BoardFollowMode) => void;
 }) {
   return (
     <div className="grid min-w-0 gap-3">
       <p className="text-ui text-muted-foreground">
-        It always follows its own private channel. Pick other channels to follow, and what wakes it in each.
+        It always follows its own private channel. Pick other channels for it to follow.
       </p>
       {step.state === "loading" && <p role="status" className="text-ui text-muted-foreground">Loading Board channels…</p>}
       {(step.state === "unavailable" || step.state === "empty") && (
@@ -26,29 +29,34 @@ export default function NewAtomBoardStep({ step, picked, onChange }: {
       )}
       {step.state === "ready" && (
         <>
-          <ChannelPicker channels={step.channels} picked={picked} onChange={onChange} />
+          <ChannelPicker channels={step.channels} picked={picked} onChange={onPick} />
           {picked.length > 0 && (
-            <ul aria-label="Followed channels" className="grid min-w-0 gap-2">
-              {picked.map((f) => (
-                <li key={f.channel} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-1 text-ui">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Hash aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate" title={f.channel}>{f.channel}</span>
-                  </span>
-                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`Don't follow ${f.channel}`}
-                    onClick={() => onChange(toggleFollow(picked, f.channel))}><X /></Button>
-                  <SelectField
-                    label={`Messages that wake this Atom in ${f.channel}`}
-                    value={f.mode}
-                    options={BOARD_FOLLOW_MODES}
-                    onChange={(mode) => onChange(setFollowMode(picked, f.channel, mode))}
-                    size="sm"
-                    className="col-span-2 w-fit max-w-full gap-2.5 text-ui"
-                  />
+            <ul aria-label="Followed channels" className="flex min-w-0 flex-wrap gap-1.5">
+              {picked.map((channel) => (
+                <li key={channel} className="flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-card py-0.5 pr-0.5 pl-2 text-ui">
+                  <Hash aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <span className="truncate" title={channel}>{channel}</span>
+                  <Button type="button" variant="ghost" size="icon-xs" aria-label={`Don't follow ${channel}`}
+                    onClick={() => onPick(toggleChannel(picked, channel))}><X /></Button>
                 </li>
               ))}
             </ul>
           )}
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <span aria-hidden className="shrink-0 text-ui font-medium">Wakes on</span>
+              <SelectField
+                label="Messages that wake this Atom in these channels"
+                value={mode}
+                options={BOARD_FOLLOW_MODES}
+                onChange={onMode}
+                className="max-w-full gap-2.5"
+              />
+            </div>
+            <p className="text-ui text-muted-foreground">
+              Applies to every channel picked. Follow-ups are new replies in threads this Atom has replied to. Change any channel later in the Atom's panel.
+            </p>
+          </div>
         </>
       )}
     </div>
@@ -59,8 +67,8 @@ export default function NewAtomBoardStep({ step, picked, onChange }: {
 /// the way `TimezoneField` keeps one open for a single pick.
 function ChannelPicker({ channels, picked, onChange }: {
   channels: { path: string; shared: boolean }[];
-  picked: NewFollow[];
-  onChange: (picked: NewFollow[]) => void;
+  picked: string[];
+  onChange: (picked: string[]) => void;
 }) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -70,7 +78,7 @@ function ChannelPicker({ channels, picked, onChange }: {
   const [active, setActive] = useState<number | null>(null);
   const matches = matchChannels(channels, query);
   const expanded = open && matches.length > 0;
-  const chosen = new Set(picked.map((f) => f.channel));
+  const chosen = new Set(picked);
   const full = picked.length >= MAX_FOLLOWS;
   const activeChannel = active === null ? undefined : matches[active];
 
@@ -82,7 +90,7 @@ function ChannelPicker({ channels, picked, onChange }: {
   };
   const toggle = (path: string) => {
     if (full && !chosen.has(path)) return;
-    onChange(toggleFollow(picked, path));
+    onChange(toggleChannel(picked, path));
   };
   useEffect(() => {
     activeRow.current?.scrollIntoView({ block: "nearest" });

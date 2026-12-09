@@ -8,24 +8,20 @@ export const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: 
   { value: "all", label: "All messages", description: "Every new post and reply in this channel" },
 ];
 
-/** `AtomBoard::set_follow` starts every new follow here, so a pick in New Atom does too. */
+/** `AtomBoard::set_follow` starts every new follow here, so New Atom does too. */
 export const NEW_FOLLOW_MODE: BoardFollowMode = "all";
 
 /** `AtomBoard::set_follow` refuses a 21st follow. */
 export const MAX_FOLLOWS = 20;
 
-/** One channel picked in New Atom, as `atom_create`'s `follows` takes it. */
+/** One followed channel, as `atom_create`'s `follows` takes it. */
 export type NewFollow = { channel: string; mode: BoardFollowMode };
 
-/** Adds a channel at the default mode, or takes it away. A pick past the cap is ignored. */
-export function toggleFollow(picked: readonly NewFollow[], channel: string): NewFollow[] {
-  if (picked.some((f) => f.channel === channel)) return picked.filter((f) => f.channel !== channel);
+/** Adds a channel or takes it away. A pick past the cap is ignored. */
+export function toggleChannel(picked: readonly string[], channel: string): string[] {
+  if (picked.includes(channel)) return picked.filter((c) => c !== channel);
   if (picked.length >= MAX_FOLLOWS) return [...picked];
-  return [...picked, { channel, mode: NEW_FOLLOW_MODE }];
-}
-
-export function setFollowMode(picked: readonly NewFollow[], channel: string, mode: BoardFollowMode): NewFollow[] {
-  return picked.map((f) => (f.channel === channel ? { ...f, mode } : f));
+  return [...picked, channel];
 }
 
 /** What the Board step can offer. Anything but `ready` still lets the Atom be created. */
@@ -56,7 +52,10 @@ export function matchChannels<T extends { path: string }>(channels: readonly T[]
   return channels.filter((c) => words.every((w) => c.path.toLowerCase().includes(w)));
 }
 
-/** What Create sends: the picks, only while the step could offer them. */
-export function followsToSave(picked: readonly NewFollow[], step: BoardStep): NewFollow[] {
-  return step.state === "ready" ? picked.map(({ channel, mode }) => ({ channel, mode })) : [];
+/**
+ * What Create sends: every picked channel on the one mode chosen, saved per
+ * channel as the panel stores it, and only while the step could offer them.
+ */
+export function followsToSave(channels: readonly string[], mode: BoardFollowMode, step: BoardStep): NewFollow[] {
+  return step.state === "ready" ? channels.map((channel) => ({ channel, mode })) : [];
 }
