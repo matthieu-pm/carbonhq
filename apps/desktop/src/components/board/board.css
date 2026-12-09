@@ -77,7 +77,7 @@
   margin: 12px 0;
   padding: 10px 12px;
 }
-.board-thread-error button { margin-inline-start: auto; text-decoration: underline; }
+.board-posting-notice { align-items: center; }
 .board-also-post {
   align-items: center;
   color: var(--muted-foreground);

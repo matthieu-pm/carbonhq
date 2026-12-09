@@ -11,6 +11,7 @@ import type { BoardMention } from "@/components/board/BoardComposer";
 import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, boardRouteKey, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardState } from "@/components/board/BoardState";
 import { BoardThreadPane } from "@/components/board/BoardThreadPane";
+import { BoardPostingNotice } from "@/components/board/BoardPostingNotice";
 import AppShell from "@/components/layout/AppShell";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import NavButtons from "@/components/layout/NavButtons";
@@ -110,6 +111,7 @@ function Demo() {
   const [mentionRequest, setMentionRequest] = useState<{ postId: string }>();
   const [thread, setThread] = useState<string | undefined>(screen === "mention-3" ? MENTION.id : screen === "error" ? SHARED_POST.id : undefined);
   const [channels, setChannels] = useState(CHANNELS);
+  const [allowedChannels, setAllowedChannels] = useState<string[]>([]);
   const [added, setAdded] = useState<BoardPost[]>([]);
   const [reactions, setReactions] = useState<Record<string, Record<string, boolean>>>({});
   const [tasks, setTasks] = useState<string[]>([]);
@@ -192,7 +194,10 @@ function Demo() {
 
   const pane = root && <BoardThreadPane thread={{ root, replies }} mentions={mentions} onLink={onLink}
     title={root.id === MENTION.id ? "Docs 404 after the last deploy" : undefined}
-    error={screen === "error" ? "Buildie only posts where you alone can read. Lea can read releases. Buildie’s answer is in its own chat." : undefined}
+    postingNotice={screen === "error" && channel.shared && !allowedChannels.includes(channel.path)
+      ? <BoardPostingNotice channel={channel.path} readers={channel.readers} refusal={{ atom: "Buildie", look: "carbon-blue" }}
+          onAllow={async () => setAllowedChannels((current) => [...current, channel.path])} />
+      : undefined}
     onClose={() => { setThread(undefined); setMentionRequest(undefined); }} onReact={onReact} mentionRequest={mentionRequest}
     onReply={async (text, alsoPost) => {
       setAdded((current) => [...current, post(crypto.randomUUID(), text, new Date().toISOString(), { channel: channel.path, re: root.id }),
