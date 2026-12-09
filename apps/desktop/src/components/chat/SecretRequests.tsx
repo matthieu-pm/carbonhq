@@ -2,7 +2,8 @@ import { useEffect, useReducer } from "react";
 import SecretRequest, { type SecretRequestView } from "@/components/chat/SecretRequest";
 import { denySecret, submitSecret, useSecretRequests, type SecretHandoff } from "@/lib/secrets";
 
-function view(request: SecretHandoff): SecretRequestView {
+/// A hand-off as the card draws it.
+export function secretView(request: SecretHandoff): SecretRequestView {
   const { target } = request;
   return {
     id: request.id,
@@ -56,7 +57,7 @@ export default function SecretRequests({ sessionId, active }: { sessionId?: stri
   return requests.map((request) => (
     <SecretRequest
       key={request.id}
-      request={view(request)}
+      request={secretView(request)}
       autoFocus={active && request.id === requests.find((r) => r.state === "pending")?.id}
       onSubmit={(values, { keepFile }) => submitSecret(request, values, keepFile)}
       onDeny={() => { void denySecret(request); }}

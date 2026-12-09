@@ -14,7 +14,7 @@ import ProfilePage from "@/components/profile/ProfilePage";
 import { readUserProfile } from "@/lib/userProfile";
 
 import "./App.css";
-import { pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
+import { openPage, pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
 import { setVideoOpener, type VideoTarget } from "@/lib/videos";
 import Chat from "@/components/Chat";
 import ChatInput from "@/components/ChatInput";
@@ -60,6 +60,7 @@ import {
   clearOpenError,
   closeTab,
   navigate,
+  openInBackground,
   openInBrowser,
   reachableUrl,
   setPendingTab,
@@ -69,7 +70,7 @@ import {
   setAnnotateHandler,
   useBrowserTabs,
 } from "@/lib/browser";
-import { linkRoute } from "@/lib/linkRoute";
+import { boardLinkRoute, linkRoute } from "@/lib/linkRoute";
 import { setLinkOpener } from "@/lib/openLink";
 import { setSurfaceOpener } from "@/lib/surfaceOpen";
 import { repoChanged } from "@/lib/prSync";
@@ -139,7 +140,8 @@ import { BoardTools, BOARD_TOOL_ROW } from "@/components/board/BoardTools";
 import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
-import type { BoardChannel as BoardChannelData } from "@/lib/board/types";
+import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
+import { acknowledgeFocus, parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
@@ -247,7 +249,7 @@ import { readAtomReply, setAtomReply } from "@/hooks/useAtomReply";
 import { formatAtomReply } from "@/lib/atomReply";
 import { appendToDraft, onDraftWrite, readDraft, useHasDraft, writeDraft } from "@/hooks/useDraft";
 import { draftKey, useDrafts } from "@/hooks/useDrafts";
-import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
+import { issueTag, openIssue, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
@@ -927,6 +929,9 @@ function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | "profile">("appearance");
   const [userProfile, setUserProfile] = useState(readUserProfile);
   const profileOpen = settingsOpen && settingsTab === "profile";
+  // The pane acknowledges a Board chip's request once its entry is shown.
+  const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
+  const settingsFocused = useCallback((n: number) => setSettingsFocus((current) => acknowledgeFocus(current, n)), []);
   const openSettings = (tab: SettingsTab | "profile" = settingsTab === "profile" ? "appearance" : settingsTab) => {
     closePeek();
     setSettingsTab(tab);
@@ -936,6 +941,9 @@ function App() {
     setSettingsOpen(false);
     setSettingsTab("appearance");
   }, []);
+  useEffect(() => {
+    if (!settingsOpen || profileOpen) setSettingsFocus(null);
+  }, [settingsOpen, profileOpen]);
   const openChangelog = useCallback(() => {
     setSettingsTab("changelog");
     setSettingsOpen(true);
@@ -3986,7 +3994,46 @@ function App() {
     }
   } : undefined;
   const activeBoardRoute = boardShown && !boardToolView ? boardRoute : undefined;
+  /// A mention chip in a Board post, opened where that kind of thing lives in Carbon.
+  const openBoardReference = (ref: ParsedReference) => {
+    if (ref.kind === "atom") return pickAtom(ref.id);
+    if (ref.kind === "session") return openInAtoms(ref.id);
+    if (ref.kind === "page") return openPage({ id: ref.id, server: LOCAL });
+    if (ref.kind === "issue") {
+      return openIssue({ tracker: /\/.+#\d+$/.test(ref.id) ? "github" : "linear", id: "", identifier: ref.id, title: "", url: ref.url ?? "" });
+    }
+    const focus = settingsFocusFor(ref, settingsFocus);
+    if (focus) {
+      setSettingsFocus(focus);
+      openSettings(focus.tab);
+      return;
+    }
+    if (ref.kind === "task" || ref.kind === "thread") {
+      const click = atomsClick();
+      void invoke<BoardThread>("board_thread", { id: ref.id }, LOCAL)
+        .then(({ root }) => goAtoms(referencedThreadView(root), click))
+        .catch((error) => console.error("Couldn’t open Board thread", error));
+      return;
+    }
+    const at = ref.id.lastIndexOf("/canvases/");
+    if (at < 0) return;
+    const parts = ref.id.slice(at + "/canvases/".length).replace(/\.canvas\.json$/, "").split("/");
+    const file = { project: ref.id.slice(0, at), folder: parts.slice(0, -1).join("/"), name: parts.at(-1) ?? "" };
+    closeSettings();
+    closePeek();
+    setFullPage(null);
+    setDesignOpen(true);
+    setDesignPlace("home");
+    setCanvasHomeVisit((n) => n + 1);
+    canvasLibrary.setLocation({ project: file.project, folder: file.folder, archived: false });
+    canvasLibrary.open(file);
+  };
   const openBoardLink = (link: BoardLink) => {
+    if (link.kind === "ref") {
+      const ref = parseReferenceHref(link.target);
+      if (ref) openBoardReference(ref);
+      return;
+    }
     if (link.kind === "atom") {
       const atom = atoms.inventory?.atoms.find((entry) => entry.id === link.target || entry.board?.profile === link.target);
       if (atom) pickAtom(atom.id);
@@ -3994,6 +4041,19 @@ function App() {
     }
     if (link.kind === "session") {
       openInAtoms(link.target);
+      return;
+    }
+    // A plan card's View plan: the asking session's Plan tab, where the plan
+    // stays after approval. An Atom's own chat keeps its tools in its dock.
+    if (link.kind === "plan") {
+      const atom = atoms.inventory?.atoms.find((entry) => entry.sessionId === link.target);
+      if (atom) {
+        pickAtom(atom.id);
+        openAtomPanel(atom, "plan");
+      } else {
+        openInAtoms(link.target);
+        showPanel("plan", link.target);
+      }
       return;
     }
     if (link.kind === "run") {
@@ -4004,9 +4064,12 @@ function App() {
       }).catch((error) => console.error("Couldn’t open Board run", error));
       return;
     }
-    if (!/^https?:\/\//i.test(link.target)) return;
+    const route = boardLinkRoute(link.target, wantsNewTab());
+    if (route.to === "none") return;
+    const failed = (error: unknown) => console.error("Couldn’t open Board link", error);
+    if (route.background) return void openInBackground(BOARD_TOOL_ROW, route.url).catch(failed);
     setBoardToolView("browser");
-    void openInBrowser(BOARD_TOOL_ROW, link.target, true).catch((error) => console.error("Couldn’t open Board link", error));
+    void openInBrowser(BOARD_TOOL_ROW, route.url, true).catch(failed);
   };
   const taskLooks = new Map<string, string>();
   if (activeBoardRoute?.kind === "tasks") {
@@ -4801,7 +4864,9 @@ function App() {
       collapsed={collapsed}
       onClose={closeSettings}
       tab={settingsTab === "profile" ? "appearance" : settingsTab}
-      onTabChange={setSettingsTab}
+      onTabChange={(tab) => { setSettingsFocus(null); setSettingsTab(tab); }}
+      focus={settingsFocus}
+      onFocused={settingsFocused}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}

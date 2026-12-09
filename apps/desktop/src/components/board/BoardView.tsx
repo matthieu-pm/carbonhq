@@ -31,7 +31,8 @@ export function BoardView({ route, onThread, overview, atoms, onLink, taskLooks,
     case "channel": return channel(route.path, route.thread);
     case "tasks": return <BoardTasksView looks={taskLooks}
       onOpenRun={onLink && ((target) => onLink({ kind: "run", label: "Open run", target }))}
-      onOpenSession={onLink && ((target) => onLink({ kind: "session", label: "Open session", target }))} />;
+      onOpenSession={onLink && ((target) => onLink({ kind: "session", label: "Open session", target }))}
+      onOpenLink={onLink} />;
     case "inbox":
     case "threads":
     case "mentions":

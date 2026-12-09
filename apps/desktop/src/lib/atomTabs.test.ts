@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { referencedThreadView } from "@/lib/board/context";
 
 import {
   activate,
@@ -250,6 +251,26 @@ describe("a link resolved after its click", () => {
       expect(land(s, to, clickIn(s, true), true)).toEqual({ kind: "refused" });
       expect(land(activate(s, "b"), to, clickIn(s, true), false)).toEqual({ kind: "refused" });
     }
+  });
+
+  it("lands a mentioned Board thread in the tab it was clicked in, once its lookup answers", () => {
+    // The chip was clicked in the first tab; the reader lit "b" while board_thread was out.
+    const start = twoTabs();
+    const thread = referencedThreadView({ channel: "dev", id: "12" });
+    const later = land(activate(start, "b"), { kind: "view", view: thread }, clickIn(start), true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.active).toBe("b");
+    expect(activeView(later.state)).toEqual(ATOMS_INBOX);
+    expect(viewOf(later.state.tabs[0])).toEqual(thread);
+  });
+
+  it("drops a mentioned Board thread whose tab closed before its lookup answered", () => {
+    const start = twoTabs();
+    const click = clickIn(start);
+    const closed = closeTab(start, start.active);
+    const later = land(closed, { kind: "view", view: referencedThreadView({ channel: "dev", id: "12" }) }, click, true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.tabs.map((t) => viewOf(t))).toEqual(closed.tabs.map((t) => viewOf(t)));
   });
 
   it("goes nowhere when its tab was closed, and never opens a second tab on one task", () => {

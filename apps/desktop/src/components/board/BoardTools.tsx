@@ -11,12 +11,13 @@ import { useCanvasLibrary } from "@/hooks/useCanvasLibrary";
 import { PageHotkeys, useHotkey } from "@/hooks/useHotkey";
 import { openInBrowser, setPendingTab } from "@/lib/browser";
 import { newDocTab } from "@/lib/newDoc";
+import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
 import { LOCAL } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
 
-export const BOARD_TOOL_ROW = "board-workspace";
+export { BOARD_TOOL_ROW };
 /// The row an Atoms page New tab leads: the Board's tools are every Board
 /// tab's, and none of them belongs beside a New tab.
 const NEW_TAB_ROW = "atoms-new-tab";

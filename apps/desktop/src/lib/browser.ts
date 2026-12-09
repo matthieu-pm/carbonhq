@@ -1,6 +1,6 @@
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
 import { DOING } from "@/lib/browserVerbs";
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
@@ -78,6 +78,7 @@ function start() {
     }
     const before = activeTabOf(sessionId);
     tabsBySession.set(sessionId, tabs);
+    learnIcons(tabs);
     fetched.add(sessionId);
     if (activeTabOf(sessionId) !== before) coverMoved(sessionId);
     notify();
@@ -237,6 +238,7 @@ function fetchTabs(sessionId: string) {
   void invoke<BrowserTab[]>("browser_tabs", { sessionId })
     .then((tabs) => {
       tabsBySession.set(sessionId, tabs);
+      learnIcons(tabs);
       notify();
     })
     .catch(() => fetched.delete(sessionId));
@@ -285,6 +287,19 @@ export function openInBrowser(sessionId: string, url: string, newTab = false, fr
   return invoke("browser_open", { sessionId, url, newTab }).catch((e: unknown) => {
     if (submitted.get(sessionId) === fromBlank) submitted.delete(sessionId);
     if (opening.get(sessionId)?.url === url) opening.delete(sessionId);
+    openErrors.set(sessionId, String(e));
+    notify();
+    throw e;
+  });
+}
+
+/// Opens `url` in a new tab left unlit, as ⌘-click does in a browser. Draws
+/// no pending tab, since that stands in for the lit one and would flash over
+/// the page the reader stayed on.
+export function openInBackground(sessionId: string, url: string) {
+  openErrors.delete(sessionId);
+  notify();
+  return invoke("browser_open", { sessionId, url, newTab: true, background: true }).catch((e: unknown) => {
     openErrors.set(sessionId, String(e));
     notify();
     throw e;
@@ -771,6 +786,72 @@ export function setSuggesting(on: boolean) {
 /// read fails or this build has no browser.
 export function browserHistory(sessionId: string): Promise<BrowserVisit[]> {
   return invoke<BrowserVisit[]>("browser_history", { sessionId }).catch(() => []);
+}
+
+/// The icon each site declared, by origin, as Chromium reported it on a tab
+/// or kept it in a session's history. A site's `<link rel="icon">` can name
+/// any path, and only a loaded page says which; Carbon never fetches a page
+/// to find out, so a site it has not shown has no entry here.
+/// Live tabs and history are kept apart: a tab is the site's icon now, and a
+/// history read resolving after it must never put an older icon back.
+const icons = new Map<string, string>();
+const historyIcons = new Map<string, string>();
+const iconHistories = new Set<string>();
+
+function originOf(url: string): string | null {
+  try {
+    const { protocol, origin } = new URL(url);
+    return protocol === "http:" || protocol === "https:" ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function declared(page: { url: string; favicon: string }): [string, string] | null {
+  const origin = originOf(page.url);
+  return origin && page.favicon && !/^data:[^,]*,$/.test(page.favicon) ? [origin, page.favicon] : null;
+}
+
+/// Open tabs, so the newest report of a site sets its icon.
+function learnIcons(pages: readonly { url: string; favicon: string }[]) {
+  for (const page of pages) {
+    const icon = declared(page);
+    if (icon) icons.set(...icon);
+  }
+}
+
+/// A history read, newest first, so a site's newest visit sets its icon.
+function learnHistoryIcons(visits: readonly { url: string; favicon: string }[]) {
+  for (const visit of visits) {
+    const icon = declared(visit);
+    if (icon && !historyIcons.has(icon[0])) historyIcons.set(...icon);
+  }
+}
+
+/// The icon `url`'s site declared in Carbon's browser, or `null`. Reads
+/// `historySession`'s history once, so a page opened and closed in an
+/// earlier run still counts.
+export function useKnownFavicon(url: string, historySession?: string): string | null {
+  start();
+  useEffect(() => {
+    if (!historySession || iconHistories.has(historySession)) return;
+    iconHistories.add(historySession);
+    void browserHistory(historySession).then((visits) => {
+      learnHistoryIcons(visits);
+      notify();
+    });
+  }, [historySession]);
+  const origin = originOf(url);
+  return useSyncExternalStore(subscribe, () => (origin ? icons.get(origin) ?? historyIcons.get(origin) ?? null : null));
+}
+
+/// Test seam: what open tabs taught, and nothing else.
+export function resetKnownFavicons(tabs: readonly { url: string; favicon: string }[] = []) {
+  icons.clear();
+  historyIcons.clear();
+  iconHistories.clear();
+  learnIcons(tabs);
+  notify();
 }
 
 type Hole = {

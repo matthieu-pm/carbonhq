@@ -20,6 +20,7 @@ impl Sink {
     pub fn emit<S: serde::Serialize>(&self, event: &str, payload: S) -> anyhow::Result<()> {
         let value = serde_json::to_value(payload)?;
         crate::orchestration::tasks::live_event(event, &value);
+        crate::atoms::asks::observe(event, &value);
         (self.0)(event, value);
         Ok(())
     }

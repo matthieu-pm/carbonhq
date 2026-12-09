@@ -478,6 +478,15 @@ describe("Page links", () => {
     linkPages(node);
     expect(node.properties?.href).toBe(marker);
   });
+  it("passes a Board mention of a Carbon thing through as a fragment, and nothing else of the scheme", () => {
+    const href = "carbon://canvas/%2Fp%2Fcanvases%2FRoad.canvas.json";
+    const node: Hast = { type: "element", tagName: "a", properties: { href } };
+    linkPages(node);
+    expect(node.properties?.href).toBe(`#carbon-ref=${encodeURIComponent(href)}`);
+    const other: Hast = { type: "element", tagName: "a", properties: { href: "carbon://shell/rm" } };
+    linkPages(other);
+    expect(other.properties?.href).toBe("carbon://shell/rm");
+  });
   it("leaves executable and malformed URLs to the existing sanitizer", () => {
     for (const href of ["javascript:alert(1)", "carbon-page://local/not-a-page"]) {
       const node: Hast = { type: "element", tagName: "a", properties: { href } };

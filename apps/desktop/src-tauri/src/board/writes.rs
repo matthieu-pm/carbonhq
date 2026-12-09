@@ -5,8 +5,9 @@
 //! that claim, while its lease runs, renews, releases, completes or fails it.
 use super::access::{self, Grant, Principal, Token};
 use super::blocks;
-use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, NOTE_MAX, TEXT_MAX};
+use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, ASK_LABEL, DECLINES, NOTE_MAX, TEXT_MAX};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub const LEASE_DEFAULT: u64 = 900;
@@ -66,6 +67,34 @@ fn settled(state: &State, caller: &Caller, text: &str) -> (String, Vec<Value>) {
     (out, mentions)
 }
 
+/// The rules of an ask card's thread, checked in the write that would append it
+/// (#367). A card is posted only by the owner into a channel nobody else reads,
+/// and its label is never added to a reply. A secret card's thread takes one
+/// reply only, the owner's own decline: the value goes to Carbon's card, so
+/// anything else typed there could be it, and is refused before it is written.
+fn asked(state: &State, caller: &Caller, channel: &str, re: Option<u64>, labels: &BTreeMap<String, String>, text: &str, attachments: usize) -> Answer<()> {
+    if labels.contains_key(ASK_LABEL) {
+        if re.is_some() {
+            return Err(BoardError::new(400, "reserved_label", format!("{ASK_LABEL} is for a card's root")));
+        }
+        if !caller.principal.owner {
+            return Err(BoardError::forbidden("only the board's owner posts an ask card"));
+        }
+        if !state.readers(channel).is_empty() {
+            return Err(BoardError::new(403, "channel_not_private", format!("{channel} isn't private, so it can't carry an ask card")));
+        }
+    }
+    let Some(root) = re.and_then(|r| state.messages.get(&r)) else { return Ok(()) };
+    if root.labels.get(ASK_LABEL).map(String::as_str) != Some("secret") {
+        return Ok(());
+    }
+    let decline = DECLINES.contains(&text.trim().trim_matches(|c: char| matches!(c, '*' | '`' | '_' | '"' | '.' | '!')).to_lowercase().as_str());
+    if caller.principal.owner && caller.profile.is_none() && decline && attachments == 0 {
+        return Ok(());
+    }
+    Err(BoardError::new(403, "secret_card", "A secret card takes no replies. Provide it on the card in Carbon, or reply deny to refuse."))
+}
+
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
@@ -83,15 +112,34 @@ fn checked_blocks(engine: &Engine, state: &State, text: &str) -> Answer<()> {
 }
 
 impl Engine {
-    fn attachments(&self, ids: &Value) -> Answer<Vec<Value>> {
+    /// The attachments a post names, each one the caller may use: one it uploaded, or one
+    /// on a message it reads. Otherwise a file posted in a private channel could be posted
+    /// again where someone else reads it, by anyone who learned its id.
+    fn attachments(&self, state: &State, caller: &Caller, ids: &Value) -> Answer<Vec<Value>> {
         let ids = ids.as_array().cloned().unwrap_or_default();
-        if ids.len() > 10 {
-            return Err(BoardError::bad("attachments: at most 10"));
+        if ids.len() > super::engine::ATTACHMENTS_PER_MESSAGE {
+            return Err(BoardError::bad(format!("attachments: at most {}", super::engine::ATTACHMENTS_PER_MESSAGE)));
         }
+        let access = state.caller_access(caller);
         ids.iter()
             .map(|id| {
                 let id = id.as_str().unwrap_or_default();
-                self.attachment_meta(id).ok_or_else(|| BoardError::not_found("attachment_not_found", format!("no attachment {id}")))
+                let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+                let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
+                let uploaded = meta["by"].as_str() == Some(caller.principal.id.as_str());
+                let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
+                // The download's rule, or a file in an ask thread could be re-posted where its reader sees it.
+                let readable = uploaded
+                    || state.messages.values().filter(holds).any(|m| state.sees(caller, m))
+                    || (access.reads_all() && !state.messages.values().filter(holds).any(|m| state.owner_only(m)));
+                if !readable {
+                    return Err(missing());
+                }
+                // Who uploaded it is the board's own business, never the message's.
+                if let Some(meta) = meta.as_object_mut() {
+                    meta.remove("by");
+                }
+                Ok(meta)
             })
             .collect()
     }
@@ -100,7 +148,7 @@ impl Engine {
     /// settled into mentions, and what became of each handle.
     fn posting(&self, state: &State, caller: &Caller, body: &Value) -> Answer<(String, Value, Vec<Value>)> {
         let text = body["text"].as_str().unwrap_or_default();
-        let attachments = self.attachments(&body["attachments"])?;
+        let attachments = self.attachments(state, caller, &body["attachments"])?;
         checked_text(text, attachments.len())?;
         let labels = new_labels(&body["labels"])?;
         let (channel, re, reply_to, thread) = match (body["channel"].as_str(), body["re"].as_str()) {
@@ -132,6 +180,7 @@ impl Engine {
         if !labels.is_empty() {
             require(state, caller, "label", &channel)?;
         }
+        asked(state, caller, &channel, re, &labels, text, attachments.len())?;
         checked_blocks(self, state, text)?;
         let (text, mentions) = settled(state, caller, text);
         let payload = json!({
@@ -170,10 +219,10 @@ impl Engine {
     }
 
     /// One write keeps a reply and its copy in the channel in step.
-    pub(super) fn reply_with_copy(&self, caller: &Caller, id: &str, text: &str) -> Answer<u64> {
+    pub(super) fn reply_with_copy(&self, caller: &Caller, id: &str, text: &str, attachments: &[String]) -> Answer<u64> {
         let mut state = self.lock();
-        let (channel, reply, _) = self.posting(&state, caller, &json!({ "re": id, "text": text }))?;
-        let (_, mut copy, _) = self.posting(&state, caller, &json!({ "channel": channel, "text": text }))?;
+        let (channel, reply, _) = self.posting(&state, caller, &json!({ "re": id, "text": text, "attachments": attachments }))?;
+        let (_, mut copy, _) = self.posting(&state, caller, &json!({ "channel": channel, "text": text, "attachments": attachments }))?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let reply_id = state.head() + events.len() as u64 + 1;
         copy["thread"] = json!((reply_id + 1).to_string());
@@ -211,6 +260,9 @@ impl Engine {
         let mut state = self.lock();
         let m = self.own(&state, caller, id, &body["revision"], "edit")?;
         let text = body["text"].as_str().unwrap_or_default();
+        if m.re.is_some() {
+            asked(&state, caller, &m.channel, m.re, &BTreeMap::new(), text, m.attachments.len())?;
+        }
         checked_text(text, m.attachments.len())?;
         checked_blocks(self, &state, text)?;
         let (text, mentions) = settled(&state, caller, text);
@@ -265,6 +317,12 @@ impl Engine {
         }
         let set = new_labels(&body["set"])?;
         let unset: Vec<String> = body["unset"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        if set.contains_key(ASK_LABEL) || unset.iter().any(|k| k == ASK_LABEL) {
+            return Err(BoardError::new(400, "reserved_label", format!("{ASK_LABEL} is set when a card is posted, and never after")));
+        }
+        if state.owner_only(m) && state.messages.get(&m.root()).is_some_and(|r| r.labels.get(ASK_LABEL).is_some_and(|k| k == "secret")) {
+            return Err(BoardError::new(403, "secret_card", "A secret card's thread takes no labels."));
+        }
         if let Some(bad) = unset.iter().find(|k| k.starts_with("board.")) {
             return Err(BoardError::new(400, "reserved_label", format!("{bad}: labels under board. are the board's own")));
         }
@@ -873,7 +931,6 @@ impl Engine {
     /// `GET /tasks`: tasks oldest first, each as its thread's summary. Open ones unless `state` says otherwise.
     pub fn tasks(&self, caller: &Caller, query: &Value, labels: &[String]) -> Answer {
         let state = self.lock();
-        let access = state.caller_access(caller);
         let latest = matches!(query["latest"].as_str(), Some("true" | "1"));
         if latest && query.get("after").is_some() {
             return Err(BoardError::bad("latest reads the last active tasks: it takes no after"));
@@ -891,7 +948,7 @@ impl Engine {
         let mut roots: Vec<&Message> = state
             .messages
             .values()
-            .filter(|m| m.id > after && access.can("read", &m.channel))
+            .filter(|m| m.id > after && state.sees(caller, m))
             .filter(|m| m.task.as_ref().is_some_and(|t| wanted.contains(&t.state.as_str())))
             .filter(|m| matcher.matches(m, &state))
             .filter(|m| {
@@ -1077,6 +1134,20 @@ impl Engine {
     }
 
     pub fn upload(&self, caller: &Caller, data: &[u8], name: Option<&str>, kind: Option<&str>) -> Answer {
+        self.store_attachment(caller, data.len() as u64, name, kind, |path| std::fs::write(path, data))
+    }
+
+    /// Attaches a file from this machine's disk, copied rather than read in, so a 100 MB
+    /// video never sits in memory. The app's composer attaches this way.
+    pub fn upload_file(&self, caller: &Caller, source: &std::path::Path, name: Option<&str>, kind: Option<&str>) -> Answer {
+        let meta = std::fs::metadata(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
+        if !meta.is_file() {
+            return Err(BoardError::bad(format!("{} is not a file", source.display())));
+        }
+        self.store_attachment(caller, meta.len(), name, kind, |path| std::fs::copy(source, path).map(|_| ()))
+    }
+
+    fn store_attachment(&self, caller: &Caller, size: u64, name: Option<&str>, kind: Option<&str>, write: impl FnOnce(&std::path::Path) -> std::io::Result<()>) -> Answer {
         let state = self.lock();
         let access = state.caller_access(caller);
         drop(state);
@@ -1086,16 +1157,31 @@ impl Engine {
         if name.is_some_and(|n| n.starts_with('.')) {
             return Err(BoardError::new(400, "invalid_attachment", "name: a file's name can't start with a dot, or it would download hidden"));
         }
-        if data.len() > super::engine::ATTACHMENT_MAX {
-            return Err(BoardError::new(413, "too_large", "an attachment is at most 4 MB"));
+        if size > super::engine::ATTACHMENT_MAX {
+            return Err(BoardError::new(413, "too_large", "an attachment is at most 100 MB"));
         }
         let id = access::secret()[..22].to_owned();
-        let meta = json!({ "id": id, "name": name.filter(|n| !n.is_empty()).unwrap_or("file").chars().take(255).collect::<String>(), "type": kind.unwrap_or("application/octet-stream"), "size": data.len() });
+        let meta = json!({ "id": id, "name": name.filter(|n| !n.is_empty()).unwrap_or("file").chars().take(255).collect::<String>(), "type": kind.unwrap_or("application/octet-stream"), "size": size });
         let dir = self.dir.join("attachments");
-        std::fs::write(dir.join(&id), data).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
-        crate::store::write_private_atomic(&dir.join(format!("{id}.json")), meta.to_string().as_bytes()).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
+        let unavailable = |e: std::io::Error| BoardError::new(503, "unavailable", e.to_string());
+        // Written under a temp name, so a copy cut short is never served as the file.
+        let partial = dir.join(format!("{id}.partial"));
+        write(&partial).map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            unavailable(e)
+        })?;
+        std::fs::rename(&partial, dir.join(&id)).map_err(unavailable)?;
+        let mut stored = meta.clone();
+        stored["by"] = json!(caller.principal.id);
+        crate::store::write_private_atomic(&dir.join(format!("{id}.json")), stored.to_string().as_bytes()).map_err(unavailable)?;
         self.changed([]);
         Ok(json!({ "attachment": meta }))
+    }
+
+    /// Where an attachment's bytes live, for a preview or a copy on this machine.
+    pub fn attachment_path(&self, id: &str) -> Option<std::path::PathBuf> {
+        self.attachment_meta(id)?;
+        Some(self.dir.join("attachments").join(id))
     }
 
     pub(super) fn attachment_meta(&self, id: &str) -> Option<Value> {
@@ -1105,18 +1191,32 @@ impl Engine {
         std::fs::read(self.dir.join("attachments").join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
 
-    /// An attachment's bytes, for a caller who reads a message carrying it, or the owner.
-    pub fn attachment(&self, caller: &Caller, id: &str) -> Answer<(Value, Vec<u8>)> {
+    /// Where an attachment's bytes are, for a caller who reads a message carrying it, or
+    /// the owner. Anyone else is told it does not exist.
+    pub fn attachment_file(&self, caller: &Caller, id: &str) -> Answer<std::path::PathBuf> {
         let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
-        let meta = self.attachment_meta(id).ok_or_else(missing)?;
+        self.attachment_meta(id).ok_or_else(missing)?;
         let state = self.lock();
         let access = state.caller_access(caller);
-        let readable = access.reads_all() || state.messages.values().any(|m| access.can("read", &m.channel) && m.attachments.iter().any(|a| a["id"] == id));
+        let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
+        let readable = state.messages.values().filter(holds).any(|m| state.sees(caller, m))
+            || (access.reads_all() && !state.messages.values().filter(holds).any(|m| state.owner_only(m)));
         drop(state);
         if !readable {
             return Err(missing());
         }
-        let bytes = std::fs::read(self.dir.join("attachments").join(id)).map_err(|_| missing())?;
+        Ok(self.dir.join("attachments").join(id))
+    }
+
+    /// An attachment's bytes, for a caller who reads a message carrying it, or the owner.
+    pub fn attachment(&self, caller: &Caller, id: &str) -> Answer<(Value, Vec<u8>)> {
+        let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+        let path = self.attachment_file(caller, id)?;
+        let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
+        let bytes = std::fs::read(path).map_err(|_| missing())?;
+        if let Some(meta) = meta.as_object_mut() {
+            meta.remove("by");
+        }
         Ok((meta, bytes))
     }
 

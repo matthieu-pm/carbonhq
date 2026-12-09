@@ -13,7 +13,9 @@
 /// The span is returned rather than just the query because [`applyMention`]
 /// needs to know what to replace — a mention can be anywhere in the line, so
 /// there is no "from the start" to rewrite from.
-type MentionSpan = {
+export type MentionSpan = {
+  /// The character that opened it: `@` unless the caller allowed others.
+  trigger: string;
   start: number;
   end: number;
   /// Everything after the `@`, up to the end of the token — not up to the
@@ -27,8 +29,9 @@ type MentionSpan = {
 /// this is its limit rather than one this picker adds.
 const SPACE = /\s/;
 
-/// The mention being typed, or `null` when the caret isn't in one.
-export function mentionSpan(text: string, caret: number): MentionSpan | null {
+/// The mention being typed, or `null` when the caret isn't in one. `triggers`
+/// lists the characters that may open one; the Board composer allows `#` too.
+export function mentionSpan(text: string, caret: number, triggers = "@"): MentionSpan | null {
   // A caret before the `@` is not inside the mention yet, and at 0 there is no
   // token behind it to be in.
   if (caret < 1 || caret > text.length) return null;
@@ -39,12 +42,12 @@ export function mentionSpan(text: string, caret: number): MentionSpan | null {
   // The walk stops at whitespace or the start of the line, so reaching an `@`
   // here proves it opens a word. That is the whole email guard: in
   // `me@example.com` the walk runs past the `@` to the `m` and fails this test.
-  if (text[start] !== "@") return null;
+  if (!text[start] || !triggers.includes(text[start])) return null;
 
   let end = caret;
   while (end < text.length && !SPACE.test(text[end])) end += 1;
 
-  return { start, end, query: text.slice(start + 1, end) };
+  return { trigger: text[start], start, end, query: text.slice(start + 1, end) };
 }
 
 /// Replaces the mention being typed with `path`.

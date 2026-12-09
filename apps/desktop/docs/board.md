@@ -56,7 +56,10 @@ Everything lives in `<home>/board/` (mode 0700).
   stores it, and a post answers what became of each handle.
 - **`access.json`** holds grants, registered schemas and client tokens (stored
   as SHA-256 hashes).
-- **`attachments/`** holds uploaded files, up to 4 MB each.
+- **`attachments/`** holds uploaded files, up to 100 MB each and ten to a
+  message, Board's own limits. Each file's `<id>.json` names its uploader
+  (`by`), which no view carries. A PDF attached from the app also gets
+  `<id>.preview.png`, its first page drawn by macOS's `sips`.
 - **Each worker run keeps its own claim** (epoch and token) in
   `automations.json`, so a restart still finishes the task with that claim. Its
   copy is dropped once settled, and never sent to the app.
@@ -100,6 +103,28 @@ public by default.
 - Hosted features answer `501` with Board's own codes: inbox, schedules,
   managed sync, watchers, sync and direct uploads.
 
+## Files and mentions
+
+- **The composer attaches through `board_attach`**, which copies a file off this
+  machine's disk (drop, paste, or the + menu). The HTTP route still takes Board's
+  4 MB inline uploads alone, and answers direct uploads `501`.
+- **A file is readable by its uploader until a post carries it**, then by whoever
+  reads that post. A post may name only files its author uploaded or can already
+  read, so a file in a private channel cannot be re-posted somewhere public by
+  someone who guessed its id.
+- **`/file` serves a Board file with its recorded type** only from an allowlist of
+  images, video, audio and PDF (`served_type`). Anything else goes out as
+  `application/octet-stream`, so an uploaded HTML file is never rendered.
+- **Mentions are markdown links**, `[Title](carbon://<kind>/<id>)`, with kinds
+  page, issue, task, thread, canvas, mcp, skill, session and atom
+  ([refs.rs](../src-tauri/src/board/refs.rs), [context.ts](../src/lib/board/context.ts)).
+  `#` in the composer searches them through `board_references`; `@` lists Atoms
+  first, then the same results. The Markdown sanitizer strips `carbon://`, so
+  `linkPages` rewrites a valid one to `#carbon-ref=` and the post row draws a chip
+  that opens the item. Any other client sees a plain link. An MCP server's id is
+  its source and name, `<source id>\n<name>`, the key of its Settings row, since
+  two files can each hold one of a name.
+
 ## The Atoms page
 
 **The Board is shown in the Atoms page's tabs** ([atoms.md](atoms.md)). Its
@@ -115,6 +140,23 @@ a restart brings it back. Held as component state, one thread showed in every
 tab on that view and was lost on switching view. The Board no longer keeps a
 tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
+
+**A link in a message opens in that Browser, never the system browser**
+(#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
+Markdown pipeline links all three; each is underlined, behind its service's
+mark ([linkMark.ts](../src/lib/linkMark.ts)), else the site's own
+`/favicon.ico`, else a link glyph. The favicon is asked of the site and never a
+lookup service, which would learn every link the reader has. Before
+`/favicon.ico` comes the icon the site declared, where Carbon's browser has
+shown one of its pages: Chromium reports a page's `<link rel="icon">` on its
+tab and keeps it in history, and `useKnownFavicon` holds those by origin. A
+site Carbon has never shown gets only `/favicon.ico`, since finding its declared
+icon means fetching the page. A click lights a new tab and shows the Browser;
+⌘-click or middle-click opens one unlit and the reader stays on the Board,
+through `browser_open`'s `background`. Anything but `http(s)` draws as text.
+The same renderer, `BoardMarkdown`, draws a task's description, result and
+history, and a PR or URL chip under a post is a link of the same kind only when
+its target is `http(s)`; otherwise it is a label nothing can click.
 
 [ui.rs](../src-tauri/src/board/ui.rs) answers the app's Board commands on the
 server. They read the board's current fold.
