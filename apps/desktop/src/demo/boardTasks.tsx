@@ -175,10 +175,10 @@ function Demo() {
                     ))}
                 </aside>
                 <main className="content-backdrop min-h-0 min-w-0 max-sm:row-span-full">
-                    <BoardView route={{ kind: "tasks" }} taskLooks={LOOKS}
+                    <BoardView route={{ kind: "tasks" }} atoms={[]} taskLooks={LOOKS}
                         overview={{ state: "on", channels: [], counts: { inbox: 3, threads: 2, mentions: 1, tasks: 6 } }}
                         onLink={({ kind, target }) => setOpened(`Opened ${kind} ${target}`)}
-                        refresh={() => {}} open={() => {}} onSettings={() => {}} onCreate={() => {}} channel={() => null} />
+                        refresh={() => {}} onSettings={() => {}} channel={() => null} />
                 </main>
             </div>
             {opened && <output className="fixed bottom-4 right-4 z-40 rounded-lg border border-border bg-popover px-3 py-2 text-ui">{opened}</output>}

@@ -4014,8 +4014,9 @@ function App() {
     }
   }
   const boardBody = activeBoardRoute && !settingsOpen ? <BoardView route={activeBoardRoute}
+    atoms={atoms.inventory?.atoms ?? []}
     overview={boardOverview.data} error={boardOverview.error} loading={boardOverview.loading} offline={boardOffline}
-    refresh={boardOverview.refresh} onSettings={() => { setSettingsTab("integrations"); openSettings(); }} open={pickBoard} onCreate={() => setCreatingBoardChannel(true)}
+    refresh={boardOverview.refresh} onSettings={() => { setSettingsTab("integrations"); openSettings(); }}
     onLink={openBoardLink} taskLooks={taskLooks}
     channel={(path) => {
       const channel = boardChannels.find((entry) => entry.path === path)

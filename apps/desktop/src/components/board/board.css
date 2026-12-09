@@ -119,9 +119,6 @@
   padding: 7px 8px;
   position: relative;
 }
-.board-stream .board-post:not(.board-post-selected):not(:hover):not(:focus-within) {
-  padding-inline: 0;
-}
 .board-stream .board-post-selected,
 .board-stream .board-post:hover,
 .board-stream .board-post:focus-within {

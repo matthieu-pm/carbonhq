@@ -11,8 +11,8 @@ const EMPTY_TASKS: BoardTask[] = [];
 
 type Props = {
     looks?: TaskLooks;
-    onOpenRun: (id: string) => void;
-    onOpenSession: (id: string) => void;
+    onOpenRun?: (id: string) => void;
+    onOpenSession?: (id: string) => void;
 };
 
 type DetailResult =
