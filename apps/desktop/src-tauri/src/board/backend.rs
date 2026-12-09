@@ -185,6 +185,8 @@ pub(crate) trait Board: Send + Sync {
     /// one that already is. Refuses `channel_not_private` for one anyone else made, wrote
     /// in or reads.
     async fn create_private_channel(&self, path: &str) -> Result<()>;
+    /// Whether `create_private_channel` would make or adopt `path`. Changes nothing.
+    async fn may_be_private(&self, path: &str) -> Result<bool>;
     /// Who besides the owner reads `path`, by name. Empty means private.
     async fn readers(&self, path: &str) -> Result<Vec<String>>;
     /// The board's newest cursor, where a new follow starts.
@@ -297,6 +299,10 @@ impl Board for Native {
     async fn create_private_channel(&self, path: &str) -> Result<()> {
         self.engine.create_private_channel(&self.caller, path).map_err(refused)?;
         Ok(())
+    }
+
+    async fn may_be_private(&self, path: &str) -> Result<bool> {
+        Ok(self.engine.may_be_private(path))
     }
 
     async fn readers(&self, path: &str) -> Result<Vec<String>> {

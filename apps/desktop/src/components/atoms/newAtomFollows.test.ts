@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardChannel, BoardOverview } from "@/lib/board/types";
-import { BOARD_FOLLOW_MODES, boardStep, followsToSave, hasBoardStep, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, sharedPicks, toggleChannel } from "./newAtomFollows";
+import { BOARD_FOLLOW_MODES, boardStep, followsToSave, hasBoardStep, identityNotice, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, pickedIn, sharedPicks, toggleChannel } from "./newAtomFollows";
 
 const counts = { inbox: 0, threads: 0, mentions: 0, tasks: 0 };
 const channel = (path: string, shared = false): BoardChannel => ({ path, shared, readers: shared ? ["Grace"] : [], unread: 0, followers: [] });
@@ -34,6 +34,29 @@ describe("the Board step's state", () => {
     expect(boardStep(on(), null)).toEqual({
       state: "empty", notice: "Board has no channels yet. You can add channels from the Atom's panel later.",
     });
+  });
+
+  it("leaves out the channel the new Atom will hold, and nothing else", () => {
+    const overview = on(channel("atoms/scout"), channel("atoms/rover"), channel("dev"));
+    const paths = (own: string | null) => {
+      const step = boardStep(overview, null, own);
+      return step.state === "ready" ? step.channels.map((c) => c.path) : [];
+    };
+    expect(paths("atoms/scout")).toEqual(["atoms/rover", "dev"]);
+    // Scout is taken by another Atom, so this one gets a suffix and atoms/scout stays.
+    expect(paths("atoms/scout-2")).toEqual(["atoms/scout", "atoms/rover", "dev"]);
+    expect(paths(null)).toEqual(["atoms/scout", "atoms/rover", "dev"]);
+    expect(boardStep(on(channel("atoms/scout")), null, "atoms/scout").state).toBe("empty");
+  });
+
+  it("puts a failed Board read on step one, and says nothing when Board is off", () => {
+    expect(identityNotice(undefined, "Board isn't running.")).toBe(
+      "Couldn't read Board's channels: Board isn't running. You can add channels from the Atom's panel later.",
+    );
+    expect(identityNotice({ state: "error", detail: "Disk full.", channels: [], counts }, null)).toMatch(/Disk full/);
+    expect(identityNotice({ state: "off", channels: [], counts }, null)).toBeNull();
+    expect(identityNotice(on(), null)).toBeNull();
+    expect(identityNotice(undefined, null)).toBeNull();
   });
 
   it("keeps showing channels it read when a refresh fails", () => {
@@ -90,6 +113,12 @@ describe("what Create sends", () => {
       { channel: "ops", mode: "thread" },
     ]);
     expect(followsToSave(["dev"], NEW_FOLLOW_MODE, ready)).toEqual([{ channel: "dev", mode: "all" }]);
+  });
+
+  it("drops a pick that became the Atom's own channel", () => {
+    const step = boardStep(on(channel("atoms/scout"), channel("dev")), null, "atoms/scout");
+    expect(pickedIn(step, ["atoms/scout", "dev"])).toEqual(["dev"]);
+    expect(followsToSave(["atoms/scout", "dev"], "all", step)).toEqual([{ channel: "dev", mode: "all" }]);
   });
 
   it("sends none when nothing was picked or the step had nothing to offer", () => {

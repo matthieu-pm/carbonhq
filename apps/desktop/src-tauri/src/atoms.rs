@@ -90,6 +90,11 @@ pub(crate) struct AtomBoard {
     follows: Vec<String>,
     #[serde(default)]
     follow_modes: BTreeMap<String, BoardFollowMode>,
+    /// When each follow began. A followed channel's listener is shared and may
+    /// still be draining a backlog, so a message older than this never wakes the
+    /// Atom. Follows from before this field have no entry and take everything.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    follow_since: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +112,7 @@ fn yes() -> bool {
 
 impl Default for AtomBoard {
     fn default() -> Self {
-        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new() }
+        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_since: BTreeMap::new() }
     }
 }
 
@@ -121,12 +126,24 @@ impl AtomBoard {
         if !follow {
             self.follows.retain(|c| c != &channel);
             self.follow_modes.remove(&channel);
+            self.follow_since.remove(&channel);
         } else if self.follow_mode(&channel).is_none() {
             ensure!(self.follows.len() < 20, "An Atom follows 20 channels at most.");
             self.follow_modes.insert(channel.clone(), BoardFollowMode::All);
+            self.follow_since.insert(channel.clone(), crate::board::engine::now());
             self.follows.push(channel);
         }
         Ok(())
+    }
+
+    /// Whether `created_at` was posted in `channel` before this Atom followed
+    /// it. An unreadable time counts as after, so a message is never lost to one.
+    fn predates_follow(&self, channel: &str, created_at: Option<&str>) -> bool {
+        let at = |t: &str| DateTime::parse_from_rfc3339(t).ok();
+        match (self.follow_since.get(channel).and_then(|t| at(t)), created_at.and_then(at)) {
+            (Some(since), Some(posted)) => posted < since,
+            _ => false,
+        }
     }
 
     /// Makes `channel` the Atom's own. A follow of it goes, since its own
@@ -137,6 +154,7 @@ impl AtomBoard {
         self.on = Some(on.to_owned());
         self.follows.retain(|c| c != channel);
         self.follow_modes.remove(channel);
+        self.follow_since.remove(channel);
     }
 
     /// A new Atom's Board side with the follows picked as it was made, each
@@ -556,6 +574,17 @@ async fn deliver(session_id: &str, prompt: &str, from: &str, id: &str) -> Result
     Ok(())
 }
 
+/// `name`, or `name 2`, `name 3`… when another Atom already has it.
+fn unique_name(atoms: &[Atom], name: &str) -> String {
+    let mut out = name.to_owned();
+    let mut n = 2;
+    while atoms.iter().any(|a| a.name == out) {
+        out = format!("{name} {n}");
+        n += 1;
+    }
+    out
+}
+
 async fn create_atom(service: &Service, name: String, look: String, harness: Harness, follows: &[NewFollow]) -> Result<Atom> {
     let name = name.trim();
     ensure!(!name.is_empty() && !name.chars().any(char::is_control), "Enter a name on one line.");
@@ -579,11 +608,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         board,
     };
     service.update(|s| {
-        let mut n = 2;
-        while s.atoms.iter().any(|a| a.name == atom.name) {
-            atom.name = format!("{name} {n}");
-            n += 1;
-        }
+        atom.name = unique_name(&s.atoms, name);
         s.atoms.push(atom.clone());
         Ok(())
     }).await?;
@@ -976,6 +1001,15 @@ pub(crate) async fn create(name: Option<String>, look: Option<String>, harness: 
     let name = name.unwrap_or_else(|| "New Atom".into());
     let look = look.unwrap_or_else(|| format!("auto-{}", Uuid::new_v4()));
     Ok(create_atom(service()?, name, look, harness, &follows.unwrap_or_default()).await?.id)
+}
+
+/// The private Board channel an Atom named `name` would be given if created
+/// now, so New Atom can leave it out of the channels to follow.
+pub(crate) async fn own_channel(name: String) -> Result<Option<String>, Fail> {
+    let service = service()?;
+    let name = unique_name(&service.state.lock().await.atoms, name.trim());
+    let subjects = subjects(service).await;
+    Ok(board::own_channel_for(&subjects, &name).await?)
 }
 
 /// Renames by rewriting `AGENTS.md`'s heading, the one place the name is read from.

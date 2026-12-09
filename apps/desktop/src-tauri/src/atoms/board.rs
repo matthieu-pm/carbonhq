@@ -317,6 +317,9 @@ fn recipients<'a>(subjects: &'a [Subject], on: &str, me: &Me, channel: &str, mes
         .filter(|s| s.board.enabled)
         .filter_map(|s| {
             let own = channel_on(s, on) == Some(channel);
+            if !own && s.board.predates_follow(channel, message.created_at.as_deref()) {
+                return None;
+            }
             let mode = s.board.follow_mode(channel);
             let profile = profile(s, Some(on));
             match (own, mode) {
@@ -601,6 +604,26 @@ async fn ensure_channels(backend: &dyn Board, subjects: &mut [Subject], on: &str
         }
     }
     changed
+}
+
+/// The channel `ensure_channels` would give a new Atom named `name`, joining
+/// `subjects`, worked out without making anything. `None` when it would find none.
+async fn prospective_channel(backend: &dyn Board, subjects: &[Subject], name: &str, on: &str) -> Result<Option<String>> {
+    let mut taken: HashSet<String> = subjects.iter().filter_map(|s| channel_on(s, on).map(str::to_owned)).collect();
+    for _ in 0..ADOPT_TRIES {
+        let wanted = wanted_channel(name, None, &taken);
+        if backend.may_be_private(&wanted).await? {
+            return Ok(Some(wanted));
+        }
+        taken.insert(wanted);
+    }
+    Ok(None)
+}
+
+/// [`prospective_channel`] on Carbon Board, or `None` while it is down.
+pub(super) async fn own_channel_for(subjects: &[Subject], name: &str) -> Result<Option<String>> {
+    let Some(backend) = backend() else { return Ok(None) };
+    prospective_channel(backend.as_ref(), subjects, name, ON).await
 }
 
 /// Makes `channel` private to the user, or adopts it where Board says that is
@@ -1430,6 +1453,66 @@ mod tests {
             woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
         }
         assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a"], vec![], vec!["a", "b"], vec!["a"]]);
+    }
+
+    #[tokio::test]
+    async fn the_channel_new_atom_hides_is_the_one_the_atom_then_gets() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        // Predicted, then made for real, so the two can never disagree.
+        async fn check(b: &dyn Board, roster: &[Subject], name: &str, expected: &str) {
+            assert_eq!(prospective_channel(b, roster, name, ON).await.unwrap().as_deref(), Some(expected));
+            let mut all = roster.to_vec();
+            all.push(Subject::test("new", name));
+            let made = ensure_channels(b, &mut all, ON).await;
+            assert_eq!(made.last().unwrap().1, Ok(expected.to_owned()));
+        }
+
+        // An unowned, owner-private atoms/scout is adopted, so it is the one to hide.
+        s.say("atoms/scout", "left from an old Scout");
+        check(b, &[], "Scout", "atoms/scout").await;
+
+        // Held by another Atom: the new one gets a suffix, and atoms/scout stays followable.
+        let mut held = Subject::test("old", "Scout");
+        held.board.channel = Some("atoms/scout".into());
+        held.board.on = Some(ON.into());
+        check(b, &[held.clone()], "Scout", "atoms/scout-2").await;
+
+        // Someone else reads atoms/rover, so it is never adopted and stays followable.
+        s.say("atoms/rover", "shared");
+        grace(&s);
+        grant(&s, "atoms/rover", &["read"]);
+        assert!(!b.may_be_private("atoms/rover").await.unwrap());
+        check(b, &[], "Rover", "atoms/rover-2").await;
+    }
+
+    #[tokio::test]
+    async fn an_atom_joining_a_channel_mid_backlog_wakes_only_on_what_follows() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let me = super::me(b);
+        let follow = Follow::Channel("dev".into());
+        let pause = || tokio::time::sleep(Duration::from_millis(5));
+        // Buildie followed dev long ago; its listener's cursor sits before this.
+        let mut subjects = vec![subject("a", "Buildie", None, &["dev"])];
+        subjects[0].board.follow_modes.insert("dev".into(), BoardFollowMode::All);
+        let start = b.head().await.unwrap();
+        s.say("dev", "Queued while the listener was down");
+        s.say("dev", "Also queued, mentions @ada/newbie");
+        pause().await;
+
+        let mut newbie = Subject::test("n", "Newbie");
+        newbie.board.set_follow("dev".into(), true).unwrap();
+        subjects.push(newbie);
+        pause().await;
+        s.say("dev", "First message after Newbie followed");
+
+        let mut woke = Vec::new();
+        for event in tail(b, "dev", &start).await {
+            let deliveries = plan(&subjects, ON, &me, &follow, &event, &BTreeSet::new());
+            woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
+        }
+        assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a", "n"]]);
     }
 
     #[tokio::test]

@@ -44,11 +44,14 @@ export type BoardStep =
 
 const LATER = "You can add channels from the Atom's panel later.";
 
-export function boardStep(overview: BoardOverview | undefined, error: string | null): BoardStep {
+/**
+ * What the step offers. `own` is the channel the server will give the new Atom
+ * (`atom_own_channel`), left out since that one is always followed.
+ */
+export function boardStep(overview: BoardOverview | undefined, error: string | null, own?: string | null): BoardStep {
   if (overview?.state === "on") {
-    return overview.channels.length
-      ? { state: "ready", channels: overview.channels.map(({ path, shared }) => ({ path, shared })) }
-      : { state: "empty", notice: `Board has no channels yet. ${LATER}` };
+    const channels = overview.channels.filter((c) => c.path !== own).map(({ path, shared }) => ({ path, shared }));
+    return channels.length ? { state: "ready", channels } : { state: "empty", notice: `Board has no channels yet. ${LATER}` };
   }
   if (overview?.state === "off") return { state: "unavailable", notice: `Carbon Board is off on this server. ${LATER}` };
   const detail = overview?.detail ?? error;
@@ -56,6 +59,23 @@ export function boardStep(overview: BoardOverview | undefined, error: string | n
     return { state: "unavailable", notice: `Couldn't read Board's channels${detail ? `: ${detail.replace(/\.$/, "")}` : ""}. ${LATER}` };
   }
   return { state: "loading" };
+}
+
+/**
+ * The note step one shows when Board couldn't be read, since without a Board
+ * step it would be seen nowhere. Board switched off says nothing.
+ */
+export function identityNotice(overview: BoardOverview | undefined, error: string | null): string | null {
+  if (overview?.state === "on" || overview?.state === "off") return null;
+  const step = boardStep(overview, error);
+  return step.state === "unavailable" ? step.notice : null;
+}
+
+/** Picks the step still lists: a pick can vanish when Board stops answering, or becomes the Atom's own. */
+export function pickedIn(step: BoardStep, picked: readonly string[]): string[] {
+  if (step.state !== "ready") return [];
+  const listed = new Set(step.channels.map((c) => c.path));
+  return picked.filter((c) => listed.has(c));
 }
 
 /** Channels whose path holds every word typed, case aside. */
@@ -69,5 +89,5 @@ export function matchChannels<T extends { path: string }>(channels: readonly T[]
  * channel as the panel stores it, and only while the step could offer them.
  */
 export function followsToSave(channels: readonly string[], mode: BoardFollowMode, step: BoardStep): NewFollow[] {
-  return step.state === "ready" ? channels.map((channel) => ({ channel, mode })) : [];
+  return pickedIn(step, channels).map((channel) => ({ channel, mode }));
 }
