@@ -144,7 +144,7 @@ type Item = {
 /// A tab of another conversation in this row: the Atoms page's Atom and task
 /// tabs around the one on screen. Numbered and stepped with the row's own tabs;
 /// dragging one moves it among the conversations, never among this one's views.
-export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close"> & { key: string };
+export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close"> & { key: string; active?: boolean };
 
 /// The conversations sharing the row: those drawn before this one's tabs and
 /// those after, and where a dragged one lands, as an index into
@@ -180,6 +180,7 @@ export default function ViewTabs({
   stepChords = true,
   siblings,
   chatIcon,
+  hideChat = false,
   closeChat,
   fullTools, availableTools, openTool, restoreTool, closeTool, fullTerminals, closeTerminal,
 }: {
@@ -205,6 +206,7 @@ export default function ViewTabs({
   /// The chat tab's own mark and close, where it stands for a conversation
   /// rather than for this session's chat view: an Atom, or a task on its page.
   chatIcon?: React.ReactNode;
+  hideChat?: boolean;
   closeChat?: () => void;
   fullTools: PanelTab[];
   fullTerminals: TerminalTab[];
@@ -282,7 +284,7 @@ export default function ViewTabs({
   useHotkey("browser.newTab", newTab, { enabled: active });
 
   const present: Item[] = [
-    {
+    ...(!hideChat ? [{
       key: "chat",
       icon:
         working && tab !== "chat" ? (
@@ -295,7 +297,7 @@ export default function ViewTabs({
       pick: () => onChange("chat"),
       close: closeChat,
       rename,
-    },
+    }] : []),
     ...(extraTab ? [extraTab] : []),
     ...openNewTabs.map((view) => ({
       key: view,
@@ -408,7 +410,7 @@ export default function ViewTabs({
   }
   orders.set(sessionId, order);
   const items = order.map((key) => byKey.get(key)!);
-  const asItem = (tab: SiblingTab): Item => ({ ...tab, key: `conv:${tab.key}`, active: false, sibling: true });
+  const asItem = (tab: SiblingTab): Item => ({ ...tab, key: `conv:${tab.key}`, active: !!tab.active, sibling: true });
   const before = (siblings?.before ?? []).map(asItem);
   const row = [...before, ...items, ...(siblings?.after ?? []).map(asItem)];
 
@@ -445,7 +447,7 @@ export default function ViewTabs({
     const { keys, at } = lastRow.current;
     const near = [...keys.slice(0, Math.max(at, 0)).reverse(), ...keys.slice(at + 1)];
     const heir = near.map((key) => own.find((item) => item.key === key)).find(Boolean);
-    (heir ?? own[0])?.pick();
+    (heir ?? own[0] ?? row.find((item) => item.sibling))?.pick();
   });
 
   // ⌘1–⌘8 by position and ⌘9 the last, every browser's numbering, across
@@ -496,7 +498,7 @@ export default function ViewTabs({
     if (item.sibling || item.key === "chat") return item.close?.();
     const at = own.indexOf(item);
     const last = item.key.startsWith("file:") && files.length === 1;
-    if (item.active && !last) (own[at - 1] ?? own[at + 1])?.pick();
+    if (item.active && !last) (own[at - 1] ?? own[at + 1] ?? before.at(-1))?.pick();
     item.close?.();
     markClosedSlot(sessionId, item.key, at);
   };

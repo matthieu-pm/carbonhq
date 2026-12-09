@@ -112,3 +112,5 @@ export { DownloadOutline18 } from "./DownloadOutline18";
 export { GripDotsVerticalOutline18 } from "./GripDotsVerticalOutline18";
 export { DotsOutline18 } from "./DotsOutline18";
 export { ArrowDownOutline18 } from "./ArrowDownOutline18";
+export { Thread } from "./Thread";
+export { MsgWriting } from "./MsgWriting";
