@@ -235,7 +235,7 @@
 
 .board-task-list-row {
     display: grid;
-    grid-template-columns: auto minmax(3rem, 3.8ch) minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(2.375rem, 3.8ch) minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
     min-height: 40px;
@@ -280,7 +280,7 @@
 
 .board-task-detail h2 {
     margin: 16px 0;
-    font-size: var(--fs-heading, 1.125rem);
+    font-size: calc(var(--fs-ui, 0.8125rem) + 5px);
     font-weight: 650;
     line-height: 1.3;
 }

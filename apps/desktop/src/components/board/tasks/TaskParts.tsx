@@ -71,11 +71,11 @@ export function TaskLabels({ labels }: { labels: BoardTask["labels"] }) {
 }
 
 export function TaskLease({ endsAt, now }: { endsAt: string; now: number }) {
-    const ends = Date.parse(endsAt);
-    const seconds = Math.ceil((ends - now) / 1000);
-    const label = !Number.isFinite(ends)
+    const remaining = Date.parse(endsAt) - now;
+    const seconds = Math.floor(remaining / 1000);
+    const label = !Number.isFinite(remaining)
         ? "Lease time unavailable"
-        : seconds <= 0
+        : remaining <= 0
             ? "Lease expired"
             : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
     return (
@@ -88,16 +88,18 @@ export function TaskLease({ endsAt, now }: { endsAt: string; now: number }) {
     );
 }
 
-export function TaskRelationsSummary({ task }: { task: BoardTask }) {
-    const waiting = task.state === "blocked" && task.blockedBy.length > 0;
+export function TaskRelationsSummary({ task, tasks }: { task: BoardTask; tasks: ReadonlyMap<string, BoardTask> }) {
+    const waiting = task.state === "blocked"
+        ? task.blockedBy.filter(id => tasks.get(id)?.state !== "done")
+        : [];
     return (
-        <>
+        <span className="board-task-card-extra text-muted-foreground empty:hidden">
             {task.heldReason && (
                 <span className="board-task-inline"><TaskStateIcon state="blocked" />{task.heldReason}</span>
             )}
-            {waiting && (
+            {waiting.length > 0 && (
                 <span className="board-task-inline"><Link2 aria-hidden className="board-task-icon" />
-                    Waits on {task.blockedBy.map(taskNumber).join(" and ")}
+                    Waits on {waiting.map(taskNumber).join(" and ")}
                 </span>
             )}
             {task.blocks.length > 0 && (
@@ -105,6 +107,6 @@ export function TaskRelationsSummary({ task }: { task: BoardTask }) {
                     Blocks {task.blocks.map(taskNumber).join(" and ")}
                 </span>
             )}
-        </>
+        </span>
     );
 }

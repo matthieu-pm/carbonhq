@@ -66,8 +66,9 @@ function ClaimIcon({ task, looks }: { task: BoardTask; looks: TaskLooks }) {
     return <TaskPersonIcon name={name} look={looks.get(actor)} />;
 }
 
-function BoardCard({ task, looks, now, onClick }: {
+function BoardCard({ task, tasks, looks, now, onClick }: {
     task: BoardTask;
+    tasks: ReadonlyMap<string, BoardTask>;
     looks: TaskLooks;
     now: number;
     onClick: () => void;
@@ -92,9 +93,7 @@ function BoardCard({ task, looks, now, onClick }: {
                     <TaskLease endsAt={claim.leaseEndsAt} now={now} />
                 </span>
             )}
-            {(task.blocks.length > 0 || (task.state === "blocked" && (task.heldReason || task.blockedBy.length > 0))) && (
-                <span className="board-task-card-extra text-muted-foreground"><TaskRelationsSummary task={task} /></span>
-            )}
+            <TaskRelationsSummary task={task} tasks={tasks} />
             {task.result && <span className="board-task-card-extra line-clamp-2 text-muted-foreground">{task.result}</span>}
         </button>
     );
@@ -239,7 +238,7 @@ export default function TasksView({
                                                 <TaskStateIcon state={state} />{TASK_STATES[state]}
                                                 <span className="text-muted-foreground">{groups[state].length}</span>
                                             </h2>
-                                            {groups[state].map(task => <BoardCard key={task.id} task={task} looks={looks} now={now} onClick={() => select(task.id)} />)}
+                                            {groups[state].map(task => <BoardCard key={task.id} task={task} tasks={options.tasks} looks={looks} now={now} onClick={() => select(task.id)} />)}
                                         </>
                                     ) : (
                                         <>
@@ -259,7 +258,7 @@ export default function TasksView({
                     )}
                 </div>
                 {selected && (
-                    <TaskDetail key={selected.id} task={currentDetail?.task ?? selected} tasks={options.tasks} looks={looks} now={now}
+                    <TaskDetail key={selected.id} task={selected} tasks={options.tasks} looks={looks} now={now}
                         history={currentDetail?.history} historyLoading={historyLoading} historyError={historyError}
                         onClose={() => onSelectTask(null)} onSelectTask={select}
                         onAction={onAction} onOpenRun={onOpenRun} onOpenSession={onOpenSession} />

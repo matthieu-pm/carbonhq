@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleDashed, Link2, MessageCircle, RotateCcw, Undo2, X } from "lucide-react";
 
 import { CirclePlayOutline12 } from "@/components/icons/nucleo";
@@ -62,9 +62,10 @@ export default function TaskDetail({
     task, tasks, looks, now, history, historyLoading, historyError,
     onClose, onSelectTask, onAction, onOpenRun, onOpenSession,
 }: Props) {
+    const heading = useRef<HTMLHeadingElement>(null);
+    useEffect(() => { heading.current?.focus(); }, []);
     const [pending, setPending] = useState<TaskAction | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
-    const [completedAction, setCompletedAction] = useState<{ action: TaskAction; task: BoardTask } | null>(null);
     const held = task.state === "blocked" && !!task.heldReason;
     const claim = task.state === "claimed" ? task.claim : undefined;
     const runId = task.runId;
@@ -77,20 +78,12 @@ export default function TaskDetail({
         setActionError(null);
         try {
             await onAction(action, task);
-            setCompletedAction({ action, task });
         } catch (error) {
             setActionError(String(error instanceof Error ? error.message : error));
         } finally {
             setPending(null);
         }
     };
-    const locked = pending !== null || (
-        completedAction?.task.state === task.state &&
-        completedAction.task.heldReason === task.heldReason &&
-        completedAction.task.runId === runId &&
-        completedAction.task.claim?.actor === task.claim?.actor &&
-        completedAction.task.claim?.leaseEndsAt === task.claim?.leaseEndsAt
-    );
 
     return (
         <aside className="board-task-detail" aria-label="Task detail">
@@ -106,19 +99,19 @@ export default function TaskDetail({
                     <TooltipContent>Close task detail</TooltipContent>
                 </Tooltip>
             </div>
-            <h2>{task.title}</h2>
+            <h2 ref={heading} tabIndex={-1} className="outline-none">{task.title}</h2>
             <div className="board-task-actions">
                 {claim && (
-                    <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => void act("release")}>
+                    <Button type="button" size="sm" variant="outline" disabled={pending !== null} onClick={() => void act("release")}>
                         <Undo2 />Release
                     </Button>
                 )}
                 {held && (
                     <>
-                        {runId && <Button type="button" size="sm" disabled={locked} onClick={() => void act("retry")}>
+                        {runId && <Button type="button" size="sm" disabled={pending !== null} onClick={() => void act("retry")}>
                             <RotateCcw />Retry task
                         </Button>}
-                        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => void act("unblock")}>Unblock</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={pending !== null || !runId} onClick={() => void act("unblock")}>Unblock</Button>
                     </>
                 )}
                 {runId && onOpenRun && (
@@ -136,13 +129,13 @@ export default function TaskDetail({
             {held && (
                 <div className="board-task-notice">
                     <TaskStateIcon state="blocked" />
-                    <p>{runId ? "Stop held this task so nobody redoes it. Retry gives it back to the next free worker." : "This task is held. Unblock it to make it available to workers again."}</p>
+                    <p>{runId ? "Stop held this task so nobody redoes it. Retry gives it back to the next free worker." : "This task is held. The stopped run is unavailable."}</p>
                 </div>
             )}
             <dl className="board-task-properties">
                 <Property label="State">
                     <span className="board-task-chip board-task-inline"><TaskStateIcon state={task.state} />{TASK_STATES[task.state]}</span>
-                    {held && <span className="ml-2 text-muted-foreground">Held until you {runId ? "retry it" : "unblock it"}</span>}
+                    {held && runId && <span className="ml-2 text-muted-foreground">Held until you retry it</span>}
                 </Property>
                 {claim && (
                     <>
@@ -166,7 +159,7 @@ export default function TaskDetail({
                 <Property label="Created">
                     <span className="board-task-inline">
                         <TaskPersonIcon name={by.name} look={looks.get(by.id)} />
-                        {by.name} · <time dateTime={task.createdAt}>{relativeTime(task.createdAt)} ago</time>
+                        {by.name} · <time dateTime={task.createdAt}>{relativeTime(task.createdAt)}</time>
                     </span>
                 </Property>
             </dl>

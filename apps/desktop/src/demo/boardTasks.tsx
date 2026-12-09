@@ -1,10 +1,11 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AtSign, BookOpen, Hash, House, Inbox, Layers, ListTodo, Plus, Search, Settings, Terminal } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
-import TasksView from "@/components/board/tasks/TasksView";
-import type { TaskAction } from "@/components/board/tasks/TaskDetail";
+import BoardTasksView from "@/components/board/tasks/BoardTasksView";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { BoardAuthor, BoardPost, BoardTask } from "@/lib/board/types";
@@ -79,32 +80,46 @@ function exampleHistory(task: BoardTask) {
     }
 }
 
-function Demo() {
-    const [tasks, setTasks] = useState(exampleTasks);
-    const [selectedId, select] = useState<string | null>(null);
-    const [entries, setEntries] = useState<Record<string, BoardPost[]>>({});
-    const [opened, setOpened] = useState("");
-    const selected = tasks.find(candidate => candidate.id === selectedId);
-    const detail = selected && { task: selected, history: entries[selected.id] ?? exampleHistory(selected) };
+let tasks = exampleTasks();
+const history = new Map<string, BoardPost[]>();
 
-    const act = async (action: TaskAction, task: BoardTask) => {
-        setTasks(items => items.map(item => {
-            if (item.id !== task.id) return item;
-            const waits = item.blockedBy.some(id => items.find(prerequisite => prerequisite.id === id)?.state !== "done");
-            return { ...item, state: waits ? "blocked" : "ready", claim: undefined, heldReason: undefined };
-        }));
-        const summary = action === "retry" ? "Task retried" : action === "unblock" ? "Task unblocked" : "Claim released";
-        setEntries(history => ({
-            ...history,
-            [task.id]: [...(history[task.id] ?? exampleHistory(task)), post(task, String(Date.now()), summary, 0)],
-        }));
-    };
+mockIPC(async (command, payload) => {
+    if (command !== "server_invoke" || !payload || typeof payload !== "object" || !("cmd" in payload)) {
+        throw new Error("This command is unavailable in the Tasks demo.");
+    }
+    const { cmd } = payload;
+    const args = "args" in payload ? payload.args : undefined;
+    if (cmd === "board_tasks") return [...tasks];
+    if (!args || typeof args !== "object" || !("id" in args)) throw new Error("A task id is required.");
+
+    const task = tasks.find(item => cmd === "board_retry_task" ? item.runId === args.id : item.id === args.id);
+    if (!task) throw new Error("Task unavailable.");
+    const entries = history.get(task.id) ?? exampleHistory(task);
+    if (cmd === "board_task") return { task, history: entries };
+
+    const held = task.state === "blocked" && task.heldReason;
+    let summary: string;
+    if (cmd === "board_release_task" && task.state === "claimed") summary = "Claim released";
+    else if (cmd === "board_retry_task" && held) summary = "Task retried";
+    else throw new Error("This action is unavailable for the current task.");
+
+    const waits = task.blockedBy.some(id => tasks.find(item => item.id === id)?.state !== "done");
+    tasks = tasks.map(item => item === task
+        ? { ...item, state: waits ? "blocked" : "ready", claim: undefined, heldReason: undefined }
+        : item);
+    history.set(task.id, [...entries, post(task, crypto.randomUUID(), summary, 0)]);
+    await emit("board_changed", { channels: [task.channel] });
+    return null;
+}, { shouldMockEvents: true });
+
+function Demo() {
+    const [opened, setOpened] = useState("");
 
     return (
         <TooltipProvider>
             <div className="grid h-dvh min-h-0 grid-cols-[52px_240px_minmax(0,1fr)] grid-rows-[40px_minmax(0,1fr)] bg-background max-lg:grid-cols-[40px_190px_minmax(0,1fr)] max-sm:grid-cols-[minmax(0,1fr)]">
                 <header className="col-span-full flex items-end gap-3 bg-sidebar text-ui max-sm:hidden">
-                    <div aria-hidden className="mr-auto flex h-full w-[288px] shrink-0 items-center gap-2 pl-3 max-lg:w-[226px]">
+                    <div aria-hidden className="flex h-full w-[288px] shrink-0 items-center gap-2 pl-3 max-lg:w-[226px]">
                         <span className="size-3 rounded-full bg-[#ff6059]" />
                         <span className="size-3 rounded-full bg-[#febc2e]" />
                         <span className="size-3 rounded-full bg-[#28c840]" />
@@ -151,8 +166,7 @@ function Demo() {
                     ))}
                 </aside>
                 <main className="content-backdrop min-h-0 min-w-0 max-sm:row-span-full">
-                    <TasksView tasks={tasks} looks={LOOKS} selectedId={selectedId} onSelectTask={select}
-                        detail={detail} onAction={act}
+                    <BoardTasksView looks={LOOKS}
                         onOpenRun={id => setOpened(`Opened run ${id}`)}
                         onOpenSession={id => setOpened(`Opened session ${id}`)} />
                 </main>
@@ -163,5 +177,9 @@ function Demo() {
     );
 }
 
-const root = document.getElementById("root");
-if (root) createRoot(root).render(<Demo />);
+const host = document.getElementById("root");
+if (host) {
+    const root = createRoot(host);
+    root.render(<Demo />);
+    import.meta.hot?.dispose(() => root.unmount());
+}
