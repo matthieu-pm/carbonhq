@@ -11,7 +11,7 @@ export type NewTabTool = (typeof NEW_TAB_TOOLS)[number];
 
 /// Pins and order are kept per kind of conversation, never per session: a
 /// coding session has a repo and an Atom has none, so each wants its own set.
-export type NewTabContext = "session" | "atom";
+export type NewTabContext = "session" | "atom" | "board";
 
 export type NewTabLayout = {
   /// Every tool, in the order the menu and the cards draw them.
@@ -23,6 +23,7 @@ const DEFAULT_PINS: Record<NewTabContext, NewTabTool[]> = {
   session: ["changes", "terminal", "page", "files"],
   // An Atom has no repo and no Files, so Browser takes their place.
   atom: ["terminal", "browser", "page"],
+  board: ["terminal", "browser", "page", "design"],
 };
 
 /// The layout a context starts with, and what Reset to default puts back.
