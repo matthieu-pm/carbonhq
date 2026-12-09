@@ -78,7 +78,7 @@ function Empty({ children }: { children: ReactNode }) {
 /// The session tabs and pane controls pointed at the Atom's own conversation.
 export default function AtomTools({
   atom, dock, onDock, pane, item, rail, mainHost, viewsHost, siblings, alignX = 0, presence = "idle", visible, details, projects, onStopTask,
-  pages = false, openFullTerminal,
+  pages = false, openFullTerminal, onNewTab, closeChat,
 }: {
   atom: Atom;
   dock: AtomDock;
@@ -93,8 +93,12 @@ export default function AtomTools({
   /// Where the Atom's row is drawn: the titlebar, as a session's row is. Its
   /// chat tab is the Atom's tab; expanded tools join it as a session's do.
   viewsHost: HTMLDivElement | null;
-  /// The Atom's task tabs, drawn after its own in the same row.
+  /// The app tabs around the Atom's, sharing its row.
   siblings?: RowSiblings;
+  /// + and ⌘T: the app's New tab.
+  onNewTab?: () => void;
+  /// The Atom's tab closes the app tab it stands for.
+  closeChat?: () => void;
   alignX?: number;
   /// What the Atom's tab shows of it: thinking, asking, working.
   presence?: AtomPresence;
@@ -154,11 +158,16 @@ export default function AtomTools({
     visible, dock, browserPages: browserTabs?.length ?? 0, blankTab: pendingTab, docOpen: !!activeDoc,
   });
   useHotkey("terminal.toggle", () => onDock(toggleAtomTerminal), { enabled: gates.terminal, platformOnly: true, page: true });
+  // On the Atom's chat: its Browser's lit page first, then the app tab the
+  // Atom stands in. A full view's ⌘W is `App`'s, so this stands down there.
   useHotkey("tab.close", () => {
-    if (blankTabs.active !== null) return closeBlankTab(sessionId, blankTabs.active);
-    const lit = browserTabs?.find((tab) => tab.active);
-    if (lit) void closeTab(sessionId, lit.id);
-  }, { enabled: gates.closeBrowserTab, page: true });
+    if (gates.closeBrowserTab) {
+      if (blankTabs.active !== null) return closeBlankTab(sessionId, blankTabs.active);
+      const lit = browserTabs?.find((tab) => tab.active);
+      if (lit) return void closeTab(sessionId, lit.id);
+    }
+    closeChat?.();
+  }, { enabled: visible && dock.main === "chat" && (gates.closeBrowserTab || !!closeChat), page: true });
   const stepBrowserTab = (delta: number) => {
     if (!browserTabs) return;
     const from = pendingTab ? browserTabs.length : browserTabs.findIndex((tab) => tab.active);
@@ -278,6 +287,7 @@ export default function AtomTools({
         <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
           <ViewTabs active={visible} sessionId={sessionId} title={atom.name} tab={mainTab === "atom" ? null : mainTab}
             chatIcon={<AtomAvatar look={atom.look} presence={presence} size={16} />} siblings={siblings} alignX={alignX}
+            onNewTab={onNewTab} closeChat={closeChat}
             label={`${atom.name} tabs`} working={pane.busy} designCanvas={canvas} filesEnabled={false}
             fullTools={dock.full.filter((tab) => tab !== "atom")}
             extraTab={detailsFull ? {

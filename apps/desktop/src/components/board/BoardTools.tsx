@@ -22,7 +22,7 @@ const EMPTY: PanelTab[] = [];
 const noop = () => {};
 
 export function BoardTools({
-  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal,
+  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal, onNewTab,
 }: {
   active: boolean;
   showTitleTools: boolean;
@@ -36,6 +36,8 @@ export function BoardTools({
   setView: (view: ViewTab | null) => void;
   onAttach: (pick?: (path: string) => void) => void;
   onOpenTerminal?: (mode: "tab" | "pane" | "toggle") => void;
+  /// + and ⌘T: the app's New tab.
+  onNewTab?: () => void;
 }) {
   const [canvasTab, setCanvasTab] = useState(false);
   const library = useCanvasLibrary(projects, active && view === "design");
@@ -78,7 +80,7 @@ export function BoardTools({
     {active && viewsHost && createPortal(
       <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
         <ViewTabs active={active} sessionId={BOARD_TOOL_ROW} hideChat title="Board" label="Board tabs"
-          tab={view} onChange={setView} alignX={alignX} siblings={siblings} repoTabs={false}
+          tab={view} onChange={setView} alignX={alignX} siblings={siblings} repoTabs={false} onNewTab={onNewTab}
           fullTools={canvasTab ? ["design"] : EMPTY} fullTerminals={[]} closeTerminal={noop}
           availableTools={TOOLS} openTool={(tool) => tool === "design" ? addCanvas() : showBrowser()}
           restoreTool={(tool) => { if (tool === "design") setCanvasTab(true); }}

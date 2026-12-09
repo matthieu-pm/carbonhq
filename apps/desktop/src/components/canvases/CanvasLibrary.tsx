@@ -20,8 +20,9 @@ import { SidebarFrame } from "@/components/layout/AppShell";
 import { SidebarSearch, sidebarRow } from "@/components/layout/SidebarSearch";
 import { ChevronDownOutline12, PenNib2Outline18 } from "@/components/icons/nucleo";
 import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity";
-import { ItemTab, TitleInput } from "@/components/layout/ViewTabs";
+import { ItemTab, TitleInput, type RowSiblings } from "@/components/layout/ViewTabs";
 import TabStrip from "@/components/layout/TabStrip";
+import { NewAppTabButton, SiblingItemTab, useJoinedRow } from "@/components/layout/JoinedRow";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -36,7 +37,7 @@ import {
 import { Input } from "@/components/ui/input";
 import Segmented from "@/components/Segmented";
 import { canvasKey, type CanvasAction, type CanvasFile, type useCanvasLibrary } from "@/hooks/useCanvasLibrary";
-import { useHotkey, useDigitHotkey } from "@/hooks/useHotkey";
+import { useHotkey } from "@/hooks/useHotkey";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { relativeTime } from "@/lib/format";
 import { projectLabel } from "@/lib/servers";
@@ -125,12 +126,14 @@ function CanvasPreview({ file, archived }: { file: CanvasFile & { modified: numb
   );
 }
 
-function CanvasTab({ file, active, onPick, onClose, onRename }: {
+function CanvasTab({ file, active, onPick, onClose, onRename, transform, gliding }: {
   file: CanvasFile;
   active: boolean;
   onPick: () => void;
   onClose: () => void;
   onRename: (name: string) => void;
+  transform?: string;
+  gliding?: boolean;
 }) {
   const working = useCanvasActivity(file);
   return (
@@ -144,11 +147,19 @@ function CanvasTab({ file, active, onPick, onClose, onRename }: {
       onPick={onPick}
       onClose={onClose}
       rename={{ title: file.name, save: onRename, label: "Canvas name" }}
+      transform={transform}
+      gliding={gliding}
     />
   );
 }
 
-export function CanvasTabs({ library, alignX }: { library: Library; alignX: number }) {
+export function CanvasTabs({ library, alignX, siblings, onNewTab }: {
+  library: Library;
+  alignX: number;
+  /// The app tabs around this page's, sharing the row (`useJoinedRow`).
+  siblings?: RowSiblings;
+  onNewTab?: () => void;
+}) {
   const keys = [null, ...library.tabs.map(canvasKey)];
   const current = library.active ? canvasKey(library.active) : null;
   useHotkey(
@@ -158,27 +169,34 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
     },
     { enabled: !!current, page: true },
   );
-  const step = (by: number) => library.select(keys[(keys.indexOf(current) + by + keys.length) % keys.length]);
-  useHotkey("tab.prev", () => step(-1), { page: true });
-  useHotkey("tab.next", () => step(1), { page: true });
-  useDigitHotkey(
-    "tab.pick",
-    (i) => {
-      if (i === 8 || i < keys.length) library.select(keys[i === 8 ? keys.length - 1 : i]);
-    },
-    { page: true },
-  );
+  // The Dashboard leads and canvases keep their opening order: dragging moves
+  // app tabs alone, as before this row was shared.
+  const drag = useJoinedRow({
+    own: keys,
+    keyOf: (key) => key ?? "dashboard",
+    isActive: (key) => key === current,
+    pick: (key) => library.select(key),
+    moveOwn: () => {},
+    siblings,
+    enabled: true,
+    page: true,
+  });
   return (
-    <TabStrip label="Canvas tabs" alignX={alignX}>
-      <ItemTab
-        fixed
-        icon={<LayoutGrid className="size-3.5" />}
-        label="Dashboard"
-        active={!current}
-        onPick={() => library.select(null)}
-      />
-      {library.tabs.map((tab) => {
-        const key = canvasKey(tab);
+    <TabStrip listRef={drag.list} label="Canvas tabs" alignX={alignX}>
+      {drag.shown.map((item, i) => {
+        const gesture = item.sib ? {
+          onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => drag.start(e, i),
+          transform: drag.offset(i),
+          held: drag.drag?.from === i,
+          gliding: !!drag.drag && drag.drag.from !== i,
+        } : { transform: drag.offset(i), gliding: !!drag.drag };
+        if (item.sib) return <SiblingItemTab key={item.key} tab={item.sib} active={item.active} {...gesture} />;
+        const key = item.own ?? null;
+        const tab = key && library.tabs.find((t) => canvasKey(t) === key);
+        if (!tab) {
+          return <ItemTab key="dashboard" fixed icon={<LayoutGrid className="size-3.5" />} label="Dashboard"
+            active={!current} onPick={() => library.select(null)} {...gesture} />;
+        }
         return (
           <CanvasTab
             key={key}
@@ -187,9 +205,11 @@ export function CanvasTabs({ library, alignX }: { library: Library; alignX: numb
             onPick={() => library.select(key)}
             onClose={() => library.close(key)}
             onRename={(name) => void library.rename(tab, name)}
+            {...gesture}
           />
         );
       })}
+      {onNewTab && <NewAppTabButton onClick={onNewTab} />}
     </TabStrip>
   );
 }

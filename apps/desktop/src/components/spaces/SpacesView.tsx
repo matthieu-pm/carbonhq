@@ -39,7 +39,7 @@ import "./spaces.css";
 /// Spaces fills the shell's sheet beside the rail, its own sidebar included,
 /// while the task shell keeps its place hidden underneath. The body is one
 /// pane per tab (`lib/spaceTabs`); the sidebar acts on the lit one.
-export default function SpacesView({ active, projects, visibleProjects, request, videoRequest, createSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose }: {
+export default function SpacesView({ active, projects, visibleProjects, request, videoRequest, createSerial = 0, sidebarCollapsed = false, onExpandSidebar, peek = false, onPeekHover, onNavigate, onDockedWidth, closeTabRef, onSession, onClose, closeAppTab }: {
   onSession: (id: string) => void;
   active: boolean;
   projects: Project[];
@@ -64,6 +64,8 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   /// Where the titlebar strip's close buttons reach this page's `closeTab`.
   closeTabRef?: { current: (id: string) => void };
   onClose: () => void;
+  /// ⌘W past the last Spaces tab: closes the app tab this page stands in.
+  closeAppTab?: () => void;
 }) {
   const state = useSpaceTabs();
   const current = activeSpaceTab(state);
@@ -187,7 +189,7 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   useHotkey("tab.close", () => {
     if (state.tabs.length > 1) closeTab(current.id);
     else if (current.page || current.video) navigate(current.id, {});
-    else onClose();
+    else (closeAppTab ?? onClose)();
   }, { enabled: active, page: true });
 
   const listCurrent = (match: boolean) => (!current.page && !current.video && match ? "page" : undefined);
