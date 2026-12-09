@@ -934,6 +934,9 @@ async fn dispatch(spec: Spec, session_id: &str, sink: &Sink) -> Result<()> {
 }
 
 fn launch((spec, session): Job, sink: Sink) {
+    if let Some(trigger) = &spec.board {
+        crate::board::run_changed(&trigger.channel);
+    }
     tokio::spawn(async move {
         if let Err(error) = dispatch(spec, &session, &sink).await {
             let service = SERVICE.get().unwrap();
@@ -1132,6 +1135,31 @@ pub(crate) async fn running(session: &str) -> bool {
     }
 }
 
+pub(crate) struct BoardRun {
+    pub id: String,
+    pub message_id: String,
+    pub reply_id: Option<String>,
+    pub session_id: Option<String>,
+    pub detail: Option<String>,
+    pub task: bool,
+}
+
+/// Runs already associated with a Board message, in their saved order.
+pub(crate) async fn board_runs() -> Vec<BoardRun> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    service.state.lock().await.runs.iter().filter_map(|run| {
+        let board = run.board.as_ref()?;
+        Some(BoardRun {
+            id: run.id.clone(),
+            message_id: board.message_id.clone(),
+            reply_id: board.reply_id.clone(),
+            session_id: run.session_id.clone(),
+            detail: run.detail.clone(),
+            task: board.task,
+        })
+    }).collect()
+}
+
 /// A finished Board run whose reply, completion or release is not done yet.
 pub(crate) struct Unsettled {
     pub run_id: String,
@@ -1154,19 +1182,24 @@ pub(crate) async fn unsettled() -> Vec<Unsettled> {
 
 /// Records what Carbon did on Board after a run, so it is never done twice.
 pub(crate) async fn settled(run_id: &str, reply_id: Option<String>, note: Option<String>, held: bool) -> Result<()> {
-    service()?
+    let channel = service()?
         .update(|s| {
-            if let Some(board) = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()) {
-                board.settled = true;
-                board.reply_id = reply_id.or(board.reply_id.take());
-                board.note = note;
-                board.held = held;
-                // Spent: nothing after settlement may write with this claim.
-                board.lease = None;
-            }
-            Ok(())
+            let Some(board) = s.runs.iter_mut().find(|r| r.id == run_id).and_then(|r| r.board.as_mut()) else {
+                return Ok(None);
+            };
+            board.settled = true;
+            board.reply_id = reply_id.or(board.reply_id.take());
+            board.note = note;
+            board.held = held;
+            // Spent: nothing after settlement may write with this claim.
+            board.lease = None;
+            Ok(Some(board.channel.clone()))
         })
-        .await
+        .await?;
+    if let Some(channel) = channel {
+        crate::board::run_changed(&channel);
+    }
+    Ok(())
 }
 
 /// The task a stopped run holds, if it still holds one.

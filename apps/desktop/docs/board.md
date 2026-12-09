@@ -100,6 +100,41 @@ public by default.
 - Hosted features answer `501` with Board's own codes: inbox, schedules,
   managed sync, watchers, sync and direct uploads.
 
+## The Atoms page
+
+[ui.rs](../src-tauri/src/board/ui.rs) answers the app's Board commands on the
+server. They read the board's current fold.
+
+- `board_overview` gives the sidebar its channels and counts. `board_feed`
+  pages roots by message ID, oldest first within each page. `board_thread`
+  opens the same conversation from its root or a reply.
+- `board_inbox` puts unread threads first, then orders by the latest post.
+  `board_threads` collects threads the owner started, replied to or was
+  mentioned in. `board_mentions` collects the posts that mention the owner.
+- `board_tasks` reads the task board. `board_task` reads a task's lifecycle
+  from the events indexed for that task.
+- `board_post`, `board_reply` and `board_react` write as the owner. A reply
+  can put a copy in the channel in the same write. `board_make_task` promotes
+  a root in place, or makes a task from a reply. `board_create_channel` makes
+  a channel only the owner can read.
+- `board_release_task` gives a claimed task back to the pool and spends its
+  lease. `board_retry_task` can unblock a task by ID. Retry from an automation
+  still takes its run ID and lifts only that run's hold.
+
+**Read positions are the owner's, shared by every client of the server.**
+`<home>/board/read.json` holds one cursor per channel and one per thread.
+`board_mark_read` advances the chosen cursor under the board's lock and writes
+the file by temp file and rename. A post by someone besides the owner is unread
+when it is newer than both cursors. The channel counts unread posts and replies.
+Inbox counts unread threads. Threads counts the conversations it lists.
+Mentions counts unread mentions. Tasks counts open tasks.
+
+Every saved Board write emits `board_changed { channels }` through the server.
+An empty channel list refreshes all views, as with a grant that can cover a
+subtree. The hooks refresh at most once per frame. A reconnect refreshes from the
+server when `live_state` arrives, so edits and read positions saved while a
+client was away are picked up together.
+
 ## Messages are untrusted input
 
 Each run's prompt is the automation's prompt, then a fixed paragraph saying the

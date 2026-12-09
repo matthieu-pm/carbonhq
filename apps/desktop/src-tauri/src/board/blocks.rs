@@ -285,6 +285,23 @@ pub fn mentions(text: &str) -> Vec<String> {
     spans(text).into_iter().map(|s| s.name).filter(|m| seen.insert(m.clone())).collect()
 }
 
+/// Renders stored actor mentions using their current handles while leaving code intact.
+pub(super) fn display_mentions(text: &str, handle: impl Fn(&str) -> Option<String>) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut rendered = String::new();
+    let mut at = 0;
+    for span in spans(text).into_iter().filter(|span| span.exact) {
+        if let Some(handle) = handle(&span.name) {
+            rendered.extend(&chars[at..span.start]);
+            rendered.push('@');
+            rendered.push_str(&handle);
+            at = span.end;
+        }
+    }
+    rendered.extend(&chars[at..]);
+    rendered
+}
+
 /// `text` with each `@handle` exactly one actor holds written as `@[actor-id]`, as Board stores
 /// it, and what became of each handle: `{written, actor, candidates}`. `actors` is `(id, handle, name)`.
 pub fn settle(text: &str, actors: &[(String, String, String)]) -> (String, Vec<Value>) {

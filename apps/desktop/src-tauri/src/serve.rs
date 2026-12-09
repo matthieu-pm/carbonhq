@@ -1462,7 +1462,22 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_revoke_token(id: String) => crate::board::revoke_token(id).await;
         board_channel(channel: String) => crate::board::channel(channel).await;
         board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
-        board_retry_task(id: String) => crate::board::retry(id).await;
+        board_overview() => crate::board::ui::board_overview().await;
+        board_feed(channel: String, before: Option<String>, limit: Option<usize>) => crate::board::ui::board_feed(channel, before, limit).await;
+        board_thread(id: String) => crate::board::ui::board_thread(id).await;
+        board_post(channel: String, text: String, labels: Option<std::collections::BTreeMap<String, String>>) => crate::board::ui::board_post(channel, text, labels).await;
+        board_reply(id: String, text: String, also_post: bool) => crate::board::ui::board_reply(id, text, also_post).await;
+        board_react(id: String, emoji: String, on: bool) => crate::board::ui::board_react(id, emoji, on).await;
+        board_mark_read(channel: Option<String>, thread_id: Option<String>, up_to: String) => crate::board::ui::board_mark_read(channel, thread_id, up_to).await;
+        board_inbox(cursor: Option<String>, limit: Option<usize>) => crate::board::ui::board_inbox(cursor, limit).await;
+        board_threads() => crate::board::ui::board_threads().await;
+        board_mentions() => crate::board::ui::board_mentions().await;
+        board_tasks(channel: Option<String>) => crate::board::ui::board_tasks(channel).await;
+        board_task(id: String) => crate::board::ui::board_task(id).await;
+        board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
+        board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
+        board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
+        board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
         atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness) => crate::atoms::create(name, look, harness).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;
@@ -1787,6 +1802,63 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn board_ui_commands_use_the_core_wire_and_emit_unlogged_changes() {
+        let home = std::env::temp_dir().join(format!("carbon-board-ui-wire-{}", uuid::Uuid::now_v7()));
+        let hub = Arc::new(Hub::default());
+        let published = hub.clone();
+        let sink = Sink::new(move |event, payload| published.publish(event, &payload));
+        let (_client, mut events) = hub.subscribe(false);
+        let _ = events.try_recv().unwrap();
+        assert_eq!(dispatch("board_overview", Value::Null, sink.clone(), None, false).await.unwrap()["state"], "off");
+        crate::board::start(&home, sink.clone()).await.unwrap();
+
+        async fn call(sink: &Sink, name: &str, args: Value) -> Value {
+            dispatch(name, args, sink.clone(), None, false).await.unwrap()
+        }
+        let channel = call(&sink, "board_create_channel", json!({ "path": "releases" })).await;
+        assert_eq!(channel, json!({ "path": "releases", "shared": false, "readers": [], "unread": 0, "followers": [] }));
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": ["releases"] } }));
+        let post = call(&sink, "board_post", json!({ "channel": "releases", "text": "Ship it", "labels": { "area": "web" } })).await;
+        let root = post["id"].as_str().unwrap();
+        assert_eq!(post["labels"], json!({ "area": "web" }));
+        assert_eq!(post["author"]["kind"], "owner");
+        assert_eq!(post["links"], json!([]));
+        assert_eq!(call(&sink, "board_feed", json!({ "channel": "releases" })).await["posts"][0]["id"], root);
+
+        let reply = call(&sink, "board_reply", json!({ "id": root, "text": "Working on it", "alsoPost": false })).await;
+        let reply_id = reply["id"].as_str().unwrap();
+        assert_eq!(reply["re"], root);
+        assert_eq!(call(&sink, "board_thread", json!({ "id": reply_id })).await["root"]["id"], root);
+        assert_eq!(call(&sink, "board_react", json!({ "id": reply_id, "emoji": "thumbsup", "on": true })).await["reactions"][0]["mine"], true);
+        assert_eq!(call(&sink, "board_mark_read", json!({ "threadId": root, "upTo": reply_id })).await, Value::Null);
+        let engine = crate::board::engine().unwrap();
+        let carbon = crate::board::engine::Caller::new(engine.owner.clone(), Some("carbon".into()));
+        let ping = engine.post(&carbon, &json!({ "re": root, "text": format!("Hello @{}", engine.owner.handle) })).unwrap();
+        assert_eq!(call(&sink, "board_overview", Value::Null).await["counts"]["mentions"], 1);
+        assert_eq!(call(&sink, "board_inbox", Value::Null).await["rows"][0]["latest"]["author"]["kind"], "carbon");
+        assert_eq!(call(&sink, "board_threads", Value::Null).await[0]["root"]["id"], root);
+        assert_eq!(call(&sink, "board_mentions", Value::Null).await[0]["id"], ping["message"]["id"]);
+
+        let made = call(&sink, "board_make_task", json!({ "fromPostId": root })).await;
+        assert_eq!(made["id"], root);
+        assert_eq!(made["state"], "ready");
+        assert_eq!(call(&sink, "board_tasks", json!({ "channel": "releases" })).await[0]["id"], root);
+        engine.claim(&carbon, root, &Value::Null).unwrap();
+        assert_eq!(call(&sink, "board_task", json!({ "id": root })).await["task"]["state"], "claimed");
+        assert_eq!(call(&sink, "board_release_task", json!({ "id": root })).await, Value::Null);
+        engine.by_owner(&crate::board::engine::Caller::new(engine.owner.clone(), None), root, "block", &json!({ "reason": "Wait." })).unwrap();
+        assert_eq!(call(&sink, "board_retry_task", json!({ "id": root })).await, Value::Null);
+        assert_eq!(call(&sink, "board_task", json!({ "id": root })).await["task"]["state"], "ready");
+        assert!(dispatch("board_retry_task", json!({ "id": "missing-run" }), sink, None, false).await.unwrap_err().is_string());
+
+        let log = std::fs::read_to_string(home.join("board/log.jsonl")).unwrap();
+        assert!(!log.contains("board_changed"));
+        assert!(!log.contains("upTo"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn serves_bounded_media_ranges() {
