@@ -4,9 +4,11 @@ import type { BoardOverview } from "@/lib/board/types";
 import type { BoardLink } from "./BoardPostRow";
 import { BOARD_LABELS, type BoardRoute } from "./BoardSidebar";
 import { BoardState } from "./BoardState";
+import BoardTasksView from "./tasks/BoardTasksView";
+import type { TaskLooks } from "./tasks/TaskParts";
 import { BoardCrossChannelView, type BoardViewAtom } from "./views/BoardCrossChannelView";
 
-export function BoardView({ route, overview, atoms, onLink, error, loading, offline, refresh, open, onSettings, onCreate, channel }: {
+export function BoardView({ route, overview, atoms, onLink, taskLooks, error, loading, offline, refresh, onSettings, channel }: {
   route: BoardRoute;
   overview?: BoardOverview;
   atoms: readonly BoardViewAtom[];
@@ -15,9 +17,8 @@ export function BoardView({ route, overview, atoms, onLink, error, loading, offl
   loading?: boolean;
   offline?: boolean;
   refresh: () => void;
-  open: (route: BoardRoute) => void;
   onSettings: () => void;
-  onCreate: () => void;
+  taskLooks?: TaskLooks;
   channel: (path: string) => ReactNode;
 }) {
   if (offline) return <BoardState kind="offline" onRetry={refresh} />;
@@ -27,19 +28,12 @@ export function BoardView({ route, overview, atoms, onLink, error, loading, offl
 
   switch (route.kind) {
     case "channel": return channel(route.path);
+    case "tasks": return <BoardTasksView looks={taskLooks}
+      onOpenRun={onLink && ((target) => onLink({ kind: "run", label: "Open run", target }))}
+      onOpenSession={onLink && ((target) => onLink({ kind: "session", label: "Open session", target }))} />;
     case "inbox":
     case "threads":
     case "mentions":
       return <BoardCrossChannelView key={route.kind} view={route.kind} overview={overview} atoms={atoms} onOpenLink={onLink} />;
-    case "tasks": {
-      const firstAtom = overview?.channels.find((entry) => entry.atomId);
-      if (!overview?.channels.some((entry) => entry.unread) && !overview?.counts[route.kind]) {
-        return <BoardState kind="empty" onCreate={onCreate} onAtom={firstAtom && {
-          path: firstAtom.path,
-          open: () => open({ kind: "channel", path: firstAtom.path }),
-        }} />;
-      }
-      return <div className="board-state"><h1>{BOARD_LABELS[route.kind]}</h1></div>;
-    }
   }
 }

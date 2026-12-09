@@ -318,11 +318,7 @@ function Demo() {
               error={overview.error}
               refresh={overview.refresh}
               atoms={atoms}
-              open={route => {
-                if (route.kind === "inbox" || route.kind === "threads" || route.kind === "mentions") setView(route.kind);
-              }}
               onSettings={() => undefined}
-              onCreate={() => undefined}
               channel={() => null}
             />
           </main>
