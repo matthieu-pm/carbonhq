@@ -82,7 +82,7 @@ export const THEMES: Theme[] = [
         title: "Atom Boards UI",
         art: "atoms-board-ui",
         body: "Browse Board channels from the Atoms page. Mention an Atom in the conversation and read its reply in a thread beside it.",
-        status: "progress",
+        status: "early",
         wide: true,
       },
     ],
