@@ -169,6 +169,20 @@ impl Engine {
         Ok(json!({ "message": state.view(&state.messages[&index]), "mentions": mentions }))
     }
 
+    /// One write keeps a reply and its copy in the channel in step.
+    pub(super) fn reply_with_copy(&self, caller: &Caller, id: &str, text: &str) -> Answer<u64> {
+        let mut state = self.lock();
+        let (channel, reply, _) = self.posting(&state, caller, &json!({ "re": id, "text": text }))?;
+        let (_, mut copy, _) = self.posting(&state, caller, &json!({ "channel": channel, "text": text }))?;
+        let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        let reply_id = state.head() + events.len() as u64 + 1;
+        copy["thread"] = json!((reply_id + 1).to_string());
+        events.push(ev("message.posted", reply));
+        events.push(ev("message.posted", copy));
+        self.append(&mut state, events)?;
+        Ok(reply_id)
+    }
+
     /// The caller's own message, at the revision it read: a profile owns what it wrote, its
     /// principal without a profile owns all of them, as Board's `wroteAs` does. A stale revision
     /// is a conflict even on a deleted message, since that it changed is what the caller needs.
@@ -671,6 +685,22 @@ impl Engine {
         Ok(out)
     }
 
+    /// The owner can take a claim back without being given its worker's token.
+    pub(super) fn release_as_owner(&self, id: &str) -> Answer<()> {
+        let caller = Caller::new(self.owner.clone(), None);
+        let mut state = self.lock();
+        let message = self.task_root(&state, &caller, id)?;
+        let task = message.task.as_ref().unwrap();
+        if task.claim.is_some() {
+            let mut events: Events = self.seen(&state, &caller).into_iter().collect();
+            events.push(ev("task.released", json!({
+                "id": message.id, "thread": message.thread, "epoch": task.epoch, "by": caller.author()
+            })));
+            self.append(&mut state, events)?;
+        }
+        Ok(())
+    }
+
     /// Ends a claim and publishes what its run made, in one write under one lock: the
     /// claim is checked, then the reply, if any, and the task's `outcome` (complete,
     /// release or block) land together, so nothing is posted for a claim that is over.
@@ -1064,6 +1094,7 @@ impl Engine {
         let dir = self.dir.join("attachments");
         std::fs::write(dir.join(&id), data).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
         crate::store::write_private_atomic(&dir.join(format!("{id}.json")), meta.to_string().as_bytes()).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
+        self.changed([]);
         Ok(json!({ "attachment": meta }))
     }
 

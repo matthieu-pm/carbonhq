@@ -13,10 +13,10 @@ use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 use tokio::sync::watch;
@@ -131,6 +131,7 @@ pub struct Task {
     pub state: String,
     pub owner: String,
     pub by: String,
+    pub created_at: String,
     pub for_: Option<String>,
     pub needs: Vec<u64>,
     pub epoch: u64,
@@ -312,6 +313,7 @@ pub struct Engine {
     pub(super) dir: PathBuf,
     pub(super) state: Mutex<State>,
     head: watch::Sender<u64>,
+    pub(super) sink: OnceLock<crate::sink::Sink>,
     pub owner: Principal,
 }
 
@@ -492,7 +494,7 @@ fn step(m: &mut Message, record: &Record) {
 /// Applies a change to one message, answering whether it changed anything.
 fn fold_message(m: &mut Message, kind: &str, p: &Value, at: &str) -> bool {
     if kind.starts_with("task.") {
-        return fold_task(m, kind, p);
+        return fold_task(m, kind, p, at);
     }
     if m.deleted {
         return false;
@@ -541,7 +543,7 @@ fn fold_message(m: &mut Message, kind: &str, p: &Value, at: &str) -> bool {
     true
 }
 
-fn fold_task(m: &mut Message, kind: &str, p: &Value) -> bool {
+fn fold_task(m: &mut Message, kind: &str, p: &Value, at: &str) -> bool {
     if kind == "task.created" {
         if m.deleted || m.re.is_some() || m.task.is_some() {
             return false;
@@ -551,6 +553,7 @@ fn fold_task(m: &mut Message, kind: &str, p: &Value) -> bool {
             state: if needs.is_empty() { "ready" } else { "waiting" }.into(),
             owner: str_of(&p["by"], "principal"),
             by: str_of(&p["by"], "actor"),
+            created_at: at.to_owned(),
             for_: p["for"].as_str().map(str::to_owned),
             needs,
             epoch: 0,
@@ -827,7 +830,7 @@ impl Engine {
             state.records.push(record);
         }
         let (head, _) = watch::channel(state.head());
-        Ok(Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner })
+        Ok(Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner, sink: OnceLock::new() })
     }
 
     /// Makes every write fail as a full disk would, or lets them through again.
@@ -871,11 +874,18 @@ impl Engine {
             let _ = file.set_len(before);
             return Err(BoardError::io(error));
         }
+        let mut channels = BTreeSet::new();
         for r in records {
+            if let Some(channel) = r.payload["channel"].as_str().or_else(|| {
+                id_of(&r.payload, "id").and_then(|id| state.messages.get(&id)).map(|m| m.channel.as_str())
+            }) {
+                channels.insert(channel.to_owned());
+            }
             state.fold(&r);
             state.records.push(r);
         }
         self.head.send_replace(state.head());
+        self.changed(channels);
         Ok(first)
     }
 
@@ -892,7 +902,20 @@ impl Engine {
         })
     }
 
+    /// An empty channel list invalidates every view, as grants can cover a subtree.
+    pub(super) fn changed(&self, channels: impl IntoIterator<Item = String>) {
+        if let Some(sink) = self.sink.get() {
+            let _ = sink.emit(super::CHANGED, json!({ "channels": channels.into_iter().collect::<Vec<_>>() }));
+        }
+    }
+
     pub(super) fn save_config(&self, state: &State) -> Answer<()> {
+        self.write_config(state)?;
+        self.changed([]);
+        Ok(())
+    }
+
+    fn write_config(&self, state: &State) -> Answer<()> {
         let bytes = serde_json::to_vec_pretty(&state.config).map_err(BoardError::io)?;
         crate::store::write_private_atomic(&self.dir.join("access.json"), &bytes).map_err(BoardError::io)
     }
@@ -1096,18 +1119,23 @@ impl Engine {
             at: Some(now()),
         };
         state.config.grants.push(closed);
-        if let Err(e) = self.save_config(&state) {
+        if !super::access::readers(path, &state.config.grants, &guests).is_empty() {
+            state.config = before;
+            return Err(not_private("has an exact grant that lets someone else read it".into()));
+        }
+        if let Err(e) = self.write_config(&state) {
             state.config = before;
             return Err(e);
         }
         if !exists {
             let mut events: Vec<_> = self.seen(&state, caller).into_iter().collect();
             events.push(("channel.created".into(), json!({ "channel": path, "by": caller.author() }), None));
-            self.append(&mut state, events)?;
-        }
-        let readers = super::access::readers(path, &state.config.grants, &guests);
-        if !readers.is_empty() {
-            return Err(not_private(format!("is read by {}", readers.join(", "))));
+            if let Err(error) = self.append(&mut state, events) {
+                self.changed([path.to_owned()]);
+                return Err(error);
+            }
+        } else {
+            self.changed([path.to_owned()]);
         }
         Ok(!exists)
     }
