@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useBoardTasks } from "@/hooks/useBoard";
 import type { BoardTask } from "@/lib/board/types";
 import { invoke, LOCAL } from "@/lib/transport";
+import type { BoardLink } from "../BoardPostRow";
 import TasksView from "./TasksView";
 import type { TaskAction, TaskHistory } from "./TaskDetail";
 import type { TaskLooks } from "./TaskParts";
@@ -13,6 +14,7 @@ type Props = {
     looks?: TaskLooks;
     onOpenRun?: (id: string) => void;
     onOpenSession?: (id: string) => void;
+    onOpenLink?: (link: BoardLink) => void;
 };
 
 type DetailResult =
@@ -20,7 +22,7 @@ type DetailResult =
     | { id: string; error: string; data?: never };
 
 /// Opens task history on demand and reloads it when the live task list updates.
-export default function BoardTasksView({ looks, onOpenRun, onOpenSession }: Props) {
+export default function BoardTasksView({ looks, onOpenRun, onOpenSession, onOpenLink }: Props) {
     const { data, error, loading, refresh } = useBoardTasks();
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [result, setResult] = useState<DetailResult>();
@@ -63,6 +65,6 @@ export default function BoardTasksView({ looks, onOpenRun, onOpenSession }: Prop
         <TasksView tasks={tasks} looks={looks} loading={loading} error={error} onRefresh={refresh}
             selectedId={visibleId} onSelectTask={selectTask}
             detail={detail?.data} historyLoading={!!visibleId && !detail} historyError={detail?.error}
-            onAction={act} onOpenRun={onOpenRun} onOpenSession={onOpenSession} />
+            onAction={act} onOpenRun={onOpenRun} onOpenSession={onOpenSession} onOpenLink={onOpenLink} />
     );
 }
