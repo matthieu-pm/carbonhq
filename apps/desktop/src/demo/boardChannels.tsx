@@ -115,6 +115,7 @@ function Demo() {
   const [allowedChannels, setAllowedChannels] = useState<string[]>([]);
   const [added, setAdded] = useState<BoardPost[]>([]);
   const [reactions, setReactions] = useState<Record<string, Record<string, boolean>>>({});
+  const [settledThreads, setSettledThreads] = useState<Record<string, boolean>>({});
   const [tasks, setTasks] = useState<string[]>([]);
   const [created, setCreated] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -145,6 +146,7 @@ function Demo() {
   ];
   const decorate = (entry: BoardPost) => ({
     ...entry,
+    settled: settledThreads[entry.id],
     reactions: Object.entries(reactions[entry.id] ?? {}).filter(([, on]) => on).map(([emoji]) => ({ emoji, count: 1, mine: true })),
     task: tasks.includes(entry.id) ? {
       id: entry.id, channel: entry.channel, title: entry.text, text: entry.text, state: "ready" as const, labels: {},
@@ -194,6 +196,7 @@ function Demo() {
   ];
 
   const pane = root && <BoardThreadPane thread={{ root, replies }} mentions={mentions} onLink={onLink}
+    onSettle={async (id, settled) => setSettledThreads(current => ({ ...current, [id]: settled }))}
     title={root.id === MENTION.id ? "Docs 404 after the last deploy" : undefined}
     postingNotice={screen === "error" && channel.shared && !allowedChannels.includes(channel.path)
       ? <BoardPostingNotice channel={channel.path} readers={channel.readers} refusal={{ atom: "Buildie", look: "carbon-blue" }}

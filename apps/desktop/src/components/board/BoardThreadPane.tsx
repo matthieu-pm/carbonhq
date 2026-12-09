@@ -8,13 +8,18 @@ import { BoardComposer, type BoardMention } from "./BoardComposer";
 import { BoardPostRow, type BoardLink } from "./BoardPostRow";
 import "./board.css";
 
-export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
+type SetThreadSettled = (id: string, settled: boolean) => Promise<void>;
+
+const setThreadSettled: SetThreadSettled = (id, settled) => invoke("board_set_thread_settled", { id, settled }, LOCAL);
+
+export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, onSettle, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
   thread: BoardThread;
   mentions?: readonly BoardMention[];
   onReply: (text: string, alsoPost: boolean, attachments?: string[]) => Promise<void>;
   onClose: () => void;
   onLink?: (link: BoardLink) => void;
   onReact?: (id: string, emoji: string, on: boolean) => Promise<void>;
+  onSettle?: SetThreadSettled;
   disabled?: boolean;
   title?: string;
   mentionRequest?: { postId: string };
@@ -29,7 +34,7 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
       <header className="board-thread-header">
         <Hash className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{root.channel} #{root.id}</span>
-        <ThreadSettleButton key={root.id} root={root} disabled={disabled} onError={setSettleError} />
+        <ThreadSettleButton key={root.id} root={root} disabled={disabled} onError={setSettleError} onSettle={onSettle} />
         <HeaderIconButton label="Close thread" onClick={onClose}><X /></HeaderIconButton>
       </header>
       <div className="board-thread-scroll" key={root.id}>
@@ -59,10 +64,11 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
   );
 }
 
-export function ThreadSettleButton({ root, disabled, onError }: {
+export function ThreadSettleButton({ root, disabled, onError, onSettle = setThreadSettled }: {
   root: Pick<BoardPost, "id" | "labels" | "settled">;
   disabled?: boolean;
   onError: (message: string | null) => void;
+  onSettle?: SetThreadSettled;
 }) {
   const [pending, setPending] = useState(false);
   if ("carbon.ask" in root.labels) return null;
@@ -71,7 +77,7 @@ export function ThreadSettleButton({ root, disabled, onError }: {
     setPending(true);
     onError(null);
     try {
-      await invoke("board_set_thread_settled", { id: root.id, settled: !root.settled }, LOCAL);
+      await onSettle(root.id, !root.settled);
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
     } finally {
