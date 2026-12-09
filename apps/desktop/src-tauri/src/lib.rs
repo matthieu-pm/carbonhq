@@ -870,16 +870,19 @@ async fn mark_session_read(
 }
 
 /// Reports browser availability through the same command in every desktop build.
+///
+/// `background` leaves a new tab unlit, as ⌘-click does in a browser. Optional,
+/// so a caller from before it still opens a lit tab.
 #[cfg(feature = "desktop")]
 #[tauri::command]
-fn browser_open(session_id: String, url: String, new_tab: bool) -> Result<(), String> {
+fn browser_open(session_id: String, url: String, new_tab: bool, background: Option<bool>) -> Result<(), String> {
     #[cfg(all(feature = "cef", target_os = "macos"))]
     {
-        cef::browser_open(session_id, url, new_tab)
+        cef::browser_open(session_id, url, new_tab, background.unwrap_or(false))
     }
     #[cfg(not(all(feature = "cef", target_os = "macos")))]
     {
-        let _ = (session_id, url, new_tab);
+        let _ = (session_id, url, new_tab, background);
         Err("The built-in browser is unavailable in this build of Carbon.".into())
     }
 }

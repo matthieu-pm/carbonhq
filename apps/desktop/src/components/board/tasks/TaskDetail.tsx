@@ -10,6 +10,8 @@ import {
     TASK_STATES, TaskChannel, TaskLabels, TaskLease, TaskPersonIcon, TaskStateIcon, taskNumber, type TaskLooks,
 } from "./TaskParts";
 import { OPENS_TAB } from "@/lib/newTabIntent";
+import { findBareUrls } from "@/lib/highlight";
+import { BoardMarkdown, type BoardLink } from "../BoardPostRow";
 
 export type TaskAction = "release" | "retry" | "unblock";
 
@@ -28,7 +30,24 @@ type Props = {
     onAction: (action: TaskAction, task: BoardTask) => Promise<void>;
     onOpenRun?: (id: string) => void;
     onOpenSession?: (id: string) => void;
+    /// A web link in the task's text, routed as a channel's links are.
+    onOpenLink?: (link: BoardLink) => void;
 };
+
+/// Whether a line of Markdown holds a link: a URL, a bare host or `[…](…)`.
+function holdsLink(line: string) {
+    return /https?:\/\/|www\.|\]\(/i.test(line) || findBareUrls(line).length > 0;
+}
+
+/// The task's message below its title. The title is the message's first line
+/// drawn plain, so a first line holding a link stays in the description too,
+/// or the link would be on screen nowhere.
+export function taskDescription(task: Pick<BoardTask, "title" | "text">): string | null {
+    const text = task.text.trim();
+    if (text === task.title) return holdsLink(task.title) ? text : null;
+    if (holdsLink(task.title)) return text;
+    return task.text.startsWith(task.title + "\n") ? task.text.slice(task.title.length).trim() : task.text;
+}
 
 function Property({ label, children }: { label: string; children: ReactNode }) {
     return <><dt>{label}</dt><dd>{children}</dd></>;
@@ -61,13 +80,14 @@ function Relations({ ids, tasks, onSelect }: {
 
 export default function TaskDetail({
     task, tasks, looks, now, history, historyLoading, historyError,
-    onClose, onSelectTask, onAction, onOpenRun, onOpenSession,
+    onClose, onSelectTask, onAction, onOpenRun, onOpenSession, onOpenLink,
 }: Props) {
     const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => { heading.current?.focus(); }, []);
     const [pending, setPending] = useState<TaskAction | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const heldReason = task.state === "blocked" ? task.heldReason : undefined;
+    const description = taskDescription(task);
     const claim = task.state === "claimed" ? task.claim : undefined;
     const runId = task.runId;
     const stopped = heldReason?.startsWith("Stopped in Carbon (run ");
@@ -166,16 +186,16 @@ export default function TaskDetail({
                     </span>
                 </Property>
             </dl>
-            {task.text !== task.title && task.text.trim() !== task.title && (
+            {description !== null && (
                 <section className="board-task-detail-section">
                     <h3>Description</h3>
-                    <p className="board-task-prose">{task.text.startsWith(task.title + "\n") ? task.text.slice(task.title.length).trim() : task.text}</p>
+                    <BoardMarkdown text={description} onLink={onOpenLink} />
                 </section>
             )}
             <section className="board-task-detail-section">
                 <h3>Result</h3>
                 {task.result
-                    ? <p className="board-task-prose">{task.result}</p>
+                    ? <BoardMarkdown text={task.result} onLink={onOpenLink} />
                     : <p className="text-muted-foreground">{stopped
                         ? "No result. The run was stopped before it finished."
                         : "No result yet."}</p>}
@@ -189,7 +209,7 @@ export default function TaskDetail({
                     {history?.map(post => (
                         <li key={post.id}>
                             <CircleDashed aria-hidden className="board-task-icon text-muted-foreground" />
-                            <span className="board-task-prose">{post.text}</span>
+                            <BoardMarkdown text={post.text} onLink={onOpenLink} />
                             <time dateTime={post.createdAt}>{relativeTime(post.createdAt)}</time>
                         </li>
                     ))}

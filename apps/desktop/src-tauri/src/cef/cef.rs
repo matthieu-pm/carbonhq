@@ -1991,7 +1991,7 @@ async fn awake(tab: i32) -> Result<(), String> {
 }
 
 async fn open_url(session: &str, url: String, tab: Option<i32>) -> Result<(), String> {
-    load(session.to_string(), url, tab)
+    load(session.to_string(), url, tab, true)
 }
 
 async fn nav(tab: i32, verb: &str) -> Result<(), String> {
@@ -2194,14 +2194,15 @@ pub fn browser_shutter_ready(shot: u64) {
 /// Loads `url` in the session's active tab, or in a new one. A tab that
 /// cannot be made is the caller's error, not a log line: the pane leaves
 /// its pending tab standing otherwise, with nothing to say why.
-pub(super) fn browser_open(session_id: String, url: String, new_tab: bool) -> Result<(), String> {
+pub(super) fn browser_open(session_id: String, url: String, new_tab: bool, background: bool) -> Result<(), String> {
     let tab = if new_tab { None } else { active_id(&session_id) };
-    load(session_id, url, tab)
+    load(session_id, url, tab, !background)
 }
 
 /// Loads `url` in `tab`, or in a new tab where that is `None` or has no
 /// browser. `carbon browser` names the agent's tab, which is not the reader's.
-fn load(session_id: String, url: String, tab: Option<i32>) -> Result<(), String> {
+/// A new tab is lit only where `activate` says so, or where none is lit yet.
+fn load(session_id: String, url: String, tab: Option<i32>, activate: bool) -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     on_main(move || {
         if let Some((id, frame)) = tab.and_then(|id| Some((id, browser_of(id)?.main_frame()?))) {
@@ -2217,7 +2218,7 @@ fn load(session_id: String, url: String, tab: Option<i32>) -> Result<(), String>
             let _ = tx.send(Ok(()));
             return;
         }
-        let _ = tx.send(create_tab(&session_id, &url, true, None));
+        let _ = tx.send(create_tab(&session_id, &url, activate, None));
     })?;
     rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "Chromium did not answer".to_string())?
 }

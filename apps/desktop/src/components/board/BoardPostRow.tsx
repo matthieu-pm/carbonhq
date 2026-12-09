@@ -1,16 +1,21 @@
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { AtSign, GitPullRequest, Link2, MoreHorizontal, SmilePlus } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
+import LinkMark from "@/components/browser/LinkMark";
 import { Markdown } from "@/components/chat/Markdown";
 import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
+import { safeLinkUrl } from "@/lib/linkMark";
+import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
+import { OPENS_TAB } from "@/lib/newTabIntent";
+import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
-import { OPENS_TAB } from "@/lib/newTabIntent";
+import "./board.css";
 
 export type BoardLink = BoardPost["links"][number];
 
@@ -57,6 +62,52 @@ function mentionText(text: ReactNode): ReactNode {
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>["components"]>;
 
+/// A link in a message, Markdown or bare URL alike: underlined, behind its
+/// service's mark or its site's icon, and opened in the Board's Browser.
+/// `OPENS_TAB` is what turns ⌘-click and middle-click into a background tab.
+/// Anything but `http(s)` draws as its text, so no `javascript:` is clickable.
+function BoardAnchor({ href, onLink, children }: { href?: string; onLink?: (link: BoardLink) => void; children?: ReactNode }) {
+  const url = safeLinkUrl(href);
+  if (!url) return <>{children}</>;
+  return <a href={url.href} {...OPENS_TAB} className="board-link" onClick={(event) => {
+    event.preventDefault();
+    if (onLink) onLink({ kind: "url", label: url.href, target: url.href });
+    else openLink(url.href, event);
+  }}><LinkMark href={url.href} className="board-link-mark" historySession={BOARD_TOOL_ROW} />{children}</a>;
+}
+
+/// A Board message's text as the channel draws it: Markdown, mentions in the
+/// link colour, and every link a [BoardAnchor]. Shared by posts and by a task's
+/// description, result and history, which are Board messages too.
+export function BoardMarkdown({ text, onLink, className }: { text: string; onLink?: (link: BoardLink) => void; className?: string }) {
+  const components = useMemo<MarkdownComponents>(() => ({
+    p: ({ children: content }) => <p>{mentionText(content)}</p>,
+    a: ({ href, children: label }) => <BoardAnchor href={href} onLink={onLink}>{label}</BoardAnchor>,
+  }), [onLink]);
+  return <Markdown components={components} className={cn("board-markdown", className)}>{text}</Markdown>;
+}
+
+/// A chip under a post. A PR or URL chip is a web link and is drawn as one,
+/// underlined behind its mark, only when its target is `http(s)`; one that is
+/// not draws as a label nothing can click, since the Board would refuse it.
+/// Runs, sessions and Atoms keep their buttons.
+function BoardChip({ link, onLink }: { link: BoardLink; onLink?: (link: BoardLink) => void }) {
+  const web = link.kind === "url" || link.kind === "pr";
+  const url = web ? safeLinkUrl(link.target) : null;
+  if (url) {
+    return <a href={url.href} {...OPENS_TAB} className="board-chip board-chip-link" onClick={(event) => {
+      event.preventDefault();
+      if (onLink) onLink({ ...link, target: url.href });
+      else openLink(url.href, event);
+    }}>
+      <LinkMark href={url.href} historySession={BOARD_TOOL_ROW} /><span>{link.label}</span>
+    </a>;
+  }
+  const Icon = LINK_ICONS[link.kind];
+  if (web || !onLink) return <span className="board-chip"><Icon />{link.label}</span>;
+  return <button type="button" {...OPENS_TAB} className="board-chip" onClick={() => onLink(link)}><Icon />{link.label}</button>;
+}
+
 export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onMakeTask, onReact, selected, children, defaultActionsOpen }: {
   post: BoardPost;
   mentions?: readonly BoardMention[];
@@ -88,13 +139,6 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
     setMakingTask(true);
     try { await onMakeTask(); } catch (reason) { setError(String(reason)); } finally { setMakingTask(false); }
   };
-  const components: MarkdownComponents = {
-    p: ({ children: content }) => <p>{mentionText(content)}</p>,
-    ...(onLink && { a: ({ href, children: text }) => <a href={href} onClick={(event) => {
-      event.preventDefault();
-      if (href && /^https?:\/\//i.test(href)) onLink({ kind: "url", label: href, target: href });
-    }}>{text}</a> }),
-  };
   return (
     <article aria-label={`Post by ${post.author.name}`} className={cn("board-post", selected && "board-post-selected")}
       data-actions-open={defaultActionsOpen || undefined}>
@@ -105,14 +149,9 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
           {post.author.via && <span>via {post.author.via}</span>}
           <time dateTime={post.createdAt}>{boardTime(post.createdAt)}</time>
         </div>
-        <Markdown components={components} className="board-markdown">{post.text}</Markdown>
+        <BoardMarkdown text={post.text} onLink={onLink} />
         {post.links.length > 0 && <div className="board-chips">
-          {post.links.map((link, index) => {
-            const Icon = LINK_ICONS[link.kind];
-            return onLink ? <button type="button" {...OPENS_TAB} className="board-chip" key={index} onClick={() => onLink(link)}>
-              <Icon />{link.label}
-            </button> : <span className="board-chip" key={index}><Icon />{link.label}</span>;
-          })}
+          {post.links.map((link, index) => <BoardChip key={index} link={link} onLink={onLink} />)}
         </div>}
         {post.reactions.length > 0 && <div className="board-chips" aria-label="Reactions">
           {post.reactions.map(({ emoji, count, mine }) => (
