@@ -664,7 +664,9 @@ async fn listen(service: &'static Service, backend: Arc<dyn Board>, me: Me, on: 
 async fn follow_once(service: &'static Service, backend: &dyn Board, me: &Me, on: &str, follow: &Follow) -> Result<()> {
     let cursors = cursors()?;
     let key = follow.key();
-    let cursor = start_cursor(cursors, backend, on, &key).await?;
+    let generation = backend.generation().await?;
+    let floor = registered_floor(&super::subjects(service).await, follow, generation.as_deref());
+    let cursor = start_cursor(cursors, backend, on, &key, floor).await?;
     let mut follow_ = backend.follow(follow.channel(), &follow.filters(), &cursor).await?;
     let events = &mut follow_.events;
     runtime().errors.remove(&key);
@@ -676,15 +678,35 @@ async fn follow_once(service: &'static Service, backend: &dyn Board, me: &Me, on
     Ok(())
 }
 
-/// Where a follow resumes: its saved cursor, or the head for a new one, so a
-/// channel picked at creation wakes on what comes next and never on its history.
-async fn start_cursor(cursors: &Cursors, backend: &dyn Board, on: &str, key: &str) -> Result<String> {
+/// Where a listener resumes: its saved cursor, or for a new one the earliest
+/// point an Atom registered a follow of its channel (`floor`), else the head.
+/// A post landing between the Atom's save and the listener's start is then
+/// read, and a channel's history before any follow never is.
+async fn start_cursor(cursors: &Cursors, backend: &dyn Board, on: &str, key: &str, floor: Option<u64>) -> Result<String> {
     if let Some(cursor) = cursors.position(on, key).await.cursor {
         return Ok(cursor);
     }
     let head = backend.head().await?;
-    cursors.advance(on, key, &head, None).await?;
-    Ok(head)
+    let start = match (floor, head.parse::<u64>()) {
+        (Some(floor), Ok(head)) if floor < head => floor.to_string(),
+        _ => head,
+    };
+    cursors.advance(on, key, &start, None).await?;
+    Ok(start)
+}
+
+/// The earliest log point any switched-on Atom registered a follow of this
+/// channel at, on the log `generation` names. A follow saved on an empty log
+/// (`after` 0) precedes everything, whichever log the board writes next.
+fn registered_floor(subjects: &[Subject], follow: &Follow, generation: Option<&str>) -> Option<u64> {
+    let Follow::Channel(channel) = follow else { return None };
+    subjects
+        .iter()
+        .filter(|s| s.board.enabled)
+        .filter_map(|s| s.board.follow_from.get(channel))
+        .filter(|f| f.after == 0 || f.generation.as_deref() == generation)
+        .map(|f| f.after)
+        .min()
 }
 
 /// One prompt to put in an Atom's inbox.
@@ -1533,6 +1555,45 @@ mod tests {
         assert_eq!(woke, [vec!["a", "r"], vec!["a", "r"], vec!["a", "n", "r"]]);
     }
 
+    #[tokio::test]
+    async fn a_post_between_an_atoms_save_and_its_listener_starting_is_delivered() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let me = super::me(b);
+        let follow = Follow::Channel("dev".into());
+        s.say("dev", "History before anyone followed");
+        let generation = b.generation().await.unwrap();
+        let here = crate::atoms::FollowFrom { generation: generation.clone(), after: b.head().await.unwrap().parse().unwrap() };
+        let mut newbie = Subject::test("n", "Newbie");
+        newbie.board.set_follow("dev".into(), true).unwrap();
+        newbie.board.start_follow("dev", Some(here.clone()));
+        // A later follower on the same log, and one from a log since rebuilt, move nothing.
+        let mut later = Subject::test("l", "Later");
+        later.board.set_follow("dev".into(), true).unwrap();
+        later.board.start_follow("dev", Some(crate::atoms::FollowFrom { generation: generation.clone(), after: here.after + 5 }));
+        let mut stale = Subject::test("o", "Stale");
+        stale.board.set_follow("dev".into(), true).unwrap();
+        stale.board.start_follow("dev", Some(crate::atoms::FollowFrom { generation: Some("an older log".into()), after: 1 }));
+        let subjects = vec![newbie, later, stale];
+
+        // Registered, then a post, then the listener starts.
+        let first = s.say("dev", "Posted before the listener started");
+        let cursors = Cursors::load(s.dir.join("atom-cursors.json"));
+        let key = follow.key();
+        let floor = registered_floor(&subjects, &follow, generation.as_deref());
+        assert_eq!(floor, Some(here.after));
+        let start = start_cursor(&cursors, b, ON, &key, floor).await.unwrap();
+        let seen = tail(b, "dev", &start).await;
+        assert_eq!(seen.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [first.as_str()]);
+        let woke: Vec<String> = plan(&subjects[..1], ON, &me, &follow, &seen[0], &BTreeSet::new(), generation.as_deref()).into_iter().map(|d| d.atom).collect();
+        assert_eq!(woke, ["n"]);
+
+        // A listener with a saved cursor on this log keeps it.
+        assert_eq!(start_cursor(&cursors, b, ON, &key, Some(0)).await.unwrap(), start);
+        // No follow registered on this log: the head, as before.
+        assert_eq!(registered_floor(&subjects[2..], &follow, generation.as_deref()), None);
+    }
+
     #[test]
     fn a_follow_starts_where_it_was_saved_and_older_follows_keep_none() {
         let from = crate::atoms::FollowFrom { generation: Some("log".into()), after: 7 };
@@ -1559,14 +1620,14 @@ mod tests {
         s.say("dev", "History from before the Atom existed");
 
         let cursors = Cursors::load(file.clone());
-        let start = start_cursor(&cursors, b, ON, &key).await.unwrap();
+        let start = start_cursor(&cursors, b, ON, &key, None).await.unwrap();
         s.say("dev", "First message after creation");
         let seen = tail(b, "dev", &start).await;
         assert_eq!(seen.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["First message after creation"]);
 
         // A restart reads the saved cursor rather than jumping to the head.
         let reopened = Cursors::load(file.clone());
-        assert_eq!(start_cursor(&reopened, b, ON, &key).await.unwrap(), start);
+        assert_eq!(start_cursor(&reopened, b, ON, &key, None).await.unwrap(), start);
     }
 
     #[tokio::test]
