@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Plus, Search, Star, X } from "lucide-react";
+import { ChevronDown, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import "./atoms-workspace.css";
@@ -18,7 +18,7 @@ import { AtomConversation } from "@/components/atoms/AtomConversation";
 import AgentIcon from "@/components/AgentIcon";
 import { acpLabel } from "@/lib/acpAgents";
 import { stripTasks } from "@/lib/atomAsks";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ArrowDownOutline18, ArrowUpOutline18, StarGlyph18, StarOutline18 } from "@/components/icons/nucleo";
@@ -456,10 +456,15 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-max">
-                  {agents.map(h => <DropdownMenuItem key={h} disabled={missing(h)} onSelect={() => setPick(h)}>
-                    <AgentIcon harness={h} brand server={LOCAL} />{agentName(h)}
-                    {missing(h) ? <span className="text-muted-foreground">Not installed</span> : h === agent && <Check className="ml-auto" />}
-                  </DropdownMenuItem>)}
+                  <DropdownMenuRadioGroup value={agent} aria-label="Agent">
+                    {agents.map(h => (
+                      <DropdownMenuRadioItem key={h} value={h} textValue={agentName(h)} disabled={missing(h)} onSelect={() => setPick(h)}>
+                        <AgentIcon harness={h} brand server={LOCAL} />
+                        {agentName(h)}
+                        {missing(h) && <span className="text-muted-foreground">Not installed</span>}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

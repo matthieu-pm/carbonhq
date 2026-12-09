@@ -3,12 +3,14 @@ import { Clock3, MessagesSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, inputClassName } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { displayPath, invoke } from "@/lib/transport";
 import { honoursMode } from "@/lib/permission";
 import type { Harness, Model, Project } from "@/types/events";
 import BoardFields, { useBoardChannel, type ChannelReaders } from "./BoardFields";
+import TimezoneField from "./TimezoneField";
 import {
   blankBoardTrigger,
   frequencies,
@@ -22,7 +24,9 @@ import {
   type Spec,
 } from "./types";
 
-const timezones = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])];
+const scheduleKinds: Schedule["frequency"][] = ["once", "interval", "daily", "weekdays", "weekly"];
+const scheduleOptions = scheduleKinds.map((value) => ({ value, label: frequencies[value] }));
+const intervalOptions = [{ value: "minutes", label: "minutes" }, { value: "hours", label: "hours" }] as const;
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -61,20 +65,18 @@ function IntervalField({ minutes, onChange }: { minutes: number; onChange: (minu
           }}
           onBlur={() => setText(String(minutes / scale))}
         />
-        <select
-          className={inputClassName}
+        <SelectField
+          label="Interval unit"
+          className="w-full"
           value={unit}
-          onChange={(e) => {
-            const next = e.target.value as "minutes" | "hours";
+          options={intervalOptions}
+          onChange={(next) => {
             const nextScale = next === "hours" ? 60 : 1;
             setUnit(next);
             const clamped = commit(text, nextScale);
             if (clamped !== undefined) setText(String(clamped / nextScale));
           }}
-        >
-          <option value="minutes">minutes</option>
-          <option value="hours">hours</option>
-        </select>
+        />
       </div>
     </Field>
   );
@@ -89,11 +91,11 @@ export function ScheduleFields({ schedule, onChange: scheduleChange }: {
     <>
       <div className="grid grid-cols-2 gap-3 border-t border-border pt-4">
         <Field label="Schedule">
-          <select
-            className={inputClassName}
+          <SelectField
+            label="Schedule"
             value={schedule.frequency}
-            onChange={(e) => {
-              const frequency = e.target.value as Schedule["frequency"];
+            options={scheduleOptions}
+            onChange={(frequency) => {
               scheduleChange({
                 frequency,
                 date: frequency === "once" ? schedule.date : null,
@@ -101,13 +103,7 @@ export function ScheduleFields({ schedule, onChange: scheduleChange }: {
                 every: frequency === "interval" ? (schedule.every ?? 360) : null,
               });
             }}
-          >
-            {Object.entries(frequencies).map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
         {schedule.frequency === "interval" && (
           <IntervalField minutes={schedule.every ?? 360} onChange={(every) => scheduleChange({ every })} />
@@ -132,33 +128,18 @@ export function ScheduleFields({ schedule, onChange: scheduleChange }: {
         )}
         {schedule.frequency === "weekly" && (
           <Field label="Day">
-            <select
-              className={inputClassName}
+            <SelectField
+              label="Day"
               value={schedule.weekday ?? 0}
-              onChange={(e) => scheduleChange({ weekday: Number(e.target.value) })}
-            >
-              {weekdays.map((day, i) => (
-                <option key={day} value={i}>
-                  {day}
-                </option>
-              ))}
-            </select>
+              options={weekdays.map((label, value) => ({ value, label }))}
+              onChange={(weekday) => scheduleChange({ weekday })}
+            />
           </Field>
         )}
         <Field label="Timezone">
-          <Input
-            list="automation-timezones"
-            required
-            value={schedule.timezone}
-            onChange={(e) => scheduleChange({ timezone: e.target.value })}
-          />
+          <TimezoneField value={schedule.timezone} onChange={(timezone) => scheduleChange({ timezone })} />
         </Field>
       </div>
-      <datalist id="automation-timezones">
-        {timezones.map((zone) => (
-          <option value={zone} key={zone} />
-        ))}
-      </datalist>
     </>
   );
 }
@@ -266,9 +247,11 @@ export default function AutomationEditor({
   const valid = board
     ? readers.connected === true && !!board.channel.trim() && (board.mode !== "worker" || board.labels.length > 0) && !postsUnchecked(spec, readers.value, allow)
     : !!unchanged || !!next;
+  const projectAvailable = projects.some((p) => displayPath(p.path) === spec.project);
+  const agentAvailable = agents.includes(spec.harness) && !missing(spec.harness);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (saving || !valid) return;
+    if (saving || !valid || !projectAvailable || !agentAvailable) return;
     setSaving(true);
     setError("");
     try {
@@ -309,73 +292,56 @@ export default function AutomationEditor({
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Project">
-              <select
+              <SelectField
+                label="Project"
                 required
-                className={inputClassName}
                 value={spec.project}
-                onChange={(e) => update({ project: e.target.value })}
-              >
-                {spec.project && !projects.some((p) => displayPath(p.path) === spec.project) && (
-                  <option value={spec.project} disabled>{spec.project} (unavailable)</option>
-                )}
-                {!spec.project && <option value="">{projects.length ? "Choose a project" : "Attach a project first"}</option>}
-                {projects.map((p) => (
-                  <option key={p.path} value={displayPath(p.path)}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                placeholder={projects.length ? "Choose a project" : "Attach a project first"}
+                onChange={(project) => update({ project })}
+                options={[
+                  ...(spec.project && !projectAvailable ? [{ value: spec.project, label: `${spec.project} (unavailable)`, disabled: true }] : []),
+                  ...projects.map((p) => ({ value: displayPath(p.path), label: p.name })),
+                ]}
+              />
             </Field>
             <Field label="Agent">
-              <select
+              <SelectField
+                label="Agent"
                 required
-                className={inputClassName}
-                value={spec.harness ?? ""}
-                onChange={(e) => {
-                  const harness = e.target.value as Harness;
+                value={spec.harness ?? null}
+                placeholder={agents.length ? "Choose an agent" : "Enable an agent with manual approvals"}
+                onChange={(harness) => {
                   update({ harness, model: "", stance: honoursMode(harness, spec.stance) ? spec.stance : "manual" });
                 }}
-              >
-                {!agents.length && <option value="">Enable an agent with manual approvals</option>}
-                {spec.harness && !agents.includes(spec.harness) && (
-                  <option value={spec.harness} disabled>{AGENT_NAMES[spec.harness]} (disabled)</option>
-                )}
-                {agents.map((h) => (
-                  <option key={h} value={h} disabled={missing(h)}>
-                    {AGENT_NAMES[h]}{missing(h) ? " (not installed)" : ""}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  ...(spec.harness && !agents.includes(spec.harness) ? [{ value: spec.harness, label: `${AGENT_NAMES[spec.harness]} (disabled)`, disabled: true }] : []),
+                  ...agents.map((h) => ({ value: h, label: missing(h) ? `${AGENT_NAMES[h]} (not installed)` : AGENT_NAMES[h], disabled: missing(h) })),
+                ]}
+              />
             </Field>
           </div>
           {(models.length > 0 || spec.model) && (
             <Field label="Model">
-              <select className={inputClassName} value={spec.model} onChange={(e) => update({ model: e.target.value })}>
-                <option value="">Agent default</option>
-                {spec.model && !models.some((m) => m.id === spec.model) && (
-                  <option value={spec.model}>{spec.model}</option>
-                )}
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+              <SelectField
+                label="Model"
+                value={spec.model}
+                onChange={(model) => update({ model })}
+                options={[
+                  { value: "", label: "Agent default" },
+                  ...(spec.model && !models.some((m) => m.id === spec.model) ? [{ value: spec.model, label: spec.model }] : []),
+                  ...models.map((m) => ({ value: m.id, label: m.label })),
+                ]}
+              />
             </Field>
           )}
           {modelError && <p role="alert">{modelError}</p>}
           <Field label="Permissions">
-            <select
-              className={inputClassName}
+            <SelectField
+              label="Permissions"
               value={spec.stance}
-              onChange={(e) => update({ stance: e.target.value as Spec["stance"] })}
-            >
-              {offered.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+              onChange={(stance) => update({ stance })}
+              options={offered.map(({ id: value, label }) => ({ value, label }))}
+            />
           </Field>
           {spec.stance === "bypassPermissions" && (
             <p className="text-ui text-muted-foreground">
@@ -447,15 +413,7 @@ export default function AutomationEditor({
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              disabled={
-                !valid ||
-                saving ||
-                missing(spec.harness) ||
-                !agents.includes(spec.harness) ||
-                !projects.some((p) => displayPath(p.path) === spec.project)
-              }
-            >
+            <Button disabled={!valid || saving || !agentAvailable || !projectAvailable}>
               {automation ? "Save changes" : "Create automation"}
             </Button>
           </div>

@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
 import AgentIcon from "@/components/AgentIcon";
-import { CheckOutline12, ChevronDownOutline12 } from "@/components/icons/nucleo";
+import { ChevronDownOutline12 } from "@/components/icons/nucleo";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -142,14 +143,15 @@ export function Picker<T extends string>({
           align="start"
           className="max-h-72 w-auto min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto"
         >
-          {items.map((item) => (
-            <DropdownMenuItem key={item.id} onSelect={() => onPick(item.id)} className="cursor-pointer">
-              {item.icon}
-              <span className="truncate">{item.label}</span>
-              {item.detail && <span className="truncate text-muted-foreground">{item.detail}</span>}
-              {item.id === value && <CheckOutline12 className="ml-auto size-3 shrink-0" />}
-            </DropdownMenuItem>
-          ))}
+          <DropdownMenuRadioGroup value={value ?? undefined} aria-label={label}>
+            {items.map((item) => (
+              <DropdownMenuRadioItem key={item.id} value={item.id} textValue={item.label} onSelect={() => onPick(item.id)}>
+                {item.icon}
+                <span className="truncate">{item.label}</span>
+                {item.detail && <span className="truncate text-muted-foreground">{item.detail}</span>}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

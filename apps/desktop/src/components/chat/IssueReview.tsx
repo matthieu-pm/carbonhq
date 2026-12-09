@@ -4,6 +4,7 @@ import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
 import { forgetIssues } from "@/hooks/useIssues";
 import { openIssue } from "@/lib/issue";
 import { adoptIssueProposal, editIssueReview, flushIssueReview, readIssueReview, refreshIssueReview, rememberIssueReview, type IssueCreationOptions, type IssueProposal, type IssueReview as Review } from "@/lib/issueDraft";
@@ -109,20 +110,35 @@ export default function IssueReview({ sessionId, proposal, review, error: saveEr
       <div><h2 className="text-sm font-medium">Review issue</h2><p className="mt-1 text-ui text-muted-foreground">Edit the draft here or ask for changes in chat.</p></div>
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-32 flex-1 flex-col gap-1.5 text-ui text-muted-foreground">Tracker
-          <select aria-label="Issue tracker" className={field} disabled={locked} value={draft.tracker} onChange={(e) => edit({ tracker: e.target.value as Review["draft"]["tracker"], destination: "", projectId: null })}>
-            <option value="linear">Linear</option><option value="github">GitHub</option>
-          </select>
+          <SelectField
+            label="Issue tracker"
+            disabled={locked}
+            value={draft.tracker}
+            options={[{ value: "linear", label: "Linear" }, { value: "github", label: "GitHub" }]}
+            onChange={(tracker) => edit({ tracker, destination: "", projectId: null })}
+          />
         </label>
         <label className="flex min-w-40 flex-[2] flex-col gap-1.5 text-ui text-muted-foreground">{draft.tracker === "linear" ? "Team" : "Repository"}
-          <select aria-label="Issue destination" className={field} disabled={locked || !options} value={draft.destination} onChange={(e) => edit({ destination: e.target.value, projectId: null })}>
-            <option value="">{options ? "Choose…" : "Loading…"}</option>{options?.destinations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
+          <SelectField
+            label="Issue destination"
+            disabled={locked || !options}
+            value={draft.destination}
+            options={[
+              { value: "", label: options ? "Choose…" : "Loading…" },
+              ...(options?.destinations ?? []).map((d) => ({ value: d.id, label: d.name })),
+            ]}
+            onChange={(destination) => edit({ destination, projectId: null })}
+          />
         </label>
       </div>
       {draft.tracker === "linear" && projects.length > 0 && <label className="flex flex-col gap-1.5 text-ui text-muted-foreground">Project
-        <select aria-label="Issue project" className={field} disabled={locked} value={draft.projectId ?? ""} onChange={(e) => edit({ projectId: e.target.value || null })}>
-          <option value="">No project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <SelectField
+          label="Issue project"
+          disabled={locked}
+          value={draft.projectId ?? ""}
+          options={[{ value: "", label: "No project" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+          onChange={(projectId) => edit({ projectId: projectId || null })}
+        />
       </label>}
       {optionsError && <div role="alert" className="text-ui text-destructive"><p>{optionsError}</p><p>Connect this tracker on the Issues page.</p><Button variant="ghost" size="sm" onClick={() => setGeneration((n) => n + 1)}>Retry destinations</Button></div>}
       {options && !options.destinations.length && <p className="text-ui text-muted-foreground">{draft.tracker === "github" ? "Attach a project with a GitHub remote to choose its repository." : "No teams are available for this Linear connection."}</p>}

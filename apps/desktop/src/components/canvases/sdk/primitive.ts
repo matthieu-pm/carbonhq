@@ -179,8 +179,12 @@ const derive = (doc: Document, page: string) => ({
 
 /** The key went to a field, editable text or a playing video's controls, so it is theirs, not the canvas's. */
 export const typing = (event: Event) => {
-  const t = event.target as HTMLElement | null;
-  return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "VIDEO"].includes(t.tagName));
+  const t = event.target;
+  return t instanceof HTMLElement && (
+    t.isContentEditable ||
+    ["INPUT", "TEXTAREA", "SELECT", "VIDEO"].includes(t.tagName) ||
+    !!t.closest('[role="combobox"], [role="listbox"]')
+  );
 };
 
 /**

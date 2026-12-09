@@ -1147,6 +1147,15 @@ export async function runChecks({
       byText('[role="menuitem"]', choice).click();
       await frame();
     };
+    const selectOption = async (trigger: HTMLElement, choice: string) => {
+      trigger.focus();
+      key(trigger, "Enter");
+      await frame();
+      const option = byText('[role="listbox"] [role="option"]', choice);
+      option.focus();
+      key(option, "Enter");
+      await frame();
+    };
     const typeField = async (input: HTMLInputElement, text: string) => {
       input.focus();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
@@ -1179,10 +1188,7 @@ export async function runChecks({
     ok("Theme imports project colors", await until(() => doc().tokens.some(t => t.value === "#faf8f2")));
     await view({ op: "mode", mode: "Design" });
     await view({ op: "select", id: null });
-    const pageColor = labeled<HTMLSelectElement>("Bind Background to token");
-    pageColor.value = "@" + token.id;
-    pageColor.dispatchEvent(new Event("change", { bubbles: true }));
-    await frame();
+    await selectOption(labeled("Bind Background to token"), "Accent");
     ok("page paint follows its token", doc().pages[0].background === "@" + token.id &&
       getComputedStyle(document.querySelector(".cs-board")!).backgroundColor !== "rgba(0, 0, 0, 0)");
     await view({ op: "undo" });
@@ -1191,10 +1197,7 @@ export async function runChecks({
     await frame();
     const fillType = async (type: string) => { byText('[aria-label="Fill type"] button', type).click(); await frame(); };
     await fillType("Linear");
-    const binding = labeled<HTMLSelectElement>("Bind Start color to token");
-    binding.value = "@" + token.id;
-    binding.dispatchEvent(new Event("change", { bubbles: true }));
-    await frame();
+    await selectOption(labeled("Bind Start color to token"), "Accent");
     const background = () => getComputedStyle(elOf("Hero")).backgroundImage;
     ok("linear gradient resolves the bound token on the board", background().includes("linear-gradient") && background().includes("18, 52, 86"));
     await fillType("Radial");

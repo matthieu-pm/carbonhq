@@ -7,7 +7,7 @@ import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import AtomProfile, { type AtomProfileProps } from "./AtomProfile";
 import ConversationLibrary, { type LibrarySession } from "./ConversationLibrary";
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
-import { blankBoardTrigger, boardCadence, cadence, stamp, type BoardTrigger, type Schedule } from "@/components/automations/types";
+import { BOARD_MESSAGE_OPTIONS, blankBoardTrigger, boardCadence, cadence, stamp, type BoardTrigger, type Schedule } from "@/components/automations/types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,16 +21,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input, inputClassName } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 import { channelAccess, type Atom, type AtomTask, type BoardFollowMode, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
 
-const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: string }> = [
-  { value: "mentions", label: "Mentions only" },
-  { value: "thread", label: "Mentions and thread follow-ups" },
-  { value: "all", label: "All messages" },
+const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: string; description: string }> = [
+  { value: "mentions", label: "Mentions only", description: "Messages that @mention this Atom" },
+  { value: "thread", label: "Mentions and thread follow-ups", description: "Also follows threads this Atom replies to" },
+  { value: "all", label: "All messages", description: "Every new post and reply in this channel" },
 ];
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
@@ -233,17 +234,14 @@ function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["boar
               </span>
               <Button variant="ghost" size="icon-sm" aria-label={`Stop following ${channel}`} onClick={() => void run("atom_board_follow", { channel, follow: false })}><X /></Button>
               {board.followModes !== undefined && (
-                <select
-                  aria-label={`Messages that wake this Atom in ${channel}`}
-                  className={cn(inputClassName, "col-span-2 text-ui")}
+                <SelectField
+                  label={`Messages that wake this Atom in ${channel}`}
                   value={board.followModes[channel] ?? "mentions"}
-                  onChange={(event) => {
-                    const selected = BOARD_FOLLOW_MODES.find(({ value }) => value === event.target.value);
-                    if (selected) void run("atom_board_follow_mode", { channel, mode: selected.value });
-                  }}
-                >
-                  {BOARD_FOLLOW_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                </select>
+                  options={BOARD_FOLLOW_MODES}
+                  onChange={(mode) => void run("atom_board_follow_mode", { channel, mode })}
+                  size="sm"
+                  className="col-span-2 w-fit max-w-full gap-2.5 text-ui"
+                />
               )}
             </div>
           ))}
@@ -594,11 +592,7 @@ function RoutineBoardFields({ trigger, onChange }: { trigger: BoardTrigger; onCh
         </label>
         <label className="grid min-w-0 gap-1.5 text-ui font-medium">
           Messages
-          <select className={inputClassName} value={trigger.messages} onChange={(e) => onChange({ messages: e.target.value as BoardTrigger["messages"] })}>
-            <option value="any">New threads and replies</option>
-            <option value="threads">New threads only</option>
-            <option value="replies">Replies only</option>
-          </select>
+          <SelectField label="Messages" value={trigger.messages} options={BOARD_MESSAGE_OPTIONS} onChange={(messages) => onChange({ messages })} />
         </label>
         <label className="grid min-w-0 gap-1.5 text-ui font-medium">
           Labels

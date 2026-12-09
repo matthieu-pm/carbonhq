@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
 import SettingRow from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
-import { Input, inputClassName } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import Spinner from "@/components/ui/spinner";
 import { serverName, useServers } from "@/lib/servers";
 import { invoke, listen, LOCAL } from "@/lib/transport";
@@ -49,14 +50,16 @@ export default function BoardRow() {
   }, [server, refresh]);
 
   const machine = remotes.length > 0 && (
-    <select aria-label="Machine" className={inputClassName} value={server} onChange={(e) => setServer(e.target.value)}>
-      <option value={LOCAL}>{serverName(LOCAL)}</option>
-      {remotes.map((s) => (
-        <option key={s.id} value={s.id} disabled={s.status !== "connected"}>
-          {s.name}
-        </option>
-      ))}
-    </select>
+    <SelectField
+      label="Machine"
+      className="max-w-52"
+      value={server}
+      onChange={setServer}
+      options={[
+        { value: LOCAL, label: serverName(LOCAL) },
+        ...remotes.map((s) => ({ value: s.id, label: s.name, disabled: s.status !== "connected" })),
+      ]}
+    />
   );
 
   const description = status ? describe(status, serverName(server)) : error ? "Not running on this server." : "Checking…";

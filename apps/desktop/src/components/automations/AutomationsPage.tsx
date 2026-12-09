@@ -18,7 +18,7 @@ import { honoursMode } from "@/lib/permission";
 import { serverName, useServers } from "@/lib/servers";
 import { displayPath, invoke, LOCAL, serverOfPath } from "@/lib/transport";
 import type { Harness, Project } from "@/types/events";
-import { inputClassName } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import AutomationEditor from "./AutomationEditor";
 import {
   boardCadence,
@@ -183,19 +183,16 @@ function AutomationList({
           <h1 className="text-xl font-semibold tracking-tight">Automations</h1>
           <div className="flex items-center gap-2">
             {remotes.length > 0 && (
-              <select
-                aria-label="Machine"
-                className={inputClassName}
+              <SelectField
+                label="Machine"
+                className="max-w-52"
                 value={server}
-                onChange={(e) => onServer(e.target.value)}
-              >
-                <option value={LOCAL}>{serverName(LOCAL)}</option>
-                {remotes.map((s) => (
-                  <option key={s.id} value={s.id} disabled={s.status !== "connected"}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+                onChange={onServer}
+                options={[
+                  { value: LOCAL, label: serverName(LOCAL) },
+                  ...remotes.map((s) => ({ value: s.id, label: s.name, disabled: s.status !== "connected" })),
+                ]}
+              />
             )}
             <Button size="sm" onClick={() => setEditor("new")}>
               <Plus />
