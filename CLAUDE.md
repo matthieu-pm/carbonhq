@@ -409,7 +409,6 @@ Detail per subsystem lives in [apps/desktop/docs/](apps/desktop/docs/). **Read t
 - [composer.md](apps/desktop/docs/composer.md) — Composer: drafts, slash commands per harness, @file index, attachments, contenteditable editor.
 - [harnesses.md](apps/desktop/docs/harnesses.md) — Codex, fx and grok: what runs, wire quirks, MCP, effort ladders, plan mode, todos.
 - [board.md](apps/desktop/docs/board.md) — Vercel Board per server: the CLI wrapper, privacy, the listener's cursor, queue, replies, worker leases.
-- [tabs.md](apps/desktop/docs/tabs.md) — App tabs: one row, a place and a history per tab, ⌘-click and middle-click, ⌘T, ⌘W, migration.
 - [atoms.md](apps/desktop/docs/atoms.md) — Atoms: always-on bots, their folders and memory, routines and checks, handoff, keeping their chats out of the sidebar.
 
 ## Known issues

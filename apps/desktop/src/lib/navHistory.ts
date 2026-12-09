@@ -1,23 +1,13 @@
-/// Back and forward over the places one app tab visited.
+/// Back and forward over the places visited in the Coding and Design workspaces.
 
 import type { SettingsTab } from "@/components/SettingsPage";
-import type { BoardRoute } from "@/components/board/BoardSidebar";
 import type { CanvasFile, CanvasLocation } from "@/hooks/useCanvasLibrary";
-
-/// What the Atoms page shows. With no Atom picked it is the Board, on its
-/// Inbox unless a view or channel was chosen.
-export type AtomsView =
-  | { kind: "board"; route: BoardRoute }
-  | { kind: "atom"; atomId: string }
-  /// `atomId` is the Atom that started the task, where known.
-  | { kind: "task"; sessionId: string; atomId?: string };
-
-export const ATOMS_INBOX: AtomsView = { kind: "board", route: { kind: "inbox" } };
 
 export type PagePlace =
   | { page: "tasks" | "issues" | "spaces" | "automations"; sessionId: string | null }
-  | { page: "atoms"; sessionId: string | null; view: AtomsView }
-  | { page: "newtab" }
+  // One place however the Atoms page moves: each of its tabs keeps its own
+  // trail (atomTabs.ts), and Back steps that first.
+  | { page: "atoms"; sessionId: string | null }
   | { page: "design-spaces" | "design-issues" }
   | { page: "canvas"; location: CanvasLocation; file: CanvasFile | null };
 export type Place = PagePlace | { page: "settings"; tab: SettingsTab; returnTo: PagePlace };
@@ -36,14 +26,7 @@ export function placeKey(place: Place): string {
   }
   if (place.page === "settings") return `settings:${place.tab}`;
   if (place.page === "tasks") return `tasks:${place.sessionId ?? ""}`;
-  if (place.page === "atoms") return `atoms:${atomsViewKey(place.view)}`;
   return place.page;
-}
-
-export function atomsViewKey(view: AtomsView): string {
-  if (view.kind === "atom") return `atom:${view.atomId}`;
-  if (view.kind === "task") return `task:${view.sessionId}`;
-  return view.route.kind === "channel" ? `board:channel:${view.route.path}` : `board:${view.route.kind}`;
 }
 
 /// Arriving somewhere new drops whatever was ahead, as a browser does.

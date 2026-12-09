@@ -3,7 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 
 import { invoke, listen, LOCAL, noteSession, qualify, serverOfPath } from "@/lib/transport";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CircleDot, ExternalLink, FileDiff, MessageSquare, Minimize2, Plus, Settings as SettingsIcon } from "lucide-react";
+import { ExternalLink, FileDiff, MessageSquare, Minimize2, Plus } from "lucide-react";
 import { SessionToolBody, SessionToolIcon } from "@/components/layout/SessionToolTab";
 import { EMPTY_DOCK, dockTab, closeDockTab, expandTab, isTerminalView, terminalView, terminalLabel, reconcileTerminals, type TerminalView, type TerminalTab, type SessionDock } from "@/lib/sessionDock";
 
@@ -133,7 +133,7 @@ import AtomPanel from "@/components/atoms/AtomPanel";
 import AtomTools, { AtomToolButtons } from "@/components/atoms/AtomTools";
 import { BoardChannel } from "@/components/board/BoardChannel";
 import type { BoardLink } from "@/components/board/BoardPostRow";
-import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, boardRouteKey, type BoardRoute } from "@/components/board/BoardSidebar";
+import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardTools, BOARD_TOOL_ROW } from "@/components/board/BoardTools";
 import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
@@ -143,12 +143,11 @@ import type { Inventory as AutomationInventory } from "@/components/automations/
 
 import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { atomsViewTab, giveBack, lendSelection, returnsToLoan, sessionTabsPlace, settleLoan, taskTabId, type AtomTab, type SelectionLoan } from "@/lib/atomTabs";
-import { activate, activePlace, closeTab as closeTabIn, editAppTabs, HOME, moveTab, navigate as visitIn, NEW_TAB, openTab, placeOf, readAppTabs, reorderRow, settle, stepTab, tabShowing, useAppTabs, type AppTab } from "@/lib/appTabs";
+import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, navigate as navigateAtoms, openTab as openAtomsTabIn, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, tabShowing, useAtomsTabs, viewOf, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
-import Rail, { RAIL_W, useSidebarPeek, type RailPlace } from "@/components/layout/Rail";
+import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
 import IssuesSidebar from "@/components/IssuesSidebar";
 import { applyIssueView, type SavedIssueView } from "@/lib/issueViews";
@@ -175,18 +174,16 @@ import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { canvasKey, canvasRoot, useCanvasLibrary } from "@/hooks/useCanvasLibrary";
 import AttachProjectDialog from "@/components/composer/AttachProjectDialog";
 import WindowToolbar from "@/components/layout/WindowToolbar";
-import { ATOMS_INBOX, placeKey, type AtomsView, type PagePlace, type Place } from "@/lib/navHistory";
+import { placeKey, step as stepHistory, visit as visitPlace, type NavHistory, type PagePlace, type Place } from "@/lib/navHistory";
 import { addListTab, closeIssueTab, editIssueTabs, newListTabId, openIssueTab, updateListTab, useIssueTabs } from "@/lib/issueTabs";
-import { CaretMaximizeDiagonalOutline12, FilesGlyph18, House3Glyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
-import { PlusOutline18 } from "@/components/icons/nucleo/PlusOutline18";
+import { CaretMaximizeDiagonalOutline12 } from "@/components/icons/nucleo";
 import { fastNotice, offersFast } from "@/lib/fastMode";
 import { contextUsageOf } from "@/lib/contextUsage";
 import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
 import { cycledModels } from "@/lib/starredModels";
-import ViewTabs, { closeActiveTab, dropNewTab, isNewTabView, mintNewTab, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
-import { AppTabStrip } from "@/components/layout/JoinedRow";
+import ViewTabs, { closeActiveTab, isNewTabView, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
 import DocTabBodies from "@/components/layout/DocTabBodies";
 import { isDocView } from "@/lib/docTabs";
 import { newDocTab } from "@/lib/newDoc";
@@ -652,19 +649,13 @@ function App() {
   const setAutomationPlace = (on: boolean) => setFullPage(on ? "automations" : null);
   const automationsOpen = !designOpen && fullPage === "automations";
   const atomsOpen = !designOpen && fullPage === "atoms";
-  // The app's tab row. The lit tab's place is what the window shows; see
-  // appTabs.ts for the model and the recording effect below for how a visit lands.
-  const appTabs = useAppTabs();
-  // What the Atoms page shows: the Board (its Inbox at rest), an Atom's chat or
-  // one of its tasks. Part of the lit tab's place, so each tab has its own.
-  const [atomsView, setAtomsView] = useState<AtomsView>(() => {
-    const here = activePlace(readAppTabs());
-    return here.page === "atoms" ? here.view : ATOMS_INBOX;
-  });
-  const litAtomTab = atomsViewTab(atomsView);
-  const [boardTabs, setBoardTabs] = useState<BoardRoute[]>([]);
+  // The Atoms page's tabs, each a trail of what it showed (atomTabs.ts). The
+  // lit tab's view is what the page shows: the Board on a view or channel —
+  // its Inbox at rest — an Atom's chat, or a task.
+  const atomsTabs = useAtomsTabs();
+  const litAtomsTab = atomsTabs.tabs.find((t) => t.id === atomsTabs.active) ?? atomsTabs.tabs[0];
+  const atomsView = viewOf(litAtomsTab);
   const boardRoute = atomsView.kind === "board" ? atomsView.route : undefined;
-  const setBoardRoute = (route: BoardRoute | undefined) => setAtomsView(route ? { kind: "board", route } : ATOMS_INBOX);
   const [boardToolView, setBoardToolView] = useState<ViewTab | null>(null);
   const [boardTerminalRequest, setBoardTerminalRequest] = useState<string>();
   const [creatingBoardChannel, setCreatingBoardChannel] = useState(false);
@@ -689,37 +680,24 @@ function App() {
     setBoardToolView(null);
     setBoardTerminalRequest(undefined);
   };
-  const rememberBoardTab = (route: BoardRoute) => {
-    setBoardTabs((current) => current.some((tab) => boardRouteKey(tab) === boardRouteKey(route)) ? current : [...current, route]);
-  };
-  // However the Board came on screen — the page's base, Back, a restored tab —
-  // its strip holds the view shown.
-  const shownBoardKey = atomsOpen && boardRoute ? boardRouteKey(boardRoute) : null;
-  useEffect(() => {
-    if (boardRoute && shownBoardKey) rememberBoardTab(boardRoute);
-  // The key is the whole of what the route says.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownBoardKey]);
-  const pickBoard = (route: BoardRoute) => {
-    if (wantsNewTab()) return openAppTab({ page: "atoms", sessionId: codingSessionRef.current, view: { kind: "board", route } }, true);
-    refreshBoard();
-    rememberBoardTab(route);
-    setBoardRoute(route);
-    setBoardToolView(null);
-    setBoardTerminalRequest(undefined);
-  };
-  const closeBoardTab = (route: BoardRoute) => {
-    const key = boardRouteKey(route);
-    const rest = boardTabs.filter((tab) => boardRouteKey(tab) !== key);
-    setBoardTabs(rest);
-    if (boardRoute && boardRouteKey(boardRoute) === key) {
-      const previous = boardTabs.findIndex((tab) => boardRouteKey(tab) === key);
-      setBoardRoute(rest[previous - 1] ?? rest[previous]);
+  /// Moves the lit Atoms tab to `view`, or on ⌘-click and middle-click opens
+  /// it in a tab of its own behind this one, as a browser's link does.
+  const goAtoms = (view: AtomsView) => {
+    if (wantsNewTab()) {
+      // A task has one tab at most: two composers on one draft would each send it.
+      if (view.kind !== "task" || !tabShowing(atomsTabs, view)) editAtomsTabs((s) => openAtomsTabIn(s, view, true));
+      return;
     }
+    clearBoardSelection();
+    editAtomsTabs((s) => navigateAtoms(s, view));
   };
-  // A task tab hands the column to the ordinary session view, so the task
-  // draws exactly as it does in the Tasks view: transcript, composer and rail.
-  const atomTaskId = !boardShown && litAtomTab?.kind === "task" ? litAtomTab.sessionId : null;
+  const pickBoard = (route: BoardRoute) => {
+    refreshBoard();
+    goAtoms({ kind: "board", route });
+  };
+  // A task hands the column to the ordinary session view, so the task draws
+  // exactly as it does in the Tasks view: transcript, composer and rail.
+  const atomTaskId = !boardShown && atomsView.kind === "task" ? atomsView.sessionId : null;
   // The Atoms page showing an Atom's own chat, rather than one of its tasks.
   const atomChatOpen = atomsOpen && !atomTaskId;
   // A page that takes the whole column, with no session tools around it.
@@ -852,7 +830,7 @@ function App() {
     // The setter writes a ref; the key is what changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [atomSessionKey]);
-  const shownAtom = litAtomTab?.kind === "atom" ? atoms.inventory?.atoms.find((a) => a.id === litAtomTab.atomId) ?? null : null;
+  const shownAtom = atomsView.kind === "atom" ? atoms.inventory?.atoms.find((a) => a.id === atomsView.atomId) ?? null : null;
   const boardOwnRow = atomChatOpen && (boardShown || !shownAtom);
   useLegacyFavorites(atoms.inventory);
   // Each Atom's side pane is its own, like a session's, and opens until the
@@ -1502,9 +1480,6 @@ function App() {
   // Tasks page never learns a task was open here. Selected here as well as by
   // the effect below, so the column moves in the same frame as the tab.
   const selectionLoan = useRef<SelectionLoan>(null);
-  // The Tasks page's own session, for handlers declared above the history
-  // section that reads it.
-  const codingSessionRef = useRef<string | null>(null);
   const showAtomTask = (sessionId: string) => {
     selectionLoan.current = lendSelection(selectionLoan.current, sessionId, { session: selectedSessionId, draft: openDraftId });
     // Closed in the same batch as the select: left open for a commit, the
@@ -1523,48 +1498,58 @@ function App() {
     }
     return undefined;
   };
-  const pickAtom = (id: string) => {
-    if (wantsNewTab()) return openAppTab({ page: "atoms", sessionId: codingSessionRef.current, view: { kind: "atom", atomId: id } }, true);
-    clearBoardSelection();
-    setAtomsView({ kind: "atom", atomId: id });
-    const channel = boardOverview.data?.channels.find((entry) => entry.atomId === id)?.path
-      ?? atoms.inventory?.atoms.find((entry) => entry.id === id)?.board?.channel;
-    if (channel) rememberBoardTab({ kind: "channel", path: channel });
-  };
-  const pickAtomTab = (tab: AtomTab) => {
-    if (tab.kind === "atom") return pickAtom(tab.atomId);
-    clearBoardSelection();
-    const atomId = tab.atomId ?? ownerAtom(tab.sessionId)?.id;
-    setAtomsView({ kind: "task", sessionId: tab.sessionId, ...(atomId ? { atomId } : {}) });
-    showAtomTask(tab.sessionId);
-  };
+  const pickAtom = (id: string) => goAtoms({ kind: "atom", atomId: id });
+  /// The Atom a view belongs to: its own, or the one that started its task.
+  const atomOfView = (view: AtomsView) =>
+    view.kind === "atom" ? view.atomId : view.kind === "task" ? view.atomId ?? ownerAtom(view.sessionId)?.id : undefined;
   /// Opens a session from the Atoms page without leaving it: an Atom's chat,
-  /// anything else as the task's own view, both in the lit tab. A session off
-  /// the active list — settled, or not read yet — opens in the Tasks view.
+  /// anything else as the task's own view, in the lit tab or, on ⌘-click, a
+  /// new one. A session off the active list — settled, or not read yet —
+  /// opens in the Tasks view as before.
   const openInAtoms = (sessionId: string) => {
-    if (wantsNewTab()) return openSessionInTab(sessionId);
     const atom = atoms.inventory?.atoms.find((a) => a.sessionId === sessionId);
     if (atom) return pickAtom(atom.id);
     if (!atomItems.some((i) => i.sessionId === sessionId && !i.archived)) {
       return goToSession(() => void selectAndLeaveCrew(sessionId));
     }
-    const atomId = ownerAtom(sessionId)?.id ?? (litAtomTab ? rowAtomOf(litAtomTab) : undefined);
-    pickAtomTab({ kind: "task", id: taskTabId(sessionId), sessionId, ...(atomId ? { atomId } : {}) });
+    // Its Atom's; one no Atom started goes with the Atom on screen.
+    const atomId = ownerAtom(sessionId)?.id ?? atomOfView(atomsView);
+    goAtoms({ kind: "task", sessionId, ...(atomId ? { atomId } : {}) });
   };
-  /// The Atom a lit Atom view belongs to: its own, or the one that started its task.
-  const rowAtomOf = (tab: AtomTab) => tab.kind === "atom" ? tab.atomId : tab.atomId ?? ownerAtom(tab.sessionId)?.id;
-  // A deleted Atom, or a settled or deleted task, leaves the page on its Inbox,
-  // once the list that says so has been read. Never another Atom put in its place.
+  /// Lights another Atoms tab; the effect below gives a task its column.
+  const switchAtomsTab = (id: string) => {
+    if (id === atomsTabs.active) return;
+    clearBoardSelection();
+    editAtomsTabs((s) => activateAtomsTab(s, id));
+  };
+  /// + and ⌘T on the Atoms page: a new tab on the Board's Inbox, the page's base.
+  const openAtomsTab = () => {
+    clearBoardSelection();
+    editAtomsTabs((s) => openAtomsTabIn(s, ATOMS_INBOX));
+  };
+  // A page chord: the Atoms page suspends the shell's.
+  useHotkey("browser.newTab", openAtomsTab, { enabled: atomsOpen && !settingsOpen, page: true });
+  // ⌘-click and middle-click mean "new tab" on this page alone; elsewhere they
+  // keep whatever they did before.
+  useEffect(() => (atomsOpen ? installNewTabIntent() : undefined), [atomsOpen]);
+  const closeAtomsTab = (id: string) => {
+    if (id === atomsTabs.active) clearBoardSelection();
+    editAtomsTabs((s) => closeAtomsTabIn(s, id));
+  };
+  // A deleted Atom, or a settled or deleted task, leaves its tab on the Inbox
+  // in the same entry, once the list that says so has been read; never another
+  // Atom put in its place. A layout effect, so the gone view never paints.
   const atomRosterKey = atoms.inventory ? atoms.inventory.atoms.map((a) => a.id).join("\n") : null;
   const liveAtomList = indexSide === false ? sessionIndexItems : atoms.active;
-  const atomViewGone = atomsView.kind === "atom"
-    ? atomRosterKey !== null && !atomRosterKey.split("\n").includes(atomsView.atomId)
-    : atomsView.kind === "task"
-      ? !!liveAtomList?.length && !liveAtomList.some((i) => i.sessionId === atomsView.sessionId && !i.archived)
-      : false;
+  /// Whether an Atoms view can still be shown. Unread lists count as yes.
+  const atomsViewUsable = (view: AtomsView) =>
+    view.kind === "atom" ? atomRosterKey === null || atomRosterKey.split("\n").includes(view.atomId)
+      : view.kind === "task" ? !liveAtomList?.length || liveAtomList.some((i) => i.sessionId === view.sessionId && !i.archived)
+        : true;
+  const atomsViewGone = !atomsViewUsable(atomsView);
   useLayoutEffect(() => {
-    if (atomViewGone) setAtomsView(ATOMS_INBOX);
-  }, [atomViewGone]);
+    if (atomsViewGone) editAtomsTabs((s) => settleAtoms(s, ATOMS_INBOX));
+  }, [atomsViewGone]);
   // However the task tab came to be lit — the page opened onto it, a restart,
   // a close handing over — the column shows its session.
   useEffect(() => {
@@ -2484,52 +2469,32 @@ function App() {
     showNewTaskComposer();
   };
 
-  // Each app tab is a trail of places (appTabs.ts). Every move is recorded
-  // into the lit tab off what ends up on screen, so no route in has to
-  // remember to; a step, a tab switch or a new tab marks where it is going so
-  // the frames on the way there are not recorded as visits.
+  // Back and forward over pages and sessions. Every move is recorded off what
+  // ends up on screen, so no route in has to remember to; a step marks where
+  // it is going so its own arrival is not recorded as a new visit.
   // A lent selection is recorded as the Tasks page's own, or the frame between
   // leaving the Atoms page and the loan coming back would file a visit to the
   // lent task that the Tasks page never showed.
-  const restoredRef = useRef(false);
   const loan = selectionLoan.current;
   const codingSession = loan && loan.task === selectedSessionId ? loan.from.session : selectedSessionId;
-  codingSessionRef.current = codingSession;
-  // The app's New tab is the Home row's New tab view: its body and its tools
-  // are #327's, and picking one turns the tab into Home with that tool lit.
-  const appNewTabOpen = !atomsOpen && !automationsOpen && !designOpen && !codingSpacesOpen && !codingIssuesOpen
-    && !selectedSessionId && isNewTabView(viewTabs[newTaskId]);
-  const codingPlace: PagePlace = atomsOpen ? { page: "atoms", sessionId: codingSession, view: atomsView }
-    : appNewTabOpen ? { page: "newtab" } : {
-      page: automationsOpen ? "automations" : codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
-      sessionId: codingSession,
-    };
+  const codingPlace: PagePlace = atomsOpen ? { page: "atoms", sessionId: codingSession } : {
+    page: automationsOpen ? "automations" : codingSpacesOpen ? "spaces" : codingIssuesOpen ? "issues" : "tasks",
+    sessionId: codingSession,
+  };
   const pagePlace: PagePlace = !designOpen ? codingPlace
     : canvasHome ? { page: "canvas", location: canvasLibrary.scope, file: canvasLibrary.active ?? null }
     : { page: spacesOpen ? "design-spaces" : "design-issues" };
   const place: Place = settingsOpen ? { page: "settings", tab: settingsTab, returnTo: pagePlace } : pagePlace;
-  // Starts out arriving at the saved tab's place, which the mount effect below
-  // puts on screen, or the first frame's Home would be filed in that tab.
-  const arrivingRef = useRef<{ key: string; until: number } | null>(null);
-  if (arrivingRef.current === null && !restoredRef.current) {
-    restoredRef.current = true;
-    arrivingRef.current = { key: placeKey(activePlace(readAppTabs())), until: Date.now() + 5000 };
-  }
+  const [navHistory, setNavHistory] = useState<NavHistory>(() => ({ stack: [place], index: 0 }));
+  const arrivingRef = useRef<string | null>(null);
   const hereKey = placeKey(place);
   useEffect(() => {
-    const arriving = arrivingRef.current;
-    if (arriving) {
-      if (arriving.key === hereKey) {
-        arrivingRef.current = null;
-        // The place as the page finally drew it, in the same entry.
-        editAppTabs((s) => settle(s, place));
-        return;
-      }
-      // A frame on the way: a session read, a page mounting.
-      if (Date.now() < arriving.until) return;
+    if (arrivingRef.current === hereKey) {
       arrivingRef.current = null;
+      return;
     }
-    editAppTabs((s) => visitIn(s, place));
+    arrivingRef.current = null;
+    setNavHistory((h) => visitPlace(h, place));
   // `place` is rebuilt every render; its key is the whole of what it says.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hereKey]);
@@ -2546,20 +2511,24 @@ function App() {
         !!canvasLibrary.libraries[file.project]?.canvases.some((item) =>
           !item.archived && item.folder === file.folder && item.name === file.name);
     }
-    // A settled or deleted task is stepped over, as is a deleted Atom.
-    if (p.page === "atoms") {
-      const view = p.view;
-      if (view.kind === "task") return !liveAtomList?.length || liveAtomList.some((i) => i.sessionId === view.sessionId && !i.archived);
-      if (view.kind === "atom") return !atoms.inventory || atoms.inventory.atoms.some((a) => a.id === view.atomId);
-      return true;
-    }
     return p.page !== "tasks" || !p.sessionId || sessionIndexItems.some((i) => i.sessionId === p.sessionId);
   };
-  /// Puts `target` on screen without recording it: Back, Forward, a tab switch.
-  const applyPlace = (target: Place) => {
-    // Already on screen: nothing will arrive, and a guard left standing would
-    // swallow the reader's next move.
-    arrivingRef.current = placeKey(target) === hereKey ? null : { key: placeKey(target), until: Date.now() + 1500 };
+  // On the Atoms page Back and Forward step the lit tab's own trail first, and
+  // past either end the app's, which holds the whole page as one place.
+  const atomsStep = (delta: -1 | 1) =>
+    atomsOpen && !settingsOpen ? stepAtomsTab(atomsTabs, delta, atomsViewUsable) : null;
+  const goHistory = (delta: -1 | 1) => {
+    const inPage = atomsStep(delta);
+    if (inPage) {
+      clearBoardSelection();
+      editAtomsTabs(() => inPage.state);
+      return;
+    }
+    const next = stepHistory(navHistory, delta, placeUsable);
+    if (!next) return;
+    const target = next.place;
+    arrivingRef.current = placeKey(target);
+    setNavHistory(next.history);
     closePeek();
     if (target.page === "settings") {
       setSettingsTab(target.tab);
@@ -2581,90 +2550,17 @@ function App() {
     setDesignOpen(false);
     setSpacesOpen(page.page === "spaces");
     setIssuesOpen(page.page === "issues");
-    if (page.page === "newtab") return showAppNewTab();
-    // A New tab left for any other place goes with it, or Home would draw it.
-    const lingering = viewTabs[newTaskId];
-    if (isNewTabView(lingering)) {
-      dropNewTab(newTaskId, lingering);
-      setViewTabs((prev) => ({ ...prev, [newTaskId]: "chat" }));
-    }
-    if (page.page === "atoms") {
-      clearBoardSelection();
-      setAtomsView(page.view);
-      if (page.view.kind === "task") showAtomTask(page.view.sessionId);
-      return;
-    }
+    if (page.page === "atoms") return;
     if (page.page !== "tasks" || page.sessionId === selectedSessionId) return;
     if (returnsToLoan(selectionLoan.current, selectedSessionId, page.sessionId)) return;
     setOpenDraftId(null);
     if (page.sessionId) void selectAndLeaveCrew(page.sessionId);
     else handleNewSession();
   };
-  /// The New tab on screen: the Home row with a fresh New tab view lit.
-  const showAppNewTab = () => {
-    setOpenDraftId(null);
-    if (selectedSessionId) handleNewSession();
-    const view = mintNewTab(newTaskId);
-    setViewTabs((prev) => ({ ...prev, [newTaskId]: view }));
-  };
-  useEffect(installNewTabIntent, []);
-  // A restart puts the lit tab's place back on screen.
-  useEffect(() => {
-    applyPlace(activePlace(readAppTabs()));
-  // Once, at mount; later arrivals go through `applyPlace` themselves.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const goHistory = (delta: -1 | 1) => {
-    const next = stepTab(appTabs, delta, placeUsable);
-    if (!next) return;
-    editAppTabs(() => next.state);
-    applyPlace(next.place);
-  };
-  const canBack = stepTab(appTabs, -1, placeUsable) !== null;
-  const canForward = stepTab(appTabs, 1, placeUsable) !== null;
+  const canBack = atomsStep(-1) !== null || stepHistory(navHistory, -1, placeUsable) !== null;
+  const canForward = atomsStep(1) !== null || stepHistory(navHistory, 1, placeUsable) !== null;
   useHotkey("nav.back", () => goHistory(-1), { enabled: canBack });
   useHotkey("nav.forward", () => goHistory(1), { enabled: canForward });
-
-  /// Lights another app tab and puts its place on screen.
-  const switchAppTab = (id: string) => {
-    if (id === appTabs.active) return;
-    const next = editAppTabs((s) => activate(s, id));
-    applyPlace(activePlace(next));
-  };
-  /// A new app tab at `target`, beside the lit one. In the background it is
-  /// only added: ⌘-click and middle-click, as in a browser. A session already
-  /// open in a tab lights that tab rather than opening a second composer on it.
-  const openAppTab = (target: Place, background = false) => {
-    const open = target.page === "tasks" && target.sessionId ? tabShowing(appTabs, target) : null;
-    if (open) return background ? undefined : switchAppTab(open.id);
-    const next = editAppTabs((s) => openTab(s, target, background));
-    if (!background) applyPlace(activePlace(next));
-  };
-  /// A session in a new background tab: an Atom's chat or task on the Atoms
-  /// page, anything else in Tasks.
-  const openSessionInTab = (id: string) => {
-    const atom = atoms.inventory?.atoms.find((a) => a.sessionId === id);
-    const owner = atom ? undefined : ownerAtom(id);
-    const live = atomItems.some((i) => i.sessionId === id && !i.archived);
-    openAppTab(atom ? { page: "atoms", sessionId: codingSession, view: { kind: "atom", atomId: atom.id } }
-      : owner && live ? { page: "atoms", sessionId: codingSession, view: { kind: "task", sessionId: id, atomId: owner.id } }
-      : { page: "tasks", sessionId: id }, true);
-  };
-  /// A session row, card or link: this tab moves to it, or ⌘-click and
-  /// middle-click put it in a new tab.
-  const openSession = (id: string) => {
-    if (wantsNewTab()) return openSessionInTab(id);
-    goToSession(() => void selectAndLeaveCrew(id));
-  };
-  /// + and ⌘T, wherever the row is: always a New tab of the app's own.
-  const openNewAppTab = () => openAppTab(NEW_TAB);
-  useHotkey("browser.newTab", openNewAppTab);
-  /// Closes an app tab; the lit one hands over to its neighbour's place.
-  const closeAppTab = (id: string) => {
-    const wasLit = id === appTabs.active;
-    const next = editAppTabs((s) => closeTabIn(s, id));
-    if (wasLit && next.active !== id) applyPlace(activePlace(next));
-  };
 
   /// The new-task composer, carrying a draft's text and picks.
   const openDraft = (id: string) => {
@@ -2900,13 +2796,12 @@ function App() {
     if (!settled.some(Boolean)) return;
     playCelebration();
     if (!selectedSessionId || !ids.includes(selectedSessionId)) return;
-    // Settled from its own tab on the Atoms page, the tab closes and the
-    // reader stays there, on whatever sat beside it; the lent selection goes
-    // back to the Tasks page with it.
-    if (atomsOpen && litAtomTab?.kind === "task" && litAtomTab.sessionId === selectedSessionId) {
-      const atomId = rowAtomOf(litAtomTab);
-      if (atomId) pickAtom(atomId);
-      else setAtomsView(ATOMS_INBOX);
+    // Settled from its own view on the Atoms page, the tab turns to its Atom,
+    // or the Inbox, in the same entry; the lent selection goes back to the
+    // Tasks page with it.
+    if (atomsOpen && atomsView.kind === "task" && atomsView.sessionId === selectedSessionId) {
+      const atomId = atomOfView(atomsView);
+      editAtomsTabs((s) => settleAtoms(s, atomId ? { kind: "atom", atomId } : ATOMS_INBOX));
       return;
     }
     goToSession(handleNewSession);
@@ -3060,46 +2955,44 @@ function App() {
   const issueTabClosable = issuesOpen && !spacesOpen && issueTabs.tabs.length > 1;
   const rowTabOnScreen =
     fullBrowserOpen || (!issuesOpen && !!selectedSessionId && viewTab !== "chat");
-  // On an Atom's chat ⌘W is the Atom's own first — its views here, its
-  // Browser in `AtomTools`, whose gate never holds while a view is up — so one
-  // press closes one thing; past them it falls to the app tab below.
+  // On the Atoms page ⌘W closes what is lit, then the Atoms tab itself, as a
+  // browser's does; the last tab stays. On an Atom's chat the Atom's views
+  // close here and its Browser in `AtomTools`, whose gate never holds while a
+  // view is up, so one press closes one thing.
+  const atomsTabClosable = atomsOpen && !settingsOpen && atomsTabs.tabs.length > 1;
+  const atomTaskClosable = atomsTabClosable && !boardShown && atomsView.kind === "task";
   const atomFullClosable = atomChatOpen && !settingsOpen && (atomFullView || boardShown);
   useHotkey("tab.close", () => {
-    if (!closeActiveTab() && appTabs.tabs.length > 1) closeAppTab(appTabs.active);
+    if (!closeActiveTab() && atomsTabClosable) closeAtomsTab(atomsTabs.active);
   }, { enabled: atomFullClosable, page: true });
   const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);
-  // The session column is what the arms below act on; on any other page they
-  // would reach a session the reader cannot see.
-  const sessionOnScreen = !fullPageOpen && !designOpen && !spacesOpen && !issuesOpen && !settingsOpen;
-  const appTabClosable = appTabs.tabs.length > 1 && !settingsOpen;
-  /// ⌘W closes whatever is lit: a view of the lit tab (never its Chat), then
-  /// the app tab itself, as a browser's does.
   const closeTabOrPane = () => {
     if (issueTabClosable) return editIssueTabs((s) => closeIssueTab(s, s.active));
-    if (sessionOnScreen) {
-      // The row's own close, so the chord lands where the cross would — and
-      // reaches the Files and Diff tabs themselves once nothing is open in them.
-      if (rowTabOnScreen && closeActiveTab()) return;
-      if (fileShown && activeFile && selectedSessionId) return closeFile(selectedSessionId, activeFile);
-      if (browserCloseTarget) return closeBrowserTab();
-      if (gridShown && selectedSessionId) return closeSessionPane(selectedSessionId);
+    // The task's own Browser and view tabs close first, as in the Tasks view;
+    // past them, ⌘W closes its Atoms tab.
+    if (atomTaskClosable && !browserCloseTarget && !rowTabOnScreen && !fileShown) {
+      return closeAtomsTab(atomsTabs.active);
     }
-    if (appTabClosable) closeAppTab(appTabs.active);
+    // The row's own close, so the chord lands where the cross would — and
+    // reaches the Files and Diff tabs themselves once nothing is open in them.
+    if (rowTabOnScreen && closeActiveTab()) return;
+    if (!selectedSessionId) return closeBrowserTab();
+    if (fileShown && activeFile) return closeFile(selectedSessionId, activeFile);
+    if (fullBrowserOpen) return closeBrowserTab();
+    if (gridShown) return closeSessionPane(selectedSessionId);
+    if (visibleTool("browser")) closeBrowserTab();
   };
   // Bound only where it has something to close: `useHotkey` claims every chord
   // it matches, and a ⌘W that eats the key and does nothing is worse than one
   // the app never had.
   const hasCloseTarget =
     issueTabClosable ||
-    appTabClosable ||
-    (sessionOnScreen && (rowTabOnScreen || fileShown || browserCloseTarget || gridShown));
+    atomTaskClosable ||
+    rowTabOnScreen ||
+    fileShown ||
+    browserCloseTarget ||
+    gridShown;
   useHotkey("tab.close", closeTabOrPane, { enabled: hasCloseTarget });
-  // Pages that suspend the shell's chords and have nothing of their own to
-  // close: ⌘W closes the app tab there too.
-  useHotkey("tab.close", () => closeAppTab(appTabs.active), {
-    enabled: appTabClosable && (automationsOpen || (canvasHome && !canvasLibrary.active)),
-    page: true,
-  });
   // ⌘E for the right pane against ⌘B for the left.
   //
   useHotkey("panel.side", () => setPanelSide((s) => s === "left" ? "right" : "left"), { enabled: issuesOpen });
@@ -3282,16 +3175,15 @@ function App() {
     setAutomationPlace(true);
   };
   useHotkey("automations.open", openAutomations);
-  /// The Atoms page on its base screen, the Board's Inbox. Picking an Atom
-  /// from there moves this tab on; Back comes back here.
+  /// The Atoms page as its lit tab left it; from the page itself, that tab
+  /// goes to the Board's Inbox, the page's base.
   const openAtoms = () => {
+    if (atomsOpen && !settingsOpen) goAtoms(ATOMS_INBOX);
     closeSettings();
     closePeek();
     setDesignOpen(false);
     setSpacesOpen(false);
     setIssuesOpen(false);
-    clearBoardSelection();
-    setAtomsView(ATOMS_INBOX);
     setFullPage("atoms");
   };
   useHotkey("atoms.open", openAtoms);
@@ -3380,7 +3272,7 @@ function App() {
     onOpenSubagent: openSubagent,
     // On the Atoms page a link opens its own tab, or the lit task tab would
     // name one conversation over another's transcript and composer.
-    onOpenSession: (id) => wantsNewTab() ? openSessionInTab(id) : atomsOpen ? openInAtoms(id) : void handleSelectSessionIndexItem(id),
+    onOpenSession: (id) => atomsOpen ? openInAtoms(id) : void handleSelectSessionIndexItem(id),
     onOpenSubagentPanel: () => showPanel("more"),
     onOpenPlan: () => showPanel("plan"),
     onRespondPermission: handleRespondPermission,
@@ -3691,18 +3583,6 @@ function App() {
   const separatorRight = separatorX ? separatorX + 1 : 0;
   const tabsStart = separatorRight ? separatorRight + TABS_PAST_SEPARATOR : 0;
   const openSettings = () => { closePeek(); setSettingsOpen(true); };
-  /// Where a rail button goes, for opening it in a new tab.
-  const railPlace = (where: RailPlace): Place => {
-    switch (where) {
-      case "atoms": return { page: "atoms", sessionId: codingSession, view: ATOMS_INBOX };
-      case "spaces": return designOpen ? { page: "design-spaces" } : { page: "spaces", sessionId: codingSession };
-      case "issues": return designOpen ? { page: "design-issues" } : { page: "issues", sessionId: codingSession };
-      case "automations": return { page: "automations", sessionId: codingSession };
-      case "design": return { page: "canvas", location: canvasLibrary.scope, file: null };
-      case "settings": return { page: "settings", tab: settingsTab, returnTo: pagePlace };
-      default: return HOME;
-    }
-  };
   const rail = (
     <Rail
       place={settingsOpen ? "settings" : automationsOpen ? "automations" : atomsOpen ? "atoms" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
@@ -3716,7 +3596,6 @@ function App() {
       atomsNeedYou={!atomsOpen && atomStates.some(atom => atom.needsYou)}
       atomsPresence={rosterPresence(atomStates.map(atom => atom.presence))}
       onHover={collapsed ? hoverPeek : undefined}
-      onOpenInTab={(where) => openAppTab(railPlace(where), true)}
       footer={
         <>
           <UpdateRailButton status={updateStatus} blocked={anyRunning} failure={updateFailure(updateManual)} onInstall={() => void installUpdate()} />
@@ -3925,7 +3804,7 @@ function App() {
       // the click read as broken, and the only way into that session's
       // full view was ⌘-clicking it over in the crew, or clicking away to
       // another row and back.
-      onSelect={openSession}
+      onSelect={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
       onPrefetch={(sessionId) => void ensureLoaded(sessionId)}
       groups={spaceGroups}
       onDropSession={dropSession}
@@ -4074,25 +3953,6 @@ function App() {
     }
   } : undefined;
   const activeBoardRoute = boardShown && !boardToolView ? boardRoute : undefined;
-  const boardSiblings: SiblingTab[] = boardTabs.map((route) => ({
-    key: boardRouteKey(route),
-    label: route.kind === "channel" ? route.path : BOARD_LABELS[route.kind],
-    icon: <BoardRouteIcon route={route} className="size-3.5 shrink-0 text-muted-foreground"
-      atom={route.kind === "channel" && boardChannels.some((channel) => channel.path === route.path && channel.atomId)} />,
-    active: activeBoardRoute && boardRouteKey(activeBoardRoute) === boardRouteKey(route),
-    pick: () => pickBoard(route),
-    // The Board's base is its Inbox, so a lone Inbox tab has nothing to close to.
-    close: boardTabs.length === 1 && route.kind === "inbox" ? undefined : () => closeBoardTab(route),
-  }));
-  const moveBoardTab = (key: string, index: number) => {
-    setBoardTabs((current) => {
-      const moved = current.find((route) => boardRouteKey(route) === key);
-      if (!moved) return current;
-      const next = current.filter((route) => boardRouteKey(route) !== key);
-      next.splice(Math.max(0, index), 0, moved);
-      return next;
-    });
-  };
   const openBoardLink = (link: BoardLink) => {
     if (link.kind === "atom") {
       const atom = atoms.inventory?.atoms.find((entry) => entry.id === link.target || entry.board?.profile === link.target);
@@ -4133,7 +3993,7 @@ function App() {
         ?? (createdBoardChannel?.path === path ? createdBoardChannel : undefined);
       if (!channel) return <BoardState kind="error" detail="This channel isn’t available." onRetry={boardOverview.refresh} />;
       return <BoardChannel key={path} channel={channel} atoms={atoms.inventory?.atoms ?? []}
-        onLink={openBoardLink} onRefreshOverview={boardOverview.refresh} onTask={() => rememberBoardTab({ kind: "tasks" })} />;
+        onLink={openBoardLink} onRefreshOverview={boardOverview.refresh} onTask={() => {}} />;
     }} /> : null;
   const atomPageProps = {
     detailsOpen: !!shownAtomDock?.open && shownAtomDock.active === "atom", onToggleDetails: toggleAtomDetails,
@@ -4173,81 +4033,62 @@ function App() {
     ),
     onOpenSession: openInAtoms,
   };
-  // The Atom a task view belongs to keeps the Atoms list beside it, lit on that Atom.
-  const rowAtomShown = litAtomTab ? atoms.inventory?.atoms.find((a) => a.id === rowAtomOf(litAtomTab)) : undefined;
+  // The Atom a task belongs to keeps the Atoms list beside it, lit on that Atom.
+  const rowAtomId = atomOfView(atomsView);
+  const rowAtomShown = rowAtomId ? atoms.inventory?.atoms.find((a) => a.id === rowAtomId) : undefined;
   const atomList = <AtomList {...atomPageProps} currentId={rowAtomShown?.id ?? null} />;
-  // A task view draws its own session row, as on the Tasks page; an Atom's
-  // chat draws the Atom's, through `AtomTools`.
-  const sessionTabs = sessionTabsPlace(atomsOpen, boardShown ? null : litAtomTab);
+  // A task draws its own session row, as on the Tasks page; an Atom's chat
+  // and the Board draw theirs through `AtomTools` and `BoardTools`.
+  const sessionTabs = sessionTabsPlace(atomsOpen, boardShown ? ATOMS_INBOX : atomsView);
   const presenceOf = (atom: Atom) =>
     atomPresence(atomStatus(atom.sessionId), !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), atomTasks(atom));
-
-  // The app's tab row. The lit tab opens into its own views — a session's
-  // Chat, Diff and pages, an Atom's tools, a page's own strip — and every
-  // other tab sits around it as a sibling, so the whole row is one strip.
-  const TAB_MARK = "size-3.5 shrink-0 text-muted-foreground";
-  const placeLook = (p: Place): { label: string; icon: ReactNode } => {
-    switch (p.page) {
-      case "settings": return { label: "Settings", icon: <SettingsIcon className={TAB_MARK} /> };
-      case "newtab": return { label: "New tab", icon: <PlusOutline18 className={TAB_MARK} /> };
-      case "spaces": case "design-spaces": return { label: "Spaces", icon: <FilesGlyph18 className={TAB_MARK} /> };
-      case "issues": case "design-issues": return { label: "Issues", icon: <CircleDot className={TAB_MARK} /> };
-      case "automations": return { label: "Automations", icon: <QuickTimerGlyph18 className={TAB_MARK} /> };
-      case "canvas": return { label: p.file?.name ?? "Design", icon: <PenNib2Glyph18 className={TAB_MARK} /> };
-      case "tasks": {
-        // As the lit tab's own row names it, so a tab reads the same lit or not.
-        if (!p.sessionId) return { label: "New Task", icon: <House3Glyph18 className={TAB_MARK} /> };
-        const item = sessionIndexItems.find((i) => i.sessionId === p.sessionId) ?? atomItems.find((i) => i.sessionId === p.sessionId);
-        return { label: item ? `${projectNameOf(projects, item.projectPath)} / ${item.title}` : "Task", icon: taskIcon(p.sessionId) };
-      }
-      case "atoms": {
-        const view = p.view;
-        if (view.kind === "task") return { label: atomItems.find((i) => i.sessionId === view.sessionId)?.title || "Task", icon: taskIcon(view.sessionId) };
-        const atom = view.kind === "atom" ? atoms.inventory?.atoms.find((a) => a.id === view.atomId) : undefined;
-        if (atom) return { label: atom.name, icon: <AtomAvatar look={atom.look} presence={presenceOf(atom)} size={16} /> };
-        return { label: view.kind === "atom" ? "Atom" : "Atoms", icon: <AtomAvatar look="carbon-blue" presence="idle" size={16} /> };
-      }
+  // One row for the Atoms page: the lit tab leads its own views — an Atom's
+  // expanded tools, a task's Diff and Browser, the Board's tools — and every
+  // other tab sits around it as a sibling, so the chords and drag run across
+  // the whole row. Labels are read live, so a renamed Atom or task never
+  // leaves a stale tab.
+  const atomsTabLook = (view: AtomsView): { label: string; icon: ReactNode } => {
+    if (view.kind === "board") {
+      const route = view.route;
+      return {
+        label: route.kind === "channel" ? route.path : BOARD_LABELS[route.kind],
+        icon: <BoardRouteIcon route={route} className="size-3.5 shrink-0 text-muted-foreground"
+          atom={route.kind === "channel" && boardChannels.some((channel) => channel.path === route.path && channel.atomId)} />,
+      };
     }
+    if (view.kind === "atom") {
+      const atom = atoms.inventory?.atoms.find((a) => a.id === view.atomId);
+      return atom
+        ? { label: atom.name, icon: <AtomAvatar look={atom.look} presence={presenceOf(atom)} size={16} /> }
+        : { label: "Atom", icon: <AtomAvatar look="carbon-blue" presence="idle" size={16} /> };
+    }
+    return {
+      // Before the index is read, a restored tab has no name yet.
+      label: atomItems.find((i) => i.sessionId === view.sessionId)?.title || "Task",
+      icon: atomStatus(view.sessionId) === "in_progress"
+        ? <Orb state="working" label="Working" size={16} />
+        : <ChatBubbleOvalLeftIcon className="size-4 shrink-0 text-muted-foreground" />,
+    };
   };
-  function taskIcon(sessionId: string) {
-    return (statusBySession[sessionId] ?? atomStatus(sessionId)) === "in_progress"
-      ? <Orb state="working" label="Working" size={16} />
-      : <ChatBubbleOvalLeftIcon className="size-4 shrink-0 text-muted-foreground" />;
-  }
-  const appTabSibling = (tab: AppTab, active = false): SiblingTab => ({
+  const closeLitAtomsTab = atomsTabs.tabs.length > 1 ? () => closeAtomsTab(atomsTabs.active) : undefined;
+  const atomsSibling = (tab: AtomsTab): SiblingTab => ({
     key: tab.id,
-    ...placeLook(placeOf(tab)),
-    active,
-    pick: () => switchAppTab(tab.id),
-    close: appTabs.tabs.length > 1 ? () => closeAppTab(tab.id) : undefined,
+    ...atomsTabLook(viewOf(tab)),
+    pick: () => switchAtomsTab(tab.id),
+    close: atomsTabs.tabs.length > 1 ? () => closeAtomsTab(tab.id) : undefined,
   });
-  const litAt = Math.max(0, appTabs.tabs.findIndex((t) => t.id === appTabs.active));
-  const appBefore = appTabs.tabs.slice(0, litAt).map((t) => appTabSibling(t));
-  const appAfter = appTabs.tabs.slice(litAt + 1).map((t) => appTabSibling(t));
-  const litAppTab = appTabSibling(appTabs.tabs[litAt]);
-  /// Applies a drag in a row whose siblings are `before` and `after`: app tabs
-  /// take their new order among app tabs, Board's tabs theirs among Board's.
-  const moveInRow = (before: SiblingTab[], after: SiblingTab[]) => (key: string, to: number) => {
-    const order = reorderRow(before.map((t) => t.key), after.map((t) => t.key), key, to);
-    const appIds = new Set(appTabs.tabs.map((t) => t.id));
-    if (appIds.has(key)) return editAppTabs((s) => moveTab(s, key, order.filter((k) => appIds.has(k)).indexOf(key)));
-    const boardKeys = new Set(boardTabs.map(boardRouteKey));
-    moveBoardTab(key, order.filter((k) => boardKeys.has(k)).indexOf(key));
+  const litAtomsAt = Math.max(0, atomsTabs.tabs.findIndex((t) => t.id === atomsTabs.active));
+  const atomsBefore = atomsTabs.tabs.slice(0, litAtomsAt);
+  const atomsAfter = atomsTabs.tabs.slice(litAtomsAt + 1);
+  const atomsRow: RowSiblings = {
+    before: atomsBefore.map(atomsSibling),
+    after: atomsAfter.map(atomsSibling),
+    move: (key, to) => {
+      const order = reorderRow(atomsBefore.map((t) => t.id), atomsTabs.active, atomsAfter.map((t) => t.id), key, to);
+      editAtomsTabs((st) => moveAtomsTab(st, key, order.indexOf(key)));
+    },
   };
-  const appRow = (before: SiblingTab[] = appBefore, after: SiblingTab[] = appAfter): RowSiblings =>
-    ({ before, after, move: moveInRow(before, after) });
-  // A page's own strip follows its app tab, which leads it unlit.
-  const pageRow = appRow([...appBefore, litAppTab]);
-  const atomRowSiblings = appRow();
-  const boardRow = appRow([...appBefore, litAppTab, ...boardSiblings]);
-  const closeLitAppTab = appTabs.tabs.length > 1 ? () => closeAppTab(appTabs.active) : undefined;
-  // A page with no strip of its own draws the app tabs alone.
-  const plainRowShown = !settingsOpen && (automationsOpen || appNewTabOpen || (atomChatOpen && boardOwnRow && boardTabs.length === 0));
-  const plainRow: RowSiblings = {
-    before: appTabs.tabs.map((t) => appTabSibling(t, t.id === appTabs.active)),
-    after: [],
-    move: (key, to) => editAppTabs((s) => moveTab(s, key, to)),
-  };
+  const boardLead = { title: atomsTabLook(atomsView).label, icon: atomsTabLook(atomsView).icon, close: closeLitAtomsTab };
 
   const sessionViewTabs: Omit<ComponentProps<typeof ViewTabs>, "active"> = {
     sessionId: browserSessionId,
@@ -4273,10 +4114,6 @@ function App() {
     tab: viewTab,
     onChange: setViewTab,
     working: busy,
-    siblings: appRow(),
-    closeChat: closeLitAppTab,
-    onNewTab: openNewAppTab,
-    hideNewTabs: !selectedSessionId,
   };
 
   return (
@@ -4331,7 +4168,7 @@ function App() {
             onNavigate={openSpaces}
             onDockedWidth={setSpacesDrawn} closeTabRef={spaceTabCloser}
             visibleProjects={space ? spaceProjects.map((p) => p.path) : null}
-            onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} closeAppTab={closeLitAppTab} />
+            onClose={() => designOpen ? openCanvasHome() : setSpacesOpen(false)} />
         </MountOnce>
       )}</>}
       pageOpen={fullPageOpen || canvasHome || spacesOpen}
@@ -4344,7 +4181,7 @@ function App() {
           statusBySession={statusBySession}
           asking={askingSessions}
           prFor={prMarks.prFor}
-          onOpenSession={openSession}
+          onOpenSession={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
         />
       )}}
       panelLeft={panelSide === "left"}
@@ -4391,25 +4228,27 @@ function App() {
             </button>
           )}
           {/* Keep each strip's local state across page switches; hidden strips release their shortcuts. */}
-          {canvasHome && !settingsOpen && <CanvasTabs library={canvasLibrary} alignX={tabsStart} siblings={pageRow} onNewTab={openNewAppTab} />}
+          {canvasHome && !settingsOpen && <CanvasTabs library={canvasLibrary} alignX={tabsStart} />}
           <ViewTabs
             {...sessionViewTabs}
-            active={sessionTabs === "titlebar" && !fullPageOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen && !appNewTabOpen}
+            active={sessionTabs === "titlebar" && !fullPageOpen && !issuesOpen && !spacesOpen && !settingsOpen && !designOpen}
             alignX={tabsStart}
-            {...(atomsOpen && !boardShown && litAtomTab?.kind === "task" ? {
-              title: atomItems.find((i) => i.sessionId === litAtomTab.sessionId)?.title || "Task",
+            {...(atomsOpen && !boardShown && atomsView.kind === "task" ? {
+              title: atomsTabLook(atomsView).label,
+              closeChat: closeLitAtomsTab,
+              siblings: atomsRow,
+              onNewTab: openAtomsTab,
             } : {})}
           />
-          <AppTabStrip siblings={plainRow} onNewTab={openNewAppTab} visible={plainRowShown} alignX={tabsStart} />
           {/* An Atom's chat draws its row here, from `AtomTools`. */}
           <div ref={setAtomViewsHost} className="contents" />
           {pagesEnabled && (
             <SpaceTabs state={spaceTabs} projects={projects} active={spacesOpen && !settingsOpen}
               onClose={(id) => spaceTabCloser.current(id)}
-              alignX={tabsStart} siblings={pageRow} onNewTab={openNewAppTab} />
+              alignX={tabsStart} />
           )}
           <IssueTabs state={issueTabs} visible={issuesOpen && !spacesOpen && !settingsOpen}
-            alignX={tabsStart} siblings={pageRow} onNewTab={openNewAppTab} />
+            alignX={tabsStart} />
 
           {terminalSession && fullTool && (
             <Button variant="ghost" size="sm" onClick={() => returnToSide(fullTool)}><Minimize2 />Exit full view</Button>
@@ -4479,9 +4318,9 @@ function App() {
         </div>
       }
       terminal={<>
-        <MountOnce when={boardTabs.length > 0 && boardOwnRow}>
+        <MountOnce when={boardOwnRow}>
           <BoardTools active={boardOwnRow && !settingsOpen} showTitleTools={!shownAtom} viewsHost={atomViewsHost} mainHost={atomMainHost} alignX={tabsStart}
-            siblings={boardRow} projects={projects} pages={pagesEnabled} onNewTab={openNewAppTab}
+            siblings={atomsRow} lead={boardLead} onNewTab={openAtomsTab} projects={projects} pages={pagesEnabled}
             view={boardToolView} setView={setBoardToolView} onOpenTerminal={openBoardTerminal}
             onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
         </MountOnce>
@@ -4492,7 +4331,7 @@ function App() {
           key={`${shownAtom.id}:${shownAtom.sessionId}`} atom={shownAtom} dock={shownAtomDock} onDock={changeAtomDock}
           pane={paneState(shownAtom.sessionId)} item={atomItems.find((i) => i.sessionId === shownAtom.sessionId) ?? null}
           rail={sideRail} mainHost={boardOwnRow ? null : atomMainHost} viewsHost={boardOwnRow ? null : atomViewsHost}
-          siblings={atomRowSiblings} onNewTab={openNewAppTab} closeChat={closeLitAppTab} alignX={tabsStart} presence={presenceOf(shownAtom)} visible={!settingsOpen && !boardShown} projects={projects}
+          siblings={atomsRow} onNewTab={openAtomsTab} closeChat={closeLitAtomsTab} alignX={tabsStart} presence={presenceOf(shownAtom)} visible={!settingsOpen && !boardShown} projects={projects}
           onStopTask={(taskId) => void handleStopTask(taskId, shownAtom.sessionId)}
           openFullTerminal={!boardShown && !settingsOpen && boardTerminalRequest === shownAtom.sessionId
             ? () => setBoardTerminalRequest((current) => current === shownAtom.sessionId ? undefined : current)

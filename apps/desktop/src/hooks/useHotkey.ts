@@ -52,8 +52,6 @@ const APP_WIDE: ReadonlySet<ShortcutId> = new Set([
   "automations.open",
   "nav.back",
   "nav.forward",
-  // The app's New tab, from any page.
-  "browser.newTab",
   "theme.next",
   "mode.toggle",
   "panel.side",

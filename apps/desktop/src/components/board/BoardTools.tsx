@@ -22,7 +22,7 @@ const EMPTY: PanelTab[] = [];
 const noop = () => {};
 
 export function BoardTools({
-  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal, onNewTab,
+  active, showTitleTools, viewsHost, mainHost, alignX, siblings, projects, pages, view, setView, onAttach, onOpenTerminal, onNewTab, lead,
 }: {
   active: boolean;
   showTitleTools: boolean;
@@ -36,8 +36,11 @@ export function BoardTools({
   setView: (view: ViewTab | null) => void;
   onAttach: (pick?: (path: string) => void) => void;
   onOpenTerminal?: (mode: "tab" | "pane" | "toggle") => void;
-  /// + and ⌘T: the app's New tab.
+  /// + and ⌘T: a new Atoms tab.
   onNewTab?: () => void;
+  /// The Atoms tab the Board is shown in, leading the row as an Atom's chat
+  /// tab leads its own: the view or channel's name and mark, and its close.
+  lead: { title: string; icon: ReactNode; close?: () => void };
 }) {
   const [canvasTab, setCanvasTab] = useState(false);
   const library = useCanvasLibrary(projects, active && view === "design");
@@ -79,8 +82,9 @@ export function BoardTools({
   return <PageHotkeys.Provider value>
     {active && viewsHost && createPortal(
       <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
-        <ViewTabs active={active} sessionId={BOARD_TOOL_ROW} hideChat title="Board" label="Board tabs"
-          tab={view} onChange={setView} alignX={alignX} siblings={siblings} repoTabs={false} onNewTab={onNewTab}
+        <ViewTabs active={active} sessionId={BOARD_TOOL_ROW} title={lead.title} chatIcon={lead.icon} closeChat={lead.close}
+          label="Board tabs" tab={view ?? "chat"} onChange={(tab) => setView(tab === "chat" ? null : tab)}
+          alignX={alignX} siblings={siblings} repoTabs={false} onNewTab={onNewTab}
           fullTools={canvasTab ? ["design"] : EMPTY} fullTerminals={[]} closeTerminal={noop}
           availableTools={TOOLS} openTool={(tool) => tool === "design" ? addCanvas() : showBrowser()}
           restoreTool={(tool) => { if (tool === "design") setCanvasTab(true); }}

@@ -9,7 +9,6 @@ import ShortcutKeys from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ShortcutId } from "@/lib/shortcuts";
-import { opensInNewTab } from "@/lib/appTabs";
 import { cn } from "@/lib/utils";
 
 /// The rail's width. Every pane width that is a share of the window takes this
@@ -53,7 +52,6 @@ export default function Rail({
   onIssues,
   onAutomations,
   onHover,
-  onOpenInTab,
   footer,
 }: {
   place: RailPlace;
@@ -70,13 +68,10 @@ export default function Rail({
   onIssues: () => void;
   onAutomations?: () => void;
   onHover?: (place: RailPlace, over: boolean) => void;
-  /// ⌘-click or middle-click: the place in a new app tab, not this one.
-  onOpenInTab?: (place: RailPlace) => void;
   /// Usage and Settings, pinned to the foot.
   footer: ReactNode;
 }) {
   const hover = (place: RailPlace) => onHover && ((over: boolean) => onHover(place, over));
-  const inTab = (place: RailPlace) => onOpenInTab && (() => onOpenInTab(place));
   return (
     <nav
       aria-label="Navigation"
@@ -84,7 +79,7 @@ export default function Rail({
       style={{ width: RAIL_W }}
     >
       <RailButton
-        label="Home" onOpenInTab={inTab("home")}
+        label="Home"
         shortcut="session.new"
         current={place === "home"}
         onClick={onHome}
@@ -93,22 +88,22 @@ export default function Rail({
         <House3Glyph18 />
       </RailButton>
       {onAtoms && (
-        <RailButton label="Atoms" onOpenInTab={inTab("atoms")} shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
+        <RailButton label="Atoms" shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
           <AtomAvatar look="carbon-blue" presence={atomsPresence} size={24} railIcon />
         </RailButton>
       )}
       {spaces && (
-        <RailButton label="Spaces" onOpenInTab={inTab("spaces")} shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
+        <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
         </RailButton>
       )}
-      {onAutomations && <RailButton label="Automations" onOpenInTab={inTab("automations")} shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
+      {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
         <QuickTimerGlyph18 />
       </RailButton>}
-      <RailButton label="Design" onOpenInTab={inTab("design")} shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
+      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
         <PenNib2Glyph18 />
       </RailButton>
-      <RailButton label="Issues" onOpenInTab={inTab("issues")} shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
+      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
       </RailButton>
       <div className="flex-1" />
@@ -123,12 +118,10 @@ function RailButton({
   current,
   onClick,
   onHover,
-  onOpenInTab,
   dot,
   children,
 }: {
   label: string;
-  onOpenInTab?: () => void;
   dot?: boolean;
   shortcut?: ShortcutId;
   current: boolean;
@@ -146,13 +139,7 @@ function RailButton({
           size="icon"
           aria-label={dot ? `${label}, needs you` : label}
           aria-current={current ? "page" : undefined}
-          onClick={(e) => (onOpenInTab && opensInNewTab(e) ? onOpenInTab() : onClick())}
-          // Middle-click: `auxclick`, as a browser's link takes it.
-          onAuxClick={(e) => {
-            if (!onOpenInTab || e.button !== 1) return;
-            e.preventDefault();
-            onOpenInTab();
-          }}
+          onClick={onClick}
           onPointerEnter={onHover && ((e) => e.pointerType !== "touch" && onHover(true))}
           onPointerLeave={onHover && (() => onHover(false))}
           className={cn(

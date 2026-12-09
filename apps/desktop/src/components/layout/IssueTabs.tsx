@@ -4,11 +4,12 @@ import { CircleDot, Plus } from "lucide-react";
 import GitHubIcon from "@/components/GitHubIcon";
 import LinearIcon from "@/components/LinearIcon";
 import ShortcutKeys from "@/components/ShortcutKeys";
-import { NewAppTabButton, SiblingItemTab, useJoinedRow } from "@/components/layout/JoinedRow";
-import { ItemTab, type RowSiblings } from "@/components/layout/ViewTabs";
+import { ItemTab } from "@/components/layout/ViewTabs";
 import TabStrip from "@/components/layout/TabStrip";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useDragReorder } from "@/hooks/useDragReorder";
+import { useDigitHotkey, useHotkey } from "@/hooks/useHotkey";
 import type { ShortcutId } from "@/lib/shortcuts";
 import { readIssueTracker } from "@/lib/issueTracker";
 import {
@@ -29,25 +30,24 @@ const MARK = "size-3.5 shrink-0 text-muted-foreground";
 /// The issues page's titlebar strip: list tabs and issue tabs in one row the
 /// reader arranges, + at the end for another list. Lines up with the sheet the
 /// way the session's view tabs do.
-export default function IssueTabs({ state, alignX = 0, visible = true, siblings, onNewTab }: {
-  state: IssueTabsState;
-  alignX?: number;
-  visible?: boolean;
-  /// The app tabs around this page's, sharing the row (`useJoinedRow`).
-  siblings?: RowSiblings;
-  onNewTab?: () => void;
-}) {
+export default function IssueTabs({ state, alignX = 0, visible = true }: { state: IssueTabsState; alignX?: number; visible?: boolean }) {
   const { tabs, active } = state;
+  const drag = useDragReorder(
+    tabs,
+    (tab) => tab.id,
+    (tab, _delta, to) => editIssueTabs((s) => moveIssueTab(s, tab.id, to)),
+    "x",
+  );
+
   const pick = (id: string) => { editIssueTabs((s) => activateIssueTab(s, id)); };
-  const drag = useJoinedRow({
-    own: tabs,
-    keyOf: (tab) => tab.id,
-    isActive: (tab) => tab.id === active,
-    pick: (tab) => pick(tab.id),
-    moveOwn: (tab, to) => editIssueTabs((s) => moveIssueTab(s, tab.id, to)),
-    siblings,
-    enabled: visible,
-  });
+  const pickAt = (i: number) => drag.shown[i] && pick(drag.shown[i].id);
+  useDigitHotkey("tab.pick", (slot) => pickAt(slot === 8 ? drag.shown.length - 1 : slot), { enabled: visible });
+  const step = (delta: number) => {
+    const at = drag.shown.findIndex((tab) => tab.id === active);
+    pickAt((at + delta + drag.shown.length) % drag.shown.length);
+  };
+  useHotkey("tab.prev", () => step(-1), { enabled: visible });
+  useHotkey("tab.next", () => step(1), { enabled: visible });
 
   // On the reader's latest pick, which every list's switch writes through to.
   const newList = () => { editIssueTabs((s) => addListTab(s, newListTabId(), readIssueTracker())); };
@@ -55,36 +55,29 @@ export default function IssueTabs({ state, alignX = 0, visible = true, siblings,
 
   return (
     <TabStrip listRef={drag.list} visible={visible} alignX={alignX}>
-      {drag.shown.map((item, i) => {
-        const gesture = {
-          onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => drag.start(e, i),
-          transform: drag.offset(i),
-          held: drag.drag?.from === i,
-          gliding: !!drag.drag && drag.drag.from !== i,
-        };
-        if (item.sib) return <SiblingItemTab key={item.key} tab={item.sib} active={item.active} {...gesture} />;
-        const tab = item.own!;
-        return (
-          <ItemTab
-            key={tab.id}
-            icon={tabIcon(tab)}
-            label={tabTitle(tab)}
-            active={item.active}
-            onPick={item.pick}
-            onClose={lone ? undefined : () => { editIssueTabs((s) => closeIssueTab(s, tab.id)); }}
-            rename={
-              tab.kind === "list"
-                ? {
-                    title: tabTitle(tab),
-                    // Cleared, the tab goes back to being named by its filters.
-                    save: (name) => editIssueTabs((s) => updateListTab(s, tab.id, { name: name.trim() || null })),
-                  }
-                : undefined
-            }
-            {...gesture}
-          />
-        );
-      })}
+      {drag.shown.map((tab, i) => (
+        <ItemTab
+          key={tab.id}
+          icon={tabIcon(tab)}
+          label={tabTitle(tab)}
+          active={tab.id === active}
+          onPick={() => pick(tab.id)}
+          onClose={lone ? undefined : () => { editIssueTabs((s) => closeIssueTab(s, tab.id)); }}
+          rename={
+            tab.kind === "list"
+              ? {
+                  title: tabTitle(tab),
+                  // Cleared, the tab goes back to being named by its filters.
+                  save: (name) => editIssueTabs((s) => updateListTab(s, tab.id, { name: name.trim() || null })),
+                }
+              : undefined
+          }
+          onPointerDown={(e) => drag.start(e, i)}
+          transform={drag.offset(i)}
+          held={drag.drag?.from === i}
+          gliding={!!drag.drag && drag.drag.from !== i}
+        />
+      ))}
       <Tooltip delayDuration={700}>
         <TooltipTrigger asChild>
           <button
@@ -98,7 +91,6 @@ export default function IssueTabs({ state, alignX = 0, visible = true, siblings,
         </TooltipTrigger>
         <TooltipContent side="bottom">New list</TooltipContent>
       </Tooltip>
-      {onNewTab && <NewAppTabButton onClick={onNewTab} />}
     </TabStrip>
   );
 }

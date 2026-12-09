@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ATOMS_INBOX, placeKey, step, visit, type AtomsView, type NavHistory, type Place } from "./navHistory";
+import { placeKey, step, visit, type NavHistory, type Place } from "./navHistory";
 
 const tasks = (sessionId: string | null): Place => ({ page: "tasks", sessionId });
 const issues: Place = { page: "issues", sessionId: "a" };
@@ -64,12 +64,9 @@ describe("nav history", () => {
     expect(h.stack).toHaveLength(2);
     expect(step(h, -1, all)!.place).toEqual(tasks(null));
   });
-  it("tells the Inbox, an Atom and a task apart on the Atoms page", () => {
-    const atoms = (view: AtomsView): Place => ({ page: "atoms", sessionId: null, view });
-    const h = walk(atoms(ATOMS_INBOX), atoms({ kind: "atom", atomId: "a" }), atoms({ kind: "task", sessionId: "t" }));
-    expect(h.stack.map(placeKey)).toEqual(["tasks:", "atoms:board:inbox", "atoms:atom:a", "atoms:task:t"]);
-    const back = step(h, -1, () => true);
-    expect(back && placeKey(back.place)).toBe("atoms:atom:a");
-    expect(placeKey(atoms({ kind: "board", route: { kind: "channel", path: "atoms/x" } }))).toBe("atoms:board:channel:atoms/x");
+  it("keeps the Atoms page one place, whatever it shows", () => {
+    const atoms = { page: "atoms" as const, sessionId: null };
+    const h = walk(atoms, { ...atoms, sessionId: "s" }, tasks("x"));
+    expect(h.stack.map(placeKey)).toEqual(["tasks:", "atoms", "tasks:x"]);
   });
 });

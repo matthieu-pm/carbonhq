@@ -93,11 +93,11 @@ export default function AtomTools({
   /// Where the Atom's row is drawn: the titlebar, as a session's row is. Its
   /// chat tab is the Atom's tab; expanded tools join it as a session's do.
   viewsHost: HTMLDivElement | null;
-  /// The app tabs around the Atom's, sharing its row.
+  /// The Atoms page's other tabs, around the Atom's in its row.
   siblings?: RowSiblings;
-  /// + and ⌘T: the app's New tab.
+  /// + and ⌘T: a new Atoms tab.
   onNewTab?: () => void;
-  /// The Atom's tab closes the app tab it stands for.
+  /// Closes the Atoms tab the Atom is shown in.
   closeChat?: () => void;
   alignX?: number;
   /// What the Atom's tab shows of it: thinking, asking, working.
@@ -158,8 +158,8 @@ export default function AtomTools({
     visible, dock, browserPages: browserTabs?.length ?? 0, blankTab: pendingTab, docOpen: !!activeDoc,
   });
   useHotkey("terminal.toggle", () => onDock(toggleAtomTerminal), { enabled: gates.terminal, platformOnly: true, page: true });
-  // On the Atom's chat: its Browser's lit page first, then the app tab the
-  // Atom stands in. A full view's ⌘W is `App`'s, so this stands down there.
+  // On the Atom's chat: its Browser's lit page first, then the Atoms tab the
+  // Atom is shown in. A full view's ⌘W is `App`'s, so this stands down there.
   useHotkey("tab.close", () => {
     if (gates.closeBrowserTab) {
       if (blankTabs.active !== null) return closeBlankTab(sessionId, blankTabs.active);
