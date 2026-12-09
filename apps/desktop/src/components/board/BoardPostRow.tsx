@@ -8,6 +8,7 @@ import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/componen
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
@@ -16,6 +17,7 @@ import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
 import { BoardAskCard } from "./BoardAskCard";
+import { BoardFiles, BoardReferenceChip } from "./BoardFiles";
 import "./board.css";
 
 /// A link a post opens: one Board sent, or a plan card's Plan view.
@@ -35,7 +37,7 @@ function reactionGlyph(name: string) {
   const code = name === "+1" ? "thumbsup" : name;
   return REACTIONS.find(([value]) => value === code)?.[1] ?? `:${name}:`;
 }
-const LINK_ICONS = { run: QuickTimerGlyph18, session: MsgWriting, pr: GitPullRequest, atom: MsgWriting, url: Link2 };
+const LINK_ICONS = { run: QuickTimerGlyph18, session: MsgWriting, pr: GitPullRequest, atom: MsgWriting, url: Link2, ref: Link2 };
 
 export function boardTime(at: string) {
   const time = new Date(at);
@@ -84,7 +86,14 @@ function BoardAnchor({ href, onLink, children }: { href?: string; onLink?: (link
 export function BoardMarkdown({ text, onLink, className }: { text: string; onLink?: (link: BoardLink) => void; className?: string }) {
   const components = useMemo<MarkdownComponents>(() => ({
     p: ({ children: content }) => <p>{mentionText(content)}</p>,
-    a: ({ href, children: label }) => <BoardAnchor href={href} onLink={onLink}>{label}</BoardAnchor>,
+    a: ({ href, children: label }) => {
+      // A mention of a Carbon thing draws as a chip that opens it, never as a link out.
+      const reference = referenceFromAnchor(href);
+      if (!reference) return <BoardAnchor href={href} onLink={onLink}>{label}</BoardAnchor>;
+      return <BoardReferenceChip reference={reference} onOpen={onLink && ((ref) => onLink({
+        kind: "ref", label: String(ref.id), target: referenceHref({ kind: ref.kind, id: ref.id, link: ref.url }),
+      }))}>{label}</BoardReferenceChip>;
+    },
   }), [onLink]);
   return <Markdown components={components} className={cn("board-markdown", className)}>{text}</Markdown>;
 }
@@ -157,6 +166,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
             onOpenSession={onLink && ((sessionId) => onLink({ kind: "session", label: post.ask?.task ?? "Task", target: sessionId }))}
             onOpenPlan={onLink && ((sessionId) => onLink({ kind: "plan", label: "Plan", target: sessionId }))} />
           : <BoardMarkdown text={post.text} onLink={onLink} />}
+        {!!post.attachments?.length && <BoardFiles files={post.attachments} />}
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => <BoardChip key={index} link={link} onLink={onLink} />)}
         </div>}

@@ -1206,6 +1206,12 @@ mod tests {
         let events = s.engine.events(&grace, &filters, Some("0"), std::time::Duration::ZERO, true, None).await.unwrap().to_string();
         assert!(events.contains("an ordinary post") && !events.contains("I need your OK"));
         assert!(s.engine.thread(&s.user(), &card.id, None, None).is_ok());
+        // Nor its files, whether fetched or posted again where she reads.
+        let file = s.engine.upload(&s.user(), b"plan", Some("plan.md"), Some("text/markdown")).unwrap()["attachment"]["id"].clone();
+        s.engine.post(&s.user(), &json!({ "re": card.id, "text": "", "attachments": [file] })).unwrap();
+        assert_eq!(s.engine.attachment(&grace, file.as_str().unwrap()).unwrap_err().code, "attachment_not_found");
+        let leaked = s.engine.post(&grace, &json!({ "channel": channel, "text": "mine now", "attachments": [file] }));
+        assert_eq!(code(leaked), "attachment_not_found");
 
         // A shared channel takes no card, checked in the same write that would post it.
         let labels = json!({ ASK_LABEL: "permission" });

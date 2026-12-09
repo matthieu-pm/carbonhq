@@ -10,7 +10,7 @@ use tokio::{fs, sync::Mutex};
 use ts_rs::TS;
 
 #[path = "pages_assets.rs"]
-mod assets;
+pub(crate) mod assets;
 
 #[path = "spaces_images.rs"]
 pub mod images;

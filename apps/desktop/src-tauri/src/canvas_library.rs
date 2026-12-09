@@ -24,6 +24,11 @@ pub(crate) struct Library {
 }
 
 impl Library {
+    /// Each canvas not archived, as its folder and name.
+    pub(crate) fn live(self) -> impl Iterator<Item = (String, String)> {
+        self.canvases.into_iter().filter(|c| !c.archived).map(|c| (c.folder, c.name))
+    }
+
     /// Search the chosen folder and its descendants using the names shown in the library.
     pub(crate) fn matching(mut self, archived: bool, folder: &str, query: &str) -> Self {
         let needle = query.to_lowercase();

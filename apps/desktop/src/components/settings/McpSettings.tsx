@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { mcpRowMatches } from "@/lib/board/context";
 
 import AgentIcon from "@/components/AgentIcon";
 import CarbonIcon from "@/components/CarbonIcon";
@@ -136,8 +137,32 @@ function blankServer(transport: McpTransport): McpServerEntry {
 /// **Status is a second, slower read.** The list comes off the files and is
 /// on screen at once; upstream connection checks take seconds, so the dots
 /// fill in after the list.
-export default function McpSettings({ projects }: { projects: Project[] }) {
+export default function McpSettings({ projects, focus, onFocused }: {
+  projects: Project[];
+  focus?: { key: string; n: number };
+  onFocused?: (n: number) => void;
+}) {
   const { sources, status, busy, checking, error, refresh, save, remove, logout } = useMcpServers();
+  const [lit, setLit] = useState<string | null>(null);
+  const focused = useRef(0);
+  // A Board chip shows its server once. A list without it may be a cached one a refresh is
+  // about to replace, so the request waits for a list that has it.
+  useEffect(() => {
+    if (!focus || focus.n === focused.current || !sources) return;
+    const source = sources.find((s) => s.servers.some((server) => mcpRowMatches(focus.key, s.id, server.name)));
+    const server = source?.servers.find((entry) => mcpRowMatches(focus.key, source.id, entry.name));
+    if (!source || !server) return;
+    focused.current = focus.n;
+    const id = `${source.id}\n${server.name}`;
+    setLit(id);
+    requestAnimationFrame(() => document.querySelector(`[data-mcp-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }));
+    onFocused?.(focus.n);
+  }, [focus, sources, onFocused]);
+  useEffect(() => {
+    if (!lit) return;
+    const timer = window.setTimeout(() => setLit(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [lit]);
   const { states: logins, signIn } = useMcpLogin();
   const [editing, setEditing] = useState<{ target: McpTarget; server: McpServerEntry | null } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -272,6 +297,8 @@ export default function McpSettings({ projects }: { projects: Project[] }) {
                     return (
                       <ServerRow
                         key={id}
+                        rowId={id}
+                        lit={lit === id}
                         server={server}
                         status={state}
                         checking={checking && !status}
@@ -328,7 +355,11 @@ function ServerRow({
   onSignIn,
   onSignOut,
   onToggle,
+  rowId,
+  lit,
 }: {
+  rowId: string;
+  lit: boolean;
   server: McpServerEntry;
   status: McpStatus | undefined;
   checking: boolean;
@@ -350,7 +381,7 @@ function ServerRow({
   const shown = status ? STATUS[status] : null;
 
   return (
-    <div className="flex flex-col">
+    <div data-mcp-row={rowId} className={cn("-mx-2 flex flex-col rounded-lg px-2 transition-colors duration-500", lit && "bg-accent")}>
       <div className="group/row flex items-center gap-2.5 rounded-lg py-1.5">
         <span className={cn("text-muted-foreground", !server.enabled && "opacity-50")}>
           <McpLogo server={server} />

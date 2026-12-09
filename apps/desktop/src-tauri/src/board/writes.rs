@@ -112,15 +112,34 @@ fn checked_blocks(engine: &Engine, state: &State, text: &str) -> Answer<()> {
 }
 
 impl Engine {
-    fn attachments(&self, ids: &Value) -> Answer<Vec<Value>> {
+    /// The attachments a post names, each one the caller may use: one it uploaded, or one
+    /// on a message it reads. Otherwise a file posted in a private channel could be posted
+    /// again where someone else reads it, by anyone who learned its id.
+    fn attachments(&self, state: &State, caller: &Caller, ids: &Value) -> Answer<Vec<Value>> {
         let ids = ids.as_array().cloned().unwrap_or_default();
-        if ids.len() > 10 {
-            return Err(BoardError::bad("attachments: at most 10"));
+        if ids.len() > super::engine::ATTACHMENTS_PER_MESSAGE {
+            return Err(BoardError::bad(format!("attachments: at most {}", super::engine::ATTACHMENTS_PER_MESSAGE)));
         }
+        let access = state.caller_access(caller);
         ids.iter()
             .map(|id| {
                 let id = id.as_str().unwrap_or_default();
-                self.attachment_meta(id).ok_or_else(|| BoardError::not_found("attachment_not_found", format!("no attachment {id}")))
+                let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+                let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
+                let uploaded = meta["by"].as_str() == Some(caller.principal.id.as_str());
+                let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
+                // The download's rule, or a file in an ask thread could be re-posted where its reader sees it.
+                let readable = uploaded
+                    || state.messages.values().filter(holds).any(|m| state.sees(caller, m))
+                    || (access.reads_all() && !state.messages.values().filter(holds).any(|m| state.owner_only(m)));
+                if !readable {
+                    return Err(missing());
+                }
+                // Who uploaded it is the board's own business, never the message's.
+                if let Some(meta) = meta.as_object_mut() {
+                    meta.remove("by");
+                }
+                Ok(meta)
             })
             .collect()
     }
@@ -129,7 +148,7 @@ impl Engine {
     /// settled into mentions, and what became of each handle.
     fn posting(&self, state: &State, caller: &Caller, body: &Value) -> Answer<(String, Value, Vec<Value>)> {
         let text = body["text"].as_str().unwrap_or_default();
-        let attachments = self.attachments(&body["attachments"])?;
+        let attachments = self.attachments(state, caller, &body["attachments"])?;
         checked_text(text, attachments.len())?;
         let labels = new_labels(&body["labels"])?;
         let (channel, re, reply_to, thread) = match (body["channel"].as_str(), body["re"].as_str()) {
@@ -200,10 +219,10 @@ impl Engine {
     }
 
     /// One write keeps a reply and its copy in the channel in step.
-    pub(super) fn reply_with_copy(&self, caller: &Caller, id: &str, text: &str) -> Answer<u64> {
+    pub(super) fn reply_with_copy(&self, caller: &Caller, id: &str, text: &str, attachments: &[String]) -> Answer<u64> {
         let mut state = self.lock();
-        let (channel, reply, _) = self.posting(&state, caller, &json!({ "re": id, "text": text }))?;
-        let (_, mut copy, _) = self.posting(&state, caller, &json!({ "channel": channel, "text": text }))?;
+        let (channel, reply, _) = self.posting(&state, caller, &json!({ "re": id, "text": text, "attachments": attachments }))?;
+        let (_, mut copy, _) = self.posting(&state, caller, &json!({ "channel": channel, "text": text, "attachments": attachments }))?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         let reply_id = state.head() + events.len() as u64 + 1;
         copy["thread"] = json!((reply_id + 1).to_string());
@@ -1115,6 +1134,20 @@ impl Engine {
     }
 
     pub fn upload(&self, caller: &Caller, data: &[u8], name: Option<&str>, kind: Option<&str>) -> Answer {
+        self.store_attachment(caller, data.len() as u64, name, kind, |path| std::fs::write(path, data))
+    }
+
+    /// Attaches a file from this machine's disk, copied rather than read in, so a 100 MB
+    /// video never sits in memory. The app's composer attaches this way.
+    pub fn upload_file(&self, caller: &Caller, source: &std::path::Path, name: Option<&str>, kind: Option<&str>) -> Answer {
+        let meta = std::fs::metadata(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
+        if !meta.is_file() {
+            return Err(BoardError::bad(format!("{} is not a file", source.display())));
+        }
+        self.store_attachment(caller, meta.len(), name, kind, |path| std::fs::copy(source, path).map(|_| ()))
+    }
+
+    fn store_attachment(&self, caller: &Caller, size: u64, name: Option<&str>, kind: Option<&str>, write: impl FnOnce(&std::path::Path) -> std::io::Result<()>) -> Answer {
         let state = self.lock();
         let access = state.caller_access(caller);
         drop(state);
@@ -1124,16 +1157,31 @@ impl Engine {
         if name.is_some_and(|n| n.starts_with('.')) {
             return Err(BoardError::new(400, "invalid_attachment", "name: a file's name can't start with a dot, or it would download hidden"));
         }
-        if data.len() > super::engine::ATTACHMENT_MAX {
-            return Err(BoardError::new(413, "too_large", "an attachment is at most 4 MB"));
+        if size > super::engine::ATTACHMENT_MAX {
+            return Err(BoardError::new(413, "too_large", "an attachment is at most 100 MB"));
         }
         let id = access::secret()[..22].to_owned();
-        let meta = json!({ "id": id, "name": name.filter(|n| !n.is_empty()).unwrap_or("file").chars().take(255).collect::<String>(), "type": kind.unwrap_or("application/octet-stream"), "size": data.len() });
+        let meta = json!({ "id": id, "name": name.filter(|n| !n.is_empty()).unwrap_or("file").chars().take(255).collect::<String>(), "type": kind.unwrap_or("application/octet-stream"), "size": size });
         let dir = self.dir.join("attachments");
-        std::fs::write(dir.join(&id), data).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
-        crate::store::write_private_atomic(&dir.join(format!("{id}.json")), meta.to_string().as_bytes()).map_err(|e| BoardError::new(503, "unavailable", e.to_string()))?;
+        let unavailable = |e: std::io::Error| BoardError::new(503, "unavailable", e.to_string());
+        // Written under a temp name, so a copy cut short is never served as the file.
+        let partial = dir.join(format!("{id}.partial"));
+        write(&partial).map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            unavailable(e)
+        })?;
+        std::fs::rename(&partial, dir.join(&id)).map_err(unavailable)?;
+        let mut stored = meta.clone();
+        stored["by"] = json!(caller.principal.id);
+        crate::store::write_private_atomic(&dir.join(format!("{id}.json")), stored.to_string().as_bytes()).map_err(unavailable)?;
         self.changed([]);
         Ok(json!({ "attachment": meta }))
+    }
+
+    /// Where an attachment's bytes live, for a preview or a copy on this machine.
+    pub fn attachment_path(&self, id: &str) -> Option<std::path::PathBuf> {
+        self.attachment_meta(id)?;
+        Some(self.dir.join("attachments").join(id))
     }
 
     pub(super) fn attachment_meta(&self, id: &str) -> Option<Value> {
@@ -1143,10 +1191,11 @@ impl Engine {
         std::fs::read(self.dir.join("attachments").join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
 
-    /// An attachment's bytes, for a caller who reads a message carrying it, or the owner.
-    pub fn attachment(&self, caller: &Caller, id: &str) -> Answer<(Value, Vec<u8>)> {
+    /// Where an attachment's bytes are, for a caller who reads a message carrying it, or
+    /// the owner. Anyone else is told it does not exist.
+    pub fn attachment_file(&self, caller: &Caller, id: &str) -> Answer<std::path::PathBuf> {
         let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
-        let meta = self.attachment_meta(id).ok_or_else(missing)?;
+        self.attachment_meta(id).ok_or_else(missing)?;
         let state = self.lock();
         let access = state.caller_access(caller);
         let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
@@ -1156,7 +1205,18 @@ impl Engine {
         if !readable {
             return Err(missing());
         }
-        let bytes = std::fs::read(self.dir.join("attachments").join(id)).map_err(|_| missing())?;
+        Ok(self.dir.join("attachments").join(id))
+    }
+
+    /// An attachment's bytes, for a caller who reads a message carrying it, or the owner.
+    pub fn attachment(&self, caller: &Caller, id: &str) -> Answer<(Value, Vec<u8>)> {
+        let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+        let path = self.attachment_file(caller, id)?;
+        let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
+        let bytes = std::fs::read(path).map_err(|_| missing())?;
+        if let Some(meta) = meta.as_object_mut() {
+            meta.remove("by");
+        }
         Ok((meta, bytes))
     }
 

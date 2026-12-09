@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Popover } from "radix-ui";
 import Spinner from "@/components/ui/spinner";
 import type { BoardChannel, BoardPost } from "@/lib/board/types";
-import { BoardComposer, type BoardMention } from "./BoardComposer";
+import { BoardComposer, type BoardMention, type BoardSend } from "./BoardComposer";
 import { BoardAvatar, BoardPostRow, boardTime, type BoardLink } from "./BoardPostRow";
 import "./board.css";
 import { OPENS_TAB } from "@/lib/newTabIntent";
@@ -37,7 +37,7 @@ export function BoardChannelView({
   threadId?: string;
   firstUnread?: string;
   onOpenThread: (id: string) => void;
-  onPost: (text: string, labels?: Record<string, string>) => Promise<void>;
+  onPost: BoardSend;
   onLink: (link: BoardLink) => void;
   onReact: (id: string, emoji: string, on: boolean) => Promise<void>;
   onMakeTask: (id: string) => Promise<void>;
@@ -97,7 +97,7 @@ export function BoardChannelView({
 
   return (
     <div className="board-channel-layout" data-thread-open={thread ? "" : undefined}>
-      <section className="board-channel" aria-label={channel.path}>
+      <section className="board-channel" aria-label={channel.path} data-board-drop>
         <header className="board-channel-header">
           {owner ? <AtomAvatar look={owner.look ?? "molecule"} presence="idle" size={16} /> : <Hash className="size-4 shrink-0 text-muted-foreground" />}
           <h1 className="truncate">{channel.path}</h1>
@@ -165,7 +165,7 @@ export function BoardChannelView({
         </div>
         <div className="board-channel-composer">
           <BoardComposer placeholder={owner ? owner.wakes ? `Message ${owner.name}’s channel. Posting here wakes ${owner.name}.` : `Message ${owner.name}’s channel.`
-            : `Message ${channel.path}. @ mentions an Atom.`}
+            : `Message ${channel.path}. @ mentions an Atom, # a Page, issue or more.`}
             mentions={mentions} onSend={onPost} draftKey={`board-channel:${channel.path}`} allowLabels disabled={disabled} />
         </div>
       </section>

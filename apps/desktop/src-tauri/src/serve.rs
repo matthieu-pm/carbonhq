@@ -1050,7 +1050,7 @@ async fn file(stream: TcpStream, token: &str) -> Result<()> {
     };
     let head = format!(
         "HTTP/1.1 {status}\r\n{range_header}Accept-Ranges: bytes\r\nContent-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nX-Content-Type-Options: nosniff\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n",
-        content_type(&path)
+        served_type(&path)
     );
     stream.write_all(head.as_bytes()).await?;
     tokio::io::copy(&mut body.take(len), &mut stream).await?;
@@ -1099,7 +1099,8 @@ async fn read_file(path: &str) -> Result<files::FileBody, String> {
 async fn servable_under(home: &std::path::Path, path: &str) -> Option<PathBuf> {
     let real = tokio::fs::canonicalize(path).await.ok()?;
     let browser = home.join("browser");
-    for root in [home.join("attachments"), browser.join("recordings"), browser.join("shots")] {
+    // The owner reads every Board file, and this route answers the server's own token alone.
+    for root in [home.join("attachments"), browser.join("recordings"), browser.join("shots"), home.join("board/attachments")] {
         if let Ok(root) = tokio::fs::canonicalize(&root).await {
             if real.starts_with(&root) && real.is_file() {
                 return Some(real);
@@ -1112,6 +1113,27 @@ async fn servable_under(home: &std::path::Path, path: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// A Board file is stored under its id with no extension, so its type is the one recorded
+/// at upload — but only where it is one this route already serves, so an upload naming
+/// itself `text/html` is still sent as bytes.
+fn served_type(path: &std::path::Path) -> &'static str {
+    let in_board = path.extension().is_none()
+        && path.parent().is_some_and(|dir| dir.ends_with("board/attachments"));
+    if !in_board {
+        return content_type(path);
+    }
+    let recorded = std::fs::read(path.with_extension("json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|meta| meta["type"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    const SERVED: &[&str] = &[
+        "image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/quicktime", "video/webm",
+        "audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/flac", "audio/aac", "audio/opus", "application/pdf",
+    ];
+    SERVED.iter().find(|t| **t == recorded).copied().unwrap_or("application/octet-stream")
 }
 
 fn content_type(path: &std::path::Path) -> &'static str {
@@ -1465,8 +1487,10 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_overview() => crate::board::ui::board_overview().await;
         board_feed(channel: String, before: Option<String>, limit: Option<usize>) => crate::board::ui::board_feed(channel, before, limit).await;
         board_thread(id: String) => crate::board::ui::board_thread(id).await;
-        board_post(channel: String, text: String, labels: Option<std::collections::BTreeMap<String, String>>) => crate::board::ui::board_post(channel, text, labels).await;
-        board_reply(id: String, text: String, also_post: bool) => crate::board::ui::board_reply(id, text, also_post).await;
+        board_post(channel: String, text: String, labels: Option<std::collections::BTreeMap<String, String>>, attachments: Option<Vec<String>>) => crate::board::ui::board_post(channel, text, labels, attachments).await;
+        board_reply(id: String, text: String, also_post: bool, attachments: Option<Vec<String>>) => crate::board::ui::board_reply(id, text, also_post, attachments).await;
+        board_attach(paths: Vec<String>) => crate::board::ui::board_attach(paths).await;
+        board_references(query: String) => crate::board::ui::board_references(query).await;
         board_react(id: String, emoji: String, on: bool) => crate::board::ui::board_react(id, emoji, on).await;
         board_mark_read(channel: Option<String>, thread_id: Option<String>, up_to: String) => crate::board::ui::board_mark_read(channel, thread_id, up_to).await;
         board_inbox(cursor: Option<String>, limit: Option<usize>) => crate::board::ui::board_inbox(cursor, limit).await;
@@ -2194,6 +2218,17 @@ mod tests {
         assert!(serve(home.join("index.json")).await.is_none());
         assert!(serve(PathBuf::from("/etc/passwd")).await.is_none());
         assert_eq!(content_type(&inside), "image/png");
+
+        let board = home.join("board/attachments");
+        std::fs::create_dir_all(&board).unwrap();
+        for (id, kind) in [("aaaa", "image/png"), ("bbbb", "text/html")] {
+            std::fs::write(board.join(id), b"x").unwrap();
+            std::fs::write(board.join(format!("{id}.json")), format!(r#"{{"type":"{kind}"}}"#)).unwrap();
+        }
+        let board = std::fs::canonicalize(&board).unwrap();
+        assert!(serve(board.join("aaaa")).await.is_some());
+        assert_eq!(served_type(&board.join("aaaa")), "image/png");
+        assert_eq!(served_type(&board.join("bbbb")), "application/octet-stream", "an upload's own type never makes it a page");
         std::fs::remove_dir_all(&home).ok();
     }
 

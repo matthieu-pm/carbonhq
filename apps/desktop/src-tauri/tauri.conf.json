@@ -34,11 +34,14 @@
         "enable": true,
         "scope": [
           "$HOME/.carbon/attachments/**",
+          "$HOME/.carbon/board/attachments/**",
           "$HOME/.carbon/browser/recordings/**",
           "$HOME/.carbon/browser-dev/recordings/**",
           "$HOME/.carbon-dev/attachments/**",
+          "$HOME/.carbon-dev/board/attachments/**",
           "$HOME/.carbon-dev/browser/recordings/**",
           "$HOME/.carbon-worktrees/*/attachments/**",
+          "$HOME/.carbon-worktrees/*/board/attachments/**",
           "$HOME/.carbon-worktrees/*/browser/recordings/**"
         ]
       }

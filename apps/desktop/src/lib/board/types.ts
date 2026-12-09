@@ -1,3 +1,5 @@
+import type { BoardFile } from "./context";
+
 /** Who wrote a post. `via` names the person an Atom acted for. */
 export type BoardAuthor = {
   kind: "owner" | "atom" | "person" | "carbon";
@@ -41,7 +43,9 @@ export type BoardPost = {
   lastReplyAt?: string;
   unread: boolean;            // root: any unread in the thread; reply: itself
   reactions: { emoji: string; count: number; mine: boolean }[];
-  links: { kind: "run" | "session" | "pr" | "atom" | "url"; label: string; target: string }[];
+  /// `ref` is a mention of a Carbon thing in the text; its target is the `carbon://` link.
+  links: { kind: "run" | "session" | "pr" | "atom" | "url" | "ref"; label: string; target: string }[];
+  attachments?: BoardFile[];  // absent on a task's history rows
   ask?: BoardAsk;             // an Atom's card to answer, on its own channel's roots
 };
 

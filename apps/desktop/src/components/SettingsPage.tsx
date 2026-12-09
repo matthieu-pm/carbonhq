@@ -1,4 +1,5 @@
 import type { ProfileAppearance, ProfileAppearances } from "@/lib/profileAppearance";
+import type { SettingsFocus } from "@/lib/board/context";
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -109,6 +110,8 @@ export default function SettingsPage({
   onClose,
   tab,
   onTabChange,
+  focus,
+  onFocused,
   rail,
   navigation,
   collapsed = false,
@@ -182,6 +185,10 @@ export default function SettingsPage({
   /// login terminal opens here, since a CLI resolves its own config against the
   /// directory it is started in.
   cwd: string;
+  /// An entry to open on its tab, asked for by a Board chip.
+  focus?: SettingsFocus | null;
+  /// Acknowledges `focus` once its entry is shown.
+  onFocused?: (n: number) => void;
 }) {
   const transcription = useTranscriptionSettings(open);
 
@@ -238,8 +245,8 @@ export default function SettingsPage({
         servers: <ServersSettings />,
         accounts: <AccountsSettings cwd={cwd} />,
         agents: <AgentsSettings cwd={cwd} />,
-        mcp: <McpSettings projects={projects} />,
-        skills: <SkillsSettings />,
+        mcp: <McpSettings projects={projects} focus={focus?.tab === "mcp" ? focus : undefined} onFocused={onFocused} />,
+        skills: <SkillsSettings focus={focus?.tab === "skills" ? focus : undefined} onFocused={onFocused} />,
         transcription: (
           <TranscriptionSettings
             status={transcription.status}

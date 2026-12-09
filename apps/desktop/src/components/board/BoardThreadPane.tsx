@@ -10,7 +10,7 @@ import "./board.css";
 export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
   thread: BoardThread;
   mentions?: readonly BoardMention[];
-  onReply: (text: string, alsoPost: boolean) => Promise<void>;
+  onReply: (text: string, alsoPost: boolean, attachments?: string[]) => Promise<void>;
   onClose: () => void;
   onLink?: (link: BoardLink) => void;
   onReact?: (id: string, emoji: string, on: boolean) => Promise<void>;
@@ -23,7 +23,7 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
 }) {
   const { root, replies } = thread;
   return (
-    <section className="board-thread" aria-label="Thread">
+    <section className="board-thread" aria-label="Thread" data-board-drop>
       <header className="board-thread-header">
         <Hash className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{root.channel} #{root.id}</span>
@@ -57,7 +57,7 @@ function ReplyBox({ root, channel, mentions, onReply, disabled, mentionRequest }
   return (
     <div className="board-thread-reply">
       <BoardComposer placeholder="Reply…" draftKey={`board-thread:${channel}:${root}`} mentions={mentions} disabled={disabled} mentionRequest={mentionRequest}
-        onSend={async (text) => { await onReply(text, alsoPost); setAlsoPost(false); }} />
+        onSend={async (text, _labels, attachments) => { await onReply(text, alsoPost, attachments); setAlsoPost(false); }} />
       <label className="board-also-post">
         <input type="checkbox" checked={alsoPost} disabled={disabled} onChange={(event) => setAlsoPost(event.currentTarget.checked)} />
         Also post to {channel}
