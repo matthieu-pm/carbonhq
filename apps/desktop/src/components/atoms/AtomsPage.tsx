@@ -112,7 +112,7 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, b
         {selected ? (
           <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence}
             visible={!fullView && !boardActive && !boardBody} suspended={boardActive || !!boardBody} />
-        ) : !boardBody && (error && !inventory ? (
+        ) : !boardActive && !boardBody && (error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
         ) : inventory && !inventory.atoms.length ? (
           <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">

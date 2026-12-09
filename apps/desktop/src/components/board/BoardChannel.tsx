@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import type { Atom } from "@/components/atoms/types";
+import type { ChannelReaders } from "@/components/automations/BoardFields";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { useBoardFeed, useBoardThread } from "@/hooks/useBoard";
 import type { BoardChannel as Channel, BoardFeed, BoardPost } from "@/lib/board/types";
@@ -9,6 +10,7 @@ import { invoke, listen, LOCAL } from "@/lib/transport";
 import type { AgentEvent } from "@/types/events";
 import { BoardChannelView } from "./BoardChannelView";
 import type { BoardMention } from "./BoardComposer";
+import { BoardPostingNotice } from "./BoardPostingNotice";
 import type { BoardLink } from "./BoardPostRow";
 import { BoardThreadPane } from "./BoardThreadPane";
 import { BoardState } from "./BoardState";
@@ -26,6 +28,8 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
   const [reading, setReading] = useState<ReadonlyMap<string, string>>(new Map());
   const [older, setOlder] = useState<BoardFeed>();
   const [readError, setReadError] = useState("");
+  const [postingAccess, setPostingAccess] = useState<ChannelReaders>();
+  const accessRevision = useRef(0);
   const sessions = atoms.map((atom) => atom.sessionId).join("\n");
   useEffect(() => {
     const ids = new Set(sessions.split("\n").filter(Boolean));
@@ -57,6 +61,17 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
   }, [sessions]);
   const feed = useBoardFeed(path);
   const thread = useBoardThread(threadId);
+
+  useEffect(() => {
+    if (!threadId || !channel.shared) return;
+    const revision = ++accessRevision.current;
+    void invoke<ChannelReaders>("board_channel", { channel: path }, LOCAL).then((value) => {
+      if (revision === accessRevision.current) setPostingAccess(value);
+    }, () => {
+      if (revision === accessRevision.current) setPostingAccess(undefined);
+    });
+    return () => { accessRevision.current++; };
+  }, [channel, path, threadId]);
   const feedPosts = feed.data?.posts;
   const [unread, setUnread] = useState<{ first?: string }>();
   if (feedPosts && !unread) setUnread({ first: feedPosts.find((post) => post.unread)?.id });
@@ -86,7 +101,7 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
   }
 
   const mentions = useMemo<BoardMention[]>(() => atoms.flatMap((atom) => {
-    const identity = atom.board?.mention || (atom.board?.profile ? `@${atom.board.profile}` : "");
+    const identity = atom.board?.profile ? `@${atom.board.profile}` : atom.board?.mention;
     if (!identity) return [];
     return [{
       id: atom.id, name: atom.name, look: atom.look, handle: identity, role: atom.role,
@@ -121,7 +136,16 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
     setThreadId(undefined);
     setMentionRequest(undefined);
   };
+  const postingNotice = channel.shared && postingAccess?.exists && !postingAccess.private && !postingAccess.allowed
+    ? <BoardPostingNotice channel={path} readers={postingAccess.others} onAllow={async () => {
+        await invoke("board_allow_channel", { channel: path, allowed: true }, LOCAL);
+        accessRevision.current++;
+        setPostingAccess({ ...postingAccess, allowed: true });
+        refresh();
+      }} />
+    : undefined;
   const threadPane = threadId && (thread.data ? <BoardThreadPane thread={thread.data} mentions={mentions} onClose={closeThread}
+    postingNotice={postingNotice}
     onLink={onLink} onReact={onReact} error={thread.error} onRetry={thread.refresh} mentionRequest={mentionRequest?.postId === threadId ? mentionRequest : undefined} onReply={async (text, alsoPost) => {
       await invoke<BoardPost>("board_reply", { id: threadId, text, alsoPost }, LOCAL);
       refresh();

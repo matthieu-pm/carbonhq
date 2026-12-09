@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CircleAlert, Hash, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -7,7 +7,7 @@ import { BoardComposer, type BoardMention } from "./BoardComposer";
 import { BoardPostRow, type BoardLink } from "./BoardPostRow";
 import "./board.css";
 
-export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, disabled, title, mentionRequest, error, onRetry }: {
+export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
   thread: BoardThread;
   mentions?: readonly BoardMention[];
   onReply: (text: string, alsoPost: boolean) => Promise<void>;
@@ -19,6 +19,7 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
   mentionRequest?: { postId: string };
   error?: string | null;
   onRetry?: () => void;
+  postingNotice?: ReactNode;
 }) {
   const { root, replies } = thread;
   return (
@@ -39,8 +40,9 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
         {error && <div className="board-thread-error" role="alert">
           <CircleAlert className="size-4 shrink-0" />
           <span>{error}</span>
-          {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
+          {onRetry && <button type="button" className="ml-auto underline" onClick={onRetry}>Retry</button>}
         </div>}
+        {postingNotice}
         <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
       </div>
     </section>
