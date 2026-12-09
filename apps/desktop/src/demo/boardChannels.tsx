@@ -184,7 +184,7 @@ function Demo() {
   }
   const sidebar = <BoardSidebar overview={overview} route={tool ? undefined : route} onOpen={open} onCreate={() => setCreating(true)} />;
   const tools: NewTabAction[] = [
-    { tool: "terminal", open: () => setTool("Terminal") },
+    ...(channel.atomId ? [{ tool: "terminal" as const, open: () => setTool("Terminal") }] : []),
     { tool: "browser", open: () => setTool("Browser") },
     { tool: "page", open: () => setTool("Page") },
     { tool: "design", open: () => setTool("Canvas") },
