@@ -16,6 +16,9 @@ export function linkRoute(atom: AtomRef | null, selected: string | null): LinkRo
   return { to: "system" };
 }
 
+/// The browser row every Board tab shares: its Browser, Design and Docs.
+export const BOARD_TOOL_ROW = "board-workspace";
+
 export type BoardLinkRoute =
   | { to: "none" }
   | { to: "board"; url: string; background: boolean };

@@ -10,6 +10,7 @@ import {
 import type { BoardTask, BoardTaskState } from "@/lib/board/types";
 import { relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { BoardLink } from "../BoardPostRow";
 import TaskDetail, { type TaskAction, type TaskHistory } from "./TaskDetail";
 import {
     TASK_STATES, TaskChannel, TaskLabels, TaskLease, TaskPersonIcon, TaskRelationsSummary,
@@ -36,6 +37,7 @@ type Props = {
     onAction: (action: TaskAction, task: BoardTask) => Promise<void>;
     onOpenRun?: (id: string) => void;
     onOpenSession?: (id: string) => void;
+    onOpenLink?: (link: BoardLink) => void;
 };
 
 function Filter({ icon, label, value, children }: {
@@ -128,7 +130,7 @@ function ListRow({ task, selected, now, looks, onClick }: {
 /// Selecting a Board card opens the same detail pane used by List.
 export default function TasksView({
     tasks, looks = EMPTY_LOOKS, loading, error, onRefresh, selectedId, onSelectTask,
-    detail, historyLoading, historyError, onAction, onOpenRun, onOpenSession,
+    detail, historyLoading, historyError, onAction, onOpenRun, onOpenSession, onOpenLink,
 }: Props) {
     const [mode, setMode] = useState<TaskMode>("board");
     const [channel, setChannel] = useState("");
@@ -262,7 +264,7 @@ export default function TasksView({
                     <TaskDetail key={selected.id} task={selected} tasks={options.tasks} looks={looks} now={now}
                         history={currentDetail?.history} historyLoading={historyLoading} historyError={historyError}
                         onClose={() => onSelectTask(null)} onSelectTask={select}
-                        onAction={onAction} onOpenRun={onOpenRun} onOpenSession={onOpenSession} />
+                        onAction={onAction} onOpenRun={onOpenRun} onOpenSession={onOpenSession} onOpenLink={onOpenLink} />
                 )}
             </div>
         </section>

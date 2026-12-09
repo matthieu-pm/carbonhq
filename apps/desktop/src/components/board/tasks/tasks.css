@@ -350,10 +350,6 @@
     font-weight: 500;
 }
 
-.board-task-prose {
-    white-space: pre-wrap;
-}
-
 .board-task-history {
     display: grid;
     gap: 10px;

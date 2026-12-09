@@ -4,12 +4,19 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { siGithub, siLinear } from "simple-icons";
 
+import { resetKnownFavicons } from "@/lib/browser";
 import type { BoardPost } from "@/lib/board/types";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
+import { invoke } from "@/lib/transport";
 
 import { BoardPostRow, type BoardLink } from "./BoardPostRow";
 
 vi.mock("@/components/atoms/AtomAvatar", () => ({ default: () => null }));
+vi.mock("@/lib/transport", async (original) => ({
+  ...await original<typeof import("@/lib/transport")>(),
+  invoke: vi.fn(async () => []),
+  listen: vi.fn(async () => () => {}),
+}));
 
 const TEXT = [
   "PR: [the fix](https://github.com/matthieu-pm/carbonhq/pull/1).",
@@ -35,6 +42,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   stopIntent = installNewTabIntent();
+  resetKnownFavicons();
 });
 
 afterEach(() => {
@@ -96,12 +104,50 @@ it("hands a plain click to the Board as a lit open, and ⌘-click as a new-tab o
   ]);
 });
 
-it("puts the same marks on a post's URL chips", async () => {
-  await render(() => {}, "No links in the text.", [
+it("draws web chips as links behind their mark, and leaves an unsupported one inert", async () => {
+  const onLink = vi.fn();
+  await render(onLink, "No links in the text.", [
     { kind: "url", label: "Linear issue", target: "https://linear.app/carbon/issue/CBN-2" },
+    { kind: "pr", label: "PR #7", target: "https://github.com/matthieu-pm/carbonhq/pull/7" },
+    { kind: "url", label: "Script", target: "javascript:alert(1)" },
+    { kind: "url", label: "Local file", target: "file:///etc/passwd" },
     { kind: "run", label: "Open run", target: "run-1" },
   ]);
-  const chips = [...host.querySelectorAll(".board-chip")];
+  const chips = [...host.querySelectorAll<HTMLElement>(".board-chip")];
+  expect(chips.map((chip) => chip.tagName)).toEqual(["A", "A", "SPAN", "SPAN", "BUTTON"]);
+  expect(chips[0].className).toContain("board-chip-link");
   expect(chips[0].querySelector("path")?.getAttribute("d")).toBe(siLinear.path);
-  expect(chips[1].querySelector("path")?.getAttribute("d")).not.toBe(siLinear.path);
+  expect(chips[1].querySelector("path")?.getAttribute("d")).toBe(siGithub.path);
+  for (const inert of chips.slice(2, 4)) {
+    expect(inert.hasAttribute("href")).toBe(false);
+    expect(inert.hasAttribute("data-opens-tab")).toBe(false);
+    act(() => { inert.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+  }
+  expect(onLink).not.toHaveBeenCalled();
+  act(() => { chips[1].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+  expect(onLink).toHaveBeenCalledWith({ kind: "pr", label: "PR #7", target: "https://github.com/matthieu-pm/carbonhq/pull/7" });
+});
+
+it("prefers the icon a site declared in Carbon's browser, then /favicon.ico, then the glyph", async () => {
+  // The site declares its icon at a path of its own and serves no /favicon.ico.
+  resetKnownFavicons([{ url: "https://alt.example/docs/intro", favicon: "https://alt.example/static/brand-icon.png" }]);
+  const [anchor] = await render(() => {}, "See https://alt.example/guide for it.");
+  const declared = markOf(anchor) as HTMLImageElement;
+  expect(declared.getAttribute("src")).toBe("https://alt.example/static/brand-icon.png");
+  await act(async () => { declared.dispatchEvent(new Event("error")); });
+  const root = markOf(anchor) as HTMLImageElement;
+  expect(root.getAttribute("src")).toBe("https://alt.example/favicon.ico");
+  await act(async () => { root.dispatchEvent(new Event("error")); });
+  expect(markOf(anchor)?.getAttribute("data-mark")).toBe("generic");
+});
+
+it("learns declared icons from the Board Browser's history", async () => {
+  vi.mocked(invoke).mockImplementation(async (command: string, args?: unknown) =>
+    command === "browser_history" && (args as { sessionId: string }).sessionId === "board-workspace"
+      ? [{ url: "https://alt.example/b", title: "", favicon: "https://alt.example/assets/newest.svg", visits: 1, last: 2 },
+        { url: "https://alt.example/a", title: "", favicon: "https://alt.example/assets/older.svg", visits: 1, last: 1 }]
+      : []);
+  const [anchor] = await render(() => {}, "https://alt.example/c");
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(markOf(anchor)?.getAttribute("src")).toBe("https://alt.example/assets/newest.svg");
 });

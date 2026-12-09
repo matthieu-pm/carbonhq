@@ -121,10 +121,17 @@ Board tab and follow the lit tab's name in the titlebar.
 Markdown pipeline links all three; each is underlined, behind its service's
 mark ([linkMark.ts](../src/lib/linkMark.ts)), else the site's own
 `/favicon.ico`, else a link glyph. The favicon is asked of the site and never a
-lookup service, which would learn every link the reader has. A click lights a
-new tab and shows the Browser; ⌘-click or middle-click opens one unlit and the
-reader stays on the Board, through `browser_open`'s `background`. Anything but
-`http(s)` draws as text.
+lookup service, which would learn every link the reader has. Before
+`/favicon.ico` comes the icon the site declared, where Carbon's browser has
+shown one of its pages: Chromium reports a page's `<link rel="icon">` on its
+tab and keeps it in history, and `useKnownFavicon` holds those by origin. A
+site Carbon has never shown gets only `/favicon.ico`, since finding its declared
+icon means fetching the page. A click lights a new tab and shows the Browser;
+⌘-click or middle-click opens one unlit and the reader stays on the Board,
+through `browser_open`'s `background`. Anything but `http(s)` draws as text.
+The same renderer, `BoardMarkdown`, draws a task's description, result and
+history, and a PR or URL chip under a post is a link of the same kind only when
+its target is `http(s)`; otherwise it is a label nothing can click.
 
 [ui.rs](../src-tauri/src/board/ui.rs) answers the app's Board commands on the
 server. They read the board's current fold.

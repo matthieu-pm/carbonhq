@@ -76,9 +76,10 @@ export type LinkMark =
   | { kind: "generic" };
 
 /// What draws before a link: the service's mark, else the site's favicon,
-/// else a plain link glyph. The favicon is the site's own `/favicon.ico`,
+/// else a plain link glyph. The favicon here is the site's own `/favicon.ico`,
 /// asked of the site rather than a lookup service, so no third party learns
-/// which links the reader has; a site with none falls back where it fails.
+/// which links the reader has. `LinkMark` tries an icon the site declared in
+/// Carbon's browser before it, and the glyph where both fail.
 export function linkMark(href: string | null | undefined): LinkMark {
   const url = safeLinkUrl(href);
   if (!url) return { kind: "generic" };

@@ -1,6 +1,6 @@
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
 import { DOING } from "@/lib/browserVerbs";
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 import { channel } from "@/lib/channel";
@@ -78,6 +78,7 @@ function start() {
     }
     const before = activeTabOf(sessionId);
     tabsBySession.set(sessionId, tabs);
+    learnIcons(tabs);
     fetched.add(sessionId);
     if (activeTabOf(sessionId) !== before) coverMoved(sessionId);
     notify();
@@ -237,6 +238,7 @@ function fetchTabs(sessionId: string) {
   void invoke<BrowserTab[]>("browser_tabs", { sessionId })
     .then((tabs) => {
       tabsBySession.set(sessionId, tabs);
+      learnIcons(tabs);
       notify();
     })
     .catch(() => fetched.delete(sessionId));
@@ -784,6 +786,55 @@ export function setSuggesting(on: boolean) {
 /// read fails or this build has no browser.
 export function browserHistory(sessionId: string): Promise<BrowserVisit[]> {
   return invoke<BrowserVisit[]>("browser_history", { sessionId }).catch(() => []);
+}
+
+/// The icon each site declared, by origin, as Chromium reported it on a tab
+/// or kept it in a session's history. A site's `<link rel="icon">` can name
+/// any path, and only a loaded page says which; Carbon never fetches a page
+/// to find out, so a site it has not shown has no entry here.
+const icons = new Map<string, string>();
+const iconHistories = new Set<string>();
+
+function originOf(url: string): string | null {
+  try {
+    const { protocol, origin } = new URL(url);
+    return protocol === "http:" || protocol === "https:" ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/// Oldest first, so the newest page of a site sets its icon.
+function learnIcons(pages: readonly { url: string; favicon: string }[]) {
+  for (const { url, favicon } of pages) {
+    const origin = originOf(url);
+    if (origin && favicon && !/^data:[^,]*,$/.test(favicon)) icons.set(origin, favicon);
+  }
+}
+
+/// The icon `url`'s site declared in Carbon's browser, or `null`. Reads
+/// `historySession`'s history once, so a page opened and closed in an
+/// earlier run still counts.
+export function useKnownFavicon(url: string, historySession?: string): string | null {
+  start();
+  useEffect(() => {
+    if (!historySession || iconHistories.has(historySession)) return;
+    iconHistories.add(historySession);
+    void browserHistory(historySession).then((visits) => {
+      learnIcons([...visits].reverse());
+      notify();
+    });
+  }, [historySession]);
+  const origin = originOf(url);
+  return useSyncExternalStore(subscribe, () => (origin ? icons.get(origin) ?? null : null));
+}
+
+/// Test seam: what a tab or a visit taught, and nothing else.
+export function resetKnownFavicons(pages: readonly { url: string; favicon: string }[] = []) {
+  icons.clear();
+  iconHistories.clear();
+  learnIcons(pages);
+  notify();
 }
 
 type Hole = {
