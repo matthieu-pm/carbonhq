@@ -173,12 +173,17 @@ pub(crate) fn frame(prompt: &str, message: &Message, link: &str, task: bool) -> 
 /// A run's result in at most `limit` characters: whole when it fits, else its
 /// opening as a summary and where the rest is.
 pub(crate) fn fit(result: &str, limit: usize, rest_at: &str) -> String {
+    fit_for(result, limit, rest_at, "Board")
+}
+
+/// Names the surface that sets the cap in the truncation notice.
+pub(crate) fn fit_for(result: &str, limit: usize, rest_at: &str, surface: &str) -> String {
     let result = result.trim();
     if utf16_len(result) <= limit {
         return result.to_owned();
     }
     let footer = format!(
-        "\n\n…\n\n_Cut to fit Board's {}-character limit. The full result is {} characters, in {rest_at}._",
+        "\n\n…\n\n_Cut to fit {surface}'s {}-character limit. The full result is {} characters, in {rest_at}._",
         group(limit),
         result.chars().count()
     );
