@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import { serverName, useServers } from "@/lib/servers";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeftOutline18, CheckOutline18, ChevronDownOutline18, CopyOutline18, DotsOutline18, ExternalLinkOutline18, PlusOutline18, RefreshClockwiseOutline18, SquareTerminalOutline18 } from "@/components/icons/nucleo";
+import { ArrowLeftOutline18, CheckOutline18, CopyOutline18, DotsOutline18, ExternalLinkOutline18, PlusOutline18, RefreshClockwiseOutline18, SquareTerminalOutline18 } from "@/components/icons/nucleo";
 
 import AgentIcon from "@/components/AgentIcon";
 import GitHubIcon from "@/components/GitHubIcon";
@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { inputClassName } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import Spinner from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import SettingsHeaderAction from "@/components/settings/headerAction";
@@ -250,29 +251,18 @@ function Picker({
   items: { id: string; label: string }[];
   onPick: (id: string) => void;
 }) {
-  const current = items.find((item) => item.id === value);
-
   return (
     <label className={cn(FIELD, "@md:items-center")}>
       <span className={FIELD_LABEL}>{label}</span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="secondary" size="sm" className="min-w-0 flex-1 justify-between">
-            <span className={cn("truncate", !current && "text-muted-foreground")}>
-              {current?.label ?? placeholder}
-            </span>
-            <ChevronDownOutline18 className="size-3.5 shrink-0" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
-          {items.map((item) => (
-            <DropdownMenuItem key={item.id} onSelect={() => onPick(item.id)}>
-              {item.id === value && <CheckOutline18 className="size-3.5" />}
-              {item.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <SelectField
+        label={label}
+        value={value}
+        placeholder={placeholder}
+        options={items.map(({ id: value, label }) => ({ value, label }))}
+        onChange={onPick}
+        size="sm"
+        className="flex-1"
+      />
     </label>
   );
 }
@@ -965,22 +955,15 @@ export function ServerPicker({
   return (
     <div className="flex items-center gap-3">
       <span className="text-ui text-muted-foreground">{label}</span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm">
-            {serverName(value)}
-            <ChevronDownOutline18 className="size-3.5 text-muted-foreground" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {options.map((id) => (
-            <DropdownMenuItem key={id} onSelect={() => onPick(id)}>
-              {serverName(id)}
-              {id === value && <CheckOutline18 className="ml-auto size-3.5" />}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <SelectField
+        label={label}
+        value={value}
+        placeholder={serverName(value)}
+        options={options.map((id) => ({ value: id, label: serverName(id) }))}
+        onChange={onPick}
+        size="sm"
+        className="max-w-52"
+      />
     </div>
   );
 }

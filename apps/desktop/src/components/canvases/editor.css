@@ -223,8 +223,7 @@
 .ce-field > span {
   flex-shrink: 0;
 }
-.ce-field input:not([type="color"]),
-.ce-field select {
+.ce-field input:not([type="color"]) {
   min-width: 0;
   width: 100%;
   flex: 1;
@@ -232,16 +231,11 @@
   color: var(--foreground);
   outline: none;
 }
-.ce-field:focus-within,
+.ce-field:not(:has(> [data-slot="select-field-trigger"]:focus)):focus-within,
 .ce-search:focus-visible,
 .ce-section textarea:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -1px;
-}
-.ce-field select option,
-.ce-field select optgroup {
-  background: var(--popover);
-  color: var(--popover-foreground);
 }
 .ce-chip,
 .ce-swatch {
@@ -252,7 +246,6 @@
   flex-shrink: 0;
 }
 .ce-swatch,
-.ce-binding,
 .ce-file {
   position: relative;
   display: inline-grid;
@@ -260,7 +253,6 @@
   overflow: hidden;
 }
 .ce-swatch input,
-.ce-binding select,
 .ce-file input {
   position: absolute;
   inset: 0;
@@ -268,14 +260,6 @@
   height: 100%;
   opacity: 0;
   cursor: pointer;
-}
-.ce-binding {
-  width: 19px;
-  height: 21px;
-  flex-shrink: 0;
-}
-.ce-binding[data-bound="true"] {
-  color: var(--accent-mention);
 }
 .ce-section textarea,
 .ce-search,

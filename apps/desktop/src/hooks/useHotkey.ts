@@ -196,6 +196,7 @@ export function isTextField(target: EventTarget | null): boolean {
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLSelectElement ||
+    !!target.closest('[role="combobox"], [role="listbox"]') ||
     target.isContentEditable
   );
 }

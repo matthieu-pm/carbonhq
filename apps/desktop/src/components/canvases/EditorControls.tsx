@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Link2 } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
+import { SelectField } from "@/components/ui/select-field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { localCssValue, resolve, type Token, type TokenKind } from "./document";
 import { normalizeToken } from "./importTokens";
 
@@ -56,12 +58,16 @@ export function Choice({
   return (
     <label className="ce-field">
       <span>{label}</span>
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-        {mixed && <option value="" disabled>Mixed</option>}
-        {options.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </select>
+      <SelectField
+        label={label}
+        value={value}
+        placeholder={mixed ? "Mixed" : undefined}
+        options={options.map((option) => ({ value: option, label: option }))}
+        onChange={onChange}
+        size="xs"
+        variant="ghost"
+        className="flex-1"
+      />
     </label>
   );
 }
@@ -131,26 +137,24 @@ export function Field({
         }}
       />
       {!!eligible.length && (
-        <label className="ce-binding" data-bound={!!bound || !!onDetachMixed}>
-          <Link2 size={13} />
-          <select
-            aria-label={"Bind " + label + " to token"}
-            value={onDetachMixed ? "mixed" : bound ? "@" + bound.id : ""}
-            onChange={(e) => {
-              setDraft(null);
-              if (!e.target.value && onDetachMixed) onDetachMixed();
-              else onChange(e.target.value || actual);
-            }}
-          >
-            {onDetachMixed && <option value="mixed" disabled>Mixed bindings</option>}
-            <option value="">Literal value</option>
-            {eligible.map((t) => (
-              <option key={t.id} value={"@" + t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SelectField
+          label={`Bind ${label} to token`}
+          value={onDetachMixed ? null : bound ? "@" + bound.id : ""}
+          placeholder="Mixed bindings"
+          options={[
+            { value: "", label: "Literal value" },
+            ...eligible.map((token) => ({ value: "@" + token.id, label: token.name })),
+          ]}
+          onChange={(next) => {
+            setDraft(null);
+            if (!next && onDetachMixed) onDetachMixed();
+            else onChange(next || actual);
+          }}
+          variant="ghost"
+          size="icon-xs"
+          className={cn("size-[21px] justify-center p-0", (bound || onDetachMixed) && "text-accent-mention")}
+          triggerContent={<Link2 aria-hidden className="size-3.5" />}
+        />
       )}
     </div>
   );

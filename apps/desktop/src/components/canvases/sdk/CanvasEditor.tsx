@@ -5,6 +5,7 @@ import { CanvasTheme } from "../CanvasTheme";
 import { Layers } from "lucide-react";
 import { SidebarFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select-field";
 import { TitleInput } from "@/components/layout/ViewTabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CanvasCommentTarget, CanvasComposerSlot, CanvasInspectorSlot } from "@/lib/canvasChat";
@@ -307,13 +308,14 @@ function PageSwitch({ name }: { name: string }) {
     <div className="cs-page-switch">
       <span>{name}</span>
       {pages.length > 1 && (
-        <select aria-label="Canvas page" value={page} onChange={(e) => setPage(e.target.value)}>
-          {pages.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <SelectField
+          label="Canvas page"
+          value={page}
+          options={pages.map((p) => ({ value: p.id, label: p.name }))}
+          onChange={setPage}
+          size="sm"
+          className="max-w-52 shrink"
+        />
       )}
     </div>
   );

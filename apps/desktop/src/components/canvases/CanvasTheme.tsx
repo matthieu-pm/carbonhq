@@ -4,6 +4,7 @@ import { Blocks, ChevronDown, Copy, FileDown, Plus, Search, Trash2, X } from "lu
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -89,22 +90,28 @@ function ImportTheme({
         <DialogTitle>Import from DESIGN.md</DialogTitle>
         <label className="ce-field">
           Project
-          <select value={source} onChange={(e) => setSource(e.target.value)}>
-            {projects.map((p) => (
-              <option key={p.path} value={p.path}>
-                {projectLabel(p)}
-              </option>
-            ))}
-          </select>
+          <SelectField
+            label="Project"
+            value={source}
+            options={projects.map((p) => ({ value: p.path, label: projectLabel(p) }))}
+            onChange={setSource}
+            size="sm"
+            variant="ghost"
+            className="flex-1"
+          />
         </label>
         {paths.length > 0 && (
           <label className="ce-field">
             File
-            <select value={file} onChange={(e) => setFile(e.target.value)}>
-              {paths.map((p) => (
-                <option key={p}>{p}</option>
-              ))}
-            </select>
+            <SelectField
+              label="File"
+              value={file}
+              options={paths.map((path) => ({ value: path, label: path }))}
+              onChange={setFile}
+              size="sm"
+              variant="ghost"
+              className="flex-1"
+            />
           </label>
         )}
         {!busy && !paths.length && !error && <p>No DESIGN.md found in this project.</p>}

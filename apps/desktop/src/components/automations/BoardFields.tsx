@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Lock, ShieldAlert, TriangleAlert } from "lucide-react";
-import { Input, inputClassName } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select-field";
 import { Switch } from "@/components/ui/switch";
 import { invoke } from "@/lib/transport";
-import type { BoardTrigger } from "./types";
+import { BOARD_MESSAGE_OPTIONS, type BoardTrigger } from "./types";
 
 /** `board_channel`'s answer: who besides the user reads a channel, by its grants. */
 export type ChannelReaders = {
@@ -92,31 +93,20 @@ export default function BoardFields({
           />
         </Field>
         <Field label="Runs on">
-          <select
-            className={inputClassName}
+          <SelectField
+            label="Runs on"
             value={trigger.mode}
-            onChange={(e) => {
-              const mode = e.target.value as BoardTrigger["mode"];
+            options={[{ value: "events", label: "Each new message" }, { value: "worker", label: "Ready tasks (worker)" }]}
+            onChange={(mode) => {
               onChange(mode === "worker" ? { mode, mention: null, schema: null } : { mode });
             }}
-          >
-            <option value="events">Each new message</option>
-            <option value="worker">Ready tasks (worker)</option>
-          </select>
+          />
         </Field>
       </div>
       {!worker && (
         <div className="grid grid-cols-2 gap-3">
           <Field label="Messages">
-            <select
-              className={inputClassName}
-              value={trigger.messages}
-              onChange={(e) => onChange({ messages: e.target.value as BoardTrigger["messages"] })}
-            >
-              <option value="any">New threads and replies</option>
-              <option value="threads">New threads only</option>
-              <option value="replies">Replies only</option>
-            </select>
+            <SelectField label="Messages" value={trigger.messages} options={BOARD_MESSAGE_OPTIONS} onChange={(messages) => onChange({ messages })} />
           </Field>
           <Field label="Mentioning">
             <Input

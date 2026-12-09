@@ -13,6 +13,7 @@ import { Mathematics } from "@tiptap/extension-mathematics";
 import { Bold, CheckSquare, Code, Columns3, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered, Minus, Paperclip, SquareCode, Quote, Redo2, Rows3, Sigma, Strikethrough, Table2, Trash2, Type, Undo2, Workflow, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { parsePageUrl, type PageTarget } from "@/lib/pages";
 import { openLink } from "@/lib/openLink";
@@ -41,6 +42,12 @@ type SlashItem = { label: string; hint: string; Icon: LucideIcon; group: string;
 type SlashState = { from: number; to: number; query: string; index: number; left: number; top: number; above: boolean; maxHeight: number };
 type Floating = { left: number; top: number };
 
+const headingLevels = [1, 2, 3, 4, 5, 6] as const;
+const textStyles = [
+  { value: "paragraph", label: "Text" },
+  ...headingLevels.map((value) => ({ value, label: `Heading ${value}` })),
+] as const;
+
 function Tool({ label, Icon, active, disabled, onClick }: {
   label: string; Icon: LucideIcon; active?: boolean; disabled?: boolean; onClick: () => void;
 }) {
@@ -56,6 +63,7 @@ function FormatTools({ editor }: { editor: Editor }) {
 
 /// Toolbar subscriptions stay here so typing cannot redraw the Spaces list or Page shell.
 function Toolbar({ editor, input, attach, expanded }: { editor: Editor; input: (kind: InputKind) => void; attach?: () => void; expanded: boolean }) {
+  const applyingStyle = useRef(false);
   const state = useEditorState({ editor, selector: ({ editor: current }) => ({
     heading: current.getAttributes("heading").level as number | undefined,
     bullets: current.isActive("bulletList"), ordered: current.isActive("orderedList"), tasks: current.isActive("taskList"), quote: current.isActive("blockquote"), table: current.isActive("table"), codeBlock: current.isActive("codeBlock"), language: (current.getAttributes("codeBlock").language ?? "") as string,
@@ -64,11 +72,26 @@ function Toolbar({ editor, input, attach, expanded }: { editor: Editor; input: (
   if (!expanded && !state.table && !state.codeBlock) return null;
   return <div className="spaces-rich-toolbar" data-contextual={!expanded} role="toolbar" aria-label="Page formatting">
     {expanded && <>
-    <label className="spaces-rich-block-select"><span className="sr-only">Text style</span><select aria-label="Text style" disabled={state.table} value={state.heading ?? "paragraph"} onChange={(event) => {
-      const value = event.target.value;
-      if (value === "paragraph") editor.chain().focus().setParagraph().run();
-      else editor.chain().focus().toggleHeading({ level: Number(value) as 1 | 2 | 3 | 4 | 5 | 6 }).run();
-    }}><option value="paragraph">Text</option>{[1, 2, 3, 4, 5, 6].map((level) => <option key={level} value={level}>Heading {level}</option>)}</select></label>
+    <SelectField
+      label="Text style"
+      disabled={state.table}
+      value={headingLevels.find((level) => level === state.heading) ?? "paragraph"}
+      options={textStyles}
+      variant="ghost"
+      size="sm"
+      className="max-w-28 text-foreground"
+      onChange={(style) => {
+        applyingStyle.current = true;
+        if (style === "paragraph") editor.chain().focus().setParagraph().run();
+        else editor.chain().focus().toggleHeading({ level: style }).run();
+      }}
+      onCloseAutoFocus={(event) => {
+        if (!applyingStyle.current) return;
+        applyingStyle.current = false;
+        event.preventDefault();
+        editor.commands.focus();
+      }}
+    />
     <span className="spaces-rich-divider" />
     <FormatTools editor={editor} />
     <Tool label="Link" Icon={Link2} onClick={() => input("link")} />

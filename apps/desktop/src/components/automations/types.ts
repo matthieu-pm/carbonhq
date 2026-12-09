@@ -35,6 +35,12 @@ export type BoardTrigger = {
   reply: boolean;
 };
 
+export const BOARD_MESSAGE_OPTIONS: ReadonlyArray<{ value: BoardTrigger["messages"]; label: string }> = [
+  { value: "any", label: "New threads and replies" },
+  { value: "threads", label: "New threads only" },
+  { value: "replies", label: "Replies only" },
+];
+
 export type BoardState = {
   cursor: string | null;
   queue: { message: { id: string; text: string }; link: string; at: string }[];
