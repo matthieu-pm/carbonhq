@@ -90,11 +90,22 @@ pub(crate) struct AtomBoard {
     follows: Vec<String>,
     #[serde(default)]
     follow_modes: BTreeMap<String, BoardFollowMode>,
-    /// When each follow began. A followed channel's listener is shared and may
-    /// still be draining a backlog, so a message older than this never wakes the
-    /// Atom. Follows from before this field have no entry and take everything.
+    /// Where on the board's log each follow began. A followed channel's listener
+    /// is shared and may still be draining a backlog, so a message at or before
+    /// this never wakes the Atom. Follows from before this field have no entry
+    /// and take everything.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    follow_since: BTreeMap<String, String>,
+    follow_from: BTreeMap<String, FollowFrom>,
+}
+
+/// A point on Carbon Board's log: messages after `after` are new to a follow.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FollowFrom {
+    /// The log `after` counts in. Another log means the board was rebuilt
+    /// after the follow, so everything on it is new to the Atom.
+    generation: Option<String>,
+    after: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +123,7 @@ fn yes() -> bool {
 
 impl Default for AtomBoard {
     fn default() -> Self {
-        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_since: BTreeMap::new() }
+        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_from: BTreeMap::new() }
     }
 }
 
@@ -126,24 +137,28 @@ impl AtomBoard {
         if !follow {
             self.follows.retain(|c| c != &channel);
             self.follow_modes.remove(&channel);
-            self.follow_since.remove(&channel);
+            self.follow_from.remove(&channel);
         } else if self.follow_mode(&channel).is_none() {
             ensure!(self.follows.len() < 20, "An Atom follows 20 channels at most.");
             self.follow_modes.insert(channel.clone(), BoardFollowMode::All);
-            self.follow_since.insert(channel.clone(), crate::board::engine::now());
             self.follows.push(channel);
         }
         Ok(())
     }
 
-    /// Whether `created_at` was posted in `channel` before this Atom followed
-    /// it. An unreadable time counts as after, so a message is never lost to one.
-    fn predates_follow(&self, channel: &str, created_at: Option<&str>) -> bool {
-        let at = |t: &str| DateTime::parse_from_rfc3339(t).ok();
-        match (self.follow_since.get(channel).and_then(|t| at(t)), created_at.and_then(at)) {
-            (Some(since), Some(posted)) => posted < since,
-            _ => false,
+    /// Marks where on the log the follow of `channel` began. Called as it is
+    /// saved, which is when it joins the roster routing reads.
+    fn start_follow(&mut self, channel: &str, from: Option<FollowFrom>) {
+        if let Some(from) = from.filter(|_| self.follow_mode(channel).is_some()) {
+            self.follow_from.insert(channel.to_owned(), from);
         }
+    }
+
+    /// Whether the message at log index `id`, on the log `generation` names,
+    /// was already there when this Atom followed `channel`.
+    fn predates_follow(&self, channel: &str, id: &str, generation: Option<&str>) -> bool {
+        let (Some(from), Ok(id)) = (self.follow_from.get(channel), id.parse::<u64>()) else { return false };
+        from.generation.as_deref() == generation && id <= from.after
     }
 
     /// Makes `channel` the Atom's own. A follow of it goes, since its own
@@ -154,7 +169,7 @@ impl AtomBoard {
         self.on = Some(on.to_owned());
         self.follows.retain(|c| c != channel);
         self.follow_modes.remove(channel);
-        self.follow_since.remove(channel);
+        self.follow_from.remove(channel);
     }
 
     /// A new Atom's Board side with the follows picked as it was made, each
@@ -609,6 +624,10 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
     };
     service.update(|s| {
         atom.name = unique_name(&s.atoms, name);
+        let from = board::follow_point();
+        for channel in atom.board.follows.clone() {
+            atom.board.start_follow(&channel, from.clone());
+        }
         s.atoms.push(atom.clone());
         Ok(())
     }).await?;
@@ -1357,7 +1376,15 @@ pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> 
 pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
     let channel = board::normalize_channel(&channel)?;
     service()?
-        .update(|s| atom_mut(s, &id)?.board.set_follow(channel, follow))
+        .update(|s| {
+            let atom = &mut atom_mut(s, &id)?.board;
+            let new = follow && atom.follow_mode(&channel).is_none();
+            atom.set_follow(channel.clone(), follow)?;
+            if new {
+                atom.start_follow(&channel, board::follow_point());
+            }
+            Ok(())
+        })
         .await?;
     board::reconcile();
     Ok(())

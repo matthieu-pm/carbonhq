@@ -307,7 +307,7 @@ enum Why {
 }
 
 /// Which Atoms one message in `channel` wakes, and why.
-fn recipients<'a>(subjects: &'a [Subject], on: &str, me: &Me, channel: &str, message: &Message, earlier_replies: &BTreeSet<String>) -> Vec<(&'a Subject, Why)> {
+fn recipients<'a>(subjects: &'a [Subject], on: &str, me: &Me, channel: &str, message: &Message, earlier_replies: &BTreeSet<String>, generation: Option<&str>) -> Vec<(&'a Subject, Why)> {
     let profiles: HashSet<String> = subjects.iter().map(|s| profile(s, Some(on))).collect();
     if by_carbon(message, me, &profiles) {
         return vec![];
@@ -317,7 +317,7 @@ fn recipients<'a>(subjects: &'a [Subject], on: &str, me: &Me, channel: &str, mes
         .filter(|s| s.board.enabled)
         .filter_map(|s| {
             let own = channel_on(s, on) == Some(channel);
-            if !own && s.board.predates_follow(channel, message.created_at.as_deref()) {
+            if !own && s.board.predates_follow(channel, &message.id, generation) {
                 return None;
             }
             let mode = s.board.follow_mode(channel);
@@ -620,6 +620,13 @@ async fn prospective_channel(backend: &dyn Board, subjects: &[Subject], name: &s
     Ok(None)
 }
 
+/// Where a follow saved now begins on Carbon Board's log, or `None` while it is
+/// down: such a follow has no start and takes everything, as older ones do.
+pub(super) fn follow_point() -> Option<super::FollowFrom> {
+    let engine = crate::board::engine()?;
+    Some(super::FollowFrom { generation: engine.generation(), after: engine.head() })
+}
+
 /// [`prospective_channel`] on Carbon Board, or `None` while it is down.
 pub(super) async fn own_channel_for(subjects: &[Subject], name: &str) -> Result<Option<String>> {
     let Some(backend) = backend() else { return Ok(None) };
@@ -695,10 +702,11 @@ struct Delivery {
 
 /// Who one posted message wakes on `follow`, and with what prompt. Pure, so
 /// the rules are tested without a board or a server.
-fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Message, earlier_replies: &BTreeSet<String>) -> Vec<Delivery> {
+/// `generation` is the log `message.id` counts in, for each follow's start.
+fn plan(subjects: &[Subject], on: &str, me: &Me, follow: &Follow, message: &Message, earlier_replies: &BTreeSet<String>, generation: Option<&str>) -> Vec<Delivery> {
     let link = link(message);
     match follow {
-        Follow::Channel(channel) => recipients(subjects, on, me, channel, message, earlier_replies)
+        Follow::Channel(channel) => recipients(subjects, on, me, channel, message, earlier_replies, generation)
             .into_iter()
             .map(|(subject, why)| Delivery {
                 atom: subject.id.clone(),
@@ -758,7 +766,8 @@ async fn handle(service: &'static Service, backend: &dyn Board, me: &Me, on: &st
     }
     let subjects = super::subjects(service).await;
     let earlier_replies = earlier_replies(backend, &subjects, follow, message).await?;
-    for d in plan(&subjects, on, me, follow, message, &earlier_replies) {
+    let generation = backend.generation().await?;
+    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref()) {
         let sent = super::deliver(&d.session, &d.prompt, &d.from, &d.operation).await;
         if let Some(routine) = &d.routine {
             let detail = format!("Board #{} from {}", message.id, message.author_label());
@@ -1176,7 +1185,7 @@ mod tests {
             subject("c", "Shippie", Some("atoms/shippie"), &[]),
         ];
         let me = me();
-        let ids = |m: &Message, ch: &str| recipients(&subjects, "b", &me, ch, m, &BTreeSet::new()).into_iter().map(|(s, w)| (s.id.clone(), w)).collect::<Vec<_>>();
+        let ids = |m: &Message, ch: &str| recipients(&subjects, "b", &me, ch, m, &BTreeSet::new(), None).into_iter().map(|(s, w)| (s.id.clone(), w)).collect::<Vec<_>>();
         assert_eq!(ids(&message("atoms/buildie", "please build", None), "atoms/buildie"), vec![("a".into(), Why::Channel)]);
         // Shippie doesn't follow dev, so a mention there is not its to hear.
         assert_eq!(ids(&message("dev", "@reviewie and @shippie look", None), "dev"), vec![("b".into(), Why::Mention)]);
@@ -1188,9 +1197,9 @@ mod tests {
         assert_eq!(ids(&message("atoms/buildie", "from my claude", Some("claude")), "atoms/buildie").len(), 1);
         let mut off = subjects.clone();
         off[0].board.enabled = false;
-        assert!(recipients(&off, "b", &me, "atoms/buildie", &message("atoms/buildie", "x", None), &BTreeSet::new()).is_empty());
+        assert!(recipients(&off, "b", &me, "atoms/buildie", &message("atoms/buildie", "x", None), &BTreeSet::new(), None).is_empty());
         // A channel kept for another board is not this one's.
-        assert!(recipients(&subjects, "other", &me, "atoms/buildie", &message("atoms/buildie", "x", None), &BTreeSet::new()).is_empty());
+        assert!(recipients(&subjects, "other", &me, "atoms/buildie", &message("atoms/buildie", "x", None), &BTreeSet::new(), None).is_empty());
     }
 
     #[test]
@@ -1387,7 +1396,7 @@ mod tests {
         assert_eq!(seen.len(), 1);
         let asked = &seen[0];
         let follow = Follow::Channel("dev".into());
-        let wakes = plan(&subjects, ON, &me, &follow, asked, &BTreeSet::new());
+        let wakes = plan(&subjects, ON, &me, &follow, asked, &BTreeSet::new(), None);
         assert_eq!(wakes.len(), 1);
         let d = &wakes[0];
         assert_eq!((d.atom.as_str(), d.session.as_str()), ("b", "s-b"));
@@ -1402,7 +1411,7 @@ mod tests {
         let reply: Message = serde_json::from_value(answer["message"].clone()).unwrap();
         assert_eq!(reply.by.actor, "local:user:ada+reviewie");
         assert_eq!(reply.re.as_deref(), Some(asked.id.as_str()));
-        assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new()).is_empty(), "an Atom's own reply wakes no one");
+        assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new(), None).is_empty(), "an Atom's own reply wakes no one");
         // A retried reply lands once.
         let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into() }).await.unwrap();
         assert_eq!(again["message"]["id"], answer["message"]["id"]);
@@ -1411,7 +1420,7 @@ mod tests {
         let start = b.head().await.unwrap();
         s.say("dev", "thanks @ada/reviewie");
         let settled = tail(b, "dev", &start).await;
-        assert_eq!(plan(&subjects, ON, &me, &follow, &settled[0], &BTreeSet::new()).len(), 1, "{}", settled[0].text);
+        assert_eq!(plan(&subjects, ON, &me, &follow, &settled[0], &BTreeSet::new(), None).len(), 1, "{}", settled[0].text);
 
         let thread = act(b, &writer("carbon"), A::Read { target: asked.id.clone(), limit: None }).await.unwrap();
         assert_eq!(thread["replies"].as_array().unwrap().len(), 1);
@@ -1449,7 +1458,7 @@ mod tests {
         let mut woke = Vec::new();
         for event in &events {
             let earlier = earlier_replies(b, &subjects, &follow, event).await.unwrap();
-            let deliveries = plan(&subjects, ON, &me, &follow, event, &earlier);
+            let deliveries = plan(&subjects, ON, &me, &follow, event, &earlier, None);
             woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
         }
         assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a"], vec![], vec!["a", "b"], vec!["a"]]);
@@ -1492,27 +1501,53 @@ mod tests {
         let b: &dyn Board = &s.board;
         let me = super::me(b);
         let follow = Follow::Channel("dev".into());
-        let pause = || tokio::time::sleep(Duration::from_millis(5));
-        // Buildie followed dev long ago; its listener's cursor sits before this.
-        let mut subjects = vec![subject("a", "Buildie", None, &["dev"])];
-        subjects[0].board.follow_modes.insert("dev".into(), BoardFollowMode::All);
+        // Legacy followed dev before follows had a start; its listener's cursor sits before this.
+        let mut legacy = subject("a", "Legacy", None, &["dev"]);
+        legacy.board.follow_modes.insert("dev".into(), BoardFollowMode::All);
         let start = b.head().await.unwrap();
         s.say("dev", "Queued while the listener was down");
         s.say("dev", "Also queued, mentions @ada/newbie");
-        pause().await;
 
+        // Newbie follows as the queue stands, and the next post lands with no gap at all.
+        let here = crate::atoms::FollowFrom { generation: b.generation().await.unwrap(), after: b.head().await.unwrap().parse().unwrap() };
         let mut newbie = Subject::test("n", "Newbie");
         newbie.board.set_follow("dev".into(), true).unwrap();
-        subjects.push(newbie);
-        pause().await;
+        newbie.board.start_follow("dev", Some(here.clone()));
+        // A follow from a board since rebuilt: its position means nothing on this log.
+        let mut rebuilt = Subject::test("r", "Rebuilt");
+        rebuilt.board.set_follow("dev".into(), true).unwrap();
+        rebuilt.board.start_follow("dev", Some(crate::atoms::FollowFrom { generation: Some("an older log".into()), after: here.after + 100 }));
+        let subjects = vec![legacy, newbie, rebuilt];
         s.say("dev", "First message after Newbie followed");
 
-        let mut woke = Vec::new();
-        for event in tail(b, "dev", &start).await {
-            let deliveries = plan(&subjects, ON, &me, &follow, &event, &BTreeSet::new());
-            woke.push(deliveries.into_iter().map(|d| d.atom).collect::<Vec<_>>());
+        let mut events = tail(b, "dev", &start).await;
+        // Order is the log's, never the clock's: one millisecond for all three changes nothing.
+        for e in &mut events {
+            e.created_at = Some("2026-12-09T10:00:00.000Z".into());
         }
-        assert_eq!(woke, [vec!["a"], vec!["a"], vec!["a", "n"]]);
+        let generation = b.generation().await.unwrap();
+        let woke: Vec<Vec<String>> = events
+            .iter()
+            .map(|e| plan(&subjects, ON, &me, &follow, e, &BTreeSet::new(), generation.as_deref()).into_iter().map(|d| d.atom).collect())
+            .collect();
+        assert_eq!(woke, [vec!["a", "r"], vec!["a", "r"], vec!["a", "n", "r"]]);
+    }
+
+    #[test]
+    fn a_follow_starts_where_it_was_saved_and_older_follows_keep_none() {
+        let from = crate::atoms::FollowFrom { generation: Some("log".into()), after: 7 };
+        let mut board = crate::atoms::AtomBoard::default();
+        board.set_follow("dev".into(), true).unwrap();
+        board.start_follow("dev", Some(from.clone()));
+        // A channel not followed takes no start, and an older follow keeps none.
+        board.start_follow("ops", Some(from.clone()));
+        board.follows.push("old".into());
+        assert_eq!(board.follow_from.keys().collect::<Vec<_>>(), ["dev"]);
+        assert!(board.predates_follow("dev", "7", Some("log")) && !board.predates_follow("dev", "8", Some("log")));
+        assert!(!board.predates_follow("dev", "3", Some("rebuilt")));
+        assert!(!board.predates_follow("old", "3", Some("log")));
+        board.set_follow("dev".into(), false).unwrap();
+        assert!(board.follow_from.is_empty());
     }
 
     #[tokio::test]
@@ -1686,7 +1721,7 @@ mod tests {
         assert_eq!(copy.by.profile.as_deref(), Some("buildie"));
         assert!(copy.text.starts_with("Handoff from Buildie to Reviewie through Carbon:"), "{}", copy.text);
         // The handoff already reached Reviewie's inbox through Carbon; the copy must not wake it again.
-        assert!(plan(&subjects, ON, &super::me(b), &Follow::Channel("atoms/reviewie".into()), &copy, &BTreeSet::new()).is_empty());
+        assert!(plan(&subjects, ON, &super::me(b), &Follow::Channel("atoms/reviewie".into()), &copy, &BTreeSet::new(), None).is_empty());
 
         // A switched-off recipient, or a channel others read: nothing is posted.
         let before = s.engine.head();
@@ -1707,7 +1742,7 @@ mod tests {
         let follow = Follow::Routine { atom: "a".into(), routine: "r1".into(), trigger };
         let mut failed = message("deploys", "Deploy failed on main", None);
         failed.by = By { actor: "vercel:team:acme".into(), principal: "vercel:team:acme".into(), profile: None };
-        let d = plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new());
+        let d = plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].session.as_str(), d[0].from.as_str()), ("s-a", "Routine: Triage deploys"));
         assert_eq!(d[0].routine.as_deref(), Some("r1"));
@@ -1718,8 +1753,8 @@ mod tests {
         // Carbon's own answer in that channel starts no second run.
         let mut answer = message("deploys", "Rolled back.", Some("buildie"));
         answer.re = Some(failed.id.clone());
-        assert!(plan(&subjects, "b", &me(), &follow, &answer, &BTreeSet::new()).is_empty());
+        assert!(plan(&subjects, "b", &me(), &follow, &answer, &BTreeSet::new(), None).is_empty());
         subjects[0].routines[0].enabled = false;
-        assert!(plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new()).is_empty());
+        assert!(plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None).is_empty());
     }
 }

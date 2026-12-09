@@ -929,6 +929,12 @@ impl Engine {
         *self.head.borrow()
     }
 
+    /// Which log the indexes count in: its first record's time, so a board
+    /// rebuilt from nothing reads as another. `None` while the log is empty.
+    pub fn generation(&self) -> Option<String> {
+        self.lock().records.first().map(|r| r.created_at.clone())
+    }
+
     /// One event as `caller` may see it, or none.
     fn event_view(&self, state: &State, record: &Record, matcher: &Matcher, criteria: bool, all: bool) -> Option<Value> {
         if HIDDEN.contains(&record.kind.as_str()) && !all {
