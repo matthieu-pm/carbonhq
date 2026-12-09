@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useBoardTasks } from "@/hooks/useBoard";
 import type { BoardTask } from "@/lib/board/types";
@@ -24,7 +24,10 @@ export default function BoardTasksView({ looks, onOpenRun, onOpenSession }: Prop
     const { data, error, loading, refresh } = useBoardTasks();
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [result, setResult] = useState<DetailResult>();
-    const tasks = data ?? EMPTY_TASKS;
+    const tasks = useMemo(() => data?.map(task => ({
+        ...task,
+        labels: Object.fromEntries(Object.entries(task.labels).filter(([key]) => !key.startsWith("board."))),
+    })) ?? EMPTY_TASKS, [data]);
     const visibleId = tasks.some(task => task.id === selectedId) ? selectedId : null;
 
     useEffect(() => {

@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 
 import type { BoardOverview } from "@/lib/board/types";
+import type { BoardLink } from "./BoardPostRow";
 import { BOARD_LABELS, type BoardRoute } from "./BoardSidebar";
 import { BoardState } from "./BoardState";
+import BoardTasksView from "./tasks/BoardTasksView";
+import type { TaskLooks } from "./tasks/TaskParts";
 
-export function BoardView({ route, overview, error, loading, offline, refresh, open, onSettings, onCreate, channel }: {
+export function BoardView({ route, overview, error, loading, offline, refresh, open, onSettings, onCreate, onLink, taskLooks, channel }: {
   route: BoardRoute;
   overview?: BoardOverview;
   error?: string | null;
@@ -14,6 +17,8 @@ export function BoardView({ route, overview, error, loading, offline, refresh, o
   open: (route: BoardRoute) => void;
   onSettings: () => void;
   onCreate: () => void;
+  onLink: (link: BoardLink) => void;
+  taskLooks?: TaskLooks;
   channel: (path: string) => ReactNode;
 }) {
   if (offline) return <BoardState kind="offline" onRetry={refresh} />;
@@ -23,10 +28,12 @@ export function BoardView({ route, overview, error, loading, offline, refresh, o
 
   switch (route.kind) {
     case "channel": return channel(route.path);
+    case "tasks": return <BoardTasksView looks={taskLooks}
+      onOpenRun={(target) => onLink({ kind: "run", label: "Open run", target })}
+      onOpenSession={(target) => onLink({ kind: "session", label: "Open session", target })} />;
     case "inbox":
     case "threads":
-    case "mentions":
-    case "tasks": {
+    case "mentions": {
       const firstAtom = overview?.channels.find((entry) => entry.atomId);
       if (!overview?.channels.some((entry) => entry.unread) && !overview?.counts[route.kind]) {
         return <BoardState kind="empty" onCreate={onCreate} onAtom={firstAtom && {

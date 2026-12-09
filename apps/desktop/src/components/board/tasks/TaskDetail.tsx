@@ -143,7 +143,7 @@ export default function TaskDetail({
                     <>
                         <Property label="Claimed by">
                             <span className="board-task-inline">
-                                <TaskPersonIcon name={claim.name} look={looks.get(claim.actor)} />
+                                <TaskPersonIcon name={claim.name} look={looks.get(claim.actor) ?? looks.get(claim.name)} />
                                 {claim.name}
                             </span>
                         </Property>

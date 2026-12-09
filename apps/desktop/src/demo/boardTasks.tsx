@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { AtSign, BookOpen, Hash, House, Inbox, Layers, ListTodo, Plus, Search, Settings, Terminal } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
-import BoardTasksView from "@/components/board/tasks/BoardTasksView";
+import { BoardView } from "@/components/board/BoardView";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { BoardAuthor, BoardPost, BoardTask } from "@/lib/board/types";
@@ -28,8 +28,9 @@ const stamp = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOSt
 
 function task(id: string, title: string, state: BoardTask["state"], minutesAgo: number, extra: Partial<BoardTask>): BoardTask {
     return {
-        id, title, text: title, state, channel: PRODUCTION, labels: {}, blocks: [], blockedBy: [],
+        id, title, text: title, state, channel: PRODUCTION, blocks: [], blockedBy: [],
         createdBy: OWNER, createdAt: stamp(-60 * minutesAgo), ...extra,
+        labels: { "board.task": state, ...extra.labels },
     };
 }
 
@@ -174,9 +175,10 @@ function Demo() {
                     ))}
                 </aside>
                 <main className="content-backdrop min-h-0 min-w-0 max-sm:row-span-full">
-                    <BoardTasksView looks={LOOKS}
-                        onOpenRun={id => setOpened(`Opened run ${id}`)}
-                        onOpenSession={id => setOpened(`Opened session ${id}`)} />
+                    <BoardView route={{ kind: "tasks" }} taskLooks={LOOKS}
+                        overview={{ state: "on", channels: [], counts: { inbox: 3, threads: 2, mentions: 1, tasks: 6 } }}
+                        onLink={({ kind, target }) => setOpened(`Opened ${kind} ${target}`)}
+                        refresh={() => {}} open={() => {}} onSettings={() => {}} onCreate={() => {}} channel={() => null} />
                 </main>
             </div>
             {opened && <output className="fixed bottom-4 right-4 z-40 rounded-lg border border-border bg-popover px-3 py-2 text-ui">{opened}</output>}

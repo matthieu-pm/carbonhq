@@ -62,8 +62,9 @@ function Filter({ icon, label, value, children }: {
 function ClaimIcon({ task, looks }: { task: BoardTask; looks: TaskLooks }) {
     if (!task.claim) return null;
     const { actor, name } = task.claim;
-    if (task.runId && !looks.has(actor)) return <CirclePlayOutline12 className="board-task-icon" aria-hidden />;
-    return <TaskPersonIcon name={name} look={looks.get(actor)} />;
+    const look = looks.get(actor) ?? looks.get(name);
+    if (task.runId && !look) return <CirclePlayOutline12 className="board-task-icon" aria-hidden />;
+    return <TaskPersonIcon name={name} look={look} />;
 }
 
 function BoardCard({ task, tasks, looks, now, onClick }: {

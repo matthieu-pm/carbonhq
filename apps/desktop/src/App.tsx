@@ -3985,9 +3985,18 @@ function App() {
     setBoardToolView("browser");
     void openInBrowser(BOARD_TOOL_ROW, link.target, true).catch((error) => console.error("Couldn’t open Board link", error));
   };
+  const taskLooks = new Map<string, string>();
+  if (activeBoardRoute?.kind === "tasks") {
+    for (const atom of atoms.inventory?.atoms ?? []) {
+      taskLooks.set(atom.id, atom.look);
+      taskLooks.set(atom.name, atom.look);
+      if (atom.board?.channel) taskLooks.set(atom.board.channel, atom.look);
+    }
+  }
   const boardBody = activeBoardRoute && !settingsOpen ? <BoardView route={activeBoardRoute}
     overview={boardOverview.data} error={boardOverview.error} loading={boardOverview.loading} offline={boardOffline}
     refresh={boardOverview.refresh} onSettings={() => { setSettingsTab("integrations"); openSettings(); }} open={pickBoard} onCreate={() => setCreatingBoardChannel(true)}
+    onLink={openBoardLink} taskLooks={taskLooks}
     channel={(path) => {
       const channel = boardChannels.find((entry) => entry.path === path)
         ?? (createdBoardChannel?.path === path ? createdBoardChannel : undefined);
