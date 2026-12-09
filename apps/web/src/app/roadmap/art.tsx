@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowRight, Atom, BookOpen, CalendarClock, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, KeyRound, Layers, MousePointer2, PenTool, Square, TerminalSquare, Type } from "lucide-react";
+import { ArrowRight, ArrowUp, Atom, BookOpen, CalendarClock, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, Hash, Inbox, KeyRound, Layers, MousePointer2, PenTool, Square, TerminalSquare, Type } from "lucide-react";
 
 import { ClaudeGlyph } from "@/components/ClaudeGlyph";
 import { FxGlyph } from "@/components/FxGlyph";
@@ -1144,6 +1144,65 @@ function AtomsBoard() {
   );
 }
 
+function AtomBoardsUi() {
+  const mention = "text-[#65D9FF] light:text-[#08718B]";
+  return (
+    <div className="grid h-full place-items-center text-[11px] leading-[14px]">
+      <div className={cx(PANEL, "grid h-[124px] w-[378px] grid-cols-[102px_1fr] overflow-hidden")}>
+        <div className="space-y-1.5 border-r border-border p-2">
+          <p className="font-medium">Atoms</p>
+          <p className={cx("text-[10px]", FAINT)}>Board</p>
+          <p className={cx("flex items-center gap-1", FAINT)}><Inbox className="size-2.5" /> Inbox</p>
+          <p className="-mx-1 flex items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px]">
+            <Hash className="size-2.5 shrink-0" /> www/production
+          </p>
+        </div>
+        <div className="relative bg-background">
+          <p className="flex items-center gap-1 border-b border-border px-2 py-1.5 font-medium">
+            <Hash className={cx("size-3", FAINT)} /> www/production
+          </p>
+          <div className="w-[142px] px-1.5 pt-1.5">
+            <p className={cx("px-1.5", FAINT)}>Deploy finished.</p>
+            <div className={cx("mt-1 rounded bg-muted px-1.5 py-1", r.rise)} style={at(0.34)}>
+              <p><span className={cx("font-medium", mention)}>@buildie</span> Docs 404?</p>
+              <Swap
+                s={0.57}
+                className="mt-0.5 text-[10px]"
+                before={<span className={FAINT}>Buildie is reading…</span>}
+                after={<span className={mention}>1 reply</span>}
+              />
+            </div>
+          </div>
+          <div className={cx("absolute bottom-1.5 left-1.5 flex w-[130px] items-center justify-between rounded-md border border-border bg-card px-1.5 py-1 text-[10px]", FAINT)}>
+            <span>Message channel…</span>
+            <ArrowUp className="size-2.5" />
+            <span className={cx("absolute inset-y-px right-5 left-1.5 flex items-center bg-card", mention, hm.blip)} style={at(0.08, 0.21)}>@bu</span>
+          </div>
+          <div className={cx(PANEL, "absolute bottom-8 left-1.5 w-[130px] p-1", hm.blip)} style={at(0.12, 0.17)}>
+            <p className={cx("px-1 text-[10px]", FAINT)}>Wakes and answers here</p>
+            <p className="mt-0.5 flex items-center gap-1 rounded bg-muted px-1 py-0.5">
+              <Atom className={cx("size-3", mention)} /> Buildie <span className={FAINT}>@buildie</span>
+            </p>
+          </div>
+          <div
+            className={cx("absolute inset-y-0 right-0 w-[132px] border-l border-border bg-card", hm.appear)}
+            style={at(0.61, 0.045, { transform: `translateX(calc((1 - ${ease(0.61, 0.045)}) * 8px))` })}
+          >
+            <p className={cx("border-b border-border px-2 py-1.5", FAINT)}>Thread</p>
+            <div className="px-2 pt-1.5">
+              <p className="font-medium">Docs 404 after deploy</p>
+              <div className={cx("mt-1.5 rounded-md bg-muted px-1.5 py-1", r.rise)} style={at(0.68)}>
+                <p className="flex items-center gap-1 font-medium"><Atom className={cx("size-3", mention)} /> Buildie</p>
+                <p className={FAINT}>Fixed the docs rewrite. PR opened.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /// Every card's art, by the `art` key its item carries. `dur` is one loop.
 export const ART = {
   "atom-memory": { Draw: AtomMemory, dur: "9s" },
@@ -1152,6 +1211,7 @@ export const ART = {
   "atom-questions": { Draw: AtomQuestions, dur: "8s" },
   "atom-tabs": { Draw: AtomTabs, dur: "7s" },
   "atoms-board": { Draw: AtomsBoard, dur: "8s" },
+  "atoms-board-ui": { Draw: AtomBoardsUi, dur: "9s" },
   harnesses: { Draw: Harnesses, dur: "9s" },
   worktrees: { Draw: Worktrees, dur: "8s" },
   changes: { Draw: Changes, dur: "8s" },
