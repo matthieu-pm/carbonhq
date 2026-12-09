@@ -1479,7 +1479,8 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
         board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
-        atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness) => crate::atoms::create(name, look, harness).await;
+        atom_own_channel(name: String) => crate::atoms::own_channel(name).await;
+        atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness, follows: Option<Vec<crate::atoms::NewFollow>>) => crate::atoms::create(name, look, harness, follows).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;
         atom_look(id: String) => crate::atoms::change_look(id).await;
         atom_set_look(id: String, look: String) => crate::atoms::set_look(id, look).await;

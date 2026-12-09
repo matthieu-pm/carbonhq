@@ -183,6 +183,15 @@ Object.assign(window, {
         const data = btoa("demo shell in the Atom's folder\r\n$ ");
         return { start: 0, data, exited: false, end: atob(data).length };
       }
+      // New Atom's Board step: `?board=off`, `?board=empty` or `?board=error` shows its notices.
+      if (cmd === "board_overview") {
+        const board = new URLSearchParams(location.search).get("board");
+        if (board === "error") throw new Error("Board isn't running.");
+        const channels = ["dev", "deploys", "www/production", "www/staging", "support", "atoms/nova"].map((path) => ({
+          path, shared: path === "support", readers: path === "support" ? ["Grace"] : [], unread: 0, followers: [],
+        }));
+        return { state: board === "off" ? "off" : "on", channels: board ? [] : channels, counts: { inbox: 0, threads: 0, mentions: 0, tasks: 0 } };
+      }
       if (cmd?.startsWith("atom_")) {
         log.push(`${cmd} ${JSON.stringify(params)}`);
         window.dispatchEvent(new Event("demo-log"));
@@ -256,6 +265,10 @@ function Demo() {
     }
     log.push(`${command} ${JSON.stringify(args)}`);
     setLines([...log]);
+    // An Atom named Nova would adopt the unowned atoms/nova, so its step hides it.
+    if (command === "atom_own_channel") {
+      return `atoms/${String(args.name).toLowerCase().replace(/[^a-z0-9]+/g, "-")}` as T;
+    }
     if (command === "atom_create") {
       const id = crypto.randomUUID();
       const atom: Atom = { id, name: String(args.name), look: String(args.look), harness: args.harness as Atom["harness"],

@@ -185,10 +185,14 @@ pub(crate) trait Board: Send + Sync {
     /// one that already is. Refuses `channel_not_private` for one anyone else made, wrote
     /// in or reads.
     async fn create_private_channel(&self, path: &str) -> Result<()>;
+    /// Whether `create_private_channel` would make or adopt `path`. Changes nothing.
+    async fn may_be_private(&self, path: &str) -> Result<bool>;
     /// Who besides the owner reads `path`, by name. Empty means private.
     async fn readers(&self, path: &str) -> Result<Vec<String>>;
     /// The board's newest cursor, where a new follow starts.
     async fn head(&self) -> Result<String>;
+    /// Which log cursors count in; another value means the board was rebuilt.
+    async fn generation(&self) -> Result<Option<String>>;
     /// Every matching event after `after`, then live ones, until dropped.
     async fn follow(&self, path: &str, filters: &Filters, after: &str) -> Result<Follow>;
     /// A new thread. The key makes a retried post land once. Atoms post and read through this and [`Board::thread`].
@@ -299,12 +303,20 @@ impl Board for Native {
         Ok(())
     }
 
+    async fn may_be_private(&self, path: &str) -> Result<bool> {
+        Ok(self.engine.may_be_private(path))
+    }
+
     async fn readers(&self, path: &str) -> Result<Vec<String>> {
         Ok(self.engine.readers(path))
     }
 
     async fn head(&self) -> Result<String> {
         Ok(self.engine.head().to_string())
+    }
+
+    async fn generation(&self) -> Result<Option<String>> {
+        Ok(self.engine.generation())
     }
 
     async fn follow(&self, path: &str, filters: &Filters, after: &str) -> Result<Follow> {

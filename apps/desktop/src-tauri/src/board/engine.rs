@@ -67,6 +67,11 @@ impl std::error::Error for BoardError {}
 
 pub type Answer<T = Value> = Result<T, BoardError>;
 
+/// Everyone holding a token who isn't the owner.
+fn guests(state: &State) -> Vec<Principal> {
+    state.config.tokens.iter().map(|t| t.principal.clone()).filter(|p| !p.owner).collect()
+}
+
 pub fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -924,6 +929,12 @@ impl Engine {
         *self.head.borrow()
     }
 
+    /// Which log the indexes count in: its first record's time, so a board
+    /// rebuilt from nothing reads as another. `None` while the log is empty.
+    pub fn generation(&self) -> Option<String> {
+        self.lock().records.first().map(|r| r.created_at.clone())
+    }
+
     /// One event as `caller` may see it, or none.
     fn event_view(&self, state: &State, record: &Record, matcher: &Matcher, criteria: bool, all: bool) -> Option<Value> {
         if HIDDEN.contains(&record.kind.as_str()) && !all {
@@ -1081,6 +1092,42 @@ impl Engine {
     /// specific pattern decides. An existing channel is refused with `channel_not_private`
     /// unless the owner made it, only the owner wrote in it, and nobody else reads it now.
     /// Answers whether it was made.
+    /// Why an existing `path` can't be the owner's private channel: someone
+    /// else made it, wrote in it, or reads it.
+    fn held_by_others(&self, state: &State, path: &str, guests: &[Principal]) -> Option<String> {
+        let c = state.channels.get(path)?;
+        if c.by != self.owner.id {
+            return Some(format!("was made by {}", c.by));
+        }
+        if let Some(other) = c.authors.iter().find(|a| **a != self.owner.id) {
+            return Some(format!("has posts by {other}"));
+        }
+        let readers = super::access::readers(path, &state.config.grants, guests);
+        (!readers.is_empty()).then(|| format!("is read by {}", readers.join(", ")))
+    }
+
+    /// Whether `create_private_channel` would make or adopt `path`, changing
+    /// nothing: the same checks, with its closing grant added to a copy.
+    pub fn may_be_private(&self, path: &str) -> bool {
+        if !valid_channel(path) {
+            return false;
+        }
+        let state = self.lock();
+        let guests = guests(&state);
+        if self.held_by_others(&state, path, &guests).is_some() {
+            return false;
+        }
+        let mut grants = state.config.grants.clone();
+        grants.push(super::access::Grant {
+            id: String::new(),
+            principals: vec![super::access::Who::Everyone],
+            can: [(path.to_owned(), super::access::Can::Some(vec![]))].into_iter().collect(),
+            by: None,
+            at: None,
+        });
+        super::access::readers(path, &grants, &guests).is_empty()
+    }
+
     pub fn create_private_channel(&self, caller: &Caller, path: &str) -> Answer<bool> {
         if !valid_channel(path) {
             return Err(BoardError::bad("path: invalid channel path"));
@@ -1090,19 +1137,10 @@ impl Engine {
         }
         let mut state = self.lock();
         let not_private = |why: String| BoardError::conflict("channel_not_private", format!("{path} {why}"));
-        let guests: Vec<Principal> = state.config.tokens.iter().map(|t| t.principal.clone()).filter(|p| !p.owner).collect();
+        let guests = guests(&state);
         let exists = state.channels.contains_key(path);
-        if let Some(c) = state.channels.get(path) {
-            if c.by != self.owner.id {
-                return Err(not_private(format!("was made by {}", c.by)));
-            }
-            if let Some(other) = c.authors.iter().find(|a| **a != self.owner.id) {
-                return Err(not_private(format!("has posts by {other}")));
-            }
-            let readers = super::access::readers(path, &state.config.grants, &guests);
-            if !readers.is_empty() {
-                return Err(not_private(format!("is read by {}", readers.join(", "))));
-            }
+        if let Some(why) = self.held_by_others(&state, path, &guests) {
+            return Err(not_private(why));
         }
         let closed_already = state.config.grants.iter().any(|g| g.principals == [super::access::Who::Everyone] && matches!(g.can.get(path), Some(super::access::Can::Some(c)) if c.is_empty()));
         if exists && closed_already {
