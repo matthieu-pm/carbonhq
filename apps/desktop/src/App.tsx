@@ -183,7 +183,7 @@ import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
 import { cycledModels } from "@/lib/starredModels";
-import ViewTabs, { closeActiveTab, isNewTabView, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, dropNewTab, isNewTabView, mintNewTab, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
 import DocTabBodies from "@/components/layout/DocTabBodies";
 import { isDocView } from "@/lib/docTabs";
 import { newDocTab } from "@/lib/newDoc";
@@ -677,6 +677,9 @@ function App() {
     return () => { void subscription.then((remove) => remove(), () => {}); };
   }, [atomsOpen, refreshBoard]);
   const clearBoardSelection = () => {
+    // The Board's tools are one row for every tab, so a New tab left behind
+    // would show in the next tab's row.
+    if (isNewTabView(boardToolView)) dropNewTab(BOARD_TOOL_ROW, boardToolView);
     setBoardToolView(null);
     setBoardTerminalRequest(undefined);
   };
@@ -1522,10 +1525,13 @@ function App() {
     clearBoardSelection();
     editAtomsTabs((s) => activateAtomsTab(s, id));
   };
-  /// + and ⌘T on the Atoms page: a new tab on the Board's Inbox, the page's base.
+  /// + and ⌘T on the Atoms page: a new tab on the Board's Inbox, the page's
+  /// base, with the New tab (#327) lit over it until the reader picks a tool
+  /// or a place.
   const openAtomsTab = () => {
     clearBoardSelection();
     editAtomsTabs((s) => openAtomsTabIn(s, ATOMS_INBOX));
+    setBoardToolView(mintNewTab(BOARD_TOOL_ROW));
   };
   // A page chord: the Atoms page suspends the shell's.
   useHotkey("browser.newTab", openAtomsTab, { enabled: atomsOpen && !settingsOpen, page: true });
@@ -2963,6 +2969,9 @@ function App() {
   const atomTaskClosable = atomsTabClosable && !boardShown && atomsView.kind === "task";
   const atomFullClosable = atomChatOpen && !settingsOpen && (atomFullView || boardShown);
   useHotkey("tab.close", () => {
+    // A tab + just opened is its New tab, as in a browser: one press closes it.
+    const fresh = isNewTabView(boardToolView) && litAtomsTab.history.stack.length === 1;
+    if (fresh && atomsTabClosable) return closeAtomsTab(atomsTabs.active);
     if (!closeActiveTab() && atomsTabClosable) closeAtomsTab(atomsTabs.active);
   }, { enabled: atomFullClosable, page: true });
   const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);

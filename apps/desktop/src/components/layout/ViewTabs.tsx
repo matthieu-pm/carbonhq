@@ -119,6 +119,21 @@ export function settleNewTab(sessionId: string, view: string | null, heir?: TabK
   for (const listener of rowListeners) listener();
 }
 
+/// A New tab view minted into `sessionId`'s row from outside it: the Atoms
+/// page's + opens a tab whose Board row starts on one.
+export function mintNewTab(sessionId: string): NewTabView {
+  const view: NewTabView = `newtab:${++newTabSerial}`;
+  newTabs.set(sessionId, [...(newTabs.get(sessionId) ?? []), view]);
+  for (const listener of rowListeners) listener();
+  return view;
+}
+
+/// Takes a New tab view out of its row with nothing taking its place.
+export function dropNewTab(sessionId: string, view: NewTabView) {
+  newTabs.set(sessionId, (newTabs.get(sessionId) ?? []).filter((v) => v !== view));
+  for (const listener of rowListeners) listener();
+}
+
 /// Solid marks, the way a page's favicon is a filled mark rather than a line
 /// drawing, in the muted grey every icon here takes.
 const MARK = "size-4 shrink-0 text-muted-foreground";
