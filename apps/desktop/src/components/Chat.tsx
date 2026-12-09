@@ -27,6 +27,7 @@ import { useHotkey } from "@/hooks/useHotkey";
 import { useToday } from "@/hooks/useToday";
 import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
 import { useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
+import { loadBoardPlan } from "@/lib/board/asks";
 import { planAsked, savePlans } from "@/lib/plan";
 import { toolArgument } from "@/lib/tools";
 import { buildTranscript, messageView, previewKey, transcriptStamps, type PendingAsk, type TranscriptView } from "@/lib/transcript";
@@ -396,6 +397,10 @@ function ChatImpl({
     savePlans(cards.map((ask) => ({ sessionId, ask })));
     if (childAsks) savePlans(childAsks);
   }, [cards, childAsks, sessionId]);
+  // A plan approved from another Board client drew no card here to save it.
+  useEffect(() => {
+    if (sessionId) void loadBoardPlan(sessionId);
+  }, [sessionId]);
 
   // One tick per prompt. A turn with no prompt — a resumed log truncated
   // mid-conversation, or the promptless `init` a background subagent's

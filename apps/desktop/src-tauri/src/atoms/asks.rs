@@ -68,6 +68,10 @@ enum State {
         given: Option<String>,
         #[serde(default)]
         decided: Option<String>,
+        /// The turn ended meanwhile, so a failed answer closes the card rather
+        /// than reopening one nothing could answer.
+        #[serde(default)]
+        stranded: bool,
     },
     /// The session took the Board answer; its own decision is still to come.
     Taken {
@@ -412,7 +416,7 @@ async fn settle(board: &dyn Board, session: &str, request: &str, outcome: String
         let Some(card) = cards.iter_mut().find(|c| c.session == session && c.request == request) else { return Ok(()) };
         card.state = match card.state.clone() {
             State::Open => State::Done { outcome: shown(card.kind, &outcome, None, Place::Carbon), published: false },
-            State::Answering { given, decided: None } => State::Answering { given, decided: Some(outcome) },
+            State::Answering { given, decided: None, stranded } => State::Answering { given, decided: Some(outcome), stranded },
             State::Taken { given } => State::Done { outcome: shown(card.kind, &outcome, given.as_deref(), Place::Board), published: false },
             State::Answering { .. } | State::Done { .. } => return Ok(()),
         };
@@ -461,12 +465,13 @@ async fn finish(board: &dyn Board, message: &str, outcome: Outcome) {
     let changed = {
         let mut cards = cards();
         let Some(card) = cards.iter_mut().find(|c| c.message == message) else { return };
-        let State::Answering { given, decided } = card.state.clone() else { return };
+        let State::Answering { given, decided, stranded } = card.state.clone() else { return };
         card.state = match (outcome, decided) {
             (Outcome::Sent, Some(d)) => State::Done { outcome: shown(card.kind, &d, given.as_deref(), Place::Board), published: false },
             (Outcome::Sent, None) => State::Taken { given },
             (_, Some(d)) => State::Done { outcome: shown(card.kind, &d, None, Place::Carbon), published: false },
             (Outcome::Closed, None) => State::Done { outcome: "No longer waiting".into(), published: false },
+            (Outcome::Failed, None) if stranded => State::Done { outcome: "No longer waiting".into(), published: false },
             (Outcome::Failed, None) => State::Open,
         };
         let reopened = card.state == State::Open;
@@ -494,11 +499,22 @@ async fn strand(board: &dyn Board, live: &Liveness, session: &str) -> Result<()>
     if live.running.contains(session) || live.tasks.contains(session) {
         return Ok(());
     }
-    let stranded: Vec<String> = cards()
-        .iter()
-        .filter(|c| c.session == session && c.kind != Kind::Secret && c.state == State::Open && c.ask["replyAsMessage"] != true)
-        .map(|c| c.request.clone())
-        .collect();
+    let strandable = |c: &Card| c.session == session && c.kind != Kind::Secret && c.ask["replyAsMessage"] != true;
+    let stranded: Vec<String> = {
+        let mut cards = cards();
+        // A card with an answer in flight keeps it, and learns the turn is gone for when it comes back.
+        let mut marked = false;
+        for card in cards.iter_mut().filter(|c| strandable(c)) {
+            if let State::Answering { stranded, .. } = &mut card.state {
+                marked |= !*stranded;
+                *stranded = true;
+            }
+        }
+        if marked {
+            save(&cards);
+        }
+        cards.iter().filter(|c| strandable(c) && c.state == State::Open).map(|c| c.request.clone()).collect()
+    };
     for request in stranded {
         settle(board, session, &request, "No longer waiting".into()).await?;
     }
@@ -796,7 +812,7 @@ fn claim(message: &str, answer: &Answer) -> Result<std::result::Result<Card, Ans
         }
         _ => None,
     };
-    card.state = State::Answering { given, decided: None };
+    card.state = State::Answering { given, decided: None, stranded: false };
     let taken = card.clone();
     save(&cards);
     Ok(Ok(taken))
@@ -946,6 +962,15 @@ pub(crate) fn view(message: &str) -> Option<Value> {
     }))
 }
 
+/// The plan `session` last put up as a card on Board, settled or not. A plan
+/// approved from another Board client never drew a card in Carbon, which is
+/// what saves a plan for the task's Plan view, so the task asks here instead.
+pub(crate) fn board_ask_plan(session: &str) -> Option<String> {
+    let cards = cards();
+    let card = cards.iter().rev().find(|c| c.kind == Kind::Plan && c.session == session)?;
+    card.ask["input"]["plan"].as_str().filter(|p| !p.trim().is_empty()).map(str::to_owned)
+}
+
 /// Answers a card from the app's Board view, which writes as the user.
 pub(crate) async fn board_answer_ask(id: String, option_id: Option<String>, answers: Option<HashMap<String, String>>, deny_secret: Option<bool>) -> Result<Answered> {
     let board = super::board::backend().ok_or_else(|| anyhow::anyhow!("Carbon Board is off."))?;
@@ -1011,6 +1036,23 @@ mod tests {
         }
         async fn deny_secret(&self, _: &str, _: &str) -> Result<()> {
             bail!("{}", self.0)
+        }
+    }
+
+    /// The session's turn ends while a Board answer is with it, then the answer fails.
+    struct EndsTurn<'a>(&'a dyn Board);
+
+    #[async_trait]
+    impl Resolve for EndsTurn<'_> {
+        async fn permission(&self, session: &str, _: &str, _: &str) -> Result<()> {
+            strand(self.0, &Liveness::default(), session).await?;
+            bail!("the session is busy")
+        }
+        async fn questions(&self, _: &str, _: &str, _: HashMap<String, String>) -> Result<()> {
+            unreachable!()
+        }
+        async fn deny_secret(&self, _: &str, _: &str) -> Result<()> {
+            unreachable!()
         }
     }
 
@@ -1195,7 +1237,7 @@ mod tests {
         let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
         note(&ctx, &mut Liveness::default(), "agent_event", &permission(&atom, "r1"), None).await.unwrap();
         let card = root(&s, &atom, "r1").await.unwrap();
-        s.post(json!({ "channel": channel, "text": "an ordinary post" }));
+        let ordinary = s.post(json!({ "channel": channel, "text": "an ordinary post" }));
 
         // A grant made later opens the channel, never the card's history.
         let grace = grace(&s, &channel, &["read", "post", "label"]);
@@ -1206,6 +1248,11 @@ mod tests {
         let events = s.engine.events(&grace, &filters, Some("0"), std::time::Duration::ZERO, true, None).await.unwrap().to_string();
         assert!(events.contains("an ordinary post") && !events.contains("I need your OK"));
         assert!(s.engine.thread(&s.user(), &card.id, None, None).is_ok());
+        // Nor what a mention of it would name in a prompt she reads.
+        let her = [grace.principal.id.clone()];
+        assert!(s.engine.read_by_all(&ordinary, &her).is_some());
+        assert_eq!(s.engine.read_by_all(&card.id, &her), None);
+        assert!(s.engine.read_by_all(&card.id, &[scratch::owner().id]).is_some());
         // Nor its files, whether fetched or posted again where she reads.
         let file = s.engine.upload(&s.user(), b"plan", Some("plan.md"), Some("text/markdown")).unwrap()["attachment"]["id"].clone();
         s.engine.post(&s.user(), &json!({ "re": card.id, "text": "", "attachments": [file] })).unwrap();
@@ -1315,6 +1362,11 @@ mod tests {
         let ok = reply_as(&s, &s.user(), &card.id, "Approve.");
         reply(&s.board, &me(), &ok, &resolve).await.unwrap();
         assert_eq!(resolve.sent().last().unwrap(), &format!("{atom}/p1: yes"));
+        // No card drew in Carbon, so the task's Plan view reads the plan from here.
+        let decided = json!({ "sessionId": atom, "payload": { "type": "permission_decided", "requestId": "p1", "label": "Approve", "automatic": false } });
+        note(&ctx, &mut live, "agent_event", &decided, None).await.unwrap();
+        assert_eq!(board_ask_plan(&atom).as_deref(), Some("1. Add the table\n2. Migrate"));
+        assert_eq!(board_ask_plan("someone-else"), None);
     }
 
     #[tokio::test]
@@ -1436,6 +1488,22 @@ mod tests {
         let card = root(&s, &atom, "r2").await.unwrap();
         let gone = answer(&s.board, &card.id, Answer::Option("once".into()), &Refusing("no running session r2")).await;
         assert_eq!(gone.unwrap(), Answered::Closed);
+        assert!(s.board.thread(&card.id).await.unwrap().message.text.ends_with("**No longer waiting.**"));
+    }
+
+    /// A turn that ends while a Board answer is in flight closes the card when
+    /// that answer fails, since nothing is left to answer a reopened one.
+    #[tokio::test]
+    async fn a_failed_answer_after_the_turn_ended_closes_the_card() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        note(&ctx, &mut Liveness::default(), "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        let card = root(&s, &atom, "r1").await.unwrap();
+        let failed = answer(&s.board, &card.id, Answer::Option("once".into()), &EndsTurn(&s.board)).await;
+        assert!(failed.unwrap_err().to_string().contains("busy"));
+        assert_eq!(view(&card.id).unwrap()["status"]["state"], "done");
         assert!(s.board.thread(&card.id).await.unwrap().message.text.ends_with("**No longer waiting.**"));
     }
 

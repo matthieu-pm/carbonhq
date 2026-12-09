@@ -36,3 +36,15 @@ export function saveBoardPlan(ask: BoardAsk): string | null {
   setPlan(ask.sessionId, plan ?? "");
   return plan;
 }
+
+/// Fetches the plan `sessionId` last put up as a Board card, for a task opened
+/// after its plan was approved from another Board client: no card ever drew in
+/// Carbon to save it. A server without the command reads as no plan.
+export async function loadBoardPlan(
+  sessionId: string,
+  call: (command: string, args: Record<string, unknown>) => Promise<string | null> = (command, args) => invoke<string | null>(command, args, LOCAL),
+): Promise<string | null> {
+  const plan = await call("board_ask_plan", { sessionId }).catch(() => null);
+  if (plan) setPlan(sessionId, plan);
+  return plan;
+}

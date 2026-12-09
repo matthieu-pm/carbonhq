@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { askClaimed } from "@/lib/askClaims";
 import { planOf } from "@/lib/plan";
-import { answerBoardAsk, PENDING, saveBoardPlan, type BoardAnswered } from "./asks";
+import { answerBoardAsk, loadBoardPlan, PENDING, saveBoardPlan, type BoardAnswered } from "./asks";
 import type { BoardAsk } from "./types";
 
 const ask = (requestId: string, over: Partial<BoardAsk> = {}): BoardAsk => ({
@@ -56,5 +56,21 @@ describe("saveBoardPlan", () => {
   it("ignores a card that isn't a plan", () => {
     saveBoardPlan(ask("p2", { sessionId: "task-plain", ask: { toolName: "Bash", input: { plan: "not a plan" } } }));
     expect(planOf("task-plain")).toBeNull();
+  });
+});
+
+describe("loadBoardPlan", () => {
+  it("keeps a plan approved on Board for a task whose card never drew in Carbon", async () => {
+    const call = vi.fn(async () => "1. Add the table");
+    expect(await loadBoardPlan("task-board", call)).toBe("1. Add the table");
+    expect(call).toHaveBeenCalledWith("board_ask_plan", { sessionId: "task-board" });
+    expect(planOf("task-board")).toBe("1. Add the table");
+  });
+
+  it("leaves things as they are when the server has none or can't say", async () => {
+    expect(await loadBoardPlan("task-none", async () => null)).toBe(null);
+    expect(await loadBoardPlan("task-old", async () => { throw new Error("unknown command board_ask_plan"); })).toBe(null);
+    expect(planOf("task-none")).toBe(null);
+    expect(planOf("task-old")).toBe(null);
   });
 });

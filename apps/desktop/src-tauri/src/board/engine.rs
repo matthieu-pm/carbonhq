@@ -1236,7 +1236,8 @@ impl Engine {
         let m = index_of(id).and_then(|i| state.messages.get(&i)).filter(|m| !m.deleted)?;
         let reads = |id: &String| {
             let principal = Principal { id: id.clone(), handle: String::new(), name: String::new(), owner: *id == self.owner.id };
-            state.access(&principal).can("read", &m.channel)
+            // Every read's rule, so an ask thread names nothing to a reader it hides from.
+            state.sees(&Caller::new(principal, None), m)
         };
         (!readers.is_empty() && readers.iter().all(reads)).then(|| (m.text.clone(), m.channel.clone()))
     }
