@@ -128,6 +128,26 @@ impl AtomBoard {
         }
         Ok(())
     }
+
+    /// A new Atom's Board side with the follows picked as it was made, each
+    /// saved through the panel's own follow and mode steps.
+    fn with_follows(follows: &[NewFollow]) -> Result<Self> {
+        let mut board = Self::default();
+        for f in follows {
+            let channel = board::normalize_channel(&f.channel)?;
+            board.set_follow(channel.clone(), true)?;
+            board.follow_modes.insert(channel, f.mode);
+        }
+        Ok(board)
+    }
+}
+
+/// A channel picked in New Atom, and what wakes the Atom there.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NewFollow {
+    channel: String,
+    mode: BoardFollowMode,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -526,10 +546,11 @@ async fn deliver(session_id: &str, prompt: &str, from: &str, id: &str) -> Result
     Ok(())
 }
 
-async fn create_atom(service: &Service, name: String, look: String, harness: Harness) -> Result<Atom> {
+async fn create_atom(service: &Service, name: String, look: String, harness: Harness, follows: &[NewFollow]) -> Result<Atom> {
     let name = name.trim();
     ensure!(!name.is_empty() && !name.chars().any(char::is_control), "Enter a name on one line.");
     validate_look(&look)?;
+    let board = AtomBoard::with_follows(follows)?;
     ensure!(
         crate::binpath::agent_available(harness).await,
         "{} isn't installed on this machine.",
@@ -545,7 +566,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         created: Utc::now().to_rfc3339(),
         routines: Vec::new(),
         favorite: false,
-        board: AtomBoard::default(),
+        board,
     };
     service.update(|s| {
         let mut n = 2;
@@ -942,11 +963,11 @@ pub(crate) async fn list() -> Result<Inventory, Fail> {
     Ok(view(service()?).await?)
 }
 
-/// Saves the chosen identity before the first greeting reads it.
-pub(crate) async fn create(name: Option<String>, look: Option<String>, harness: Harness) -> Result<String, Fail> {
+/// Saves the chosen identity and Board follows before the first greeting reads them.
+pub(crate) async fn create(name: Option<String>, look: Option<String>, harness: Harness, follows: Option<Vec<NewFollow>>) -> Result<String, Fail> {
     let name = name.unwrap_or_else(|| "New Atom".into());
     let look = look.unwrap_or_else(|| format!("auto-{}", Uuid::new_v4()));
-    Ok(create_atom(service()?, name, look, harness).await?.id)
+    Ok(create_atom(service()?, name, look, harness, &follows.unwrap_or_default()).await?.id)
 }
 
 /// Renames by rewriting `AGENTS.md`'s heading, the one place the name is read from.
@@ -1435,6 +1456,34 @@ mod tests {
         assert_eq!(board.follow_mode("deploys"), None);
         board.set_follow("deploys".into(), true).unwrap();
         assert_eq!(board.follow_mode("deploys"), Some(BoardFollowMode::All));
+    }
+
+    #[test]
+    fn follows_picked_at_creation_save_as_the_panel_would() {
+        let picked: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
+            { "channel": "dev", "mode": "mentions" },
+            { "channel": "deploys/", "mode": "thread" },
+            { "channel": "ops", "mode": "all" },
+        ]))
+        .unwrap();
+        let board = AtomBoard::with_follows(&picked).unwrap();
+        let mut by_panel = AtomBoard::default();
+        for (channel, mode) in [("dev", BoardFollowMode::Mentions), ("deploys", BoardFollowMode::Thread), ("ops", BoardFollowMode::All)] {
+            by_panel.set_follow(channel.into(), true).unwrap();
+            by_panel.follow_modes.insert(channel.into(), mode);
+        }
+        assert_eq!(serde_json::to_value(&board).unwrap(), serde_json::to_value(&by_panel).unwrap());
+        assert!(board.enabled, "a new Atom still wakes on Board");
+        assert_eq!(board.channel, None, "its own channel is made by reconcile, never picked");
+        assert_eq!(AtomBoard::with_follows(&[]).unwrap().follows, Vec::<String>::new());
+        let doubled: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
+            { "channel": "dev", "mode": "all" }, { "channel": "dev", "mode": "thread" },
+        ]))
+        .unwrap();
+        let board = AtomBoard::with_follows(&doubled).unwrap();
+        assert_eq!((board.follows.len(), board.follow_mode("dev")), (1, Some(BoardFollowMode::Thread)));
+        let bad: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "", "mode": "all" }])).unwrap();
+        assert!(AtomBoard::with_follows(&bad).is_err());
     }
 
     #[test]

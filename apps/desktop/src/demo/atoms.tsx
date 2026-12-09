@@ -183,6 +183,14 @@ Object.assign(window, {
         const data = btoa("demo shell in the Atom's folder\r\n$ ");
         return { start: 0, data, exited: false, end: atob(data).length };
       }
+      // New Atom's Board step: `?board=off` or `?board=empty` shows its notices.
+      if (cmd === "board_overview") {
+        const board = new URLSearchParams(location.search).get("board");
+        const channels = ["dev", "deploys", "www/production", "www/staging", "support"].map((path) => ({
+          path, shared: path === "support", readers: path === "support" ? ["Grace"] : [], unread: 0, followers: [],
+        }));
+        return { state: board === "off" ? "off" : "on", channels: board ? [] : channels, counts: { inbox: 0, threads: 0, mentions: 0, tasks: 0 } };
+      }
       if (cmd?.startsWith("atom_")) {
         log.push(`${cmd} ${JSON.stringify(params)}`);
         window.dispatchEvent(new Event("demo-log"));

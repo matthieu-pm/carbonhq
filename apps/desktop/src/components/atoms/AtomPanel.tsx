@@ -26,13 +26,8 @@ import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { OPENS_TAB } from "@/lib/newTabIntent";
-import { channelAccess, type Atom, type AtomTask, type BoardFollowMode, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
-
-const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: string; description: string }> = [
-  { value: "mentions", label: "Mentions only", description: "Messages that @mention this Atom" },
-  { value: "thread", label: "Mentions and thread follow-ups", description: "Also follows threads this Atom replies to" },
-  { value: "all", label: "All messages", description: "Every new post and reply in this channel" },
-];
+import { BOARD_FOLLOW_MODES } from "./newAtomFollows";
+import { channelAccess, type Atom, type AtomTask, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
 function ConfirmDelete({ what, onConfirm, children }: {
