@@ -97,6 +97,17 @@ pub struct ContextWindow {
 ///
 /// Lenient like every reader of the log: a line that will not parse is skipped.
 pub fn spent_tokens(log: &str, since: &str) -> u64 {
+    let mut total = 0u64;
+    for_each_completed_turn(log, since, |_, spent, _| total += spent);
+    total
+}
+
+/// Shares the spend calculation with the activity calendar, keeping each turn's date and duration.
+pub(crate) fn for_each_completed_turn(
+    log: &str,
+    since: &str,
+    mut record: impl FnMut(Option<chrono::NaiveDate>, u64, Option<u64>),
+) {
     #[derive(Deserialize)]
     struct Line {
         harness: Harness,
@@ -108,50 +119,56 @@ pub fn spent_tokens(log: &str, since: &str) -> u64 {
         #[serde(rename = "type")]
         kind: String,
         usage: Option<Usage>,
+        #[serde(rename = "durationMs")]
+        duration_ms: Option<u64>,
     }
 
     let since = chrono::DateTime::parse_from_rfc3339(since).ok();
     let mut last: HashMap<String, u64> = HashMap::new();
-    let mut total = 0u64;
 
     // Most of a log is tool output; the substring spares parsing it.
     for line in log.lines().filter(|l| l.contains("\"turn_completed\"")) {
         let Ok(Line { harness, ts, payload }) = serde_json::from_str::<Line>(line) else {
             continue;
         };
-        let (true, Some(usage)) = (payload.kind == "turn_completed", payload.usage) else {
+        if payload.kind != "turn_completed" {
             continue;
-        };
-
-        let spent = if usage.per_model.is_empty() {
-            let input = usage.input_tokens.unwrap_or(0);
-            // xAI counts cached input inside input, where the rest report it beside.
-            let cached = match harness {
-                Harness::Grok => usage.cached_input_tokens.unwrap_or(0),
-                _ => 0,
-            };
-            fresh(Some(input.saturating_sub(cached)), usage.cache_write_tokens, usage.output_tokens)
-        } else {
-            usage
-                .per_model
-                .iter()
-                .map(|m| {
-                    let now = fresh(m.input_tokens, m.cache_write_tokens, m.output_tokens);
-                    let before = last.insert(m.model.clone(), now).unwrap_or(0);
-                    if now >= before { now - before } else { now }
-                })
-                .sum()
-        };
-
-        let copied = match (since, chrono::DateTime::parse_from_rfc3339(&ts).ok()) {
-            (Some(since), Some(at)) => at < since,
-            _ => false,
-        };
-        if !copied {
-            total += spent;
         }
+
+        let spent = if let Some(usage) = payload.usage {
+            turn_spend(harness, usage, &mut last)
+        } else {
+            0
+        };
+        let at = chrono::DateTime::parse_from_rfc3339(&ts).ok();
+        if matches!((since, at), (Some(since), Some(at)) if at < since) {
+            continue;
+        }
+        let day = at.map(|at| at.to_utc().date_naive());
+        record(day, spent, payload.duration_ms);
     }
-    total
+}
+
+fn turn_spend(harness: Harness, usage: Usage, last: &mut HashMap<String, u64>) -> u64 {
+    if usage.per_model.is_empty() {
+        let input = usage.input_tokens.unwrap_or(0);
+        // xAI counts cached input inside input, where the rest report it beside.
+        let cached = match harness {
+            Harness::Grok => usage.cached_input_tokens.unwrap_or(0),
+            _ => 0,
+        };
+        fresh(Some(input.saturating_sub(cached)), usage.cache_write_tokens, usage.output_tokens)
+    } else {
+        usage
+            .per_model
+            .iter()
+            .map(|m| {
+                let now = fresh(m.input_tokens, m.cache_write_tokens, m.output_tokens);
+                let before = last.insert(m.model.clone(), now).unwrap_or(0);
+                if now >= before { now - before } else { now }
+            })
+            .sum()
+    }
 }
 
 fn fresh(input: Option<u64>, cache_write: Option<u64>, output: Option<u64>) -> u64 {
@@ -222,6 +239,24 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(spent_tokens(&log, START), 300);
+    }
+
+    #[test]
+    fn activity_uses_utc_dates_and_ignores_copied_turn_durations() {
+        let log = [
+            r#"{"harness":"claude_code","ts":"2026-10-30T00:00:00Z","payload":{"type":"turn_completed","durationMs":9000}}"#.to_string(),
+            turn("claude_code", "2026-11-02T00:30:00+01:00", serde_json::json!({ "outputTokens": 12 })),
+            r#"{"harness":"claude_code","ts":"2026-11-02T12:00:00Z","payload":{"type":"turn_completed","durationMs":4200}}"#.to_string(),
+        ].join("\n");
+
+        let mut activity = Vec::new();
+        for_each_completed_turn(&log, START, |day, tokens, duration| {
+            activity.push((day.map(|day| day.to_string()), tokens, duration));
+        });
+        assert_eq!(activity, [
+            (Some("2026-11-01".to_string()), 12, None),
+            (Some("2026-11-02".to_string()), 0, Some(4200)),
+        ]);
     }
 
     #[test]
