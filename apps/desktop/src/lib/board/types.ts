@@ -42,6 +42,7 @@ export type BoardPost = {
   replyAuthors: BoardAuthor[];// up to 3, newest first
   lastReplyAt?: string;
   unread: boolean;            // root: any unread in the thread; reply: itself
+  settled?: boolean;          // roots only
   reactions: { emoji: string; count: number; mine: boolean }[];
   /// `ref` is a mention of a Carbon thing in the text; its target is the `carbon://` link.
   links: { kind: "run" | "session" | "pr" | "atom" | "url" | "ref"; label: string; target: string }[];

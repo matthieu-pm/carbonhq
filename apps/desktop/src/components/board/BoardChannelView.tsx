@@ -138,7 +138,7 @@ export function BoardChannelView({
               {!needle && post.id === firstUnread && <div ref={unread} className="board-divider board-divider-new"><span>New</span></div>}
               <BoardPostRow post={post} mentions={mentions} selected={threadId === post.id || demoHover === post.id}
                 defaultActionsOpen={demoHover === post.id} onReply={() => onOpenThread(post.id)}
-                onWake={!disabled && followers.length && onWake ? () => onWake(post.id) : undefined}
+                onWake={!post.settled && !disabled && followers.length && onWake ? () => onWake(post.id) : undefined}
                 onLink={onLink} onReact={disabled ? undefined : onReact}
                 onMakeTask={disabled ? undefined : () => onMakeTask(post.id)}>
                 {post.replyCount > 0 && <button className="board-replies" type="button" {...OPENS_TAB} onClick={() => onOpenThread(post.id)}>

@@ -16,7 +16,7 @@ type BoardQuery<T> = {
   loading: boolean;
 };
 
-function useBoardQuery<T>(command: string, key?: string, value?: string, enabled = true) {
+function useBoardQuery<T>(command: string, key?: string, value?: string | boolean, enabled = true) {
   const request = useCallback(
     () => invoke<T>(command, key && value !== undefined ? { [key]: value } : undefined, LOCAL),
     [command, key, value],
@@ -60,7 +60,7 @@ function useBoardQuery<T>(command: string, key?: string, value?: string, enabled
     run.current = schedule;
     const changed = listen<{ channels?: string[] }>("board_changed", ({ server, payload }) => {
       if (server !== LOCAL) return;
-      if (key === "channel" && value && payload.channels?.length && !payload.channels.includes(value)) return;
+      if (key === "channel" && typeof value === "string" && payload.channels?.length && !payload.channels.includes(value)) return;
       schedule();
     });
     const reconnect = listen("live_state", ({ server }) => {
@@ -106,8 +106,8 @@ export function useBoardInbox() {
   return useBoardQuery<{ rows: BoardInboxRow[]; cursor?: string }>("board_inbox");
 }
 
-export function useBoardThreads() {
-  return useBoardQuery<BoardThreadCard[]>("board_threads");
+export function useBoardThreads(settled: boolean) {
+  return useBoardQuery<BoardThreadCard[]>("board_threads", "settled", settled);
 }
 
 export function useBoardMentions() {
