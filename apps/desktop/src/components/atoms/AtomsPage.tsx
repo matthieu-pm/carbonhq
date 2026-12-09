@@ -32,7 +32,7 @@ import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
 import NewAtomBoardStep from "./NewAtomBoardStep";
-import { boardStep, followsToSave, NEW_FOLLOW_MODE } from "./newAtomFollows";
+import { boardStep, followsToSave, hasBoardStep, NEW_FOLLOW_MODE, type NewFollow } from "./newAtomFollows";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
@@ -433,13 +433,17 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
   const [mode, setMode] = useState(NEW_FOLLOW_MODE);
   const overview = useBoardOverview();
   const step = boardStep(overview.data, overview.error);
+  // Board's answer decides whether step one ends in Next or Create, so it waits for one.
+  const boardOn = hasBoardStep(overview.data);
+  const settled = overview.data !== undefined || !overview.loading;
   const ready = Boolean(name.trim() && agent);
-  const create = async () => {
+  const follows = followsToSave(channels, mode, step);
+  const create = async (follows: NewFollow[]) => {
     if (!ready || busy) return;
     setBusy(true);
     setError("");
     try {
-      onCreated(await act<string>("atom_create", { name: name.trim(), look, harness: agent, follows: followsToSave(channels, mode, step) }));
+      onCreated(await act<string>("atom_create", { name: name.trim(), look, harness: agent, follows }));
     } catch (e) {
       setError(String(e));
       setBusy(false);
@@ -451,8 +455,12 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
         <DialogTitle>{onBoardStep ? "Board channels" : "New Atom"}</DialogTitle>
         <form className="grid gap-4" onSubmit={event => {
           event.preventDefault();
-          if (onBoardStep) void create();
-          else if (ready) setOnBoardStep(true);
+          if (onBoardStep) {
+            if (follows.length) void create(follows);
+          } else if (ready && settled) {
+            if (boardOn) setOnBoardStep(true);
+            else void create([]);
+          }
         }}>
           {onBoardStep ? (
             <fieldset disabled={busy} className="grid min-w-0 gap-4">
@@ -490,13 +498,21 @@ function NewAtomDialog({ act, harness, agents, onClose, onCreated }: AtomsPagePr
           )}
           {error && <p role="alert" className="text-ui text-destructive">{error}</p>}
           <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
-            <span className="mr-auto text-ui text-muted-foreground">Step {onBoardStep ? 2 : 1} of 2</span>
-            {onBoardStep
-              ? <Button type="button" variant="ghost" disabled={busy} onClick={() => { setError(""); setOnBoardStep(false); }}>Back</Button>
-              : <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>}
-            {onBoardStep
-              ? <Button key="create" type="submit" autoFocus={step.state !== "ready"} disabled={busy || !ready}>{busy ? "Creating…" : "Create"}</Button>
-              : <Button key="next" type="submit" disabled={!ready}>Next</Button>}
+            {(boardOn || onBoardStep) && <span className="mr-auto text-ui text-muted-foreground">Step {onBoardStep ? 2 : 1} of 2</span>}
+            {onBoardStep ? (
+              <>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => { setError(""); setOnBoardStep(false); }}>Back</Button>
+                <Button type="button" variant="outline" autoFocus={step.state !== "ready"} disabled={busy || !ready} onClick={() => void create([])}>Skip</Button>
+                <Button key="create" type="submit" disabled={busy || !ready || !follows.length}>{busy ? "Creating…" : "Create"}</Button>
+              </>
+            ) : (
+              <>
+                <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+                <Button key="next" type="submit" disabled={busy || !ready || !settled}>
+                  {boardOn ? "Next" : busy ? "Creating…" : "Create"}
+                </Button>
+              </>
+            )}
           </div>
         </form>
       </DialogContent>

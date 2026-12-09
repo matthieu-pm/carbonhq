@@ -129,6 +129,16 @@ impl AtomBoard {
         Ok(())
     }
 
+    /// Makes `channel` the Atom's own. A follow of it goes, since its own
+    /// channel is always followed and `set_follow` refuses it: New Atom can
+    /// list an unowned `atoms/<name>` the server then adopts.
+    fn take_channel(&mut self, channel: &str, on: &str) {
+        self.channel = Some(channel.to_owned());
+        self.on = Some(on.to_owned());
+        self.follows.retain(|c| c != channel);
+        self.follow_modes.remove(channel);
+    }
+
     /// A new Atom's Board side with the follows picked as it was made, each
     /// saved through the panel's own follow and mode steps.
     fn with_follows(follows: &[NewFollow]) -> Result<Self> {
@@ -670,9 +680,7 @@ async fn subjects(service: &Service) -> Vec<Subject> {
 async fn record_channel(service: &Service, id: &str, channel: &str, on: &str) -> Result<()> {
     service
         .update(|s| {
-            let board = &mut atom_mut(s, id)?.board;
-            board.channel = Some(channel.to_owned());
-            board.on = Some(on.to_owned());
+            atom_mut(s, id)?.board.take_channel(channel, on);
             Ok(())
         })
         .await
@@ -1484,6 +1492,19 @@ mod tests {
         assert_eq!((board.follows.len(), board.follow_mode("dev")), (1, Some(BoardFollowMode::Thread)));
         let bad: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "", "mode": "all" }])).unwrap();
         assert!(AtomBoard::with_follows(&bad).is_err());
+    }
+
+    #[test]
+    fn a_picked_channel_that_becomes_the_atoms_own_is_no_longer_a_follow() {
+        let picked: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
+            { "channel": "atoms/buildie", "mode": "all" }, { "channel": "dev", "mode": "all" },
+        ]))
+        .unwrap();
+        let mut board = AtomBoard::with_follows(&picked).unwrap();
+        board.take_channel("atoms/buildie", "carbon-board");
+        assert_eq!(board.follows, vec!["dev".to_owned()]);
+        assert_eq!(board.follow_mode("atoms/buildie"), None);
+        assert_eq!((board.channel.as_deref(), board.on.as_deref()), (Some("atoms/buildie"), Some("carbon-board")));
     }
 
     #[test]

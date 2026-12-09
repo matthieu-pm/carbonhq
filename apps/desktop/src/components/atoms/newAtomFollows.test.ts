@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { BoardChannel, BoardOverview } from "@/lib/board/types";
-import { BOARD_FOLLOW_MODES, boardStep, followsToSave, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, toggleChannel } from "./newAtomFollows";
+import { BOARD_FOLLOW_MODES, boardStep, followsToSave, hasBoardStep, matchChannels, MAX_FOLLOWS, NEW_FOLLOW_MODE, sharedPicks, toggleChannel } from "./newAtomFollows";
 
 const counts = { inbox: 0, threads: 0, mentions: 0, tasks: 0 };
 const channel = (path: string, shared = false): BoardChannel => ({ path, shared, readers: shared ? ["Grace"] : [], unread: 0, followers: [] });
 const on = (...channels: BoardChannel[]): BoardOverview => ({ state: "on", channels, counts });
 
 describe("the Board step's state", () => {
+  it("is asked only while Board is on, even with no channels yet", () => {
+    expect(hasBoardStep(on())).toBe(true);
+    expect(hasBoardStep(on(channel("dev")))).toBe(true);
+    expect(hasBoardStep({ state: "off", channels: [], counts })).toBe(false);
+    expect(hasBoardStep({ state: "error", detail: "Disk full.", channels: [], counts })).toBe(false);
+    expect(hasBoardStep(undefined)).toBe(false);
+  });
+
   it("offers every channel the board lists, with whether others read it", () => {
     expect(boardStep(on(channel("dev"), channel("ops", true)), null)).toEqual({
       state: "ready",
@@ -55,13 +63,21 @@ describe("picking channels", () => {
     expect(toggleChannel(picked, "c0")).toHaveLength(MAX_FOLLOWS - 1);
   });
 
-  it("offers exactly the panel's three modes, starting where a new follow does", () => {
+  it("offers the panel's three modes, default first", () => {
     expect(NEW_FOLLOW_MODE).toBe("all");
     expect(BOARD_FOLLOW_MODES.map((m) => [m.value, m.label])).toEqual([
-      ["mentions", "Mentions only"],
-      ["thread", "Mentions and thread follow-ups"],
       ["all", "All messages"],
+      ["thread", "Mentions and follow-ups"],
+      ["mentions", "Mentions only"],
     ]);
+  });
+
+  it("names the picked channels others can read, in the order picked", () => {
+    const step = boardStep(on(channel("dev"), channel("support", true), channel("ops", true)), null);
+    expect(sharedPicks(step, [])).toEqual([]);
+    expect(sharedPicks(step, ["dev"])).toEqual([]);
+    expect(sharedPicks(step, ["ops", "dev", "support"])).toEqual(["ops", "support"]);
+    expect(sharedPicks(boardStep(undefined, null), ["ops"])).toEqual([]);
   });
 });
 

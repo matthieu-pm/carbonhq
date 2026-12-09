@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, Hash, X } from "lucide-react";
+import { Check, Lock, UsersRound, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { cn } from "@/lib/utils";
-import { BOARD_FOLLOW_MODES, MAX_FOLLOWS, matchChannels, toggleChannel, type BoardStep } from "./newAtomFollows";
+import { BOARD_FOLLOW_MODES, MAX_FOLLOWS, matchChannels, sharedPicks, toggleChannel, type BoardStep } from "./newAtomFollows";
 import type { BoardFollowMode } from "./types";
 
 /// New Atom's second step: the Board channels the Atom follows besides its
@@ -18,6 +18,8 @@ export default function NewAtomBoardStep({ step, picked, mode, onPick, onMode }:
   onPick: (picked: string[]) => void;
   onMode: (mode: BoardFollowMode) => void;
 }) {
+  const shared = sharedPicks(step, picked);
+  const isShared = (path: string) => step.state === "ready" && step.channels.some((c) => c.path === path && c.shared);
   return (
     <div className="grid min-w-0 gap-3">
       <p className="text-ui text-muted-foreground">
@@ -34,13 +36,21 @@ export default function NewAtomBoardStep({ step, picked, mode, onPick, onMode }:
             <ul aria-label="Followed channels" className="flex min-w-0 flex-wrap gap-1.5">
               {picked.map((channel) => (
                 <li key={channel} className="flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-card py-0.5 pr-0.5 pl-2 text-ui">
-                  <Hash aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                  <AccessMark shared={isShared(channel)} />
                   <span className="truncate" title={channel}>{channel}</span>
                   <Button type="button" variant="ghost" size="icon-xs" aria-label={`Don't follow ${channel}`}
                     onClick={() => onPick(toggleChannel(picked, channel))}><X /></Button>
                 </li>
               ))}
             </ul>
+          )}
+          {shared.length > 0 && (
+            <p role="note" className="flex gap-1.5 text-ui text-muted-foreground">
+              <UsersRound aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                Others can read {shared.join(", ")}. It can follow {shared.length > 1 ? "them" : "it"}, but won't post there until you allow posting in that channel.
+              </span>
+            </p>
           )}
           <div className="grid min-w-0 gap-1.5">
             <div className="flex min-w-0 items-center justify-between gap-2">
@@ -169,8 +179,8 @@ function ChannelPicker({ channels, picked, onChange }: {
                     onClick={() => toggle(channel.path)}
                   >
                     <Check aria-hidden className={cn("size-3.5 shrink-0", !selected && "invisible")} />
+                    <AccessMark shared={channel.shared} />
                     <span className="min-w-0 flex-1 break-words">{channel.path}</span>
-                    {channel.shared && <span className="shrink-0 text-muted-foreground">Shared</span>}
                   </div>
                 );
               })}
@@ -183,5 +193,18 @@ function ChannelPicker({ channels, picked, onChange }: {
       )}
       {full && <p role="status" className="px-1 text-ui text-muted-foreground">An Atom follows {MAX_FOLLOWS} channels at most.</p>}
     </div>
+  );
+}
+
+/// The Board page's mark for who reads a channel: a lock when only the user
+/// does, people when someone else does too.
+function AccessMark({ shared }: { shared: boolean }) {
+  const Mark = shared ? UsersRound : Lock;
+  // Text rather than an icon label, since an option's name skips an SVG's.
+  return (
+    <>
+      <Mark aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      <span className="sr-only">{shared ? "Shared channel, " : "Private channel, "}</span>
+    </>
   );
 }

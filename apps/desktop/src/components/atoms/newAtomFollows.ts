@@ -1,11 +1,11 @@
 import type { BoardOverview } from "@/lib/board/types";
 import type { BoardFollowMode } from "./types";
 
-/** What can wake an Atom in a channel it follows, worded as the panel words it. */
+/** What can wake an Atom in a channel it follows, for New Atom and the panel alike. */
 export const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: string; description: string }> = [
-  { value: "mentions", label: "Mentions only", description: "Messages that @mention this Atom" },
-  { value: "thread", label: "Mentions and thread follow-ups", description: "Also follows threads this Atom replies to" },
   { value: "all", label: "All messages", description: "Every new post and reply in this channel" },
+  { value: "thread", label: "Mentions and follow-ups", description: "Also new replies in threads this Atom has replied to" },
+  { value: "mentions", label: "Mentions only", description: "Messages that @mention this Atom" },
 ];
 
 /** `AtomBoard::set_follow` starts every new follow here, so New Atom does too. */
@@ -22,6 +22,18 @@ export function toggleChannel(picked: readonly string[], channel: string): strin
   if (picked.includes(channel)) return picked.filter((c) => c !== channel);
   if (picked.length >= MAX_FOLLOWS) return [...picked];
   return [...picked, channel];
+}
+
+/** New Atom asks about channels only while Board is on; otherwise Create follows step one. */
+export function hasBoardStep(overview: BoardOverview | undefined): boolean {
+  return overview?.state === "on";
+}
+
+/** Picked channels someone besides the user reads, for the step's posting note. */
+export function sharedPicks(step: BoardStep, picked: readonly string[]): string[] {
+  if (step.state !== "ready") return [];
+  const shared = new Set(step.channels.filter((c) => c.shared).map((c) => c.path));
+  return picked.filter((c) => shared.has(c));
 }
 
 /** What the Board step can offer. Anything but `ready` still lets the Atom be created. */
