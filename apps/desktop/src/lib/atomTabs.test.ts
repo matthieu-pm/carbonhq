@@ -123,6 +123,34 @@ describe("Atoms tabs", () => {
   });
 });
 
+describe("the New tab", () => {
+  const fresh = (atomId?: string): AtomsView => ({ kind: "new", ...(atomId ? { atomId } : {}) });
+
+  it("is a tab of its own, lit, beside the one + was pressed in, recording that tab's Atom", () => {
+    const s = openTab(go(initialTabs(), atom("a")), fresh("a"), false, "n");
+    expect(s.active).toBe("n");
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([atom("a"), fresh("a")]);
+  });
+
+  it("moves on to what a card or a URL opens, and Back returns to it", () => {
+    let s = go(openTab(initialTabs(), fresh("a"), false, "n"), atom("a"));
+    expect(activeView(s)).toEqual(atom("a"));
+    s = stepTab(s, -1, all)!.state;
+    expect(activeView(s)).toEqual(fresh("a"));
+    expect(stepTab(s, -1, all)).toBeNull();
+  });
+
+  it("keeps its Atom, or none, across a restart, and drops a bad one", () => {
+    const saved = { tabs: [
+      { id: "x", history: { stack: [{ kind: "new", atomId: "a" }], index: 0 } },
+      { id: "y", history: { stack: [{ kind: "new" }, { kind: "new", atomId: 7 }], index: 1 } },
+    ], active: "y" };
+    const s = coerceAtomsTabs(saved);
+    expect(s.tabs.map((t) => t.history.stack)).toEqual([[fresh("a")], [fresh(), fresh()]]);
+    expect(activeView(s)).toEqual(fresh());
+  });
+});
+
 describe("a Board thread", () => {
   const inThread = (thread: string, kind: "inbox" | "channel" = "inbox"): AtomsView =>
     ({ kind: "board", route: kind === "channel" ? { kind, path: "general", thread } : { kind, thread } });

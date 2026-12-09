@@ -141,7 +141,7 @@ import { useBoardOverview } from "@/hooks/useBoard";
 import type { BoardChannel as BoardChannelData } from "@/lib/board/types";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
-import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
+import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
@@ -183,11 +183,12 @@ import { lockedMidTurn } from "@/lib/liveControls";
 import { nextEffort } from "@/components/composer/ModelSelector";
 import { nextHarness } from "@/lib/model";
 import { cycledModels } from "@/lib/starredModels";
-import ViewTabs, { closeActiveTab, dropNewTab, isNewTabView, mintNewTab, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, dropNewTab, isNewTabView, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
 import DocTabBodies from "@/components/layout/DocTabBodies";
 import { isDocView } from "@/lib/docTabs";
 import { newDocTab } from "@/lib/newDoc";
 import NewTab, { type NewTabAction } from "@/components/layout/NewTab";
+import { PlusOutline18 } from "@/components/icons/nucleo/PlusOutline18";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/16/solid";
 import Orb from "@/components/Orb";
 import AtomAvatar from "@/components/atoms/AtomAvatar";
@@ -665,6 +666,8 @@ function App() {
   const boardOffline = localBoardServer?.status === "disconnected"
     || /could not reach carbon-serve|connection to carbon-serve closed/.test(boardOverview.error ?? "");
   const boardShown = atomsOpen && (!!boardRoute || !!boardToolView);
+  // The unified New tab, the lit tab's place until a card or a URL moves it on.
+  const newTabShown = atomsOpen && atomsView.kind === "new" && !boardToolView;
   const refreshBoard = boardOverview.refresh;
   useEffect(() => {
     if (atomsOpen && !boardOffline) refreshBoard();
@@ -1520,7 +1523,7 @@ function App() {
   const pickAtom = (id: string, click?: AtomsClick) => goAtoms({ kind: "atom", atomId: id }, click);
   /// The Atom a view belongs to: its own, or the one that started its task.
   const atomOfView = (view: AtomsView) =>
-    view.kind === "atom" ? view.atomId : view.kind === "task" ? view.atomId ?? ownerAtom(view.sessionId)?.id : undefined;
+    view.kind === "atom" || view.kind === "new" ? view.atomId : view.kind === "task" ? view.atomId ?? ownerAtom(view.sessionId)?.id : undefined;
   /// Opens a session from the Atoms page without leaving it: an Atom's chat,
   /// anything else as the task's own view, in the lit tab or, on ⌘-click, a
   /// new one. A session off the active list — settled, or not read yet —
@@ -1541,13 +1544,12 @@ function App() {
     clearBoardSelection();
     editAtomsTabs((s) => activateAtomsTab(s, id));
   };
-  /// + and ⌘T on the Atoms page: a new tab on the Board's Inbox, the page's
-  /// base, with the New tab (#327) lit over it until the reader picks a tool
-  /// or a place.
+  /// + and ⌘T on the Atoms page: a tab on the unified New tab (#327), for the
+  /// Atom on screen — an Atom's chat or one of its tasks — or for none.
   const openAtomsTab = () => {
+    const atomId = atomOfView(atomsView);
     clearBoardSelection();
-    editAtomsTabs((s) => openAtomsTabIn(s, ATOMS_INBOX));
-    setBoardToolView(mintNewTab(BOARD_TOOL_ROW));
+    editAtomsTabs((s) => openAtomsTabIn(s, { kind: "new", ...(atomId ? { atomId } : {}) }));
   };
   // A page chord: the Atoms page suspends the shell's.
   useHotkey("browser.newTab", openAtomsTab, { enabled: atomsOpen && !settingsOpen, page: true });
@@ -1565,12 +1567,14 @@ function App() {
   const liveAtomList = indexSide === false ? sessionIndexItems : atoms.active;
   /// Whether an Atoms view can still be shown. Unread lists count as yes.
   const atomsViewUsable = (view: AtomsView) =>
-    view.kind === "atom" ? atomRosterKey === null || atomRosterKey.split("\n").includes(view.atomId)
+    view.kind === "atom" || (view.kind === "new" && view.atomId)
+      ? atomRosterKey === null || atomRosterKey.split("\n").includes(view.atomId!)
       : view.kind === "task" ? !liveAtomList?.length || liveAtomList.some((i) => i.sessionId === view.sessionId && !i.archived)
         : true;
   const atomsViewGone = !atomsViewUsable(atomsView);
   useLayoutEffect(() => {
-    if (atomsViewGone) editAtomsTabs((s) => settleAtoms(s, ATOMS_INBOX));
+    // A New tab whose Atom went stays a New tab, for no Atom.
+    if (atomsViewGone) editAtomsTabs((s) => settleAtoms(s, atomsView.kind === "new" ? { kind: "new" } : ATOMS_INBOX));
   }, [atomsViewGone]);
   // However the task tab came to be lit — the page opened onto it, a restart,
   // a close handing over — the column shows its session.
@@ -2983,11 +2987,10 @@ function App() {
   // view is up, so one press closes one thing.
   const atomsTabClosable = atomsOpen && !settingsOpen && atomsTabs.tabs.length > 1;
   const atomTaskClosable = atomsTabClosable && !boardShown && atomsView.kind === "task";
-  const atomFullClosable = atomChatOpen && !settingsOpen && (atomFullView || boardShown);
+  const atomFullClosable = atomChatOpen && !settingsOpen && (atomFullView || boardShown || newTabShown);
   useHotkey("tab.close", () => {
-    // A tab + just opened is its New tab, as in a browser: one press closes it.
-    const fresh = isNewTabView(boardToolView) && litAtomsTab.history.stack.length === 1;
-    if (fresh && atomsTabClosable) return closeAtomsTab(atomsTabs.active);
+    // The New tab is the tab itself, as in a browser: one press closes it.
+    if (newTabShown) return atomsTabClosable ? closeAtomsTab(atomsTabs.active) : undefined;
     if (!closeActiveTab() && atomsTabClosable) closeAtomsTab(atomsTabs.active);
   }, { enabled: atomFullClosable, page: true });
   const browserCloseTarget = (fullBrowserOpen || visibleTool("browser")) && (pendingBrowserTab || !!hasBrowserTabs);
@@ -4028,6 +4031,45 @@ function App() {
         threadId={thread} onThread={(id) => openBoardThread(activeBoardRoute, id)}
         onLink={openBoardLink} onRefreshOverview={boardOverview.refresh} onTask={() => {}} />;
     }} /> : null;
+  // What the New tab's cards and URL do: move its tab on to the Atom it was
+  // opened for, with the tool open there, so Back returns to the New tab.
+  // With no Atom only a page opens, in the Board's Browser on the Inbox.
+  const newTabAtom = atomsView.kind === "new" && atomsView.atomId
+    ? atoms.inventory?.atoms.find((a) => a.id === atomsView.atomId) ?? null : null;
+  const atomsNewTabTools: NewTabAction[] = newTabAtom ? [
+    { tool: "terminal", open: () => { pickAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
+    { tool: "browser", open: () => {
+      pickAtom(newTabAtom.id);
+      setPendingTab(newTabAtom.sessionId, true);
+      atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
+    } },
+    // Kept in Spaces, unlinked: an Atom's folder is no project. Created before
+    // the tab moves, so a refusal leaves it on the New tab.
+    ...(pagesEnabled ? ([false, true] as const).map((deck) => ({ tool: deck ? "slides" as const : "page" as const, open: async () => {
+      const view = await newDocTab(newTabAtom.sessionId, deck, serverOfPath(newTabAtom.folder), []);
+      pickAtom(newTabAtom.id);
+      atomDocks.change(newTabAtom, (d) => ({ ...d, main: view }));
+    } })) : []),
+  ] : [{ tool: "browser", open: () => { goAtoms(ATOMS_INBOX); setPendingTab(BOARD_TOOL_ROW, true); setBoardToolView("browser"); } }];
+  const openNewTabUrl = (url: string) => {
+    if (newTabAtom) {
+      pickAtom(newTabAtom.id);
+      setPendingTab(newTabAtom.sessionId, true);
+      atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
+      void openInBrowser(newTabAtom.sessionId, url, true).catch(() => undefined);
+      return;
+    }
+    goAtoms(ATOMS_INBOX);
+    setBoardToolView("browser");
+    void openInBrowser(BOARD_TOOL_ROW, url, true).catch(() => undefined);
+  };
+  const atomsNewTab = newTabShown && !settingsOpen ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <NewTab key={litAtomsTab.id} context="atom" active cwd={null} tools={atomsNewTabTools}
+        openFile={() => {}} openUrl={openNewTabUrl}
+        close={() => (closeLitAtomsTab ? closeLitAtomsTab() : goAtoms(newTabAtom ? { kind: "atom", atomId: newTabAtom.id } : ATOMS_INBOX))} />
+    </div>
+  ) : null;
   const atomPageProps = {
     detailsOpen: !!shownAtomDock?.open && shownAtomDock.active === "atom", onToggleDetails: toggleAtomDetails,
     onMoveAtom: atoms.move,
@@ -4095,6 +4137,7 @@ function App() {
         ? { label: atom.name, icon: <AtomAvatar look={atom.look} presence={presenceOf(atom)} size={16} /> }
         : { label: "Atom", icon: <AtomAvatar look="carbon-blue" presence="idle" size={16} /> };
     }
+    if (view.kind === "new") return { label: "New tab", icon: <PlusOutline18 className="size-3.5 shrink-0 text-muted-foreground" /> };
     return {
       // Before the index is read, a restored tab has no name yet.
       label: atomItems.find((i) => i.sessionId === view.sessionId)?.title || "Task",
@@ -4168,7 +4211,7 @@ function App() {
       rail={rail}
       sidebarMode={sidebarMode}
       page={<>
-        {atomsOpen && <AtomsPage {...atomPageProps} active={atomChatOpen} fullView={atomFullView} mainHost={setAtomMainHost} boardActive={boardShown} boardBody={boardBody} />}
+        {atomsOpen && <AtomsPage {...atomPageProps} active={atomChatOpen} fullView={atomFullView} mainHost={setAtomMainHost} boardActive={boardShown || newTabShown} boardBody={newTabShown ? atomsNewTab : boardBody} />}
         {automationsOpen && <AutomationsPage key={activeServer} server={activeServer} projects={spaceProjects}
           agents={enabledAgents} scoped={!!space} onSession={openAutomationSession} />}
         <MountOnce when={canvasHome || preview === "design"}>
@@ -4352,8 +4395,8 @@ function App() {
       }
       terminal={<>
         <MountOnce when={boardOwnRow}>
-          <BoardTools active={boardOwnRow && !settingsOpen} showTitleTools={!shownAtom} viewsHost={atomViewsHost} mainHost={atomMainHost} alignX={tabsStart}
-            siblings={atomsRow} lead={boardLead} onNewTab={openAtomsTab} projects={projects} pages={pagesEnabled}
+          <BoardTools active={boardOwnRow && !settingsOpen} showTitleTools={!shownAtom && !newTabShown} viewsHost={atomViewsHost} mainHost={atomMainHost} alignX={tabsStart}
+            siblings={atomsRow} lead={boardLead} bare={newTabShown} onNewTab={openAtomsTab} projects={projects} pages={pagesEnabled}
             view={boardToolView} setView={setBoardToolView} onOpenTerminal={openBoardTerminal}
             onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
         </MountOnce>

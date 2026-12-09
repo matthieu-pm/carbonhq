@@ -19,7 +19,11 @@ export type AtomsView =
   | { kind: "board"; route: BoardRoute }
   | { kind: "atom"; atomId: string }
   /// `atomId` is the Atom that started the task, where known.
-  | { kind: "task"; sessionId: string; atomId?: string };
+  | { kind: "task"; sessionId: string; atomId?: string }
+  /// The unified New tab (#327), opened by + and ⌘T. `atomId` is the Atom on
+  /// screen when it opened, which its tool cards act on; without one only a
+  /// page can be opened.
+  | { kind: "new"; atomId?: string };
 
 export const ATOMS_INBOX: AtomsView = { kind: "board", route: { kind: "inbox" } };
 
@@ -37,6 +41,7 @@ const DEPTH = 50;
 export function viewKey(view: AtomsView): string {
   if (view.kind === "atom") return `atom:${view.atomId}`;
   if (view.kind === "task") return `task:${view.sessionId}`;
+  if (view.kind === "new") return `new:${view.atomId ?? ""}`;
   const at = view.route.kind === "channel" ? `board:channel:${view.route.path}` : `board:${view.route.kind}`;
   return view.route.thread ? `${at}#${view.route.thread}` : at;
 }
@@ -226,6 +231,7 @@ export function coerceView(raw: unknown): AtomsView | null {
   if (v.kind === "task" && str(v.sessionId)) {
     return { kind: "task", sessionId: v.sessionId as string, ...(str(v.atomId) ? { atomId: v.atomId as string } : {}) };
   }
+  if (v.kind === "new") return { kind: "new", ...(str(v.atomId) ? { atomId: v.atomId as string } : {}) };
   if (v.kind === "board") {
     const r = v.route as Record<string, unknown> | undefined;
     const thread = r?.kind !== "tasks" && str(r?.thread) ? { thread: r!.thread as string } : {};
