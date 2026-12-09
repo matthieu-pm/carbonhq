@@ -307,6 +307,19 @@ export function readAtomsTabs(): AtomsTabsState {
   return current;
 }
 
+/// A New tab's Page or Slides. Creating one is a round trip, so `click` is
+/// taken before it: the document is always made, in whatever row `create`
+/// names, and `show` runs only if the tab that asked still shows that New
+/// tab — told whether it is the lit one — so a tab lit or closed meanwhile
+/// never has the document forced on it.
+export async function newTabDocument<T>(click: AtomsClick, create: () => Promise<T>, show: (doc: T, lit: boolean) => void): Promise<T> {
+  const doc = await create();
+  const now = readAtomsTabs();
+  const from = now.tabs.find((t) => t.id === click.tab);
+  if (from && viewKey(viewOf(from)) === click.at) show(doc, now.active === click.tab);
+  return doc;
+}
+
 /// Applies one of the rules above to the stored row, and answers the result.
 export function editAtomsTabs(edit: (state: AtomsTabsState) => AtomsTabsState): AtomsTabsState {
   const before = readAtomsTabs();

@@ -143,7 +143,7 @@ import type { Inventory as AutomationInventory } from "@/components/automations/
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
+import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
@@ -4047,20 +4047,18 @@ function App() {
   const newDocFromNewTab = (deck: boolean) => async () => {
     const atom = newTabAtom;
     const click = atomsClick();
-    const view = atom
-      ? await newDocTab(atom.sessionId, deck, serverOfPath(atom.folder), [])
-      : await newDocTab(BOARD_TOOL_ROW, deck, LOCAL, []);
-    const now = readAtomsTabs();
-    const from = now.tabs.find((t) => t.id === click.tab);
-    if (!from || atomsViewKey(viewOf(from)) !== click.at) return;
-    if (atom) {
-      atomDocks.change(atom, (dock) => ({ ...dock, main: view }));
-      pickAtom(atom.id, click);
-      return;
-    }
-    // The Board's tools are every Board tab's: lit only in the tab on screen.
-    goAtoms(ATOMS_INBOX, click);
-    if (now.active === click.tab) setBoardToolView(view);
+    await newTabDocument(click,
+      () => atom ? newDocTab(atom.sessionId, deck, serverOfPath(atom.folder), []) : newDocTab(BOARD_TOOL_ROW, deck, LOCAL, []),
+      (view, lit) => {
+        if (atom) {
+          atomDocks.change(atom, (dock) => ({ ...dock, main: view }));
+          pickAtom(atom.id, click);
+          return;
+        }
+        // The Board's tools are every Board tab's: lit only in the tab on screen.
+        goAtoms(ATOMS_INBOX, click);
+        if (lit) setBoardToolView(view);
+      });
   };
   const newTabDocs: NewTabAction[] = pagesEnabled
     ? [{ tool: "page", open: newDocFromNewTab(false) }, { tool: "slides", open: newDocFromNewTab(true) }]

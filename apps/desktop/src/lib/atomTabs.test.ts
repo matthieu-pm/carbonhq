@@ -16,6 +16,7 @@ import {
   migrateAtomTabs,
   moveTab,
   navigate,
+  newTabDocument,
   openTab,
   readAtomsTabs,
   reorderRow,
@@ -257,6 +258,67 @@ describe("a link resolved after its click", () => {
     const shown = openTab(s, task("t"), true, "t");
     expect(follow(shown, task("t"), { newTab: true, tab: "b", at: "" })).toBe(shown);
   });
+});
+
+describe("a New tab's Page or Slides created after a delay", () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    forgetAtomsTabs();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+  });
+  const NEW_A: AtomsView = { kind: "new", atomId: "a" };
+  // Tab "b" on the Inbox, then Atom a's New tab "n", lit: the + just pressed.
+  const start = () => editAtomsTabs(() => openTab(openTab(initialTabs(), ATOMS_INBOX, false, "b"), NEW_A, false, "n"));
+  const clickNow = (): AtomsClick => { const s = readAtomsTabs(); return { newTab: false, tab: s.active, at: viewKey(activeView(s)) }; };
+  // What App's `show` does for an Atom's document: move the asking tab on to the Atom.
+  const run = async (kind: "page" | "slides", meanwhile: () => void) => {
+    start();
+    const click = clickNow();
+    let finish!: (doc: string) => void;
+    const shown: { doc: string; lit: boolean }[] = [];
+    const made = newTabDocument(click, () => new Promise<string>((done) => { finish = done; }), (doc, lit) => {
+      shown.push({ doc, lit });
+      editAtomsTabs((s) => follow(s, atom("a"), click));
+    });
+    meanwhile();
+    finish(`${kind}-1`);
+    return { doc: await made, shown, state: readAtomsTabs() };
+  };
+
+  for (const kind of ["page", "slides"] as const) {
+    it(`${kind}: moves the tab that asked on to its Atom when nothing changed`, async () => {
+      const { doc, shown, state } = await run(kind, () => {});
+      expect(doc).toBe(`${kind}-1`);
+      expect(shown).toEqual([{ doc, lit: true }]);
+      expect(state.active).toBe("n");
+      expect(activeView(state)).toEqual(atom("a"));
+    });
+
+    it(`${kind}: moves only the tab that asked when another was lit meanwhile`, async () => {
+      const { shown, state } = await run(kind, () => editAtomsTabs((s) => activate(s, "b")));
+      expect(shown).toEqual([{ doc: `${kind}-1`, lit: false }]);
+      expect(state.active).toBe("b");
+      expect(activeView(state)).toEqual(ATOMS_INBOX);
+      expect(viewOf(state.tabs.find((t) => t.id === "n")!)).toEqual(atom("a"));
+    });
+
+    it(`${kind}: leaves every tab alone when the asking tab moved on or closed`, async () => {
+      for (const meanwhile of [
+        () => editAtomsTabs((s) => navigate(s, atom("c"))),
+        () => editAtomsTabs((s) => closeTab(s, "n")),
+      ]) {
+        const { doc, shown, state } = await run(kind, meanwhile);
+        expect(doc).toBe(`${kind}-1`);
+        expect(shown).toEqual([]);
+        expect(state.tabs.some((t) => viewKey(viewOf(t)) === viewKey(atom("a")))).toBe(false);
+      }
+    });
+  }
 });
 
 describe("Atoms tabs across a restart", () => {
