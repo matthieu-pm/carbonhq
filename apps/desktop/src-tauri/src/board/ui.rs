@@ -81,6 +81,39 @@ struct Reaction<'a> {
     mine: bool,
 }
 
+/// A file on a post, with where its bytes and its preview sit on this machine.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    id: String,
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview: Option<String>,
+}
+
+/// Where a PDF's first page is kept as an image, beside its bytes.
+pub(crate) fn preview_path(file: &std::path::Path) -> std::path::PathBuf {
+    file.with_extension("preview.png")
+}
+
+fn file_view(engine: &Engine, meta: &Value) -> File {
+    let id = meta["id"].as_str().unwrap_or_default().to_owned();
+    let path = engine.attachment_path(&id);
+    File {
+        name: meta["name"].as_str().unwrap_or("file").to_owned(),
+        kind: meta["type"].as_str().unwrap_or("application/octet-stream").to_owned(),
+        size: meta["size"].as_u64().unwrap_or(0),
+        preview: path.as_deref().map(preview_path).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned()),
+        path: path.map(|p| p.to_string_lossy().into_owned()),
+        id,
+    }
+}
+
 #[derive(Serialize)]
 struct Link<'a> {
     kind: &'static str,
@@ -108,6 +141,7 @@ struct Post<'a> {
     unread: bool,
     reactions: Vec<Reaction<'a>>,
     links: Vec<Link<'a>>,
+    attachments: Vec<File>,
 }
 
 #[derive(Serialize)]
@@ -459,6 +493,7 @@ impl<'a> View<'a> {
                 })
                 .collect(),
             links: self.links(message),
+            attachments: message.attachments.iter().map(|meta| file_view(self.engine, meta)).collect(),
         }
     }
 
@@ -733,6 +768,7 @@ impl<'a> View<'a> {
                 unread: false,
                 reactions: vec![],
                 links: vec![],
+                attachments: vec![],
             });
         }
         history
@@ -805,21 +841,21 @@ impl Engine {
         Ok(())
     }
 
-    fn ui_post(&self, channel: &str, text: &str, labels: Option<Labels>) -> Result<String> {
+    fn ui_post(&self, channel: &str, text: &str, labels: Option<Labels>, attachments: &[String]) -> Result<String> {
         let owner = Caller::new(self.owner.clone(), None);
         let result = self.post(
             &owner,
-            &json!({ "channel": channel, "text": text, "labels": labels }),
+            &json!({ "channel": channel, "text": text, "labels": labels, "attachments": attachments }),
         )?;
         answer_id(&result, "message")
     }
 
-    fn ui_reply(&self, id: &str, text: &str, also_post: bool) -> Result<String> {
+    fn ui_reply(&self, id: &str, text: &str, also_post: bool, attachments: &[String]) -> Result<String> {
         let owner = Caller::new(self.owner.clone(), None);
         if also_post {
-            return Ok(self.reply_with_copy(&owner, id, text)?.to_string());
+            return Ok(self.reply_with_copy(&owner, id, text, attachments)?.to_string());
         }
-        let result = self.post(&owner, &json!({ "re": id, "text": text }))?;
+        let result = self.post(&owner, &json!({ "re": id, "text": text, "attachments": attachments }))?;
         answer_id(&result, "message")
     }
 
@@ -934,10 +970,11 @@ pub(crate) async fn board_post(
     channel: String,
     text: String,
     labels: Option<Labels>,
+    attachments: Option<Vec<String>>,
 ) -> Result<Value, Fail> {
     let engine = engine()?;
     let metadata = Metadata::load().await;
-    let id = engine.ui_post(&channel, &text, labels)?;
+    let id = engine.ui_post(&channel, &text, labels, &attachments.unwrap_or_default())?;
     Ok(with_view(&engine, &metadata, |view| {
         Ok(json!(view.post(view.message(&id)?)))
     })?)
@@ -945,10 +982,15 @@ pub(crate) async fn board_post(
 
 /// Keeps an optional channel copy in the same write as the reply.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub(crate) async fn board_reply(id: String, text: String, also_post: bool) -> Result<Value, Fail> {
+pub(crate) async fn board_reply(
+    id: String,
+    text: String,
+    also_post: bool,
+    attachments: Option<Vec<String>>,
+) -> Result<Value, Fail> {
     let engine = engine()?;
     let metadata = Metadata::load().await;
-    let id = engine.ui_reply(&id, &text, also_post)?;
+    let id = engine.ui_reply(&id, &text, also_post, &attachments.unwrap_or_default())?;
     Ok(with_view(&engine, &metadata, |view| {
         Ok(json!(view.post(view.message(&id)?)))
     })?)
@@ -1054,6 +1096,73 @@ pub(crate) async fn board_create_channel(path: String) -> Result<Value, Fail> {
     })?)
 }
 
+/// Attaches files from this machine's disk as the owner, ready to name in a post. Each
+/// path answers on its own, so one file too large leaves the rest attached. A file stays
+/// readable by the owner alone until a post carries it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_attach(paths: Vec<String>) -> Result<Vec<Value>, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let described = crate::attachments::read_attachments(vec![path.clone()]).await;
+        let Some(file) = described.first() else {
+            out.push(json!({ "path": path, "error": "This isn't a file Carbon can attach." }));
+            continue;
+        };
+        let source = std::path::PathBuf::from(&path);
+        let upload = {
+            // The attachment reader types images alone; a PDF needs its type for a preview and for `/file`.
+            let kind = file.mime_type.clone().unwrap_or_else(|| crate::pages::assets::mime_type(&file.name).to_owned());
+            let (engine, owner, name) = (engine.clone(), owner.clone(), file.name.clone());
+            tokio::task::spawn_blocking(move || engine.upload_file(&owner, &source, Some(&name), Some(&kind))).await
+        };
+        match upload {
+            Ok(Ok(answer)) => {
+                let meta = &answer["attachment"];
+                if meta["type"] == "application/pdf" {
+                    if let Some(stored) = engine.attachment_path(meta["id"].as_str().unwrap_or_default()) {
+                        pdf_preview(&stored).await;
+                    }
+                }
+                let mut view = json!(file_view(&engine, meta));
+                view["source"] = json!(path);
+                out.push(view);
+            }
+            Ok(Err(error)) => out.push(json!({ "path": path, "error": error.message })),
+            Err(error) => out.push(json!({ "path": path, "error": error.to_string() })),
+        }
+    }
+    Ok(out)
+}
+
+/// Draws a PDF's first page beside it with macOS's `sips`. Anywhere else, or when `sips`
+/// fails, the PDF shows as a file chip instead, so this never fails the attach.
+async fn pdf_preview(file: &std::path::Path) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let out = preview_path(file);
+    let run = tokio::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png", "-Z", "1200"])
+        .arg(file)
+        .arg("--out")
+        .arg(&out)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    if !matches!(tokio::time::timeout(std::time::Duration::from_secs(15), run).await, Ok(Ok(status)) if status.success()) {
+        let _ = std::fs::remove_file(&out);
+    }
+}
+
+/// What the composer's `@`/`#` picker offers for a query, across every kind of Carbon thing.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_references(query: String) -> Result<Vec<super::refs::Reference>, Fail> {
+    Ok(super::refs::search(&query).await)
+}
+
 /// Returns a claimed task to the pool. The worker's former lease is spent.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_release_task(id: String) -> Result<(), Fail> {
@@ -1129,6 +1238,7 @@ mod tests {
                 "news",
                 "Check the release\nDetails",
                 Some([("area".into(), "web".into())].into()),
+                &[],
             )
             .unwrap();
         assert_eq!(engine.make_task(&task).unwrap(), task);
@@ -1146,7 +1256,7 @@ mod tests {
         engine
             .post(&guest, &json!({ "re": task, "text": "I reviewed it." }))
             .unwrap();
-        let copy = engine.ui_reply(&task, "Thanks", true).unwrap();
+        let copy = engine.ui_reply(&task, "Thanks", true, &[]).unwrap();
         let copied_root = (index_of(&copy).unwrap() + 1).to_string();
         engine
             .react(&guest, &first_id, &json!({ "emoji": "eyes" }))
@@ -1302,10 +1412,10 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(reason(&error), Some("claim_lost"));
-        engine.ui_reply(&root, "Copied reply", true).unwrap();
+        engine.ui_reply(&root, "Copied reply", true, &[]).unwrap();
         engine.mark_read(Some("news"), None, &root).unwrap();
         engine.fail_writes(true);
-        assert!(engine.ui_reply(&root, "Never saved", true).is_err());
+        assert!(engine.ui_reply(&root, "Never saved", true, &[]).is_err());
         engine.fail_writes(false);
         let events = got.lock().unwrap();
         assert_eq!(

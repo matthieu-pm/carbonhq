@@ -131,7 +131,7 @@ function InlineReply({ root, onSend, mentions }: Parameters<Composer>[0] & { men
   return (
     <div>
       <BoardComposer placeholder="Reply…" draftKey={`board-thread:${root.channel}:${root.id}`} mentions={mentions}
-        onSend={async (text) => { await onSend(text, alsoPost); setAlsoPost(false); }} />
+        onSend={async (text, _labels, attachments) => { await onSend(text, alsoPost, attachments); setAlsoPost(false); }} />
       <label className="board-also-post">
         <input type="checkbox" checked={alsoPost} onChange={(event) => setAlsoPost(event.currentTarget.checked)} />
         Also post to {root.channel}
@@ -161,8 +161,8 @@ function LiveThreads({ overview, atomLooks, onOpenThread, getMentions, onOpenLin
   );
 }
 
-async function reply({ id, text, alsoPost }: Parameters<Reply>[0]) {
-  await invoke("board_reply", { id, text, alsoPost }, LOCAL);
+async function reply({ id, text, alsoPost, attachments }: Parameters<Reply>[0]) {
+  await invoke("board_reply", { id, text, alsoPost, attachments }, LOCAL);
 }
 
 async function react(id: string, emoji: string, on: boolean) {
@@ -195,7 +195,7 @@ function LiveThread({ id, onClose, getMentions, onOpenLink }: {
       {thread.data ? (
         <BoardThreadPane thread={thread.data} mentions={getMentions(thread.data.root.channel)} onClose={onClose}
           onLink={onOpenLink} onReact={react} error={thread.error} onRetry={thread.refresh}
-          onReply={(text, alsoPost) => reply({ id, text, alsoPost })} />
+          onReply={(text, alsoPost, attachments) => reply({ id, text, alsoPost, attachments })} />
       ) : (
         <>
           <div className="board-thread-header justify-between">

@@ -245,6 +245,7 @@ button.board-chip:hover, a.board-chip-link:hover,
 .board-composer .board-send { height: 28px; width: 28px; }
 
 .board-mention-picker {
+  backdrop-filter: blur(16px);
   background: var(--picker);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
@@ -275,6 +276,8 @@ button.board-chip:hover, a.board-chip-link:hover,
   padding: 5px 8px;
 }
 .board-mention-option > span:last-child { font-size: 12px; }
+/* The name is what the reader picks by, so the detail beside it gives way first. */
+.board-mention-option > span:nth-child(2) { flex-shrink: 0; max-width: 60%; }
 .board-mention-option[aria-selected="true"] { background: var(--accent); }
 
 .board-channel-empty {
@@ -386,6 +389,58 @@ button.board-chip:hover, a.board-chip-link:hover,
 .board-loading-post span { height: 20px; width: 20px; }
 .board-loading-post div { display: grid; flex: 1; gap: 8px; }
 .board-loading-post i { height: 11px; }
+
+.board-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.board-files-compact { margin: 0; padding: 8px 12px 0; }
+.board-file { margin: 0; position: relative; }
+.board-file-media img,
+.board-file-media video,
+.board-file-pdf img {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  display: block;
+  max-height: 220px;
+  max-width: min(320px, 100%);
+  object-fit: contain;
+}
+.board-file-pdf img { background: #fff; max-height: 260px; max-width: 200px; }
+.board-file-pdf figcaption {
+  align-items: center;
+  color: var(--muted-foreground);
+  display: flex;
+  font-size: 12px;
+  gap: 4px;
+  margin-top: 3px;
+  max-width: 200px;
+}
+.board-file-pdf figcaption svg { flex-shrink: 0; height: 12px; width: 12px; }
+.board-files-compact .board-file-media img,
+.board-files-compact .board-file-media video,
+.board-files-compact .board-file-pdf img { height: 64px; max-width: 112px; object-fit: cover; }
+.board-files-compact .board-file-pdf figcaption { display: none; }
+.board-file-chip { max-width: 260px; }
+.board-file-chip > :not(svg) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-file-remove {
+  align-items: center;
+  background: var(--popover);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  display: inline-flex;
+  height: 18px;
+  justify-content: center;
+  width: 18px;
+}
+.board-file .board-file-remove { inset-block-start: -6px; inset-inline-end: -6px; position: absolute; }
+.board-file-chip .board-file-remove { border: 0; background: transparent; height: 14px; width: 14px; }
+.board-file-remove:hover { color: var(--foreground); }
+.board-file-remove svg { height: 11px; width: 11px; }
+.board-ref-chip { color: var(--foreground); font-weight: 500; margin: 0 1px; vertical-align: baseline; }
+.board-composer[data-dragging] { border-color: var(--board-link, var(--profile-blue)); }
+.board-composer-notice { color: var(--muted-foreground); font-size: 12px; padding: 4px 16px 0; }
+.board-mention-option svg { color: var(--muted-foreground); flex-shrink: 0; height: 14px; width: 14px; }
+
 .board-link {
   color: var(--board-link, var(--profile-blue));
   font-weight: 500;

@@ -23,7 +23,13 @@ use tokio::sync::watch;
 
 pub const TEXT_MAX: usize = 10_000;
 pub const NOTE_MAX: usize = 1_000;
-pub const ATTACHMENT_MAX: usize = 4 * 1024 * 1024;
+/// Board's limit on one attachment. A file this size is copied from disk, never held in memory.
+pub const ATTACHMENT_MAX: u64 = 100 * 1024 * 1024;
+/// What the HTTP route takes in its body, as Board's own inline upload does; Board's
+/// clients send anything larger through direct uploads, which Carbon Board answers 501.
+pub const INLINE_ATTACHMENT_MAX: usize = 4 * 1024 * 1024;
+/// Board's limit on attachments per message.
+pub const ATTACHMENTS_PER_MESSAGE: usize = 10;
 const PAGE: u64 = 200;
 
 /// A refusal, as Board words one: an HTTP status and a `code` callers branch on.
@@ -1191,6 +1197,18 @@ impl Engine {
             })
             .collect();
         json!({ "actors": actors, "cursor": state.head().to_string() })
+    }
+
+    /// The text and channel of message `id`, when every principal in `readers` may read it.
+    /// A message one of them can't read answers like one that isn't there.
+    pub fn read_by_all(&self, id: &str, readers: &[String]) -> Option<(String, String)> {
+        let state = self.lock();
+        let m = index_of(id).and_then(|i| state.messages.get(&i)).filter(|m| !m.deleted)?;
+        let reads = |id: &String| {
+            let principal = Principal { id: id.clone(), handle: String::new(), name: String::new(), owner: *id == self.owner.id };
+            state.access(&principal).can("read", &m.channel)
+        };
+        (!readers.is_empty() && readers.iter().all(reads)).then(|| (m.text.clone(), m.channel.clone()))
     }
 
     pub(super) fn readable<'s>(&self, state: &'s State, caller: &Caller, id: &str) -> Answer<&'s Message> {

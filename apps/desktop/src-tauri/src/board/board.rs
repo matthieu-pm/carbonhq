@@ -13,6 +13,8 @@ pub(crate) mod blocks;
 pub(crate) mod engine;
 #[path = "http.rs"]
 pub(crate) mod http;
+#[path = "refs.rs"]
+pub(crate) mod refs;
 #[path = "trigger.rs"]
 pub(crate) mod trigger;
 #[path = "ui.rs"]
@@ -1255,5 +1257,54 @@ mod tests {
         reopened.post(&b.user(), &json!({ "channel": "t/l", "text": "after" })).unwrap();
         let lines = std::fs::read_to_string(&log).unwrap();
         assert!(lines.lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()), "the torn line is gone");
+    }
+
+    #[test]
+    fn attachments_keep_boards_limits_and_never_leave_a_private_channel() {
+        use super::access::Principal;
+        let b = scratch::open();
+        let owner = b.user();
+        let files = b.dir.join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let small = files.join("shot.png");
+        std::fs::write(&small, b"png").unwrap();
+        // Sparse, so the test writes nothing: the size alone is refused, before any copy.
+        let huge = files.join("huge.mov");
+        std::fs::File::create(&huge).unwrap().set_len(super::engine::ATTACHMENT_MAX + 1).unwrap();
+        let exact = files.join("exact.mov");
+        std::fs::File::create(&exact).unwrap().set_len(super::engine::ATTACHMENT_MAX).unwrap();
+
+        let refused = b.engine.upload_file(&owner, &huge, Some("huge.mov"), Some("video/quicktime")).unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (413, "too_large"));
+        assert!(std::fs::read_dir(b.dir.join("attachments")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".partial")));
+        let at_limit = b.engine.upload_file(&owner, &exact, Some("exact.mov"), Some("video/quicktime")).unwrap();
+        assert_eq!(at_limit["attachment"]["size"], super::engine::ATTACHMENT_MAX);
+
+        let ids: Vec<String> = (0..11)
+            .map(|_| b.engine.upload_file(&owner, &small, Some("shot.png"), Some("image/png")).unwrap()["attachment"]["id"].as_str().unwrap().to_owned())
+            .collect();
+        let eleven = b.engine.post(&owner, &json!({ "channel": "atoms/ada", "text": "", "attachments": ids })).unwrap_err();
+        assert_eq!(eleven.code, "invalid_request", "{eleven:?}");
+        let posted = b.engine.post(&owner, &json!({ "channel": "atoms/ada", "text": "", "attachments": ids[..10] })).unwrap();
+        let carried = posted["message"]["attachments"].as_array().unwrap();
+        assert_eq!(carried.len(), 10);
+        assert_eq!(carried[0]["name"], "shot.png");
+        assert!(carried[0].get("by").is_none(), "who uploaded it stays the board's");
+        assert_eq!(std::fs::read(b.engine.attachment_path(ids[0].as_str()).unwrap()).unwrap(), b"png");
+
+        // Grace posts in `open`, but never reads `atoms/ada`: she cannot read the file there,
+        // nor carry its id into a channel she reads.
+        let grace = super::engine::Caller::new(Principal::guest("Grace").unwrap(), None);
+        b.engine.issue(grace.principal.clone(), "Grace").unwrap();
+        let spec = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { "open": ["read", "post"] } });
+        b.engine.create_grants(&owner, &[spec]).unwrap();
+        assert_eq!(b.engine.attachment(&grace, &ids[0]).unwrap_err().code, "attachment_not_found");
+        let leaked = b.engine.post(&grace, &json!({ "channel": "open", "text": "mine now", "attachments": [ids[0]] })).unwrap_err();
+        assert_eq!(leaked.code, "attachment_not_found");
+        // An unposted upload is the owner's alone too.
+        assert_eq!(b.engine.attachment(&grace, &ids[10]).unwrap_err().code, "attachment_not_found");
+        // Her own upload she can post.
+        let hers = b.engine.upload(&grace, b"hi", Some("note.txt"), Some("text/plain")).unwrap();
+        b.engine.post(&grace, &json!({ "channel": "open", "text": "", "attachments": [hers["attachment"]["id"]] })).unwrap();
     }
 }

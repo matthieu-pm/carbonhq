@@ -181,6 +181,16 @@ function fakeBrowser(cmd: string, a: Record<string, unknown>): { handled: boolea
 }
 
 mockConvertFileSrc("macos");
+// A page cannot read `asset://`, so a local file is fetched through the stand-in
+// server's own `/file` route, which is what the app does when it runs in a browser.
+{
+  const base = (query.get("localUrl") ?? "ws://127.0.0.1:7320").replace(/^ws/, "http").replace(/\/+$/, "");
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { convertFileSrc: (path: string) => string } }).__TAURI_INTERNALS__;
+  internals.convertFileSrc = (path) => `${base}/file?${new URLSearchParams({ token: query.get("local") ?? "", path })}`;
+}
+/// What the system file picker answers: `?attach=` paths, comma-separated, or
+/// whatever a check sets on `window.demoPick` first.
+const demoPick = () => (window as unknown as { demoPick?: string[] }).demoPick ?? query.get("attach")?.split(",").filter(Boolean) ?? null;
 /// The desktop bridge names its installation as the shells' owner, and a page
 /// with Tauri mocked is taken for that bridge, so the demo names one.
 const DEMO_OWNER = crypto.randomUUID();
@@ -247,6 +257,10 @@ mockIPC(
         announce();
         return cmd === "check_server_update" ? latest : cmd === "update_server" ? "restarting" : null;
       }
+      case "plugin:dialog|open":
+        return demoPick();
+      case "paste_attachments":
+        return [];
       case "servers_behind":
         return remotes.filter((r) => r.info.latest && (r.info.beta || !a.beta)).map((r) => r.info.id);
       case "server_invoke": {

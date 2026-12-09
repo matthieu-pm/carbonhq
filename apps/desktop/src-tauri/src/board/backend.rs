@@ -75,6 +75,20 @@ pub(crate) struct Message {
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub task: Option<Value>,
+    #[serde(default)]
+    pub attachments: Vec<BoardFile>,
+}
+
+/// A file on a message, as Board describes one.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub(crate) struct BoardFile {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub size: u64,
 }
 
 impl Message {
@@ -230,6 +244,14 @@ pub(crate) trait Board: Send + Sync {
     /// Lets a task held for `reason` be claimed again, answering whether it was. A task
     /// held for anything else, or not held, is left as it is.
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool>;
+    /// Copies an attachment the writer reads to `dest`, readable by this user alone.
+    async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()>;
+    /// The text and channel of the message `id` names, when every principal in `readers` may
+    /// read it. A backend that can't check answers `None`, so a mention never carries more
+    /// than its writer posted.
+    async fn mentioned(&self, _id: &str, _readers: &[String]) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// How a run's claim ends.
@@ -440,5 +462,26 @@ impl Board for Native {
 
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool> {
         self.engine.unblock_held(&self.caller, id, reason).map_err(refused)
+    }
+
+    async fn mentioned(&self, id: &str, readers: &[String]) -> Option<(String, String)> {
+        self.engine.read_by_all(id, readers)
+    }
+
+    async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()> {
+        let source = self.engine.attachment_file(&self.caller, id).map_err(refused)?;
+        let dest = dest.to_owned();
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            if let Some(dir) = dest.parent() {
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true);
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(dir)?;
+            }
+            crate::store::write_private_atomic_from(&dest, std::fs::File::open(&source)?)
+        })
+        .await??;
+        Ok(())
     }
 }

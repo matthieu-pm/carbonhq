@@ -2,6 +2,7 @@ import { defaultRehypePlugins, type StreamdownProps } from "streamdown";
 
 import { findPromptPaths, isFilePath, isRelativePath, splitLocator } from "@/lib/filePath";
 import { findBareUrls } from "@/lib/highlight";
+import { parseReferenceHref, REFERENCE_FRAGMENT } from "@/lib/board/context";
 import { parsePageUrl } from "@/lib/pageLinks";
 
 // `rehype-harden` drops the href of any link it cannot resolve, which is right,
@@ -122,6 +123,8 @@ export function linkPages(node: HastNode) {
   const href = node.properties?.href;
   if (node.tagName === "a" && typeof href === "string" && href.startsWith("carbon-page:") && parsePageUrl(href)) {
     node.properties = { ...node.properties, href: `#carbon-page=${encodeURIComponent(href)}` };
+  } else if (node.tagName === "a" && typeof href === "string" && parseReferenceHref(href)) {
+    node.properties = { ...node.properties, href: `${REFERENCE_FRAGMENT}${encodeURIComponent(href)}` };
   }
   for (const child of node.children ?? []) linkPages(child);
 }

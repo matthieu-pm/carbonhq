@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
 
 import "./App.css";
-import { pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
+import { openPage, pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
 import { setVideoOpener, type VideoTarget } from "@/lib/videos";
 import Chat from "@/components/Chat";
 import ChatInput from "@/components/ChatInput";
@@ -139,7 +139,8 @@ import { BoardTools, BOARD_TOOL_ROW } from "@/components/board/BoardTools";
 import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
-import type { BoardChannel as BoardChannelData } from "@/lib/board/types";
+import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
+import { acknowledgeFocus, parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
@@ -247,7 +248,7 @@ import { readAtomReply, setAtomReply } from "@/hooks/useAtomReply";
 import { formatAtomReply } from "@/lib/atomReply";
 import { appendToDraft, onDraftWrite, readDraft, useHasDraft, writeDraft } from "@/hooks/useDraft";
 import { draftKey, useDrafts } from "@/hooks/useDrafts";
-import { issueTag, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
+import { issueTag, openIssue, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
@@ -926,10 +927,18 @@ function App() {
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  // The MCP server or skill a Board chip asked Settings to show. A one-shot request: the
+  // pane acknowledges it once shown, and leaving Settings or its tab drops it, so an
+  // ordinary visit later never replays it.
+  const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
+  const settingsFocused = useCallback((n: number) => setSettingsFocus((current) => acknowledgeFocus(current, n)), []);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsTab("appearance");
   }, []);
+  useEffect(() => {
+    if (!settingsOpen) setSettingsFocus(null);
+  }, [settingsOpen]);
   const openChangelog = useCallback(() => {
     setSettingsTab("changelog");
     setSettingsOpen(true);
@@ -3982,7 +3991,47 @@ function App() {
     }
   } : undefined;
   const activeBoardRoute = boardShown && !boardToolView ? boardRoute : undefined;
+  /// A mention chip in a Board post, opened where that kind of thing lives in Carbon.
+  const openBoardReference = (ref: ParsedReference) => {
+    if (ref.kind === "atom") return pickAtom(ref.id);
+    if (ref.kind === "session") return openInAtoms(ref.id);
+    if (ref.kind === "page") return openPage({ id: ref.id, server: LOCAL });
+    if (ref.kind === "issue") {
+      return openIssue({ tracker: /\/.+#\d+$/.test(ref.id) ? "github" : "linear", id: "", identifier: ref.id, title: "", url: ref.url ?? "" });
+    }
+    const focus = settingsFocusFor(ref, settingsFocus);
+    if (focus) {
+      setSettingsTab(focus.tab);
+      setSettingsFocus(focus);
+      openSettings();
+      return;
+    }
+    if (ref.kind === "task" || ref.kind === "thread") {
+      const click = atomsClick();
+      void invoke<BoardThread>("board_thread", { id: ref.id }, LOCAL)
+        .then(({ root }) => goAtoms(referencedThreadView(root), click))
+        .catch((error) => console.error("Couldn’t open Board thread", error));
+      return;
+    }
+    const at = ref.id.lastIndexOf("/canvases/");
+    if (at < 0) return;
+    const parts = ref.id.slice(at + "/canvases/".length).replace(/\.canvas\.json$/, "").split("/");
+    const file = { project: ref.id.slice(0, at), folder: parts.slice(0, -1).join("/"), name: parts.at(-1) ?? "" };
+    closeSettings();
+    closePeek();
+    setFullPage(null);
+    setDesignOpen(true);
+    setDesignPlace("home");
+    setCanvasHomeVisit((n) => n + 1);
+    canvasLibrary.setLocation({ project: file.project, folder: file.folder, archived: false });
+    canvasLibrary.open(file);
+  };
   const openBoardLink = (link: BoardLink) => {
+    if (link.kind === "ref") {
+      const ref = parseReferenceHref(link.target);
+      if (ref) openBoardReference(ref);
+      return;
+    }
     if (link.kind === "atom") {
       const atom = atoms.inventory?.atoms.find((entry) => entry.id === link.target || entry.board?.profile === link.target);
       if (atom) pickAtom(atom.id);
@@ -4798,7 +4847,9 @@ function App() {
       collapsed={collapsed}
       onClose={closeSettings}
       tab={settingsTab}
-      onTabChange={setSettingsTab}
+      onTabChange={(tab) => { setSettingsFocus(null); setSettingsTab(tab); }}
+      focus={settingsFocus}
+      onFocused={settingsFocused}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}

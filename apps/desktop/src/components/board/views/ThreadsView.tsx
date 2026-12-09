@@ -11,10 +11,10 @@ import { OPENS_TAB } from "@/lib/newTabIntent";
 
 const names = new Intl.ListFormat(undefined, { type: "conjunction" });
 
-type Reply = { id: string; text: string; alsoPost: boolean };
+type Reply = { id: string; text: string; alsoPost: boolean; attachments?: string[] };
 type ReplyComposer = {
   root: BoardPost;
-  onSend: (text: string, alsoPost: boolean) => Promise<void>;
+  onSend: (text: string, alsoPost: boolean, attachments?: string[]) => Promise<void>;
 };
 
 type ThreadsViewProps = {
@@ -66,7 +66,7 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, get
         </button>
       )}
       {newest && <BoardPostRow post={newest} mentions={mentions} onLink={onOpenLink} />}
-      {renderReplyComposer({ root, onSend: (text, alsoPost) => onReply({ id: root.id, text, alsoPost }) })}
+      {renderReplyComposer({ root, onSend: (text, alsoPost, attachments) => onReply({ id: root.id, text, alsoPost, attachments }) })}
     </article>
   );
 }

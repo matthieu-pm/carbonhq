@@ -147,8 +147,8 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
     : undefined;
   const threadPane = threadId && (thread.data ? <BoardThreadPane thread={thread.data} mentions={mentions} onClose={closeThread}
     postingNotice={postingNotice}
-    onLink={onLink} onReact={onReact} error={thread.error} onRetry={thread.refresh} mentionRequest={mentionRequest?.postId === threadId ? mentionRequest : undefined} onReply={async (text, alsoPost) => {
-      await invoke<BoardPost>("board_reply", { id: threadId, text, alsoPost }, LOCAL);
+    onLink={onLink} onReact={onReact} error={thread.error} onRetry={thread.refresh} mentionRequest={mentionRequest?.postId === threadId ? mentionRequest : undefined} onReply={async (text, alsoPost, attachments) => {
+      await invoke<BoardPost>("board_reply", { id: threadId, text, alsoPost, attachments }, LOCAL);
       refresh();
     }} /> : <section aria-label="Thread" className="board-thread">
       <header className="board-thread-header"><span className="flex-1">Thread</span>
@@ -170,8 +170,8 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
     <BoardChannelView channel={channel} posts={posts} mentions={mentions} firstUnread={unread?.first}
       thread={threadPane} threadId={threadId} wakes={wakes} onOpenThread={(id) => { setMentionRequest(undefined); onThread(id); }}
       onWake={(id) => { setMentionRequest({ postId: id }); onThread(id); }} onLoadOlder={loadOlder}
-      onPost={async (text, labels) => {
-        await invoke<BoardPost>("board_post", { channel: path, text, labels }, LOCAL);
+      onPost={async (text, labels, attachments) => {
+        await invoke<BoardPost>("board_post", { channel: path, text, labels, attachments }, LOCAL);
         refresh();
       }} onReact={onReact} onMakeTask={async (id) => {
         await invoke("board_make_task", { fromPostId: id }, LOCAL);
