@@ -41,14 +41,14 @@ pub(crate) struct Me {
 
 /// The board an Atom's channel and cursors are recorded against, so a record
 /// kept for another board is never used against this one.
-const ON: &str = "carbon-board";
+pub(super) const ON: &str = "carbon-board";
 
 /// The board behind the Atoms: Carbon Board in this process, once it is up.
-fn backend() -> Option<Arc<dyn Board>> {
+pub(super) fn backend() -> Option<Arc<dyn Board>> {
     crate::board::board().ok().map(|b| b as Arc<dyn Board>)
 }
 
-fn me(b: &dyn Board) -> Me {
+pub(super) fn me(b: &dyn Board) -> Me {
     let handle = b.handle();
     Me { principal: b.principal(), handle: (!handle.is_empty()).then_some(handle) }
 }
@@ -207,13 +207,13 @@ fn candidate(base: &str, n: usize) -> String {
 }
 
 /// The channel an Atom holds on the board behind `on`, if Carbon made it there.
-fn channel_on<'a>(subject: &'a Subject, on: &str) -> Option<&'a str> {
+pub(super) fn channel_on<'a>(subject: &'a Subject, on: &str) -> Option<&'a str> {
     subject.board.channel.as_deref().filter(|_| subject.board.on.as_deref() == Some(on))
 }
 
 /// The profile an Atom writes as: its channel's last part, so a channel and the
 /// name it is mentioned by always agree, else its name.
-fn profile(subject: &Subject, on: Option<&str>) -> String {
+pub(super) fn profile(subject: &Subject, on: Option<&str>) -> String {
     on.and_then(|on| channel_on(subject, on)).map(|c| leaf(c).to_owned()).unwrap_or_else(|| slug(&subject.name))
 }
 
@@ -292,7 +292,7 @@ fn by_carbon(message: &Message, me: &Me, profiles: &HashSet<String>) -> bool {
 }
 
 /// The user writing as themselves, which Board verified.
-fn by_user(message: &Message, me: &Me) -> bool {
+pub(super) fn by_user(message: &Message, me: &Me) -> bool {
     message.by.principal == me.principal && message.by.profile.is_none()
 }
 
@@ -833,6 +833,15 @@ async fn handle(service: &'static Service, backend: &dyn Board, me: &Me, on: &st
     };
     if cursors()?.position(on, &follow.key()).await.handled.contains(&message.id) {
         return Ok(None);
+    }
+    // A reply in an ask's thread is an answer to the card, never a prompt (#367).
+    let answers_a_card = match message.re.as_deref() {
+        Some(root) => super::asks::is_ask_thread(backend, root).await,
+        None => false,
+    };
+    if answers_a_card {
+        super::asks::reply(backend, me, message, &super::asks::Sessions).await?;
+        return Ok(Some(message.id.clone()));
     }
     let subjects = super::subjects(service).await;
     let earlier_replies = earlier_replies(backend, &subjects, follow, message).await?;

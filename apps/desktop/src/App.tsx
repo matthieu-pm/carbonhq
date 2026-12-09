@@ -4041,6 +4041,19 @@ function App() {
       openInAtoms(link.target);
       return;
     }
+    // A plan card's View plan: the asking session's Plan tab, where the plan
+    // stays after approval. An Atom's own chat keeps its tools in its dock.
+    if (link.kind === "plan") {
+      const atom = atoms.inventory?.atoms.find((entry) => entry.sessionId === link.target);
+      if (atom) {
+        pickAtom(atom.id);
+        openAtomPanel(atom, "plan");
+      } else {
+        openInAtoms(link.target);
+        showPanel("plan", link.target);
+      }
+      return;
+    }
     if (link.kind === "run") {
       const click = atomsClick();
       void invoke<AutomationInventory>("list_automations", {}, LOCAL).then(({ runs }) => {
