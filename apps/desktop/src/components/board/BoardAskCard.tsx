@@ -2,35 +2,30 @@ import PermissionRequest from "@/components/chat/PermissionRequest";
 import QuestionRequest from "@/components/chat/QuestionRequest";
 import SecretRequest from "@/components/chat/SecretRequest";
 import { secretView } from "@/components/chat/SecretRequests";
-import { deliverAnswer, useAskClaimed } from "@/lib/askClaims";
+import { useEffect } from "react";
+
+import { useAskClaimed } from "@/lib/askClaims";
+import { answerBoardAsk, saveBoardPlan } from "@/lib/board/asks";
 import type { BoardAsk } from "@/lib/board/types";
 import { denySecret, submitSecret, useSecretRequests } from "@/lib/secrets";
 import { toolArgument } from "@/lib/tools";
-import { invoke, LOCAL } from "@/lib/transport";
 import type { PermissionOption, Question } from "@/types/events";
 import type { JsonValue } from "@/types/serde_json/JsonValue";
-
-/// What `board_answer_ask` says became of an answer.
-type Answered = { outcome: "sent" | "closed" } | { outcome: "already"; how: string };
-
-/// Sends one answer to the card posted as `postId`. It goes through the same
-/// claim the session's own cards take, so the task's copy and the Atom's copy
-/// grey out at once; the server's own claim keeps a reply on Board from
-/// answering twice.
-async function answer(postId: string, ask: BoardAsk, body: Record<string, unknown>, onError: (error: unknown) => void) {
-  return deliverAnswer(ask.sessionId, ask.requestId, () => invoke<Answered>("board_answer_ask", { id: postId, ...body }, LOCAL), onError);
-}
 
 /// An Atom's ask drawn in its Board channel, with the controls the session's
 /// own card has (#367). Secrets use Carbon's secret card, so a value never
 /// becomes a message.
-export function BoardAskCard({ postId, ask, onOpenSession, onError }: {
+export function BoardAskCard({ postId, ask, onOpenSession, onOpenPlan, onError }: {
   postId: string;
   ask: BoardAsk;
   onOpenSession?: (sessionId: string) => void;
+  /// Opens the asking session's Plan view, where the plan stays after approval.
+  onOpenPlan?: (sessionId: string) => void;
   onError: (error: unknown) => void;
 }) {
   const claimed = useAskClaimed(ask.sessionId, ask.requestId);
+  useEffect(() => void saveBoardPlan(ask), [ask]);
+  const answer = (body: Record<string, unknown>) => answerBoardAsk(postId, ask, body, onError);
   const answered = claimed || ask.status.state === "answering";
   const from = ask.task
     ? <p className="text-ui text-muted-foreground">From{" "}
@@ -47,7 +42,7 @@ export function BoardAskCard({ postId, ask, onOpenSession, onError }: {
       questions={(body.questions ?? []) as Question[]}
       autoFocus={false}
       answered={answered}
-      onAnswer={(answers) => answer(postId, ask, { answers }, onError)}
+      onAnswer={(answers) => answer({ answers })}
     /></div>;
   }
   const plan = ask.kind === "plan" ? String((body.input as { plan?: unknown } | undefined)?.plan ?? "") : null;
@@ -56,9 +51,9 @@ export function BoardAskCard({ postId, ask, onOpenSession, onError }: {
     description={description}
     argument={plan === null ? toolArgument(body.input as JsonValue) : null}
     options={(body.options ?? []) as PermissionOption[]}
-    onViewPlan={plan !== null ? () => onOpenSession?.(ask.sessionId) : undefined}
+    onViewPlan={plan !== null && onOpenPlan ? () => onOpenPlan(ask.sessionId) : undefined}
     answered={answered}
-    onRespond={(optionId) => answer(postId, ask, { optionId }, onError)}
+    onRespond={(optionId) => answer({ optionId })}
   /></div>;
 }
 

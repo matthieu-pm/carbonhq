@@ -787,7 +787,11 @@ async fn handle(service: &'static Service, backend: &dyn Board, me: &Me, on: &st
         return Ok(None);
     }
     // A reply in an ask's thread is an answer to the card, never a prompt (#367).
-    if message.re.as_deref().is_some_and(super::asks::is_card) {
+    let answers_a_card = match message.re.as_deref() {
+        Some(root) => super::asks::is_ask_thread(backend, root).await,
+        None => false,
+    };
+    if answers_a_card {
         super::asks::reply(backend, me, message, &super::asks::Sessions).await?;
         return Ok(Some(message.id.clone()));
     }

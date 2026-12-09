@@ -18,7 +18,8 @@ import type { BoardMention } from "./BoardComposer";
 import { BoardAskCard } from "./BoardAskCard";
 import "./board.css";
 
-export type BoardLink = BoardPost["links"][number];
+/// A link a post opens: one Board sent, or a plan card's Plan view.
+export type BoardLink = BoardPost["links"][number] | { kind: "plan"; label: string; target: string };
 
 const TIMES = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const REACTIONS = [
@@ -92,7 +93,7 @@ export function BoardMarkdown({ text, onLink, className }: { text: string; onLin
 /// underlined behind its mark, only when its target is `http(s)`; one that is
 /// not draws as a label nothing can click, since the Board would refuse it.
 /// Runs, sessions and Atoms keep their buttons.
-function BoardChip({ link, onLink }: { link: BoardLink; onLink?: (link: BoardLink) => void }) {
+function BoardChip({ link, onLink }: { link: BoardPost["links"][number]; onLink?: (link: BoardLink) => void }) {
   const web = link.kind === "url" || link.kind === "pr";
   const url = web ? safeLinkUrl(link.target) : null;
   if (url) {
@@ -153,7 +154,8 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
         {/* An open ask draws as the card that answers it; its text is for readers without Carbon. */}
         {post.ask && post.ask.status.state !== "done"
           ? <BoardAskCard postId={post.id} ask={post.ask} onError={(reason) => setError(String(reason))}
-            onOpenSession={onLink && ((sessionId) => onLink({ kind: "session", label: post.ask?.task ?? "Task", target: sessionId }))} />
+            onOpenSession={onLink && ((sessionId) => onLink({ kind: "session", label: post.ask?.task ?? "Task", target: sessionId }))}
+            onOpenPlan={onLink && ((sessionId) => onLink({ kind: "plan", label: "Plan", target: sessionId }))} />
           : <BoardMarkdown text={post.text} onLink={onLink} />}
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => <BoardChip key={index} link={link} onLink={onLink} />)}

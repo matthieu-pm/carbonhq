@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BoardChannel, BoardPost, BoardThreadCard } from "@/lib/board/types";
 import type { BoardMention } from "../BoardComposer";
-import { BoardPostRow } from "../BoardPostRow";
+import { BoardPostRow, type BoardLink } from "../BoardPostRow";
 import { BoardViewChannelIcon, BoardViewEmpty, BoardViewSearch, type AtomLooks } from "./BoardViewParts";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
@@ -24,7 +24,7 @@ type ThreadsViewProps = {
   getMentions?: (channel: string) => readonly BoardMention[];
   onOpenThread: (id: string) => void;
   onReply: (reply: Reply) => Promise<void>;
-  onOpenLink?: (link: BoardPost["links"][number]) => void;
+  onOpenLink?: (link: BoardLink) => void;
   renderReplyComposer: (props: ReplyComposer) => ReactNode;
 };
 

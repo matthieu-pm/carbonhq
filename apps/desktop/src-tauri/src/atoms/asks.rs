@@ -12,7 +12,10 @@ use super::{
     board::{by_user, channel_on, profile, Me},
     Subject,
 };
-use crate::board::backend::{Board, Message, PROFILE};
+use crate::board::{
+    backend::{Board, Message, PROFILE},
+    engine::{length, BoardError, ASK_LABEL, DECLINES, TEXT_MAX},
+};
 use anyhow::{bail, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -45,13 +48,45 @@ impl Kind {
     }
 }
 
+/// Where a card's answer came from, said under its outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Board,
+    Carbon,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 enum State {
     Open,
-    /// An answer is on its way, from either side; a second one is refused.
-    Answering,
-    Done { outcome: String },
+    /// A Board answer is with the session. Whatever settles the ask meanwhile
+    /// is held in `decided` until it comes back, since only then is it known
+    /// whose answer the session took: the decision of whichever side won is
+    /// queued before the losing side hears "no pending request".
+    Answering {
+        #[serde(default)]
+        given: Option<String>,
+        #[serde(default)]
+        decided: Option<String>,
+    },
+    /// The session took the Board answer; its own decision is still to come.
+    Taken {
+        #[serde(default)]
+        given: Option<String>,
+    },
+    /// Settled for good. `published` once Board has the edit saying so; until
+    /// then it stays on disk and is retried, across restarts too.
+    Done {
+        outcome: String,
+        #[serde(default)]
+        published: bool,
+    },
+}
+
+impl State {
+    fn done(&self) -> bool {
+        matches!(self, State::Done { .. })
+    }
 }
 
 /// One ask posted on Board.
@@ -62,6 +97,8 @@ struct Card {
     message: String,
     /// The Atom's profile, which posted the card and is the only one that may edit it.
     profile: String,
+    #[serde(default)]
+    channel: String,
     session: String,
     /// The ask's request id, or the secret request's id.
     request: String,
@@ -74,12 +111,6 @@ struct Card {
     /// The ask's own event payload, or a secret request's metadata. Never a value.
     ask: Value,
     state: State,
-    /// The answer came from the channel, so the outcome says it was given here.
-    on_board: bool,
-    /// What a question was answered with on Board. Carbon's own card answers
-    /// with no record of the text, so its outcome names none.
-    #[serde(default)]
-    given: Option<String>,
 }
 
 static CARDS: LazyLock<Mutex<Vec<Card>>> = LazyLock::new(Mutex::default);
@@ -90,10 +121,12 @@ fn cards() -> std::sync::MutexGuard<'static, Vec<Card>> {
     CARDS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Keeps the open cards on disk, so a restart can say on Board they are gone.
+/// Keeps every card Board doesn't yet show as settled on disk: an open one, so
+/// a restart can say on Board it is gone, and a settled one whose edit hasn't
+/// landed, so it is retried.
 fn save(cards: &[Card]) {
     let Some(path) = SAVED.get() else { return };
-    let open: Vec<&Card> = cards.iter().filter(|c| !matches!(c.state, State::Done { .. })).collect();
+    let open: Vec<&Card> = cards.iter().filter(|c| !matches!(c.state, State::Done { published: true, .. })).collect();
     if let Ok(bytes) = serde_json::to_vec(&open) {
         let _ = crate::store::write_private_atomic(path, &bytes);
     }
@@ -108,7 +141,7 @@ pub(crate) fn observe(event: &str, value: &Value) {
             value["payload"]["type"].as_str(),
             Some("permission_requested" | "questions_asked" | "permission_decided" | "background_tasks_changed")
         ),
-        "session_status" | "secret_requests_changed" => true,
+        "session_status" | "secret_requests_changed" | ANSWERED => true,
         _ => false,
     };
     if wanted {
@@ -116,35 +149,57 @@ pub(crate) fn observe(event: &str, value: &Value) {
     }
 }
 
-/// Starts the worker that posts and closes cards, after closing on Board any
-/// card the previous server left open: no child survives a restart.
+/// The worker's own event: what became of a Board answer, queued behind the
+/// decision events the session emitted while taking or refusing it.
+const ANSWERED: &str = "atom_ask_answered";
+
+/// The cards a previous server left, settled: no child survives a restart, so
+/// an open one is gone, and a settled one keeps waiting for its edit.
+fn leftovers(path: &std::path::Path) -> Vec<Card> {
+    let left: Vec<Card> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    left.into_iter()
+        .map(|mut card| {
+            if !card.state.done() {
+                card.state = State::Done { outcome: "No longer waiting: Carbon restarted".into(), published: false };
+            }
+            card
+        })
+        .collect()
+}
+
+/// Starts the worker that posts and closes cards, after loading what the
+/// previous server left for Board to be told.
 pub(super) fn start(home: PathBuf) {
     let path = home.join("atoms-board-asks.json");
-    let left: Vec<Card> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let _ = SAVED.set(path);
+    {
+        let mut cards = cards();
+        cards.extend(leftovers(&path));
+        let _ = SAVED.set(path);
+        save(&cards);
+    }
     let (tx, mut rx) = mpsc::unbounded_channel::<(String, Value)>();
     if QUEUE.set(tx).is_err() {
         return;
     }
     tokio::spawn(async move {
-        let mut left = left;
         let mut live = Liveness::default();
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         loop {
             let next = tokio::select! {
                 next = rx.recv() => next,
-                _ = tick.tick(), if !left.is_empty() => {
+                _ = tick.tick() => {
                     if let Some(board) = super::board::backend() {
-                        for card in left.drain(..) {
-                            let _ = close(board.as_ref(), card, "No longer waiting: Carbon restarted".into()).await;
-                        }
-                        save(&cards());
+                        publish_all(board.as_ref()).await;
                     }
                     continue;
                 }
             };
             let Some((event, value)) = next else { return };
             let Some(board) = super::board::backend() else { continue };
+            if event == ANSWERED {
+                finish(board.as_ref(), str_of(&value, "message"), Outcome::of(&value)).await;
+                continue;
+            }
             let Ok(service) = super::service() else { continue };
             let subjects = super::subjects(service).await;
             let ctx = Ctx { board: board.as_ref(), subjects: &subjects, on: super::board::ON };
@@ -258,6 +313,11 @@ async fn note(ctx: &Ctx<'_>, live: &mut Liveness, event: &str, value: &Value, or
     Ok(())
 }
 
+/// Whether Board refused a write with `code`.
+fn refused(error: &anyhow::Error, code: &str) -> bool {
+    error.downcast_ref::<BoardError>().is_some_and(|e| e.code == code)
+}
+
 fn str_of<'v>(value: &'v Value, key: &str) -> &'v str {
     value[key].as_str().unwrap_or_default()
 }
@@ -308,47 +368,123 @@ async fn open(ctx: &Ctx<'_>, session: &str, origin: Option<&Origin>, kind: Kind,
     }
     let Some((atom, task)) = asker(ctx, session, origin) else { return Ok(()) };
     let Some(channel) = channel_on(atom, ctx.on) else { return Ok(()) };
-    if !ctx.board.readers(channel).await?.is_empty() {
-        return Ok(());
-    }
     let profile = profile(atom, Some(ctx.on));
     let text = card_text(kind, task.as_deref(), &ask);
-    let labels = BTreeMap::from([("carbon.ask".to_owned(), kind.label().to_owned())]);
-    let posted = ctx.board.as_profile(&profile).post(channel, &text, &labels, &format!("carbon-ask-{session}-{request}")).await?;
+    let labels = BTreeMap::from([(ASK_LABEL.to_owned(), kind.label().to_owned())]);
+    // Board refuses the card in the same write when anyone else reads the channel.
+    let posted = match ctx.board.as_profile(&profile).post(channel, &text, &labels, &format!("carbon-ask-{session}-{request}")).await {
+        Ok(posted) => posted,
+        Err(e) if refused(&e, "channel_not_private") => return Ok(()),
+        Err(e) => return Err(e),
+    };
     let mut cards = cards();
     if cards.iter().any(|c| c.message == posted.id) {
         return Ok(());
     }
-    cards.push(Card { message: posted.id, profile, session: session.into(), request: request.into(), kind, task, text, ask, state: State::Open, on_board: false, given: None });
+    let card = Card { message: posted.id, profile, channel: channel.to_owned(), session: session.into(), request: request.into(), kind, task, text, ask, state: State::Open };
+    cards.push(card);
     save(&cards);
     Ok(())
 }
 
-/// Closes the card for `request` with `outcome`, once.
+/// The outcome as Board shows it: the answer, and where it was given. A
+/// question answered on Board names its answers; a secret provided says
+/// nothing of where, since both cards hand the value to the same hand-off.
+fn shown(kind: Kind, outcome: &str, given: Option<&str>, place: Place) -> String {
+    let outcome = match (given, outcome) {
+        (Some(given), "Answered") => format!("Answered: {}", clip(given, ANSWER_SHOWN)),
+        _ => outcome.to_owned(),
+    };
+    match (place, kind) {
+        _ if outcome.starts_with("No longer waiting") => outcome,
+        (Place::Board, _) => format!("{outcome}, on Board"),
+        (Place::Carbon, Kind::Secret) => outcome,
+        (Place::Carbon, _) => format!("{outcome}, in Carbon"),
+    }
+}
+
+/// The session settled the ask for `request`: its decision, a secret's new
+/// state, or the turn ending. A card with a Board answer in flight holds it
+/// until that answer comes back; a settled card never changes again.
 async fn settle(board: &dyn Board, session: &str, request: &str, outcome: String) -> Result<()> {
-    let card = {
+    let message = {
         let mut cards = cards();
         let Some(card) = cards.iter_mut().find(|c| c.session == session && c.request == request) else { return Ok(()) };
-        if matches!(card.state, State::Done { .. }) {
-            return Ok(());
-        }
-        let outcome = match (&card.given, outcome.as_str()) {
-            (Some(given), "Answered") => format!("Answered: {given}"),
-            _ => outcome,
+        card.state = match card.state.clone() {
+            State::Open => State::Done { outcome: shown(card.kind, &outcome, None, Place::Carbon), published: false },
+            State::Answering { given, decided: None } => State::Answering { given, decided: Some(outcome) },
+            State::Taken { given } => State::Done { outcome: shown(card.kind, &outcome, given.as_deref(), Place::Board), published: false },
+            State::Answering { .. } | State::Done { .. } => return Ok(()),
         };
-        // A secret is provided through the hand-off from either card, so where it came from is not known.
-        let outcome = match (card.on_board, card.kind) {
-            (true, _) => format!("{outcome}, on Board"),
-            (false, Kind::Secret) => outcome,
-            (false, _) => format!("{outcome}, in Carbon"),
-        };
-        card.state = State::Done { outcome: outcome.clone() };
-        let card = card.clone();
+        let message = card.message.clone();
         save(&cards);
-        card
+        message
     };
-    let State::Done { outcome } = card.state.clone() else { return Ok(()) };
-    edit(board, &card, &outcome).await
+    publish(board, &message).await;
+    Ok(())
+}
+
+/// What became of a Board answer once the session was told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    /// The session took it.
+    Sent,
+    /// The ask had closed: answered in Carbon, or its child gone.
+    Closed,
+    /// Something else went wrong; the ask may still be open.
+    Failed,
+}
+
+impl Outcome {
+    fn of(value: &Value) -> Outcome {
+        match value["outcome"].as_str() {
+            Some("sent") => Outcome::Sent,
+            Some("closed") => Outcome::Closed,
+            _ => Outcome::Failed,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Outcome::Sent => "sent",
+            Outcome::Closed => "closed",
+            Outcome::Failed => "failed",
+        }
+    }
+}
+
+/// Settles a card once its Board answer comes back, in the worker's order, so
+/// whatever the session decided meanwhile has already been held. The side
+/// whose answer the session took is the one the card names; a failure with
+/// nothing decided gives the card back for another try.
+async fn finish(board: &dyn Board, message: &str, outcome: Outcome) {
+    let changed = {
+        let mut cards = cards();
+        let Some(card) = cards.iter_mut().find(|c| c.message == message) else { return };
+        let State::Answering { given, decided } = card.state.clone() else { return };
+        card.state = match (outcome, decided) {
+            (Outcome::Sent, Some(d)) => State::Done { outcome: shown(card.kind, &d, given.as_deref(), Place::Board), published: false },
+            (Outcome::Sent, None) => State::Taken { given },
+            (_, Some(d)) => State::Done { outcome: shown(card.kind, &d, None, Place::Carbon), published: false },
+            (Outcome::Closed, None) => State::Done { outcome: "No longer waiting".into(), published: false },
+            (Outcome::Failed, None) => State::Open,
+        };
+        let reopened = card.state == State::Open;
+        save(&cards);
+        reopened
+    };
+    if changed {
+        touched(message);
+    }
+    publish(board, message).await;
+}
+
+/// A card's state moved with no Board write to say so; the channel's view reads it again.
+fn touched(message: &str) {
+    let channel = cards().iter().find(|c| c.message == message).map(|c| c.channel.clone());
+    if let (Some(channel), Ok(sink)) = (channel, sink()) {
+        let _ = sink.emit(crate::board::CHANGED, json!({ "channels": [channel] }));
+    }
 }
 
 /// A turn that ended with nothing left to answer an ask takes it away, the
@@ -369,14 +505,61 @@ async fn strand(board: &dyn Board, live: &Liveness, session: &str) -> Result<()>
     Ok(())
 }
 
-async fn edit(board: &dyn Board, card: &Card, outcome: &str) -> Result<()> {
-    let text = format!("{}\n\n---\n**{outcome}.**", card.text);
-    board.as_profile(&card.profile).edit(&card.message, &text).await
+/// Edits a settled card on Board, once. A failed edit leaves it unpublished on
+/// disk for the worker's next tick, or the next server, to try again.
+async fn publish(board: &dyn Board, message: &str) {
+    let Some(card) = cards().iter().find(|c| c.message == message).cloned() else { return };
+    let State::Done { outcome, published: false } = &card.state else { return };
+    let text = settled_text(&card.text, outcome);
+    match board.as_profile(&card.profile).edit(&card.message, &text).await {
+        Ok(()) => {
+            let mut cards = cards();
+            if let Some(c) = cards.iter_mut().find(|c| c.message == message) {
+                c.state = State::Done { outcome: outcome.clone(), published: true };
+            }
+            save(&cards);
+        }
+        Err(e) => eprintln!("[atom asks] couldn't mark card {message} settled: {e:#}"),
+    }
 }
 
-async fn close(board: &dyn Board, mut card: Card, outcome: String) -> Result<()> {
-    card.state = State::Done { outcome: outcome.clone() };
-    edit(board, &card, &outcome).await
+/// The most of an answer a card's outcome repeats; a long free-text answer is
+/// the reply's to keep, not the card's.
+const ANSWER_SHOWN: usize = 240;
+/// The most of an outcome a card shows, whatever it says.
+const OUTCOME_SHOWN: usize = 300;
+
+/// The card's text with its outcome under it, within Board's limit, so the
+/// edit can always land: a refused one would be retried forever. The outcome
+/// is clipped first, then the card's own text gives way.
+fn settled_text(text: &str, outcome: &str) -> String {
+    let line = format!("\n\n---\n**{}.**", clip(outcome, OUTCOME_SHOWN));
+    let room = TEXT_MAX.saturating_sub(length(&line));
+    format!("{}{line}", clip(text, room))
+}
+
+/// `text` cut to `max` UTF-16 units, Board's measure, with an ellipsis where it was cut.
+fn clip(text: &str, max: usize) -> String {
+    if length(text) <= max {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        if length(&out) + c.len_utf16() + 1 > max {
+            break;
+        }
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// Retries every settled card Board doesn't show yet.
+async fn publish_all(board: &dyn Board) {
+    let waiting: Vec<String> = cards().iter().filter(|c| matches!(c.state, State::Done { published: false, .. })).map(|c| c.message.clone()).collect();
+    for message in waiting {
+        publish(board, &message).await;
+    }
 }
 
 const PLAN_SHOWN: usize = 6000;
@@ -489,8 +672,11 @@ pub(crate) enum Answer {
 #[serde(rename_all = "camelCase", tag = "outcome")]
 pub(crate) enum Answered {
     Sent,
-    /// Answered before, here or in Carbon.
+    /// Settled before, here or in Carbon.
     Already { how: String },
+    /// Another answer is with the session now. Nothing was sent; if that one
+    /// fails, the card opens again and this one can be retried.
+    Pending,
     /// The ask closed before the answer reached it.
     Closed,
 }
@@ -498,6 +684,11 @@ pub(crate) enum Answered {
 /// Where an answer is delivered. The real one is the session manager; tests record.
 #[async_trait]
 pub(crate) trait Resolve: Send + Sync {
+    /// Whether telling the session emits its decision into the worker's queue,
+    /// so the answer's own result must be queued behind it to keep the order.
+    fn queued(&self) -> bool {
+        false
+    }
     async fn permission(&self, session: &str, request: &str, option: &str) -> Result<()>;
     async fn questions(&self, session: &str, request: &str, answers: HashMap<String, String>) -> Result<()>;
     async fn deny_secret(&self, session: &str, id: &str) -> Result<()>;
@@ -508,6 +699,9 @@ pub(crate) struct Sessions;
 
 #[async_trait]
 impl Resolve for Sessions {
+    fn queued(&self) -> bool {
+        QUEUE.get().is_some()
+    }
     async fn permission(&self, session: &str, request: &str, option: &str) -> Result<()> {
         crate::session::manager().respond_permission(session, request, option, &sink()?).await
     }
@@ -548,89 +742,121 @@ fn closed(error: &anyhow::Error) -> bool {
 
 /// Answers the card posted as `message`, once, whichever side answers first.
 /// The claim is taken before the session is told, so a second answer — a
-/// reply racing a click — sends nothing. A real failure gives the claim back.
+/// reply racing a click — sends nothing. What the session made of it settles
+/// the card in the worker, behind any decision the session emitted meanwhile.
 pub(crate) async fn answer(board: &dyn Board, message: &str, answer: Answer, resolve: &dyn Resolve) -> Result<Answered> {
-    let card = {
-        let mut cards = cards();
-        let Some(card) = cards.iter_mut().find(|c| c.message == message) else { bail!("This card is no longer open.") };
-        match &card.state {
-            State::Done { outcome } => return Ok(Answered::Already { how: outcome.clone() }),
-            State::Answering => return Ok(Answered::Already { how: "An answer is on its way".into() }),
-            State::Open => {}
-        }
-        match (&answer, card.kind) {
-            (Answer::Option(id), Kind::Permission | Kind::Plan) if options(&card.ask).iter().any(|o| o["id"] == id.as_str()) => {}
-            (Answer::Questions(_), Kind::Question) | (Answer::DenySecret, Kind::Secret) => {}
-            _ => bail!("That answer doesn't fit this card."),
-        }
-        card.state = State::Answering;
-        card.on_board = true;
-        if let Answer::Questions(answers) = &answer {
-            let asked = card.ask["questions"].as_array().cloned().unwrap_or_default();
-            let given: Vec<&str> = asked.iter().filter_map(|q| answers.get(str_of(q, "question")).map(String::as_str)).collect();
-            card.given = (!given.is_empty()).then(|| given.join(" · "));
-        }
-        card.clone()
+    let card = match claim(message, &answer)? {
+        Ok(card) => card,
+        Err(answered) => return Ok(answered),
     };
+    touched(message);
     let sent = match answer {
         Answer::Option(id) => resolve.permission(&card.session, &card.request, &id).await,
         Answer::Questions(answers) => resolve.questions(&card.session, &card.request, answers).await,
         Answer::DenySecret => resolve.deny_secret(&card.session, &card.request).await,
     };
-    match sent {
-        Ok(()) => Ok(Answered::Sent),
-        Err(e) if closed(&e) => {
-            if let Some(c) = cards().iter_mut().find(|c| c.message == message) {
-                c.state = State::Open;
-            }
-            settle(board, &card.session, &card.request, "No longer waiting".into()).await?;
-            Ok(Answered::Closed)
+    let outcome = match &sent {
+        Ok(()) => Outcome::Sent,
+        Err(e) if closed(e) => Outcome::Closed,
+        Err(_) => Outcome::Failed,
+    };
+    match QUEUE.get().filter(|_| resolve.queued()) {
+        Some(queue) => {
+            let _ = queue.send((ANSWERED.to_owned(), json!({ "message": message, "outcome": outcome.name() })));
         }
-        Err(e) => {
-            if let Some(c) = cards().iter_mut().find(|c| c.message == message) {
-                c.state = State::Open;
-                c.on_board = false;
-                c.given = None;
-            }
-            Err(e)
-        }
+        None => finish(board, message, outcome).await,
+    }
+    match outcome {
+        Outcome::Sent => Ok(Answered::Sent),
+        Outcome::Closed => Ok(Answered::Closed),
+        Outcome::Failed => Err(sent.unwrap_err()),
     }
 }
 
-/// Whether `id` is a card's root, so its thread's replies are answers, never prompts.
-pub(super) fn is_card(id: &str) -> bool {
-    cards().iter().any(|c| c.message == id)
+/// Takes the card for `answer`, or says why it can't be taken.
+fn claim(message: &str, answer: &Answer) -> Result<std::result::Result<Card, Answered>> {
+    let mut cards = cards();
+    let Some(card) = cards.iter_mut().find(|c| c.message == message) else { bail!("This card is no longer open.") };
+    match &card.state {
+        State::Done { outcome, .. } => return Ok(Err(Answered::Already { how: outcome.clone() })),
+        State::Answering { .. } => return Ok(Err(Answered::Pending)),
+        State::Taken { .. } => return Ok(Err(Answered::Already { how: "answered on Board".into() })),
+        State::Open => {}
+    }
+    match (answer, card.kind) {
+        (Answer::Option(id), Kind::Permission | Kind::Plan) if options(&card.ask).iter().any(|o| o["id"] == id.as_str()) => {}
+        (Answer::Questions(_), Kind::Question) | (Answer::DenySecret, Kind::Secret) => {}
+        _ => bail!("That answer doesn't fit this card."),
+    }
+    let given = match answer {
+        Answer::Questions(answers) => {
+            let asked = card.ask["questions"].as_array().cloned().unwrap_or_default();
+            let given: Vec<&str> = asked.iter().filter_map(|q| answers.get(str_of(q, "question")).map(String::as_str)).collect();
+            (!given.is_empty()).then(|| given.join(" · "))
+        }
+        _ => None,
+    };
+    card.state = State::Answering { given, decided: None };
+    let taken = card.clone();
+    save(&cards);
+    Ok(Ok(taken))
+}
+
+/// Whether `root` starts an ask card's thread, whose replies are answers and
+/// never an Atom's prompt. Read off the label Board keeps on the root, so a
+/// card the registry has forgotten, closed by a restart or long settled, still counts.
+pub(super) async fn is_ask_thread(board: &dyn Board, root: &str) -> bool {
+    if cards().iter().any(|c| c.message == root) {
+        return true;
+    }
+    board.thread(root).await.is_ok_and(|t| t.message.labels.contains_key(ASK_LABEL))
 }
 
 /// Takes a reply in a card's thread as an answer. Only the user, as Board
 /// verified them, answers: anyone else's reply is refused with a note, and the
 /// card's own Atom or Carbon's notes are let be. Never delivered to the Atom.
+/// A secret card's thread gets no notes: Board takes nothing there but the
+/// user's decline, and the card's own text says what became of it.
 pub(super) async fn reply(board: &dyn Board, me: &Me, message: &Message, resolve: &dyn Resolve) -> Result<()> {
-    let Some(card) = message.re.as_deref().and_then(|root| cards().iter().find(|c| c.message == root).cloned()) else { return Ok(()) };
-    let ours = message.by.principal == me.principal && message.by.profile.as_deref().is_some_and(|p| p == PROFILE || p == card.profile);
+    let Some(root) = message.re.as_deref() else { return Ok(()) };
+    let card = cards().iter().find(|c| c.message == root).cloned();
+    let secret = match &card {
+        Some(card) => card.kind == Kind::Secret,
+        None => board.thread(root).await.is_ok_and(|t| t.message.labels.get(ASK_LABEL).is_some_and(|k| k == "secret")),
+    };
+    let ours = message.by.principal == me.principal
+        && message.by.profile.as_deref().is_some_and(|p| p == PROFILE || card.as_ref().is_some_and(|c| p == c.profile));
     if ours {
         return Ok(());
     }
     let note = if !by_user(message, me) {
         let who = me.handle.as_deref().map(|h| format!("@{h}")).unwrap_or_else(|| "the user".into());
         format!("Only {who} can answer this card. Carbon sent nothing.")
-    } else {
+    } else if let Some(card) = card {
         match parse(&card, &message.text) {
             Err(hint) => hint,
             Ok(a) => match answer(board, &card.message, a, resolve).await {
                 Ok(Answered::Sent) => return Ok(()),
                 Ok(Answered::Already { how }) => format!("This card was already answered ({how}). Carbon sent nothing."),
+                Ok(Answered::Pending) => "Another answer to this card is on its way. Carbon sent nothing; reply again if it doesn't land.".into(),
                 Ok(Answered::Closed) => "This card is no longer waiting. Carbon sent nothing.".into(),
                 Err(e) => format!("Carbon couldn't send that answer: {e:#}"),
             },
         }
+    } else {
+        "This card is no longer waiting. Carbon sent nothing.".into()
     };
+    if secret {
+        eprintln!("[atom asks] secret card {root}: {note}");
+        return Ok(());
+    }
     board.reply(&message.id, &note, &format!("carbon-ask-note-{}", message.id)).await?;
     Ok(())
 }
 
 const ALLOW: [&str; 9] = ["allow", "yes", "y", "ok", "okay", "approve", "approved", "lgtm", "go"];
-const DENY: [&str; 6] = ["deny", "no", "n", "reject", "refuse", "cancel"];
+/// Board's own list, since it refuses anything else in a secret card's thread.
+const DENY: [&str; 6] = DECLINES;
 
 /// A reply as typed, without the decoration Markdown or a chat adds.
 fn plain(text: &str) -> String {
@@ -707,8 +933,8 @@ pub(crate) fn view(message: &str) -> Option<Value> {
     let card = cards.iter().find(|c| c.message == message)?;
     let state = match &card.state {
         State::Open => json!({ "state": "open" }),
-        State::Answering => json!({ "state": "answering" }),
-        State::Done { outcome } => json!({ "state": "done", "outcome": outcome }),
+        State::Answering { .. } | State::Taken { .. } => json!({ "state": "answering" }),
+        State::Done { outcome, .. } => json!({ "state": "done", "outcome": outcome }),
     };
     Some(json!({
         "kind": card.kind,
@@ -772,6 +998,44 @@ mod tests {
         }
     }
 
+    /// A session that refuses every answer with `0`.
+    struct Refusing(&'static str);
+
+    #[async_trait]
+    impl Resolve for Refusing {
+        async fn permission(&self, _: &str, _: &str, _: &str) -> Result<()> {
+            bail!("{}", self.0)
+        }
+        async fn questions(&self, _: &str, _: &str, _: HashMap<String, String>) -> Result<()> {
+            bail!("{}", self.0)
+        }
+        async fn deny_secret(&self, _: &str, _: &str) -> Result<()> {
+            bail!("{}", self.0)
+        }
+    }
+
+    /// The cards file every test shares, as one server would.
+    fn saved() -> PathBuf {
+        SAVED.get_or_init(|| std::env::temp_dir().join(format!("carbon-asks-{}.json", uuid::Uuid::now_v7()))).clone()
+    }
+
+    fn on_disk() -> Vec<Card> {
+        std::fs::read(saved()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Grace, a guest given `can` on `channel` after the card went up.
+    fn grace(s: &Scratch, channel: &str, can: &[&str]) -> Caller {
+        let grace = Principal::guest("Grace").unwrap();
+        s.engine.issue(grace.clone(), "Grace").unwrap();
+        let spec = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { channel: can } });
+        s.engine.create_grants(&s.user(), &[spec]).unwrap();
+        Caller::new(grace, None)
+    }
+
+    fn code(answer: crate::board::engine::Answer) -> String {
+        answer.map(|_| "ok".to_owned()).unwrap_or_else(|e| e.code)
+    }
+
     fn me() -> Me {
         Me { principal: scratch::owner().id, handle: Some("ada".into()) }
     }
@@ -785,6 +1049,7 @@ mod tests {
     async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
         let guard = TURN.lock().await;
         cards().clear();
+        let _ = std::fs::remove_file(saved());
         guard
     }
 
@@ -880,10 +1145,10 @@ mod tests {
         let yes = reply_as(&s, &s.user(), &card.id, "**Always allow npm test**");
         reply(&s.board, &me(), &yes, &resolve).await.unwrap();
         assert_eq!(resolve.sent(), vec![format!("{atom}/r1: always")]);
-        // A second answer while the first travels, from either side, sends nothing.
+        // A second answer once the session took the first, from either side, sends nothing.
         let again = reply_as(&s, &s.user(), &card.id, "1");
         reply(&s.board, &me(), &again, &resolve).await.unwrap();
-        assert_eq!(answer(&s.board, &card.id, Answer::Option("deny".into()), &resolve).await.unwrap(), Answered::Already { how: "An answer is on its way".into() });
+        assert_eq!(answer(&s.board, &card.id, Answer::Option("deny".into()), &resolve).await.unwrap(), Answered::Already { how: "answered on Board".into() });
         assert_eq!(resolve.sent().len(), 1);
 
         // The session's decision retires the app's card and closes this one as answered here.
@@ -902,25 +1167,89 @@ mod tests {
         let card = root(&s, &atom, "r1").await.unwrap();
         let resolve = Recorder::default();
 
-        // Grace is let in after the card went up; her "allow" is not the user's.
-        let grace = Principal::guest("Grace").unwrap();
-        s.engine.issue(grace.clone(), "Grace").unwrap();
-        let spec = json!({ "principals": [{ "kind": "user", "userId": "guest-grace" }], "can": { card.channel.clone(): ["read", "post"] } });
-        s.engine.create_grants(&s.user(), &[spec]).unwrap();
-        let hers = reply_as(&s, &Caller::new(grace, None), &card.id, "allow");
-        reply(&s.board, &me(), &hers, &resolve).await.unwrap();
-        // Nor is an agent writing as the user under a profile of its own.
+        // Grace, let into the channel after the card went up, can't even see it to reply.
+        let grace = grace(&s, &card.channel, &["read", "post"]);
+        assert_eq!(code(s.engine.post(&grace, &json!({ "re": card.id, "text": "allow" }))), "message_not_found");
+        // An agent writing as the user under a profile of its own is refused with a note.
         let agent = reply_as(&s, &Caller::new(scratch::owner(), Some("claude".into())), &card.id, "allow");
         reply(&s.board, &me(), &agent, &resolve).await.unwrap();
         assert!(resolve.sent().is_empty());
         let refused = notes(&s, &card.id).await;
-        assert_eq!(refused.len(), 2);
-        assert!(refused.iter().all(|n| n.starts_with("Only @ada can answer")));
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].starts_with("Only @ada can answer"));
         assert_eq!(view(&card.id).unwrap()["status"]["state"], "open");
         // Carbon's own notes and the Atom's own replies are let be.
         let own = reply_as(&s, &Caller::new(scratch::owner(), Some(card.by.profile.clone().unwrap())), &card.id, "on it");
         reply(&s.board, &me(), &own, &resolve).await.unwrap();
-        assert_eq!(notes(&s, &card.id).await.len(), 2);
+        assert_eq!(notes(&s, &card.id).await.len(), 1);
+    }
+
+    /// Board itself keeps an ask card's thread the owner's, whatever the
+    /// channel's grants say now, and posts one only where nobody else reads.
+    #[tokio::test]
+    async fn board_keeps_an_ask_thread_the_owners() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let channel = subjects[0].board.channel.clone().unwrap();
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        note(&ctx, &mut Liveness::default(), "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        let card = root(&s, &atom, "r1").await.unwrap();
+        s.post(json!({ "channel": channel, "text": "an ordinary post" }));
+
+        // A grant made later opens the channel, never the card's history.
+        let grace = grace(&s, &channel, &["read", "post", "label"]);
+        assert_eq!(code(s.engine.thread(&grace, &card.id, None, None)), "message_not_found");
+        let listed = s.engine.channel_messages(&grace, &channel, None, 50).unwrap().to_string();
+        assert!(listed.contains("an ordinary post") && !listed.contains("I need your OK"), "{listed}");
+        let filters = crate::board::engine::Filters::default();
+        let events = s.engine.events(&grace, &filters, Some("0"), std::time::Duration::ZERO, true, None).await.unwrap().to_string();
+        assert!(events.contains("an ordinary post") && !events.contains("I need your OK"));
+        assert!(s.engine.thread(&s.user(), &card.id, None, None).is_ok());
+
+        // A shared channel takes no card, checked in the same write that would post it.
+        let labels = json!({ ASK_LABEL: "permission" });
+        let shared = json!({ "channel": channel, "text": "I need your OK", "labels": labels });
+        assert_eq!(code(s.engine.post(&Caller::new(scratch::owner(), Some("buildie".into())), &shared)), "channel_not_private");
+        // Nor does anyone but the owner post one, or add or take the label after.
+        let private = "atoms/vault";
+        s.board.create_private_channel(private).await.unwrap();
+        let guest_card = json!({ "channel": private, "text": "I need your OK", "labels": labels });
+        assert_ne!(code(s.engine.post(&grace, &guest_card)), "ok");
+        let plain = s.post(json!({ "channel": private, "text": "plain" }));
+        assert_eq!(code(s.engine.label(&s.user(), &plain, &json!({ "set": labels }))), "reserved_label");
+        assert_eq!(code(s.engine.label(&s.user(), &card.id, &json!({ "unset": [ASK_LABEL] }))), "reserved_label");
+        assert_eq!(code(s.engine.post(&s.user(), &json!({ "re": card.id, "text": "x", "labels": labels }))), "reserved_label");
+    }
+
+    /// A secret card's thread takes the user's decline and nothing else, so a
+    /// value typed there is refused before it is written.
+    #[tokio::test]
+    async fn a_secret_cards_thread_takes_only_a_decline() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        let task = format!("task-{}", uuid::Uuid::now_v7());
+        let id = crate::secrets::test_request(&task);
+        let pending = json!({ "sessionId": task, "requests": crate::secrets::for_session(&task, true) });
+        note(&ctx, &mut Liveness::default(), "secret_requests_changed", &pending, Some(task_of(&atom))).await.unwrap();
+        let card = root(&s, &task, &id).await.unwrap();
+
+        let pasted = "sk-pasted-fixture-0042";
+        assert_eq!(code(s.engine.post(&s.user(), &json!({ "re": card.id, "text": pasted }))), "secret_card");
+        assert_eq!(code(s.engine.post(&Caller::new(scratch::owner(), Some(PROFILE.into())), &json!({ "re": card.id, "text": pasted }))), "secret_card");
+        assert_eq!(code(s.engine.post(&Caller::new(scratch::owner(), Some(PROFILE.into())), &json!({ "re": card.id, "text": "deny" }))), "secret_card");
+        // The decline lands, and can't be edited into anything else.
+        let no = reply_as(&s, &s.user(), &card.id, "Deny.");
+        assert_eq!(code(s.engine.edit(&s.user(), &no.id, &json!({ "text": pasted }))), "secret_card");
+        assert_eq!(code(s.engine.label(&s.user(), &no.id, &json!({ "set": { "note": pasted } }))), "secret_card");
+        let resolve = Recorder::default();
+        reply(&s.board, &me(), &no, &resolve).await.unwrap();
+        assert_eq!(resolve.sent(), vec![format!("{task}/{id}: deny")]);
+        assert!(notes(&s, &card.id).await.is_empty());
+        let log = std::fs::read_to_string(s.dir.join("log.jsonl")).unwrap();
+        assert!(log.contains("I need a secret") && !log.contains(pasted));
     }
 
     #[tokio::test]
@@ -993,7 +1322,7 @@ mod tests {
         note(&ctx, &mut live, "agent_event", &permission(&atom, "r1"), None).await.unwrap();
         note(&ctx, &mut live, "session_status", &json!({ "sessionId": atom, "status": "completed" }), None).await.unwrap();
         let card = root(&s, &atom, "r1").await.unwrap();
-        assert!(card.text.ends_with("**No longer waiting, in Carbon.**"), "{}", card.text);
+        assert!(card.text.ends_with("**No longer waiting.**"), "{}", card.text);
     }
 
     /// The whole secret flow behind a channel card: the value goes through
@@ -1021,11 +1350,9 @@ mod tests {
         assert!(card.text.contains("I need a secret") && card.text.contains("Fields: Token"));
         assert!(card.text.contains("It goes to a command:\n\n```\n/usr/bin/true\n```"), "{}", card.text);
 
-        // Pasted as a reply, a value is never used.
-        let resolve = Recorder::default();
-        let pasted = reply_as(&s, &s.user(), &card.id, "sk-pasted-not-used");
-        reply(&s.board, &me(), &pasted, &resolve).await.unwrap();
-        assert!(resolve.sent().is_empty() && notes(&s, &card.id).await[0].contains("only in Carbon"));
+        // Pasted as a reply, a value is refused before Board writes it.
+        let pasted = "sk-pasted-not-used";
+        assert_eq!(code(s.engine.post(&s.user(), &json!({ "re": card.id, "text": pasted }))), "secret_card");
 
         // Provided through the hand-off, as the channel card's form sends it.
         let value = "synthetic-board-secret-4821";
@@ -1044,8 +1371,157 @@ mod tests {
         let after = s.board.thread(&card.id).await.unwrap().message;
         assert!(after.text.ends_with("**Provided.**"), "{}", after.text);
         let log = std::fs::read_to_string(s.dir.join("log.jsonl")).unwrap();
-        assert!(log.contains("I need a secret") && !log.contains(value));
+        assert!(log.contains("I need a secret") && !log.contains(value) && !log.contains(pasted));
         assert!(!view(&card.id).unwrap().to_string().contains(value));
+    }
+
+    /// Whichever side the session took names the card, even when the other's
+    /// decision lands while a Board answer is still with the session.
+    #[tokio::test]
+    async fn the_side_the_session_took_names_the_card() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        let mut live = Liveness::default();
+
+        // Board wins: its own decision lands before its answer comes back.
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        let card = root(&s, &atom, "r1").await.unwrap();
+        claim(&card.id, &Answer::Option("once".into())).unwrap().unwrap();
+        assert_eq!(answer(&s.board, &card.id, Answer::Option("deny".into()), &Recorder::default()).await.unwrap(), Answered::Pending);
+        note(&ctx, &mut live, "agent_event", &decided(&atom, "r1", "Allow once", "allow"), None).await.unwrap();
+        finish(&s.board, &card.id, Outcome::Sent).await;
+        let after = s.board.thread(&card.id).await.unwrap().message;
+        assert!(after.text.ends_with("**Answered: Allow once, on Board.**"), "{}", after.text);
+
+        // Carbon wins: its decision lands while Board's answer travels, which the session then refuses.
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r2"), None).await.unwrap();
+        let card = root(&s, &atom, "r2").await.unwrap();
+        claim(&card.id, &Answer::Option("deny".into())).unwrap().unwrap();
+        note(&ctx, &mut live, "agent_event", &decided(&atom, "r2", "Always allow npm test", "allow"), None).await.unwrap();
+        assert_eq!(view(&card.id).unwrap()["status"]["state"], "answering");
+        finish(&s.board, &card.id, Outcome::Closed).await;
+        let after = s.board.thread(&card.id).await.unwrap().message;
+        assert!(after.text.ends_with("**Answered: Always allow npm test, in Carbon.**"), "{}", after.text);
+        // A settled card never moves again, whatever comes back late.
+        finish(&s.board, &card.id, Outcome::Failed).await;
+        assert_eq!(view(&card.id).unwrap()["status"]["state"], "done");
+    }
+
+    /// A Board answer the session refused for a reason that leaves the ask open
+    /// gives the card back, so the next answer, from either side, goes through.
+    #[tokio::test]
+    async fn a_failed_answer_can_be_tried_again() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        note(&ctx, &mut Liveness::default(), "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        let card = root(&s, &atom, "r1").await.unwrap();
+        let failed = answer(&s.board, &card.id, Answer::Option("once".into()), &Refusing("the session is busy")).await;
+        assert!(failed.unwrap_err().to_string().contains("busy"));
+        assert_eq!(view(&card.id).unwrap()["status"]["state"], "open");
+        let resolve = Recorder::default();
+        assert_eq!(answer(&s.board, &card.id, Answer::Option("once".into()), &resolve).await.unwrap(), Answered::Sent);
+        assert_eq!(resolve.sent(), vec![format!("{atom}/r1: once")]);
+        // A refusal saying the ask is gone closes the card instead.
+        note(&ctx, &mut Liveness::default(), "agent_event", &permission(&atom, "r2"), None).await.unwrap();
+        let card = root(&s, &atom, "r2").await.unwrap();
+        let gone = answer(&s.board, &card.id, Answer::Option("once".into()), &Refusing("no running session r2")).await;
+        assert_eq!(gone.unwrap(), Answered::Closed);
+        assert!(s.board.thread(&card.id).await.unwrap().message.text.ends_with("**No longer waiting.**"));
+    }
+
+    /// A settled card stays on disk until Board has the edit, and a restart
+    /// between the two writes still gets it there.
+    #[tokio::test]
+    async fn an_outcome_board_missed_is_published_after_a_restart() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        let mut live = Liveness::default();
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r2"), None).await.unwrap();
+        let (settled, open) = (root(&s, &atom, "r1").await.unwrap(), root(&s, &atom, "r2").await.unwrap());
+
+        s.engine.fail_writes(true);
+        note(&ctx, &mut live, "agent_event", &decided(&atom, "r1", "Allow once", "allow"), None).await.unwrap();
+        assert!(on_disk().iter().any(|c| c.message == settled.id && c.state == State::Done { outcome: "Answered: Allow once, in Carbon".into(), published: false }));
+
+        // The server stops here. The next one finds both cards and tells Board.
+        cards().clear();
+        s.engine.fail_writes(false);
+        cards().extend(leftovers(&saved()));
+        publish_all(&s.board).await;
+        let text = |id: &str| s.engine.thread(&s.user(), id, None, None).unwrap()["message"]["text"].as_str().unwrap().to_owned();
+        assert!(text(&settled.id).ends_with("**Answered: Allow once, in Carbon.**"), "{}", text(&settled.id));
+        assert!(text(&open.id).ends_with("**No longer waiting: Carbon restarted.**"), "{}", text(&open.id));
+        assert!(on_disk().is_empty());
+    }
+
+    /// A long answer, which fits Board as a reply on its own, still leaves a
+    /// card whose settled text Board takes, even when the card itself is long.
+    #[tokio::test]
+    async fn a_long_answer_still_settles_the_card() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        let mut live = Liveness::default();
+        let long = "Ship it on Thursday, after the migration. ".repeat(220);
+        let question = "Which day do we ship? ".repeat(90);
+        let questions = json!({ "sessionId": atom, "payload": { "type": "questions_asked", "requestId": "q1", "toolUseId": "t2", "questions": [
+            { "question": question, "header": "Ship day", "multiSelect": false, "freeText": true, "options": [{ "label": "Tuesday" }] },
+        ] } });
+        note(&ctx, &mut live, "agent_event", &questions, None).await.unwrap();
+        let card = root(&s, &atom, "q1").await.unwrap();
+        let resolve = Recorder::default();
+        let given = reply_as(&s, &s.user(), &card.id, &long);
+        assert!(length(&card.text) + length(&long) > TEXT_MAX);
+        reply(&s.board, &me(), &given, &resolve).await.unwrap();
+        assert_eq!(resolve.sent().len(), 1);
+        let decided = json!({ "sessionId": atom, "payload": { "type": "permission_decided", "requestId": "q1", "label": "Answered", "automatic": false } });
+        note(&ctx, &mut live, "agent_event", &decided, None).await.unwrap();
+        let after = s.board.thread(&card.id).await.unwrap().message.text;
+        assert!(length(&after) <= TEXT_MAX && after.ends_with("…, on Board.**"), "{}", &after[after.len() - 80..]);
+        assert!(on_disk().is_empty());
+        // The card's own text gives way when even a short outcome won't fit.
+        let full = "x".repeat(TEXT_MAX);
+        let settled = settled_text(&full, "No longer waiting");
+        assert!(length(&settled) <= TEXT_MAX && settled.ends_with("…\n\n---\n**No longer waiting.**"));
+    }
+
+    /// A reply in a card's thread is never an Atom's prompt, even once the
+    /// card has left Carbon's memory: Board's label on the root says so.
+    #[tokio::test]
+    async fn an_old_cards_thread_is_still_a_cards() {
+        let _turn = turn().await;
+        let s = scratch::open();
+        let (subjects, atom) = buildie(&s).await;
+        let ctx = Ctx { board: &s.board, subjects: &subjects, on: ON };
+        let mut live = Liveness::default();
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r1"), None).await.unwrap();
+        note(&ctx, &mut live, "agent_event", &decided(&atom, "r1", "Allow once", "allow"), None).await.unwrap();
+        note(&ctx, &mut live, "agent_event", &permission(&atom, "r2"), None).await.unwrap();
+        let (old, restarted) = (root(&s, &atom, "r1").await.unwrap(), root(&s, &atom, "r2").await.unwrap());
+        // A restart closes the open one, and the next forgets both.
+        cards().clear();
+        cards().extend(leftovers(&saved()));
+        publish_all(&s.board).await;
+        cards().clear();
+
+        let ordinary = s.post(json!({ "channel": old.channel, "text": "hello" }));
+        assert!(!is_ask_thread(&s.board, &ordinary).await);
+        let resolve = Recorder::default();
+        for card in [&old, &restarted] {
+            assert!(is_ask_thread(&s.board, &card.id).await);
+            let late = reply_as(&s, &s.user(), &card.id, "allow");
+            reply(&s.board, &me(), &late, &resolve).await.unwrap();
+            assert!(notes(&s, &card.id).await[0].contains("no longer waiting"));
+        }
+        assert!(resolve.sent().is_empty());
     }
 
     #[test]
@@ -1058,7 +1534,7 @@ mod tests {
     fn replies_read_as_the_answer_they_name() {
         let card = Card {
             message: "1".into(), profile: "buildie".into(), session: "s".into(), request: "r".into(), kind: Kind::Permission,
-            task: None, text: String::new(), ask: permission("s", "r")["payload"].clone(), state: State::Open, on_board: false, given: None,
+            task: None, text: String::new(), ask: permission("s", "r")["payload"].clone(), state: State::Open, channel: String::new(),
         };
         assert_eq!(parse(&card, "Allow!"), Ok(Answer::Option("once".into())));
         assert_eq!(parse(&card, "`no`"), Ok(Answer::Option("deny".into())));

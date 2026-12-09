@@ -8,6 +8,7 @@ import AtomsPage from "@/components/atoms/AtomsPage";
 import type { Atom } from "@/components/atoms/types";
 import { BoardChannelView } from "@/components/board/BoardChannelView";
 import type { BoardMention } from "@/components/board/BoardComposer";
+import type { BoardLink } from "@/components/board/BoardPostRow";
 import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, boardRouteKey, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardState } from "@/components/board/BoardState";
 import { BoardThreadPane } from "@/components/board/BoardThreadPane";
@@ -155,7 +156,7 @@ function Demo() {
   const replies = root ? [...(root.id === MENTION.id && screen === "mention-3" ? [MENTION_REPLY] : []),
     ...added.filter((entry) => entry.re === root.id)].map(decorate) : [];
   const onReact = async (id: string, emoji: string, on: boolean) => setReactions((all) => ({ ...all, [id]: { ...all[id], [emoji]: on } }));
-  const onLink = (link: BoardPost["links"][number]) => {
+  const onLink = (link: BoardLink) => {
     if (link.kind === "atom") open({ kind: "channel", path: `atoms/${link.target}` });
     else setTool(link.kind === "pr" || link.kind === "url" ? "Browser" : link.label);
   };

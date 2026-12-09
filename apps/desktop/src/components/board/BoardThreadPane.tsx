@@ -43,7 +43,10 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
           {onRetry && <button type="button" className="ml-auto underline" onClick={onRetry}>Retry</button>}
         </div>}
         {postingNotice}
-        <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
+        {root.labels["carbon.ask"] === "secret"
+          // Board refuses any reply here but a decline, since a value typed in could be the secret (#367).
+          ? <p className="mt-3 text-ui text-muted-foreground">This card takes no replies. Provide the secret on the card, or deny it there.</p>
+          : <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />}
       </div>
     </section>
   );
