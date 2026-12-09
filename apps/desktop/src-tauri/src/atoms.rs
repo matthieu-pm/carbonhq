@@ -2,6 +2,7 @@
 //! under `<home>/atoms/<id>/`, which holds its role (`AGENTS.md`) and its memory
 //! (`memory/`, one fact per file). The server owns them, so routines keep firing
 //! with the window closed. See docs/atoms.md.
+pub(crate) mod asks;
 pub(crate) mod board;
 
 use crate::{
@@ -787,6 +788,7 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     }
     let _ = write_roster(service).await;
     board::start(service);
+    asks::start(service.home.clone());
     tokio::spawn(async move {
         restore_chats(service).await;
         let mut ticks = 0u32;

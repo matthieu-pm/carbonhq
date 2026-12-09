@@ -68,7 +68,7 @@ export default function Rail({
   onIssues: () => void;
   onAutomations?: () => void;
   onHover?: (place: RailPlace, over: boolean) => void;
-  /// Usage and Settings, pinned to the foot.
+  /// App-wide controls pinned to the foot.
   footer: ReactNode;
 }) {
   const hover = (place: RailPlace) => onHover && ((over: boolean) => onHover(place, over));

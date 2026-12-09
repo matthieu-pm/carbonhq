@@ -42,10 +42,22 @@ export type BoardPost = {
   replyAuthors: BoardAuthor[];// up to 3, newest first
   lastReplyAt?: string;
   unread: boolean;            // root: any unread in the thread; reply: itself
+  settled?: boolean;          // roots only
   reactions: { emoji: string; count: number; mine: boolean }[];
   /// `ref` is a mention of a Carbon thing in the text; its target is the `carbon://` link.
   links: { kind: "run" | "session" | "pr" | "atom" | "url" | "ref"; label: string; target: string }[];
   attachments?: BoardFile[];  // absent on a task's history rows
+  ask?: BoardAsk;             // an Atom's card to answer, on its own channel's roots
+};
+
+/** An ask an Atom or its task holds, posted on the Atom's private channel (#367). */
+export type BoardAsk = {
+  kind: "permission" | "plan" | "question" | "secret";
+  sessionId: string;          // the session that asked
+  requestId: string;          // its ask's id, or the secret request's
+  task?: string;              // the task's title; absent for the Atom's own chat
+  ask: Record<string, unknown>; // the ask's own event payload, or a secret request's metadata
+  status: { state: "open" | "answering" } | { state: "done"; outcome: string };
 };
 
 export type BoardChannel = {

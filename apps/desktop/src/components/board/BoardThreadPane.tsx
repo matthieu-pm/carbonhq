@@ -1,19 +1,25 @@
 import { useState, type ReactNode } from "react";
-import { CircleAlert, Hash, X } from "lucide-react";
+import { Check, CircleAlert, Hash, Undo2, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
-import type { BoardThread } from "@/lib/board/types";
+import type { BoardPost, BoardThread } from "@/lib/board/types";
+import { invoke, LOCAL } from "@/lib/transport";
 import { BoardComposer, type BoardMention } from "./BoardComposer";
 import { BoardPostRow, type BoardLink } from "./BoardPostRow";
 import "./board.css";
 
-export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
+type SetThreadSettled = (id: string, settled: boolean) => Promise<void>;
+
+const setThreadSettled: SetThreadSettled = (id, settled) => invoke("board_set_thread_settled", { id, settled }, LOCAL);
+
+export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, onReact, onSettle, disabled, title, mentionRequest, error, onRetry, postingNotice }: {
   thread: BoardThread;
   mentions?: readonly BoardMention[];
   onReply: (text: string, alsoPost: boolean, attachments?: string[]) => Promise<void>;
   onClose: () => void;
   onLink?: (link: BoardLink) => void;
   onReact?: (id: string, emoji: string, on: boolean) => Promise<void>;
+  onSettle?: SetThreadSettled;
   disabled?: boolean;
   title?: string;
   mentionRequest?: { postId: string };
@@ -22,11 +28,13 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
   postingNotice?: ReactNode;
 }) {
   const { root, replies } = thread;
+  const [settleError, setSettleError] = useState<string | null>(null);
   return (
     <section className="board-thread" aria-label="Thread" data-board-drop>
       <header className="board-thread-header">
         <Hash className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{root.channel} #{root.id}</span>
+        <ThreadSettleButton key={root.id} root={root} disabled={disabled} onError={setSettleError} onSettle={onSettle} />
         <HeaderIconButton label="Close thread" onClick={onClose}><X /></HeaderIconButton>
       </header>
       <div className="board-thread-scroll" key={root.id}>
@@ -43,9 +51,44 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
           {onRetry && <button type="button" className="ml-auto underline" onClick={onRetry}>Retry</button>}
         </div>}
         {postingNotice}
-        <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
+        {settleError && <p role="alert" className="text-sm text-destructive">{settleError}</p>}
+        {root.labels["carbon.ask"] === "secret" ? (
+          <p className="mt-3 text-ui text-muted-foreground">This card takes no replies. Provide the secret on the card, or deny it there.</p>
+        ) : root.settled ? (
+          <p role="status" className="text-sm text-muted-foreground">Thread settled. Unsettle it to reply.</p>
+        ) : (
+          <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
+        )}
       </div>
     </section>
+  );
+}
+
+export function ThreadSettleButton({ root, disabled, onError, onSettle = setThreadSettled }: {
+  root: Pick<BoardPost, "id" | "labels" | "settled">;
+  disabled?: boolean;
+  onError: (message: string | null) => void;
+  onSettle?: SetThreadSettled;
+}) {
+  const [pending, setPending] = useState(false);
+  if ("carbon.ask" in root.labels) return null;
+
+  async function toggleSettled() {
+    setPending(true);
+    onError(null);
+    try {
+      await onSettle(root.id, !root.settled);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <HeaderIconButton label={root.settled ? "Unsettle thread" : "Settle thread"} disabled={disabled || pending} onClick={toggleSettled}>
+      {root.settled ? <Undo2 /> : <Check />}
+    </HeaderIconButton>
   );
 }
 

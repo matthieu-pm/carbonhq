@@ -144,20 +144,25 @@ function LiveThreads({ overview, atomLooks, onOpenThread, getMentions, onOpenLin
   getMentions: GetMentions;
   onOpenLink?: OpenLink;
 }) {
-  const threads = useBoardThreads();
+  const [settled, setSettled] = useState(false);
+  const threads = useBoardThreads(settled);
+  const status = threads.error
+    ? <ReadError detail={threads.error} onRetry={threads.refresh} />
+    : threads.loading && <BoardState kind="loading" title="Threads" />;
   return (
-    <BoardResults query={threads} title="Threads">
-      {cards => <ThreadsView
-        cards={cards}
-        channels={overview?.channels}
-        atomLooks={atomLooks}
-        getMentions={getMentions}
-        onOpenThread={onOpenThread}
-        onReply={reply}
-        onOpenLink={onOpenLink}
-        renderReplyComposer={({ root, onSend }) => <InlineReply root={root} onSend={onSend} mentions={getMentions(root.channel)} />}
-      />}
-    </BoardResults>
+    <ThreadsView
+      cards={threads.data}
+      settled={settled}
+      onToggleSettled={() => setSettled(value => !value)}
+      status={status}
+      channels={overview?.channels}
+      atomLooks={atomLooks}
+      getMentions={getMentions}
+      onOpenThread={onOpenThread}
+      onReply={reply}
+      onOpenLink={onOpenLink}
+      renderReplyComposer={({ root, onSend }) => <InlineReply root={root} onSend={onSend} mentions={getMentions(root.channel)} />}
+    />
   );
 }
 

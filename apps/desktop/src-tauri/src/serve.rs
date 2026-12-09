@@ -1487,6 +1487,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_overview() => crate::board::ui::board_overview().await;
         board_feed(channel: String, before: Option<String>, limit: Option<usize>) => crate::board::ui::board_feed(channel, before, limit).await;
         board_thread(id: String) => crate::board::ui::board_thread(id).await;
+        board_set_thread_settled(id: String, settled: bool) => crate::board::ui::board_set_thread_settled(id, settled).await;
         board_post(channel: String, text: String, labels: Option<std::collections::BTreeMap<String, String>>, attachments: Option<Vec<String>>) => crate::board::ui::board_post(channel, text, labels, attachments).await;
         board_reply(id: String, text: String, also_post: bool, attachments: Option<Vec<String>>) => crate::board::ui::board_reply(id, text, also_post, attachments).await;
         board_attach(paths: Vec<String>) => crate::board::ui::board_attach(paths).await;
@@ -1494,13 +1495,15 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_react(id: String, emoji: String, on: bool) => crate::board::ui::board_react(id, emoji, on).await;
         board_mark_read(channel: Option<String>, thread_id: Option<String>, up_to: String) => crate::board::ui::board_mark_read(channel, thread_id, up_to).await;
         board_inbox(cursor: Option<String>, limit: Option<usize>) => crate::board::ui::board_inbox(cursor, limit).await;
-        board_threads() => crate::board::ui::board_threads().await;
+        board_threads(settled: Option<bool>) => crate::board::ui::board_threads(settled).await;
         board_mentions() => crate::board::ui::board_mentions().await;
         board_tasks(channel: Option<String>) => crate::board::ui::board_tasks(channel).await;
         board_task(id: String) => crate::board::ui::board_task(id).await;
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
         board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
+        board_answer_ask(id: String, option_id: Option<String>, answers: Option<HashMap<String, String>>, deny_secret: Option<bool>) => crate::atoms::asks::board_answer_ask(id, option_id, answers, deny_secret).await.map_err(crate::Fail::from);
+        board_ask_plan(session_id: String) => ok(crate::atoms::asks::board_ask_plan(&session_id));
         board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
         atom_own_channel(name: String) => crate::atoms::own_channel(name).await;
@@ -1612,6 +1615,7 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         detach_session(session_id: String) => store::detach_session(&session_id).await;
         set_auto_continue(session_id: String, on: bool) => crate::auto_continue::set_auto_continue(session_id, on, sink).await;
         list_session_index_items(archived: bool) => store::list_session_index_items(archived).await;
+        profile_usage() => crate::profile_usage::profile_usage().await;
         get_session_by_id(session_id: String, turns: Option<u32>) => store::get_session_by_id(&session_id, turns).await;
         get_session_page(session_id: String, before: u64, turns: u32) => store::get_session_page(&session_id, before, turns, sink).await;
         get_session_since(session_id: String, after: Vec<String>) => store::get_session_since(&session_id, after).await;
@@ -1867,6 +1871,35 @@ mod tests {
         assert_eq!(call(&sink, "board_inbox", Value::Null).await["rows"][0]["latest"]["author"]["kind"], "carbon");
         assert_eq!(call(&sink, "board_threads", Value::Null).await[0]["root"]["id"], root);
         assert_eq!(call(&sink, "board_mentions", Value::Null).await[0]["id"], ping["message"]["id"]);
+
+        while events.try_recv().is_ok() {}
+        assert_eq!(call(&sink, "board_set_thread_settled", json!({ "id": reply_id, "settled": true })).await, Value::Null);
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": ["releases"] } }));
+        assert_eq!(call(&sink, "board_threads", Value::Null).await, json!([]));
+        assert_eq!(call(&sink, "board_inbox", Value::Null).await["rows"], json!([]));
+        assert_eq!(call(&sink, "board_overview", Value::Null).await["counts"]["threads"], 0);
+        assert_eq!(call(&sink, "board_threads", json!({ "settled": true })).await[0]["root"]["id"], root);
+        let history = call(&sink, "board_thread", json!({ "id": root })).await;
+        assert_eq!(history["root"]["settled"], true);
+        assert_eq!(history["replies"][0]["id"], reply_id);
+        let refused = dispatch("board_reply", json!({ "id": root, "text": "No copy", "alsoPost": true }), sink.clone(), None, false).await.unwrap_err();
+        assert_eq!(refused, "Unsettle this thread before replying.");
+        assert_eq!(call(&sink, "board_feed", json!({ "channel": "releases" })).await["posts"].as_array().unwrap().len(), 1);
+        let reopened = crate::board::engine::Engine::open(&home.join("board"), engine.owner.clone()).unwrap();
+        let owner = crate::board::engine::Caller::new(engine.owner.clone(), None);
+        assert_eq!(reopened.thread(&owner, root, None, None).unwrap()["message"]["settled"], true);
+        assert_eq!(call(&sink, "board_set_thread_settled", json!({ "id": root, "settled": false })).await, Value::Null);
+        assert_eq!(call(&sink, "board_threads", json!({ "settled": true })).await, json!([]));
+        assert_eq!(call(&sink, "board_reply", json!({ "id": root, "text": "Reopened", "alsoPost": false })).await["re"], root);
+
+        let ask = call(&sink, "board_post", json!({
+            "channel": "releases", "text": "Permission request", "labels": { "carbon.ask": "permission" },
+        })).await;
+        let ask_id = ask["id"].as_str().unwrap();
+        let refused = dispatch("board_set_thread_settled", json!({ "id": ask_id, "settled": true }), sink.clone(), None, false).await.unwrap_err();
+        assert_eq!(refused, "An Atom request closes when it is answered or the turn ends.");
+        assert_eq!(call(&sink, "board_reply", json!({ "id": ask_id, "text": "deny", "alsoPost": false })).await["re"], ask_id);
 
         let made = call(&sink, "board_make_task", json!({ "fromPostId": root })).await;
         assert_eq!(made["id"], root);

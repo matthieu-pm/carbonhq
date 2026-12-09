@@ -1,0 +1,141 @@
+import { Pencil } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import AppShell from "@/components/layout/AppShell";
+import WindowToolbar from "@/components/layout/WindowToolbar";
+import ProfileStats from "@/components/profile/ProfileStats";
+import { UserAvatar } from "@/components/profile/ProfileMenu";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { PROJECT_IMAGE_TYPES, readSquareImage } from "@/lib/projectAppearance";
+import type { ServerId } from "@/lib/transport";
+import { MAX_PROFILE_NAME_LENGTH, saveUserProfile, type UserProfile } from "@/lib/userProfile";
+
+export default function ProfilePage({ profile, onChange, onClose, rail, navigation, activity, fullscreen, server, serverName }: {
+  profile: UserProfile;
+  onChange: (profile: UserProfile) => void;
+  onClose: () => void;
+  rail: ReactNode;
+  navigation: ReactNode;
+  activity: ReactNode;
+  fullscreen: boolean;
+  server: ServerId;
+  serverName: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || editing) return;
+      event.preventDefault();
+      onClose();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [editing, onClose]);
+
+  return (
+    <AppShell rail={rail} sidebar={null} sidebarMode="hidden" footer={null} header={
+      <WindowToolbar fullscreen={fullscreen}>{navigation}</WindowToolbar>
+    }>
+      <main aria-label="Profile" className="relative min-h-0 flex-1 overflow-y-auto">
+        <div className="flex justify-end px-3 pt-3 sm:px-5">
+          <Button ref={editButton} type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>
+            <Pencil strokeWidth={1.6} />Edit profile
+          </Button>
+        </div>
+        <div className="mx-auto w-full max-w-5xl px-4">
+          <div className="flex flex-col items-center gap-3 pt-5 pb-9 text-center sm:pt-8 sm:pb-12">
+            <UserAvatar profile={profile} className="size-24 text-4xl sm:size-28" />
+            <h1 className="max-w-full text-2xl font-semibold [overflow-wrap:anywhere]">{profile.name || "Your profile"}</h1>
+          </div>
+          <ProfileStats key={server} server={server} serverName={serverName} />
+        </div>
+        <div className="mt-9 pb-14">{activity}</div>
+      </main>
+      <Dialog open={editing} onOpenChange={setEditing}>
+        <DialogContent className="max-w-[min(25rem,calc(100vw-2rem))]"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            editButton.current?.focus();
+          }}>
+          <DialogHeader>
+            <DialogTitle>Edit profile</DialogTitle>
+            <DialogDescription>Changes are saved on this device.</DialogDescription>
+          </DialogHeader>
+          {editing && <ProfileEditor profile={profile} onCancel={() => setEditing(false)} onSave={next => {
+            saveUserProfile(next);
+            onChange(next);
+            setEditing(false);
+          }} />}
+        </DialogContent>
+      </Dialog>
+    </AppShell>
+  );
+}
+
+function ProfileEditor({ profile, onSave, onCancel }: {
+  profile: UserProfile;
+  onSave: (profile: UserProfile) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(profile);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const name = draft.name.trim();
+
+  const setPhoto = async (file: File) => {
+    setReading(true);
+    setError(null);
+    try {
+      const avatar = await readSquareImage(file, 256);
+      setDraft(current => ({ ...current, avatar }));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The photo could not be opened.");
+    } finally {
+      setReading(false);
+    }
+  };
+
+  return (
+    <form className="flex flex-col gap-5" onSubmit={event => {
+      event.preventDefault();
+      if (reading || (name === profile.name && draft.avatar === profile.avatar)) return;
+      try {
+        onSave({ name, avatar: draft.avatar });
+      } catch {
+        setError("Your profile could not be saved.");
+      }
+    }}>
+      <label className="flex flex-col gap-1.5 text-sm font-medium">
+        Display name
+        <Input value={draft.name} maxLength={MAX_PROFILE_NAME_LENGTH} autoComplete="name" placeholder="Your name"
+          onChange={event => {
+            const name = event.target.value;
+            setDraft(current => ({ ...current, name }));
+          }} />
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <UserAvatar profile={draft} className="size-14 text-xl" />
+        <input ref={picker} type="file" accept={PROJECT_IMAGE_TYPES} hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (file) void setPhoto(file);
+        }} />
+        <Button type="button" variant="outline" size="sm" disabled={reading} onClick={() => picker.current?.click()}>
+          {reading ? "Opening photo…" : draft.avatar ? "Change photo" : "Choose photo"}
+        </Button>
+        {draft.avatar && <Button type="button" variant="ghost" size="sm" disabled={reading}
+          onClick={() => { setError(null); setDraft({ ...draft, avatar: null }); }}>Remove</Button>}
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" type="button" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" type="submit" disabled={reading || (name === profile.name && draft.avatar === profile.avatar)}>Save changes</Button>
+      </div>
+    </form>
+  );
+}

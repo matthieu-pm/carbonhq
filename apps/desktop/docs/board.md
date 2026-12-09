@@ -182,8 +182,15 @@ server. They read the board's current fold.
   pages roots by message ID, oldest first within each page. `board_thread`
   opens the same conversation from its root or a reply.
 - `board_inbox` puts unread threads first, then orders by the latest post.
-  `board_threads` collects threads the owner started, replied to or was
-  mentioned in. `board_mentions` collects the posts that mention the owner.
+  `board_threads` collects active threads the owner started, replied to or
+  was mentioned in. Pass `settled: true` to read settled threads.
+  `board_mentions` collects the posts that mention the owner.
+- Settle closes a thread to replies and removes it from Inbox and active
+  Threads. Its history stays available in Settled and in the original channel.
+  The Board owner and thread author can reopen it. The app writes as the owner
+  through `board_set_thread_settled`. Guests use
+  `POST /api/board/threads/{id}/settle` or `POST /api/board/threads/{id}/unsettle`
+  with their Board token.
 - `board_tasks` reads the task board. `board_task` reads a task's lifecycle
   from the events indexed for that task.
 - `board_post`, `board_reply` and `board_react` write as the owner. A reply
@@ -199,7 +206,8 @@ server. They read the board's current fold.
 `board_mark_read` advances the chosen cursor under the board's lock and writes
 the file by temp file and rename. A post by someone besides the owner is unread
 when it is newer than both cursors. The channel counts unread posts and replies.
-Inbox counts unread threads. Threads counts the conversations it lists.
+Settled threads contribute no unread counts. Inbox counts unread threads.
+Threads counts the active conversations it lists.
 Mentions counts unread mentions. Tasks counts open tasks.
 
 Every saved Board write emits `board_changed { channels }` through the server.

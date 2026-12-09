@@ -5,8 +5,9 @@
 //! that claim, while its lease runs, renews, releases, completes or fails it.
 use super::access::{self, Grant, Principal, Token};
 use super::blocks;
-use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, NOTE_MAX, TEXT_MAX};
+use super::engine::{checked_text, index_of, map_of, new_labels, now, valid_channel, Answer, BoardError, Caller, Engine, Message, State, ASK_LABEL, DECLINES, NOTE_MAX, TEXT_MAX};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub const LEASE_DEFAULT: u64 = 900;
@@ -71,6 +72,34 @@ fn settled(state: &State, owner: &Principal, caller: &Caller, text: &str) -> (St
     (out, mentions)
 }
 
+/// The rules of an ask card's thread, checked in the write that would append it
+/// (#367). A card is posted only by the owner into a channel nobody else reads,
+/// and its label is never added to a reply. A secret card's thread takes one
+/// reply only, the owner's own decline: the value goes to Carbon's card, so
+/// anything else typed there could be it, and is refused before it is written.
+fn asked(state: &State, caller: &Caller, channel: &str, re: Option<u64>, labels: &BTreeMap<String, String>, text: &str, attachments: usize) -> Answer<()> {
+    if labels.contains_key(ASK_LABEL) {
+        if re.is_some() {
+            return Err(BoardError::new(400, "reserved_label", format!("{ASK_LABEL} is for a card's root")));
+        }
+        if !caller.principal.owner {
+            return Err(BoardError::forbidden("only the board's owner posts an ask card"));
+        }
+        if !state.readers(channel).is_empty() {
+            return Err(BoardError::new(403, "channel_not_private", format!("{channel} isn't private, so it can't carry an ask card")));
+        }
+    }
+    let Some(root) = re.and_then(|r| state.messages.get(&r)) else { return Ok(()) };
+    if root.labels.get(ASK_LABEL).map(String::as_str) != Some("secret") {
+        return Ok(());
+    }
+    let decline = DECLINES.contains(&text.trim().trim_matches(|c: char| matches!(c, '*' | '`' | '_' | '"' | '.' | '!')).to_lowercase().as_str());
+    if caller.principal.owner && caller.profile.is_none() && decline && attachments == 0 {
+        return Ok(());
+    }
+    Err(BoardError::new(403, "secret_card", "A secret card takes no replies. Provide it on the card in Carbon, or reply deny to refuse."))
+}
+
 fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
@@ -103,7 +132,11 @@ impl Engine {
                 let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
                 let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
                 let uploaded = meta["by"].as_str() == Some(caller.principal.id.as_str());
-                let readable = access.reads_all() || uploaded || state.messages.values().any(|m| access.can("read", &m.channel) && m.attachments.iter().any(|a| a["id"] == id));
+                let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
+                // The download's rule, or a file in an ask thread could be re-posted where its reader sees it.
+                let readable = uploaded
+                    || state.messages.values().filter(holds).any(|m| state.sees(caller, m))
+                    || (access.reads_all() && !state.messages.values().filter(holds).any(|m| state.owner_only(m)));
                 if !readable {
                     return Err(missing());
                 }
@@ -149,9 +182,13 @@ impl Engine {
             _ => return Err(BoardError::bad("a post needs `channel`; a reply needs `re`")),
         };
         require(state, caller, "post", &channel)?;
+        if re.and_then(|id| state.messages.get(&id)).is_some_and(|root| root.settled) {
+            return Err(BoardError::conflict("thread_settled", "Unsettle this thread before replying."));
+        }
         if !labels.is_empty() {
             require(state, caller, "label", &channel)?;
         }
+        asked(state, caller, &channel, re, &labels, text, attachments.len())?;
         checked_blocks(self, state, text)?;
         let (text, mentions) = settled(state, &self.owner, caller, text);
         let payload = json!({
@@ -203,6 +240,31 @@ impl Engine {
         Ok(reply_id)
     }
 
+    /// Only the Board owner and the root's author can close or reopen the conversation.
+    pub fn set_thread_settled(&self, caller: &Caller, id: &str, settled: bool) -> Answer {
+        let mut state = self.lock();
+        let message = self.readable(&state, caller, id)?;
+        let root = state.messages.get(&message.root()).unwrap_or(message);
+        let owner = caller.principal.owner && caller.profile.is_none();
+        let author = root.principal() == caller.principal.id
+            && (caller.profile.is_none() || root.actor() == caller.actor_id());
+        if !owner && !author {
+            return Err(BoardError::forbidden("Only the Board owner or thread author can settle or unsettle this thread."));
+        }
+        require(&state, caller, "post", &root.channel)?;
+        if state.owner_only(root) {
+            return Err(BoardError::conflict("ask_thread", "An Atom request closes when it is answered or the turn ends."));
+        }
+        if root.settled != settled {
+            let kind = if settled { "thread.settled" } else { "thread.unsettled" };
+            let payload = json!({ "id": root.id, "thread": root.thread, "by": caller.author() });
+            let mut events: Events = self.seen(&state, caller).into_iter().collect();
+            events.push(ev(kind, payload));
+            self.append(&mut state, events)?;
+        }
+        Ok(json!({ "settled": settled }))
+    }
+
     /// The caller's own message, at the revision it read: a profile owns what it wrote, its
     /// principal without a profile owns all of them, as Board's `wroteAs` does. A stale revision
     /// is a conflict even on a deleted message, since that it changed is what the caller needs.
@@ -231,6 +293,9 @@ impl Engine {
         let mut state = self.lock();
         let m = self.own(&state, caller, id, &body["revision"], "edit")?;
         let text = body["text"].as_str().unwrap_or_default();
+        if m.re.is_some() {
+            asked(&state, caller, &m.channel, m.re, &BTreeMap::new(), text, m.attachments.len())?;
+        }
         checked_text(text, m.attachments.len())?;
         checked_blocks(self, &state, text)?;
         let (text, mentions) = settled(&state, &self.owner, caller, text);
@@ -285,6 +350,12 @@ impl Engine {
         }
         let set = new_labels(&body["set"])?;
         let unset: Vec<String> = body["unset"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        if set.contains_key(ASK_LABEL) || unset.iter().any(|k| k == ASK_LABEL) {
+            return Err(BoardError::new(400, "reserved_label", format!("{ASK_LABEL} is set when a card is posted, and never after")));
+        }
+        if state.owner_only(m) && state.messages.get(&m.root()).is_some_and(|r| r.labels.get(ASK_LABEL).is_some_and(|k| k == "secret")) {
+            return Err(BoardError::new(403, "secret_card", "A secret card's thread takes no labels."));
+        }
         if let Some(bad) = unset.iter().find(|k| k.starts_with("board.")) {
             return Err(BoardError::new(400, "reserved_label", format!("{bad}: labels under board. are the board's own")));
         }
@@ -898,7 +969,6 @@ impl Engine {
     /// `GET /tasks`: tasks oldest first, each as its thread's summary. Open ones unless `state` says otherwise.
     pub fn tasks(&self, caller: &Caller, query: &Value, labels: &[String]) -> Answer {
         let state = self.lock();
-        let access = state.caller_access(caller);
         let latest = matches!(query["latest"].as_str(), Some("true" | "1"));
         if latest && query.get("after").is_some() {
             return Err(BoardError::bad("latest reads the last active tasks: it takes no after"));
@@ -916,7 +986,7 @@ impl Engine {
         let mut roots: Vec<&Message> = state
             .messages
             .values()
-            .filter(|m| m.id > after && access.can("read", &m.channel))
+            .filter(|m| m.id > after && state.sees(caller, m))
             .filter(|m| m.task.as_ref().is_some_and(|t| wanted.contains(&t.state.as_str())))
             .filter(|m| matcher.matches(m, &state))
             .filter(|m| {
@@ -1166,7 +1236,9 @@ impl Engine {
         self.attachment_meta(id).ok_or_else(missing)?;
         let state = self.lock();
         let access = state.caller_access(caller);
-        let readable = access.reads_all() || state.messages.values().any(|m| access.can("read", &m.channel) && m.attachments.iter().any(|a| a["id"] == id));
+        let holds = |m: &&super::engine::Message| m.attachments.iter().any(|a| a["id"] == id);
+        let readable = state.messages.values().filter(holds).any(|m| state.sees(caller, m))
+            || (access.reads_all() && !state.messages.values().filter(holds).any(|m| state.owner_only(m)));
         drop(state);
         if !readable {
             return Err(missing());

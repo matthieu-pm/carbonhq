@@ -8,6 +8,7 @@ import AtomsPage from "@/components/atoms/AtomsPage";
 import type { Atom } from "@/components/atoms/types";
 import { BoardChannelView } from "@/components/board/BoardChannelView";
 import type { BoardMention } from "@/components/board/BoardComposer";
+import type { BoardLink } from "@/components/board/BoardPostRow";
 import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, boardRouteKey, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardState } from "@/components/board/BoardState";
 import { BoardThreadPane } from "@/components/board/BoardThreadPane";
@@ -114,6 +115,7 @@ function Demo() {
   const [allowedChannels, setAllowedChannels] = useState<string[]>([]);
   const [added, setAdded] = useState<BoardPost[]>([]);
   const [reactions, setReactions] = useState<Record<string, Record<string, boolean>>>({});
+  const [settledThreads, setSettledThreads] = useState<Record<string, boolean>>({});
   const [tasks, setTasks] = useState<string[]>([]);
   const [created, setCreated] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -144,6 +146,7 @@ function Demo() {
   ];
   const decorate = (entry: BoardPost) => ({
     ...entry,
+    settled: settledThreads[entry.id],
     reactions: Object.entries(reactions[entry.id] ?? {}).filter(([, on]) => on).map(([emoji]) => ({ emoji, count: 1, mine: true })),
     task: tasks.includes(entry.id) ? {
       id: entry.id, channel: entry.channel, title: entry.text, text: entry.text, state: "ready" as const, labels: {},
@@ -155,7 +158,7 @@ function Demo() {
   const replies = root ? [...(root.id === MENTION.id && screen === "mention-3" ? [MENTION_REPLY] : []),
     ...added.filter((entry) => entry.re === root.id)].map(decorate) : [];
   const onReact = async (id: string, emoji: string, on: boolean) => setReactions((all) => ({ ...all, [id]: { ...all[id], [emoji]: on } }));
-  const onLink = (link: BoardPost["links"][number]) => {
+  const onLink = (link: BoardLink) => {
     if (link.kind === "atom") open({ kind: "channel", path: `atoms/${link.target}` });
     else setTool(link.kind === "pr" || link.kind === "url" ? "Browser" : link.label);
   };
@@ -193,6 +196,7 @@ function Demo() {
   ];
 
   const pane = root && <BoardThreadPane thread={{ root, replies }} mentions={mentions} onLink={onLink}
+    onSettle={async (id, settled) => setSettledThreads(current => ({ ...current, [id]: settled }))}
     title={root.id === MENTION.id ? "Docs 404 after the last deploy" : undefined}
     postingNotice={screen === "error" && channel.shared && !allowedChannels.includes(channel.path)
       ? <BoardPostingNotice channel={channel.path} readers={channel.readers} refusal={{ atom: "Buildie", look: "carbon-blue" }}

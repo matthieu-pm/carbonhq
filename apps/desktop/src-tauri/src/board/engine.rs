@@ -30,6 +30,14 @@ pub const ATTACHMENT_MAX: u64 = 100 * 1024 * 1024;
 pub const INLINE_ATTACHMENT_MAX: usize = 4 * 1024 * 1024;
 /// Board's limit on attachments per message.
 pub const ATTACHMENTS_PER_MESSAGE: usize = 10;
+/// The label a Carbon ask card's root carries, valued by its kind (#367). Its
+/// thread is the owner's alone: the label is set only when the root is posted,
+/// only in a channel nobody else reads, and every read hides the thread from
+/// anyone but the owner, so a grant made later never opens the history.
+pub const ASK_LABEL: &str = "carbon.ask";
+/// The only reply a secret card's thread takes: a value is provided on
+/// Carbon's own card, so anything else written there could be one.
+pub const DECLINES: [&str; 6] = ["deny", "no", "n", "reject", "refuse", "cancel"];
 const PAGE: u64 = 200;
 
 /// A refusal, as Board words one: an HTTP status and a `code` callers branch on.
@@ -193,6 +201,7 @@ pub struct Message {
     pub created_at: String,
     pub edited_at: Option<String>,
     pub deleted: bool,
+    pub settled: bool,
     pub attachments: Vec<Value>,
     pub task: Option<Task>,
     pub version: u64,
@@ -425,6 +434,7 @@ impl State {
             "createdAt": m.created_at,
             "editedAt": m.edited_at,
             "deleted": m.deleted,
+            "settled": m.settled,
             "undelivered": {},
             "attachments": m.attachments,
             "links": [],
@@ -452,6 +462,23 @@ impl State {
     /// The index of a thread's newest message: what orders threads by activity.
     pub fn activity(&self, root: u64) -> u64 {
         self.replies.get(&root).and_then(|r| r.last().copied()).unwrap_or(root)
+    }
+
+    /// Whether `m` sits in an ask card's thread, which only the owner reads.
+    pub fn owner_only(&self, m: &Message) -> bool {
+        let root = if m.re.is_none() { Some(m) } else { self.messages.get(&m.root()) };
+        root.is_some_and(|r| r.labels.contains_key(ASK_LABEL))
+    }
+
+    /// Whether `caller` may read `m`: its channel, and an ask thread only as the owner.
+    pub fn sees(&self, caller: &Caller, m: &Message) -> bool {
+        self.caller_access(caller).can("read", &m.channel) && (caller.principal.owner || !self.owner_only(m))
+    }
+
+    /// Who besides the owner reads `channel`.
+    pub fn readers(&self, channel: &str) -> Vec<String> {
+        let guests: Vec<Principal> = self.config.tokens.iter().map(|t| t.principal.clone()).filter(|p| !p.owner).collect();
+        super::access::readers(channel, &self.config.grants, &guests)
     }
 
     pub fn access(&self, principal: &Principal) -> Access {
@@ -485,6 +512,7 @@ fn posted_message(record: &Record) -> Message {
         created_at: record.created_at.clone(),
         edited_at: None,
         deleted: false,
+        settled: false,
         attachments: p["attachments"].as_array().cloned().unwrap_or_default(),
         task: None,
         version: index,
@@ -506,6 +534,14 @@ fn step(m: &mut Message, record: &Record) {
 fn fold_message(m: &mut Message, kind: &str, p: &Value, at: &str) -> bool {
     if kind.starts_with("task.") {
         return fold_task(m, kind, p, at);
+    }
+    if matches!(kind, "thread.settled" | "thread.unsettled") {
+        let settled = kind == "thread.settled";
+        if m.re.is_some() || m.settled == settled {
+            return false;
+        }
+        m.settled = settled;
+        return true;
     }
     if m.deleted {
         return false;
@@ -708,9 +744,14 @@ impl<'a> Matcher<'a> {
         self.access.can("read", channel)
     }
 
+    /// [`State::sees`] with the access already worked out.
+    pub fn sees(&self, m: &Message, state: &State) -> bool {
+        self.readable(&m.channel) && (self.me.principal.owner || !state.owner_only(m))
+    }
+
     pub fn matches(&self, m: &Message, state: &State) -> bool {
         let f = self.filters;
-        if !self.readable(&m.channel) {
+        if !self.sees(m, state) {
             return false;
         }
         if let Some(c) = &f.channel {
@@ -952,7 +993,7 @@ impl Engine {
         let before = id.filter(|_| record.kind != "message.posted").and_then(|id| state.message_as_of(id, record.index - 1));
         let message = after.as_ref().or(before.as_ref());
         let visible = match message {
-            Some(m) => matcher.readable(&m.channel) && (!criteria || [&before, &after].into_iter().flatten().any(|m| matcher.matches(m, state))),
+            Some(m) => matcher.sees(m, state) && (!criteria || [&before, &after].into_iter().flatten().any(|m| matcher.matches(m, state))),
             None => all && matcher.access.reads_all() && !criteria,
         };
         if !visible {
@@ -1206,7 +1247,8 @@ impl Engine {
         let m = index_of(id).and_then(|i| state.messages.get(&i)).filter(|m| !m.deleted)?;
         let reads = |id: &String| {
             let principal = Principal { id: id.clone(), handle: String::new(), name: String::new(), owner: *id == self.owner.id };
-            state.access(&principal).can("read", &m.channel)
+            // Every read's rule, so an ask thread names nothing to a reader it hides from.
+            state.sees(&Caller::new(principal, None), m)
         };
         (!readers.is_empty() && readers.iter().all(reads)).then(|| (m.text.clone(), m.channel.clone()))
     }
@@ -1214,7 +1256,7 @@ impl Engine {
     pub(super) fn readable<'s>(&self, state: &'s State, caller: &Caller, id: &str) -> Answer<&'s Message> {
         let not_found = || BoardError::not_found("message_not_found", format!("message not found: #{id}"));
         let m = index_of(id).and_then(|i| state.messages.get(&i)).ok_or_else(not_found)?;
-        if !state.caller_access(caller).can("read", &m.channel) {
+        if !state.sees(caller, m) {
             return Err(not_found());
         }
         Ok(m)
@@ -1239,7 +1281,7 @@ impl Engine {
         if !state.caller_access(caller).can("read", channel) {
             return Ok(json!({ "messages": [], "cursor": state.head().to_string() }));
         }
-        let mut all: Vec<&Message> = state.messages.values().filter(|m| m.channel == channel && !m.deleted).collect();
+        let mut all: Vec<&Message> = state.messages.values().filter(|m| m.channel == channel && !m.deleted && (caller.principal.owner || !state.owner_only(m))).collect();
         all.sort_by_key(|m| m.id);
         let forward = after.and_then(index_of);
         let picked: Vec<&Message> = match forward {
@@ -1296,9 +1338,7 @@ impl Engine {
 
     /// Who besides the owner reads `channel`.
     pub fn readers(&self, channel: &str) -> Vec<String> {
-        let state = self.lock();
-        let guests: Vec<Principal> = state.config.tokens.iter().map(|t| t.principal.clone()).filter(|p| !p.owner).collect();
-        super::access::readers(channel, &state.config.grants, &guests)
+        self.lock().readers(channel)
     }
 
     /// Expires every claim whose lease ran out, so its task reads `ready` again

@@ -219,6 +219,8 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
         ["messages", id] if get => ok(engine.thread(caller, id, one(&pairs, "after"), one(&pairs, "limit").and_then(|l| l.parse().ok()))?),
         ["messages", id, "edit"] if post => ok(engine.edit(caller, id, &json_of(req).await?)?),
         ["messages", id, "delete"] if post => ok(engine.delete(caller, id, &json_of(req).await?)?),
+        ["threads", id, "settle"] if post => ok(engine.set_thread_settled(caller, id, true)?),
+        ["threads", id, "unsettle"] if post => ok(engine.set_thread_settled(caller, id, false)?),
         ["messages", id, "reactions"] if post => ok(engine.react(caller, id, &json_of(req).await?)?),
         ["messages", id, "labels"] if post => ok(engine.label(caller, id, &json_of(req).await?)?),
         ["messages", _, "typing"] if post => ok(json!({ "targets": [] })),
@@ -377,7 +379,7 @@ async fn events(req: Request<Incoming>, engine: Arc<Engine>, caller: Caller, pai
 #[cfg(test)]
 mod compat {
     use super::super::{access::Principal, scratch};
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use std::{path::PathBuf, sync::Arc, time::Duration};
 
     fn vb() -> Option<PathBuf> {
@@ -418,6 +420,45 @@ mod compat {
             return Err(format!("{}{text}", String::from_utf8_lossy(&out.stderr)));
         }
         serde_json::from_str(&text[text.find('{').unwrap_or(0)..]).map_err(|e| format!("{e}: {text}"))
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_and_thread_author_can_settle_and_unsettle_over_http() {
+        let s = serve().await;
+        let (author, author_token) = s.board.engine.issue(Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let (reader, reader_token) = s.board.engine.issue(Principal::guest("Lin").unwrap(), "Lin").unwrap();
+        let owner = s.board.user();
+        s.board.engine.create_grants(&owner, &[json!({
+            "principals": [
+                { "kind": "user", "userId": author.principal.id },
+                { "kind": "user", "userId": reader.principal.id },
+            ],
+            "can": { "news": ["read", "post"] },
+        })]).unwrap();
+        let client = crate::http();
+        let post = |path: &str, token: &str, body: Value| {
+            client.post(format!("{}{path}", s.url)).bearer_auth(token).json(&body).send()
+        };
+        let root: Value = post("/messages", &author_token, json!({ "channel": "news", "text": "Guest thread" }))
+            .await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        let root = root["message"]["id"].as_str().unwrap();
+        let settle = format!("/threads/{root}/settle");
+        let unsettle = format!("/threads/{root}/unsettle");
+        assert_eq!(post(&settle, &reader_token, Value::Null).await.unwrap().status(), 403);
+        assert_eq!(post(&settle, &author_token, Value::Null).await.unwrap().status(), 200);
+        let head = s.board.engine.head();
+        assert_eq!(post(&settle, &author_token, Value::Null).await.unwrap().status(), 200);
+        assert_eq!(s.board.engine.head(), head);
+        assert_eq!(post(&unsettle, &reader_token, Value::Null).await.unwrap().status(), 403);
+        for token in [&author_token[..], &reader_token, "server-token"] {
+            let response = post("/messages", token, json!({ "re": root, "text": "Reply" })).await.unwrap();
+            assert_eq!(response.status(), 409);
+            assert_eq!(response.json::<Value>().await.unwrap()["error"]["code"], "thread_settled");
+        }
+        assert_eq!(post(&unsettle, "server-token", Value::Null).await.unwrap().status(), 200);
+        assert_eq!(post(&settle, "server-token", Value::Null).await.unwrap().status(), 200);
+        assert_eq!(post(&unsettle, &author_token, Value::Null).await.unwrap().status(), 200);
+        assert_eq!(post("/messages", &reader_token, json!({ "re": root, "text": "Reply" })).await.unwrap().status(), 201);
     }
 
     /// Board's own conformance kit, run whole. A skip is a hosted feature or a GitHub/project

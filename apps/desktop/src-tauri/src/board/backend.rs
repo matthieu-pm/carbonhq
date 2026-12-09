@@ -222,6 +222,8 @@ pub(crate) trait Board: Send + Sync {
     async fn post(&self, channel: &str, text: &str, labels: &BTreeMap<String, String>, key: &str) -> Result<Message>;
     /// A reply in the thread of `id`. The key makes a retried reply post once.
     async fn reply(&self, id: &str, text: &str, key: &str) -> Result<Message>;
+    /// Rewrites a message this profile wrote.
+    async fn edit(&self, id: &str, text: &str) -> Result<()>;
     /// The whole thread of any message in it, root first.
     #[allow(dead_code)]
     async fn thread(&self, id: &str) -> Result<Thread>;
@@ -394,6 +396,11 @@ impl Board for Native {
     async fn reply(&self, id: &str, text: &str, key: &str) -> Result<Message> {
         let body = json!({ "re": id, "text": text, "id": key });
         read(self.engine.post(&self.caller, &body).map_err(refused)?["message"].take())
+    }
+
+    async fn edit(&self, id: &str, text: &str) -> Result<()> {
+        self.engine.edit(&self.caller, id, &json!({ "text": text })).map_err(refused)?;
+        Ok(())
     }
 
     async fn thread(&self, id: &str) -> Result<Thread> {

@@ -160,11 +160,12 @@ function activity(thread: BoardThread) {
 mockIPC((command, input) => {
   if (command !== "server_invoke" || !input || !("cmd" in input)) return;
   const items = chosenFixture === "empty" ? [] : threads.map(({ root, replies }) => ({
-    root: { ...root, unread: chosenFixture !== "read" && root.unread },
-    replies: replies.map(post => ({ ...post, unread: chosenFixture !== "read" && post.unread })),
+    root: { ...root, unread: !root.settled && chosenFixture !== "read" && root.unread },
+    replies: replies.map(post => ({ ...post, unread: !root.settled && chosenFixture !== "read" && post.unread })),
   }));
   const allMentions = items.flatMap(({ root, replies }) => [root, ...replies]).filter(post => post.text.includes("@matthieu"));
-  const cards = items.filter(({ root }) => root.id === docs.id || root.id === build.id).sort((a, b) => activity(b) - activity(a));
+  const active = items.filter(({ root }) => !root.settled);
+  const cards = active.filter(({ root }) => root.id === docs.id || root.id === build.id);
   const params = "args" in input && input.args && typeof input.args === "object" ? input.args : {};
 
   switch (input.cmd) {
@@ -173,7 +174,7 @@ mockIPC((command, input) => {
         state: "on",
         channels,
         counts: {
-          inbox: items.filter(({ root }) => root.unread).length,
+          inbox: active.filter(({ root }) => root.unread).length,
           threads: cards.filter(({ root }) => root.unread).length,
           mentions: allMentions.filter(post => post.unread).length,
           tasks: items.filter(({ root }) => root.task).length,
@@ -184,21 +185,33 @@ mockIPC((command, input) => {
         ? Number(/^fixture:(\d+)$/.exec(params.cursor)?.[1]) : 0;
       if (!Number.isSafeInteger(start)) throw new Error("That Inbox cursor is invalid.");
       const end = start + 50;
-      const rows = [...items]
+      const rows = [...active]
         .sort((a, b) => Number(b.root.unread) - Number(a.root.unread) || activity(b) - activity(a))
         // Repeat the boundary row to exercise deduplication in the view.
         .slice(Math.max(0, start - 1), end)
         .map(({ root, replies }) => ({ root, latest: replies.at(-1) }));
-      return { rows, cursor: items.length > end ? `fixture:${end}` : undefined };
+      return { rows, cursor: active.length > end ? `fixture:${end}` : undefined };
     }
-    case "board_threads":
-      return cards.map(({ root, replies }) => ({ root, latest: replies.slice(-1), hidden: Math.max(0, replies.length - 1) }));
+    case "board_threads": {
+      const shown = "settled" in params && params.settled ? items.filter(({ root }) => root.settled) : cards;
+      return shown.sort((a, b) => activity(b) - activity(a))
+        .map(({ root, replies }) => ({ root, latest: replies.slice(-1), hidden: Math.max(0, replies.length - 1) }));
+    }
     case "board_mentions":
       return allMentions;
     case "board_thread": {
       const thread = items.find(({ root }) => "id" in params && params.id === root.id);
       if (!thread) throw new Error("That thread is unavailable.");
       return thread;
+    }
+    case "board_set_thread_settled": {
+      if (!("id" in params && "settled" in params && typeof params.settled === "boolean")) return;
+      const { id, settled } = params;
+      const target = threads.find(({ root }) => root.id === id);
+      if (!target) throw new Error("That thread is unavailable.");
+      threads = threads.map(entry => entry === target ? { ...entry, root: { ...entry.root, settled } } : entry);
+      relay(target.root.channel);
+      return null;
     }
     case "board_mark_read": {
       const thread = threads.find(({ root }) => "threadId" in params && params.threadId === root.id);
@@ -219,6 +232,7 @@ mockIPC((command, input) => {
       }
       const thread = threads.find(({ root }) => root.id === params.id);
       if (!thread) throw new Error("That thread is unavailable.");
+      if (thread.root.settled) throw new Error("Unsettle this thread before replying.");
       const { root } = thread;
       const message = post(String(nextId++), root.channel, matt, params.text, 0, { re: root.id });
       threads = threads.map(entry => entry === thread ? {

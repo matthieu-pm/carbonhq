@@ -10,7 +10,9 @@ export type PagePlace =
   | { page: "atoms"; sessionId: string | null }
   | { page: "design-spaces" | "design-issues" }
   | { page: "canvas"; location: CanvasLocation; file: CanvasFile | null };
-export type Place = PagePlace | { page: "settings"; tab: SettingsTab; returnTo: PagePlace };
+export type Place = PagePlace
+  | { page: "settings"; tab: SettingsTab; returnTo: PagePlace }
+  | { page: "profile"; returnTo: PagePlace };
 
 export type NavHistory = { stack: Place[]; index: number };
 
