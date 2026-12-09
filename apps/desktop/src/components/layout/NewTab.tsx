@@ -79,11 +79,12 @@ export default function NewTab({ context, active, cwd, tools, openFile, openUrl,
 }) {
   const { layout, set, reset } = useNewTabLayout(context);
   const available = tools.map((t) => t.tool);
+  const toolLabel = (tool: NewTabTool) => context === "board" && tool === "design" ? "Canvas" : NEW_TAB_LABELS[tool];
   const [failure, setFailure] = useState<string | null>(null);
   const openTool = (tool: NewTabTool) => {
     setFailure(null);
     void tools.find((t) => t.tool === tool)?.open()
-      ?.catch((reason) => setFailure(`Couldn't open ${NEW_TAB_LABELS[tool]}: ${String(reason)}`));
+      ?.catch((reason) => setFailure(`Couldn't open ${toolLabel(tool)}: ${String(reason)}`));
   };
   const pinned = pinnedTools(layout, available);
   const menu = menuTools(layout, available);
@@ -229,14 +230,14 @@ export default function NewTab({ context, active, cwd, tools, openFile, openUrl,
                       className="group/row"
                     >
                       <NewTabToolIcon tool={tool} />
-                      <span>{NEW_TAB_LABELS[tool]}</span>
+                      <span>{toolLabel(tool)}</span>
                       {on && <span className="sr-only">, pinned</span>}
                       <span className="ml-auto flex items-center gap-1.5">
                         {shortcut && <ShortcutKeys ids={[shortcut]} className="shrink-0" />}
                         <button
                           type="button"
                           tabIndex={-1}
-                          aria-label={on ? `Unpin ${NEW_TAB_LABELS[tool]}` : `Pin ${NEW_TAB_LABELS[tool]}`}
+                          aria-label={on ? `Unpin ${toolLabel(tool)}` : `Pin ${toolLabel(tool)}`}
                           aria-pressed={on}
                           // Pointerdown reaches the row, or Radix turns the pointerup
                           // into a click on it and opens the tool too.
@@ -278,7 +279,7 @@ export default function NewTab({ context, active, cwd, tools, openFile, openUrl,
                     className="flex h-22 w-full cursor-pointer flex-col items-start justify-between rounded-xl bg-foreground/5 p-4 text-left text-ui font-medium text-foreground transition-colors outline-none hover:bg-foreground/8 focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
                     <NewTabToolIcon tool={tool} className="size-4 shrink-0 text-muted-foreground" />
-                    {NEW_TAB_LABELS[tool]}
+                    {toolLabel(tool)}
                   </button>
                 </li>
               ))}
@@ -301,7 +302,7 @@ export default function NewTab({ context, active, cwd, tools, openFile, openUrl,
           <ul className="-mx-1 flex flex-col">
             {menu.map((tool, i) => {
               const on = layout.pinned.includes(tool);
-              const label = NEW_TAB_LABELS[tool];
+              const label = toolLabel(tool);
               return (
                 <li key={tool} className="flex h-9 items-center gap-2 rounded-md px-1">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-ui">

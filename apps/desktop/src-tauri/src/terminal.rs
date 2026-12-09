@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 const HISTORY: usize = 512 * 1024;
 const CHUNK: usize = 32 * 1024;
+const BOARD_WORKSPACE: &str = "board-workspace";
 static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static TABS: LazyLock<Mutex<Vec<Arc<Tab>>>> = LazyLock::new(Mutex::default);
 
@@ -82,9 +84,9 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 impl Tab {
-    fn spawn(info: TabInfo, owner: Uuid, session: String, cwd: &str) -> Result<Arc<Self>> {
+    fn spawn(info: TabInfo, owner: Uuid, session: String, cwd: &Path) -> Result<Arc<Self>> {
         ensure!(
-            std::path::Path::new(cwd).is_dir(),
+            cwd.is_dir(),
             "The session working directory is unavailable."
         );
         let pair = native_pty_system().openpty(size(80, 24))?;
@@ -157,9 +159,15 @@ pub(crate) async fn open(
 ) -> Result<Vec<TabInfo>, crate::Fail> {
     let _opening = crate::session::Sending::enter().await;
     let _lifecycle = LIFECYCLE.lock().await;
-    let row = crate::store::get_session_index_item(&session)
-        .await?
-        .context("Session no longer exists.")?;
+    let cwd = if session == BOARD_WORKSPACE {
+        std::env::home_dir().context("Your home directory is unavailable.")?
+    } else {
+        crate::store::get_session_index_item(&session)
+            .await?
+            .context("Session no longer exists.")?
+            .cwd
+            .into()
+    };
     tokio::task::spawn_blocking(move || {
         let mut tabs = TABS.lock().unwrap();
         let mut list: Vec<_> = tabs
@@ -172,7 +180,7 @@ pub(crate) async fn open(
                 id,
                 number: list.last().map_or(1, |t| t.number + 1),
             };
-            tabs.push(Tab::spawn(info.clone(), owner, session, &row.cwd)?);
+            tabs.push(Tab::spawn(info.clone(), owner, session, &cwd)?);
             list.push(info);
         }
         Ok::<_, anyhow::Error>(list)
@@ -290,11 +298,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn board_terminal_opens_without_a_chat_session() {
+        let owner = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let tabs = open(owner, BOARD_WORKSPACE.into(), id, true).await.unwrap();
+        close(move |tab| tab.owner == owner && tab.id == id)
+            .await
+            .unwrap();
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].id, id);
+    }
+
+    #[tokio::test]
     async fn pty_input_output_resize_and_close_are_scoped_to_the_owner_and_session() {
         let owner = Uuid::new_v4();
         let id = Uuid::new_v4();
         let session = id.to_string();
-        let tab = Tab::spawn(TabInfo { id, number: 1 }, owner, session.clone(), "/").unwrap();
+        let tab = Tab::spawn(
+            TabInfo { id, number: 1 },
+            owner,
+            session.clone(),
+            Path::new("/"),
+        )
+        .unwrap();
         TABS.lock().unwrap().push(tab);
         assert!(find(Uuid::new_v4(), &session, id).is_err());
         assert!(find(owner, "other", id).is_err());

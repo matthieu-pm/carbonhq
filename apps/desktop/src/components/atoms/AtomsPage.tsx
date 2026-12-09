@@ -34,6 +34,9 @@ import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type At
 
 export type AtomsPageProps = {
   sidebarCollapsed: boolean;
+  boardSections?: ReactNode;
+  boardAtomUnread?: ReadonlySet<string>;
+  boardCurrentAtomId?: string;
   detailsOpen: boolean;
   onToggleDetails: () => void;
   /// Moves an Atom within or between the favorites grid and the list,
@@ -85,11 +88,13 @@ function rosterOf(props: AtomsPageProps) {
 /// The Atoms page: the list, the selected Atom's chat, and its panel. A task
 /// tab hides the page and shows the task in the session column, with the list
 /// (`AtomList`) as that column's sidebar.
-export default function AtomsPage({ active = true, fullView = false, mainHost, ...props }: AtomsPageProps & {
+export default function AtomsPage({ active = true, fullView = false, mainHost, boardBody, boardActive = false, ...props }: AtomsPageProps & {
   /// A task tab has its own docked list while this one is hidden.
   active?: boolean;
   fullView?: boolean;
   mainHost?: Ref<HTMLDivElement>;
+  boardBody?: ReactNode;
+  boardActive?: boolean;
 }) {
   const { inventory, error, selectedId } = props;
   const selected = rosterOf(props).find((row) => row.atom.id === selectedId);
@@ -98,15 +103,17 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, .
     <main aria-label="Atoms" className="flex min-w-0 flex-1">
       <SlidingSidebar open={!props.sidebarCollapsed} ready>
         <SidebarFrame>
-          <AtomList {...props} currentId={selectedId} active={active} />
+          <AtomList {...props} currentId={props.boardCurrentAtomId ?? selectedId} active={active} />
         </SidebarFrame>
       </SlidingSidebar>
       <div className="content-backdrop relative flex min-w-0 flex-1 flex-col">
         <div ref={mainHost} className={cn("flex min-h-0 min-w-0 flex-col overflow-hidden", fullView && "flex-1")} />
-        {error && !inventory ? (
+        {boardBody}
+        {selected ? (
+          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence}
+            visible={!fullView && !boardActive && !boardBody} suspended={boardActive || !!boardBody} />
+        ) : !boardBody && (error && !inventory ? (
           <p role="alert" className="m-auto max-w-sm text-center text-ui text-destructive">{error}</p>
-        ) : selected ? (
-          <AtomView key={selected.atom.id} {...props} atom={selected.atom} childTasks={selected.tasks} presence={selected.presence} visible={!fullView} />
         ) : inventory && !inventory.atoms.length ? (
           <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
             <p className="text-ui text-muted-foreground">
@@ -114,7 +121,7 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, .
             </p>
             <Button size="sm" onClick={() => setCreating(true)}><Plus />New Atom</Button>
           </div>
-        ) : null}
+        ) : null)}
       </div>
       {creating && (
         <NewAtomDialog
@@ -206,6 +213,8 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
   function entry({ atom: item, presence, needs }: typeof roster[number], pinned: boolean) {
     const up = stepMove(shown, item.id, -1);
     const down = stepMove(shown, item.id, 1);
+    const boardUnread = props.boardAtomUnread?.has(item.id);
+    const attention = needs || boardUnread;
     return (
       <li key={item.id} className={cn("group/atom relative min-w-0", drag?.atom.id === item.id && "atom-dragging", landed === item.id && "atom-landed")}>
         <ContextMenu>
@@ -215,12 +224,13 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
               onPointerDown={(e) => start(e, item)} onClick={() => onSelect(item.id)}>
               <span className="relative flex shrink-0">
                 <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
-                {needs && <span aria-label="Needs you" className="atom-attention" />}
+                {attention && (pinned || !props.boardSections) && <span aria-label="Needs you" className="atom-attention" />}
               </span>
               <span className="min-w-0">
                 <span className="block truncate">{item.name}</span>
                 {!pinned && <span className="block truncate text-xs text-muted-foreground">{props.preview?.(item.sessionId) || item.role || AGENT_NAMES[item.harness]}</span>}
               </span>
+              {!pinned && props.boardSections && attention && <span aria-label={boardUnread ? "Unread Board channel" : "Needs you"} className="board-unread board-atom-row-mark" />}
             </button>
           </ContextMenuTrigger>
           {/* Focus is put back by `commit`, on the Atom's new place; Radix's own
@@ -284,6 +294,7 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
         </>}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {props.boardSections}
         {(pinned.length > 0 || (drag && !drag.atom.favorite)) && (
           <ul aria-label="Favorite Atoms" className={cn("atom-favorites", !pinned.length && "atom-zone-empty")} {...zone(true)}>
             {pinned.map(row => entry(row, true))}
@@ -345,8 +356,8 @@ function titleIfTruncated(event: React.PointerEvent<HTMLElement>) {
   else el.removeAttribute("title");
 }
 
-function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: AtomsPageProps & {
-  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; visible: boolean;
+function AtomView({ atom, childTasks: tasks, presence, visible, suspended, ...props }: AtomsPageProps & {
+  atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; visible: boolean; suspended: boolean;
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
@@ -394,7 +405,7 @@ function AtomView({ atom, childTasks: tasks, presence, visible, ...props }: Atom
       </section>
       {/* One composer at a time: off Chat it moves into the floating card,
           inside the same conversation context, so its draft carries over. */}
-      {!visible && props.floating?.(atom)}
+      {!visible && !suspended && props.floating?.(atom)}
     </AtomConversation>
   );
 }
