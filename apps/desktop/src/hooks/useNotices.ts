@@ -36,7 +36,10 @@ export type NoticeKind =
   | "issue-failed"
   // ⌘S emptied the composer, so this says where the text went. Its subject is
   // the draft's id, not a session.
-  | "draft-saved";
+  | "draft-saved"
+  // A ⌘- or middle-click on an Atoms page link that leaves the page, which no
+  // background tab can show. Its subject is a fixed key, not a session.
+  | "link-refused";
 
 /// How long each kind stays on screen. Read by the card to time its own progress
 /// bar, which is also what dismisses it — see [NoticeStack](../components/NoticeStack.tsx).
@@ -61,6 +64,7 @@ export const NOTICE_TTL_MS: Record<NoticeKind, number> = {
   "issue-failed": 15_000,
   // Confirms a key the reader just pressed, with the row already in the sidebar.
   "draft-saved": 4_000,
+  "link-refused": 6_000,
 };
 
 /// One in-app notice — something happened in a session the reader was not

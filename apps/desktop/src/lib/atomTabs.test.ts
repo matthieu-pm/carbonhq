@@ -8,6 +8,7 @@ import {
   coerceAtomsTabs,
   editAtomsTabs,
   follow,
+  land,
   forgetAtomsTabs,
   giveBack,
   initialTabs,
@@ -19,12 +20,15 @@ import {
   readAtomsTabs,
   reorderRow,
   returnsToLoan,
+  sessionDestination,
   sessionTabsPlace,
   settle,
   settleLoan,
   stepTab,
   tabShowing,
+  viewKey,
   viewOf,
+  type AtomsClick,
   type AtomsTabsState,
   type AtomsView,
 } from "./atomTabs";
@@ -156,32 +160,74 @@ describe("a Board thread", () => {
 
 describe("a link resolved after its click", () => {
   // Open run looks the run up before it can go anywhere; meanwhile the reader
-  // lights another tab. The click was taken before the lookup.
+  // may light another tab, close this one, open Settings or leave the page.
+  // The click, tab and view were taken before the lookup.
   // Two tabs, the first lit: an Atom's chat, then an Inbox tab "b".
   const twoTabs = () => { const s = openTab(go(initialTabs(), atom("a")), ATOMS_INBOX, false, "b"); return activate(s, s.tabs[0].id); };
-
-  it("lands in the tab it was clicked in, leaving the lit one alone", () => {
-    const start = twoTabs();
-    const click = { newTab: false, tab: start.active };
-    const later = follow(activate(start, "b"), task("t", "a"), click);
-    expect(later.active).toBe("b");
-    expect(activeView(later)).toEqual(ATOMS_INBOX);
-    expect(viewOf(later.tabs[0])).toEqual(task("t", "a"));
+  const clickIn = (s: AtomsTabsState, newTab = false): AtomsClick => ({ newTab, tab: s.active, at: viewKey(activeView(s)) });
+  // A run's session as the routing sees it: "atom-chat" is Atom a's own
+  // chat, "live" an active task of Atom a, anything else settled or gone.
+  const run = (sessionId?: string) => sessionDestination(sessionId, {
+    atomChat: (id) => (id === "atom-chat" ? "a" : undefined),
+    active: (id) => id === "live",
+    atomOf: () => "a",
   });
 
-  it("opens a ⌘- or middle-clicked one behind the tab it was clicked in", () => {
+  it("resolves a run to an Atom's chat, a task, a settled session or Automations", () => {
+    expect(run("atom-chat")).toEqual({ kind: "view", view: atom("a") });
+    expect(run("live")).toEqual({ kind: "view", view: task("live", "a") });
+    expect(run("settled")).toEqual({ kind: "away", to: "session", sessionId: "settled" });
+    expect(run(undefined)).toEqual({ kind: "away", to: "automations" });
+  });
+
+  it("lands a task in the tab it was clicked in, leaving the lit one alone", () => {
     const start = twoTabs();
-    const click = { newTab: true, tab: start.active };
-    const later = follow(activate(start, "b"), task("t", "a"), click);
-    expect(later.active).toBe("b");
-    expect(later.tabs.map((t) => viewOf(t))).toEqual([atom("a"), task("t", "a"), ATOMS_INBOX]);
+    const later = land(activate(start, "b"), run("live"), clickIn(start), true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.active).toBe("b");
+    expect(activeView(later.state)).toEqual(ATOMS_INBOX);
+    expect(viewOf(later.state.tabs[0])).toEqual(task("live", "a"));
+  });
+
+  it("opens a ⌘- or middle-clicked task behind the tab it was clicked in", () => {
+    const start = twoTabs();
+    const later = land(activate(start, "b"), run("live"), clickIn(start, true), true);
+    if (later.kind !== "tabs") throw new Error(later.kind);
+    expect(later.state.active).toBe("b");
+    expect(later.state.tabs.map((t) => viewOf(t))).toEqual([atom("a"), task("live", "a"), ATOMS_INBOX]);
+  });
+
+  it("leaves the page for a settled session or Automations only while the reader is where they clicked", () => {
+    const s = twoTabs();
+    expect(land(s, run("settled"), clickIn(s), true)).toEqual({ kind: "away", to: "session", sessionId: "settled" });
+    expect(land(s, run(undefined), clickIn(s), true)).toEqual({ kind: "away", to: "automations" });
+  });
+
+  it("never takes over the page once the reader moved on", () => {
+    const s = twoTabs();
+    const click = clickIn(s);
+    for (const to of [run("settled"), run(undefined)]) {
+      // Another tab lit, the tab moved elsewhere, the tab closed, Settings or another page up.
+      expect(land(activate(s, "b"), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(go(s, atom("c")), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(closeTab(s, s.active), to, click, true)).toEqual({ kind: "stale" });
+      expect(land(s, to, click, false)).toEqual({ kind: "stale" });
+    }
+  });
+
+  it("refuses a ⌘- or middle-click that would leave the page, wherever the reader is", () => {
+    const s = twoTabs();
+    for (const to of [run("settled"), run(undefined)]) {
+      expect(land(s, to, clickIn(s, true), true)).toEqual({ kind: "refused" });
+      expect(land(activate(s, "b"), to, clickIn(s, true), false)).toEqual({ kind: "refused" });
+    }
   });
 
   it("goes nowhere when its tab was closed, and never opens a second tab on one task", () => {
     const s = twoTabs();
-    expect(follow(s, task("t"), { newTab: false, tab: "gone" })).toBe(s);
+    expect(follow(s, task("t"), { newTab: false, tab: "gone", at: "" })).toBe(s);
     const shown = openTab(s, task("t"), true, "t");
-    expect(follow(shown, task("t"), { newTab: true, tab: "b" })).toBe(shown);
+    expect(follow(shown, task("t"), { newTab: true, tab: "b", at: "" })).toBe(shown);
   });
 });
 

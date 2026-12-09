@@ -150,9 +150,54 @@ export function tabShowing(state: AtomsTabsState, view: AtomsView): AtomsTab | n
 }
 
 /// A click on the Atoms page, read while it is handled: whether it asked for a
-/// new tab, and which tab it was made in. Taken before anything async, so a
-/// link resolved later still lands where it was clicked.
-export type AtomsClick = { newTab: boolean; tab: string };
+/// new tab, which tab it was made in and what that tab showed (`viewKey`).
+/// Taken before anything async, so a link resolved later still lands where it
+/// was clicked.
+export type AtomsClick = { newTab: boolean; tab: string; at: string };
+
+/// Where a link clicked on the Atoms page goes: a view a tab can show, or a
+/// page the Atoms page has to give way to — a session off the active list, or
+/// Automations for a run with no session.
+export type AtomsDestination =
+  | { kind: "view"; view: AtomsView }
+  | { kind: "away"; to: "automations" }
+  | { kind: "away"; to: "session"; sessionId: string };
+
+/// The destination of a session link, or of a run by its session. `atomChat`
+/// names the Atom whose own chat a session is, `active` says a task can have
+/// a tab, and `atomOf` names the Atom a task goes with.
+export function sessionDestination(sessionId: string | undefined, look: {
+  atomChat: (sessionId: string) => string | undefined;
+  active: (sessionId: string) => boolean;
+  atomOf: (sessionId: string) => string | undefined;
+}): AtomsDestination {
+  if (!sessionId) return { kind: "away", to: "automations" };
+  const chat = look.atomChat(sessionId);
+  if (chat) return { kind: "view", view: { kind: "atom", atomId: chat } };
+  if (!look.active(sessionId)) return { kind: "away", to: "session", sessionId };
+  const atomId = look.atomOf(sessionId);
+  return { kind: "view", view: { kind: "task", sessionId, ...(atomId ? { atomId } : {}) } };
+}
+
+/// What following a link does once its destination is known.
+export type AtomsLanding =
+  | { kind: "tabs"; state: AtomsTabsState }
+  | Extract<AtomsDestination, { kind: "away" }>
+  /// ⌘- or middle-clicked, but no background tab can show it.
+  | { kind: "refused" }
+  /// It would leave the page, but the reader is no longer where they clicked.
+  | { kind: "stale" };
+
+/// A view goes through `follow`, which never touches the page on screen. A
+/// page elsewhere replaces the whole screen, so it is taken only on a plain
+/// click whose tab is still lit, still on the view it was clicked from, with
+/// the Atoms page still up (`shown`: open, and Settings not over it).
+export function land(state: AtomsTabsState, to: AtomsDestination, click: AtomsClick, shown: boolean): AtomsLanding {
+  if (to.kind === "view") return { kind: "tabs", state: follow(state, to.view, click) };
+  if (click.newTab) return { kind: "refused" };
+  const still = shown && state.active === click.tab && viewKey(activeView(state)) === click.at;
+  return still ? to : { kind: "stale" };
+}
 
 /// Follows a link clicked as `click` says: its own tab in the background, or
 /// the tab it was clicked in, lit or not by now. A task has one tab at most —

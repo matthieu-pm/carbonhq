@@ -60,6 +60,7 @@ const ACTION: Record<NoticeKind, string> = {
   // honestly offer is taking the card away.
   "issue-failed": "Dismiss",
   "draft-saved": "View",
+  "link-refused": "Dismiss",
 };
 
 /// The kinds that go somewhere when taken. Everything else is read and
@@ -92,6 +93,7 @@ const BAR: Record<NoticeKind, string> = {
   // There is no rail mark to match here at all — no session is involved.
   "issue-failed": "bg-destructive/70",
   "draft-saved": "bg-muted-foreground/40",
+  "link-refused": "bg-muted-foreground/40",
 };
 
 /// How long the card lingers after its work is done, to say so. Long enough to

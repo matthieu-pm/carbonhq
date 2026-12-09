@@ -143,7 +143,7 @@ import type { Inventory as AutomationInventory } from "@/components/automations/
 
 import { showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, follow as followAtoms, openTab as openAtomsTabIn, readAtomsTabs, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
+import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
@@ -685,13 +685,28 @@ function App() {
   };
   /// The click being handled, as the Atoms tabs need it. Read before any
   /// `await`: past one the intent is gone and the lit tab may have changed.
-  const atomsClick = (): AtomsClick => ({ newTab: wantsNewTab(), tab: readAtomsTabs().active });
-  /// Moves the tab clicked in to `view`, or on ⌘-click and middle-click opens
-  /// it in a tab of its own behind that one, as a browser's link does.
-  const goAtoms = (view: AtomsView, click = atomsClick()) => {
-    if (!click.newTab && click.tab === readAtomsTabs().active) clearBoardSelection();
-    editAtomsTabs((s) => followAtoms(s, view, click));
+  const atomsClick = (): AtomsClick => {
+    const s = readAtomsTabs();
+    return { newTab: wantsNewTab(), tab: s.active, at: atomsViewKey(activeAtomsView(s)) };
   };
+  /// Follows a link clicked on the Atoms page (`land`): into the tab clicked
+  /// in, a tab of its own behind it on ⌘-click and middle-click, or off the
+  /// page when it leads elsewhere and the reader is still where they clicked.
+  const landAtoms = (to: AtomsDestination, click: AtomsClick) => {
+    const state = readAtomsTabs();
+    const landing = landAtomsLink(state, to, click, atomsShown.current);
+    if (landing.kind === "tabs") {
+      if (!click.newTab && click.tab === state.active) clearBoardSelection();
+      editAtomsTabs(() => landing.state);
+    } else if (landing.kind === "away") {
+      if (landing.to === "automations") openAutomations();
+      else goToSession(() => void selectAndLeaveCrew(landing.sessionId));
+    } else if (landing.kind === "refused") {
+      pushNotice({ sessionId: "atoms-link", kind: "link-refused", label: "Can’t open in a new tab",
+        detail: "This opens outside Atoms. Click it without ⌘ to go there." });
+    }
+  };
+  const goAtoms = (view: AtomsView, click = atomsClick()) => landAtoms({ kind: "view", view }, click);
   const pickBoard = (route: BoardRoute) => {
     refreshBoard();
     goAtoms({ kind: "board", route });
@@ -813,6 +828,9 @@ function App() {
   // reopening the app into them would be the app remembering the wrong half of
   // a session.
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Read by a link resolved after its click, when this render's values are old.
+  const atomsShown = useRef(false);
+  atomsShown.current = atomsOpen && !settingsOpen;
   const canvasLibrary = useCanvasLibrary(spaceProjects, canvasHome && !settingsOpen);
   const canvasEditorOpen = canvasHome && !settingsOpen && !!canvasLibrary.active;
   const canvasFile = canvasLibrary.active;
@@ -1507,17 +1525,16 @@ function App() {
   /// anything else as the task's own view, in the lit tab or, on ⌘-click, a
   /// new one. A session off the active list — settled, or not read yet —
   /// opens in the Tasks view as before.
-  const openInAtoms = (sessionId: string, click = atomsClick()) => {
-    const atom = atoms.inventory?.atoms.find((a) => a.sessionId === sessionId);
-    if (atom) return pickAtom(atom.id, click);
-    if (!atomItems.some((i) => i.sessionId === sessionId && !i.archived)) {
-      return goToSession(() => void selectAndLeaveCrew(sessionId));
-    }
-    // Its Atom's; one no Atom started goes with the Atom on screen.
-    const from = readAtomsTabs().tabs.find((t) => t.id === click.tab);
-    const atomId = ownerAtom(sessionId)?.id ?? atomOfView(from ? viewOf(from) : atomsView);
-    goAtoms({ kind: "task", sessionId, ...(atomId ? { atomId } : {}) }, click);
-  };
+  const sessionInAtoms = (sessionId: string | undefined, click: AtomsClick) => sessionDestination(sessionId, {
+    atomChat: (id) => atoms.inventory?.atoms.find((a) => a.sessionId === id)?.id,
+    active: (id) => atomItems.some((i) => i.sessionId === id && !i.archived),
+    // Its Atom's; one no Atom started goes with the Atom it was clicked from.
+    atomOf: (id) => {
+      const from = readAtomsTabs().tabs.find((t) => t.id === click.tab);
+      return ownerAtom(id)?.id ?? atomOfView(from ? viewOf(from) : atomsView);
+    },
+  });
+  const openInAtoms = (sessionId: string, click = atomsClick()) => landAtoms(sessionInAtoms(sessionId, click), click);
   /// Lights another Atoms tab; the effect below gives a task its column.
   const switchAtomsTab = (id: string) => {
     if (id === atomsTabs.active) return;
@@ -3975,8 +3992,7 @@ function App() {
       const click = atomsClick();
       void invoke<AutomationInventory>("list_automations", {}, LOCAL).then(({ runs }) => {
         const run = runs.find((entry) => entry.id === link.target);
-        if (run?.sessionId) openInAtoms(run.sessionId, click);
-        else openAutomations();
+        landAtoms(sessionInAtoms(run?.sessionId ?? undefined, click), click);
       }).catch((error) => console.error("Couldn’t open Board run", error));
       return;
     }
