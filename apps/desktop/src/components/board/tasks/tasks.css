@@ -355,18 +355,19 @@
     gap: 10px;
 }
 
-.board-task-history li {
+/* Direct children: a history message's own Markdown lists keep list layout. */
+.board-task-history > li {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: start;
     gap: 12px;
 }
 
-.board-task-history li > svg {
+.board-task-history > li > svg {
     margin-top: 2px;
 }
 
-.board-task-history time {
+.board-task-history > li > time {
     color: var(--muted-foreground);
 }
 

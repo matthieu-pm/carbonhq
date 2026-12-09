@@ -792,7 +792,10 @@ export function browserHistory(sessionId: string): Promise<BrowserVisit[]> {
 /// or kept it in a session's history. A site's `<link rel="icon">` can name
 /// any path, and only a loaded page says which; Carbon never fetches a page
 /// to find out, so a site it has not shown has no entry here.
+/// Live tabs and history are kept apart: a tab is the site's icon now, and a
+/// history read resolving after it must never put an older icon back.
 const icons = new Map<string, string>();
+const historyIcons = new Map<string, string>();
 const iconHistories = new Set<string>();
 
 function originOf(url: string): string | null {
@@ -804,11 +807,24 @@ function originOf(url: string): string | null {
   }
 }
 
-/// Oldest first, so the newest page of a site sets its icon.
+function declared(page: { url: string; favicon: string }): [string, string] | null {
+  const origin = originOf(page.url);
+  return origin && page.favicon && !/^data:[^,]*,$/.test(page.favicon) ? [origin, page.favicon] : null;
+}
+
+/// Open tabs, so the newest report of a site sets its icon.
 function learnIcons(pages: readonly { url: string; favicon: string }[]) {
-  for (const { url, favicon } of pages) {
-    const origin = originOf(url);
-    if (origin && favicon && !/^data:[^,]*,$/.test(favicon)) icons.set(origin, favicon);
+  for (const page of pages) {
+    const icon = declared(page);
+    if (icon) icons.set(...icon);
+  }
+}
+
+/// A history read, newest first, so a site's newest visit sets its icon.
+function learnHistoryIcons(visits: readonly { url: string; favicon: string }[]) {
+  for (const visit of visits) {
+    const icon = declared(visit);
+    if (icon && !historyIcons.has(icon[0])) historyIcons.set(...icon);
   }
 }
 
@@ -821,19 +837,20 @@ export function useKnownFavicon(url: string, historySession?: string): string | 
     if (!historySession || iconHistories.has(historySession)) return;
     iconHistories.add(historySession);
     void browserHistory(historySession).then((visits) => {
-      learnIcons([...visits].reverse());
+      learnHistoryIcons(visits);
       notify();
     });
   }, [historySession]);
   const origin = originOf(url);
-  return useSyncExternalStore(subscribe, () => (origin ? icons.get(origin) ?? null : null));
+  return useSyncExternalStore(subscribe, () => (origin ? icons.get(origin) ?? historyIcons.get(origin) ?? null : null));
 }
 
-/// Test seam: what a tab or a visit taught, and nothing else.
-export function resetKnownFavicons(pages: readonly { url: string; favicon: string }[] = []) {
+/// Test seam: what open tabs taught, and nothing else.
+export function resetKnownFavicons(tabs: readonly { url: string; favicon: string }[] = []) {
   icons.clear();
+  historyIcons.clear();
   iconHistories.clear();
-  learnIcons(pages);
+  learnIcons(tabs);
   notify();
 }
 

@@ -151,3 +151,22 @@ it("learns declared icons from the Board Browser's history", async () => {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   expect(markOf(anchor)?.getAttribute("src")).toBe("https://alt.example/assets/newest.svg");
 });
+
+it("keeps a live tab's icon when a slower Board history read lands with an older one", async () => {
+  let loadHistory!: (visits: unknown[]) => void;
+  vi.mocked(invoke).mockImplementation(async (command: string) => command === "browser_history"
+    ? new Promise((resolve) => { loadHistory = resolve; })
+    : []);
+  resetKnownFavicons([{ url: "https://fresh.example/current", favicon: "https://fresh.example/fresh.svg" }]);
+  const [fresh, other] = await render(() => {}, "https://fresh.example/docs and https://history.example/a");
+  expect(markOf(fresh)?.getAttribute("src")).toBe("https://fresh.example/fresh.svg");
+  expect(markOf(other)?.getAttribute("src")).toBe("https://history.example/favicon.ico");
+  await act(async () => loadHistory([
+    { url: "https://history.example/new", title: "", favicon: "https://history.example/new.svg", visits: 1, last: 3 },
+    { url: "https://fresh.example/previous", title: "", favicon: "https://fresh.example/old.svg", visits: 1, last: 2 },
+    { url: "https://history.example/old", title: "", favicon: "https://history.example/old.svg", visits: 1, last: 1 },
+  ]));
+  // History fills only the origin no tab speaks for, with its newest visit.
+  expect(markOf(fresh)?.getAttribute("src")).toBe("https://fresh.example/fresh.svg");
+  expect(markOf(other)?.getAttribute("src")).toBe("https://history.example/new.svg");
+});

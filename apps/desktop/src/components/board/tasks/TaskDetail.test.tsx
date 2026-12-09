@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -54,10 +56,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function render(onOpenLink: (link: BoardLink) => void, task = TASK) {
+async function render(onOpenLink: (link: BoardLink) => void, task = TASK, history = HISTORY) {
   await act(async () => root.render(<TooltipProvider>
     <TaskDetail task={task} tasks={new Map()} looks={new Map()} now={Date.parse("2026-12-09T18:00:00Z")}
-      history={HISTORY} onClose={() => {}} onSelectTask={() => {}} onAction={async () => {}} onOpenLink={onOpenLink} />
+      history={history} onClose={() => {}} onSelectTask={() => {}} onAction={async () => {}} onOpenLink={onOpenLink} />
   </TooltipProvider>));
   await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
   return [...host.querySelectorAll<HTMLAnchorElement>("a.board-link")];
@@ -100,4 +102,21 @@ it("shows no description for a task that is its title alone, unless the title li
   expect(taskDescription({ title: "Bump the SDK", text: "Bump the SDK\nsoon" })).toBe("soon");
   expect(taskDescription({ title: "See [docs](https://x.dev/a)", text: "See [docs](https://x.dev/a)" })).toBe("See [docs](https://x.dev/a)");
   expect(taskDescription({ title: "Open carbonhq.dev/docs", text: "Open carbonhq.dev/docs" })).toBe("Open carbonhq.dev/docs");
+});
+
+it("leaves a list inside a history message its list layout", async () => {
+  const style = document.createElement("style");
+  // Vitest blanks CSS imports, `?raw` included, so the sheet is read off disk.
+  style.textContent = readFileSync(resolve(__dirname, "tasks.css"), "utf8");
+  document.head.append(style);
+  try {
+    await render(() => {}, TASK, [{ ...HISTORY[0], text: "Steps:\n\n1. Claim\n2. Ship\n\n- a bullet" }]);
+    const row = host.querySelector<HTMLLIElement>(".board-task-history > li")!;
+    const inner = [...row.querySelectorAll<HTMLLIElement>("ol > li, ul > li")];
+    expect(inner.map((li) => li.textContent)).toEqual(["Claim", "Ship", "a bullet"]);
+    expect(getComputedStyle(row).display).toBe("grid");
+    for (const li of inner) expect(getComputedStyle(li).display).not.toBe("grid");
+  } finally {
+    style.remove();
+  }
 });
