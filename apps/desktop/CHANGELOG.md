@@ -33,6 +33,23 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.2 · 2026-12-09 · beta · notify
+
+### New
+
+- **Tabs on the Atoms page work like a browser's.** Each tab keeps its own place and its own Back and Forward. Picking an Atom or a Board view moves the current tab, and + or ⌘T opens a new one. ⌘-click or middle-click opens a link in a background tab. The page now starts on the Board Inbox instead of opening an Atom.
+  [1 voter](https://carbonhq.sh/roadmap#atom-tabs)
+- **Choose what wakes an Atom in a followed channel**: all messages, mentions and follow-ups, or mentions only. With follow-ups on, a reply in a thread the Atom joined reaches it without a new mention. New follows wake on all messages. Existing follows stay on mentions only until you change them.
+
+### Improved
+
+- **Dropdowns look and work the same across Carbon**, with a themed list and a checkmark on the current pick. Menus fit the window. Timezone suggestions accept a typed value.
+- **Remote servers can update to CLI 0.14.1**, which brings them the Board views and follow modes.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.1 · 2026-12-09 · beta · notify
 
 ### New
