@@ -94,9 +94,9 @@ describe("rich Page Markdown", () => {
     expect(richMarkdownReason("[Link](https://example.com)\n\n<https://example.com>\n\n$x < y$ and $z > y$")).toBeNull();
   });
 
-  it("caps UTF-8 bytes before parsing large documents", () => {
-    expect(richMarkdownReason("a".repeat(32 * 1024))).toBeNull();
-    expect(richMarkdownReason("a".repeat(32 * 1024 + 1))).not.toBeNull();
-    expect(richMarkdownReason("é".repeat(17 * 1024))).not.toBeNull();
+  it("supports large Pages while protecting unsupported Markdown", () => {
+    const markdown = "## Notes\n\nCafé notes with **formatting**.\n\n".repeat(5_800).trimEnd();
+    expect(richMarkdownReason(markdown)).toBeNull();
+    expect(richMarkdownReason(markdown + "\n\n> [!NOTE]\n> Keep this")).toContain("callouts");
   });
 });
