@@ -15,15 +15,16 @@ import type { BoardLink } from "./BoardPostRow";
 import { BoardThreadPane } from "./BoardThreadPane";
 import { BoardState } from "./BoardState";
 
-export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask }: {
+export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRefreshOverview, onTask }: {
   channel: Channel;
+  threadId?: string;
+  onThread: (id?: string) => void;
   atoms: readonly Atom[];
   onLink: (link: BoardLink) => void;
   onRefreshOverview: () => void;
   onTask: () => void;
 }) {
   const { path } = channel;
-  const [threadId, setThreadId] = useState<string>();
   const [mentionRequest, setMentionRequest] = useState<{ postId: string }>();
   const [reading, setReading] = useState<ReadonlyMap<string, string>>(new Map());
   const [older, setOlder] = useState<BoardFeed>();
@@ -133,8 +134,8 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
 
   const closeThread = () => {
     markedThread.current = undefined;
-    setThreadId(undefined);
     setMentionRequest(undefined);
+    onThread(undefined);
   };
   const postingNotice = channel.shared && postingAccess?.exists && !postingAccess.private && !postingAccess.allowed
     ? <BoardPostingNotice channel={path} readers={postingAccess.others} onAllow={async () => {
@@ -167,8 +168,8 @@ export function BoardChannel({ channel, atoms, onLink, onRefreshOverview, onTask
       }}>Retry</button>
     </div>}
     <BoardChannelView channel={channel} posts={posts} mentions={mentions} firstUnread={unread?.first}
-      thread={threadPane} threadId={threadId} wakes={wakes} onOpenThread={(id) => { setMentionRequest(undefined); setThreadId(id); }}
-      onWake={(id) => { setMentionRequest({ postId: id }); setThreadId(id); }} onLoadOlder={loadOlder}
+      thread={threadPane} threadId={threadId} wakes={wakes} onOpenThread={(id) => { setMentionRequest(undefined); onThread(id); }}
+      onWake={(id) => { setMentionRequest({ postId: id }); onThread(id); }} onLoadOlder={loadOlder}
       onPost={async (text, labels) => {
         await invoke<BoardPost>("board_post", { channel: path, text, labels }, LOCAL);
         refresh();

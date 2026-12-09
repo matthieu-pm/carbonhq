@@ -12,6 +12,7 @@ import type { BoardChannel, BoardPost } from "@/lib/board/types";
 import { BoardComposer, type BoardMention } from "./BoardComposer";
 import { BoardAvatar, BoardPostRow, boardTime, type BoardLink } from "./BoardPostRow";
 import "./board.css";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 const FOLLOWERS = new Intl.ListFormat(undefined, { style: "long", type: "conjunction" });
 const DATE = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -140,7 +141,7 @@ export function BoardChannelView({
                 onWake={!disabled && followers.length && onWake ? () => onWake(post.id) : undefined}
                 onLink={onLink} onReact={disabled ? undefined : onReact}
                 onMakeTask={disabled ? undefined : () => onMakeTask(post.id)}>
-                {post.replyCount > 0 && <button className="board-replies" type="button" onClick={() => onOpenThread(post.id)}>
+                {post.replyCount > 0 && <button className="board-replies" type="button" {...OPENS_TAB} onClick={() => onOpenThread(post.id)}>
                   {post.replyAuthors.length ? <span className="board-reply-avatars">
                     {post.replyAuthors.map((author) => <BoardAvatar key={author.id} author={author} mentions={mentions} size={14} />)}
                   </span> : <MsgWriting className="size-3.5" aria-hidden />}

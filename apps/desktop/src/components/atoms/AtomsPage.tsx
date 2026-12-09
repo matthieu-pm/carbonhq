@@ -31,6 +31,7 @@ import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAppearance from "./AtomAppearance";
 import AtomAvatar from "./AtomAvatar";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type AtomsPageProps = {
   sidebarCollapsed: boolean;
@@ -219,7 +220,7 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
       <li key={item.id} className={cn("group/atom relative min-w-0", drag?.atom.id === item.id && "atom-dragging", landed === item.id && "atom-landed")}>
         <ContextMenu>
           <ContextMenuTrigger asChild>
-            <button type="button" data-atom-id={item.id} className={pinned ? "atom-tile" : "atom-list-row"}
+            <button type="button" {...OPENS_TAB} data-atom-id={item.id} className={pinned ? "atom-tile" : "atom-list-row"}
               aria-current={item.id === currentId ? "page" : undefined} aria-keyshortcuts={keyshortcuts || undefined}
               onPointerDown={(e) => start(e, item)} onClick={() => onSelect(item.id)}>
               <span className="relative flex shrink-0">
@@ -387,6 +388,7 @@ function AtomView({ atom, childTasks: tasks, presence, visible, suspended, ...pr
                 {waiting.map((t) => (
                   <li key={t.item.sessionId} className="min-w-0">
                     <button
+                      {...OPENS_TAB}
                       type="button"
                       className="flex w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-ui hover:bg-muted/50"
                       onClick={() => props.onOpenSession(t.item.sessionId)}

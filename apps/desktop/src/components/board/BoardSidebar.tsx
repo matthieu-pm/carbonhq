@@ -8,10 +8,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import type { BoardOverview } from "@/lib/board/types";
 import "./board.css";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export const BOARD_VIEWS = ["inbox", "threads", "mentions", "tasks"] as const;
 export type BoardViewName = typeof BOARD_VIEWS[number];
-export type BoardRoute = { kind: BoardViewName } | { kind: "channel"; path: string };
+/// `thread` is the thread open beside the list, kept on the route so each
+/// Atoms tab remembers its own and Back closes it.
+export type BoardRoute = { kind: BoardViewName; thread?: string } | { kind: "channel"; path: string; thread?: string };
 
 export const BOARD_LABELS = { inbox: "Inbox", threads: "Threads", mentions: "Mentions", tasks: "Tasks" } satisfies Record<BoardViewName, string>;
 
@@ -39,7 +42,7 @@ export function BoardSidebar({ overview, route, onOpen, onCreate }: {
       <section aria-label="Board">
         <h2 className="board-sidebar-heading">Board</h2>
         {BOARD_VIEWS.map((kind) => (
-          <button type="button" className="board-sidebar-row" key={kind} aria-current={route?.kind === kind ? "page" : undefined}
+          <button type="button" {...OPENS_TAB} className="board-sidebar-row" key={kind} aria-current={route?.kind === kind ? "page" : undefined}
             onClick={() => onOpen({ kind })}>
             <BoardRouteIcon route={{ kind }} />
             <span className="truncate">{BOARD_LABELS[kind]}</span>
@@ -55,7 +58,7 @@ export function BoardSidebar({ overview, route, onOpen, onCreate }: {
           </HeaderIconButton>
         </div>
         {channels.map((channel) => (
-          <button type="button" className="board-sidebar-row" key={channel.path}
+          <button type="button" {...OPENS_TAB} className="board-sidebar-row" key={channel.path}
             aria-current={route?.kind === "channel" && route.path === channel.path ? "page" : undefined}
             onClick={() => onOpen({ kind: "channel", path: channel.path })}>
             <BoardRouteIcon route={{ kind: "channel", path: channel.path }} />

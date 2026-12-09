@@ -11,6 +11,7 @@ import { messageTime, relativeTime } from "@/lib/format";
 import { IS_MAC } from "@/lib/platform";
 import type { BoardAuthor, BoardChannel, BoardPost, BoardTaskState } from "@/lib/board/types";
 import "./boardViews.css";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type BoardIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type AtomLooks = Readonly<Record<string, string>>;
@@ -146,6 +147,7 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
     <li>
       <button
         type="button"
+        {...OPENS_TAB}
         aria-current={selected || undefined}
         onClick={onOpen}
         className="board-view-row"

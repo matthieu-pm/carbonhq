@@ -212,15 +212,16 @@ function LiveThread({ id, onClose, getMentions, onOpenLink }: {
 }
 
 /// Only the active view subscribes to its list, and opening a thread marks that thread alone.
-export function BoardCrossChannelView({ view, overview, atoms, onOpenLink }: {
+export function BoardCrossChannelView({ view, threadId, onThread, overview, atoms, onOpenLink }: {
   view: View;
+  threadId?: string;
+  onThread: (id?: string) => void;
   overview?: BoardOverview;
   atoms: readonly BoardViewAtom[];
   onOpenLink?: OpenLink;
 }) {
-  const [threadId, setThreadId] = useState<string>();
   const atomLooks = Object.fromEntries(atoms.map(atom => [atom.id, atom.look]));
-  const viewProps = { overview, atomLooks, onOpenThread: setThreadId };
+  const viewProps = { overview, atomLooks, onOpenThread: onThread };
 
   function getMentions(path: string): BoardMention[] {
     const followers = overview?.channels.find(channel => channel.path === path)?.followers;
@@ -241,7 +242,7 @@ export function BoardCrossChannelView({ view, overview, atoms, onOpenLink }: {
         {view === "threads" && <LiveThreads {...viewProps} getMentions={getMentions} onOpenLink={onOpenLink} />}
         {view === "mentions" && <LiveMentions {...viewProps} selectedThreadId={threadId} />}
       </div>
-      {threadId && <LiveThread key={threadId} id={threadId} onClose={() => setThreadId(undefined)}
+      {threadId && <LiveThread key={threadId} id={threadId} onClose={() => onThread(undefined)}
         getMentions={getMentions} onOpenLink={onOpenLink} />}
     </div>
   );

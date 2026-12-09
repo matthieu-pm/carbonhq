@@ -4,12 +4,21 @@
 /// that reaches them opens in a new tab the way a browser's link does, with
 /// no prop threaded through.
 ///
+/// Only a control marked with `OPENS_TAB` carries the intent. A middle-click
+/// anywhere else is left alone, or it would press buttons like Run now that
+/// have nothing to do with navigation.
+///
 /// Set in the window's capture phase, before React's root listener runs the
-/// handlers, and cleared in its bubble phase, after them: a handler reading it
-/// later — past an `await` — sees no intent rather than a stale one. Listening
-/// only while the Atoms page is up, so other pages' clicks are untouched.
+/// handlers, and cleared in its bubble phase, after them: a handler going
+/// async reads it before its first `await`, since past that it sees none.
 
 let pending = false;
+
+/// Spread onto a control whose click moves the Atoms page somewhere.
+export const OPENS_TAB = { "data-opens-tab": "" } as const;
+
+const marked = (target: EventTarget | null) =>
+  target instanceof Element ? target.closest("[data-opens-tab]") : null;
 
 export function wantsNewTab(): boolean {
   return pending;
@@ -29,16 +38,17 @@ export function withNewTabIntent(run: () => void) {
 /// Starts listening, and answers how to stop.
 export function installNewTabIntent(): () => void {
   if (typeof window === "undefined") return () => {};
-  const note = (e: MouseEvent) => { pending = e.metaKey && !e.ctrlKey; };
+  const note = (e: MouseEvent) => { pending = e.metaKey && !e.ctrlKey && !!marked(e.target); };
   const clear = () => { pending = false; };
-  // A middle-click nothing claimed (a tab's middle-click closes it, and calls
-  // preventDefault) replays as a click with the intent, so it lands on the
-  // same handler a ⌘-click does. Bubble phase, so React's handlers ran first.
+  // A middle-click on a marked control replays as a ⌘-click, so it lands on
+  // the handler a ⌘-click does. Bubble phase, so a handler claiming it first
+  // (a tab's middle-click closes it) wins through preventDefault.
   const replay = (e: MouseEvent) => {
-    if (e.button !== 1 || e.defaultPrevented || !(e.target instanceof Element)) return;
-    if (e.target.closest("input, textarea, [contenteditable=true], [role=tab]")) return;
+    const control = marked(e.target);
+    if (e.button !== 1 || e.defaultPrevented || !control) return;
+    if (control instanceof HTMLButtonElement && control.disabled) return;
     e.preventDefault();
-    e.target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, view: window }));
+    control.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, view: window }));
   };
   window.addEventListener("click", note, true);
   window.addEventListener("click", clear);

@@ -106,8 +106,12 @@ public by default.
 Inbox is the page's base screen, so the page opens there and + / ⌘T open a new
 tab on it with the New tab lit. A Board view or channel picked in the sidebar
 moves the lit tab, Back returns to the view before it, and ⌘-click or
-middle-click opens it in a tab of its own. The Board no longer keeps a tab per
-view it showed. Its Browser, Design and Docs tools are one row shared by every
+middle-click opens it in a tab of its own. **A thread opened beside a list or
+channel is part of the route** (`BoardRoute.thread`), so it is each tab's own:
+a new Inbox tab opens with none, Back closes it, ⌘-click opens it in a tab and
+a restart brings it back. Held as component state, one thread showed in every
+tab on that view and was lost on switching view. The Board no longer keeps a
+tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
 
 [ui.rs](../src-tauri/src/board/ui.rs) answers the app's Board commands on the

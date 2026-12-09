@@ -37,7 +37,8 @@ const DEPTH = 50;
 export function viewKey(view: AtomsView): string {
   if (view.kind === "atom") return `atom:${view.atomId}`;
   if (view.kind === "task") return `task:${view.sessionId}`;
-  return view.route.kind === "channel" ? `board:channel:${view.route.path}` : `board:${view.route.kind}`;
+  const at = view.route.kind === "channel" ? `board:channel:${view.route.path}` : `board:${view.route.kind}`;
+  return view.route.thread ? `${at}#${view.route.thread}` : at;
 }
 
 let serial = 0;
@@ -67,30 +68,33 @@ function replaceTab(state: AtomsTabsState, tab: AtomsTab): AtomsTabsState {
   return { ...state, tabs: state.tabs.map((t) => (t.id === tab.id ? tab : t)) };
 }
 
-/// The lit tab arrives at `view`, dropping whatever was ahead of it.
-export function navigate(state: AtomsTabsState, view: AtomsView): AtomsTabsState {
-  const tab = activeTab(state);
+/// The lit tab, or `tabId`, arrives at `view`, dropping whatever was ahead
+/// of it. A tab closed meanwhile goes nowhere.
+export function navigate(state: AtomsTabsState, view: AtomsView, tabId = state.active): AtomsTabsState {
+  const tab = tabId === state.active ? activeTab(state) : state.tabs.find((t) => t.id === tabId);
+  if (!tab) return state;
   const { stack, index } = tab.history;
-  if (viewKey(stack[index]) === viewKey(view)) return settle(state, view);
+  if (viewKey(stack[index]) === viewKey(view)) return settle(state, view, tab.id);
   const next = [...stack.slice(0, index + 1), view].slice(-DEPTH);
   return replaceTab(state, { ...tab, history: { stack: next, index: next.length - 1 } });
 }
 
 /// The lit tab's view rewritten with no history entry: the same place said
 /// more fully, as a task whose Atom became known.
-export function settle(state: AtomsTabsState, view: AtomsView): AtomsTabsState {
-  const tab = activeTab(state);
-  if (JSON.stringify(viewOf(tab)) === JSON.stringify(view)) return state;
+export function settle(state: AtomsTabsState, view: AtomsView, tabId = state.active): AtomsTabsState {
+  const tab = tabId === state.active ? activeTab(state) : state.tabs.find((t) => t.id === tabId);
+  if (!tab || JSON.stringify(viewOf(tab)) === JSON.stringify(view)) return state;
   const stack = [...tab.history.stack];
   stack[tab.history.index] = view;
   return replaceTab(state, { ...tab, history: { ...tab.history, stack } });
 }
 
-/// A new tab right of the lit one, as a browser's link opened in a tab lands.
-/// `background` (⌘-click, middle-click) leaves the reader where they are.
-export function openTab(state: AtomsTabsState, view: AtomsView, background = false, id?: string): AtomsTabsState {
+/// A new tab right of the lit one, or of `beside`, as a browser's link
+/// opened in a tab lands. `background` (⌘-click, middle-click) leaves the
+/// reader where they are.
+export function openTab(state: AtomsTabsState, view: AtomsView, background = false, id?: string, beside = state.active): AtomsTabsState {
   const tab = tabAt(view, id);
-  const at = state.tabs.findIndex((t) => t.id === state.active);
+  const at = state.tabs.findIndex((t) => t.id === beside);
   const tabs = [...state.tabs];
   tabs.splice(at === -1 ? tabs.length : at + 1, 0, tab);
   return { tabs, active: background ? state.active : tab.id };
@@ -145,6 +149,20 @@ export function tabShowing(state: AtomsTabsState, view: AtomsView): AtomsTab | n
   return state.tabs.find((t) => viewKey(viewOf(t)) === key) ?? null;
 }
 
+/// A click on the Atoms page, read while it is handled: whether it asked for a
+/// new tab, and which tab it was made in. Taken before anything async, so a
+/// link resolved later still lands where it was clicked.
+export type AtomsClick = { newTab: boolean; tab: string };
+
+/// Follows a link clicked as `click` says: its own tab in the background, or
+/// the tab it was clicked in, lit or not by now. A task has one tab at most —
+/// two composers on one draft would each send it.
+export function follow(state: AtomsTabsState, view: AtomsView, click: AtomsClick): AtomsTabsState {
+  if (!click.newTab) return navigate(state, view, click.tab);
+  if (view.kind === "task" && tabShowing(state, view)) return state;
+  return openTab(state, view, true, undefined, click.tab);
+}
+
 /// Where a tab dragged to index `to` of `[...before, lit, ...after]` (the
 /// order `RowSiblings.move` speaks) lands, as that whole order. The lit tab's
 /// own views count as one place, since a tab never lands among them.
@@ -165,9 +183,10 @@ export function coerceView(raw: unknown): AtomsView | null {
   }
   if (v.kind === "board") {
     const r = v.route as Record<string, unknown> | undefined;
-    if (r?.kind === "channel" && str(r.path)) return { kind: "board", route: { kind: "channel", path: r.path as string } };
+    const thread = r?.kind !== "tasks" && str(r?.thread) ? { thread: r!.thread as string } : {};
+    if (r?.kind === "channel" && str(r.path)) return { kind: "board", route: { kind: "channel", path: r.path as string, ...thread } };
     if (r && (r.kind === "inbox" || r.kind === "threads" || r.kind === "mentions" || r.kind === "tasks")) {
-      return { kind: "board", route: { kind: r.kind } };
+      return { kind: "board", route: { kind: r.kind, ...thread } };
     }
   }
   return null;

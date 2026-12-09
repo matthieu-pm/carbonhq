@@ -7,6 +7,7 @@ import {
   closeTab,
   coerceAtomsTabs,
   editAtomsTabs,
+  follow,
   forgetAtomsTabs,
   giveBack,
   initialTabs,
@@ -33,7 +34,7 @@ const atom = (atomId: string): AtomsView => ({ kind: "atom", atomId });
 const task = (sessionId: string, atomId?: string): AtomsView => ({ kind: "task", sessionId, ...(atomId ? { atomId } : {}) });
 const threads: AtomsView = { kind: "board", route: { kind: "threads" } };
 const all = () => true;
-const go = (state: AtomsTabsState, ...views: AtomsView[]) => views.reduce(navigate, state);
+const go = (state: AtomsTabsState, ...views: AtomsView[]) => views.reduce((s, v) => navigate(s, v), state);
 
 describe("Atoms tabs", () => {
   it("start on the Board's Inbox, with no Atom picked", () => {
@@ -115,6 +116,72 @@ describe("Atoms tabs", () => {
     expect(activeView(s)).toEqual(atom("a"));
     expect(stepTab(s, -1, all)!.view).toEqual(ATOMS_INBOX);
     expect(stepTab(s, 1, all)).toBeNull();
+  });
+});
+
+describe("a Board thread", () => {
+  const inThread = (thread: string, kind: "inbox" | "channel" = "inbox"): AtomsView =>
+    ({ kind: "board", route: kind === "channel" ? { kind, path: "general", thread } : { kind, thread } });
+
+  it("is a place in the tab's trail, so Back closes it", () => {
+    const s = go(initialTabs(), inThread("p1"), inThread("p2"));
+    expect(activeView(s)).toEqual(inThread("p2"));
+    expect(stepTab(s, -1, all)!.view).toEqual(inThread("p1"));
+    expect(stepTab(stepTab(s, -1, all)!.state, -1, all)!.view).toEqual(ATOMS_INBOX);
+  });
+
+  it("is each tab's own: a new Inbox tab opens with none, and changing it there leaves the first", () => {
+    let s = go(initialTabs(), inThread("p1"));
+    const first = s.tabs[0].id;
+    s = openTab(s, ATOMS_INBOX, false, "two");
+    expect(activeView(s)).toEqual(ATOMS_INBOX);
+    s = go(s, inThread("p2"));
+    expect(activeView(activate(s, first))).toEqual(inThread("p1"));
+  });
+
+  it("opens in a tab of its own, with the one beside the list untouched", () => {
+    const s = openTab(go(initialTabs(), inThread("p1")), inThread("p2", "channel"), true, "bg");
+    expect(activeView(s)).toEqual(inThread("p1"));
+    expect(viewOf(s.tabs[1])).toEqual(inThread("p2", "channel"));
+  });
+
+  it("survives a restart, and a Tasks route never keeps one", () => {
+    const saved = { tabs: [{ id: "z", history: { stack: [inThread("p1"), inThread("p2", "channel"),
+      { kind: "board", route: { kind: "tasks", thread: "p3" } }], index: 1 } }], active: "z" };
+    const s = coerceAtomsTabs(saved);
+    expect(s.tabs[0].history.stack).toEqual([inThread("p1"), inThread("p2", "channel"), { kind: "board", route: { kind: "tasks" } }]);
+    expect(activeView(s)).toEqual(inThread("p2", "channel"));
+  });
+});
+
+describe("a link resolved after its click", () => {
+  // Open run looks the run up before it can go anywhere; meanwhile the reader
+  // lights another tab. The click was taken before the lookup.
+  // Two tabs, the first lit: an Atom's chat, then an Inbox tab "b".
+  const twoTabs = () => { const s = openTab(go(initialTabs(), atom("a")), ATOMS_INBOX, false, "b"); return activate(s, s.tabs[0].id); };
+
+  it("lands in the tab it was clicked in, leaving the lit one alone", () => {
+    const start = twoTabs();
+    const click = { newTab: false, tab: start.active };
+    const later = follow(activate(start, "b"), task("t", "a"), click);
+    expect(later.active).toBe("b");
+    expect(activeView(later)).toEqual(ATOMS_INBOX);
+    expect(viewOf(later.tabs[0])).toEqual(task("t", "a"));
+  });
+
+  it("opens a ⌘- or middle-clicked one behind the tab it was clicked in", () => {
+    const start = twoTabs();
+    const click = { newTab: true, tab: start.active };
+    const later = follow(activate(start, "b"), task("t", "a"), click);
+    expect(later.active).toBe("b");
+    expect(later.tabs.map((t) => viewOf(t))).toEqual([atom("a"), task("t", "a"), ATOMS_INBOX]);
+  });
+
+  it("goes nowhere when its tab was closed, and never opens a second tab on one task", () => {
+    const s = twoTabs();
+    expect(follow(s, task("t"), { newTab: false, tab: "gone" })).toBe(s);
+    const shown = openTab(s, task("t"), true, "t");
+    expect(follow(shown, task("t"), { newTab: true, tab: "b" })).toBe(shown);
   });
 });
 

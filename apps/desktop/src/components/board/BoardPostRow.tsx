@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type BoardLink = BoardPost["links"][number];
 
@@ -108,7 +109,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => {
             const Icon = LINK_ICONS[link.kind];
-            return onLink ? <button type="button" className="board-chip" key={index} onClick={() => onLink(link)}>
+            return onLink ? <button type="button" {...OPENS_TAB} className="board-chip" key={index} onClick={() => onLink(link)}>
               <Icon />{link.label}
             </button> : <span className="board-chip" key={index}><Icon />{link.label}</span>;
           })}

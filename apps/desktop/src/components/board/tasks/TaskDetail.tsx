@@ -9,6 +9,7 @@ import { relativeTime } from "@/lib/format";
 import {
     TASK_STATES, TaskChannel, TaskLabels, TaskLease, TaskPersonIcon, TaskStateIcon, taskNumber, type TaskLooks,
 } from "./TaskParts";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type TaskAction = "release" | "retry" | "unblock";
 
@@ -117,12 +118,12 @@ export default function TaskDetail({
                     </>
                 )}
                 {runId && onOpenRun && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => onOpenRun(runId)}>
+                    <Button type="button" size="sm" variant="ghost" {...OPENS_TAB} onClick={() => onOpenRun(runId)}>
                         <CirclePlayOutline12 />Open run
                     </Button>
                 )}
                 {sessionId && onOpenSession && (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => onOpenSession(sessionId)}>
+                    <Button type="button" size="sm" variant="ghost" {...OPENS_TAB} onClick={() => onOpenSession(sessionId)}>
                         <MessageCircle />Open session
                     </Button>
                 )}

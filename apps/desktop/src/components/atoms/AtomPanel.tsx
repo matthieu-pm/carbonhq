@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { channelAccess, type Atom, type AtomTask, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
 function ConfirmDelete({ what, onConfirm, children }: {
@@ -118,6 +119,7 @@ function Tasks({ tasks, onOpenSession }: { tasks: AtomTask[]; onOpenSession: (id
         return <li key={item.sessionId}>
           <button
             type="button"
+            {...OPENS_TAB}
             onClick={() => onOpenSession(item.sessionId)}
             className="flex w-full items-start gap-2 rounded-md px-1.5 py-1.5 text-left hover:bg-muted/50"
           >
