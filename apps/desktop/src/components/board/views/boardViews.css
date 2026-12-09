@@ -398,3 +398,27 @@
     display: none;
   }
 }
+
+.board-cross-channel {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.board-cross-channel[data-thread-open="true"] {
+  grid-template-columns: minmax(0, 1fr) min(49%, 560px);
+}
+
+.board-cross-channel-list,
+.board-cross-channel-thread {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.board-cross-channel-thread {
+  border-inline-start: 1px solid var(--border);
+}
