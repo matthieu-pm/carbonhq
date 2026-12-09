@@ -1218,7 +1218,8 @@ mod tests {
         assert!(resolve.sent().is_empty());
         let refused = notes(&s, &card.id).await;
         assert_eq!(refused.len(), 1);
-        assert!(refused[0].starts_with("Only @ada can answer"));
+        // `@ada` is the user, a mention on any board, fresh or not.
+        assert!(refused[0].starts_with("Only @[local:user:ada] can answer"), "{}", refused[0]);
         assert_eq!(view(&card.id).unwrap()["status"]["state"], "open");
         // Carbon's own notes and the Atom's own replies are let be.
         let own = reply_as(&s, &Caller::new(scratch::owner(), Some(card.by.profile.clone().unwrap())), &card.id, "on it");
