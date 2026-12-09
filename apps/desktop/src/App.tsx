@@ -9,6 +9,9 @@ import { EMPTY_DOCK, dockTab, closeDockTab, expandTab, isTerminalView, terminalV
 
 import { Button } from "@/components/ui/button";
 import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
+import ProfileMenu from "@/components/profile/ProfileMenu";
+import ProfilePage from "@/components/profile/ProfilePage";
+import { readUserProfile } from "@/lib/userProfile";
 
 import "./App.css";
 import { pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
@@ -38,7 +41,6 @@ const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
 const FilesView = lazy(() => import("@/components/files/FilesView"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
 const SettingsPage = lazy(() => import("@/components/SettingsPage"));
-const SettingsNavigation = lazy(() => import("@/components/SettingsPage").then(m => ({ default: m.SettingsNavigation })));
 
 /// How far the titlebar's tabs start past the separator over the sidebar's
 /// edge. Flush, the lit tab's pill was drawn over the line and hid it.
@@ -98,7 +100,6 @@ import {
 } from "@/components/ResizeHandle";
 import Sidebar, {
   SEARCH_INPUT_ID,
-  SettingsButton,
   SidebarToggle,
   filterSessions,
   sessionUnits,
@@ -537,9 +538,8 @@ function App() {
   const missingAgent = useMissingAgent(harness, activeServer);
   // The open session's server, while it cannot be reached. Shown in place of
   // the error a read or send would raise, and cleared by the reconnect itself.
-  const offlineServer = useServers().find(
-    (s) => !!selectedSessionId && s.id === activeServer && s.status !== "connected",
-  );
+  const currentServer = useServers().find((server) => server.id === activeServer);
+  const offlineServer = selectedSessionId && currentServer?.status !== "connected" ? currentServer : undefined;
   // Held on a new task for every agent, so the session starts on the new
   // version. A live session only for pi and fx, whose update overwrites files
   // its child reads; the other three install beside the running binary.
@@ -924,7 +924,14 @@ function App() {
   }, []);
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | "profile">("appearance");
+  const [userProfile, setUserProfile] = useState(readUserProfile);
+  const profileOpen = settingsOpen && settingsTab === "profile";
+  const openSettings = (tab: SettingsTab | "profile" = settingsTab === "profile" ? "appearance" : settingsTab) => {
+    closePeek();
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsTab("appearance");
@@ -1100,7 +1107,7 @@ function App() {
   );
 
   const [activityOpen, setActivityOpen] = useLocalStorage("carbon.newTask.activityOpen", false);
-  const allSessions = useAllSessions(sessionIndexItems, indexSide, activityOpen && selectedSessionId === null);
+  const allSessions = useAllSessions(sessionIndexItems, indexSide, profileOpen || (activityOpen && selectedSessionId === null));
   const homeSessions = useMemo(
     () => allSessions.filter((i) => sessionInSpace(projects, space, i.projectPath) && !isAtomSession(i, atomRoot)),
     [allSessions, projects, space, atomRoot],
@@ -2510,7 +2517,9 @@ function App() {
   const pagePlace: PagePlace = !designOpen ? codingPlace
     : canvasHome ? { page: "canvas", location: canvasLibrary.scope, file: canvasLibrary.active ?? null }
     : { page: spacesOpen ? "design-spaces" : "design-issues" };
-  const place: Place = settingsOpen ? { page: "settings", tab: settingsTab, returnTo: pagePlace } : pagePlace;
+  const place: Place = !settingsOpen ? pagePlace : settingsTab === "profile"
+    ? { page: "profile", returnTo: pagePlace }
+    : { page: "settings", tab: settingsTab, returnTo: pagePlace };
   const [navHistory, setNavHistory] = useState<NavHistory>(() => ({ stack: [place], index: 0 }));
   const arrivingRef = useRef<string | null>(null);
   const hereKey = placeKey(place);
@@ -2556,11 +2565,11 @@ function App() {
     arrivingRef.current = placeKey(target);
     setNavHistory(next.history);
     closePeek();
-    if (target.page === "settings") {
-      setSettingsTab(target.tab);
+    if (target.page === "settings" || target.page === "profile") {
+      setSettingsTab(target.page === "profile" ? "profile" : target.tab);
       setSettingsOpen(true);
     } else closeSettings();
-    const page = target.page === "settings" ? target.returnTo : target;
+    const page = target.page === "settings" || target.page === "profile" ? target.returnTo : target;
     setFullPage(page.page === "automations" || page.page === "atoms" ? page.page : null);
     if (page.page === "canvas" || page.page === "design-spaces" || page.page === "design-issues") {
       setDesignOpen(true);
@@ -2899,7 +2908,7 @@ function App() {
   };
   useHotkey("sidebar.toggle", toggleSidebar);
   // Full-window pages suspend the shell shortcuts and share the same sidebar switch.
-  useHotkey("sidebar.toggle", toggleSidebar, { enabled: spacesOpen || canvasHome || settingsOpen || atomChatOpen, page: true });
+  useHotkey("sidebar.toggle", toggleSidebar, { enabled: !profileOpen && (spacesOpen || canvasHome || settingsOpen || atomChatOpen), page: true });
   // Takes the sidebar with it: the field lives there, and a chord that opened a
   // search nobody can see would be worse than no chord. `autoFocus` covers the
   // field this press mounts; the select covers the one already on screen, which
@@ -3084,11 +3093,7 @@ function App() {
   });
   // ⌘1–⌘9 live in `ViewTabs`, which is drawn only where there is a row to
   // switch, so the issues page and a new task need no guard of their own.
-  // ⌘, — every macOS app's preferences chord, and the only way into settings
-  // while the sidebar is collapsed and its gear gone with it. Safe to take for
-  // `useHotkey`'s usual pair of reasons: it claims the chord, and the app's
-  // custom menu carries no Settings item to swallow the key first.
-  useHotkey("settings", () => setSettingsOpen(true));
+  useHotkey("settings", () => openSettings());
   // No notice on landing: the whole window changing is the answer.
   useHotkey("theme.next", cycleTheme);
   useHotkey("mode.toggle", toggleMode);
@@ -3610,7 +3615,6 @@ function App() {
   const separatorX = !breadcrumb && headerSidebarWidth >= SIDEBAR_MIN ? RAIL_W + headerSidebarWidth : 0;
   const separatorRight = separatorX ? separatorX + 1 : 0;
   const tabsStart = separatorRight ? separatorRight + TABS_PAST_SEPARATOR : 0;
-  const openSettings = () => { closePeek(); setSettingsOpen(true); };
   const rail = (
     <Rail
       place={settingsOpen ? "settings" : automationsOpen ? "automations" : atomsOpen ? "atoms" : spacesOpen ? "spaces" : issuesOpen ? "issues" : canvasHome ? "design" : "home"}
@@ -3627,8 +3631,9 @@ function App() {
       footer={
         <>
           <UpdateRailButton status={updateStatus} blocked={anyRunning} failure={updateFailure(updateManual)} onInstall={() => void installUpdate()} />
-          <SubscriptionUsageButton onAccounts={() => { setSettingsTab("accounts"); setSettingsOpen(true); }} />
-          <SettingsButton current={settingsOpen} onOpen={openSettings} onHover={collapsed ? over => hoverPeek("settings", over) : undefined} />
+          <SubscriptionUsageButton onAccounts={() => openSettings("accounts")} />
+          <ProfileMenu profile={userProfile} current={profileOpen ? "profile" : settingsOpen ? "settings" : undefined}
+            onOpen={closePeek} onProfile={() => openSettings("profile")} onSettings={() => openSettings()} />
         </>
       }
     />
@@ -4021,7 +4026,7 @@ function App() {
     onThread={(thread) => openBoardThread(activeBoardRoute, thread)}
     atoms={atoms.inventory?.atoms ?? []}
     overview={boardOverview.data} error={boardOverview.error} loading={boardOverview.loading} offline={boardOffline}
-    refresh={boardOverview.refresh} onSettings={() => { setSettingsTab("integrations"); openSettings(); }}
+    refresh={boardOverview.refresh} onSettings={() => openSettings("integrations")}
     onLink={openBoardLink} taskLooks={taskLooks}
     channel={(path, thread) => {
       const channel = boardChannels.find((entry) => entry.path === path)
@@ -4216,6 +4221,16 @@ function App() {
     working: busy,
   };
 
+  const activityCards = (
+    <HomeCards
+      sessions={homeSessions}
+      statusBySession={statusBySession}
+      asking={askingSessions}
+      prFor={prMarks.prFor}
+      onOpenSession={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
+    />
+  );
+
   return (
     <TooltipProvider>
     <DiffWorkerPool pair={codeThemePair}>
@@ -4230,7 +4245,7 @@ function App() {
     {/* Hidden, not unmounted, while settings take the window: transcripts,
         scroll pins and drafts wait here. `display: none` is also what takes
         the browser's native view down, its pane measuring zero. */}
-    <div className={cn("h-full w-full", settingsOpen && settingsReady && "hidden")}>
+    <div className={cn("h-full w-full", (profileOpen || (settingsOpen && settingsReady)) && "hidden")}>
     <AppShell
       rail={rail}
       sidebarMode={sidebarMode}
@@ -4275,15 +4290,7 @@ function App() {
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
-      home={{ open: activityOpen, cards: (
-        <HomeCards
-          sessions={homeSessions}
-          statusBySession={statusBySession}
-          asking={askingSessions}
-          prFor={prMarks.prFor}
-          onOpenSession={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
-        />
-      )}}
+      home={{ open: activityOpen, cards: profileOpen ? null : activityCards }}
       panelLeft={panelSide === "left"}
       panelOpen={issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}
@@ -4742,11 +4749,6 @@ function App() {
       <FloatingSidebar open={preview === "home"} onHover={over => hoverPeek("home", over)}>{homeSidebar}</FloatingSidebar>
     </MountOnce>}
     {preview === "issues" && <FloatingSidebar onHover={over => hoverPeek("issues", over)}>{issuesSidebar}</FloatingSidebar>}
-    {preview === "settings" && <FloatingSidebar onHover={over => hoverPeek("settings", over)}>
-      <Suspense fallback={null}>
-        <SettingsNavigation tab={settingsTab} onTabChange={tab => { setSettingsTab(tab); openSettings(); }} />
-      </Suspense>
-    </FloatingSidebar>}
     {/* Outside `AppShell` on purpose: it is fixed to the window rather than
         placed in the layout, and the shell has no slot that isn't a pane. */}
     <NoticeStack
@@ -4785,15 +4787,20 @@ function App() {
     <DragGhost />
     <QuitDialog />
     <LinkDialog />
+    {profileOpen && (
+      <ProfilePage profile={userProfile} onChange={setUserProfile} onClose={closeSettings} rail={rail}
+        navigation={navigation} activity={activityCards} fullscreen={fullscreen} server={activeServer}
+        serverName={currentServer?.name ?? "Carbon server"} />
+    )}
     {/* Mounted here rather than in the sidebar, which unmounts whole when it
         collapses and would take ⌘, with it. Not before idle, see
         `settingsWarm`. */}
     <MountOnce when={settingsOpen || settingsWarm}>
     <SettingsPage
-      open={settingsOpen}
+      open={settingsOpen && !profileOpen}
       collapsed={collapsed}
       onClose={closeSettings}
-      tab={settingsTab}
+      tab={settingsTab === "profile" ? "appearance" : settingsTab}
       onTabChange={setSettingsTab}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}

@@ -24,6 +24,10 @@ export const PROJECT_IMAGE_TYPES = "image/png,image/jpeg,image/webp";
 
 /// Keep image data small enough to travel in the project list with every client.
 export async function readProjectImage(file: File): Promise<string> {
+  return readSquareImage(file, 64);
+}
+
+export async function readSquareImage(file: File, maxSize: number): Promise<string> {
   if (!PROJECT_IMAGE_TYPES.split(",").includes(file.type)) {
     throw new Error("Choose a PNG, JPEG, or WebP image.");
   }
@@ -35,7 +39,7 @@ export async function readProjectImage(file: File): Promise<string> {
     image.src = url;
     await image.decode().catch(() => { throw new Error("This image could not be opened."); });
     const side = Math.min(image.naturalWidth, image.naturalHeight);
-    const size = Math.min(64, side);
+    const size = Math.min(maxSize, side);
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext("2d");
