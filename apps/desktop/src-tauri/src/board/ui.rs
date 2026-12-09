@@ -139,6 +139,7 @@ struct Post<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     last_reply_at: Option<&'a str>,
     unread: bool,
+    settled: bool,
     reactions: Vec<Reaction<'a>>,
     links: Vec<Link<'a>>,
     attachments: Vec<File>,
@@ -320,6 +321,7 @@ impl<'a> View<'a> {
 
     fn unread(&self, message: &Message) -> bool {
         !message.deleted
+            && !self.state.messages.get(&message.root()).is_some_and(|root| root.settled)
             && message.actor() != self.engine.owner.id
             && message.id
                 > self
@@ -483,6 +485,7 @@ impl<'a> View<'a> {
             } else {
                 self.unread(message)
             },
+            settled: message.settled,
             reactions: message
                 .reactions
                 .iter()
@@ -565,7 +568,7 @@ impl<'a> View<'a> {
         channels.sort_by_key(|channel| (channel.atom_id.is_some(), channel.path));
         let mut inbox = 0;
         let mut threads = 0;
-        for root in self.roots() {
+        for root in self.roots().filter(|root| !root.settled) {
             inbox += usize::from(self.thread_unread(root));
             threads += usize::from(self.participates(root));
         }
@@ -617,6 +620,7 @@ impl<'a> View<'a> {
         let limit = page_size(limit);
         let mut entries: Vec<_> = self
             .roots()
+            .filter(|root| !root.settled)
             .filter_map(|root| {
                 let latest = self.replies(root.id).next_back();
                 let key = (self.thread_unread(root), latest.unwrap_or(root).id);
@@ -640,10 +644,10 @@ impl<'a> View<'a> {
         Ok(page)
     }
 
-    fn threads(&self) -> Value {
+    fn threads(&self, settled: bool) -> Value {
         let mut cards: Vec<_> = self
             .roots()
-            .filter(|root| self.participates(root))
+            .filter(|root| root.settled == settled && (settled || self.participates(root)))
             .map(|root| {
                 let replies: Vec<_> = self.replies(root.id).collect();
                 let activity = replies.last().map_or(root.id, |reply| reply.id);
@@ -766,6 +770,7 @@ impl<'a> View<'a> {
                 reply_authors: vec![],
                 last_reply_at: None,
                 unread: false,
+                settled: false,
                 reactions: vec![],
                 links: vec![],
                 attachments: vec![],
@@ -964,6 +969,15 @@ pub(crate) async fn board_thread(id: String) -> Result<Value, Fail> {
     Ok(with_view(&engine, &metadata, |view| view.thread(&id))?)
 }
 
+/// Writes the shared thread state as the Board owner.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_set_thread_settled(id: String, settled: bool) -> Result<(), Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    engine.set_thread_settled(&owner, &id, settled).map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
 /// Writes as the owner so the human's message can wake a following Atom.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_post(
@@ -1031,12 +1045,12 @@ pub(crate) async fn board_inbox(
     })?)
 }
 
-/// Keeps threads the owner started, replied to or was mentioned in in one list.
+/// Keeps settled history separate from threads the owner participates in.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub(crate) async fn board_threads() -> Result<Value, Fail> {
+pub(crate) async fn board_threads(settled: Option<bool>) -> Result<Value, Fail> {
     let engine = engine()?;
     let metadata = Metadata::load().await;
-    Ok(with_view(&engine, &metadata, |view| Ok(view.threads()))?)
+    Ok(with_view(&engine, &metadata, |view| Ok(view.threads(settled.unwrap_or(false))))?)
 }
 
 /// Collects the posts and replies that mention the owner.
@@ -1326,8 +1340,8 @@ mod tests {
                 view.inbox(inbox["cursor"].as_str(), Some(1))?["rows"][0]["root"]["id"],
                 copied_root
             );
-            assert_eq!(view.threads()[1]["hidden"], 2);
-            assert_eq!(view.threads()[1]["latest"][0]["id"], copy);
+            assert_eq!(view.threads(false)[1]["hidden"], 2);
+            assert_eq!(view.threads(false)[1]["latest"][0]["id"], copy);
 
             assert_eq!(view.tasks(Some("news"))[0]["runId"], "run-1");
             assert_eq!(view.tasks(Some("news"))[0]["sessionId"], "session-1");

@@ -186,7 +186,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
             ))}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {onReply && <Button type="button" variant="ghost" size="sm" onClick={onReply}><MsgWriting />Reply</Button>}
+        {onReply && <Button type="button" variant="ghost" size="sm" onClick={onReply}><MsgWriting />{post.settled ? "Open thread" : "Reply"}</Button>}
         {onWake && <HeaderIconButton label="Wake an Atom" onClick={onWake}><AtSign /></HeaderIconButton>}
         {onMakeTask && !post.task && <HeaderIconButton label="Make a task" onClick={() => void makeTask()} disabled={makingTask}><ClipboardCheckGlyph18 /></HeaderIconButton>}
         <DropdownMenu>

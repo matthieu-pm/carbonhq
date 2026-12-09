@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { CircleAlert, Hash, X } from "lucide-react";
+import { Check, CircleAlert, Hash, Undo2, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
-import type { BoardThread } from "@/lib/board/types";
+import type { BoardPost, BoardThread } from "@/lib/board/types";
+import { invoke, LOCAL } from "@/lib/transport";
 import { BoardComposer, type BoardMention } from "./BoardComposer";
 import { BoardPostRow, type BoardLink } from "./BoardPostRow";
 import "./board.css";
@@ -22,11 +23,13 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
   postingNotice?: ReactNode;
 }) {
   const { root, replies } = thread;
+  const [settleError, setSettleError] = useState<string | null>(null);
   return (
     <section className="board-thread" aria-label="Thread" data-board-drop>
       <header className="board-thread-header">
         <Hash className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{root.channel} #{root.id}</span>
+        <ThreadSettleButton key={root.id} root={root} disabled={disabled} onError={setSettleError} />
         <HeaderIconButton label="Close thread" onClick={onClose}><X /></HeaderIconButton>
       </header>
       <div className="board-thread-scroll" key={root.id}>
@@ -43,9 +46,40 @@ export function BoardThreadPane({ thread, mentions, onReply, onClose, onLink, on
           {onRetry && <button type="button" className="ml-auto underline" onClick={onRetry}>Retry</button>}
         </div>}
         {postingNotice}
-        <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
+        {settleError && <p role="alert" className="text-sm text-destructive">{settleError}</p>}
+        {root.settled ? (
+          <p role="status" className="text-sm text-muted-foreground">Thread settled. Unsettle it to reply.</p>
+        ) : (
+          <ReplyBox root={root.id} channel={root.channel} mentions={mentions} onReply={onReply} disabled={disabled} mentionRequest={mentionRequest} />
+        )}
       </div>
     </section>
+  );
+}
+
+export function ThreadSettleButton({ root, disabled, onError }: {
+  root: Pick<BoardPost, "id" | "settled">;
+  disabled?: boolean;
+  onError: (message: string | null) => void;
+}) {
+  const [pending, setPending] = useState(false);
+
+  async function toggleSettled() {
+    setPending(true);
+    onError(null);
+    try {
+      await invoke("board_set_thread_settled", { id: root.id, settled: !root.settled }, LOCAL);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <HeaderIconButton label={root.settled ? "Unsettle thread" : "Settle thread"} disabled={disabled || pending} onClick={toggleSettled}>
+      {root.settled ? <Undo2 /> : <Check />}
+    </HeaderIconButton>
   );
 }
 

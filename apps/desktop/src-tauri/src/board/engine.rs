@@ -193,6 +193,7 @@ pub struct Message {
     pub created_at: String,
     pub edited_at: Option<String>,
     pub deleted: bool,
+    pub settled: bool,
     pub attachments: Vec<Value>,
     pub task: Option<Task>,
     pub version: u64,
@@ -425,6 +426,7 @@ impl State {
             "createdAt": m.created_at,
             "editedAt": m.edited_at,
             "deleted": m.deleted,
+            "settled": m.settled,
             "undelivered": {},
             "attachments": m.attachments,
             "links": [],
@@ -485,6 +487,7 @@ fn posted_message(record: &Record) -> Message {
         created_at: record.created_at.clone(),
         edited_at: None,
         deleted: false,
+        settled: false,
         attachments: p["attachments"].as_array().cloned().unwrap_or_default(),
         task: None,
         version: index,
@@ -506,6 +509,14 @@ fn step(m: &mut Message, record: &Record) {
 fn fold_message(m: &mut Message, kind: &str, p: &Value, at: &str) -> bool {
     if kind.starts_with("task.") {
         return fold_task(m, kind, p, at);
+    }
+    if matches!(kind, "thread.settled" | "thread.unsettled") {
+        let settled = kind == "thread.settled";
+        if m.re.is_some() || m.settled == settled {
+            return false;
+        }
+        m.settled = settled;
+        return true;
     }
     if m.deleted {
         return false;

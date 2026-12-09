@@ -144,6 +144,9 @@ impl Engine {
             _ => return Err(BoardError::bad("a post needs `channel`; a reply needs `re`")),
         };
         require(state, caller, "post", &channel)?;
+        if re.and_then(|id| state.messages.get(&id)).is_some_and(|root| root.settled) {
+            return Err(BoardError::conflict("thread_settled", "Unsettle this thread before replying."));
+        }
         if !labels.is_empty() {
             require(state, caller, "label", &channel)?;
         }
@@ -196,6 +199,28 @@ impl Engine {
         events.push(ev("message.posted", copy));
         self.append(&mut state, events)?;
         Ok(reply_id)
+    }
+
+    /// Only the Board owner and the root's author can close or reopen the conversation.
+    pub fn set_thread_settled(&self, caller: &Caller, id: &str, settled: bool) -> Answer {
+        let mut state = self.lock();
+        let message = self.readable(&state, caller, id)?;
+        let root = state.messages.get(&message.root()).unwrap_or(message);
+        let owner = caller.principal.owner && caller.profile.is_none();
+        let author = root.principal() == caller.principal.id
+            && (caller.profile.is_none() || root.actor() == caller.actor_id());
+        if !owner && !author {
+            return Err(BoardError::forbidden("Only the Board owner or thread author can settle or unsettle this thread."));
+        }
+        require(&state, caller, "post", &root.channel)?;
+        if root.settled != settled {
+            let kind = if settled { "thread.settled" } else { "thread.unsettled" };
+            let payload = json!({ "id": root.id, "thread": root.thread, "by": caller.author() });
+            let mut events: Events = self.seen(&state, caller).into_iter().collect();
+            events.push(ev(kind, payload));
+            self.append(&mut state, events)?;
+        }
+        Ok(json!({ "settled": settled }))
     }
 
     /// The caller's own message, at the revision it read: a profile owns what it wrote, its
