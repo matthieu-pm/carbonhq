@@ -1,0 +1,1322 @@
+use super::{
+    access::{self, Principal},
+    backend::PROFILE,
+    blocks,
+    engine::{index_of, Caller, Engine, Message, State},
+};
+use crate::{atoms::board::BoardAtom, automations::BoardRun, Fail};
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+type Labels = BTreeMap<String, String>;
+
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum AuthorKind {
+    Owner,
+    Atom,
+    Person,
+    Carbon,
+}
+
+#[derive(Serialize)]
+struct Author {
+    kind: AuthorKind,
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    via: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TaskState {
+    Ready,
+    Claimed,
+    Blocked,
+    Done,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Claim<'a> {
+    actor: &'a str,
+    name: String,
+    lease_ends_at: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Task<'a> {
+    id: String,
+    channel: &'a str,
+    title: String,
+    text: String,
+    state: TaskState,
+    labels: &'a Labels,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claim: Option<Claim<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_reason: Option<&'a str>,
+    blocks: Vec<String>,
+    blocked_by: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'a str>,
+    created_by: Author,
+    created_at: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Reaction<'a> {
+    emoji: &'a str,
+    count: usize,
+    mine: bool,
+}
+
+#[derive(Serialize)]
+struct Link<'a> {
+    kind: &'static str,
+    label: String,
+    target: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Post<'a> {
+    id: String,
+    channel: &'a str,
+    text: String,
+    labels: &'a Labels,
+    author: Author,
+    created_at: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    re: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<Task<'a>>,
+    reply_count: usize,
+    reply_authors: Vec<Author>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_reply_at: Option<&'a str>,
+    unread: bool,
+    reactions: Vec<Reaction<'a>>,
+    links: Vec<Link<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Channel<'a> {
+    path: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    atom_id: Option<&'a str>,
+    shared: bool,
+    readers: Vec<String>,
+    unread: usize,
+    followers: Vec<&'a str>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct Read {
+    channels: BTreeMap<String, u64>,
+    threads: BTreeMap<u64, u64>,
+}
+
+impl Read {
+    fn load(engine: &Engine) -> Result<Self> {
+        match std::fs::read(engine.dir.join("read.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .context("Carbon Board could not read its saved read positions."),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => {
+                Err(error).context("Carbon Board could not read its saved read positions.")
+            }
+        }
+    }
+
+    fn save(&self, engine: &Engine) -> Result<()> {
+        crate::store::write_private_atomic(
+            &engine.dir.join("read.json"),
+            &serde_json::to_vec(self)?,
+        )
+        .context("Carbon Board could not save its read positions.")
+    }
+}
+
+#[derive(Default)]
+struct Metadata {
+    atoms: Vec<BoardAtom>,
+    runs: Vec<BoardRun>,
+}
+
+impl Metadata {
+    async fn load() -> Self {
+        let (atoms, runs) = tokio::join!(
+            crate::atoms::board::roster(),
+            crate::automations::board_runs()
+        );
+        Self { atoms, runs }
+    }
+}
+
+struct View<'a> {
+    engine: &'a Engine,
+    state: &'a State,
+    read: Read,
+    metadata: &'a Metadata,
+    runs: HashMap<u64, Vec<&'a BoardRun>>,
+    dependents: HashMap<u64, Vec<u64>>,
+}
+
+impl<'a> View<'a> {
+    fn new(engine: &'a Engine, state: &'a State, metadata: &'a Metadata) -> Result<Self> {
+        let mut runs: HashMap<u64, Vec<_>> = HashMap::new();
+        for run in &metadata.runs {
+            if let Some(id) = index_of(&run.message_id) {
+                runs.entry(id).or_default().push(run);
+            }
+            let reply = run.reply_id.as_deref().and_then(index_of).or_else(|| {
+                state
+                    .keys
+                    .get(&format!(
+                        "{}+{PROFILE}\ncarbon-run-{}",
+                        engine.owner.id, run.id
+                    ))
+                    .copied()
+            });
+            if let Some(reply) = reply {
+                runs.entry(reply).or_default().push(run);
+            }
+        }
+        let mut dependents: HashMap<u64, Vec<u64>> = HashMap::new();
+        for message in state.messages.values().filter(|message| !message.deleted) {
+            if let Some(task) = &message.task {
+                for needed in &task.needs {
+                    dependents.entry(*needed).or_default().push(message.id);
+                }
+            }
+        }
+        for tasks in dependents.values_mut() {
+            tasks.sort_unstable();
+        }
+        Ok(Self {
+            engine,
+            state,
+            read: Read::load(engine)?,
+            metadata,
+            runs,
+            dependents,
+        })
+    }
+
+    fn caller(&self) -> Caller {
+        Caller::new(self.engine.owner.clone(), None)
+    }
+
+    fn author(&self, id: &str) -> Author {
+        let actor = self.state.actors.get(id);
+        let owner = &self.engine.owner;
+        let (principal, profile) = id.split_once('+').unwrap_or((id, ""));
+        let handle = id.rsplit(':').next().unwrap_or(id);
+        let handle = actor.map(|a| a.handle.as_str()).unwrap_or(handle);
+        let name = actor.map(|a| a.name.as_str()).unwrap_or(handle);
+        let via = actor
+            .and_then(|a| a.via.as_ref()?.get("name")?.as_str())
+            .map(str::to_owned);
+        let (kind, id, name) = if id == owner.id {
+            (
+                AuthorKind::Owner,
+                owner.handle.as_str(),
+                owner.name.as_str(),
+            )
+        } else if principal == owner.id && profile == PROFILE {
+            (AuthorKind::Carbon, PROFILE, "Carbon")
+        } else if let Some(atom) = self
+            .metadata
+            .atoms
+            .iter()
+            .find(|atom| principal == owner.id && atom.profile == profile)
+        {
+            (AuthorKind::Atom, atom.id.as_str(), atom.name.as_str())
+        } else {
+            (
+                AuthorKind::Person,
+                principal.rsplit(':').next().unwrap_or(principal),
+                name,
+            )
+        };
+        Author {
+            kind,
+            id: id.into(),
+            name: name.into(),
+            handle: (!handle.is_empty()).then(|| format!("@{handle}")),
+            via,
+        }
+    }
+
+    fn text(&self, message: &Message) -> String {
+        if message.deleted {
+            return "Message deleted.".into();
+        }
+        let owner = &self.engine.owner;
+        blocks::display_mentions(&message.text, |id| {
+            if let Some(actor) = self.state.actors.get(id) {
+                return Some(actor.handle.clone());
+            }
+            if id == owner.id {
+                return Some(owner.handle.clone());
+            }
+            let (principal, profile) = id.split_once('+')?;
+            (principal == owner.id
+                && (profile == PROFILE
+                    || self
+                        .metadata
+                        .atoms
+                        .iter()
+                        .any(|atom| atom.profile == profile)))
+            .then(|| format!("{}/{profile}", owner.handle))
+        })
+    }
+
+    fn unread(&self, message: &Message) -> bool {
+        !message.deleted
+            && message.actor() != self.engine.owner.id
+            && message.id
+                > self
+                    .read
+                    .channels
+                    .get(&message.channel)
+                    .copied()
+                    .unwrap_or(0)
+            && message.id > self.read.threads.get(&message.root()).copied().unwrap_or(0)
+    }
+
+    fn mentioned(&self, message: &Message) -> bool {
+        let owner = &self.engine.owner;
+        !message.deleted
+            && blocks::mentions(&message.text).iter().any(|mention| {
+                mention.eq_ignore_ascii_case(&owner.id)
+                    || mention.eq_ignore_ascii_case(&owner.handle)
+            })
+    }
+
+    fn message(&self, id: &str) -> Result<&'a Message> {
+        Ok(self.engine.readable(self.state, &self.caller(), id)?)
+    }
+
+    fn root(&self, id: &str) -> Result<&'a Message> {
+        let message = self.message(id)?;
+        Ok(self.state.messages.get(&message.root()).unwrap_or(message))
+    }
+
+    fn replies(&self, root: u64) -> impl DoubleEndedIterator<Item = &'a Message> + '_ {
+        self.state
+            .replies
+            .get(&root)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.state.messages.get(id))
+            .filter(|message| !message.deleted)
+    }
+
+    fn roots(&self) -> impl Iterator<Item = &'a Message> + '_ {
+        self.state.messages.values().filter(|message| {
+            message.re.is_none() && (!message.deleted || self.replies(message.id).next().is_some())
+        })
+    }
+
+    fn thread_unread(&self, root: &Message) -> bool {
+        self.unread(root) || self.replies(root.id).any(|message| self.unread(message))
+    }
+
+    fn participates(&self, root: &Message) -> bool {
+        let mine =
+            |message: &Message| message.actor() == self.engine.owner.id || self.mentioned(message);
+        mine(root) || self.replies(root.id).any(mine)
+    }
+
+    fn task(&self, message: &'a Message) -> Option<Task<'a>> {
+        let task = message.task.as_ref().filter(|_| !message.deleted)?;
+        let text = self.text(message);
+        let run = self
+            .runs
+            .get(&message.id)
+            .and_then(|runs| runs.iter().rev().find(|run| run.task));
+        let state = match task.state.as_str() {
+            "ready" => TaskState::Ready,
+            "claimed" => TaskState::Claimed,
+            "waiting" | "blocked" => TaskState::Blocked,
+            _ => TaskState::Done,
+        };
+        Some(Task {
+            id: message.id.to_string(),
+            channel: &message.channel,
+            title: text.lines().next().unwrap_or_default().trim().to_owned(),
+            text,
+            state,
+            labels: &message.labels,
+            claim: task.claim.as_ref().map(|claim| Claim {
+                actor: &claim.actor,
+                name: self.author(&claim.actor).name,
+                lease_ends_at: &claim.until,
+            }),
+            held_reason: task.blocked.as_ref().map(|(_, reason)| reason.as_str()),
+            blocks: self
+                .dependents
+                .get(&message.id)
+                .into_iter()
+                .flatten()
+                .map(u64::to_string)
+                .collect(),
+            blocked_by: task.needs.iter().map(u64::to_string).collect(),
+            result: task.result.as_deref().or(task.reason.as_deref()),
+            created_by: self.author(&task.by),
+            created_at: &task.created_at,
+            run_id: run.map(|run| run.id.as_str()),
+            session_id: run.and_then(|run| run.session_id.as_deref()),
+        })
+    }
+
+    fn links(&self, message: &'a Message) -> Vec<Link<'a>> {
+        let mut links = Vec::new();
+        let mut seen = HashSet::new();
+        let mut push = |kind, label, target| {
+            if seen.insert((kind, target)) {
+                links.push(Link {
+                    kind,
+                    label,
+                    target,
+                });
+            }
+        };
+        let runs = self.runs.get(&message.id).into_iter().flatten().rev();
+        for run in runs.clone() {
+            push("run", "Run".into(), run.id.as_str());
+            if let Some(id) = &run.session_id {
+                push("session", "Session".into(), id.as_str());
+            }
+        }
+        let result = message
+            .task
+            .as_ref()
+            .and_then(|task| task.result.as_deref());
+        let details = runs.filter_map(|run| run.detail.as_deref());
+        for text in std::iter::once(message.text.as_str())
+            .chain(result)
+            .chain(details)
+        {
+            for word in text.split(|c: char| c.is_whitespace() || "()[]<>\"'`".contains(c)) {
+                let target = word.trim_end_matches(['.', ',', ':', ';']);
+                if let Some(number) = pr_number(target) {
+                    push("pr", format!("PR #{number}"), target);
+                }
+            }
+        }
+        links
+    }
+
+    fn post(&self, message: &'a Message) -> Post<'a> {
+        let mut identities = HashSet::new();
+        let replies: Vec<_> = self.replies(message.id).collect();
+        let root = message.re.is_none();
+        let reply_authors = replies
+            .iter()
+            .rev()
+            .filter(|reply| identities.insert(reply.actor()))
+            .take(3)
+            .map(|reply| self.author(reply.actor()))
+            .collect();
+        Post {
+            id: message.id.to_string(),
+            channel: &message.channel,
+            text: self.text(message),
+            labels: &message.labels,
+            author: self.author(message.actor()),
+            created_at: &message.created_at,
+            re: message.re.map(|id| id.to_string()),
+            task: self.task(message),
+            reply_count: replies.len(),
+            reply_authors,
+            last_reply_at: replies.last().map(|reply| reply.created_at.as_str()),
+            unread: if root {
+                self.thread_unread(message)
+            } else {
+                self.unread(message)
+            },
+            reactions: message
+                .reactions
+                .iter()
+                .map(|(emoji, actors)| Reaction {
+                    emoji,
+                    count: actors.len(),
+                    mine: actors.contains(&self.engine.owner.id),
+                })
+                .collect(),
+            links: self.links(message),
+        }
+    }
+
+    fn channel(&self, path: &'a str, unread: usize, guests: &[Principal]) -> Channel<'a> {
+        let mut readers = access::readers(path, &self.state.config.grants, guests);
+        readers.sort();
+        readers.dedup();
+        let atoms = &self.metadata.atoms;
+        Channel {
+            path,
+            atom_id: atoms
+                .iter()
+                .find(|atom| atom.channel.as_deref() == Some(path))
+                .map(|atom| atom.id.as_str()),
+            shared: !readers.is_empty(),
+            readers,
+            unread,
+            followers: atoms
+                .iter()
+                .filter(|atom| {
+                    atom.enabled
+                        && (atom.channel.as_deref() == Some(path)
+                            || atom.follows.iter().any(|c| c == path))
+                })
+                .map(|atom| atom.id.as_str())
+                .collect(),
+        }
+    }
+
+    fn guests(&self) -> Vec<Principal> {
+        self.state
+            .config
+            .tokens
+            .iter()
+            .filter(|token| !token.principal.owner)
+            .map(|token| token.principal.clone())
+            .collect()
+    }
+
+    fn overview(&self) -> Value {
+        let mut unread = HashMap::<&str, usize>::new();
+        let mut mentions = 0;
+        let mut tasks = 0;
+        for message in self
+            .state
+            .messages
+            .values()
+            .filter(|message| !message.deleted)
+        {
+            if self.unread(message) {
+                *unread.entry(&message.channel).or_default() += 1;
+                mentions += usize::from(self.mentioned(message));
+            }
+            tasks += usize::from(message.task.as_ref().is_some_and(|task| !task.finished()));
+        }
+        let guests = self.guests();
+        let mut channels: Vec<_> = self
+            .state
+            .channels
+            .keys()
+            .map(|path| {
+                self.channel(
+                    path,
+                    unread.get(path.as_str()).copied().unwrap_or(0),
+                    &guests,
+                )
+            })
+            .collect();
+        channels.sort_by_key(|channel| (channel.atom_id.is_some(), channel.path));
+        let mut inbox = 0;
+        let mut threads = 0;
+        for root in self.roots() {
+            inbox += usize::from(self.thread_unread(root));
+            threads += usize::from(self.participates(root));
+        }
+        json!({ "state": "on", "channels": channels, "counts": { "inbox": inbox, "threads": threads, "mentions": mentions, "tasks": tasks } })
+    }
+
+    fn feed(&self, channel: &str, before: Option<&str>, limit: Option<usize>) -> Result<Value> {
+        if !self.state.channels.contains_key(channel) {
+            bail!("That Board channel does not exist.");
+        }
+        let edge = before.map(cursor).transpose()?.unwrap_or(u64::MAX);
+        let limit = page_size(limit);
+        let mut roots: Vec<_> = self
+            .roots()
+            .filter(|root| root.channel == channel && root.id < edge)
+            .collect();
+        roots.sort_unstable_by_key(|root| std::cmp::Reverse(root.id));
+        let more = roots.len() > limit;
+        roots.truncate(limit);
+        let before = more
+            .then(|| roots.last().map(|root| root.id.to_string()))
+            .flatten();
+        let posts: Vec<_> = roots
+            .into_iter()
+            .rev()
+            .map(|root| self.post(root))
+            .collect();
+        let mut feed = json!({ "posts": posts });
+        if let Some(before) = before {
+            feed["before"] = json!(before);
+        }
+        if let Some(last_read) = self.read.channels.get(channel) {
+            feed["lastRead"] = json!(last_read.to_string());
+        }
+        Ok(feed)
+    }
+
+    fn thread(&self, id: &str) -> Result<Value> {
+        let root = self.root(id)?;
+        let replies: Vec<_> = self
+            .replies(root.id)
+            .map(|reply| self.post(reply))
+            .collect();
+        Ok(json!({ "root": self.post(root), "replies": replies }))
+    }
+
+    fn inbox(&self, after: Option<&str>, limit: Option<usize>) -> Result<Value> {
+        let edge = after.map(inbox_cursor).transpose()?;
+        let limit = page_size(limit);
+        let mut entries: Vec<_> = self
+            .roots()
+            .filter_map(|root| {
+                let latest = self.replies(root.id).next_back();
+                let key = (self.thread_unread(root), latest.unwrap_or(root).id);
+                edge.is_none_or(|edge| key < edge)
+                    .then_some((key, root, latest))
+            })
+            .collect();
+        entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
+        let more = entries.len() > limit;
+        entries.truncate(limit);
+        let mut page = json!({ "rows": entries.iter().map(|(_, root, latest)| {
+            let mut row = json!({ "root": self.post(root) });
+            if let Some(latest) = latest {
+                row["latest"] = json!(self.post(latest));
+            }
+            row
+        }).collect::<Vec<_>>() });
+        if let Some(((unread, activity), _, _)) = entries.last().filter(|_| more) {
+            page["cursor"] = json!(format!("{}:{activity}", u8::from(*unread)));
+        }
+        Ok(page)
+    }
+
+    fn threads(&self) -> Value {
+        let mut cards: Vec<_> = self
+            .roots()
+            .filter(|root| self.participates(root))
+            .map(|root| {
+                let replies: Vec<_> = self.replies(root.id).collect();
+                let activity = replies.last().map_or(root.id, |reply| reply.id);
+                (activity, root, replies)
+            })
+            .collect();
+        cards.sort_unstable_by_key(|card| std::cmp::Reverse(card.0));
+        json!(cards
+            .into_iter()
+            .map(|(_, root, replies)| {
+                let hidden = replies.len().saturating_sub(1);
+                let latest: Vec<_> = replies[hidden..]
+                    .iter()
+                    .map(|reply| self.post(reply))
+                    .collect();
+                json!({ "root": self.post(root), "latest": latest, "hidden": hidden })
+            })
+            .collect::<Vec<_>>())
+    }
+
+    fn mentions(&self) -> Value {
+        let mut messages: Vec<_> = self
+            .state
+            .messages
+            .values()
+            .filter(|message| self.mentioned(message))
+            .collect();
+        messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.id));
+        json!(messages
+            .into_iter()
+            .map(|message| self.post(message))
+            .collect::<Vec<_>>())
+    }
+
+    fn tasks(&self, channel: Option<&str>) -> Value {
+        let mut messages: Vec<_> = self
+            .state
+            .messages
+            .values()
+            .filter(|message| {
+                message.task.is_some() && channel.is_none_or(|path| path == message.channel)
+            })
+            .collect();
+        messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.id));
+        json!(messages
+            .into_iter()
+            .filter_map(|message| self.task(message))
+            .collect::<Vec<_>>())
+    }
+
+    fn task_detail(&self, id: &str) -> Result<Value> {
+        let message = self.message(id)?;
+        let task = self
+            .task(message)
+            .context("That message is not a Board task.")?;
+        let history = self.task_history(message);
+        Ok(json!({ "task": task, "history": history }))
+    }
+
+    fn task_history(&self, task: &'a Message) -> Vec<Post<'a>> {
+        let mut history: Vec<Post<'a>> = Vec::new();
+        let mut renewals = 0;
+        for id in self.state.history.get(&task.id).into_iter().flatten() {
+            let record = &self.state.records[(*id - 1) as usize];
+            if !record.kind.starts_with("task.") {
+                continue;
+            }
+            let actor = record.payload["by"]["actor"].as_str();
+            let author = actor
+                .map(|id| self.author(id))
+                .unwrap_or_else(|| self.author(&format!("{}+{PROFILE}", self.engine.owner.id)));
+            let note = |field: &str| {
+                record.payload[field]
+                    .as_str()
+                    .filter(|note| !note.is_empty())
+            };
+            if record.kind == "task.renewed" {
+                renewals += 1;
+                if renewals > 1 {
+                    if let Some(last) = history.last_mut() {
+                        last.id = id.to_string();
+                        last.created_at = &record.created_at;
+                        last.text = format!("Lease renewed {renewals} times");
+                    }
+                    continue;
+                }
+            } else {
+                renewals = 0;
+            }
+            let text = match record.kind.as_str() {
+                "task.created" => format!("Created by {}", author.name),
+                "task.claimed" => format!(
+                    "Claimed by {} · claim {}@{}",
+                    author.name, task.id, record.payload["epoch"]
+                ),
+                "task.renewed" => "Lease renewed".into(),
+                "task.expired" => "Lease expired. Back to ready.".into(),
+                "task.released" => "Claim released. Back to ready.".into(),
+                "task.blocked" => note("reason").unwrap_or("Task held.").to_owned(),
+                "task.unblocked" => "Task unblocked.".into(),
+                "task.completed" => "Task completed.".into(),
+                "task.failed" => note("reason").unwrap_or("Task failed.").to_owned(),
+                "task.canceled" => note("reason").unwrap_or("Task canceled.").to_owned(),
+                "task.reopened" => "Task reopened.".into(),
+                "task.needs_changed" => "Dependencies changed.".into(),
+                "task.assigned" => "Assignee changed.".into(),
+                "task.ready" => "Task ready.".into(),
+                _ => continue,
+            };
+            history.push(Post {
+                id: id.to_string(),
+                channel: &task.channel,
+                text,
+                labels: &task.labels,
+                author,
+                created_at: &record.created_at,
+                re: Some(task.id.to_string()),
+                task: None,
+                reply_count: 0,
+                reply_authors: vec![],
+                last_reply_at: None,
+                unread: false,
+                reactions: vec![],
+                links: vec![],
+            });
+        }
+        history
+    }
+}
+
+fn pr_number(target: &str) -> Option<u64> {
+    let path = target.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    parts.next().filter(|part| !part.is_empty())?;
+    parts.next().filter(|part| !part.is_empty())?;
+    if parts.next() != Some("pull") {
+        return None;
+    }
+    parts.next()?.split(['#', '?']).next()?.parse().ok()
+}
+
+fn cursor(value: &str) -> Result<u64> {
+    index_of(value).context("That Board cursor is invalid.")
+}
+
+fn inbox_cursor(value: &str) -> Result<(bool, u64)> {
+    match value.split_once(':') {
+        Some(("0", value)) => Ok((false, cursor(value)?)),
+        Some(("1", value)) => Ok((true, cursor(value)?)),
+        _ => bail!("That Board inbox cursor is invalid."),
+    }
+}
+
+fn page_size(limit: Option<usize>) -> usize {
+    limit.unwrap_or(50).clamp(1, 200)
+}
+
+impl Engine {
+    fn mark_read(&self, channel: Option<&str>, thread_id: Option<&str>, up_to: &str) -> Result<()> {
+        let at = cursor(up_to)?;
+        let state = self.lock();
+        let caller = Caller::new(self.owner.clone(), None);
+        let thread = thread_id
+            .map(|id| self.readable(&state, &caller, id))
+            .transpose()?;
+        let path = channel
+            .or_else(|| thread.map(|message| message.channel.as_str()))
+            .context("Choose a Board channel or thread to mark as read.")?;
+        if !state.channels.contains_key(path) {
+            bail!("That Board channel does not exist.");
+        }
+        if thread.is_some_and(|thread| thread.channel != path) {
+            bail!("That thread is in a different Board channel.");
+        }
+        if at != 0
+            && !state.messages.get(&at).is_some_and(|message| {
+                message.channel == path
+                    && thread.is_none_or(|thread| thread.root() == message.root())
+            })
+        {
+            bail!("That read position is outside the Board conversation.");
+        }
+        let mut read = Read::load(self)?;
+        let previous = if let Some(thread) = thread {
+            read.threads.entry(thread.root()).or_default()
+        } else {
+            read.channels.entry(path.into()).or_default()
+        };
+        if *previous < at {
+            *previous = at;
+            read.save(self)?;
+            self.changed([path.to_owned()]);
+        }
+        Ok(())
+    }
+
+    fn ui_post(&self, channel: &str, text: &str, labels: Option<Labels>) -> Result<String> {
+        let owner = Caller::new(self.owner.clone(), None);
+        let result = self.post(
+            &owner,
+            &json!({ "channel": channel, "text": text, "labels": labels }),
+        )?;
+        answer_id(&result, "message")
+    }
+
+    fn ui_reply(&self, id: &str, text: &str, also_post: bool) -> Result<String> {
+        let owner = Caller::new(self.owner.clone(), None);
+        if also_post {
+            return Ok(self.reply_with_copy(&owner, id, text)?.to_string());
+        }
+        let result = self.post(&owner, &json!({ "re": id, "text": text }))?;
+        answer_id(&result, "message")
+    }
+
+    fn ui_react(&self, id: &str, emoji: &str, on: bool) -> Result<()> {
+        let owner = Caller::new(self.owner.clone(), None);
+        self.react(&owner, id, &json!({ "emoji": emoji, "remove": !on }))?;
+        Ok(())
+    }
+
+    fn make_task(&self, id: &str) -> Result<String> {
+        let owner = Caller::new(self.owner.clone(), None);
+        let state = self.lock();
+        let message = self.readable(&state, &owner, id)?;
+        if message.deleted {
+            bail!("That Board message was deleted.");
+        }
+        if message.task.is_some() {
+            return Ok(message.id.to_string());
+        }
+        let body = if message.re.is_some() {
+            let attachments: Vec<_> = message
+                .attachments
+                .iter()
+                .filter_map(|item| item["id"].as_str())
+                .collect();
+            json!({ "channel": message.channel, "text": message.text, "labels": message.labels, "attachments": attachments, "id": format!("carbon-task-from-{}", message.id) })
+        } else {
+            json!({ "re": id })
+        };
+        drop(state);
+        match self.create_task(&owner, &body) {
+            Ok(result) => answer_id(&result, "task"),
+            Err(error) if error.code == "already_a_task" => Ok(id.to_owned()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn ui_create_channel(&self, path: &str) -> Result<()> {
+        self.create_private_channel(&Caller::new(self.owner.clone(), None), path)?;
+        Ok(())
+    }
+}
+
+fn answer_id(answer: &Value, key: &str) -> Result<String> {
+    Ok(answer[key]["id"]
+        .as_str()
+        .context("Carbon Board did not return the saved message.")?
+        .to_owned())
+}
+
+fn engine() -> Result<std::sync::Arc<Engine>> {
+    super::engine().context("Carbon Board is unavailable. Check the Carbon server log.")
+}
+
+fn with_view<T>(
+    engine: &Engine,
+    metadata: &Metadata,
+    read: impl FnOnce(&View<'_>) -> Result<T>,
+) -> Result<T> {
+    let state = engine.lock();
+    read(&View::new(engine, &state, metadata)?)
+}
+
+/// Gives the sidebar its channels and counts in a single Board snapshot.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_overview() -> Result<Value, Fail> {
+    let empty = |state| json!({ "state": state, "channels": [], "counts": { "inbox": 0, "threads": 0, "mentions": 0, "tasks": 0 } });
+    let Some(engine) = super::engine() else {
+        let Some(error) = super::start_error() else {
+            return Ok(empty("off"));
+        };
+        let mut overview = empty("error");
+        overview["detail"] = json!(error);
+        return Ok(overview);
+    };
+    let metadata = Metadata::load().await;
+    match with_view(&engine, &metadata, |view| Ok(view.overview())) {
+        Ok(overview) => Ok(overview),
+        Err(error) => {
+            let mut overview = empty("error");
+            overview["detail"] = json!(error.to_string());
+            Ok(overview)
+        }
+    }
+}
+
+/// Pages older roots into the channel stream without pulling their replies.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_feed(
+    channel: String,
+    before: Option<String>,
+    limit: Option<usize>,
+) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| {
+        view.feed(&channel, before.as_deref(), limit)
+    })?)
+}
+
+/// Opens the same thread from its root or any reply.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_thread(id: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| view.thread(&id))?)
+}
+
+/// Writes as the owner so the human's message can wake a following Atom.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_post(
+    channel: String,
+    text: String,
+    labels: Option<Labels>,
+) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    let id = engine.ui_post(&channel, &text, labels)?;
+    Ok(with_view(&engine, &metadata, |view| {
+        Ok(json!(view.post(view.message(&id)?)))
+    })?)
+}
+
+/// Keeps an optional channel copy in the same write as the reply.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_reply(id: String, text: String, also_post: bool) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    let id = engine.ui_reply(&id, &text, also_post)?;
+    Ok(with_view(&engine, &metadata, |view| {
+        Ok(json!(view.post(view.message(&id)?)))
+    })?)
+}
+
+/// Sets the owner's reaction without touching anyone else's.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_react(id: String, emoji: String, on: bool) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    engine.ui_react(&id, &emoji, on)?;
+    Ok(with_view(&engine, &metadata, |view| {
+        Ok(json!(view.post(view.message(&id)?)))
+    })?)
+}
+
+/// Advances the owner's read position, even when two windows read out of order.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_mark_read(
+    channel: Option<String>,
+    thread_id: Option<String>,
+    up_to: String,
+) -> Result<(), Fail> {
+    engine()?.mark_read(channel.as_deref(), thread_id.as_deref(), &up_to)?;
+    Ok(())
+}
+
+/// Puts unread threads first, then orders each group by latest post.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_inbox(
+    cursor: Option<String>,
+    limit: Option<usize>,
+) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| {
+        view.inbox(cursor.as_deref(), limit)
+    })?)
+}
+
+/// Keeps threads the owner started, replied to or was mentioned in in one list.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_threads() -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| Ok(view.threads()))?)
+}
+
+/// Collects the posts and replies that mention the owner.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_mentions() -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| Ok(view.mentions()))?)
+}
+
+/// Reads the task board, optionally scoped to one channel.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_tasks(channel: Option<String>) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| {
+        Ok(view.tasks(channel.as_deref()))
+    })?)
+}
+
+/// Joins the current task, its links and its thread history.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_task(id: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| view.task_detail(&id))?)
+}
+
+/// Promotes a root in place, or makes a task from the text of a reply.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_make_task(from_post_id: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    let id = engine.make_task(&from_post_id)?;
+    Ok(with_view(&engine, &metadata, |view| {
+        let task = view
+            .task(view.message(&id)?)
+            .context("That message is not a Board task.")?;
+        Ok(json!(task))
+    })?)
+}
+
+/// Protects the new channel from grants on its ancestors.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_create_channel(path: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    engine.ui_create_channel(&path)?;
+    Ok(with_view(&engine, &metadata, |view| {
+        let unread = view
+            .state
+            .messages
+            .values()
+            .filter(|message| message.channel == path && view.unread(message))
+            .count();
+        Ok(json!(view.channel(&path, unread, &view.guests())))
+    })?)
+}
+
+/// Returns a claimed task to the pool. The worker's former lease is spent.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_release_task(id: String) -> Result<(), Fail> {
+    engine()?
+        .release_as_owner(&id)
+        .map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{board::scratch, sink::Sink};
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn read_positions_survive_reopen_and_never_advance_into_another_conversation() {
+        let board = scratch::open();
+        let owner = board.user();
+        let carbon = Caller::new(owner.principal.clone(), Some(PROFILE.into()));
+        let root = board.say("news", "Owner starts a discussion");
+        let other = board.say("private", "Another conversation");
+        let note = board
+            .engine
+            .post(
+                &carbon,
+                &json!({ "channel": "news", "text": "Unread root" }),
+            )
+            .unwrap();
+        let note = answer_id(&note, "message").unwrap();
+        let reply = board
+            .engine
+            .post(&carbon, &json!({ "re": root, "text": "Unread reply" }))
+            .unwrap();
+        let reply = answer_id(&reply, "message").unwrap();
+
+        let metadata = Metadata::default();
+        let overview = || with_view(&board.engine, &metadata, |view| Ok(view.overview())).unwrap();
+        assert_eq!(
+            overview()["counts"],
+            json!({ "inbox": 2, "threads": 2, "mentions": 0, "tasks": 0 })
+        );
+        assert_eq!(overview()["channels"][0]["unread"], 2);
+        let before = board.engine.head();
+        assert!(board.engine.mark_read(Some("news"), None, &other).is_err());
+        assert!(board.engine.mark_read(None, Some(&root), &note).is_err());
+        board.engine.mark_read(None, Some(&root), &reply).unwrap();
+        board.engine.mark_read(None, Some(&root), &root).unwrap();
+        assert_eq!(overview()["counts"]["inbox"], 1);
+        assert_eq!(overview()["channels"][0]["unread"], 1);
+        board.engine.mark_read(Some("news"), None, &note).unwrap();
+        board.engine.mark_read(Some("news"), None, &root).unwrap();
+        assert_eq!(board.engine.head(), before);
+
+        let reopened = Engine::open(&board.dir, owner.principal).unwrap();
+        with_view(&reopened, &metadata, |view| {
+            assert_eq!(view.feed("news", None, None)?["lastRead"], note);
+            assert_eq!(view.thread(&root)?["replies"][0]["unread"], false);
+            assert_eq!(view.overview()["channels"][0]["unread"], 0);
+            assert_eq!(view.overview()["counts"]["threads"], 2);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn folded_views_join_atom_profiles_guest_reactions_and_run_links() {
+        let board = scratch::open();
+        let engine = &board.engine;
+        let owner = board.user();
+        let task = engine
+            .ui_post(
+                "news",
+                "Check the release\nDetails",
+                Some([("area".into(), "web".into())].into()),
+            )
+            .unwrap();
+        assert_eq!(engine.make_task(&task).unwrap(), task);
+        engine.ui_create_channel("atoms/buildie").unwrap();
+        let atom = Caller::new(owner.principal.clone(), Some("buildie".into()));
+        let guest = Caller::new(Principal::guest("Bea").unwrap(), None);
+        engine.issue(guest.principal.clone(), "Bea").unwrap();
+        engine.create_grants(&owner, &[json!({
+            "principals": [{ "kind": "user", "userId": guest.principal.id }], "can": { "news": ["read", "post", "react"] }
+        })]).unwrap();
+        let first = engine.post(&atom, &json!({
+            "re": task, "text": "For @ada, see https://github.com/acme/app/pull/42. Code: `@[local:user:ada]`."
+        })).unwrap();
+        let first_id = answer_id(&first, "message").unwrap();
+        engine
+            .post(&guest, &json!({ "re": task, "text": "I reviewed it." }))
+            .unwrap();
+        let copy = engine.ui_reply(&task, "Thanks", true).unwrap();
+        let copied_root = (index_of(&copy).unwrap() + 1).to_string();
+        engine
+            .react(&guest, &first_id, &json!({ "emoji": "eyes" }))
+            .unwrap();
+        engine.ui_react(&first_id, "eyes", true).unwrap();
+
+        let metadata = Metadata {
+            atoms: vec![BoardAtom {
+                id: "atom-1".into(),
+                name: "Buildie".into(),
+                profile: "buildie".into(),
+                channel: Some("atoms/buildie".into()),
+                follows: vec!["news".into()],
+                enabled: true,
+            }],
+            runs: vec![BoardRun {
+                id: "run-1".into(),
+                message_id: task.clone(),
+                reply_id: Some(first_id.clone()),
+                session_id: Some("session-1".into()),
+                detail: None,
+                task: true,
+            }],
+        };
+        with_view(engine, &metadata, |view| {
+            let overview = view.overview();
+            assert_eq!(overview["channels"][0]["path"], "news");
+            assert_eq!(overview["channels"][0]["readers"], json!(["Bea"]));
+            assert_eq!(overview["channels"][0]["followers"], json!(["atom-1"]));
+            assert_eq!(overview["channels"][1]["atomId"], "atom-1");
+            assert_eq!(overview["channels"][1]["shared"], false);
+
+            let feed = view.feed("news", None, Some(1))?;
+            assert_eq!(feed["posts"][0]["id"], copied_root);
+            assert_eq!(feed["posts"][0]["author"]["kind"], "owner");
+            assert_eq!(
+                view.feed("news", feed["before"].as_str(), Some(1))?["posts"][0]["id"],
+                task
+            );
+            let thread = view.thread(&first_id)?;
+            assert_eq!(thread["root"]["replyCount"], 3);
+            assert_eq!(thread["root"]["replyAuthors"][0]["kind"], "owner");
+            assert_eq!(thread["root"]["replyAuthors"][1]["kind"], "person");
+            assert_eq!(thread["root"]["replyAuthors"][2]["id"], "atom-1");
+            let reply = &thread["replies"][0];
+            assert_eq!(reply["author"]["name"], "Buildie");
+            assert_eq!(reply["author"]["via"], "ada");
+            assert_eq!(
+                reply["text"],
+                "For @ada, see https://github.com/acme/app/pull/42. Code: `@[local:user:ada]`."
+            );
+            assert_eq!(
+                reply["reactions"],
+                json!([{ "emoji": "eyes", "count": 2, "mine": true }])
+            );
+            assert_eq!(reply["links"][2]["kind"], "pr");
+            assert_eq!(
+                reply["links"][2]["target"],
+                "https://github.com/acme/app/pull/42"
+            );
+            assert_eq!(view.mentions()[0]["id"], first_id);
+
+            let inbox = view.inbox(None, Some(1))?;
+            assert_eq!(inbox["rows"][0]["root"]["id"], task);
+            assert_eq!(inbox["rows"][0]["latest"]["id"], copy);
+            assert_eq!(
+                view.inbox(inbox["cursor"].as_str(), Some(1))?["rows"][0]["root"]["id"],
+                copied_root
+            );
+            assert_eq!(view.threads()[1]["hidden"], 2);
+            assert_eq!(view.threads()[1]["latest"][0]["id"], copy);
+
+            assert_eq!(view.tasks(Some("news"))[0]["runId"], "run-1");
+            assert_eq!(view.tasks(Some("news"))[0]["sessionId"], "session-1");
+            assert_eq!(view.tasks(Some("news"))[0]["title"], "Check the release");
+            assert_eq!(view.tasks(Some("atoms/buildie")), json!([]));
+            assert_eq!(
+                view.task_detail(&task)?["history"][0]["text"],
+                "Created by Ada"
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        engine.ui_react(&first_id, "eyes", false).unwrap();
+        let promoted_reply = engine.make_task(&first_id).unwrap();
+        assert_eq!(engine.make_task(&first_id).unwrap(), promoted_reply);
+        with_view(engine, &metadata, |view| {
+            assert_eq!(
+                view.thread(&first_id)?["replies"][0]["reactions"],
+                json!([{ "emoji": "eyes", "count": 1, "mine": false }])
+            );
+            assert_eq!(
+                view.task_detail(&promoted_reply)?["task"]["createdBy"]["kind"],
+                "owner"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn private_creation_masks_an_inherited_grant_and_refuses_an_exact_guest_grant() {
+        let board = scratch::open();
+        let owner = board.user();
+        let guest = Principal::guest("Bea").unwrap();
+        board.engine.issue(guest.clone(), "Bea").unwrap();
+        board
+            .engine
+            .create_grants(
+                &owner,
+                &[json!({
+                    "principals": [{ "kind": "user", "userId": guest.id }],
+                    "can": { "releases/": ["read"], "releases/shared": ["read"] }
+                })],
+            )
+            .unwrap();
+        board.engine.ui_create_channel("releases/private").unwrap();
+        assert!(board.engine.readers("releases/private").is_empty());
+
+        let head = board.engine.head();
+        assert!(board.engine.ui_create_channel("releases/shared").is_err());
+        let state = board.engine.lock();
+        assert!(!state.channels.contains_key("releases/shared"));
+        assert_eq!(state.head(), head);
+    }
+
+    #[tokio::test]
+    async fn board_writes_emit_once_and_release_fences_out_the_old_claim() {
+        use crate::board::backend::{reason, Board};
+        let board = scratch::open();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let captured = got.clone();
+        let sink = Sink::new(move |event, payload| {
+            captured.lock().unwrap().push((event.to_owned(), payload));
+        });
+        board.engine.sink.set(sink).unwrap();
+        let engine = &board.engine;
+        engine.ui_create_channel("news").unwrap();
+        let root = board.say("news", "Task");
+        engine.make_task(&root).unwrap();
+        let claim = board
+            .board
+            .as_profile("buildie")
+            .claim(&root)
+            .await
+            .unwrap();
+        engine.release_as_owner(&root).unwrap();
+        let error = board
+            .board
+            .as_profile("buildie")
+            .complete(&root, &claim.lease, "Old result")
+            .await
+            .unwrap_err();
+        assert_eq!(reason(&error), Some("claim_lost"));
+        engine.ui_reply(&root, "Copied reply", true).unwrap();
+        engine.mark_read(Some("news"), None, &root).unwrap();
+        engine.fail_writes(true);
+        assert!(engine.ui_reply(&root, "Never saved", true).is_err());
+        engine.fail_writes(false);
+        let events = got.lock().unwrap();
+        assert_eq!(
+            events.as_slice(),
+            vec![
+                (
+                    super::super::CHANGED.to_owned(),
+                    json!({ "channels": ["news"] })
+                );
+                7
+            ]
+        );
+    }
+}

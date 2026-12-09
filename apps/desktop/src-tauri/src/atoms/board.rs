@@ -217,6 +217,28 @@ fn profile(subject: &Subject, on: Option<&str>) -> String {
     on.and_then(|on| channel_on(subject, on)).map(|c| leaf(c).to_owned()).unwrap_or_else(|| slug(&subject.name))
 }
 
+pub(crate) struct BoardAtom {
+    pub id: String,
+    pub name: String,
+    pub profile: String,
+    pub channel: Option<String>,
+    pub follows: Vec<String>,
+    pub enabled: bool,
+}
+
+/// The channel and profile identities the UI joins with the folded board.
+pub(crate) async fn roster() -> Vec<BoardAtom> {
+    let Ok(service) = super::service() else { return vec![] };
+    super::subjects(service).await.into_iter().map(|atom| BoardAtom {
+        profile: profile(&atom, Some(ON)),
+        channel: channel_on(&atom, ON).map(str::to_owned),
+        id: atom.id,
+        name: atom.name,
+        follows: atom.board.follows,
+        enabled: atom.board.enabled,
+    }).collect()
+}
+
 /// Text outside code, where Board's own rule says mentions count.
 fn outside_code(text: &str) -> String {
     let mut out = String::new();

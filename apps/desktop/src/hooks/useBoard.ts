@@ -32,12 +32,10 @@ function useBoardQuery<T>(command: string, key?: string, value?: string, enabled
     let revision = 0;
     const fetch = async () => {
       const current = ++revision;
-      setResult(previous => ({
-        request,
-        data: previous?.request === request ? previous.data : undefined,
-        error: null,
-        loading: true,
-      }));
+      setResult(previous => {
+        const data = previous?.request === request ? previous.data : undefined;
+        return { request, data, error: null, loading: data === undefined };
+      });
       try {
         const data = await request();
         if (active && current === revision) setResult({ request, data, error: null, loading: false });
@@ -60,17 +58,26 @@ function useBoardQuery<T>(command: string, key?: string, value?: string, enabled
       });
     };
     run.current = schedule;
-    const subscription = listen<{ channels: string[] }>("board_changed", ({ server, payload }) => {
+    const changed = listen<{ channels?: string[] }>("board_changed", ({ server, payload }) => {
       if (server !== LOCAL) return;
-      if (key === "channel" && value && payload.channels.length && !payload.channels.includes(value)) return;
+      if (key === "channel" && value && payload.channels?.length && !payload.channels.includes(value)) return;
       schedule();
     });
-    void subscription.then(schedule, schedule);
+    const reconnect = listen("live_state", ({ server }) => {
+      if (server === LOCAL) schedule();
+    });
+    const atoms = listen("atoms_changed", ({ server }) => {
+      if (server === LOCAL) schedule();
+    });
+    const subscriptions = [changed, reconnect, atoms];
+    void Promise.allSettled(subscriptions).then(schedule);
     return () => {
       active = false;
       run.current = () => {};
       if (frame !== undefined) cancelAnimationFrame(frame);
-      void subscription.then(unlisten => unlisten(), () => {});
+      for (const subscription of subscriptions) {
+        void subscription.then(unlisten => unlisten(), () => {});
+      }
     };
   }, [enabled, key, request, value]);
 
