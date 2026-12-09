@@ -139,7 +139,7 @@ import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
 import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
-import { parseReferenceHref, type ParsedReference } from "@/lib/board/context";
+import { parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
@@ -926,6 +926,8 @@ function App() {
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  // The MCP server or skill a Board chip asked Settings to show.
+  const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setSettingsTab("appearance");
@@ -3990,15 +3992,18 @@ function App() {
     if (ref.kind === "issue") {
       return openIssue({ tracker: /\/.+#\d+$/.test(ref.id) ? "github" : "linear", id: "", identifier: ref.id, title: "", url: ref.url ?? "" });
     }
-    if (ref.kind === "mcp" || ref.kind === "skill") {
-      setSettingsTab(ref.kind === "mcp" ? "mcp" : "skills");
+    const focus = settingsFocusFor(ref, settingsFocus);
+    if (focus) {
+      setSettingsTab(focus.tab);
+      setSettingsFocus(focus);
       openSettings();
       return;
     }
     if (ref.kind === "task" || ref.kind === "thread") {
-      void invoke<BoardThread>("board_thread", { id: ref.id }, LOCAL).then(({ root }) =>
-        goAtoms({ kind: "board", route: { kind: "channel", path: root.channel, thread: root.id } }),
-      ).catch((error) => console.error("Couldn’t open Board thread", error));
+      const click = atomsClick();
+      void invoke<BoardThread>("board_thread", { id: ref.id }, LOCAL)
+        .then(({ root }) => goAtoms(referencedThreadView(root), click))
+        .catch((error) => console.error("Couldn’t open Board thread", error));
       return;
     }
     const at = ref.id.lastIndexOf("/canvases/");
@@ -4833,6 +4838,7 @@ function App() {
       onClose={closeSettings}
       tab={settingsTab}
       onTabChange={setSettingsTab}
+      focus={settingsFocus}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}

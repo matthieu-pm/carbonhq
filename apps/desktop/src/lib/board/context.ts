@@ -190,3 +190,31 @@ export function applyReference(text: string, span: MentionSpan, ref: BoardRefere
   const tail = text.slice(span.end);
   return { text: head + (tail.startsWith(" ") ? tail : ` ${tail}`), caret: head.length + 1 };
 }
+
+/// The Settings entry an MCP or skill chip opens: an MCP server by its source and name,
+/// the key Settings' row carries, and a skill by its path.
+export type SettingsFocus = { tab: "mcp" | "skills"; key: string; n: number };
+
+/// Where a chip of `ref`'s kind lands in Settings. `n` counts clicks, so opening the same
+/// chip twice focuses its row again.
+export function settingsFocusFor(ref: ParsedReference, previous: SettingsFocus | null): SettingsFocus | null {
+  if (ref.kind !== "mcp" && ref.kind !== "skill") return null;
+  return { tab: ref.kind === "mcp" ? "mcp" : "skills", key: ref.id, n: (previous?.n ?? 0) + 1 };
+}
+
+/// Whether the MCP row of `name` in source `sourceId` is the one `key` names. Two files can
+/// each hold a server of one name, so a key names its source too; a chip posted before
+/// keys did carries the bare name and matches every row of it.
+export function mcpRowMatches(key: string, sourceId: string, name: string): boolean {
+  return key.includes("\n") ? key === `${sourceId}\n${name}` : key === name;
+}
+
+/// The Atoms view a mentioned Board task or thread opens: its channel, with it open.
+export function referencedThreadView(root: { channel: string; id: string }) {
+  return { kind: "board" as const, route: { kind: "channel" as const, path: root.channel, thread: root.id } };
+}
+
+/// Chips whose target is on the Atoms page, so ⌘- and middle-click can open them in a tab.
+export function referenceOpensTab(kind: string): boolean {
+  return kind === "task" || kind === "thread" || kind === "session" || kind === "atom";
+}

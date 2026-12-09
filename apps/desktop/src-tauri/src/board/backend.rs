@@ -246,6 +246,12 @@ pub(crate) trait Board: Send + Sync {
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool>;
     /// Copies an attachment the writer reads to `dest`, readable by this user alone.
     async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()>;
+    /// The text and channel of the message `id` names, when every principal in `readers` may
+    /// read it. A backend that can't check answers `None`, so a mention never carries more
+    /// than its writer posted.
+    async fn mentioned(&self, _id: &str, _readers: &[String]) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// How a run's claim ends.
@@ -456,6 +462,10 @@ impl Board for Native {
 
     async fn lift_hold(&self, id: &str, reason: &str) -> Result<bool> {
         self.engine.unblock_held(&self.caller, id, reason).map_err(refused)
+    }
+
+    async fn mentioned(&self, id: &str, readers: &[String]) -> Option<(String, String)> {
+        self.engine.read_by_all(id, readers)
     }
 
     async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()> {

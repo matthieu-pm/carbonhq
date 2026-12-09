@@ -369,9 +369,27 @@ fn saved_files(folder: &std::path::Path, message: &Message) -> Vec<SavedFile> {
             name: f.name.clone(),
             kind: f.kind.clone(),
             size: f.size,
-            path: dir.join(format!("{}-{}", n + 1, safe_name(&f.name))),
+            path: Some(dir.join(format!("{}-{}", n + 1, safe_name(&f.name)))),
         })
         .collect()
+}
+
+/// Copies the message's files into the Atom's folder. One that couldn't be copied is
+/// listed without a path, so the prompt names it as unavailable rather than pointing at
+/// nothing. A replay finds the copies it made already there.
+async fn save_files(backend: &dyn Board, folder: &std::path::Path, message: &Message, atom: &str) -> Vec<SavedFile> {
+    let mut files = saved_files(folder, message);
+    for file in &mut files {
+        let Some(path) = file.path.clone() else { continue };
+        if path.exists() {
+            continue;
+        }
+        if let Err(e) = backend.save_attachment(&file.id, &path).await {
+            eprintln!("atoms: couldn't save Board file {} for {atom}: {e:#}", file.id);
+            file.path = None;
+        }
+    }
+    files
 }
 
 /// A file name with nothing that could climb out of its folder or hide it.
@@ -819,18 +837,25 @@ async fn handle(service: &'static Service, backend: &dyn Board, me: &Me, on: &st
     let subjects = super::subjects(service).await;
     let earlier_replies = earlier_replies(backend, &subjects, follow, message).await?;
     let generation = backend.generation().await?;
-    let refs = crate::board::refs::resolve(crate::board::engine().as_deref(), &message.text).await;
-    let context = |atom: &str| MessageContext { files: saved_files(&service.folder(atom), message), refs: refs.clone() };
-    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref(), &context) {
-        for file in saved_files(&service.folder(&d.atom), message) {
-            // A replay finds the copy already made.
-            if file.path.exists() {
-                continue;
-            }
-            if let Err(e) = backend.save_attachment(&file.id, &file.path).await {
-                eprintln!("atoms: couldn't save Board file {} for {}: {e:#}", file.id, d.atom);
-            }
+    // Every Atom reads as the server's principal whatever its profile, so the writer and
+    // that principal are everyone a mention must be readable by.
+    let readers = crate::board::refs::Readers {
+        board: Some(backend),
+        principals: vec![message.by.principal.clone(), me.principal.clone()],
+        local: by_user(message, me),
+    };
+    let refs = crate::board::refs::resolve(&readers, &message.text).await;
+    // Which Atoms wake decides where files go, and the prompt lists only copies that landed,
+    // so `plan` runs once to learn the Atoms and again with what was saved for each.
+    let mut contexts: HashMap<String, MessageContext> = HashMap::new();
+    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref(), &|_| MessageContext::default()) {
+        if !contexts.contains_key(&d.atom) {
+            let files = save_files(backend, &service.folder(&d.atom), message, &d.atom).await;
+            contexts.insert(d.atom.clone(), MessageContext { files, refs: refs.clone() });
         }
+    }
+    let context = |atom: &str| contexts.get(atom).cloned().unwrap_or_default();
+    for d in plan(&subjects, on, me, follow, message, &earlier_replies, generation.as_deref(), &context) {
         let sent = super::deliver(&d.session, &d.prompt, &d.from, &d.operation).await;
         if let Some(routine) = &d.routine {
             let detail = format!("Board #{} from {}", message.id, message.author_label());
@@ -1474,10 +1499,12 @@ mod tests {
         assert_eq!(message.attachments.len(), 2);
 
         let folder = s.dir.join("atoms/a");
-        let refs = crate::board::refs::resolve(Some(&s.engine), &message.text).await;
+        let readers = crate::board::refs::Readers { board: Some(b), principals: vec![me.principal.clone(), me.principal.clone()], local: true };
+        let refs = crate::board::refs::resolve(&readers, &message.text).await;
+        let files = save_files(b, &folder, message, "a").await;
         let context = |atom: &str| {
             assert_eq!(atom, "a");
-            MessageContext { files: saved_files(&folder, message), refs: refs.clone() }
+            MessageContext { files: files.clone(), refs: refs.clone() }
         };
         let wakes = plan(&subjects, ON, &me, &Follow::Channel(channel.clone()), message, &BTreeSet::new(), None, &context);
         let prompt = &wakes[0].prompt;
@@ -1495,9 +1522,6 @@ mod tests {
         assert!(prompt[..fence].contains("saved at the paths listed with it"), "{prompt}");
         assert_eq!(prompt.matches("</board_message>").count(), 1);
 
-        for file in saved_files(&folder, message) {
-            b.save_attachment(&file.id, &file.path).await.unwrap();
-        }
         assert_eq!(std::fs::read(&shot).unwrap(), b"png bytes");
         assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-1.4");
         #[cfg(unix)]
@@ -1509,6 +1533,70 @@ mod tests {
         // A writer that cannot read the channel cannot copy its file out.
         let grace = grace(&s);
         assert_eq!(s.engine.attachment_file(&grace, &ids[0]).unwrap_err().code, "attachment_not_found");
+    }
+
+    /// A copy that fails is named as unavailable, never listed at a path that holds nothing.
+    #[tokio::test]
+    async fn a_file_that_could_not_be_copied_is_named_unavailable() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let me = super::me(b);
+        let mut subjects = vec![Subject::test("a", "Buildie")];
+        ensure_channels(b, &mut subjects, ON).await;
+        let channel = subjects[0].board.channel.clone().unwrap();
+        let files = s.dir.join("picked");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("kept.png"), b"png bytes").unwrap();
+        std::fs::write(files.join("lost.pdf"), b"%PDF-1.4").unwrap();
+        let owner = s.user();
+        let upload = |name: &str, kind: &str| s.engine.upload_file(&owner, &files.join(name), Some(name), Some(kind)).unwrap()["attachment"]["id"].as_str().unwrap().to_owned();
+        let ids = [upload("kept.png", "image/png"), upload("lost.pdf", "application/pdf")];
+        let start = b.head().await.unwrap();
+        s.post(json!({ "channel": channel, "text": "Two files", "attachments": ids }));
+        let message = &tail(b, &channel, &start).await[0];
+        // The board's own copy goes missing, so saving it for the Atom fails.
+        std::fs::remove_file(s.engine.attachment_path(&ids[1]).unwrap()).unwrap();
+
+        let folder = s.dir.join("atoms/a");
+        let saved = save_files(b, &folder, message, "a").await;
+        assert!(saved[0].path.as_ref().unwrap().is_file());
+        assert_eq!(saved[1].path, None);
+        let context = |_: &str| MessageContext { files: saved.clone(), refs: vec![] };
+        let wakes = plan(&subjects, ON, &me, &Follow::Channel(channel.clone()), message, &BTreeSet::new(), None, &context);
+        let prompt = &wakes[0].prompt;
+        assert!(prompt.contains("<file name=\"lost.pdf\" type=\"application/pdf\" size=\"8\" unavailable=\"couldn't be copied\"/>"), "{prompt}");
+        assert!(prompt.contains("A file marked unavailable couldn't be copied for you"), "{prompt}");
+        assert!(!prompt.contains("lost.pdf\" type=\"application/pdf\" size=\"8\" path="), "{prompt}");
+        assert!(prompt.contains(&format!("path=\"{}\"", saved[0].path.as_ref().unwrap().display())), "{prompt}");
+    }
+
+    /// A mention of a task or thread carries its title and channel only when the writer and
+    /// the recipient can both read it, and Carbon's own items only for the user.
+    #[tokio::test]
+    async fn a_mention_carries_only_what_its_writer_can_read() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let me = super::me(b);
+        let secret = s.say("dev", "Acquisition shortlist");
+        let text = format!("See [a thread](carbon://thread/{secret}) and [a skill](carbon://skill/%2Ftmp%2Fskills%2Fdeploy)");
+        let guest = grace(&s).principal.id;
+        let as_for = |principals: Vec<String>, local: bool| crate::board::refs::Readers { board: Some(b), principals, local };
+
+        let refused = crate::board::refs::resolve(&as_for(vec![guest.clone(), me.principal.clone()], false), &text).await;
+        assert_eq!(refused[0].title, "a thread", "only the posted label: {refused:?}");
+        assert_eq!((refused[0].detail.as_deref(), refused[0].link.as_deref()), (None, None));
+        assert_eq!((refused[1].title.as_str(), refused[1].link.as_deref()), ("a skill", None), "a guest gets no local lookup");
+        // Nobody to read for is nobody authorized.
+        assert_eq!(crate::board::refs::resolve(&as_for(vec![], true), &text).await[0].detail, None);
+
+        let owned = crate::board::refs::resolve(&as_for(vec![me.principal.clone(), me.principal.clone()], true), &text).await;
+        assert_eq!((owned[0].title.as_str(), owned[0].detail.as_deref()), ("Acquisition shortlist", Some("dev")));
+        assert_eq!(owned[1].link.as_deref(), Some("/tmp/skills/deploy"), "the user's own skill resolves");
+
+        // Once the guest may read the channel, the same mention resolves for them too.
+        grant(&s, "dev", &["read"]);
+        let granted = crate::board::refs::resolve(&as_for(vec![guest, me.principal.clone()], false), &text).await;
+        assert_eq!(granted[0].title, "Acquisition shortlist");
     }
 
     #[tokio::test]

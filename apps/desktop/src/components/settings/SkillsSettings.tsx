@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
@@ -75,9 +75,17 @@ const NAME_RULE = /^[a-z0-9-]{1,64}$/;
 /// kept in `.claude/skills` and linked into `.agents/skills`. It leads the
 /// picker, and a skill already in either folder takes the link from its row's
 /// menu. A shared skill draws in both groups, since both folders hold it.
-export default function SkillsSettings() {
+export default function SkillsSettings({ focus }: { focus?: { key: string; n: number } } = {}) {
   const { listing, busy, error, refresh, create, save, remove, importFolder, share } = useSkills();
   const [mode, setMode] = useState<Mode | null>(null);
+  const focused = useRef(0);
+  // A Board chip opens its skill, once per click and once the list is in.
+  useEffect(() => {
+    if (!focus || focus.n === focused.current || !listing) return;
+    focused.current = focus.n;
+    const skill = listing.roots.flatMap((root) => root.skills).find((entry) => entry.path === focus.key);
+    if (skill) setMode({ kind: "edit", skill });
+  }, [focus, listing]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rowError, setRowError] = useState<{ path: string; message: string } | null>(null);
 

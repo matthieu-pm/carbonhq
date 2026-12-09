@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { mentionSpan } from "@/lib/mention";
 import {
+  mcpRowMatches,
+  referenceOpensTab,
+  settingsFocusFor,
   admitFiles, applyReference, referenceFromAnchor, REFERENCE_FRAGMENT, BOARD_FILE_MAX_BYTES, formatSize, groupReferences, parseReferenceHref, previewKind,
   rankReferences, referenceHref, referenceMarkdown, type BoardReference,
 } from "./context";
@@ -107,5 +110,35 @@ describe("chips", () => {
     expect(parseReferenceHref("carbon://page/")).toBeNull();
     expect(parseReferenceHref("carbon://page/%E0%A4%A")).toBeNull();
     expect(parseReferenceHref("carbon://issue/X-1?url=javascript%3Aalert(1)")).toEqual({ kind: "issue", id: "X-1" });
+  });
+});
+
+describe("chips that open Settings", () => {
+  const mcp = (id: string) => ({ kind: "mcp" as const, id });
+  const skill = (id: string) => ({ kind: "skill" as const, id });
+
+  it("opens each MCP server and skill by its own key", () => {
+    const github = settingsFocusFor(mcp("claude-user\ngithub"), null)!;
+    const linear = settingsFocusFor(mcp("claude-user\nlinear"), github)!;
+    expect([github.tab, github.key, linear.key]).toEqual(["mcp", "claude-user\ngithub", "claude-user\nlinear"]);
+    const deploy = settingsFocusFor(skill("/s/deploy"), linear)!;
+    const review = settingsFocusFor(skill("/s/review"), deploy)!;
+    expect([deploy.tab, deploy.key, review.key]).toEqual(["skills", "/s/deploy", "/s/review"]);
+    // Each click counts, so the same chip twice focuses its row again.
+    expect(review.n).toBe(4);
+    expect(settingsFocusFor({ kind: "page", id: "p" }, review)).toBeNull();
+  });
+
+  it("tells two servers of one name apart by their source", () => {
+    expect(mcpRowMatches("claude-user\ngithub", "claude-user", "github")).toBe(true);
+    expect(mcpRowMatches("claude-user\ngithub", "codex-user", "github")).toBe(false);
+    expect(mcpRowMatches("claude-user\ngithub", "claude-user", "linear")).toBe(false);
+    // A chip posted before keys named their source still finds the server.
+    expect(mcpRowMatches("github", "codex-user", "github")).toBe(true);
+  });
+
+  it("lets ⌘-click open in a tab only what lives on the Atoms page", () => {
+    expect(["task", "thread", "session", "atom"].every(referenceOpensTab)).toBe(true);
+    expect(["page", "issue", "canvas", "mcp", "skill"].some(referenceOpensTab)).toBe(false);
   });
 });

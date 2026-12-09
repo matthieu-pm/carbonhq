@@ -176,16 +176,17 @@ async fn canvases(query: &str) -> Vec<Reference> {
 
 async fn mcp_servers(query: &str) -> Vec<Reference> {
     let Ok(sources) = crate::mcp_servers::list_mcp_servers().await else { return vec![] };
-    let mut seen = HashSet::new();
     sources
         .into_iter()
         .flat_map(|source| {
             let label = source.label.clone().unwrap_or_else(|| source.path.clone());
-            source.servers.into_iter().map(move |server| (server.name, label.clone()))
+            let id = source.id;
+            source.servers.into_iter().map(move |server| (format!("{id}\n{}", server.name), server.name, label.clone()))
         })
-        .filter(|(name, from)| matches(query, &[name, from]) && seen.insert(name.clone()))
+        .filter(|(_, name, from)| matches(query, &[name, from]))
         .take(PER_KIND)
-        .map(|(name, from)| Reference { kind: "mcp".into(), id: name.clone(), title: name, detail: Some(from), link: None })
+        // Keyed like Settings' row, source and name, since two files can each hold a `github`.
+        .map(|(id, name, from)| Reference { kind: "mcp".into(), id, title: name, detail: Some(from), link: None })
         .collect()
 }
 
@@ -260,30 +261,45 @@ pub(crate) async fn search(query: &str) -> Vec<Reference> {
     [pages, issues, board, canvases, mcp, skills, sessions, atoms].into_iter().flatten().collect()
 }
 
-/// A mention as it stands now. Anything gone or unknown keeps its posted label and id, so
-/// the prompt still says what the writer meant.
-async fn resolve_one(engine: Option<&super::engine::Engine>, m: &Mention) -> Reference {
+/// Whom a message's mentions are resolved for, so its prompt carries nothing its writer
+/// couldn't read. A mention resolved for nobody keeps the label and id it was posted with.
+pub(crate) struct Readers<'a> {
+    /// The board the message came from: its tasks and threads are looked up there alone.
+    pub board: Option<&'a dyn super::backend::Board>,
+    /// Who must all be able to read a task or thread before its title and channel are
+    /// shown: the writer and the recipient.
+    pub principals: Vec<String>,
+    /// Whether Carbon's own items (Pages, sessions, skills…) are looked up: only for the
+    /// user writing as themselves, since nobody else holds any authority over them.
+    pub local: bool,
+}
+
+/// A mention as it stands now, as far as `readers` may see it. Anything gone, unknown or
+/// out of their reach keeps its posted label and id, so the prompt still says what the
+/// writer meant.
+async fn resolve_one(readers: &Readers<'_>, m: &Mention) -> Reference {
     let fallback = || Reference { kind: m.kind.clone(), id: m.id.clone(), title: m.label.clone(), detail: None, link: m.url.clone() };
+    if matches!(m.kind.as_str(), "task" | "thread") {
+        let Some(board) = readers.board else { return fallback() };
+        return match board.mentioned(&m.id, &readers.principals).await {
+            Some((text, channel)) => Reference {
+                kind: m.kind.clone(),
+                id: m.id.clone(),
+                title: first_line(&text),
+                detail: Some(channel),
+                link: Some(format!("carbon board read {}", m.id)),
+            },
+            None => fallback(),
+        };
+    }
+    if !readers.local {
+        return fallback();
+    }
     match m.kind.as_str() {
         "page" => match crate::pages::read_page(m.id.clone()).await {
             Ok(p) => page(&p.id, &p.title),
             Err(_) => fallback(),
         },
-        "task" | "thread" => {
-            let Some(engine) = engine else { return fallback() };
-            let state = engine.lock();
-            let found = m.id.parse::<u64>().ok().and_then(|id| state.messages.get(&id)).filter(|msg| !msg.deleted);
-            match found {
-                Some(msg) => Reference {
-                    kind: m.kind.clone(),
-                    id: m.id.clone(),
-                    title: first_line(&msg.text),
-                    detail: Some(msg.channel.clone()),
-                    link: Some(format!("carbon board read {}", m.id)),
-                },
-                None => fallback(),
-            }
-        }
         "canvas" => Reference { link: Some(m.id.clone()), ..fallback() },
         "skill" => skill(&m.id, &m.label, None),
         "session" => match crate::store::get_session_index_item(&m.id).await {
@@ -295,11 +311,11 @@ async fn resolve_one(engine: Option<&super::engine::Engine>, m: &Mention) -> Ref
     }
 }
 
-/// Every mention in `text`, resolved against `engine`'s board, up to [`RESOLVE_MAX`].
-pub(crate) async fn resolve(engine: Option<&super::engine::Engine>, text: &str) -> Vec<Reference> {
+/// Every mention in `text`, resolved for `readers`, up to [`RESOLVE_MAX`].
+pub(crate) async fn resolve(readers: &Readers<'_>, text: &str) -> Vec<Reference> {
     let mut out = Vec::new();
     for m in parse(text).iter().take(RESOLVE_MAX) {
-        out.push(resolve_one(engine, m).await);
+        out.push(resolve_one(readers, m).await);
     }
     out
 }

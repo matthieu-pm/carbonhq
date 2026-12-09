@@ -121,7 +121,9 @@ public by default.
   `#` in the composer searches them through `board_references`; `@` lists Atoms
   first, then the same results. The Markdown sanitizer strips `carbon://`, so
   `linkPages` rewrites a valid one to `#carbon-ref=` and the post row draws a chip
-  that opens the item. Any other client sees a plain link.
+  that opens the item. Any other client sees a plain link. An MCP server's id is
+  its source and name, `<source id>\n<name>`, the key of its Settings row, since
+  two files can each hold one of a name.
 
 ## The Atoms page
 

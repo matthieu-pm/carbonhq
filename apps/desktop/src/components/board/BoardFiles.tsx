@@ -4,7 +4,8 @@ import {
 } from "lucide-react";
 
 import { ClipboardCheckGlyph18 } from "@/components/icons/nucleo";
-import { formatSize, previewKind, type BoardFile, type ParsedReference, type ReferenceKind } from "@/lib/board/context";
+import { formatSize, previewKind, referenceOpensTab, type BoardFile, type ParsedReference, type ReferenceKind } from "@/lib/board/context";
+import { OPENS_TAB } from "@/lib/newTabIntent";
 import { fileSrc } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +95,7 @@ export function BoardReferenceChip({ reference, children, onOpen }: {
 }) {
   const body = <><ReferenceIcon kind={reference.kind} />{children}</>;
   return onOpen
-    ? <button type="button" className="board-chip board-ref-chip" data-kind={reference.kind} onClick={() => onOpen(reference)}>{body}</button>
+    ? <button type="button" {...(referenceOpensTab(reference.kind) ? OPENS_TAB : {})} className="board-chip board-ref-chip"
+      data-kind={reference.kind} onClick={() => onOpen(reference)}>{body}</button>
     : <span className="board-chip board-ref-chip" data-kind={reference.kind}>{body}</span>;
 }
