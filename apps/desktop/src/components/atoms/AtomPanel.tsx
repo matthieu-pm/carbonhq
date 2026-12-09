@@ -24,8 +24,14 @@ import { Input, inputClassName } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { channelAccess, type Atom, type AtomTask, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
 import { OPENS_TAB } from "@/lib/newTabIntent";
+import { channelAccess, type Atom, type AtomTask, type BoardFollowMode, type ChannelAccess, type MemoryFile, type Routine, type RoutineSpec } from "./types";
+
+const BOARD_FOLLOW_MODES: ReadonlyArray<{ value: BoardFollowMode; label: string }> = [
+  { value: "mentions", label: "Mentions only" },
+  { value: "thread", label: "Mentions and thread follow-ups" },
+  { value: "all", label: "All messages" },
+];
 
 /// Asks before a delete nothing can undo. `children` draws the button that asks.
 function ConfirmDelete({ what, onConfirm, children }: {
@@ -148,8 +154,6 @@ const cadenceLine = (r: Routine) =>
 const nextRunLine = (r: Routine) =>
   !r.enabled ? "Paused" : r.board ? "On each matching message" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
 
-/// The Atom's own Board channel, the channels it listens to for mentions, and
-/// whether Board wakes it at all.
 /** The Atom's channel, with who can read it as the board answers now, never assumed. */
 function ChannelLine({ channel, access }: { channel: string; access: ChannelAccess }) {
   return (
@@ -221,11 +225,26 @@ function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["boar
             {board.mention && <> · mention it as <code className="font-mono">{board.mention}</code></>}
           </p>
           {board.follows.map((channel) => (
-            <div key={channel} className="flex min-w-0 items-center gap-1.5 text-ui">
-              <Hash className="size-3 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate" title={channel}>{channel}</span>
-              <span className="shrink-0 text-muted-foreground @max-[18rem]:hidden">mentions</span>
+            <div key={channel} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 text-ui">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Hash aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                <span className="truncate" title={channel}>{channel}</span>
+                {board.followModes === undefined && <span className="shrink-0 text-muted-foreground">Mentions only</span>}
+              </span>
               <Button variant="ghost" size="icon-sm" aria-label={`Stop following ${channel}`} onClick={() => void run("atom_board_follow", { channel, follow: false })}><X /></Button>
+              {board.followModes !== undefined && (
+                <select
+                  aria-label={`Messages that wake this Atom in ${channel}`}
+                  className={cn(inputClassName, "col-span-2 text-ui")}
+                  value={board.followModes[channel] ?? "mentions"}
+                  onChange={(event) => {
+                    const selected = BOARD_FOLLOW_MODES.find(({ value }) => value === event.target.value);
+                    if (selected) void run("atom_board_follow_mode", { channel, mode: selected.value });
+                  }}
+                >
+                  {BOARD_FOLLOW_MODES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              )}
             </div>
           ))}
           <form
@@ -236,7 +255,12 @@ function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["boar
               if (channel) void run("atom_board_follow", { channel, follow: true }).then((ok) => ok && setAdding(""));
             }}
           >
-            <Input aria-label="Follow a channel for mentions" placeholder="Follow a channel for mentions" value={adding} onChange={(e) => setAdding(e.target.value)} />
+            <Input
+              aria-label={board.followModes === undefined ? "Follow a channel for mentions" : "Follow a channel"}
+              placeholder={board.followModes === undefined ? "Follow a channel for mentions" : "Follow a channel"}
+              value={adding}
+              onChange={(e) => setAdding(e.target.value)}
+            />
             <Button variant="ghost" size="icon-sm" aria-label="Follow" disabled={!adding.trim()}><Plus /></Button>
           </form>
         </div>

@@ -42,6 +42,8 @@ export type Atom = {
   board?: AtomBoard;
 };
 
+export type BoardFollowMode = "mentions" | "thread" | "all";
+
 /// `atoms::board::view`: the Atom's side of Carbon Board.
 export type AtomBoard = {
   enabled: boolean;
@@ -50,6 +52,7 @@ export type AtomBoard = {
   /** Who besides the user reads the channel. Null when the board couldn't say. */
   others?: string[] | null;
   follows: string[];
+  followModes?: Partial<Record<string, BoardFollowMode>>;
   /** What it posts as. */
   profile: string;
   /** How to mention it: `@<user>/<profile>`. */
