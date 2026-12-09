@@ -84,7 +84,6 @@ type InboxViewProps = {
   atomLooks?: AtomLooks;
   unreadCount?: number;
   selectedThreadId?: string;
-  ReplyIcon: BoardIcon;
   onOpenThread: (id: string) => void;
 };
 
@@ -92,7 +91,7 @@ const noChannels: readonly BoardChannel[] = [];
 
 /// The Inbox lets the reader triage across channels without losing the open thread.
 export function InboxView({
-  rows, channels = noChannels, atomLooks, unreadCount, selectedThreadId, ReplyIcon, onOpenThread,
+  rows, channels = noChannels, atomLooks, unreadCount, selectedThreadId, onOpenThread,
 }: InboxViewProps) {
   const [filters, setFilters] = useState(emptyFilters);
   const [query, setQuery] = useState("");
@@ -115,7 +114,6 @@ export function InboxView({
         activityAt={latest?.createdAt ?? root.lastReplyAt ?? root.createdAt}
         channel={channelsByPath.get(root.channel)}
         atomLooks={atomLooks}
-        ReplyIcon={ReplyIcon}
         selected={root.id === selectedThreadId}
         onOpen={() => onOpenThread(root.id)}
       />

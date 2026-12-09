@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { AtSign } from "lucide-react";
 import type { BoardChannel, BoardPost } from "@/lib/board/types";
-import { BoardListRow, BoardViewEmpty, type AtomLooks, type BoardIcon } from "./BoardViewParts";
+import { BoardListRow, BoardViewEmpty, type AtomLooks } from "./BoardViewParts";
 
 type MentionsViewProps = {
   posts: readonly BoardPost[];
@@ -9,12 +9,11 @@ type MentionsViewProps = {
   atomLooks?: AtomLooks;
   selectedThreadId?: string;
   unreadCount?: number;
-  ReplyIcon: BoardIcon;
   onOpenThread: (id: string) => void;
 };
 
 /// Reply mentions open their root thread while the list still shows the reply.
-export function MentionsView({ posts, channels, atomLooks, selectedThreadId, unreadCount, ReplyIcon, onOpenThread }: MentionsViewProps) {
+export function MentionsView({ posts, channels, atomLooks, selectedThreadId, unreadCount, onOpenThread }: MentionsViewProps) {
   const heading = useId();
   const [openedPostId, setOpenedPostId] = useState<string>();
   const newestFirst = useMemo(() => [...posts].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [posts]);
@@ -39,7 +38,6 @@ export function MentionsView({ posts, channels, atomLooks, selectedThreadId, unr
                 selected={post.id === selectedPost?.id}
                 channel={byChannel.get(post.channel)}
                 atomLooks={atomLooks}
-                ReplyIcon={ReplyIcon}
                 onOpen={() => {
                   setOpenedPostId(post.id);
                   onOpenThread(post.re ?? post.id);

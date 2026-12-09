@@ -1,12 +1,16 @@
 import type { ReactNode } from "react";
 
 import type { BoardOverview } from "@/lib/board/types";
+import type { BoardLink } from "./BoardPostRow";
 import { BOARD_LABELS, type BoardRoute } from "./BoardSidebar";
 import { BoardState } from "./BoardState";
+import { BoardCrossChannelView, type BoardViewAtom } from "./views/BoardCrossChannelView";
 
-export function BoardView({ route, overview, error, loading, offline, refresh, open, onSettings, onCreate, channel }: {
+export function BoardView({ route, overview, atoms, onLink, error, loading, offline, refresh, open, onSettings, onCreate, channel }: {
   route: BoardRoute;
   overview?: BoardOverview;
+  atoms: readonly BoardViewAtom[];
+  onLink?: (link: BoardLink) => void;
   error?: string | null;
   loading?: boolean;
   offline?: boolean;
@@ -26,6 +30,7 @@ export function BoardView({ route, overview, error, loading, offline, refresh, o
     case "inbox":
     case "threads":
     case "mentions":
+      return <BoardCrossChannelView key={route.kind} view={route.kind} overview={overview} atoms={atoms} onOpenLink={onLink} />;
     case "tasks": {
       const firstAtom = overview?.channels.find((entry) => entry.atomId);
       if (!overview?.channels.some((entry) => entry.unread) && !overview?.counts[route.kind]) {

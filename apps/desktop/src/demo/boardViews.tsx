@@ -2,13 +2,10 @@ import React, { useState, useSyncExternalStore } from "react";
 import ReactDOM from "react-dom/client";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { AtSign, Hash, Inbox, X } from "lucide-react";
-import { ArrowUpOutline18, MessageGlyph18 } from "@/components/icons/nucleo";
-import { ChatBubbleOutline18 } from "@/components/icons/nucleo/ChatBubbleOutline18";
-import { Button } from "@/components/ui/button";
+import { AtSign, Inbox } from "lucide-react";
+import { Thread } from "@/components/icons/nucleo/Thread";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { BoardCrossChannelView } from "@/components/board/views/BoardCrossChannelView";
-import { BoardViewAvatar, BoardViewTime } from "@/components/board/views/BoardViewParts";
+import { BoardView } from "@/components/board/BoardView";
 import DemoThemeBar from "@/demo/ThemeBar";
 import { useBoardOverview } from "@/hooks/useBoard";
 import { channel as eventChannel } from "@/lib/channel";
@@ -23,7 +20,12 @@ const buildie: BoardAuthor = { id: "buildie", kind: "atom", name: "Buildie", han
 const scout: BoardAuthor = { id: "scout", kind: "atom", name: "Scout", via: "matthieu" };
 const triage: BoardAuthor = { id: "triage", kind: "atom", name: "Triage", via: "matthieu" };
 const briefing: BoardAuthor = { id: "briefing", kind: "atom", name: "Briefing", via: "matthieu" };
-const atomLooks = { buildie: "carbon-blue", scout: "carbon-teal", triage: "carbon-violet", briefing: "carbon-yellow" };
+const atoms = [
+  { id: buildie.id, name: buildie.name, role: "Builds and ships releases", look: "carbon-blue", board: { profile: "buildie", mention: "@buildie" } },
+  { id: scout.id, name: scout.name, role: "Researches libraries and APIs", look: "carbon-teal", board: { profile: "scout", mention: "@scout" } },
+  { id: triage.id, name: triage.name, role: "Labels new issues", look: "carbon-violet", board: { profile: "triage", mention: "@triage" } },
+  { id: briefing.id, name: briefing.name, role: "Writes the morning briefing", look: "carbon-yellow", board: { profile: "briefing", mention: "@briefing" } },
+];
 const prod = "www/production";
 
 function channel(path: string, extra: Partial<BoardChannel> = {}): BoardChannel {
@@ -123,7 +125,7 @@ const fixtures = [
 
 const views = [
   { id: "inbox", label: "Inbox", Icon: Inbox },
-  { id: "threads", label: "Threads", Icon: MessageGlyph18 },
+  { id: "threads", label: "Threads", Icon: Thread },
   { id: "mentions", label: "Mentions", Icon: AtSign },
 ] as const;
 type View = (typeof views)[number]["id"];
@@ -222,81 +224,30 @@ mockIPC((command, input) => {
       relay(root.channel);
       return message;
     }
+    case "board_react": {
+      if (!("id" in params && "emoji" in params && typeof params.emoji === "string" && "on" in params && typeof params.on === "boolean")) {
+        throw new Error("Choose a reaction.");
+      }
+      const { id, emoji, on } = params;
+      let updated: BoardPost | undefined;
+      function update(post: BoardPost) {
+        if (post.id !== id) return post;
+        const existing = post.reactions.find(reaction => reaction.emoji === emoji);
+        const count = (existing?.count ?? 0) + Number(on) - Number(existing?.mine ?? false);
+        const reactions = post.reactions.filter(reaction => reaction.emoji !== emoji);
+        if (count > 0) reactions.push({ emoji, count, mine: on });
+        updated = { ...post, reactions };
+        return updated;
+      }
+      threads = threads.map(({ root, replies }) => ({ root: update(root), replies: replies.map(update) }));
+      if (!updated) throw new Error("That post is unavailable.");
+      relay(updated.channel);
+      return updated;
+    }
     default:
       throw new Error("Unrecognized Board demo command.");
   }
 }, { shouldMockEvents: true });
-
-function DemoReply({ channel, onSend }: {
-  channel: string;
-  onSend: (text: string, alsoPost: boolean) => Promise<void>;
-}) {
-  const [text, setText] = useState("");
-  const [alsoPost, setAlsoPost] = useState(false);
-  return (
-    <form className="flex flex-col gap-2" onSubmit={async (event) => {
-      event.preventDefault();
-      if (!text.trim()) return;
-      await onSend(text.trim(), alsoPost);
-      setText("");
-      setAlsoPost(false);
-    }}>
-      <div className="rounded-2xl border border-border bg-composer p-2.5">
-        <textarea
-          className="min-h-8 w-full resize-y px-1.5 pt-1.5 outline-none placeholder:text-muted-foreground"
-          rows={1}
-          aria-label={`Reply to ${channel}`}
-          placeholder="Reply..."
-          value={text}
-          onChange={event => setText(event.currentTarget.value)}
-        />
-        <div className="flex justify-end">
-          <Button type="submit" variant="secondary" size="icon-sm" aria-label="Send reply" disabled={!text.trim()}>
-            <ArrowUpOutline18 aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-      <label className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <input type="checkbox" className="accent-primary" checked={alsoPost} onChange={(event) => setAlsoPost(event.currentTarget.checked)} />
-        Also post to {channel}
-      </label>
-    </form>
-  );
-}
-
-function DemoThreadPane({ thread: { root, replies }, onClose, onSend }: {
-  thread: BoardThread;
-  onClose: () => void;
-  onSend: (text: string, alsoPost: boolean) => Promise<void>;
-}) {
-  const lines = root.text.split("\n\n");
-  const posts = [{ ...root, text: lines.slice(1).join("\n\n") || root.text }, ...replies];
-  return (
-    <aside aria-label="Thread" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-4 pl-6">
-      <div className="flex items-center gap-1.5 text-muted-foreground">
-        <Hash aria-hidden="true" className="size-3.5" />
-        <span className="truncate">{root.channel} #{root.id}</span>
-        <Button type="button" className="ml-auto" variant="ghost" size="icon-sm" aria-label="Close thread" onClick={onClose}><X aria-hidden="true" /></Button>
-      </div>
-      <h2 className="text-[18px] font-semibold">{lines[0]}</h2>
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto">
-        {posts.map(post => (
-          <div className="flex gap-2.5" key={post.id}>
-            <BoardViewAvatar author={post.author} atomLooks={atomLooks} size={24} />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-1.5">
-                <strong>{post.author.name}</strong>
-                <span className="text-xs text-muted-foreground"><BoardViewTime at={post.createdAt} /></span>
-              </div>
-              <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{post.text}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-      <DemoReply channel={root.channel} onSend={onSend} />
-    </aside>
-  );
-}
 
 function Demo() {
   const [view, setView] = useState<View>("inbox");
@@ -346,18 +297,20 @@ function Demo() {
             </label>
           </aside>
           <main className="content-backdrop flex min-h-0 min-w-0 overflow-hidden rounded-r-lg">
-            <BoardCrossChannelView
-              key={`${view}:${fixture}`}
-              view={view}
+            <BoardView
+              key={fixture}
+              route={{ kind: view }}
               overview={overview.data}
-              atomLooks={atomLooks}
-              ReplyIcon={ChatBubbleOutline18}
-              ThreadIcon={MessageGlyph18}
-              renderStatus={state => state.kind === "loading"
-                ? <p role="status" className="p-4 text-muted-foreground">Loading {state.title}…</p>
-                : <div role="alert" className="p-4"><p>{state.detail}</p><Button type="button" onClick={state.onRetry}>Retry</Button></div>}
-              renderThreadPane={({ thread, onClose, onReply }) => <DemoThreadPane thread={thread} onClose={onClose} onSend={onReply} />}
-              renderReplyComposer={({ root, onSend }) => <DemoReply channel={root.channel} onSend={onSend} />}
+              loading={overview.loading}
+              error={overview.error}
+              refresh={overview.refresh}
+              atoms={atoms}
+              open={route => {
+                if (route.kind === "inbox" || route.kind === "threads" || route.kind === "mentions") setView(route.kind);
+              }}
+              onSettings={() => undefined}
+              onCreate={() => undefined}
+              channel={() => null}
             />
           </main>
         </div>

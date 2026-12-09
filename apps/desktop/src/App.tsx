@@ -3986,6 +3986,7 @@ function App() {
     void openInBrowser(BOARD_TOOL_ROW, link.target, true).catch((error) => console.error("Couldn’t open Board link", error));
   };
   const boardBody = activeBoardRoute && !settingsOpen ? <BoardView route={activeBoardRoute}
+    atoms={atoms.inventory?.atoms ?? []} onLink={openBoardLink}
     overview={boardOverview.data} error={boardOverview.error} loading={boardOverview.loading} offline={boardOffline}
     refresh={boardOverview.refresh} onSettings={() => { setSettingsTab("integrations"); openSettings(); }} open={pickBoard} onCreate={() => setCreatingBoardChannel(true)}
     channel={(path) => {

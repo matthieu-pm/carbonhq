@@ -1,22 +1,12 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { ExternalLink, GitPullRequest } from "lucide-react";
-import { Markdown } from "@/components/chat/Markdown";
-import { BoltGlyph18, MessageGlyph18, MicrochipGlyph18 } from "@/components/icons/nucleo";
 import { MagnifierOutline18 } from "@/components/icons/nucleo/MagnifierOutline18";
+import { Thread } from "@/components/icons/nucleo/Thread";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BoardChannel, BoardPost, BoardThreadCard } from "@/lib/board/types";
-import { BoardViewAvatar, BoardViewChannelIcon, BoardViewEmpty, BoardViewSearch, BoardViewTime, type AtomLooks, type BoardIcon } from "./BoardViewParts";
-
-type BoardViewLink = BoardPost["links"][number];
-
-const linkIcons = {
-  atom: MicrochipGlyph18,
-  run: BoltGlyph18,
-  session: MessageGlyph18,
-  pr: GitPullRequest,
-  url: ExternalLink,
-} satisfies Record<BoardViewLink["kind"], BoardIcon>;
+import type { BoardMention } from "../BoardComposer";
+import { BoardPostRow } from "../BoardPostRow";
+import { BoardViewChannelIcon, BoardViewEmpty, BoardViewSearch, type AtomLooks } from "./BoardViewParts";
 
 const names = new Intl.ListFormat(undefined, { type: "conjunction" });
 
@@ -30,52 +20,17 @@ type ThreadsViewProps = {
   cards: readonly BoardThreadCard[];
   channels?: readonly BoardChannel[];
   atomLooks?: AtomLooks;
-  ThreadIcon: BoardIcon;
+  getMentions?: (channel: string) => readonly BoardMention[];
   onOpenThread: (id: string) => void;
   onReply: (reply: Reply) => Promise<void>;
-  onOpenLink?: (link: BoardViewLink) => void;
+  onOpenLink?: (link: BoardPost["links"][number]) => void;
   renderReplyComposer: (props: ReplyComposer) => ReactNode;
 };
 
-function ThreadMessage({ post, atomLooks, onOpenLink }: {
-  post: BoardPost;
-  atomLooks?: AtomLooks;
-  onOpenLink?: ThreadsViewProps["onOpenLink"];
-}) {
-  return (
-    <div className="board-thread-message">
-      <BoardViewAvatar author={post.author} atomLooks={atomLooks} size={28} />
-      <div className="min-w-0">
-        <div className="board-thread-byline">
-          <span className="font-semibold">{post.author.name}</span>
-          {post.author.via && <span className="text-muted-foreground">via {post.author.via}</span>}
-          <span className="text-muted-foreground"><BoardViewTime at={post.createdAt} /></span>
-        </div>
-        <Markdown className="board-thread-markdown">{post.text}</Markdown>
-        {post.links.length > 0 && (
-          <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {post.links.map((link, index) => {
-              const Icon = linkIcons[link.kind];
-              const contents = <><Icon aria-hidden="true" size={12} className="text-muted-foreground" />{link.label}</>;
-              return (
-                <li key={JSON.stringify([link.kind, link.target, index])}>
-                  {onOpenLink
-                    ? <button type="button" className="board-view-chip board-view-chip-action" onClick={() => onOpenLink(link)}>{contents}</button>
-                    : <span className="board-view-chip">{contents}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, onOpenThread, onReply, onOpenLink, renderReplyComposer }: {
+function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, getMentions, onOpenThread, onReply, onOpenLink, renderReplyComposer }: {
   card: BoardThreadCard;
   channel?: BoardChannel;
-} & Pick<ThreadsViewProps, "atomLooks" | "onOpenThread" | "onReply" | "onOpenLink" | "renderReplyComposer">) {
+} & Pick<ThreadsViewProps, "atomLooks" | "getMentions" | "onOpenThread" | "onReply" | "onOpenLink" | "renderReplyComposer">) {
   const newest = latest.reduce<BoardPost | undefined>((mostRecent, post) => (
     !mostRecent || Date.parse(post.createdAt) >= Date.parse(mostRecent.createdAt) ? post : mostRecent
   ), undefined);
@@ -85,6 +40,7 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, onO
       .map(author => [`${author.kind}:${author.id}`, author.name]),
   );
   const people = names.format([...peopleById.values()]);
+  const mentions = getMentions?.(root.channel);
 
   return (
     <article className="board-thread-card">
@@ -102,13 +58,13 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, onO
           </span>
         )}
       </header>
-      <ThreadMessage post={root} atomLooks={atomLooks} onOpenLink={onOpenLink} />
+      <BoardPostRow post={root} mentions={mentions} onLink={onOpenLink} />
       {hiddenCount > 0 && (
         <button type="button" className="board-thread-more" onClick={() => onOpenThread(root.id)}>
           {hiddenCount} more {hiddenCount === 1 ? "reply" : "replies"}
         </button>
       )}
-      {newest && <ThreadMessage post={newest} atomLooks={atomLooks} onOpenLink={onOpenLink} />}
+      {newest && <BoardPostRow post={newest} mentions={mentions} onLink={onOpenLink} />}
       {renderReplyComposer({ root, onSend: (text, alsoPost) => onReply({ id: root.id, text, alsoPost }) })}
     </article>
   );
@@ -116,7 +72,7 @@ function ThreadPreview({ card: { root, latest, hidden }, channel, atomLooks, onO
 
 /// Each card keeps its inline reply attached to the thread root it previews.
 export function ThreadsView({
-  cards, channels, atomLooks, ThreadIcon, onOpenThread, onReply, onOpenLink, renderReplyComposer,
+  cards, channels, atomLooks, getMentions, onOpenThread, onReply, onOpenLink, renderReplyComposer,
 }: ThreadsViewProps) {
   const heading = useId();
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -136,7 +92,7 @@ export function ThreadsView({
   return (
     <section className="board-view" aria-labelledby={heading}>
       <div className="board-view-heading board-threads-heading">
-        <ThreadIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+        <Thread aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <h1 id={heading}>Threads</h1>
         <p className="truncate text-xs text-muted-foreground">Threads you started, replied to or were mentioned in</p>
         <Tooltip>
@@ -174,6 +130,7 @@ export function ThreadsView({
                 card={card}
                 channel={channels?.find(channel => channel.path === card.root.channel)}
                 atomLooks={atomLooks}
+                getMentions={getMentions}
                 onOpenThread={onOpenThread}
                 onReply={onReply}
                 onOpenLink={onOpenLink}
@@ -183,7 +140,7 @@ export function ThreadsView({
           </div>
         ) : (
           <BoardViewEmpty
-            Icon={ThreadIcon}
+            Icon={Thread}
             title={term ? "No matching threads" : "No threads yet"}
             action={term && <Button type="button" size="sm" variant="outline" onClick={() => setQuery("")}>Clear search</Button>}
           >

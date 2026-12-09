@@ -4,6 +4,7 @@ import AtomGlyph from "@/components/atoms/AtomGlyph";
 import { ATOM_COLORS, atomColor, atomLook } from "@/components/atoms/looks";
 import { XmarkOutline12 } from "@/components/icons/nucleo";
 import { MagnifierOutline18 } from "@/components/icons/nucleo/MagnifierOutline18";
+import { MsgWriting } from "@/components/icons/nucleo/MsgWriting";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { messageTime, relativeTime } from "@/lib/format";
@@ -23,7 +24,7 @@ const taskStates = {
 
 /// A row uses the first nonblank line, so a multiline post has a compact title.
 export function postTitle(post: BoardPost) {
-  return post.task?.title || post.text.trim().split(/\r?\n/, 1)[0].replace(/^#+\s+/, "") || "Untitled post";
+  return post.task?.title || post.labels.title || post.text.trim().split(/\r?\n/, 1)[0].replace(/^#+\s+/, "") || "Untitled post";
 }
 
 function BoardAtomMark({ look = "carbon", size }: { look?: string; size: number }) {
@@ -35,8 +36,7 @@ function BoardAtomMark({ look = "carbon", size }: { look?: string; size: number 
   );
 }
 
-/// Atom history can outlive its roster entry, so it still gets the Carbon shape.
-export function BoardViewAvatar({ author, atomLooks, size }: {
+function BoardViewAvatar({ author, atomLooks, size }: {
   author: BoardAuthor;
   atomLooks?: AtomLooks;
   size: number;
@@ -67,12 +67,6 @@ export function BoardViewChannelIcon({ path, channel, atomLooks, size }: {
     return <BoardAtomMark look={atomId ? atomLooks?.[atomId] : undefined} size={size} />;
   }
   return <Hash aria-hidden="true" size={size} className="shrink-0 text-muted-foreground" />;
-}
-
-/// A time label can stay compact while the full timestamp is available.
-export function BoardViewTime({ at, relative = false }: { at: string; relative?: boolean }) {
-  const exact = messageTime(at);
-  return <time dateTime={at} aria-label={exact} title={relative ? exact : undefined}>{relative ? relativeTime(at) : exact}</time>;
 }
 
 /// Threads and Inbox keep their search field in the same visual language.
@@ -136,16 +130,16 @@ export function BoardViewSearch({ value, onChange, label, showShortcut = false, 
 }
 
 /// Inbox and mentions share a 24px line for the title and all trailing marks.
-export function BoardListRow({ post, activityAt = post.createdAt, selected, channel, atomLooks, ReplyIcon, onOpen }: {
+export function BoardListRow({ post, activityAt = post.createdAt, selected, channel, atomLooks, onOpen }: {
   post: BoardPost;
   activityAt?: string;
   selected: boolean;
   channel?: BoardChannel;
   atomLooks?: AtomLooks;
-  ReplyIcon: BoardIcon;
   onOpen: () => void;
 }) {
   const title = postTitle(post);
+  const exactTime = messageTime(activityAt);
   const task = post.task && taskStates[post.task.state];
 
   return (
@@ -173,7 +167,9 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
             </span>
           ))}
         </span>
-        <span className="board-view-row-time"><BoardViewTime at={activityAt} relative /></span>
+        <time className="board-view-row-time" dateTime={activityAt} aria-label={exactTime} title={exactTime}>
+          {relativeTime(activityAt)}
+        </time>
         <span className="board-view-row-details">
           <BoardViewChannelIcon path={post.channel} channel={channel} atomLooks={atomLooks} size={12} />
           <span className="truncate" title={post.channel}>{post.channel}</span>
@@ -184,7 +180,7 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
           {post.replyCount > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1">
               <span aria-hidden="true">·</span>
-              <ReplyIcon aria-hidden="true" className="size-3" />
+              <MsgWriting aria-hidden="true" className="size-3" />
               <span aria-label={`${post.replyCount} ${post.replyCount === 1 ? "reply" : "replies"}`}>{post.replyCount}</span>
             </span>
           )}
