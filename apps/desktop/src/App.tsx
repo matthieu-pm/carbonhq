@@ -4036,6 +4036,35 @@ function App() {
   // With no Atom only a page opens, in the Board's Browser on the Inbox.
   const newTabAtom = atomsView.kind === "new" && atomsView.atomId
     ? atoms.inventory?.atoms.find((a) => a.id === atomsView.atomId) ?? null : null;
+  // Page and Slides land in the row of the Atom the New tab was opened for,
+  // or the Board's when it was opened with none. Creating one is a round trip,
+  // so the Atom and the tab are taken first: lighting another tab or Atom
+  // meanwhile never misroutes it. The tab moves on to the document only if it
+  // still shows that New tab; otherwise the document waits in its row, and
+  // the reader is never pulled back. Created before the tab moves, so a
+  // refusal leaves it on the New tab. An Atom's Page is kept in Spaces
+  // unlinked, since its folder is no project.
+  const newDocFromNewTab = (deck: boolean) => async () => {
+    const atom = newTabAtom;
+    const click = atomsClick();
+    const view = atom
+      ? await newDocTab(atom.sessionId, deck, serverOfPath(atom.folder), [])
+      : await newDocTab(BOARD_TOOL_ROW, deck, LOCAL, []);
+    const now = readAtomsTabs();
+    const from = now.tabs.find((t) => t.id === click.tab);
+    if (!from || atomsViewKey(viewOf(from)) !== click.at) return;
+    if (atom) {
+      atomDocks.change(atom, (dock) => ({ ...dock, main: view }));
+      pickAtom(atom.id, click);
+      return;
+    }
+    // The Board's tools are every Board tab's: lit only in the tab on screen.
+    goAtoms(ATOMS_INBOX, click);
+    if (now.active === click.tab) setBoardToolView(view);
+  };
+  const newTabDocs: NewTabAction[] = pagesEnabled
+    ? [{ tool: "page", open: newDocFromNewTab(false) }, { tool: "slides", open: newDocFromNewTab(true) }]
+    : [];
   const atomsNewTabTools: NewTabAction[] = newTabAtom ? [
     { tool: "terminal", open: () => { pickAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
     { tool: "browser", open: () => {
@@ -4043,14 +4072,11 @@ function App() {
       setPendingTab(newTabAtom.sessionId, true);
       atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
     } },
-    // Kept in Spaces, unlinked: an Atom's folder is no project. Created before
-    // the tab moves, so a refusal leaves it on the New tab.
-    ...(pagesEnabled ? ([false, true] as const).map((deck) => ({ tool: deck ? "slides" as const : "page" as const, open: async () => {
-      const view = await newDocTab(newTabAtom.sessionId, deck, serverOfPath(newTabAtom.folder), []);
-      pickAtom(newTabAtom.id);
-      atomDocks.change(newTabAtom, (d) => ({ ...d, main: view }));
-    } })) : []),
-  ] : [{ tool: "browser", open: () => { goAtoms(ATOMS_INBOX); setPendingTab(BOARD_TOOL_ROW, true); setBoardToolView("browser"); } }];
+    ...newTabDocs,
+  ] : [
+    { tool: "browser", open: () => { goAtoms(ATOMS_INBOX); setPendingTab(BOARD_TOOL_ROW, true); setBoardToolView("browser"); } },
+    ...newTabDocs,
+  ];
   const openNewTabUrl = (url: string) => {
     if (newTabAtom) {
       pickAtom(newTabAtom.id);

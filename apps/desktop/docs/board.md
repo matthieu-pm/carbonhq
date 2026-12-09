@@ -105,7 +105,8 @@ public by default.
 **The Board is shown in the Atoms page's tabs** ([atoms.md](atoms.md)). Its
 Inbox is the page's base screen, so the page opens there. + / ⌘T open the
 unified New tab in a tab of its own; from the Board it has no Atom, so it offers
-a URL and the Browser card, both opening in the Board's Browser. A Board view or channel picked in the sidebar
+a URL and the Browser card, opening in the Board's Browser, and Page and Slides,
+which land in the Board's row. A Board view or channel picked in the sidebar
 moves the lit tab, Back returns to the view before it, and ⌘-click or
 middle-click opens it in a tab of its own. **A thread opened beside a list or
 channel is part of the route** (`BoardRoute.thread`), so it is each tab's own:
