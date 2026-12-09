@@ -116,6 +116,16 @@ tab on that view and was lost on switching view. The Board no longer keeps a
 tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
 
+**A link in a message opens in that Browser, never the system browser**
+(#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
+Markdown pipeline links all three; each is underlined, behind its service's
+mark ([linkMark.ts](../src/lib/linkMark.ts)), else the site's own
+`/favicon.ico`, else a link glyph. The favicon is asked of the site and never a
+lookup service, which would learn every link the reader has. A click lights a
+new tab and shows the Browser; ⌘-click or middle-click opens one unlit and the
+reader stays on the Board, through `browser_open`'s `background`. Anything but
+`http(s)` draws as text.
+
 [ui.rs](../src-tauri/src/board/ui.rs) answers the app's Board commands on the
 server. They read the board's current fold.
 

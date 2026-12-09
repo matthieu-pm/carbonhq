@@ -2,15 +2,18 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { AtSign, GitPullRequest, Link2, MoreHorizontal, SmilePlus } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
+import LinkMark from "@/components/browser/LinkMark";
 import { Markdown } from "@/components/chat/Markdown";
 import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
+import { safeLinkUrl } from "@/lib/linkMark";
+import { OPENS_TAB } from "@/lib/newTabIntent";
+import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
-import { OPENS_TAB } from "@/lib/newTabIntent";
 
 export type BoardLink = BoardPost["links"][number];
 
@@ -57,6 +60,20 @@ function mentionText(text: ReactNode): ReactNode {
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>["components"]>;
 
+/// A link in a message, Markdown or bare URL alike: underlined, behind its
+/// service's mark or its site's favicon, and opened in the Board's Browser.
+/// `OPENS_TAB` is what turns ⌘-click and middle-click into a background tab.
+/// Anything but `http(s)` draws as its text, so no `javascript:` is clickable.
+function BoardAnchor({ href, onLink, children }: { href?: string; onLink?: (link: BoardLink) => void; children?: ReactNode }) {
+  const url = safeLinkUrl(href);
+  if (!url) return <>{children}</>;
+  return <a href={url.href} {...OPENS_TAB} className="board-link" onClick={(event) => {
+    event.preventDefault();
+    if (onLink) onLink({ kind: "url", label: url.href, target: url.href });
+    else openLink(url.href, event);
+  }}><LinkMark href={url.href} className="board-link-mark" />{children}</a>;
+}
+
 export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onMakeTask, onReact, selected, children, defaultActionsOpen }: {
   post: BoardPost;
   mentions?: readonly BoardMention[];
@@ -90,10 +107,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   };
   const components: MarkdownComponents = {
     p: ({ children: content }) => <p>{mentionText(content)}</p>,
-    ...(onLink && { a: ({ href, children: text }) => <a href={href} onClick={(event) => {
-      event.preventDefault();
-      if (href && /^https?:\/\//i.test(href)) onLink({ kind: "url", label: href, target: href });
-    }}>{text}</a> }),
+    a: ({ href, children: text }) => <BoardAnchor href={href} onLink={onLink}>{text}</BoardAnchor>,
   };
   return (
     <article aria-label={`Post by ${post.author.name}`} className={cn("board-post", selected && "board-post-selected")}
@@ -109,9 +123,10 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
         {post.links.length > 0 && <div className="board-chips">
           {post.links.map((link, index) => {
             const Icon = LINK_ICONS[link.kind];
+            const icon = link.kind === "url" && safeLinkUrl(link.target) ? <LinkMark href={link.target} /> : <Icon />;
             return onLink ? <button type="button" {...OPENS_TAB} className="board-chip" key={index} onClick={() => onLink(link)}>
-              <Icon />{link.label}
-            </button> : <span className="board-chip" key={index}><Icon />{link.label}</span>;
+              {icon}{link.label}
+            </button> : <span className="board-chip" key={index}>{icon}{link.label}</span>;
           })}
         </div>}
         {post.reactions.length > 0 && <div className="board-chips" aria-label="Reactions">

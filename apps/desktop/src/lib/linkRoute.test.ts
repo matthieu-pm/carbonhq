@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expandAtomTab, newAtomDock, showAtomLink } from "@/components/atoms/atomDock";
-import { linkRoute } from "./linkRoute";
+import { boardLinkRoute, linkRoute } from "./linkRoute";
 import { openLink, setLinkOpener } from "./openLink";
 
 const atom = { id: "atom-1", sessionId: "atom-chat" };
@@ -50,5 +50,20 @@ describe("showAtomLink", () => {
   it("lights the expanded Browser in the row when Browser is expanded", () => {
     const expanded = expandAtomTab(newAtomDock("atom-chat"), "browser", false);
     expect(showAtomLink(expanded)).toMatchObject({ main: "browser", full: ["browser"], side: [] });
+  });
+});
+
+describe("boardLinkRoute", () => {
+  it("opens a plain click in the Board's Browser, lit", () => {
+    expect(boardLinkRoute("https://github.com/a/b", false)).toEqual({ to: "board", url: "https://github.com/a/b", background: false });
+  });
+
+  it("opens ⌘-click or middle-click in a background tab of the same Browser", () => {
+    expect(boardLinkRoute("https://example.com", true)).toEqual({ to: "board", url: "https://example.com/", background: true });
+  });
+
+  it("never opens a scheme other than http(s), and never the system browser", () => {
+    expect(boardLinkRoute("javascript:alert(1)", false)).toEqual({ to: "none" });
+    expect(boardLinkRoute("file:///etc/passwd", true)).toEqual({ to: "none" });
   });
 });

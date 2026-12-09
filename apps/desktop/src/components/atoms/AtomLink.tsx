@@ -1,26 +1,21 @@
 import { GitPullRequest, Globe } from "lucide-react";
-import { siGithub, siGitlab, siVercel } from "simple-icons";
+import { siGitlab } from "simple-icons";
 import type { ComponentProps } from "react";
 
+import { BrandMark } from "@/components/browser/LinkMark";
+import { brandOf, safeLinkUrl } from "@/lib/linkMark";
 import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
 
 function SourceMark({ href }: { href: string }) {
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-  if (!["http:", "https:"].includes(url.protocol)) return null;
-  const host = url.hostname;
-  if (host === "github.com" && /^\/[^/]+\/[^/]+\/pull\/\d+(?:\/|$)/.test(url.pathname)) {
+  const url = safeLinkUrl(href);
+  if (!url) return null;
+  if (url.hostname === "github.com" && /^\/[^/]+\/[^/]+\/pull\/\d+(?:\/|$)/.test(url.pathname)) {
     return <GitPullRequest aria-hidden className="atom-source-mark" />;
   }
-  const brand = host === "github.com" ? siGithub : host === "gitlab.com" ? siGitlab
-    : host === "vercel.com" || host.endsWith(".vercel.app") ? siVercel : null;
+  const brand = brandOf(url.hostname);
   if (!brand) return <Globe aria-hidden className="atom-source-mark" />;
-  return <svg aria-hidden className="atom-source-mark" viewBox="0 0 24 24" fill={brand === siGitlab ? "#" + brand.hex : "currentColor"}><path d={brand.path} /></svg>;
+  return <BrandMark icon={brand} className="atom-source-mark" fill={brand === siGitlab ? "#" + brand.hex : undefined} />;
 }
 
 export default function AtomLink({ href, children, className, ...props }: ComponentProps<"a">) {

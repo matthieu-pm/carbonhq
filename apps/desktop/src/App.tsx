@@ -58,6 +58,7 @@ import {
   clearOpenError,
   closeTab,
   navigate,
+  openInBackground,
   openInBrowser,
   reachableUrl,
   setPendingTab,
@@ -67,7 +68,7 @@ import {
   setAnnotateHandler,
   useBrowserTabs,
 } from "@/lib/browser";
-import { linkRoute } from "@/lib/linkRoute";
+import { boardLinkRoute, linkRoute } from "@/lib/linkRoute";
 import { setLinkOpener } from "@/lib/openLink";
 import { setSurfaceOpener } from "@/lib/surfaceOpen";
 import { repoChanged } from "@/lib/prSync";
@@ -3999,9 +4000,12 @@ function App() {
       }).catch((error) => console.error("Couldn’t open Board run", error));
       return;
     }
-    if (!/^https?:\/\//i.test(link.target)) return;
+    const route = boardLinkRoute(link.target, wantsNewTab());
+    if (route.to === "none") return;
+    const failed = (error: unknown) => console.error("Couldn’t open Board link", error);
+    if (route.background) return void openInBackground(BOARD_TOOL_ROW, route.url).catch(failed);
     setBoardToolView("browser");
-    void openInBrowser(BOARD_TOOL_ROW, link.target, true).catch((error) => console.error("Couldn’t open Board link", error));
+    void openInBrowser(BOARD_TOOL_ROW, route.url, true).catch(failed);
   };
   const taskLooks = new Map<string, string>();
   if (activeBoardRoute?.kind === "tasks") {

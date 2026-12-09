@@ -136,8 +136,10 @@ function fakeBrowser(cmd: string, a: Record<string, unknown>): { handled: boolea
       if (lit && !a.newTab) {
         report(tabs.map((t) => (t.active ? { ...t, url, title } : t)));
       } else {
-        const tab: BrowserTab = { id: ++fakeTabId, url, title, favicon: "", loading: false, active: true, canGoBack: false, canGoForward: false, error: null };
-        report([...tabs.map((t) => ({ ...t, active: false })), tab]);
+        // A background tab stays unlit unless nothing is lit yet, as CEF's does.
+        const active = !a.background || !lit;
+        const tab: BrowserTab = { id: ++fakeTabId, url, title, favicon: "", loading: false, active, canGoBack: false, canGoForward: false, error: null };
+        report([...tabs.map((t) => (active ? { ...t, active: false } : t)), tab]);
       }
       return { handled: true, value: null };
     }

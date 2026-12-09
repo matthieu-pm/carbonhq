@@ -291,6 +291,19 @@ export function openInBrowser(sessionId: string, url: string, newTab = false, fr
   });
 }
 
+/// Opens `url` in a new tab left unlit, as ⌘-click does in a browser. Draws
+/// no pending tab, since that stands in for the lit one and would flash over
+/// the page the reader stayed on.
+export function openInBackground(sessionId: string, url: string) {
+  openErrors.delete(sessionId);
+  notify();
+  return invoke("browser_open", { sessionId, url, newTab: true, background: true }).catch((e: unknown) => {
+    openErrors.set(sessionId, String(e));
+    notify();
+    throw e;
+  });
+}
+
 /// Marks the tab active here at once, ahead of the event saying so, or a
 /// second ⌘⇧→ pressed before it lands steps from the tab it just left.
 export function activateTab(sessionId: string, id: number) {
