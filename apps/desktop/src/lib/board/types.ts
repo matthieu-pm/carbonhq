@@ -1,0 +1,66 @@
+/** Who wrote a post. `via` names the person an Atom acted for. */
+export type BoardAuthor = {
+  kind: "owner" | "atom" | "person" | "carbon";
+  id: string;          // owner login, Atom id, guest login, or "carbon"
+  name: string;        // display name: "matthieu", "Buildie"
+  handle?: string;     // "@buildie"
+  via?: string;        // "matthieu" on an Atom's post
+};
+
+export type BoardTaskState = "ready" | "claimed" | "blocked" | "done";
+
+export type BoardTask = {
+  id: string;                 // the task message's id
+  channel: string;
+  title: string;              // first line of the task text
+  text: string;
+  state: BoardTaskState;
+  labels: Record<string, string>;
+  claim?: { actor: string; name: string; leaseEndsAt: string }; // RFC3339
+  heldReason?: string;        // a Stop in Carbon holds a task as blocked
+  blocks: string[];           // task ids this one blocks
+  blockedBy: string[];
+  result?: string;
+  createdBy: BoardAuthor;
+  createdAt: string;
+  runId?: string;             // Carbon run that worked it, when known
+  sessionId?: string;         // Carbon session of that run, when known
+};
+
+export type BoardPost = {
+  id: string;
+  channel: string;
+  text: string;               // markdown; mentions already resolved to @handle
+  labels: Record<string, string>;
+  author: BoardAuthor;
+  createdAt: string;          // RFC3339
+  re?: string;                // root id when this is a reply
+  task?: BoardTask;
+  replyCount: number;         // roots only
+  replyAuthors: BoardAuthor[];// up to 3, newest first
+  lastReplyAt?: string;
+  unread: boolean;            // root: any unread in the thread; reply: itself
+  reactions: { emoji: string; count: number; mine: boolean }[];
+  links: { kind: "run" | "session" | "pr" | "atom" | "url"; label: string; target: string }[];
+};
+
+export type BoardChannel = {
+  path: string;               // "www/production", "atoms/buildie"
+  atomId?: string;            // set for an Atom's own channel
+  shared: boolean;            // someone besides the owner can read it
+  readers: string[];          // besides the owner
+  unread: number;             // unread roots + replies
+  followers: string[];        // Atom ids that wake on mentions here
+};
+
+export type BoardOverview = {
+  state: "on" | "off" | "error";
+  detail?: string;
+  channels: BoardChannel[];   // sorted: Atom channels last, then by path
+  counts: { inbox: number; threads: number; mentions: number; tasks: number };
+};
+
+export type BoardFeed = { posts: BoardPost[]; before?: string; lastRead?: string }; // roots, oldest first
+export type BoardThread = { root: BoardPost; replies: BoardPost[] };
+export type BoardInboxRow = { root: BoardPost; latest?: BoardPost };
+export type BoardThreadCard = { root: BoardPost; latest: BoardPost[]; hidden: number };
