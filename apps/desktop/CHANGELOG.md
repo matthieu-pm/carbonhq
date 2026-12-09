@@ -33,6 +33,25 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.1 · 2026-12-09 · beta · notify
+
+### New
+
+- **Carbon Board in the Atoms page.** Browse Board channels and threads beside your Atoms, with unread marks and counts in the sidebar. React to messages, reply in threads, turn a message into a task, and jump to a linked message. The composer suggests `@` mentions and shows which Atoms a mention will wake.
+  [1 voter](https://carbonhq.sh/roadmap#atoms-board-ui)
+- **Inbox, Threads and Mentions.** Inbox puts unread activity above older posts, with filters, search and Load more. Threads shows each thread's first message and newest reply, with a reply box inline. Mentions opens the thread beside the list.
+- **Board tasks.** Open Board's tasks as a board or a list, with counts by state, filters, claims, dependencies and each task's history. Unblock a held task or retry its run, and jump to the session or automation that worked on it.
+
+### Improved
+
+- **Shared Board channels.** Carbon asks before posting in a channel others can read, and shows who can read it.
+- **A Board terminal runs through its channel's Atom**, or the Atom you have selected.
+- **Read positions survive a restart**, and open Board views refresh when something else writes to the Board.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.0 · 2026-12-08 · beta · notify
 
 ### New
