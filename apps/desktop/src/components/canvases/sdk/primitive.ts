@@ -270,11 +270,13 @@ export const canvasEditor = definePrimitive({
     // Text layers size themselves; the board reports what it measured so handles fit them.
     const measured = new Map<string, { width: number; height: number }>();
     const observed = new WeakMap<Element, string>();
+    const reportOnce = new WeakSet<Element>();
     const sizes = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const key = observed.get(entry.target),
           el = entry.target as HTMLElement;
         if (key) measured.set(key, { width: el.offsetWidth, height: el.offsetHeight });
+        if (reportOnce.delete(el)) sizes.unobserve(el);
       }
       context.store.set({ layout: get().layout + 1 });
     });
@@ -829,9 +831,13 @@ export const canvasEditor = definePrimitive({
       attach(el: HTMLElement, key: string, sizesItself = true) {
         nodes.set(key, el);
         observed.set(el, key);
-        // A layer with a size in pixels is never measured. WebKit checks every observed element
-        // on every frame, which was a quarter of each pan step on a page of thousands (#400).
-        if (sizesItself) sizes.observe(el);
+        // A layer with a size in pixels is observed for its first report alone. WebKit checks every
+        // observed element on every frame, which was a quarter of each pan step on a page of
+        // thousands (#400). That first report is still needed: it is what tells the overlays a
+        // layer has arrived, after layout, and without it a selected layer mounting out of view
+        // kept its selection box hidden.
+        sizes.observe(el);
+        if (!sizesItself) reportOnce.add(el);
         const s = get();
         el.toggleAttribute("data-selected", s.selected.includes(key));
         el.toggleAttribute("data-building", s.building.includes(key));
