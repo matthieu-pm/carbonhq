@@ -45,11 +45,13 @@ fn contents(state: &State, path: &str) -> Contents {
     }
 }
 
-fn owner_only(caller: &Caller, verb: &str) -> Answer<()> {
-    if caller.principal.owner {
+/// Archive, restore and delete take the owner acting directly: not a guest, and not
+/// an Atom or any other profile writing for the owner.
+pub(super) fn owner_only(caller: &Caller, verb: &str) -> Answer<()> {
+    if caller.principal.owner && caller.profile.is_none() {
         Ok(())
     } else {
-        Err(BoardError::forbidden(format!("only the board's owner can {verb} a channel")))
+        Err(BoardError::forbidden(format!("only the board's owner can {verb} a channel; an Atom can't")))
     }
 }
 
@@ -291,7 +293,8 @@ async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Ve
 /// What deleting `path` would take with it, for the confirm: its contents, the Atoms
 /// following it and the automations and routines it triggers. Archived, it also names
 /// those archiving stopped, which Restore offers back.
-pub(crate) async fn impact(engine: &Engine, path: &str) -> Answer<Value> {
+pub(crate) async fn impact(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    owner_only(caller, "inspect")?;
     let held = engine.channel_contents(path).ok_or_else(|| missing(path))?;
     let archived = super::engine::channel_view(&engine.lock().channels[path])["archived"].clone();
     let users = crate::atoms::channel_users(path).await;
@@ -313,6 +316,7 @@ pub(crate) async fn impact(engine: &Engine, path: &str) -> Answer<Value> {
 /// Archives `path` and stops what depends on it: Atoms stop following it and its
 /// automations and routines pause, each keeping a note that says why.
 pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    owner_only(caller, "archive")?;
     if let Some(atom) = atom_owning(path).await {
         return Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name)));
     }
@@ -445,8 +449,16 @@ mod tests {
         let b = scratch::open();
         b.say("old", "hi");
         assert_eq!(b.engine.archive_channel(&guest(), "old").unwrap_err().status, 403);
+        for profile in ["buildie", "carbon"] {
+            let agent = Caller::new(owner(), Some(profile.into()));
+            assert_eq!(b.engine.archive_channel(&agent, "old").unwrap_err().status, 403, "{profile} writes for the owner, it isn't the owner");
+            assert_eq!(block_on(archive(&b.engine, &agent, "old")).unwrap_err().status, 403);
+            assert_eq!(block_on(impact(&b.engine, &agent, "old")).unwrap_err().status, 403);
+        }
+        b.engine.archive_channel(&b.user(), "old").unwrap();
         let agent = Caller::new(owner(), Some("buildie".into()));
-        assert!(b.engine.archive_channel(&agent, "old").is_ok(), "an Atom acts for the owner");
+        assert_eq!(b.engine.restore_channel(&agent, "old").unwrap_err().status, 403);
+        assert_eq!(b.engine.delete_channel(&agent, "old").unwrap_err().status, 403);
         assert_eq!(b.engine.restore_channel(&guest(), "old").unwrap_err().status, 403);
         assert_eq!(b.engine.delete_channel(&guest(), "old").unwrap_err().status, 403);
         assert_eq!(b.engine.archive_channel(&b.user(), "nope").unwrap_err().code, "channel_not_found");

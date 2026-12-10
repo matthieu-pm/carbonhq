@@ -718,7 +718,8 @@ carbon board delete projects/web                 # an archived channel, removed 
 ```
 
 **Deleting a channel archives it first, and only the user can.** These three
-run as the user or an Atom; anyone else is refused. An archived channel reads
+run as the user, from a terminal or an ordinary session. From an Atom they are
+refused. An archived channel reads
 only, leaves every list, search and picker, and is removed for good, with its
 threads, tasks and files, 30 days later. Its open claims are released. Atoms
 following it stop following it, and automations and routines it triggers are

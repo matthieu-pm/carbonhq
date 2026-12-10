@@ -1133,7 +1133,9 @@ pub(crate) async fn board_create_channel(path: String) -> Result<Value, Fail> {
 /// and for a restored channel's Follow again and Resume notes.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_channel_impact(path: String) -> Result<Value, Fail> {
-    Ok(super::archive::impact(&*engine()?, &path).await.map_err(anyhow::Error::from)?)
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(super::archive::impact(&engine, &owner, &path).await.map_err(anyhow::Error::from)?)
 }
 
 /// Delete in the channel menu: archives the channel for 30 days.

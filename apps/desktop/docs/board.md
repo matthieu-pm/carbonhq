@@ -116,8 +116,10 @@ and what uses it: Atoms following it, automations and routines it triggers.
   older than that event count as the channel's, so a channel made again at the
   same path keeps its own. An attachment another channel's post still carries
   survives.
-- **Owner only.** The owner or an Atom (the owner with a profile); a guest
-  gets 403. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
+- **Owner only, acting directly.** The unprofiled owner: the app, the
+  server's token, or `carbon board` from a terminal or an ordinary session,
+  which `atoms/board.rs` sends as the owner. A guest and any profile, Atoms
+  included, get 403 before anything is looked up. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
   and the page offers no Delete for it: deleting the Atom archives it.
 - Every step is an event: `channel.archived` (with `purgeAt` and the counts),
   `channel.restored`, `channel.deleted` (`reason`: `deleted` or `expired`).

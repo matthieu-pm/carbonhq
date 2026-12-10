@@ -202,6 +202,9 @@ pub(crate) trait Board: Send + Sync {
     /// The same board, writing as `profile` by the same principal.
     #[allow(dead_code)]
     fn as_profile(&self, profile: &str) -> Box<dyn Board>;
+    /// The same board, written to by the owner directly, with no profile: what channel
+    /// archive, restore and delete take.
+    fn as_owner(&self) -> Box<dyn Board>;
     async fn channel_exists(&self, path: &str) -> Result<bool>;
     /// Makes a channel only the owner reads, whatever grants its parents carry, or takes
     /// one that already is. Refuses `channel_not_private` for one anyone else made, wrote
@@ -343,6 +346,10 @@ impl Board for Native {
 
     fn as_profile(&self, profile: &str) -> Box<dyn Board> {
         Box::new(Native { engine: self.engine.clone(), caller: Caller::new(self.engine.owner.clone(), Some(profile.into())) })
+    }
+
+    fn as_owner(&self) -> Box<dyn Board> {
+        Box::new(Native { engine: self.engine.clone(), caller: Caller::new(self.engine.owner.clone(), None) })
     }
 
     async fn channel_exists(&self, path: &str) -> Result<bool> {

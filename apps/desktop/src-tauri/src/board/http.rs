@@ -215,10 +215,7 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
             })
         }
         ["channels", "impact"] if get => {
-            if !caller.principal.owner {
-                return Err(BoardError::forbidden("only the board's owner can see who uses a channel"));
-            }
-            ok(super::archive::impact(engine, one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?).await?)
+            ok(super::archive::impact(engine, caller, one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?).await?)
         }
         ["channels"] if post => {
             let body = json_of(req).await?;

@@ -1463,10 +1463,18 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
             json!({ "stages": stages.len() })
         }
         A::Channels { archived } => atom.channels(archived).await?,
-        A::ArchiveChannel { channel } => atom.archive_channel(&channel).await?,
-        A::RestoreChannel { channel } => atom.restore_channel(&channel).await?,
-        A::DeleteChannel { channel } => atom.delete_channel(&channel).await?,
+        A::ArchiveChannel { channel } => lifecycle(b, p)?.archive_channel(&channel).await?,
+        A::RestoreChannel { channel } => lifecycle(b, p)?.restore_channel(&channel).await?,
+        A::DeleteChannel { channel } => lifecycle(b, p)?.delete_channel(&channel).await?,
     })
+}
+
+/// The board a channel's archive, restore or delete goes to: the owner's own, for a
+/// terminal or an ordinary session acting for the user. An Atom is refused before
+/// anything is looked up, since only the user decides a channel goes.
+fn lifecycle(b: &dyn Board, profile: &str) -> Result<Box<dyn Board>> {
+    ensure!(profile == PROFILE, "Atoms can't archive, restore or delete Board channels. Ask the user to do it from the Board page.");
+    Ok(b.as_owner())
 }
 
 /// One claim as the session that made it names it: `<task>@<epoch>`, the
