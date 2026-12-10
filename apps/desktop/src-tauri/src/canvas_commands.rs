@@ -725,7 +725,6 @@ pub(crate) async fn remove_folder(
         false
     });
     drop(drafts);
-    drop(history);
     match crate::store::relocate_linked_canvases(|link| {
         if link.project != project || link.archived {
             return None;
@@ -750,6 +749,8 @@ pub(crate) async fn remove_folder(
         "canvas_folder_removed",
         json!({ "project": project, "folder": folder, "removal": removal }),
     );
+    // The next move must see the links and notify windows after this move.
+    drop(history);
     Ok(())
 }
 
