@@ -66,10 +66,18 @@ export function useOwnerProfile() {
     };
   }, [accept]);
 
+  // Saves go one at a time: the server takes concurrent requests in any
+  // order, so two in flight could leave the older one written last.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+
   const save = useCallback(async (next: UserProfile) => {
     saving.current++;
     saveEpoch.current++;
+    const turn = queue.current;
+    let settle!: () => void;
+    queue.current = new Promise<void>((done) => { settle = done; });
     try {
+      await turn;
       let saved: UserProfile;
       try {
         saved = await setOwnerProfile(next);
@@ -81,6 +89,7 @@ export function useOwnerProfile() {
       }
       accept(saved);
     } finally {
+      settle();
       saving.current--;
       saveEpoch.current++;
       if (!saving.current && dirty.current) {

@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { useOwnerProfile } from "@/hooks/useOwnerProfile";
+import { invoke } from "@/lib/transport";
 import type { UserProfile } from "@/lib/userProfile";
 import ProfilePage, { ProfileEditor } from "./ProfilePage";
 
@@ -104,4 +106,45 @@ it("closes the dialog whose save landed", async () => {
   expect(dialog()).not.toBeNull();
   await act(async () => finish());
   expect(dialog()).toBeNull();
+});
+
+it("keeps the last of two submissions when the first is still on its way", async () => {
+  let server: UserProfile = { name: "Ada", avatar: null };
+  const sets: { name: string; land: () => void }[] = [];
+  vi.mocked(invoke).mockImplementation((async (cmd: string, args: UserProfile) => {
+    if (cmd === "board_owner_profile") return server;
+    if (cmd === "board_owner_profile_set") {
+      return new Promise((done) => sets.push({ name: args.name, land: () => done(server = args) }));
+    }
+    return null;
+  }) as never);
+  function Page() {
+    const [profile, save] = useOwnerProfile();
+    return <ProfilePage profile={profile} onSave={save} onClose={() => {}}
+      rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local" />;
+  }
+  const dialog = () => document.body.querySelector("[role=dialog]");
+  const submit = async (name: string) => {
+    await act(async () => button("Edit profile").click());
+    await act(async () => type(dialog()!.querySelector<HTMLInputElement>("input[autocomplete=name]")!, name));
+    await act(async () => { dialog()!.querySelector("form")!.requestSubmit(); });
+  };
+  try {
+    await act(async () => root.render(<Page />));
+    await submit("Bea");
+    const cancel = [...dialog()!.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    await submit("Cy");
+    // Cy waits for Bea's answer, so the server can never take them out of order.
+    expect(sets.map((s) => s.name)).toEqual(["Bea"]);
+    await act(async () => sets[0].land());
+    expect(dialog()).not.toBeNull();
+    expect(sets.map((s) => s.name)).toEqual(["Bea", "Cy"]);
+    await act(async () => sets[1].land());
+    expect(server.name).toBe("Cy");
+    expect(dialog()).toBeNull();
+    expect(host.querySelector("main h1")?.textContent).toBe("Cy");
+  } finally {
+    vi.mocked(invoke).mockImplementation(async () => null);
+  }
 });

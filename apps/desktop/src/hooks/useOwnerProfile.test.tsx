@@ -221,3 +221,46 @@ it("shows the server's profile when it cannot take an offer yet, keeping the off
   await profileChanged();
   expect(offers()).toHaveLength(2);
 });
+
+/** A server holding each save until the test lets it through, in any order. */
+function heldSaves() {
+  const server = { current: profile("Initial") };
+  const pending: { name: string; land: () => void; fail: (reason: Error) => void }[] = [];
+  vi.mocked(invoke).mockImplementation((async (cmd: string, args: UserProfile) => {
+    if (cmd === "board_owner_profile") return server.current;
+    if (cmd === "board_owner_profile_set") {
+      return new Promise<UserProfile>((done, refuse) => pending.push({
+        name: args.name,
+        land: () => { server.current = args; changed({ server: "local", payload: { channels: [] } }); done(args); },
+        fail: refuse,
+      }));
+    }
+    throw new Error(cmd);
+  }) as never);
+  return { server, pending };
+}
+
+it("sends one save at a time, so the last one submitted is the one kept", async () => {
+  const { server, pending } = heldSaves();
+  await act(async () => root.render(<Probe />));
+  await act(async () => { void save(profile("Bea")); void save(profile("Cy")); });
+  expect(pending.map((p) => p.name)).toEqual(["Bea"]);
+  await act(async () => pending[0].land());
+  expect(pending.map((p) => p.name)).toEqual(["Bea", "Cy"]);
+  await act(async () => pending[1].land());
+  expect(server.current.name).toBe("Cy");
+  expect(container.textContent).toBe("Cy");
+  expect(readUserProfile().name).toBe("Cy");
+});
+
+it("sends the next save after one that failed", async () => {
+  const { server, pending } = heldSaves();
+  await act(async () => root.render(<Probe />));
+  let first!: Promise<void>;
+  await act(async () => { first = save(profile("Bea")); first.catch(() => {}); void save(profile("Cy")); });
+  await act(async () => pending[0].fail(new Error("offline")));
+  await expect(first).rejects.toThrow("offline");
+  await act(async () => pending[1].land());
+  expect(server.current.name).toBe("Cy");
+  expect(container.textContent).toBe("Cy");
+});
