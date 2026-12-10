@@ -4,7 +4,7 @@ import { CircleDashed, Link2, MessageCircle, RotateCcw, Undo2, X } from "lucide-
 import { CirclePlayOutline12 } from "@/components/icons/nucleo";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { claimantName, isOwnerActor, shownAuthor } from "@/lib/board/owner";
+import { isOwnerActor } from "@/lib/board/owner";
 import type { BoardPost, BoardTask } from "@/lib/board/types";
 import { relativeTime } from "@/lib/format";
 import {
@@ -96,7 +96,7 @@ export default function TaskDetail({
     const canRetry = stopped && !!runId && heldReason?.startsWith(`Stopped in Carbon (run ${runId})`);
     const sessionId = task.sessionId;
     const owner = useBoardOwner();
-    const by = shownAuthor(task.createdBy, owner);
+    const by = task.createdBy;
 
     const act = async (action: TaskAction) => {
         if (pending) return;
@@ -169,7 +169,7 @@ export default function TaskDetail({
                             <span className="board-task-inline">
                                 <TaskPersonIcon name={claim.name} look={looks.get(claim.actor) ?? looks.get(claim.name)}
                                     owner={isOwnerActor(claim.actor, owner)} />
-                                {claimantName(claim, owner)}
+                                {claim.name}
                             </span>
                         </Property>
                         <Property label="Lease"><TaskLease endsAt={claim.leaseEndsAt} now={now} /></Property>

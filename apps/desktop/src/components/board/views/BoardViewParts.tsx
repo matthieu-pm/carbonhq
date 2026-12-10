@@ -10,7 +10,6 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { messageTime, relativeTime } from "@/lib/format";
 import { IS_MAC } from "@/lib/platform";
 import { BoardOwnerAvatar, useBoardOwner } from "@/components/board/BoardOwner";
-import { shownAuthor } from "@/lib/board/owner";
 import type { BoardAuthor, BoardChannel, BoardPost, BoardTaskState } from "@/lib/board/types";
 import "./boardViews.css";
 import { OPENS_TAB } from "@/lib/newTabIntent";
@@ -144,7 +143,7 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
   onOpen: () => void;
 }) {
   const title = postTitle(post);
-  const author = shownAuthor(post.author, useBoardOwner());
+  const { author } = post;
   const exactTime = messageTime(activityAt);
   const task = post.task && taskStates[post.task.state];
 

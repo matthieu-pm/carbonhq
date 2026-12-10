@@ -7,7 +7,7 @@ import {
     DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
     DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { claimantName, isOwnerActor } from "@/lib/board/owner";
+import { isOwnerActor } from "@/lib/board/owner";
 import type { BoardTask, BoardTaskState } from "@/lib/board/types";
 import { relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -67,7 +67,7 @@ function ClaimIcon({ task, looks }: { task: BoardTask; looks: TaskLooks }) {
     const owner = useBoardOwner();
     if (!task.claim) return null;
     const { actor, name } = task.claim;
-    if (isOwnerActor(actor, owner)) return <TaskPersonIcon name={owner?.name ?? name} owner />;
+    if (isOwnerActor(actor, owner)) return <TaskPersonIcon name={name} owner />;
     const look = looks.get(actor) ?? looks.get(name);
     if (task.runId && !look) return <CirclePlayOutline12 className="board-task-icon" aria-hidden />;
     return <TaskPersonIcon name={name} look={look} />;
@@ -81,8 +81,6 @@ function BoardCard({ task, tasks, looks, now, onClick }: {
     onClick: () => void;
 }) {
     const claim = task.state === "claimed" ? task.claim : undefined;
-    const owner = useBoardOwner();
-    const claimant = claim && claimantName(claim, owner);
     return (
         <button type="button" className="board-task-card" onClick={onClick}>
             <span className="board-task-card-heading">
@@ -97,7 +95,7 @@ function BoardCard({ task, tasks, looks, now, onClick }: {
                 <span className="board-task-card-extra board-task-card-claim">
                     <span className="board-task-inline min-w-0">
                         <ClaimIcon task={task} looks={looks} />
-                        <span className="truncate" title={claimant}>{claimant}</span>
+                        <span className="truncate" title={claim.name}>{claim.name}</span>
                     </span>
                     <TaskLease endsAt={claim.leaseEndsAt} now={now} />
                 </span>
@@ -115,7 +113,6 @@ function ListRow({ task, selected, now, looks, onClick }: {
     looks: TaskLooks;
     onClick: () => void;
 }) {
-    const owner = useBoardOwner();
     return (
         <button type="button" className="board-task-list-row" aria-current={selected || undefined} onClick={onClick}>
             <TaskStateIcon state={task.state} />
@@ -125,7 +122,7 @@ function ListRow({ task, selected, now, looks, onClick }: {
                 {task.state === "claimed" && task.claim ? (
                     <>
                         <ClaimIcon task={task} looks={looks} />
-                        <span className="sr-only">{claimantName(task.claim, owner)}</span>
+                        <span className="sr-only">{task.claim.name}</span>
                         <TaskLease endsAt={task.claim.leaseEndsAt} now={now} />
                     </>
                 ) : <time dateTime={task.createdAt}>{relativeTime(task.createdAt)}</time>}

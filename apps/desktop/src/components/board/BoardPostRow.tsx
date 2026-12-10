@@ -10,7 +10,7 @@ import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
-import { isOwnerMention, shownAuthor } from "@/lib/board/owner";
+import { isOwnerMention } from "@/lib/board/owner";
 import type { BoardAuthor, BoardOwner, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
@@ -144,8 +144,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   const [error, setError] = useState("");
   const [reacting, setReacting] = useState<string | null>(null);
   const [makingTask, setMakingTask] = useState(false);
-  const owner = useBoardOwner();
-  const author = shownAuthor(post.author, owner);
+  const { author } = post;
   const react = async (emoji: string) => {
     if (!onReact || reacting) return;
     setError("");

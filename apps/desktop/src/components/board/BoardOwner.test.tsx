@@ -31,9 +31,10 @@ const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
 const OWNER: BoardOwner = { handle: "ada", name: "Ada Okafor", avatar: PHOTO };
 const BARE: BoardOwner = { ...OWNER, avatar: null };
 
-const ownerAuthor: BoardAuthor = { kind: "owner", id: "ada", name: "ada", handle: "@ada" };
+// Names as the server writes them once a profile name is set.
+const ownerAuthor: BoardAuthor = { kind: "owner", id: "ada", name: "Ada Okafor", handle: "@ada" };
 const guest: BoardAuthor = { kind: "person", id: "guest-bea", name: "Bea", handle: "@guest-bea" };
-const atom: BoardAuthor = { kind: "atom", id: "atom-1", name: "Buildie", handle: "@ada/buildie", via: "ada" };
+const atom: BoardAuthor = { kind: "atom", id: "atom-1", name: "Buildie", handle: "@ada/buildie", via: "Ada Okafor" };
 
 const post = (author: BoardAuthor, text = "Shipped.", extra: Partial<BoardPost> = {}): BoardPost => ({
   id: "p1", channel: "news", text, labels: {}, createdAt: "2026-12-09T17:00:00Z", author,
@@ -89,7 +90,7 @@ it("draws initials on the name's fill when the owner has no photo, as the rail d
   expect(profileColor(BARE.name)).toBe(profileColor("ada okafor"));
 });
 
-it("names the owner in via on an Atom's post, and keeps the Atom's own avatar", async () => {
+it("keeps the Atom's own avatar on its post, with the server's via", async () => {
   await render(<BoardPostRow post={post(atom)} />);
   expect(byline()).toContain("Buildie");
   expect(byline()).toContain("via Ada Okafor");
@@ -104,7 +105,7 @@ it("leaves a guest's post as it was", async () => {
 });
 
 it("keeps the old look when the server sends no owner", async () => {
-  await render(<BoardPostRow post={post(ownerAuthor)} />, null);
+  await render(<BoardPostRow post={post({ ...ownerAuthor, name: "ada" })} />, null);
   expect(byline()).toContain("ada");
   expect(host.querySelector(".board-person")?.textContent).toBe("A");
 });
@@ -154,7 +155,7 @@ it("offers the owner in the mention picker by display name and handle", async ()
 it("draws the owner as a task's creator, claimant and history author", async () => {
   const task: BoardTask = {
     id: "41", channel: "news", state: "claimed", labels: {}, blocks: [], blockedBy: [], title: "Ship it", text: "Ship it",
-    claim: { actor: "local:user:ada", name: "ada", leaseEndsAt: "2026-12-09T18:30:00Z" },
+    claim: { actor: "local:user:ada", name: "Ada Okafor", leaseEndsAt: "2026-12-09T18:30:00Z" },
     createdBy: ownerAuthor, createdAt: "2026-12-09T17:00:00Z",
   };
   const history = [post(ownerAuthor, "Claimed by Ada Okafor · claim 41@1", { id: "42" }), post(atom, "Lease renewed", { id: "43" })];
