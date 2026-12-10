@@ -413,13 +413,8 @@ pub(crate) async fn impact(engine: &Engine, caller: &Caller, path: &str) -> Answ
 /// can never land between a pass's check and the follows and pauses it writes.
 static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The last reconcile pass that failed, by channel, with the archiving it was for.
-/// Derived state: the log says which channels are archived, and the sweep redoes
-/// whatever still uses one, so nothing here needs to survive a restart.
-static FAILED: std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-fn failures() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, (u64, String)>> {
-    FAILED.lock().unwrap_or_else(|e| e.into_inner())
+fn failures(engine: &Engine) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, (u64, String)>> {
+    engine.reconcile_failures.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// What depends on a channel outside Board: Atoms' follows and routines, and
@@ -469,11 +464,11 @@ async fn reconcile(engine: &Engine, deps: &dyn Dependents, path: &str, generatio
     let still = || engine.lock().archive_generation(path) == Some(generation);
     let (out, problems) = deps.stop(path, &still).await;
     if problems.is_empty() {
-        failures().remove(path);
+        failures(engine).remove(path);
     } else {
         let detail = problems.join("; ");
         eprintln!("[board] stopping what uses archived {path}: {detail}");
-        failures().insert(path.to_owned(), (generation, detail));
+        failures(engine).insert(path.to_owned(), (generation, detail));
     }
     out
 }
@@ -490,7 +485,7 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
     let _turn = LIFECYCLE.lock().await;
     let mut gone = engine.finish_pending_deletions();
     let archived = engine.lock().archived_channels();
-    failures().retain(|path, (generation, _)| archived.iter().any(|(p, g)| p == path && g == generation));
+    failures(engine).retain(|path, (generation, _)| archived.iter().any(|(p, g)| p == path && g == generation));
     for (path, generation) in archived {
         if deps.in_use(&path).await != Ok(false) {
             reconcile(engine, deps, &path, generation).await;
@@ -517,14 +512,14 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
 async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()> {
     let Some(generation) = engine.lock().archive_generation(path) else { return Ok(()) };
     if deps.in_use(path).await == Ok(false) {
-        failures().remove(path);
+        failures(engine).remove(path);
         return Ok(());
     }
     reconcile(engine, deps, path, generation).await;
     let detail = match deps.in_use(path).await {
         Ok(false) => return Ok(()),
         Err(why) => why,
-        Ok(true) => failures()
+        Ok(true) => failures(engine)
             .get(path)
             .filter(|(g, _)| *g == generation)
             .map(|(_, detail)| detail.clone())
@@ -540,7 +535,7 @@ async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()
 /// something still uses it, `failed` with the reason once a pass has failed, else null.
 async fn reconcile_view(engine: &Engine, deps: &dyn Dependents, path: &str) -> Value {
     let Some(generation) = engine.lock().archive_generation(path) else { return Value::Null };
-    let failed = failures().get(path).filter(|(g, _)| *g == generation).map(|(_, detail)| detail.clone());
+    let failed = failures(engine).get(path).filter(|(g, _)| *g == generation).map(|(_, detail)| detail.clone());
     if let Some(detail) = failed {
         return json!({ "state": "failed", "detail": detail });
     }
@@ -590,7 +585,7 @@ async fn restore_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, p
     let _turn = LIFECYCLE.lock().await;
     settle(engine, deps, path).await?;
     let mut out = engine.restore_channel(caller, path)?;
-    failures().remove(path);
+    failures(engine).remove(path);
     let users = crate::atoms::channel_users(path).await;
     out["unfollowed"] = json!(users.unfollowed);
     out["pausedRoutines"] = json!(users.paused_routines);
@@ -608,7 +603,7 @@ async fn delete_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, pa
     let _turn = LIFECYCLE.lock().await;
     settle(engine, deps, path).await?;
     let out = engine.delete_channel(caller, path)?;
-    failures().remove(path);
+    failures(engine).remove(path);
     forget(path).await;
     Ok(out)
 }
@@ -1194,7 +1189,12 @@ mod tests {
         let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
         assert!(block_on(sweep_with(&b.engine, &Stores, due)).is_empty());
         assert!(b.engine.lock().archived("rec-real"));
-        assert_eq!(block_on(restore_with(&b.engine, &Stores, &b.user(), "rec-real")).unwrap_err().code, "cleanup_pending");
+        for refused in [block_on(restore_with(&b.engine, &Stores, &b.user(), "rec-real")), block_on(delete_with(&b.engine, &Stores, &b.user(), "rec-real"))] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.code, "cleanup_pending");
+            assert!(refused.message.contains("haven't loaded yet, or couldn't start"), "{}", refused.message);
+        }
+        assert!(b.engine.lock().archived("rec-real"));
     }
 
     #[test]

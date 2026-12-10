@@ -656,6 +656,9 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         board,
     };
     service.update(|s| {
+        for channel in &atom.board.follows {
+            crate::board::archive::refuse_archived(channel)?;
+        }
         atom.name = unique_name(&s.atoms, name);
         let from = board::follow_point();
         for channel in atom.board.follows.clone() {
@@ -1429,8 +1432,19 @@ pub(crate) async fn write_memory(
     Ok(())
 }
 
+/// The archived-channel check a store write runs under its own lock: one run before
+/// the lock lets a save queued behind an archive land after the archive's pass found
+/// nothing to stop.
+type Refuse<'a> = &'a (dyn Fn(&str) -> Result<()> + Send + Sync);
+
 /// Adds a routine, or replaces one's spec keeping its check baseline.
-pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: RoutineSpec) -> Result<String, Fail> {
+pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: RoutineSpec) -> Result<String, Fail> {
+    let saved = save_routine_in(service()?, &crate::board::archive::refuse_archived, atom, id, spec).await?;
+    board::reconcile();
+    Ok(saved)
+}
+
+async fn save_routine_in(service: &Service, refuse: Refuse<'_>, atom: String, id: Option<String>, mut spec: RoutineSpec) -> Result<String, Fail> {
     if spec.name.trim().is_empty() || spec.prompt.trim().is_empty() {
         return Err(anyhow!("Enter a name and a prompt.").into());
     }
@@ -1438,7 +1452,6 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
     let next = match spec.board.take() {
         Some(trigger) => {
             let trigger = trigger.normalized()?;
-            crate::board::archive::refuse_archived(&trigger.channel)?;
             if trigger.mode == Mode::Worker {
                 return Err(anyhow!("A routine wakes the Atom on messages. Claiming tasks is an automation's worker mode.").into());
             }
@@ -1447,8 +1460,11 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
         }
         None => Some(spec.schedule.preview(now)?),
     };
-    let saved = service()?
+    Ok(service
         .update(|s| {
+            if let Some(trigger) = &spec.board {
+                refuse(&trigger.channel)?;
+            }
             let a = atom_mut(s, &atom)?;
             if let Some(id) = id {
                 let r = a
@@ -1478,9 +1494,7 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
             });
             Ok(id)
         })
-        .await?;
-    board::reconcile();
-    Ok(saved)
+        .await?)
 }
 
 pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> Result<(), Fail> {
@@ -1534,12 +1548,18 @@ pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> 
 
 /// Adds or removes a channel whose messages can wake the Atom.
 pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
+    follow_in(service()?, &crate::board::archive::refuse_archived, id, channel, follow).await?;
+    board::reconcile();
+    Ok(())
+}
+
+async fn follow_in(service: &Service, refuse: Refuse<'_>, id: String, channel: String, follow: bool) -> Result<(), Fail> {
     let channel = board::normalize_channel(&channel)?;
-    if follow {
-        crate::board::archive::refuse_archived(&channel)?;
-    }
-    service()?
+    service
         .update(|s| {
+            if follow {
+                refuse(&channel)?;
+            }
             let atom = &mut atom_mut(s, &id)?.board;
             let new = follow && atom.follow_mode(&channel).is_none();
             atom.set_follow(channel.clone(), follow)?;
@@ -1549,7 +1569,6 @@ pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> R
             Ok(())
         })
         .await?;
-    board::reconcile();
     Ok(())
 }
 
@@ -1720,6 +1739,55 @@ mod tests {
 
     fn open(_: &str) -> Result<()> {
         Ok(())
+    }
+
+    /// The archived check against a scratch board, for the store writes below.
+    fn refusing(engine: std::sync::Arc<crate::board::engine::Engine>) -> Refuse<'static> {
+        Box::leak(Box::new(move |c: &str| crate::board::archive::refuse_archived_in(Some(&engine), c)))
+    }
+
+    fn store(state: State) -> &'static Service {
+        let home = std::env::temp_dir().join(format!("carbon-atoms-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&home).unwrap();
+        Box::leak(Box::new(Service { home, state: Mutex::new(state), sink: Sink::new(|_, _| {}), running: Default::default() }))
+    }
+
+    /// A follow and a routine save queued on the store while the channel is archived and
+    /// the archive's pass reads the store and finds nothing to stop. Checked before the
+    /// lock, both landed after it and left an archived channel with dependents nothing
+    /// would ever stop.
+    #[tokio::test]
+    async fn saves_queued_behind_an_archive_are_refused_under_the_store_lock() {
+        let b = crate::board::scratch::open();
+        b.say("dev", "hi");
+        let refuse = refusing(b.engine.clone());
+        let service = store(roster(&[("nova", false)]));
+        let routine = || -> RoutineSpec {
+            serde_json::from_value(serde_json::json!({
+                "name": "Triage", "prompt": "Look at it",
+                "schedule": { "frequency": "interval", "timezone": "UTC", "time": "00:00:00", "date": null, "weekday": null, "every": 5 },
+                "board": { "channel": "dev" },
+            }))
+            .unwrap()
+        };
+
+        let held = service.state.lock().await;
+        let follow = tokio::spawn(follow_in(service, refuse, "nova".into(), "dev".into(), true));
+        let save = tokio::spawn(save_routine_in(service, refuse, "nova".into(), None, routine()));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        b.engine.archive_channel(&b.user(), "dev").unwrap();
+        assert!(held.atoms[0].board.follow_mode("dev").is_none() && held.atoms[0].routines.is_empty(), "the pass finds nothing to stop");
+        drop(held);
+        assert!(format!("{:?}", follow.await.unwrap().unwrap_err()).contains("archived on Board"));
+        assert!(format!("{:?}", save.await.unwrap().unwrap_err()).contains("archived on Board"));
+        let state = service.state.lock().await.clone();
+        assert!(state.atoms[0].board.follow_mode("dev").is_none() && state.atoms[0].routines.is_empty(), "nothing slipped in behind it");
+
+        b.engine.restore_channel(&b.user(), "dev").unwrap();
+        follow_in(service, refuse, "nova".into(), "dev".into(), true).await.unwrap();
+        save_routine_in(service, refuse, "nova".into(), None, routine()).await.unwrap();
     }
 
     #[test]

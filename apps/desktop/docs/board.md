@@ -113,7 +113,10 @@ and what uses it: Atoms following it, automations and routines it triggers.
   re-adds none of them; the Board page and the Atoms page offer Follow again
   (with the saved mode) and Resume. Following, resuming or saving a trigger on
   an archived channel is refused with "Restore it first", and so is a new
-  Atom's initial follow, since New Atom's channel list can be stale.
+  Atom's initial follow, since New Atom's channel list can be stale. Each
+  checks inside its store's update, under the store's lock: checked before it,
+  a save queued behind an archive landed after the archive's pass had found
+  nothing to stop.
 - **Stopping dependents is redone until it holds.** It runs after the
   archive lands, so a crash or a failed store write could leave an Atom
   following or an automation running. The log is the record of what to do:

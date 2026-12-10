@@ -354,6 +354,10 @@ pub struct Engine {
     head: watch::Sender<u64>,
     pub(super) sink: OnceLock<crate::sink::Sink>,
     pub owner: Principal,
+    /// The last pass that failed to stop what uses an archived channel, by channel, with
+    /// the archiving it was for. Derived: the sweep redoes whatever still uses an
+    /// archived channel, so nothing here needs to survive a restart.
+    pub(super) reconcile_failures: std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>>,
     /// I/O steps a test makes fail, by name (see [`Engine::fault`]).
     #[cfg(test)]
     pub(crate) faults: Mutex<std::collections::HashSet<&'static str>>,
@@ -957,6 +961,7 @@ impl Engine {
             head,
             owner,
             sink: OnceLock::new(),
+            reconcile_failures: std::sync::Mutex::default(),
             #[cfg(test)]
             faults: Mutex::default(),
         };

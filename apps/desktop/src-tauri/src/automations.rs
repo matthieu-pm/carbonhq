@@ -1035,14 +1035,25 @@ pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail>
     attached(&spec.project).await?;
     ensure_agent_available(spec.harness).await?;
     if let Some(trigger) = &spec.board {
-        crate::board::archive::refuse_archived(trigger.channel.trim().trim_end_matches('/'))?;
         crate::board::prepare(trigger).await?;
     }
-    let id = service()?
-        .update(|state| state.save(id, spec, Utc::now()))
-        .await?;
+    let id = save_in(service()?, &crate::board::archive::refuse_archived, id, spec).await?;
     crate::board::reconcile();
     Ok(id)
+}
+
+/// The store write of [`save`]. The archived check runs under the store's lock: one
+/// run before `prepare`'s await let a save queued behind an archive land after the
+/// archive's pass found nothing to pause.
+async fn save_in(service: &Service, refuse: &(dyn Fn(&str) -> Result<()> + Send + Sync), id: Option<String>, spec: Spec) -> Result<String> {
+    service
+        .update(|state| {
+            if let Some(trigger) = &spec.board {
+                refuse(trigger.channel.trim().trim_end_matches('/'))?;
+            }
+            state.save(id, spec, Utc::now())
+        })
+        .await
 }
 
 /// Resuming a recurring schedule starts at its next future occurrence.
@@ -2191,6 +2202,40 @@ mod tests {
         assert!(s.runs.iter().any(|r| r.id == held), "the held run keeps its Retry");
         assert!(s.runs.iter().any(|r| r.id == owing), "the unsettled run still owes Board an answer");
         assert_eq!(s.runs.iter().filter(|r| !r.kept()).count(), KEPT_RUNS);
+    }
+
+    /// A trigger save queued on the store while its channel is archived and the archive's
+    /// pass reads the store and finds nothing to pause: the save must refuse when it
+    /// gets the lock, or the archived channel keeps an automation nothing will pause.
+    #[tokio::test]
+    async fn a_trigger_save_queued_behind_an_archive_is_refused_under_the_store_lock() {
+        let b = crate::board::scratch::open();
+        b.say("dev", "hi");
+        let engine = b.engine.clone();
+        let refuse: &'static (dyn Fn(&str) -> Result<()> + Send + Sync) =
+            Box::leak(Box::new(move |c: &str| crate::board::archive::refuse_archived_in(Some(&engine), c)));
+        let root = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let service: &'static Service = Box::leak(Box::new(Service {
+            path: root.join("automations.json"),
+            state: Mutex::new(State::default()),
+            completions: mpsc::unbounded_channel().0,
+            sink: Sink::new(|_, _| {}),
+        }));
+
+        let held = service.state.lock().await;
+        let save = tokio::spawn(save_in(service, refuse, None, board_spec("dev")));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        b.engine.archive_channel(&b.user(), "dev").unwrap();
+        assert!(held.automations.is_empty(), "the pass finds nothing to pause");
+        drop(held);
+        assert!(save.await.unwrap().unwrap_err().to_string().contains("archived on Board"));
+        assert!(service.state.lock().await.automations.is_empty(), "nothing slipped in behind it");
+
+        b.engine.restore_channel(&b.user(), "dev").unwrap();
+        save_in(service, refuse, None, board_spec("dev")).await.unwrap();
     }
 
     fn board_spec(channel: &str) -> Spec {
