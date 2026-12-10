@@ -167,7 +167,11 @@ and what uses it: Atoms following it, automations and routines it triggers.
   can't skip the archive. The removal also saves the channel in
   `atoms.json`'s `retiring`, in the same write, and the archive clears it. A
   Board not yet running, a failed append or a stop between the two leaves it
-  there, and the sweep retries it once Atoms have loaded. Meanwhile
+  there, and the sweep retries it once Atoms have loaded. An archive that
+  landed with its clearing failed is still pending, so Restore, Delete now and
+  expiry each clear it first, while the archive still stands, and answer
+  `409 cleanup_pending` while they can't: left behind, it would archive the
+  restored channel, or whatever later takes the path, on the next sweep. Meanwhile
   `assign_channel` refuses it and provisioning skips it as taken. Delete now and expiry check again and leave a live
   Atom's channel archived for the owner to restore. All three answer
   `503 owner_unknown` while the Atoms store hasn't loaded

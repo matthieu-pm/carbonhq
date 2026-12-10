@@ -553,6 +553,7 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
 /// come back with follows and triggers its archiving had promised to stop.
 async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()> {
     let Some(generation) = engine.lock().archive_generation(path) else { return Ok(()) };
+    finish_retirement(deps, path).await?;
     if deps.in_use(path).await == Ok(false) {
         failures(engine).remove(path);
         return Ok(());
@@ -571,6 +572,17 @@ async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()
         "cleanup_pending",
         format!("Carbon couldn't stop everything that uses {path} yet: {detail}. It keeps trying; try again once it has."),
     ))
+}
+
+/// Clears a deleted Atom's pending retirement of archived `path` while that archive still
+/// stands. Left for after a Restore, the sweep would archive the live channel again;
+/// after Delete now or expiry, it would archive whatever later takes the path.
+async fn finish_retirement(deps: &dyn Dependents, path: &str) -> Answer<()> {
+    let refused = |why: String| BoardError::conflict("cleanup_pending", format!("Carbon couldn't record that {path} is archived for its deleted Atom: {why}. It keeps trying; try again once it has."));
+    if deps.retiring().await.map_err(refused)?.iter().any(|c| c == path) {
+        deps.retired(path).await.map_err(refused)?;
+    }
+    Ok(())
 }
 
 /// Where stopping what uses an archived `path` stands, for the page: `pending` while
@@ -1106,6 +1118,8 @@ mod tests {
         owners: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
         /// Deleted Atoms' channels waiting to be archived.
         retiring: std::sync::Mutex<BTreeSet<String>>,
+        /// Clearing a retirement fails to write.
+        retire_fails: std::sync::atomic::AtomicBool,
         /// Pauses the next owner check: it says when it has read, then waits to be let go.
         owner_gate: std::sync::Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
         /// Runs after the stores are read and before the guarded write, as a Restore
@@ -1166,6 +1180,12 @@ mod tests {
             Ok(self.retiring.lock().unwrap().iter().cloned().collect())
         }
         async fn retired(&self, path: &str) -> Result<(), String> {
+            if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("Atoms haven't loaded yet, or couldn't start".into());
+            }
+            if self.retire_fails.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("atoms.json: disk full".into());
+            }
             self.retiring.lock().unwrap().remove(path);
             Ok(())
         }
@@ -1430,7 +1450,65 @@ mod tests {
         retires_on_the_sweep(&reopened, &fake).await;
     }
 
+    /// Nova's channel archived for its deletion, with the retirement still pending
+    /// because clearing it failed to write.
+    fn archived_with_a_stale_retirement(b: &scratch::Scratch) -> Fake {
+        b.say("atoms/nova", "hi");
+        let fake = Fake::default();
+        fake.owners.lock().unwrap().insert("atoms/nova".into(), "Nova".into());
+        fake.retire_fails.store(true, std::sync::atomic::Ordering::SeqCst);
+        block_on(retire_with(Some(&b.engine), &fake, async { Ok(take_row(&fake, "Nova")) })).unwrap();
+        assert!(b.engine.lock().archived("atoms/nova"));
+        assert_eq!(fake.retiring.lock().unwrap().iter().collect::<Vec<_>>(), ["atoms/nova"], "the archive landed, its acknowledgement did not");
+        fake
+    }
 
+    fn still_pending(refused: BoardError) {
+        assert_eq!((refused.status, refused.code.as_str()), (409, "cleanup_pending"));
+        assert!(refused.message.contains("disk full"), "{}", refused.message);
+    }
+
+    #[test]
+    fn a_restore_clears_a_stale_retirement_and_survives_the_next_sweep() {
+        let b = scratch::open();
+        let fake = archived_with_a_stale_retirement(&b);
+        still_pending(block_on(restore_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap_err());
+        assert!(b.engine.lock().archived("atoms/nova"), "refused while the retirement can't be cleared");
+        fake.retire_fails.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(restore_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap();
+        assert!(fake.retiring.lock().unwrap().is_empty());
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
+        assert!(!b.engine.lock().archived("atoms/nova"), "the sweep leaves the restored channel live");
+    }
+
+    #[test]
+    fn a_path_recreated_after_delete_now_is_not_archived_for_the_old_atom() {
+        let b = scratch::open();
+        let fake = archived_with_a_stale_retirement(&b);
+        still_pending(block_on(delete_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap_err());
+        assert!(b.engine.lock().archived("atoms/nova"));
+        fake.retire_fails.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(delete_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap();
+        assert!(fake.retiring.lock().unwrap().is_empty());
+        b.say("atoms/nova", "a new channel");
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
+        assert!(!b.engine.lock().archived("atoms/nova"), "the new channel is not the deleted Atom's");
+    }
+
+    #[test]
+    fn a_path_recreated_after_expiry_is_not_archived_for_the_old_atom() {
+        let b = scratch::open();
+        let fake = archived_with_a_stale_retirement(&b);
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert!(block_on(sweep_with(&b.engine, &fake, due)).is_empty(), "kept past its 30 days while the retirement can't be cleared");
+        assert!(b.engine.lock().archived("atoms/nova"));
+        fake.retire_fails.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(block_on(sweep_with(&b.engine, &fake, due)), ["atoms/nova"]);
+        assert!(fake.retiring.lock().unwrap().is_empty());
+        b.say("atoms/nova", "a new channel");
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
+        assert!(!b.engine.lock().archived("atoms/nova"), "the new channel is not the deleted Atom's");
+    }
 
     #[test]
     fn a_deleted_atoms_channel_still_archives_and_expires() {
