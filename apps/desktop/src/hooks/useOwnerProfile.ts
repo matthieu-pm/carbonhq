@@ -11,20 +11,31 @@ import {
 /// client changes it. A server too old to keep one leaves the cache in charge.
 export function useOwnerProfile() {
   const [profile, setProfile] = useState(readUserProfile);
-  // A read started before a save must not land over it.
-  const revision = useRef(0);
+  // Only the newest read may land, and none in flight while a save started or
+  // ran: its answer may predate the save. A change another client makes after
+  // the save still lands, as a later `board_changed`, since the server answers
+  // the save and sends events in order on one socket.
+  const latestRead = useRef(0);
+  const saveEpoch = useRef(0);
+  const saving = useRef(0);
   const synced = useRef(false);
+
+  // The cache and what is on screen move together, or a discarded answer
+  // leaves the next launch drawing a profile the rail never showed.
+  const accept = useCallback((next: UserProfile) => {
+    saveUserProfile(next);
+    setProfile((shown) => sameProfile(shown, next) ? shown : next);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const load = () => {
-      const current = ++revision.current;
-      const read = synced.current
-        ? fetchOwnerProfile().then((server) => { saveUserProfile(server); return server; })
-        : syncOwnerProfile().then((server) => { saveUserProfile(server); return server; });
-      read.then((server) => {
+      const read = ++latestRead.current;
+      const epoch = saveEpoch.current;
+      const quiet = saving.current === 0;
+      (synced.current ? fetchOwnerProfile() : syncOwnerProfile()).then((server) => {
         synced.current = true;
-        if (active && current === revision.current) setProfile((shown) => sameProfile(shown, server) ? shown : server);
+        if (active && quiet && read === latestRead.current && epoch === saveEpoch.current) accept(server);
       }, () => {});
     };
     load();
@@ -39,20 +50,25 @@ export function useOwnerProfile() {
       active = false;
       for (const subscription of [changed, reconnect]) void subscription.then((stop) => stop(), () => {});
     };
-  }, []);
+  }, [accept]);
 
   const save = useCallback(async (next: UserProfile) => {
-    ++revision.current;
-    let saved: UserProfile;
+    saving.current++;
+    saveEpoch.current++;
     try {
-      saved = await setOwnerProfile(next);
-    } catch (reason) {
-      if (!/unknown command/i.test(String(reason))) throw reason;
-      saved = next;
+      let saved: UserProfile;
+      try {
+        saved = await setOwnerProfile(next);
+      } catch (reason) {
+        if (!/unknown command/i.test(String(reason))) throw reason;
+        saved = next;
+      }
+      accept(saved);
+    } finally {
+      saving.current--;
+      saveEpoch.current++;
     }
-    saveUserProfile(saved);
-    setProfile(saved);
-  }, []);
+  }, [accept]);
 
   return [profile, save] as const;
 }
