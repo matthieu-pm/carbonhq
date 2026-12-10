@@ -797,6 +797,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_mention_of_the_user_matches_their_handle_and_me_before_they_have_posted() {
+        use super::engine::Filters as Read;
+        let b = scratch::open();
+        let atom = Caller::new(scratch::owner(), Some("buildie".into()));
+        let posted = b.engine.post(&atom, &json!({ "channel": "t/m", "text": "ready for review @ada" })).unwrap();
+        assert!(posted["message"]["text"].as_str().unwrap().contains("@[local:user:ada]"), "{posted}");
+        b.engine.post(&atom, &json!({ "channel": "t/m", "text": "nobody in particular" })).unwrap();
+        let found = |caller: &Caller, who: &str| {
+            let read = Read { channel: Some("t/m".into()), mentions: Some(who.into()), ..Default::default() };
+            b.engine.threads(caller, &read, None, None, 50).unwrap()["threads"].as_array().unwrap().len()
+        };
+        // Atoms subscribe by the user's handle; the user's own tail asks for `me`.
+        assert_eq!(found(&atom, "ada"), 1);
+        assert_eq!(found(&atom, "@ada"), 1);
+        assert_eq!(found(&b.user(), "me"), 1);
+        assert_eq!(found(&atom, "bob"), 0);
+    }
+
+    #[tokio::test]
     async fn a_follow_filters_labels_by_thread_and_mentions_and_the_trigger_adds_kind_and_schema() {
         let b = scratch::open();
         let me = b.board.principal();

@@ -979,7 +979,7 @@ impl Engine {
             Some(one) => vec![one],
         };
         let filters = super::engine::Filters { channel: query["channel"].as_str().map(str::to_owned), label: labels.to_vec(), ..Default::default() };
-        let matcher = super::engine::Matcher::new(&filters, caller, &state);
+        let matcher = super::engine::Matcher::new(&filters, caller, &self.owner, &state);
         let after = query["after"].as_str().and_then(index_of).unwrap_or(0);
         let limit = query["limit"].as_str().and_then(|l| l.parse().ok()).unwrap_or(100usize).min(500);
         let needs = query["needs"].as_str().and_then(index_of);
