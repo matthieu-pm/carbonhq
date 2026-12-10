@@ -59,15 +59,21 @@ impl Profile {
         Ok(Profile { name: name.to_owned(), avatar: avatar.transpose()? })
     }
 
-    /// Reads the saved profile. A missing or unreadable file is no profile, never a
-    /// board that cannot open.
-    pub(super) fn load(dir: &Path) -> Self {
+    /// Reads the saved profile, `None` while none was ever saved: the file is written
+    /// by every save, a clear included, and never removed. An unreadable file reads
+    /// as an empty profile that was set, so adopting can't write over it unseen, and
+    /// is never a board that cannot open.
+    pub(super) fn load(dir: &Path) -> Option<Self> {
         match std::fs::read(dir.join(FILE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            Ok(bytes) => Some(serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 eprintln!("[board] reading the owner's profile: {error}");
                 Self::default()
-            }),
-            Err(_) => Self::default(),
+            })),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                eprintln!("[board] reading the owner's profile: {error}");
+                Some(Self::default())
+            }
         }
     }
 }
@@ -95,9 +101,9 @@ fn too_large() -> BoardError {
 }
 
 impl Engine {
-    /// The owner's saved profile, as Settings edits it.
+    /// The owner's saved profile, as Settings edits it: empty while none was set.
     pub fn owner_profile(&self) -> Profile {
-        self.profile.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.profile.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     }
 
     /// Who the owner is on this board, as every client draws them: the handle
@@ -110,6 +116,18 @@ impl Engine {
     /// directly may: a guest, an Atom or any other profile, or a token a proxy
     /// narrowed with `x-board-can`, is refused.
     pub fn set_owner_profile(&self, caller: &Caller, body: &Value) -> Result<Profile, BoardError> {
+        self.save_owner_profile(caller, body, false).map(|(_, profile)| profile)
+    }
+
+    /// Saves the profile only on a server that never had one, for a device moving
+    /// the profile it kept locally. Once any save landed, a clear included, it
+    /// changes nothing, so a stale device can't bring back what the user removed.
+    /// Answers whether it saved, and the profile the server now holds.
+    pub fn adopt_owner_profile(&self, caller: &Caller, body: &Value) -> Result<(bool, Profile), BoardError> {
+        self.save_owner_profile(caller, body, true)
+    }
+
+    fn save_owner_profile(&self, caller: &Caller, body: &Value, only_if_unset: bool) -> Result<(bool, Profile), BoardError> {
         if !caller.principal.owner || caller.profile.is_some() || caller.can.is_some() {
             return Err(BoardError::forbidden("only the board's owner can change the owner's profile"));
         }
@@ -120,16 +138,26 @@ impl Engine {
             _ => return Err(BoardError::bad("avatar: a string or null")),
         };
         let profile = Profile::checked(name, avatar)?;
+        // Held across the write, so two saves can't both find the profile unset.
         let mut saved = self.profile.lock().unwrap_or_else(|e| e.into_inner());
-        if *saved != profile {
-            let bytes = serde_json::to_vec(&profile).map_err(|e| BoardError::new(500, "io", e.to_string()))?;
-            crate::store::write_private_atomic(&self.dir.join(FILE), &bytes)
-                .map_err(|e| BoardError::new(500, "io", format!("couldn't save the owner's profile: {e}")))?;
-            *saved = profile.clone();
-            drop(saved);
+        if only_if_unset {
+            if let Some(current) = saved.as_ref() {
+                return Ok((false, current.clone()));
+            }
+        }
+        if saved.as_ref() == Some(&profile) {
+            return Ok((true, profile));
+        }
+        let before = saved.clone().unwrap_or_default();
+        let bytes = serde_json::to_vec(&profile).map_err(|e| BoardError::new(500, "io", e.to_string()))?;
+        crate::store::write_private_atomic(&self.dir.join(FILE), &bytes)
+            .map_err(|e| BoardError::new(500, "io", format!("couldn't save the owner's profile: {e}")))?;
+        *saved = Some(profile.clone());
+        drop(saved);
+        if before != profile {
             self.changed([]);
         }
-        Ok(profile)
+        Ok((true, profile))
     }
 }
 
@@ -246,6 +274,91 @@ pub(crate) mod tests {
         }
         assert_eq!(board.engine.owner_profile(), kept);
         assert_eq!(Engine::open(&board.dir, scratch::owner()).unwrap().owner_profile(), kept);
+    }
+
+    #[test]
+    fn adopting_fills_only_a_server_that_never_had_a_profile() {
+        let board = scratch::open();
+        let owner = board.user();
+        let device = json!({ "name": "Ada from the laptop", "avatar": png(32, 32) });
+
+        // Empty server: adopted, and told to every client.
+        let got = Arc::new(Mutex::new(0));
+        let counted = got.clone();
+        board.engine.sink.set(Sink::new(move |_, _| *counted.lock().unwrap() += 1)).unwrap();
+        let (adopted, profile) = board.engine.adopt_owner_profile(&owner, &device).unwrap();
+        assert!(adopted);
+        assert_eq!(profile.name, "Ada from the laptop");
+        assert_eq!(*got.lock().unwrap(), 1);
+
+        // After a set, a second device's copy changes nothing and is answered the server's.
+        let set = board.engine.set_owner_profile(&owner, &json!({ "name": "Ada Byron", "avatar": null })).unwrap();
+        let (adopted, profile) = board.engine.adopt_owner_profile(&owner, &device).unwrap();
+        assert_eq!((adopted, profile), (false, set));
+
+        // After a clear, the empty profile stands, across a restart too.
+        board.engine.set_owner_profile(&owner, &json!({ "name": "", "avatar": null })).unwrap();
+        assert_eq!(board.engine.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+        let reopened = Engine::open(&board.dir, scratch::owner()).unwrap();
+        assert_eq!(reopened.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+        assert_eq!(reopened.owner_profile(), Profile::default());
+    }
+
+    #[test]
+    fn a_clear_on_a_new_server_still_counts_as_set() {
+        let board = scratch::open();
+        let owner = board.user();
+        board.engine.set_owner_profile(&owner, &json!({ "name": "", "avatar": null })).unwrap();
+        let device = json!({ "name": "Stale", "avatar": null });
+        assert_eq!(board.engine.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+        let reopened = Engine::open(&board.dir, scratch::owner()).unwrap();
+        assert_eq!(reopened.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+    }
+
+    #[test]
+    fn of_two_racing_adopts_exactly_one_lands() {
+        for _ in 0..20 {
+            let board = scratch::open();
+            let owner = board.user();
+            let barrier = std::sync::Barrier::new(2);
+            let results: Vec<(bool, Profile)> = std::thread::scope(|scope| {
+                let runs: Vec<_> = ["Ada on the Mac", "Ada on the web"]
+                    .into_iter()
+                    .map(|name| {
+                        let (engine, owner, barrier) = (&board.engine, &owner, &barrier);
+                        scope.spawn(move || {
+                            barrier.wait();
+                            engine.adopt_owner_profile(owner, &json!({ "name": name, "avatar": null })).unwrap()
+                        })
+                    })
+                    .collect();
+                runs.into_iter().map(|run| run.join().unwrap()).collect()
+            });
+            assert_eq!(results.iter().filter(|(adopted, _)| *adopted).count(), 1, "{results:?}");
+            let winner = board.engine.owner_profile();
+            assert!(results.iter().all(|(_, profile)| *profile == winner), "{results:?}");
+            assert_eq!(Engine::open(&board.dir, scratch::owner()).unwrap().owner_profile(), winner);
+        }
+    }
+
+    #[test]
+    fn adopting_takes_the_owner_acting_directly_and_a_valid_profile() {
+        let board = scratch::open();
+        let device = json!({ "name": "Mallory", "avatar": null });
+        let atom = Caller::new(scratch::owner(), Some("buildie".into()));
+        let guest = Caller::new(Principal::guest("Bea").unwrap(), None);
+        let mut narrowed = board.user();
+        narrowed.can = Some(crate::board::access::parse_can(&json!({ "*": "all" })).unwrap());
+        for caller in [atom, guest, narrowed] {
+            assert_eq!(board.engine.adopt_owner_profile(&caller, &device).unwrap_err().status, 403);
+        }
+        let whole = png_bytes(32, 32, true);
+        let cut = json!({ "name": "Ada", "avatar": url(&whole[..whole.len() / 2]) });
+        assert_eq!(board.engine.adopt_owner_profile(&board.user(), &cut).unwrap_err().message, "avatar: not a PNG image");
+        let long = json!({ "name": "a".repeat(MAX_NAME + 1), "avatar": null });
+        assert_eq!(board.engine.adopt_owner_profile(&board.user(), &long).unwrap_err().status, 400);
+        assert!(!board.dir.join(FILE).exists());
+        assert!(board.engine.adopt_owner_profile(&board.user(), &json!({ "name": "Ada", "avatar": null })).unwrap().0);
     }
 
     #[test]

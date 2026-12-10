@@ -208,6 +208,10 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
             engine.set_owner_profile(caller, &json_of(req).await?)?;
             ok(json!({ "owner": engine.owner_view() }))
         }
+        ["owner", "adopt"] if post => {
+            let (adopted, _) = engine.adopt_owner_profile(caller, &json_of(req).await?)?;
+            ok(json!({ "adopted": adopted, "owner": engine.owner_view() }))
+        }
         ["channels"] if get => ok(engine.channels(caller, one(&pairs, "prefix"), one(&pairs, "after"), limit(&pairs, 100)?, flag(&pairs, "archived"))),
         // Owner-only. Delete takes an archived channel alone: archive starts its 30 days.
         ["channels", verb @ ("archive" | "restore" | "delete")] if post => {
@@ -465,6 +469,12 @@ mod compat {
         let read = client.get(&url).bearer_auth(&guest_token).send().await.unwrap();
         assert_eq!(read.json::<Value>().await.unwrap(), owner);
         assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+
+        let adopt = format!("{url}/adopt");
+        let other = json!({ "name": "Ada elsewhere", "avatar": null });
+        assert_eq!(client.post(&adopt).bearer_auth(&guest_token).json(&other).send().await.unwrap().status(), 403);
+        let answer: Value = client.post(&adopt).bearer_auth("server-token").json(&other).send().await.unwrap().json().await.unwrap();
+        assert_eq!(answer, json!({ "adopted": false, "owner": owner["owner"] }));
     }
 
     #[tokio::test]

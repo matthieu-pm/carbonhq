@@ -360,6 +360,14 @@ holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
   a token narrowed by `x-board-can`, get 403. Over HTTP it is
   `GET /api/board/owner`, readable with any token, and `POST` with
   `{ name, avatar }`, held to the same rule.
+- **`board_owner_profile_adopt` moves a device's local profile up once**
+  (`POST /api/board/owner/adopt` over HTTP), answering `{ adopted, owner }`.
+  It saves only on a server that never had a profile, under the same lock as
+  a set, so of two devices racing exactly one lands. "Never had one" is
+  `profile.json` being absent: every save writes it, a clear included, and
+  nothing removes it, so a stale device can't bring back a profile the user
+  cleared. An unreadable file counts as set. Same caller rule and checks as a
+  set.
 - **Checked on the server, not trusted from the app.** The name is trimmed,
   at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
   control characters. The avatar must be at most 512 KB and decode whole as a

@@ -1009,6 +1009,18 @@ pub(crate) async fn board_owner_profile_set(
         .map_err(anyhow::Error::from)?)
 }
 
+/// Saves a device's locally kept profile only if the server never had one, and
+/// answers `{ adopted, owner }`, so a one-time move never overwrites or revives one.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_owner_profile_adopt(name: String, avatar: Option<String>) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    let (adopted, _) = engine
+        .adopt_owner_profile(&owner, &json!({ "name": name, "avatar": avatar }))
+        .map_err(anyhow::Error::from)?;
+    Ok(json!({ "adopted": adopted, "owner": engine.owner_view() }))
+}
+
 /// Pages older roots into the channel stream without pulling their replies.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_feed(
