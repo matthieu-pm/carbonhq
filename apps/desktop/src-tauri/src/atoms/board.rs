@@ -247,6 +247,18 @@ pub(crate) async fn roster() -> Vec<BoardAtom> {
     }).collect()
 }
 
+/// The live Atom whose own channel `channel` is, if any. An error, never `None`, while
+/// the Atoms store hasn't loaded: an Atom's channel goes only with the Atom, and an
+/// unread roster can still hold the Atom it belongs to.
+pub(crate) async fn owner_of(channel: &str) -> Result<Option<Named>> {
+    let service = super::service().map_err(|_| anyhow::anyhow!("Atoms haven't loaded yet, or couldn't start"))?;
+    Ok(super::subjects(service)
+        .await
+        .into_iter()
+        .find(|atom| channel_on(atom, ON) == Some(channel))
+        .map(|atom| Named { id: atom.id, name: atom.name }))
+}
+
 /// Text outside code, where Board's own rule says mentions count.
 fn outside_code(text: &str) -> String {
     let mut out = String::new();

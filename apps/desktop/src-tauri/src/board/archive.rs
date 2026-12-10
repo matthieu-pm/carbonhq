@@ -366,13 +366,11 @@ pub(crate) fn refuse_archived_in(engine: Option<&Engine>, channel: &str) -> anyh
     Ok(())
 }
 
-/// The Atom whose own channel `path` is, if any. Such a channel goes only with its Atom.
+/// The Atom whose own channel `path` is, for the confirm alone, which hides Delete for
+/// one. Everything that acts goes through [`refuse_atom_channel`], which never reads an
+/// unloaded roster as empty.
 async fn atom_owning(path: &str) -> Option<crate::atoms::board::Named> {
-    crate::atoms::board::roster()
-        .await
-        .into_iter()
-        .find(|a| a.channel.as_deref() == Some(path))
-        .map(|a| crate::atoms::board::Named { id: a.id, name: a.name })
+    crate::atoms::board::owner_of(path).await.ok().flatten()
 }
 
 fn engine() -> Answer<std::sync::Arc<Engine>> {
@@ -427,6 +425,8 @@ pub(crate) trait Dependents: Send + Sync {
     /// Stops what uses `path`, asking `still` under each store's lock right before it
     /// changes anything. Answers what it stopped and what failed.
     async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>);
+    /// The live Atom whose own channel `path` is, or why that can't be known yet.
+    async fn owner(&self, path: &str) -> Result<Option<crate::atoms::board::Named>, String>;
 }
 
 /// The real stores.
@@ -454,6 +454,29 @@ impl Dependents for Stores {
             Err(e) => problems.push(format!("{e:#}")),
         }
         (out, problems)
+    }
+
+    async fn owner(&self, path: &str) -> Result<Option<crate::atoms::board::Named>, String> {
+        crate::atoms::board::owner_of(path).await.map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// An Atom's own channel goes only with its Atom, so the public archive, Delete now and
+/// expiry each refuse one, and refuse while the roster that would say can't be read.
+/// The Atom's own removal archives it through [`archive_with`], after the Atom is gone.
+async fn refuse_atom_channel(deps: &dyn Dependents, path: &str, archived: bool) -> Answer<()> {
+    match deps.owner(path).await {
+        Ok(None) => Ok(()),
+        Ok(Some(atom)) if archived => Err(BoardError::conflict(
+            "atom_channel",
+            format!("{path} is {}'s own channel, and goes only when the Atom is deleted. Restore it to use it again.", atom.name),
+        )),
+        Ok(Some(atom)) => Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name))),
+        Err(why) => Err(BoardError::new(
+            503,
+            "owner_unknown",
+            format!("Carbon can't tell yet whether {path} is an Atom's own channel: {why}. Try again once Atoms have loaded."),
+        )),
     }
 }
 
@@ -492,7 +515,11 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
         }
     }
     for path in engine.due_archives(now) {
-        if let Err(e) = settle(engine, deps, &path).await {
+        let ready = match settle(engine, deps, &path).await {
+            Ok(()) => refuse_atom_channel(deps, &path, true).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = ready {
             eprintln!("[board] keeping archived {path} past its 30 days: {}", e.message);
             continue;
         }
@@ -549,11 +576,13 @@ async fn reconcile_view(engine: &Engine, deps: &dyn Dependents, path: &str) -> V
 /// automations and routines pause, each keeping a note that says why. A step that
 /// fails is retried on the sweep, and the answer's `reconcile` says so.
 pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    archive_public_with(engine, &Stores, caller, path).await
+}
+
+async fn archive_public_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     engine.authorize_lifecycle(caller, "archive", "manage", path)?;
-    if let Some(atom) = atom_owning(path).await {
-        return Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name)));
-    }
-    archive_with(engine, &Stores, caller, path).await
+    refuse_atom_channel(deps, path, false).await?;
+    archive_with(engine, deps, caller, path).await
 }
 
 /// Archives an Atom's channel as its Atom is deleted.
@@ -602,6 +631,7 @@ async fn delete_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, pa
     engine.authorize_lifecycle(caller, "delete", "manage", path)?;
     let _turn = LIFECYCLE.lock().await;
     settle(engine, deps, path).await?;
+    refuse_atom_channel(deps, path, true).await?;
     let out = engine.delete_channel(caller, path)?;
     failures(engine).remove(path);
     forget(path).await;
@@ -997,6 +1027,8 @@ mod tests {
         failing: std::sync::atomic::AtomicBool,
         /// The stores haven't loaded, or never will: nothing can be read or written.
         unloaded: std::sync::atomic::AtomicBool,
+        /// Live Atoms by their own channel.
+        owners: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
         /// Runs after the stores are read and before the guarded write, as a Restore
         /// from elsewhere could.
         midway: std::sync::Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -1035,6 +1067,12 @@ mod tests {
                 return (json!({ "unfollowed": [path] }), vec![]);
             }
             (json!({}), vec![])
+        }
+        async fn owner(&self, path: &str) -> Result<Option<crate::atoms::board::Named>, String> {
+            if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("Atoms haven't loaded yet, or couldn't start".into());
+            }
+            Ok(self.owners.lock().unwrap().get(path).map(|name| crate::atoms::board::Named { id: name.to_lowercase(), name: name.clone() }))
         }
     }
 
@@ -1195,6 +1233,56 @@ mod tests {
             assert!(refused.message.contains("haven't loaded yet, or couldn't start"), "{}", refused.message);
         }
         assert!(b.engine.lock().archived("rec-real"));
+    }
+
+    #[test]
+    fn archive_is_refused_while_the_roster_cant_be_read() {
+        let b = scratch::open();
+        b.say("atoms/nova", "hi");
+        let fake = Fake::default();
+        fake.unloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = block_on(archive_public_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (503, "owner_unknown"));
+        assert!(!b.engine.lock().archived("atoms/nova"), "an unread roster is not an empty one");
+        assert!(block_on(Stores.owner("atoms/nova")).is_err(), "the real roster unloaded says so too");
+
+        fake.unloaded.store(false, std::sync::atomic::Ordering::SeqCst);
+        fake.owners.lock().unwrap().insert("atoms/nova".into(), "Nova".into());
+        assert_eq!(block_on(archive_public_with(&b.engine, &fake, &b.user(), "atoms/nova")).unwrap_err().code, "atom_channel");
+    }
+
+    #[test]
+    fn a_live_atoms_channel_archived_while_the_roster_was_down_is_never_purged() {
+        let b = scratch::open();
+        b.say("atoms/vega", "hi");
+        // Archived in the window before this check existed, or by any path that skipped it.
+        let fake = Fake::default();
+        block_on(archive_with(&b.engine, &fake, &b.user(), "atoms/vega")).unwrap();
+        // The store recovers and Vega is still there.
+        fake.owners.lock().unwrap().insert("atoms/vega".into(), "Vega".into());
+        let refused = block_on(delete_with(&b.engine, &fake, &b.user(), "atoms/vega")).unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (409, "atom_channel"));
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert!(block_on(sweep_with(&b.engine, &fake, due)).is_empty());
+        fake.unloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(block_on(sweep_with(&b.engine, &fake, due)).is_empty(), "nor while the roster can't say");
+        assert_eq!(block_on(delete_with(&b.engine, &fake, &b.user(), "atoms/vega")).unwrap_err().code, "cleanup_pending");
+        assert!(b.engine.lock().archived("atoms/vega"), "left archived for the owner to restore");
+        fake.unloaded.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(restore_with(&b.engine, &fake, &b.user(), "atoms/vega")).unwrap();
+        assert!(!b.engine.lock().archived("atoms/vega"));
+    }
+
+    #[test]
+    fn a_deleted_atoms_channel_still_archives_and_expires() {
+        let b = scratch::open();
+        b.say("atoms/lyra", "hi");
+        // Lyra's removal takes it off the roster first, then archives its channel as the owner.
+        let fake = Fake::default();
+        block_on(archive_with(&b.engine, &fake, &Caller::new(owner(), None), "atoms/lyra")).unwrap();
+        assert!(b.engine.lock().archived("atoms/lyra"));
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert_eq!(block_on(sweep_with(&b.engine, &fake, due)), ["atoms/lyra"]);
     }
 
     #[test]
