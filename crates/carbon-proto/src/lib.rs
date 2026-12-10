@@ -1186,6 +1186,10 @@ pub struct TaskSummary {
     pub questions: Vec<serde_json::Value>,
     pub completion_delivery: Option<DeliverySummary>,
     pub delivery_error: Option<String>,
+    /// Set while the result waits for the parent's server to pull it, because
+    /// this server cannot reach that one. Not an error: it clears on delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_pending: Option<String>,
     pub completion_acknowledged: bool,
 }
 

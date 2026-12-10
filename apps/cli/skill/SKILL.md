@@ -514,8 +514,10 @@ completion, rather than merely receiving a provider submission acknowledgment.
 `--await` also makes the caller's active task wait for that child result and the
 caller's following turn. Awaiting must be explicit. Other crew sessions, harness
 background jobs and dev servers do not hold the task open. `--await` requires an
-active caller task on the same server. Remote tasks can report where their
-server has a connection back to the parent; use `--machine <owner>` for task
+active caller task on the same server. A remote task's result reaches the
+parent either way: its server pushes where it can reach the parent's, and the
+parent's server pulls it otherwise. `completionPending` in task status means the
+result waits for that pull; it is not an error. Use `--machine <owner>` for task
 reads and cancellation. A remote parent's turn acknowledgment is not inferred
 from submission and is not currently mirrored back to the task owner.
 

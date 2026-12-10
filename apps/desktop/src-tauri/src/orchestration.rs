@@ -21,6 +21,9 @@ pub(crate) mod receipts;
 pub(crate) mod inbox;
 #[path = "orchestration/tasks.rs"]
 pub(crate) mod tasks;
+#[cfg(any(feature = "serve", feature = "desktop"))]
+#[path = "orchestration/collect.rs"]
+mod collect;
 
 use crate::{
     drafts::{self, StoredDraft, DRAFTS_CHANGED},
@@ -174,6 +177,8 @@ pub async fn serve(app: Sink) -> Result<()> {
 
     tasks::start(app.clone()).await?;
     inbox::start(app.clone()).await?;
+    #[cfg(any(feature = "serve", feature = "desktop"))]
+    collect::start(app.clone());
 
     loop {
         let (stream, _) = match listener.accept().await {
@@ -572,6 +577,7 @@ mod elsewhere {
             })?;
         let mut response: Response = serde_json::from_value(answer)?;
         mark_machine(&mut response, &saved.name);
+        super::collect::note(&saved.id, &response).await;
         Ok(response)
     }
 
@@ -704,6 +710,13 @@ mod elsewhere {
         }
         Ok(Response::Listed { sessions })
     }
+}
+
+/// The forward a push of `request` to another machine sends, for a parent's
+/// server that pulls a task completion instead of receiving it.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+pub(crate) async fn prepare_forward(request: Request) -> Result<Forward> {
+    elsewhere::prepare(request).await
 }
 
 /// Receipt wrapping must not hide the remote machine from a created session's display.

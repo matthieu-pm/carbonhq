@@ -153,11 +153,27 @@ Completion uses one reserved inbox identity per task, independent of wake waves.
 The task result is immutable; delivery and acknowledgment are separate mutable
 metadata. `completionAcknowledged` means the local parent's log contains the
 wake followed by a main-thread completion, not proof the model understood it.
-Remote completion uses a stable keyed relay where a reverse connection exists;
-remote parent consumption is not mirrored back, and cross-server awaited edges
-are refused rather than silently ignored. Task reads use their owning server,
-with `--machine` when needed. No app/serve command, normalized event, or iOS
-Codable shape changed; this is an additive CLI protocol change.
+Remote completion travels in either direction (#418). Where the child's server
+reaches the parent's, it pushes: a keyed relay of one `SendMessage` with
+`requestId` `task-result-<task id>`. Where it cannot, which is a sandbox behind a
+tunnel, the parent's server pulls ([`collect.rs`](../src-tauri/src/orchestration/collect.rs)).
+It notes every task a forwarded request answers for in
+`<home>/delegated-tasks/remote.json`, asks the machines holding one every 10s,
+and asks every machine reached by address at start and every 5 minutes, for a
+task it lost track of. An SSH machine is asked only while it holds a noted task,
+so nothing logs in to it for no reason. The serve command
+`task_completions` answers with the exact forward the push would send, and the
+parent answers it through `answer_forward`, so push and pull meet on one
+receipt and one inbox message. Only a task's own completion shape is taken:
+durable, untracked, keyed on that task. `task_completion_delivered` then marks
+it delivered on the child's server, only after the parent's inbox accepted it;
+a lost reply means one more pull, which replays the receipt. A refusal the
+parent records is sent back as `deliveryError` and is not pulled again.
+While the parent has not collected it, `task status` shows `completionPending`,
+not `deliveryError`, and the push retries every 30s. Remote parent consumption
+is not mirrored back, and cross-server awaited edges are refused rather than
+silently ignored. Task reads use their owning server, with `--machine` when
+needed. `CARBON_TASK_PULL_MS` shortens the pull interval, for tests.
 
 Task cancellation durably fences the selected task and awaited descendants,
 clears their pending mail and composer follow-ups, and kills their active child
