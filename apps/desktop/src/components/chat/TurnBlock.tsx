@@ -96,9 +96,9 @@ function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, foote
   const renderItem = (item: MessageItem) => {
     switch (item.kind) {
       case "prompt":
-        return <UserMessage key={item.key} {...userProps(turn)} onOpenSession={onOpenSession} />;
+        return <UserMessage key={item.key} {...userProps(turn)} reactable onOpenSession={onOpenSession} />;
       case "text":
-        return <AssistantMessage key={item.key} text={item.text} />;
+        return <AssistantMessage key={item.key} text={item.text} reactionMessageId={item.messageId} />;
       case "media":
         return <MediaRow key={item.key} media={item.media} />;
       case "generation":
@@ -108,6 +108,7 @@ function MessageTurn({ turn, resultByCallId, editsByCallId, onOpenSession, foote
           <EventRow
             key={item.key}
             event={item.event}
+            reactable
             resultByCallId={resultByCallId}
             editsByCallId={editsByCallId}
             onOpenSession={onOpenSession}

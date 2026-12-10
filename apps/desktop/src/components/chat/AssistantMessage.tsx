@@ -1,5 +1,6 @@
 import { Markdown } from "@/components/chat/Markdown";
 import MessageActions from "@/components/chat/MessageActions";
+import { useAtomMessageReactions } from "@/components/chat/AtomMessageReactions";
 import { useChatSession } from "@/hooks/useChatSession";
 import { splitIssueProposal } from "@/lib/issueDraft";
 
@@ -8,11 +9,14 @@ import { splitIssueProposal } from "@/lib/issueDraft";
 export default function AssistantMessage({
   text,
   streaming = false,
+  reactionMessageId,
 }: {
   text: string;
   streaming?: boolean;
+  reactionMessageId?: string;
 }) {
   const { issueDrafting } = useChatSession();
+  const reactions = useAtomMessageReactions(streaming ? undefined : reactionMessageId, "start");
   const content = issueDrafting ? splitIssueProposal(text, streaming).text : text;
   if (!content.trim()) return streaming && issueDrafting && text.includes("```carbon-issue")
     ? <p role="status" className="text-ui text-muted-foreground">Preparing issue review…</p> : null;
@@ -22,8 +26,9 @@ export default function AssistantMessage({
         {content}
       </Markdown>
       {!streaming && content.trim() && (
-        <MessageActions text={content} copyLabel="Copy response" tooltipAlign="start" />
+        <MessageActions text={content} copyLabel="Copy response" tooltipAlign="start" reactionPicker={reactions?.picker} />
       )}
+      {reactions?.row}
     </div>
   );
 }

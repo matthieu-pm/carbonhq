@@ -1,5 +1,5 @@
 import { Check, Copy, Reply, X } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -21,11 +21,13 @@ export default function MessageActions({
   ts,
   copyLabel = "Copy message",
   tooltipAlign = "end",
+  reactionPicker,
 }: {
   text: string;
   ts?: string;
   copyLabel?: string;
   tooltipAlign?: "start" | "end";
+  reactionPicker?: ReactNode;
 }) {
   const atom = useContext(AtomConversation);
   const [copied, copy, failed] = useCopied<true>();
@@ -42,7 +44,8 @@ export default function MessageActions({
     // appeared.
     <div
       className={cn(
-        "flex items-center gap-1 opacity-0 will-change-[opacity] transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100",
+        "flex items-center gap-1 opacity-0 will-change-[opacity] transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100 has-aria-expanded:opacity-100",
+        reactionPicker && "[@media(hover:none)]:opacity-100",
         settled && "opacity-100",
       )}
     >
@@ -50,7 +53,7 @@ export default function MessageActions({
       {/* Radix closes a tooltip on the click that triggered it and reopens it
           only on the next pointer move, so the label vanished under a still
           cursor. The pointer and the answer both hold it open instead. */}
-      <Tooltip open={open || pointerOver || settled} onOpenChange={setOpen}>
+      {text && <Tooltip open={open || pointerOver || settled} onOpenChange={setOpen}>
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
@@ -73,8 +76,8 @@ export default function MessageActions({
         {/* Pinned to one edge: centred, the label's width
             change between "Copy message" and "Copied" slid it sideways. */}
         <TooltipContent align={tooltipAlign}>{label}</TooltipContent>
-      </Tooltip>
-      {atom && (
+      </Tooltip>}
+      {atom && text && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button type="button" variant="ghost" size="icon-xs" aria-label="Reply" className="text-muted-foreground"
@@ -85,6 +88,7 @@ export default function MessageActions({
           <TooltipContent>Reply</TooltipContent>
         </Tooltip>
       )}
+      {reactionPicker}
       <span className="sr-only" aria-live="polite">
         {settled ? label : ""}
       </span>

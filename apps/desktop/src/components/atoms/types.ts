@@ -1,4 +1,5 @@
 import { parseAtomReply } from "@/lib/atomReply";
+import type { MessageReaction } from "@/lib/messageReactions";
 import type { BoardTrigger, Schedule } from "@/components/automations/types";
 import type { AgentEvent, Harness, SessionIndexItem, SessionStatus } from "@/types/events";
 
@@ -45,6 +46,7 @@ export type Atom = {
   /** In the favorites grid. Both the grid and the list follow `atoms`' order. */
   favorite: boolean;
   board?: AtomBoard;
+  reactions?: Record<string, MessageReaction[]>;
 };
 
 export type BoardFollowMode = "mentions" | "thread" | "all";

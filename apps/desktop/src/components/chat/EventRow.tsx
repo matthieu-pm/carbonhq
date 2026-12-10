@@ -45,8 +45,10 @@ export default function EventRow({
   openTool = false,
   onOpenSession,
   subagentWorking,
+  reactable = false,
 }: {
   event: AgentEvent;
+  reactable?: boolean;
   /// Lifecycle can finish a child before its spawning tool returns a result.
   subagentWorking?: boolean;
   /// Results keyed by call id, so a started call renders its own outcome without
@@ -77,6 +79,7 @@ export default function EventRow({
       return (
         <UserMessage
           eventId={event.id}
+          reactable={reactable}
           text={payload.text}
           images={payload.images}
           issues={payload.issues}

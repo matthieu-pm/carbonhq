@@ -1517,6 +1517,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         atom_set_look(id: String, look: String) => crate::atoms::set_look(id, look).await;
         atom_delete(id: String) => crate::atoms::delete(id).await;
         atom_reset(id: String, harness: Option<crate::harness::Harness>) => crate::atoms::reset(id, harness).await;
+        atom_react(id: String, session_id: String, message_id: String, emoji: crate::atoms::MessageReaction, on: bool) => crate::atoms::react(id, session_id, message_id, emoji, on).await.map_err(crate::Fail::from);
         atom_memory(id: String) => crate::atoms::memory(id).await;
         atom_write_memory(id: String, path: String, text: Option<String>, expected: Option<String>) => crate::atoms::write_memory(id, path, text, expected).await;
         atom_save_routine(atom: String, id: Option<String>, spec: crate::atoms::RoutineSpec) => crate::atoms::save_routine(atom, id, spec).await;
