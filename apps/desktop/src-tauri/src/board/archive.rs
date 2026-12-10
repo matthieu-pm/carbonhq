@@ -55,11 +55,27 @@ pub(super) fn owner_only(caller: &Caller, verb: &str) -> Answer<()> {
     }
 }
 
+/// The direct owner, and holding `permission` on `path` under any `x-board-can` narrowing:
+/// a scoped token is the owner only within what its proxy lets through.
+fn authorize(state: &State, caller: &Caller, verb: &str, permission: &str, path: &str) -> Answer<()> {
+    owner_only(caller, verb)?;
+    if state.caller_access(caller).can(permission, path) {
+        Ok(())
+    } else {
+        Err(BoardError::forbidden(format!("this token can't {permission} {path}, so it can't {verb} it")))
+    }
+}
+
 fn missing(path: &str) -> BoardError {
     BoardError::not_found("channel_not_found", format!("no channel {path}"))
 }
 
 impl Engine {
+    /// [`authorize`] under its own lock, for a step that must refuse before any lookup.
+    pub fn authorize_lifecycle(&self, caller: &Caller, verb: &str, permission: &str, path: &str) -> Answer<()> {
+        authorize(&self.lock(), caller, verb, permission, path)
+    }
+
     /// What `path` holds now and its archive state, read under one lock, or `None` when
     /// there is no such channel: an expiry or Delete now can take it at any moment.
     pub fn channel_snapshot(&self, path: &str) -> Option<(Contents, Value)> {
@@ -71,8 +87,8 @@ impl Engine {
     /// Moves `path` into Archived, releasing every open claim in it in the same write:
     /// a worker can't finish what it can no longer write.
     pub fn archive_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
-        owner_only(caller, "archive")?;
         let mut state = self.lock();
+        authorize(&state, caller, "archive", "manage", path)?;
         let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
         if channel.archived.is_some() {
             return Err(BoardError::conflict("channel_archived", format!("{path} is archived already")));
@@ -103,8 +119,8 @@ impl Engine {
 
     /// Brings `path` back from Archived with everything it held. Released claims stay released.
     pub fn restore_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
-        owner_only(caller, "restore")?;
         let mut state = self.lock();
+        authorize(&state, caller, "restore", "manage", path)?;
         let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
         if channel.archived.is_none() {
             return Err(BoardError::conflict("channel_not_archived", format!("{path} isn't archived")));
@@ -129,8 +145,8 @@ impl Engine {
     /// Removes an archived channel for good. One still in use is archived first, so
     /// nothing goes without the 30 days to change one's mind but an explicit Delete now.
     pub fn delete_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
-        owner_only(caller, "delete")?;
         let mut state = self.lock();
+        authorize(&state, caller, "delete", "manage", path)?;
         let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
         if channel.archived.is_none() {
             return Err(BoardError::conflict("channel_not_archived", format!("{path} isn't archived. Archive it first; it is removed for good after {ARCHIVE_DAYS} days, or at once with delete.")));
@@ -373,7 +389,7 @@ async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Ve
 /// following it and the automations and routines it triggers. Archived, it also names
 /// those archiving stopped, which Restore offers back.
 pub(crate) async fn impact(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
-    owner_only(caller, "inspect")?;
+    engine.authorize_lifecycle(caller, "inspect", "read", path)?;
     let (held, archived) = engine.channel_snapshot(path).ok_or_else(|| missing(path))?;
     let users = crate::atoms::channel_users(path).await;
     let (automations, paused) = automations_on(path).await;
@@ -495,7 +511,7 @@ async fn reconcile_view(engine: &Engine, deps: &dyn Dependents, path: &str) -> V
 /// automations and routines pause, each keeping a note that says why. A step that
 /// fails is retried on the sweep, and the answer's `reconcile` says so.
 pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
-    owner_only(caller, "archive")?;
+    engine.authorize_lifecycle(caller, "archive", "manage", path)?;
     if let Some(atom) = atom_owning(path).await {
         return Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name)));
     }
@@ -523,6 +539,7 @@ async fn archive_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, p
 /// Restores `path` whole. What archiving stopped stays stopped; the answer names it
 /// so the caller can offer Follow again and Resume.
 pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    engine.authorize_lifecycle(caller, "restore", "manage", path)?;
     let _turn = LIFECYCLE.lock().await;
     let mut out = engine.restore_channel(caller, path)?;
     failures().remove(path);
@@ -535,6 +552,7 @@ pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Ans
 
 /// Removes an archived channel for good.
 pub(crate) async fn delete(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    engine.authorize_lifecycle(caller, "delete", "manage", path)?;
     let _turn = LIFECYCLE.lock().await;
     let out = engine.delete_channel(caller, path)?;
     failures().remove(path);
@@ -643,6 +661,41 @@ mod tests {
         assert_eq!(b.engine.restore_channel(&guest(), "old").unwrap_err().status, 403);
         assert_eq!(b.engine.delete_channel(&guest(), "old").unwrap_err().status, 403);
         assert_eq!(b.engine.archive_channel(&b.user(), "nope").unwrap_err().code, "channel_not_found");
+    }
+
+    /// The owner's token behind a proxy that narrowed it with `x-board-can`.
+    fn scoped(can: Value) -> Caller {
+        Caller { can: Some(crate::board::access::parse_can(&can).unwrap()), ..Caller::new(owner(), None) }
+    }
+
+    #[test]
+    fn a_scoped_owner_needs_manage_on_the_channel_and_read_to_inspect_it() {
+        let b = scratch::open();
+        b.say("old", "hi");
+        let elsewhere = scoped(json!({ "dev/": "all" }));
+        let reads_only = scoped(json!({ "old": ["read", "post", "react", "label", "sync"] }));
+        for caller in [&elsewhere, &reads_only] {
+            assert_eq!(b.engine.archive_channel(caller, "old").unwrap_err().status, 403);
+            assert_eq!(block_on(archive(&b.engine, caller, "old")).unwrap_err().status, 403);
+        }
+        assert_eq!(block_on(impact(&b.engine, &elsewhere, "old")).unwrap_err().status, 403);
+        assert_eq!(block_on(impact(&b.engine, &elsewhere, "nope")).unwrap_err().status, 403, "refused before it looks the channel up");
+        assert_eq!(block_on(archive(&b.engine, &elsewhere, "nope")).unwrap_err().status, 403);
+        assert!(block_on(impact(&b.engine, &reads_only, "old")).is_ok(), "read is enough to see what a delete would take");
+
+        b.engine.archive_channel(&b.user(), "old").unwrap();
+        for caller in [&elsewhere, &reads_only] {
+            assert_eq!(b.engine.restore_channel(caller, "old").unwrap_err().status, 403);
+            assert_eq!(b.engine.delete_channel(caller, "old").unwrap_err().status, 403);
+            assert_eq!(block_on(restore(&b.engine, caller, "old")).unwrap_err().status, 403);
+            assert_eq!(block_on(delete(&b.engine, caller, "old")).unwrap_err().status, 403);
+        }
+        assert!(b.engine.lock().archived("old"), "nothing they asked for happened");
+
+        let manages = scoped(json!({ "old": ["manage"] }));
+        b.engine.restore_channel(&manages, "old").unwrap();
+        b.engine.archive_channel(&manages, "old").unwrap();
+        b.engine.delete_channel(&manages, "old").unwrap();
     }
 
     #[test]

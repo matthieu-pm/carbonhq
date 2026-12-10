@@ -143,7 +143,9 @@ and what uses it: Atoms following it, automations and routines it triggers.
 - **Owner only, acting directly.** The unprofiled owner: the app, the
   server's token, or `carbon board` from a terminal or an ordinary session,
   which `atoms/board.rs` sends as the owner. A guest and any profile, Atoms
-  included, get 403 before anything is looked up. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
+  included, get 403 before anything is looked up. So does an owner token
+  narrowed by `x-board-can` without `manage` on that channel (`read` for the
+  impact read): the scope binds the owner too. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
   and the page offers no Delete for it: deleting the Atom archives it.
 - Every step is an event: `channel.archived` (with `purgeAt` and the counts),
   `channel.restored`, `channel.deleted` (`reason`: `deleted` or `expired`).
