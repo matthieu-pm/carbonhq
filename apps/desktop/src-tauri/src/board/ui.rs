@@ -382,6 +382,17 @@ impl<'a> View<'a> {
         self.unread(root) || self.replies(root.id).any(|message| self.unread(message))
     }
 
+    fn inbox_activity(&self, root: &Message) -> Option<(bool, Option<&'a Message>)> {
+        let latest = self.replies(root.id).next_back();
+        let handoff = root.handoff_copy && root.principal() == self.engine.owner.id;
+        if handoff && latest.is_none() {
+            return None;
+        }
+        let unread = (!handoff && self.unread(root))
+            || self.replies(root.id).any(|reply| self.unread(reply));
+        Some((unread, latest))
+    }
+
     fn participates(&self, root: &Message) -> bool {
         let mine =
             |message: &Message| message.actor() == self.engine.owner.id || self.mentioned(message);
@@ -583,7 +594,7 @@ impl<'a> View<'a> {
         let mut inbox = 0;
         let mut threads = 0;
         for root in self.roots().filter(|root| !root.settled) {
-            inbox += usize::from(self.thread_unread(root));
+            inbox += usize::from(self.inbox_activity(root).is_some_and(|(unread, _)| unread));
             threads += usize::from(self.participates(root));
         }
         json!({ "state": "on", "channels": channels, "counts": { "inbox": inbox, "threads": threads, "mentions": mentions, "tasks": tasks } })
@@ -636,8 +647,8 @@ impl<'a> View<'a> {
             .roots()
             .filter(|root| !root.settled)
             .filter_map(|root| {
-                let latest = self.replies(root.id).next_back();
-                let key = (self.thread_unread(root), latest.unwrap_or(root).id);
+                let (unread, latest) = self.inbox_activity(root)?;
+                let key = (unread, latest.unwrap_or(root).id);
                 edge.is_none_or(|edge| key < edge)
                     .then_some((key, root, latest))
             })
@@ -645,8 +656,10 @@ impl<'a> View<'a> {
         entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
         let more = entries.len() > limit;
         entries.truncate(limit);
-        let mut page = json!({ "rows": entries.iter().map(|(_, root, latest)| {
-            let mut row = json!({ "root": self.post(root) });
+        let mut page = json!({ "rows": entries.iter().map(|((unread, _), root, latest)| {
+            let mut post = self.post(root);
+            post.unread = *unread;
+            let mut row = json!({ "root": post });
             if let Some(latest) = latest {
                 row["latest"] = json!(self.post(latest));
             }
@@ -1249,6 +1262,53 @@ mod tests {
     use super::*;
     use crate::{board::scratch, sink::Sink};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn inbox_surfaces_replies_without_counting_handoff_copies() -> Result<()> {
+        let board = scratch::open();
+        let owner = board.user();
+        let sender = Caller::new(owner.principal.clone(), Some("buildie".into()));
+        let channel = "atoms/reviewie";
+        let text = "Handoff from Buildie to Reviewie through Carbon:\n\nReview the release.";
+        let handoff = answer_id(&board.engine.post(&sender, &json!({
+            "channel": channel, "text": text, "id": "carbon-handoff-op-1",
+        }))?, "message")?;
+        let ordinary = answer_id(&board.engine.post(&sender, &json!({
+            "channel": channel, "text": text, "id": "ordinary-post",
+        }))?, "message")?;
+
+        let reopened = Engine::open(&board.dir, owner.principal.clone())?;
+        let metadata = Metadata::default();
+        with_view(&reopened, &metadata, |view| {
+            assert_eq!(view.feed(channel, None, None)?["posts"][0]["id"], handoff);
+            assert_eq!(view.overview()["counts"]["inbox"], 1);
+            let inbox = view.inbox(None, Some(1))?;
+            assert_eq!(inbox["rows"][0]["root"]["id"], ordinary);
+            assert!(inbox.get("cursor").is_none());
+            Ok(())
+        })?;
+
+        reopened.ui_reply(&handoff, "I'll follow up.", false, &[])?;
+        with_view(&reopened, &metadata, |view| {
+            assert_eq!(view.overview()["counts"]["inbox"], 1);
+            let inbox = view.inbox(None, None)?;
+            assert_eq!(inbox["rows"][1]["root"]["id"], handoff);
+            assert_eq!(inbox["rows"][1]["root"]["unread"], false);
+            Ok(())
+        })?;
+
+        let reply = answer_id(&reopened.post(&sender, &json!({
+            "re": handoff, "text": "The release is ready.",
+        }))?, "message")?;
+        with_view(&reopened, &metadata, |view| {
+            assert_eq!(view.overview()["counts"]["inbox"], 2);
+            let inbox = view.inbox(None, None)?;
+            assert_eq!(inbox["rows"][0]["root"]["id"], handoff);
+            assert_eq!(inbox["rows"][0]["root"]["unread"], true);
+            assert_eq!(inbox["rows"][0]["latest"]["id"], reply);
+            Ok(())
+        })
+    }
 
     #[test]
     fn read_positions_survive_reopen_and_never_advance_into_another_conversation() {

@@ -35,6 +35,8 @@ pub const ATTACHMENTS_PER_MESSAGE: usize = 10;
 /// only in a channel nobody else reads, and every read hides the thread from
 /// anyone but the owner, so a grant made later never opens the history.
 pub const ASK_LABEL: &str = "carbon.ask";
+/// The client ID lets already-posted handoff copies keep their identity on replay.
+pub(crate) const HANDOFF_POST_PREFIX: &str = "carbon-handoff-";
 /// The only reply a secret card's thread takes: a value is provided on
 /// Carbon's own card, so anything else written there could be one.
 pub const DECLINES: [&str; 6] = ["deny", "no", "n", "reject", "refuse", "cancel"];
@@ -202,6 +204,7 @@ pub struct Message {
     pub edited_at: Option<String>,
     pub deleted: bool,
     pub settled: bool,
+    pub(super) handoff_copy: bool,
     pub attachments: Vec<Value>,
     pub task: Option<Task>,
     pub version: u64,
@@ -576,6 +579,11 @@ fn posted_message(record: &Record) -> Message {
         edited_at: None,
         deleted: false,
         settled: false,
+        handoff_copy: p["by"]["profile"].is_string()
+            && record.key
+                .as_deref()
+                .and_then(|key| key.split_once('\n'))
+                .is_some_and(|(_, id)| id.starts_with(HANDOFF_POST_PREFIX)),
         attachments: p["attachments"].as_array().cloned().unwrap_or_default(),
         task: None,
         version: index,

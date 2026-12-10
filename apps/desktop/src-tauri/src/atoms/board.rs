@@ -6,7 +6,7 @@
 use super::{BoardFollowMode, Service, Subject};
 use crate::board::{
     backend::{Board, Event, Filters, Lease, Message, Publish, PROFILE},
-    engine::{ATTACHMENTS_PER_MESSAGE, ATTACHMENT_MAX},
+    engine::{ATTACHMENTS_PER_MESSAGE, ATTACHMENT_MAX, HANDOFF_POST_PREFIX},
     trigger::{self, Context as MessageContext, SavedFile, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -1583,7 +1583,7 @@ async fn mirror(backend: &dyn Board, from: &Subject, to: &Subject, private: Vec<
         to.name,
         trigger::fit_for(text, MIRROR_TEXT, "Carbon", "the handoff preview")
     );
-    backend.as_profile(&writer.profile).post(channel, &body, &Default::default(), &format!("carbon-handoff-{id}")).await?;
+    backend.as_profile(&writer.profile).post(channel, &body, &Default::default(), &format!("{HANDOFF_POST_PREFIX}{id}")).await?;
     Ok(())
 }
 
