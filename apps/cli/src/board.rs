@@ -88,15 +88,25 @@ struct Scope {
 }
 
 impl Scope {
-    fn read(data: &Value) -> Self {
-        let list = |key: &str| -> Vec<String> { data[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
-        let paths = |key: &str| list(key).into_iter().map(PathBuf::from).collect();
-        let mut scope = Scope { carbon: paths("carbon"), own: paths("own"), shots: paths("shots"), shot_prefixes: list("shotPrefixes"), private: paths("private") };
+    /// The server's answer, or an error when any part of it is missing or not what the
+    /// server sends: a scope half read would let a file through that should be refused.
+    fn read(data: &Value) -> Result<Self, String> {
+        let bad = || "The server answered a file scope this CLI can't read, so nothing was sent. Run `carbon update`, or update the app.".to_owned();
+        let list = |key: &str| -> Result<Vec<String>, String> {
+            data[key].as_array().ok_or_else(bad)?.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(bad)).collect()
+        };
+        let paths = |key: &str| -> Result<Vec<PathBuf>, String> {
+            list(key)?.into_iter().map(PathBuf::from).map(|p| if p.is_absolute() { Ok(p) } else { Err(bad()) }).collect()
+        };
+        let mut scope = Scope { carbon: paths("carbon")?, own: paths("own")?, shots: paths("shots")?, shot_prefixes: list("shotPrefixes")?, private: paths("private")? };
+        if scope.carbon.is_empty() || scope.shot_prefixes.iter().any(|p| p.len() < 2) {
+            return Err(bad());
+        }
         // Every `~/.carbon*` folder on this machine counts whatever the server named.
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let homes = std::fs::read_dir(&home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".carbon")).map(|e| e.path());
         scope.carbon.extend(homes.chain(std::env::var_os("CARBON_HOME").map(PathBuf::from)).filter_map(|p| std::fs::canonicalize(p).ok()));
-        scope
+        Ok(scope)
     }
 
     /// Refuses a path in Carbon's own data unless it is the caller's own evidence, judged
@@ -211,7 +221,7 @@ impl Files {
         }
         let session = parent_session_id();
         let scope = match send(Request::Board(BoardRequest { session_id: session.clone(), action: BoardAction::Scope }))? {
-            Response::Board { data } => Scope::read(&data),
+            Response::Board { data } => Scope::read(&data)?,
             Response::Error { message } => return Err(message),
             other => return Err(unexpected(other)),
         };
@@ -403,7 +413,8 @@ mod tests {
             "shots": [home.join("browser/shots")],
             "shotPrefixes": [format!("{}-", &OWN[..8])],
             "private": [home.join("atoms/a/memory"), home.join("atoms/a/AGENTS.md")],
-        }));
+        }))
+        .unwrap();
         let at = |p: &str| root.join(p).to_string_lossy().into_owned();
         let sent = std::cell::Cell::new(0);
         let try_files = |paths: Vec<String>| Files { attachments: paths }.staged(&scope, None, &mut |_| {
@@ -431,6 +442,29 @@ mod tests {
             assert_eq!(try_files(vec![at(ok)]).unwrap(), ["token-1"], "{ok}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_malformed_scope_is_refused_rather_than_read() {
+        let good = json!({ "carbon": ["/h/.carbon"], "own": [], "shots": [], "shotPrefixes": [], "private": [] });
+        assert!(Scope::read(&good).is_ok());
+        let broken = |f: &dyn Fn(&mut Value)| {
+            let mut v = good.clone();
+            f(&mut v);
+            Scope::read(&v).err().unwrap_or_default()
+        };
+        for error in [
+            broken(&|v| v["carbon"] = json!([])),
+            broken(&|v| v["carbon"] = json!("/h/.carbon")),
+            broken(&|v| v["own"] = json!(["relative/dir"])),
+            broken(&|v| v["private"] = json!([7])),
+            broken(&|v| v["shotPrefixes"] = json!([""])),
+            broken(&|v| { v.as_object_mut().unwrap().remove("shots"); }),
+            Scope::read(&json!({})).err().unwrap_or_default(),
+            Scope::read(&Value::Null).err().unwrap_or_default(),
+        ] {
+            assert!(error.contains("can't read, so nothing was sent"), "{error:?}");
+        }
     }
 
     #[test]
