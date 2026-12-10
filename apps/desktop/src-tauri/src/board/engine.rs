@@ -230,6 +230,15 @@ pub struct Channel {
     pub by: String,
     /// Every principal that has posted in it.
     pub authors: std::collections::BTreeSet<String>,
+    /// Set while it sits in Archived: read-only, out of every list, and removed for good at `purge_at`.
+    pub archived: Option<Archived>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Archived {
+    pub at: String,
+    pub by: Value,
+    pub purge_at: String,
 }
 
 #[derive(Clone, Debug)]
@@ -324,8 +333,11 @@ pub(super) struct State {
     pub history: HashMap<u64, Vec<u64>>,
     /// Batches of tasks by `<actor>\n<id>`: what was asked, and the roots made, in order.
     pub batches: HashMap<String, (String, Vec<u64>)>,
+    /// Each `channel.deleted`: the channel and the event's index. Its messages are those
+    /// older than the index, so a channel made again under the same path keeps its own.
+    pub deletions: Vec<(String, u64)>,
     pub config: Config,
-    file: Option<std::fs::File>,
+    pub(super) file: Option<std::fs::File>,
 }
 
 /// Carbon Board, one per server.
@@ -379,6 +391,21 @@ impl State {
                 let path = str_of(p, "channel");
                 let by = p["by"]["principal"].as_str().unwrap_or_default().to_owned();
                 self.channels.entry(path.clone()).or_insert(Channel { path, by, ..Default::default() });
+            }
+            "channel.archived" => {
+                if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
+                    c.archived = Some(Archived { at: record.created_at.clone(), by: p["by"].clone(), purge_at: str_of(p, "purgeAt") });
+                }
+            }
+            "channel.restored" => {
+                if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
+                    c.archived = None;
+                }
+            }
+            "channel.deleted" => {
+                let path = str_of(p, "channel");
+                self.channels.remove(&path);
+                self.deletions.push((path, index));
             }
             "actor.seen" => {
                 let id = str_of(p, "actor");
@@ -462,6 +489,11 @@ impl State {
     /// The index of a thread's newest message: what orders threads by activity.
     pub fn activity(&self, root: u64) -> u64 {
         self.replies.get(&root).and_then(|r| r.last().copied()).unwrap_or(root)
+    }
+
+    /// Whether `channel` sits in Archived: readable, but out of lists and closed to writes.
+    pub fn archived(&self, channel: &str) -> bool {
+        self.channels.get(channel).is_some_and(|c| c.archived.is_some())
     }
 
     /// Whether `m` sits in an ask card's thread, which only the owner reads.
@@ -764,6 +796,10 @@ impl<'a> Matcher<'a> {
         if !self.sees(m, state) {
             return false;
         }
+        // Archived is out of every search and follow; only a read naming it exactly finds it.
+        if state.archived(&m.channel) && f.channel.as_deref() != Some(m.channel.as_str()) {
+            return false;
+        }
         if let Some(c) = &f.channel {
             match c.strip_suffix('/') {
                 Some(tree) => {
@@ -828,7 +864,9 @@ impl<'a> Matcher<'a> {
     }
 }
 
-const HIDDEN: [&str; 2] = ["actor.seen", "task.renewed"];
+/// What a purge leaves in a removed record's place, keeping every later index where it was.
+pub(super) const REMOVED: &str = "record.removed";
+const HIDDEN: [&str; 3] = ["actor.seen", "task.renewed", REMOVED];
 
 impl Engine {
     /// Opens the board in `dir`, replaying its log. A torn last line, left by a crash
@@ -874,8 +912,18 @@ impl Engine {
             file.set_len(good_len)?;
         }
         let config: Config = std::fs::read(dir.join("access.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let state = Self::refold(records, config, Some(file));
+        let (head, _) = watch::channel(state.head());
+        let engine = Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner, sink: OnceLock::new() };
+        // A deletion the server went down in the middle of is finished before anyone reads.
+        engine.finish_deletions(&mut engine.lock())?;
+        Ok(engine)
+    }
+
+    /// The folded state of `records`, keeping `config` and the open log.
+    pub(super) fn refold(records: Vec<Record>, config: Config, file: Option<std::fs::File>) -> State {
         let mut state = State {
-            records: vec![],
+            records: Vec::with_capacity(records.len()),
             messages: HashMap::new(),
             replies: HashMap::new(),
             history: HashMap::new(),
@@ -884,15 +932,15 @@ impl Engine {
             actors: BTreeMap::new(),
             keys: HashMap::new(),
             settlements: HashMap::new(),
+            deletions: vec![],
             config,
-            file: Some(file),
+            file,
         };
         for record in records {
             state.fold(&record);
             state.records.push(record);
         }
-        let (head, _) = watch::channel(state.head());
-        Ok(Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner, sink: OnceLock::new() })
+        state
     }
 
     /// Makes every write fail as a full disk would, or lets them through again.
@@ -1105,20 +1153,22 @@ impl Engine {
         v
     }
 
-    pub fn channels(&self, caller: &Caller, prefix: Option<&str>, after: Option<&str>, limit: usize) -> Value {
+    /// Readable channels, or with `archived` the ones in Archived alone.
+    pub fn channels(&self, caller: &Caller, prefix: Option<&str>, after: Option<&str>, limit: usize, archived: bool) -> Value {
         let state = self.lock();
         let access = state.caller_access(caller);
         let mut rows: Vec<&Channel> = state
             .channels
             .values()
             .filter(|c| access.can("read", &c.path))
+            .filter(|c| c.archived.is_some() == archived)
             .filter(|c| prefix.is_none_or(|p| c.path.starts_with(p)))
             .filter(|c| after.is_none_or(|a| c.path.as_str() > a))
             .collect();
         let more = rows.len() > limit;
         rows.truncate(limit);
         json!({
-            "channels": rows.iter().map(|c| json!({ "path": c.path, "lastIndex": c.last_index, "messages": c.messages, "threads": c.threads })).collect::<Vec<_>>(),
+            "channels": rows.iter().map(|c| channel_view(c)).collect::<Vec<_>>(),
             "cursor": state.head().to_string(),
             "next": if more { rows.last().map(|c| json!(c.path)).unwrap_or(Value::Null) } else { Value::Null },
         })
@@ -1140,7 +1190,10 @@ impl Engine {
             self.append(&mut state, events)?;
         }
         let c = &state.channels[path];
-        Ok((json!({ "path": c.path, "lastIndex": c.last_index, "messages": c.messages, "threads": c.threads }), created))
+        if c.archived.is_some() {
+            return Err(archived_error(path));
+        }
+        Ok((channel_view(c), created))
     }
 
     /// Makes `path` a channel only the owner reads, or takes one that already is, under one
@@ -1193,6 +1246,9 @@ impl Engine {
             return Err(BoardError::forbidden("only the board's owner makes a private channel"));
         }
         let mut state = self.lock();
+        if state.archived(path) {
+            return Err(archived_error(path));
+        }
         let not_private = |why: String| BoardError::conflict("channel_not_private", format!("{path} {why}"));
         let guests = guests(&state);
         let exists = state.channels.contains_key(path);
@@ -1369,7 +1425,20 @@ impl Engine {
     }
 }
 
-fn restrict(dir: &Path) {
+/// A channel as the API lists it; one in Archived says since when and until when.
+pub(super) fn channel_view(c: &Channel) -> Value {
+    let mut v = json!({ "path": c.path, "lastIndex": c.last_index, "messages": c.messages, "threads": c.threads });
+    if let Some(a) = &c.archived {
+        v["archived"] = json!({ "at": a.at, "by": a.by, "purgeAt": a.purge_at });
+    }
+    v
+}
+
+pub(super) fn archived_error(path: &str) -> BoardError {
+    BoardError::conflict("channel_archived", format!("{path} is archived, so it reads only. Restore it to write in it."))
+}
+
+pub(super) fn restrict(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
 }

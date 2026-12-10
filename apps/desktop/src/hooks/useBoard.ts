@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  BoardChannelImpact,
   BoardFeed,
   BoardInboxRow,
   BoardOverview,
@@ -92,6 +93,11 @@ function useBoardQuery<T>(command: string, key?: string, value?: string | boolea
 
 export function useBoardOverview() {
   return useBoardQuery<BoardOverview>("board_overview");
+}
+
+/** What deleting a channel takes with it, and what archiving it stopped. */
+export function useBoardChannelImpact(path: string | undefined) {
+  return useBoardQuery<BoardChannelImpact>("board_channel_impact", "path", path, Boolean(path));
 }
 
 export function useBoardFeed(channel: string | undefined) {

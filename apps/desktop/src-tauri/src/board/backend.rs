@@ -211,6 +211,15 @@ pub(crate) trait Board: Send + Sync {
     async fn may_be_private(&self, path: &str) -> Result<bool>;
     /// Who besides the owner reads `path`, by name. Empty means private.
     async fn readers(&self, path: &str) -> Result<Vec<String>>;
+    /// The channels this profile reads, or with `archived` the ones in Archived alone.
+    async fn channels(&self, archived: bool) -> Result<Value>;
+    /// Moves a channel into Archived for 30 days, dropping follows of it and pausing
+    /// what it triggers. Refused for an Atom's own channel.
+    async fn archive_channel(&self, path: &str) -> Result<Value>;
+    /// Brings an archived channel back whole.
+    async fn restore_channel(&self, path: &str) -> Result<Value>;
+    /// Removes an archived channel for good.
+    async fn delete_channel(&self, path: &str) -> Result<Value>;
     /// The board's newest cursor, where a new follow starts.
     async fn head(&self) -> Result<String>;
     /// Which log cursors count in; another value means the board was rebuilt.
@@ -351,6 +360,22 @@ impl Board for Native {
 
     async fn readers(&self, path: &str) -> Result<Vec<String>> {
         Ok(self.engine.readers(path))
+    }
+
+    async fn channels(&self, archived: bool) -> Result<Value> {
+        Ok(self.engine.channels(&self.caller, None, None, 1000, archived))
+    }
+
+    async fn archive_channel(&self, path: &str) -> Result<Value> {
+        super::archive::archive(&self.engine, &self.caller, path).await.map_err(refused)
+    }
+
+    async fn restore_channel(&self, path: &str) -> Result<Value> {
+        super::archive::restore(&self.engine, &self.caller, path).await.map_err(refused)
+    }
+
+    async fn delete_channel(&self, path: &str) -> Result<Value> {
+        super::archive::delete(&self.engine, &self.caller, path).await.map_err(refused)
     }
 
     async fn head(&self) -> Result<String> {

@@ -84,6 +84,50 @@ Everything lives in `<home>/board/` (mode 0700).
   only what it wrote, and changes only the tasks it made; the owner as no profile
   changes all of them.
 
+## Deleting a channel
+
+**Delete archives first** ([archive.rs](../src-tauri/src/board/archive.rs),
+#382). The channel menu's Delete and the details popover's "Delete channel…"
+open a confirm that says what the channel holds (threads, open tasks, files)
+and what uses it: Atoms following it, automations and routines it triggers.
+
+- **Archived is read-only and out of sight.** `require` refuses anything but
+  `read`, and `task_root` answers `409 channel_archived`. The channel leaves
+  `channels()`, searches (unless the filter names it exactly), `claim_ready`,
+  refs, inbox, mentions, tasks and overview counts. It shows only in the
+  sidebar's Archived section, with the days left. Creating a channel at that
+  path is refused until it is restored or gone.
+- **Archiving releases open claims** in the same write (`task.released`,
+  reason "channel archived"), unfollows it from every Atom and pauses every
+  automation and routine it triggers. Each keeps a note: `AtomBoard.unfollowed`
+  (channel, the mode it had, when) and `paused_for` on the trigger. Restore
+  re-adds none of them; the Board page and the Atoms page offer Follow again
+  (with the saved mode) and Resume. Following, resuming or saving a trigger on
+  an archived channel is refused with "Restore it first".
+- **Removed for good after 30 days**, or at once with Delete now, which wants
+  an archived channel (`409 channel_not_archived`) and a second confirm. The
+  sweep runs `expire_archives` every 5s. Debug builds read
+  `CARBON_BOARD_DAYS_AHEAD` to move that clock forward, for testing expiry.
+- **Removal rewrites the log in place.** A message id is its event index, so
+  every record of the channel becomes a `record.removed` stub at the same index
+  (keeping `last`), written to a temp file and renamed over `log.jsonl`. The
+  `channel.deleted` event is appended first, then files go, then the rewrite:
+  startup finishes a deletion cut short (`finish_deletions`). Only messages
+  older than that event count as the channel's, so a channel made again at the
+  same path keeps its own. An attachment another channel's post still carries
+  survives.
+- **Owner only.** The owner or an Atom (the owner with a profile); a guest
+  gets 403. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
+  and the page offers no Delete for it: deleting the Atom archives it.
+- Every step is an event: `channel.archived` (with `purgeAt` and the counts),
+  `channel.restored`, `channel.deleted` (`reason`: `deleted` or `expired`).
+
+The API: `POST /api/board/channels/{archive,restore,delete}` with `{channel}`,
+`GET /api/board/channels?archived=true`, and `GET
+/api/board/channels/impact?channel=` for what the confirm lists. The CLI:
+`carbon board channels [--archived]`, `archive`, `restore`, `delete`
+(protocol v36).
+
 ## Reaching it from elsewhere
 
 The API is served on the server's own listener at `/api/board`, so it is
@@ -376,6 +420,9 @@ restart, a torn last line, a settlement cut at every byte (inside a character to
 between writes; a finished run whose claim ended publishing nothing; a stale
 Retry leaving a newer hold; and the renewal heartbeat ending on a canceled
 claim.
+`board::archive::tests` covers archiving (read-only, out of every list,
+claims released), restore, owner-only, Delete now, a file another channel
+carries, 30-day expiry, and a deletion cut short finished on the next open.
 `automations::tests` covers the queue and overflow, Stop against a crashed
 agent before and after a restart, a lost claim, and history keeping held
 runs.

@@ -44,6 +44,13 @@ pub(crate) struct Me {
 /// kept for another board is never used against this one.
 pub(super) const ON: &str = "carbon-board";
 
+/// An Atom or automation by id and the name the page shows for it.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Named {
+    pub id: String,
+    pub name: String,
+}
+
 /// The board behind the Atoms: Carbon Board in this process, once it is up.
 pub(super) fn backend() -> Option<Arc<dyn Board>> {
     crate::board::board().ok().map(|b| b as Arc<dyn Board>)
@@ -1455,6 +1462,10 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
             discard_stages(writer, &stages);
             json!({ "stages": stages.len() })
         }
+        A::Channels { archived } => atom.channels(archived).await?,
+        A::ArchiveChannel { channel } => atom.archive_channel(&channel).await?,
+        A::RestoreChannel { channel } => atom.restore_channel(&channel).await?,
+        A::DeleteChannel { channel } => atom.delete_channel(&channel).await?,
     })
 }
 
@@ -1550,6 +1561,7 @@ pub(crate) fn view(subject: &Subject, me: Option<&Me>, on: Option<&str>, others:
         "others": others,
         "follows": subject.board.follows,
         "followModes": subject.board.follow_modes,
+        "unfollowed": subject.board.unfollowed,
         "profile": profile,
         "mention": mention,
         "live": live(&subject.id),

@@ -185,9 +185,21 @@ struct Automation {
     next_run: Option<Instant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     board: Option<BoardState>,
+    /// The Board channel whose archiving paused it. Cleared by resuming or editing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_for: Option<ChannelPause>,
     /// The listener's word on this automation, filled in for the page alone.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     live: Option<serde_json::Value>,
+}
+
+/// Why an automation or routine stopped: its trigger's Board channel was archived.
+/// Kept after a restore, so the page can offer Resume instead of resuming by itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelPause {
+    pub channel: String,
+    pub at: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -352,6 +364,7 @@ impl State {
             enabled: true,
             next_run,
             board,
+            paused_for: None,
             live: None,
         });
         Ok(id)
@@ -361,6 +374,9 @@ impl State {
         let a = self.automation(id)?;
         let resuming = enabled && !a.enabled;
         a.enabled = enabled;
+        if enabled {
+            a.paused_for = None;
+        }
         if resuming && a.spec.board.is_some() {
             // A pause means what was posted meanwhile is not this automation's.
             a.board.get_or_insert_default().cursor = None;
@@ -1019,6 +1035,7 @@ pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail>
     attached(&spec.project).await?;
     ensure_agent_available(spec.harness).await?;
     if let Some(trigger) = &spec.board {
+        crate::board::archive::refuse_archived(trigger.channel.trim().trim_end_matches('/'))?;
         crate::board::prepare(trigger).await?;
     }
     let id = service()?
@@ -1031,7 +1048,14 @@ pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail>
 /// Resuming a recurring schedule starts at its next future occurrence.
 pub(crate) async fn enable(id: String, enabled: bool) -> Result<(), Fail> {
     service()?
-        .update(|s| s.enable(&id, enabled, Utc::now()))
+        .update(|s| {
+            if enabled {
+                if let Some(channel) = s.automation(&id)?.spec.board.as_ref().map(|t| t.channel.clone()) {
+                    crate::board::archive::refuse_archived(&channel)?;
+                }
+            }
+            s.enable(&id, enabled, Utc::now())
+        })
         .await?;
     crate::board::reconcile();
     Ok(())
@@ -1060,6 +1084,58 @@ pub(crate) async fn run_now(id: String, sink: Sink) -> Result<(), Fail> {
         launch(job, sink);
     }
     Ok(())
+}
+
+/// An automation whose Board trigger names a channel: what the delete confirm lists.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelUser {
+    pub id: String,
+    pub name: String,
+    pub channel: String,
+    pub enabled: bool,
+    pub paused_for: Option<ChannelPause>,
+}
+
+/// Every automation with a Board trigger, enabled or not.
+pub(crate) async fn board_triggered() -> Vec<ChannelUser> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    let state = service.state.lock().await;
+    state
+        .automations
+        .iter()
+        .filter_map(|a| {
+            Some(ChannelUser {
+                id: a.id.clone(),
+                name: a.spec.name.clone(),
+                channel: a.spec.board.as_ref()?.channel.clone(),
+                enabled: a.enabled,
+                paused_for: a.paused_for.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Pauses every enabled automation triggered by `channel`, noting why. Answers
+/// the ones it paused.
+pub(crate) async fn pause_for_channel(channel: &str) -> Result<Vec<ChannelUser>> {
+    let Some(service) = SERVICE.get() else { return Ok(vec![]) };
+    let now = Utc::now();
+    let paused = service
+        .update(|s| {
+            let mut paused = vec![];
+            for a in s.automations.iter_mut().filter(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+                a.enabled = false;
+                a.paused_for = Some(ChannelPause { channel: channel.to_owned(), at: now });
+                paused.push(ChannelUser { id: a.id.clone(), name: a.spec.name.clone(), channel: channel.to_owned(), enabled: false, paused_for: a.paused_for.clone() });
+            }
+            Ok(paused)
+        })
+        .await?;
+    if !paused.is_empty() {
+        crate::board::reconcile();
+    }
+    Ok(paused)
 }
 
 /// A Board trigger as the listener needs it.
@@ -1446,6 +1522,7 @@ impl State {
             "id": a.id,
             "name": a.spec.name,
             "enabled": a.enabled,
+            "pausedFor": a.paused_for,
             "schedule": describe(&a.spec.schedule),
             "timezone": a.spec.schedule.timezone,
             "nextRun": a.next_run,

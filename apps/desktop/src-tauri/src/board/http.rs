@@ -203,7 +203,23 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
     match segments.as_slice() {
         ["me"] if get => ok(engine.me(caller)),
         ["me", ..] => hosted("no_inbox", "inbox"),
-        ["channels"] if get => ok(engine.channels(caller, one(&pairs, "prefix"), one(&pairs, "after"), limit(&pairs, 100)?)),
+        ["channels"] if get => ok(engine.channels(caller, one(&pairs, "prefix"), one(&pairs, "after"), limit(&pairs, 100)?, flag(&pairs, "archived"))),
+        // Owner-only. Delete takes an archived channel alone: archive starts its 30 days.
+        ["channels", verb @ ("archive" | "restore" | "delete")] if post => {
+            let body = json_of(req).await?;
+            let path = body["channel"].as_str().ok_or_else(|| BoardError::bad("channel: name one"))?;
+            ok(match *verb {
+                "archive" => super::archive::archive(engine, caller, path).await?,
+                "restore" => super::archive::restore(engine, caller, path).await?,
+                _ => super::archive::delete(engine, caller, path).await?,
+            })
+        }
+        ["channels", "impact"] if get => {
+            if !caller.principal.owner {
+                return Err(BoardError::forbidden("only the board's owner can see who uses a channel"));
+            }
+            ok(super::archive::impact(engine, one(&pairs, "channel").ok_or_else(|| BoardError::bad("channel: name one"))?).await?)
+        }
         ["channels"] if post => {
             let body = json_of(req).await?;
             let (channel, created) = engine.create_channel(caller, body["path"].as_str().unwrap_or_default())?;

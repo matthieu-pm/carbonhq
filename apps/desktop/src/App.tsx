@@ -4097,7 +4097,8 @@ function App() {
       if (!channel) return <BoardState kind="error" detail="This channel isn’t available." onRetry={boardOverview.refresh} />;
       return <BoardChannel key={path} channel={channel} atoms={atoms.inventory?.atoms ?? []}
         threadId={thread} onThread={(id) => openBoardThread(activeBoardRoute, id)}
-        onLink={openBoardLink} onRefreshOverview={boardOverview.refresh} onTask={() => {}} />;
+        onLink={openBoardLink} onRefreshOverview={boardOverview.refresh} onTask={() => {}}
+        onGone={() => pickBoard({ kind: "inbox" })} />;
     }} /> : null;
   // What the New tab's cards and URL do: move its tab on to the Atom it was
   // opened for, with the tool open there, so Back returns to the New tab.

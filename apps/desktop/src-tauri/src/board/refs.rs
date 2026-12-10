@@ -104,7 +104,7 @@ fn board_items(query: &str) -> Vec<Reference> {
     let mut newest: Vec<_> = state.messages.values().collect();
     newest.sort_by_key(|m| std::cmp::Reverse(m.id));
     for m in newest {
-        if m.deleted || m.re.is_some() {
+        if m.deleted || m.re.is_some() || state.archived(&m.channel) {
             continue;
         }
         let title = first_line(&m.text);

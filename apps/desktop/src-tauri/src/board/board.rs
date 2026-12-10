@@ -5,6 +5,8 @@
 //! the app is closed. See docs/board.md.
 #[path = "access.rs"]
 pub(crate) mod access;
+#[path = "archive.rs"]
+pub(crate) mod archive;
 #[path = "backend.rs"]
 pub(crate) mod backend;
 #[path = "blocks.rs"]
@@ -136,6 +138,9 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     tokio::spawn(async move {
         loop {
             engine.sweep();
+            for path in engine.expire_archives() {
+                archive::forget(&path).await;
+            }
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });

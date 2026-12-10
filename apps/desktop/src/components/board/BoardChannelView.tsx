@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Hash, Search, SlidersHorizontal, X } from "lucide-react";
+import { Archive, Hash, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
 import { MsgWriting } from "@/components/icons/nucleo";
@@ -28,7 +28,7 @@ function boardDay(at: string) {
 
 export function BoardChannelView({
   channel, posts, mentions, thread, threadId, firstUnread, onOpenThread, onPost, onLink, onReact, onMakeTask,
-  onLoadOlder, onWake, wakes = [], demoHover, disabled,
+  onLoadOlder, onWake, wakes = [], demoHover, disabled, onDelete, notes, footer,
 }: {
   channel: BoardChannel;
   posts: BoardPost[];
@@ -46,6 +46,12 @@ export function BoardChannelView({
   wakes?: { postId: string; atom: BoardMention }[];
   demoHover?: string;
   disabled?: boolean;
+  /** Absent on an Atom's own channel, which goes only with its Atom. */
+  onDelete?: () => void;
+  /** Above the stream: what archiving stopped, once the channel is back. */
+  notes?: ReactNode;
+  /** Takes the composer's place, as the archived bar does. */
+  footer?: ReactNode;
 }) {
   const [query, setQuery] = useState<string | null>(null);
   const [paging, setPaging] = useState(false);
@@ -99,7 +105,9 @@ export function BoardChannelView({
     <div className="board-channel-layout" data-thread-open={thread ? "" : undefined}>
       <section className="board-channel" aria-label={channel.path} data-board-drop>
         <header className="board-channel-header">
-          {owner ? <AtomAvatar look={owner.look ?? "molecule"} presence="idle" size={16} /> : <Hash className="size-4 shrink-0 text-muted-foreground" />}
+          {owner ? <AtomAvatar look={owner.look ?? "molecule"} presence="idle" size={16} />
+            : channel.archived ? <Archive className="size-4 shrink-0 text-muted-foreground" aria-label="Archived" />
+            : <Hash className="size-4 shrink-0 text-muted-foreground" />}
           <h1 className="truncate">{channel.path}</h1>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {owner ? owner.wakes ? `${owner.name}’s own channel. Anything you post here wakes ${owner.name}.`
@@ -117,12 +125,16 @@ export function BoardChannelView({
               <strong>{channel.path}</strong>
               <p>{channel.shared ? `Shared with ${channel.readers.join(", ")}` : "Only you can read this channel."}</p>
               <p className="text-muted-foreground">{following ? `Following: ${following}` : "No Atoms follow this channel."}</p>
+              {onDelete && <Popover.Close asChild>
+                <Button variant="ghost" size="sm" className="justify-start text-destructive" onClick={onDelete}><Trash2 />Delete channel…</Button>
+              </Popover.Close>}
             </Popover.Content></Popover.Portal>
           </Popover.Root>
         </header>
         {query !== null && <div className="px-4 pt-2"><Input autoFocus value={query} aria-label="Find messages in this channel"
           placeholder="Search messages" onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => { if (event.key === "Escape") setQuery(null); }} /></div>}
+        {notes}
         <div className="board-stream" ref={stream} onScroll={(event) => {
           const node = event.currentTarget;
           pinnedBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 36;
@@ -137,7 +149,7 @@ export function BoardChannelView({
               {newDay && day && <div className="board-divider"><span>{day}</span></div>}
               {!needle && post.id === firstUnread && <div ref={unread} className="board-divider board-divider-new"><span>New</span></div>}
               <BoardPostRow post={post} mentions={mentions} selected={threadId === post.id || demoHover === post.id}
-                defaultActionsOpen={demoHover === post.id} onReply={() => onOpenThread(post.id)}
+                defaultActionsOpen={demoHover === post.id} readOnly={disabled} onReply={() => onOpenThread(post.id)}
                 onWake={!post.settled && !disabled && followers.length && onWake ? () => onWake(post.id) : undefined}
                 onLink={onLink} onReact={disabled ? undefined : onReact}
                 onMakeTask={disabled ? undefined : () => onMakeTask(post.id)}>
@@ -163,11 +175,11 @@ export function BoardChannelView({
             <span>{needle ? "Try a different search." : "Post a message, or mention an Atom to wake it."}</span>
           </div>}
         </div>
-        <div className="board-channel-composer">
+        {footer ?? <div className="board-channel-composer">
           <BoardComposer placeholder={owner ? owner.wakes ? `Message ${owner.name}’s channel. Posting here wakes ${owner.name}.` : `Message ${owner.name}’s channel.`
             : `Message ${channel.path}. @ mentions an Atom, # a Page, issue or more.`}
             mentions={mentions} onSend={onPost} draftKey={`board-channel:${channel.path}`} allowLabels disabled={disabled} />
-        </div>
+        </div>}
       </section>
       {thread}
     </div>

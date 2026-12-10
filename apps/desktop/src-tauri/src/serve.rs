@@ -1501,6 +1501,10 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_task(id: String) => crate::board::ui::board_task(id).await;
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
+        board_channel_impact(path: String) => crate::board::ui::board_channel_impact(path).await;
+        board_archive_channel(path: String) => crate::board::ui::board_archive_channel(path).await;
+        board_restore_channel(path: String) => crate::board::ui::board_restore_channel(path).await;
+        board_delete_channel(path: String) => crate::board::ui::board_delete_channel(path).await;
         board_release_task(id: String) => crate::board::ui::board_release_task(id).await;
         board_answer_ask(id: String, option_id: Option<String>, answers: Option<HashMap<String, String>>, deny_secret: Option<bool>) => crate::atoms::asks::board_answer_ask(id, option_id, answers, deny_secret).await.map_err(crate::Fail::from);
         board_ask_plan(session_id: String) => ok(crate::atoms::asks::board_ask_plan(&session_id));

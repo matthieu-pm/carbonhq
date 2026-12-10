@@ -50,7 +50,7 @@ const LATER = "You can add channels from the Atom's panel later.";
  */
 export function boardStep(overview: BoardOverview | undefined, error: string | null, own?: string | null): BoardStep {
   if (overview?.state === "on") {
-    const channels = overview.channels.filter((c) => c.path !== own).map(({ path, shared }) => ({ path, shared }));
+    const channels = overview.channels.filter((c) => c.path !== own && !c.archived).map(({ path, shared }) => ({ path, shared }));
     return channels.length ? { state: "ready", channels } : { state: "empty", notice: `Board has no channels yet. ${LATER}` };
   }
   if (overview?.state === "off") return { state: "unavailable", notice: `Carbon Board is off on this server. ${LATER}` };

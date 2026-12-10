@@ -1,0 +1,522 @@
+//! Deleting a channel. A channel is archived first: read-only and out of every
+//! list for 30 days, then removed for good with its threads, tasks and files.
+//! The log is append-only and a message's ID is its event's index, so removal
+//! rewrites each of the channel's records as a `record.removed` stub at the same
+//! index rather than dropping it. Every later ID and cursor still means what it did.
+use super::engine::{Answer, BoardError, Caller, Engine, Record, State, REMOVED};
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashSet};
+use std::io::Write;
+
+/// How long a channel sits in Archived before it is removed for good.
+pub const ARCHIVE_DAYS: i64 = 30;
+
+/// The time archives expire by. A debug build reads `CARBON_BOARD_DAYS_AHEAD` so the
+/// 30-day expiry can be shown without waiting for it; a release always reads the clock.
+pub fn clock() -> DateTime<Utc> {
+    #[cfg(debug_assertions)]
+    if let Some(days) = std::env::var("CARBON_BOARD_DAYS_AHEAD").ok().and_then(|d| d.parse::<i64>().ok()) {
+        return Utc::now() + chrono::Duration::days(days);
+    }
+    Utc::now()
+}
+
+/// What a channel holds, for the confirm and the event that archives or removes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Contents {
+    pub threads: usize,
+    pub open_tasks: usize,
+    pub files: usize,
+}
+
+impl Contents {
+    pub fn view(&self) -> Value {
+        json!({ "threads": self.threads, "openTasks": self.open_tasks, "files": self.files })
+    }
+}
+
+fn contents(state: &State, path: &str) -> Contents {
+    let live = || state.messages.values().filter(move |m| m.channel == path && !m.deleted);
+    Contents {
+        threads: live().filter(|m| m.re.is_none()).count(),
+        open_tasks: live().filter(|m| m.task.as_ref().is_some_and(|t| !t.finished())).count(),
+        files: live().map(|m| m.attachments.len()).sum(),
+    }
+}
+
+fn owner_only(caller: &Caller, verb: &str) -> Answer<()> {
+    if caller.principal.owner {
+        Ok(())
+    } else {
+        Err(BoardError::forbidden(format!("only the board's owner can {verb} a channel")))
+    }
+}
+
+fn missing(path: &str) -> BoardError {
+    BoardError::not_found("channel_not_found", format!("no channel {path}"))
+}
+
+impl Engine {
+    /// What `path` holds now, or `None` when there is no such channel.
+    pub fn channel_contents(&self, path: &str) -> Option<Contents> {
+        let state = self.lock();
+        state.channels.contains_key(path).then(|| contents(&state, path))
+    }
+
+    /// Moves `path` into Archived, releasing every open claim in it in the same write:
+    /// a worker can't finish what it can no longer write.
+    pub fn archive_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
+        owner_only(caller, "archive")?;
+        let mut state = self.lock();
+        let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
+        if channel.archived.is_some() {
+            return Err(BoardError::conflict("channel_archived", format!("{path} is archived already")));
+        }
+        let held = contents(&state, path);
+        let purge_at = (clock() + chrono::Duration::days(ARCHIVE_DAYS)).to_rfc3339_opts(SecondsFormat::Millis, true);
+        let mut events: Vec<_> = self.seen(&state, caller).into_iter().collect();
+        let mut released: Vec<_> = state
+            .messages
+            .values()
+            .filter(|m| m.channel == path && !m.deleted)
+            .filter_map(|m| m.task.as_ref().filter(|t| t.state == "claimed").map(|t| (m.id, m.thread.clone(), t.epoch)))
+            .collect();
+        released.sort();
+        for (id, thread, epoch) in &released {
+            events.push(("task.released".into(), json!({ "id": id, "thread": thread, "epoch": epoch, "by": caller.author(), "reason": "channel archived" }), None));
+        }
+        let mut payload = json!({ "channel": path, "by": caller.author(), "purgeAt": purge_at });
+        payload.as_object_mut().unwrap().extend(held.view().as_object().unwrap().clone());
+        events.push(("channel.archived".into(), payload, None));
+        self.append(&mut state, events)?;
+        Ok(json!({
+            "channel": super::engine::channel_view(&state.channels[path]),
+            "contents": held.view(),
+            "released": released.iter().map(|(id, ..)| id.to_string()).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// Brings `path` back from Archived with everything it held. Released claims stay released.
+    pub fn restore_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
+        owner_only(caller, "restore")?;
+        let mut state = self.lock();
+        let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
+        if channel.archived.is_none() {
+            return Err(BoardError::conflict("channel_not_archived", format!("{path} isn't archived")));
+        }
+        let mut events: Vec<_> = self.seen(&state, caller).into_iter().collect();
+        events.push(("channel.restored".into(), json!({ "channel": path, "by": caller.author() }), None));
+        self.append(&mut state, events)?;
+        Ok(json!({ "channel": super::engine::channel_view(&state.channels[path]), "contents": contents(&state, path).view() }))
+    }
+
+    /// Removes an archived channel for good. One still in use is archived first, so
+    /// nothing goes without the 30 days to change one's mind but an explicit Delete now.
+    pub fn delete_channel(&self, caller: &Caller, path: &str) -> Answer<Value> {
+        owner_only(caller, "delete")?;
+        let mut state = self.lock();
+        let channel = state.channels.get(path).ok_or_else(|| missing(path))?;
+        if channel.archived.is_none() {
+            return Err(BoardError::conflict("channel_not_archived", format!("{path} isn't archived. Archive it first; it is removed for good after {ARCHIVE_DAYS} days, or at once with delete.")));
+        }
+        let by = caller.author();
+        self.remove(&mut state, path, by, "deleted")
+    }
+
+    /// Removes every archived channel whose 30 days ran out, answering their paths.
+    /// Called on the lease sweep's beat.
+    pub fn expire_archives(&self) -> Vec<String> {
+        self.expire_at(clock())
+    }
+
+    fn expire_at(&self, now: DateTime<Utc>) -> Vec<String> {
+        let mut state = self.lock();
+        let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let due: Vec<String> = state
+            .channels
+            .values()
+            .filter(|c| c.archived.as_ref().is_some_and(|a| a.purge_at.as_str() <= at.as_str()))
+            .map(|c| c.path.clone())
+            .collect();
+        let mut removed = vec![];
+        for path in due {
+            let by = json!({ "actor": null, "principal": null, "profile": null });
+            match self.remove(&mut state, &path, by, "expired") {
+                Ok(_) => removed.push(path),
+                Err(e) => eprintln!("[board] removing archived {path}: {e}"),
+            }
+        }
+        removed
+    }
+
+    /// Records the deletion, then makes it so: the files go, then the records. A crash
+    /// between them is finished on the next open, since `channel.deleted` landed first.
+    fn remove(&self, state: &mut State, path: &str, by: Value, reason: &str) -> Answer<Value> {
+        let held = contents(state, path);
+        let mut payload = json!({ "channel": path, "by": by, "reason": reason });
+        payload.as_object_mut().unwrap().extend(held.view().as_object().unwrap().clone());
+        self.append(state, vec![("channel.deleted".into(), payload, None)])?;
+        self.finish_deletions(state)?;
+        Ok(json!({ "channel": path, "removed": held.view() }))
+    }
+
+    /// Rewrites the records of every deleted channel still on disk as stubs, and deletes
+    /// their files. Does nothing when no deletion is pending.
+    pub(super) fn finish_deletions(&self, state: &mut State) -> Answer<()> {
+        let doomed = doomed(state);
+        if doomed.is_empty() {
+            return Ok(());
+        }
+        // A file another surviving post carries stays.
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        let mut kept: HashSet<String> = HashSet::new();
+        for r in &state.records {
+            if r.kind != "message.posted" {
+                continue;
+            }
+            let ids = r.payload["attachments"].as_array().into_iter().flatten().filter_map(|a| a["id"].as_str().map(str::to_owned));
+            if doomed.contains(&r.index) {
+                files.extend(ids);
+            } else {
+                kept.extend(ids);
+            }
+        }
+        let dir = self.dir.join("attachments");
+        for id in files.iter().filter(|id| !kept.contains(*id) && self.attachment_meta(id).is_some()) {
+            for p in [dir.join(id), dir.join(format!("{id}.json")), super::ui::preview_path(&dir.join(id))] {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        let records: Vec<Record> = state
+            .records
+            .iter()
+            .map(|r| match doomed.contains(&r.index) {
+                true => Record { index: r.index, kind: REMOVED.into(), created_at: r.created_at.clone(), payload: json!({}), key: None, last: r.last },
+                false => r.clone(),
+            })
+            .collect();
+        let file = self.rewrite(&records).map_err(|e| BoardError::new(503, "unavailable", format!("Carbon Board could not rewrite its log: {e}")))?;
+        let config = state.config.clone();
+        *state = Engine::refold(records, config, Some(file));
+        self.changed([]);
+        Ok(())
+    }
+
+    /// Replaces the log whole by temp file and rename, and answers it reopened for appends.
+    fn rewrite(&self, records: &[Record]) -> std::io::Result<std::fs::File> {
+        let path = self.dir.join("log.jsonl");
+        let tmp = self.dir.join("log.jsonl.rewrite");
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut out = std::io::BufWriter::new(options.open(&tmp)?);
+            for r in records {
+                serde_json::to_writer(&mut out, r)?;
+                out.write_all(b"\n")?;
+            }
+            out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
+        std::fs::rename(&tmp, &path)?;
+        std::fs::File::open(&self.dir)?.sync_all()?;
+        std::fs::OpenOptions::new().append(true).open(&path)
+    }
+}
+
+/// The indexes of records a pending deletion still has to remove: each deleted
+/// channel's messages from before its deletion, every event on them, and the
+/// channel's `channel.created`. Its archive, restore and deletion records stay,
+/// as the log's account of what happened.
+fn doomed(state: &State) -> HashSet<u64> {
+    let mut out = HashSet::new();
+    for (path, at) in &state.deletions {
+        for m in state.messages.values().filter(|m| m.channel == *path && m.id < *at) {
+            out.extend(state.history.get(&m.id).into_iter().flatten().copied());
+        }
+        out.extend(state.records.iter().filter(|r| r.index < *at && r.kind == "channel.created" && r.payload["channel"] == json!(path)).map(|r| r.index));
+    }
+    out
+}
+
+/// Refuses to resume anything on a channel that sits in Archived.
+pub(crate) fn refuse_archived(channel: &str) -> anyhow::Result<()> {
+    if super::engine().is_some_and(|engine| engine.lock().archived(channel)) {
+        anyhow::bail!("{channel} is archived on Board. Restore it first.");
+    }
+    Ok(())
+}
+
+/// The Atom whose own channel `path` is, if any. Such a channel goes only with its Atom.
+async fn atom_owning(path: &str) -> Option<crate::atoms::board::Named> {
+    crate::atoms::board::roster()
+        .await
+        .into_iter()
+        .find(|a| a.channel.as_deref() == Some(path))
+        .map(|a| crate::atoms::board::Named { id: a.id, name: a.name })
+}
+
+fn engine() -> Answer<std::sync::Arc<Engine>> {
+    super::engine().ok_or_else(|| BoardError::new(503, "unavailable", "Carbon Board is unavailable. Check the Carbon server log."))
+}
+
+fn unavailable(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+/// Automations triggered by `path`: the enabled ones, and the ones its archiving paused.
+async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Vec<crate::automations::ChannelUser>) {
+    let all: Vec<_> = crate::automations::board_triggered().await.into_iter().filter(|a| a.channel == path).collect();
+    let paused = all.iter().filter(|a| !a.enabled && a.paused_for.as_ref().is_some_and(|p| p.channel == path)).cloned().collect();
+    (all.into_iter().filter(|a| a.enabled).collect(), paused)
+}
+
+/// What deleting `path` would take with it, for the confirm: its contents, the Atoms
+/// following it and the automations and routines it triggers. Archived, it also names
+/// those archiving stopped, which Restore offers back.
+pub(crate) async fn impact(engine: &Engine, path: &str) -> Answer<Value> {
+    let held = engine.channel_contents(path).ok_or_else(|| missing(path))?;
+    let archived = super::engine::channel_view(&engine.lock().channels[path])["archived"].clone();
+    let users = crate::atoms::channel_users(path).await;
+    let (automations, paused) = automations_on(path).await;
+    Ok(json!({
+        "channel": path,
+        "archived": archived,
+        "atom": atom_owning(path).await,
+        "contents": held.view(),
+        "followers": users.followers,
+        "automations": automations,
+        "routines": users.routines,
+        "unfollowed": users.unfollowed,
+        "pausedAutomations": paused,
+        "pausedRoutines": users.paused_routines,
+    }))
+}
+
+/// Archives `path` and stops what depends on it: Atoms stop following it and its
+/// automations and routines pause, each keeping a note that says why.
+pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    if let Some(atom) = atom_owning(path).await {
+        return Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name)));
+    }
+    archive_unchecked(engine, caller, path).await
+}
+
+/// Archives an Atom's channel as its Atom is deleted.
+pub(crate) async fn archive_as_owner(path: &str) -> Answer<Value> {
+    let engine = engine()?;
+    archive_unchecked(&engine, &Caller::new(engine.owner.clone(), None), path).await
+}
+
+async fn archive_unchecked(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    let mut out = engine.archive_channel(caller, path)?;
+    let mut problems = vec![];
+    match crate::atoms::release_channel(path).await {
+        Ok(users) => {
+            out["unfollowed"] = json!(users.unfollowed);
+            out["pausedRoutines"] = json!(users.paused_routines);
+        }
+        Err(e) => problems.push(unavailable(e)),
+    }
+    match crate::automations::pause_for_channel(path).await {
+        Ok(paused) => out["pausedAutomations"] = json!(paused),
+        Err(e) => problems.push(unavailable(e)),
+    }
+    if !problems.is_empty() {
+        out["problems"] = json!(problems);
+    }
+    Ok(out)
+}
+
+/// Restores `path` whole. What archiving stopped stays stopped; the answer names it
+/// so the caller can offer Follow again and Resume.
+pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    let mut out = engine.restore_channel(caller, path)?;
+    let users = crate::atoms::channel_users(path).await;
+    out["unfollowed"] = json!(users.unfollowed);
+    out["pausedRoutines"] = json!(users.paused_routines);
+    out["pausedAutomations"] = json!(automations_on(path).await.1);
+    Ok(out)
+}
+
+/// Removes an archived channel for good.
+pub(crate) async fn delete(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    let out = engine.delete_channel(caller, path)?;
+    forget(path).await;
+    Ok(out)
+}
+
+/// Drops the Follow again notes of a channel that is gone. Paused automations and
+/// routines keep theirs, since they still say why each stopped.
+pub(crate) async fn forget(path: &str) {
+    if let Err(e) = crate::atoms::forget_channel(path).await {
+        eprintln!("[board] forgetting follows of {path}: {e:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::engine::{Caller, Engine, Filters, REMOVED};
+    use super::super::scratch::{self, owner};
+    use super::*;
+    use crate::board::access::Principal;
+
+    fn guest() -> Caller {
+        Caller::new(Principal { id: "local:user:guest-bo".into(), handle: "guest-bo".into(), name: "Bo".into(), owner: false }, None)
+    }
+
+    #[test]
+    fn an_archived_channel_reads_only_and_leaves_every_list() {
+        let b = scratch::open();
+        let me = b.user();
+        let root = b.say("old", "Release notes");
+        b.say("live", "Still here");
+        let archived = b.engine.archive_channel(&me, "old").unwrap();
+        assert_eq!(archived["contents"], json!({ "threads": 1, "openTasks": 0, "files": 0 }));
+        assert!(archived["channel"]["archived"]["purgeAt"].as_str().is_some());
+
+        let listed = b.engine.channels(&me, None, None, 100, false);
+        assert_eq!(listed["channels"].as_array().unwrap().iter().map(|c| c["path"].as_str().unwrap()).collect::<Vec<_>>(), ["live"]);
+        let archive = b.engine.channels(&me, None, None, 100, true);
+        assert_eq!(archive["channels"][0]["path"], "old");
+        let found = b.engine.threads(&me, &Filters { text: Some("release".into()), ..Default::default() }, None, None, 50).unwrap();
+        assert!(found["threads"].as_array().unwrap().is_empty(), "search leaves it out");
+        let named = b.engine.threads(&me, &Filters { channel: Some("old".into()), ..Default::default() }, None, None, 50).unwrap();
+        assert_eq!(named["threads"].as_array().unwrap().len(), 1, "a read naming it still finds it");
+        assert!(b.engine.thread(&me, &root, None, None).is_ok());
+
+        for refused in [
+            b.engine.post(&me, &json!({ "channel": "old", "text": "more" })),
+            b.engine.post(&me, &json!({ "re": root, "text": "reply" })),
+            b.engine.react(&me, &root, &json!({ "emoji": "+1" })),
+            b.engine.create_task(&me, &json!({ "channel": "old", "text": "task" })),
+        ] {
+            assert_eq!(refused.unwrap_err().code, "channel_archived");
+        }
+        assert_eq!(b.engine.create_channel(&me, "old").unwrap_err().code, "channel_archived");
+        assert_eq!(b.engine.create_private_channel(&me, "old").unwrap_err().code, "channel_archived");
+    }
+
+    #[test]
+    fn archiving_releases_claims_and_restore_brings_everything_back() {
+        let b = scratch::open();
+        let me = b.user();
+        let task = b.engine.create_task(&me, &json!({ "channel": "work", "text": "Ship it" })).unwrap()["task"]["id"].as_str().unwrap().to_owned();
+        b.engine.claim(&me, &task, &json!({})).unwrap();
+        let archived = b.engine.archive_channel(&me, "work").unwrap();
+        assert_eq!(archived["released"], json!([task]));
+        assert_eq!(archived["contents"]["openTasks"], 1);
+        let state = b.engine.lock();
+        let t = state.messages[&task.parse::<u64>().unwrap()].task.clone().unwrap();
+        assert_eq!((t.state.as_str(), t.claim.is_none()), ("ready", true));
+        drop(state);
+        assert_eq!(b.engine.claim(&me, &task, &json!({})).unwrap_err().code, "channel_archived");
+        let claimed = block_on(b.engine.claim_ready(&me, &json!({ "channel": "work" }))).unwrap();
+        assert!(claimed["task"].is_null(), "no worker claims in Archived");
+
+        assert_eq!(b.engine.restore_channel(&me, "work").unwrap()["channel"]["archived"], Value::Null);
+        assert!(b.engine.claim(&me, &task, &json!({})).is_ok(), "restored whole, task included");
+        assert_eq!(b.engine.restore_channel(&me, "work").unwrap_err().code, "channel_not_archived");
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn only_the_owner_archives_restores_or_deletes() {
+        let b = scratch::open();
+        b.say("old", "hi");
+        assert_eq!(b.engine.archive_channel(&guest(), "old").unwrap_err().status, 403);
+        let agent = Caller::new(owner(), Some("buildie".into()));
+        assert!(b.engine.archive_channel(&agent, "old").is_ok(), "an Atom acts for the owner");
+        assert_eq!(b.engine.restore_channel(&guest(), "old").unwrap_err().status, 403);
+        assert_eq!(b.engine.delete_channel(&guest(), "old").unwrap_err().status, 403);
+        assert_eq!(b.engine.archive_channel(&b.user(), "nope").unwrap_err().code, "channel_not_found");
+    }
+
+    #[test]
+    fn delete_needs_an_archived_channel_and_removes_it_for_good() {
+        let b = scratch::open();
+        let me = b.user();
+        let file = b.engine.upload(&me, b"diagram", Some("d.png"), Some("image/png")).unwrap()["attachment"]["id"].as_str().unwrap().to_owned();
+        let root = b.post(json!({ "channel": "old", "text": "Plan with secrets", "attachments": [file] }));
+        b.post(json!({ "re": root, "text": "A reply" }));
+        b.engine.create_task(&me, &json!({ "channel": "old", "text": "Open task" })).unwrap();
+        let kept = b.say("live", "Stays");
+        assert_eq!(b.engine.delete_channel(&me, "old").unwrap_err().code, "channel_not_archived");
+        b.engine.archive_channel(&me, "old").unwrap();
+        let head = b.engine.head();
+        let removed = b.engine.delete_channel(&me, "old").unwrap();
+        assert_eq!(removed["removed"], json!({ "threads": 2, "openTasks": 1, "files": 1 }));
+
+        let state = b.engine.lock();
+        assert!(!state.channels.contains_key("old"));
+        assert!(state.messages.values().all(|m| m.channel != "old"));
+        assert_eq!(state.head(), head + 1, "indexes stay where they were");
+        assert_eq!(state.messages[&kept.parse::<u64>().unwrap()].text, "Stays");
+        let kinds: Vec<&str> = state.records.iter().map(|r| r.kind.as_str()).collect();
+        assert!(kinds.contains(&"channel.archived") && kinds.contains(&"channel.deleted"), "the log records it");
+        drop(state);
+        assert!(b.engine.attachment_path(&file).is_none(), "its files go too");
+        let log = std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap();
+        assert!(!log.contains("secrets") && !log.contains("A reply"), "nothing it said stays on disk");
+        assert!(log.contains(REMOVED));
+
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        let state = reopened.lock();
+        assert!(!state.channels.contains_key("old"));
+        assert_eq!(state.head(), head + 1);
+        drop(state);
+        // The path is free again, and a new channel there starts empty.
+        let again = reopened.post(&me, &json!({ "channel": "old", "text": "fresh" })).unwrap();
+        assert_eq!(reopened.lock().messages.values().filter(|m| m.channel == "old").count(), 1, "{again}");
+    }
+
+    #[test]
+    fn a_file_another_channel_carries_survives_the_delete() {
+        let b = scratch::open();
+        let me = b.user();
+        let file = b.engine.upload(&me, b"shared", Some("s.txt"), None).unwrap()["attachment"]["id"].as_str().unwrap().to_owned();
+        b.post(json!({ "channel": "old", "text": "a", "attachments": [file] }));
+        b.post(json!({ "channel": "live", "text": "b", "attachments": [file] }));
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.delete_channel(&me, "old").unwrap();
+        assert!(b.engine.attachment_path(&file).is_some());
+    }
+
+    #[test]
+    fn archives_expire_after_thirty_days() {
+        let b = scratch::open();
+        let me = b.user();
+        b.say("old", "bye");
+        b.say("newer", "later");
+        b.engine.archive_channel(&me, "old").unwrap();
+        assert!(b.engine.expire_at(Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1)).is_empty());
+        let purge_at = b.engine.lock().channels["old"].archived.clone().unwrap().purge_at;
+        let due: DateTime<Utc> = purge_at.parse::<DateTime<Utc>>().unwrap() + chrono::Duration::seconds(1);
+        assert_eq!(b.engine.expire_at(due), ["old"]);
+        assert_eq!(b.engine.lock().records.last().unwrap().payload["reason"], "expired");
+        b.engine.archive_channel(&me, "newer").unwrap();
+        assert!(b.engine.expire_at(Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1)).is_empty());
+        let state = b.engine.lock();
+        assert!(!state.channels.contains_key("old") && state.archived("newer"));
+    }
+
+    #[test]
+    fn a_delete_cut_short_is_finished_on_the_next_open() {
+        let b = scratch::open();
+        let me = b.user();
+        b.say("old", "gone soon");
+        b.engine.archive_channel(&me, "old").unwrap();
+        // The deletion's record landed and the server went down before the rewrite.
+        {
+            let mut state = b.engine.lock();
+            b.engine.append(&mut state, vec![("channel.deleted".into(), json!({ "channel": "old", "by": me.author(), "reason": "deleted" }), None)]).unwrap();
+        }
+        assert!(std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap().contains("gone soon"));
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        assert!(reopened.lock().messages.values().all(|m| m.channel != "old"));
+        assert!(!std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap().contains("gone soon"));
+    }
+}

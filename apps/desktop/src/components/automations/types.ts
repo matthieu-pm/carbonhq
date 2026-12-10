@@ -61,6 +61,8 @@ export type Automation = {
   nextRun: string | null;
   board?: BoardState | null;
   live?: BoardLive | null;
+  /** The Board channel whose archiving paused it, until it is resumed or edited. */
+  pausedFor?: { channel: string; at: string } | null;
 };
 
 export type RunBoard = {
@@ -117,6 +119,11 @@ export const blankBoardTrigger = (): BoardTrigger => ({
 });
 
 /** One line saying what starts the runs. */
+/** The note on an automation or routine Board paused by archiving its channel. */
+export function pausedNote(channel: string) {
+  return `Paused when Board archived ${channel}`;
+}
+
 export function boardCadence(trigger: BoardTrigger) {
   const labels = trigger.labels.length ? ` labelled ${trigger.labels.join(", ")}` : "";
   if (trigger.mode === "worker") return `Tasks in ${trigger.channel}${labels}`;

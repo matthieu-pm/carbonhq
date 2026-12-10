@@ -67,6 +67,7 @@ export type BoardChannel = {
   readers: string[];          // besides the owner
   unread: number;             // unread roots + replies
   followers: string[];        // Atom ids that wake on mentions here
+  archived?: { at: string; purgeAt: string }; // in Archived: read-only, removed for good at purgeAt
 };
 
 export type BoardOverview = {
@@ -80,3 +81,19 @@ export type BoardFeed = { posts: BoardPost[]; before?: string; lastRead?: string
 export type BoardThread = { root: BoardPost; replies: BoardPost[] };
 export type BoardInboxRow = { root: BoardPost; latest?: BoardPost };
 export type BoardThreadCard = { root: BoardPost; latest: BoardPost[]; hidden: number };
+
+/** Who a channel's delete reaches: `board_channel_impact`. */
+export type BoardNamed = { id: string; name: string };
+export type BoardChannelRoutine = { atomId: string; atomName: string; id: string; name: string };
+export type BoardChannelImpact = {
+  channel: string;
+  archived: { at: string; by: unknown; purgeAt: string } | null;
+  atom: BoardNamed | null;        // set for an Atom's own channel, which has no Delete
+  contents: { threads: number; openTasks: number; files: number };
+  followers: BoardNamed[];        // Atoms that follow it now
+  automations: BoardNamed[];      // enabled automations it triggers
+  routines: BoardChannelRoutine[];
+  unfollowed: BoardNamed[];       // Atoms archiving stopped, offered Follow again
+  pausedAutomations: BoardNamed[];
+  pausedRoutines: BoardChannelRoutine[];
+};

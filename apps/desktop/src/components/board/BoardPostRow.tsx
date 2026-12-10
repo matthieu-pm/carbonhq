@@ -119,7 +119,7 @@ function BoardChip({ link, onLink }: { link: BoardPost["links"][number]; onLink?
   return <button type="button" {...OPENS_TAB} className="board-chip" onClick={() => onLink(link)}><Icon />{link.label}</button>;
 }
 
-export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onMakeTask, onReact, selected, children, defaultActionsOpen }: {
+export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onMakeTask, onReact, selected, children, defaultActionsOpen, readOnly }: {
   post: BoardPost;
   mentions?: readonly BoardMention[];
   onLink?: (link: BoardLink) => void;
@@ -130,6 +130,8 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   selected?: boolean;
   children?: ReactNode;
   defaultActionsOpen?: boolean;
+  /** An archived channel: the thread opens to read, never to answer. */
+  readOnly?: boolean;
 }) {
   const [error, setError] = useState("");
   const [reacting, setReacting] = useState<string | null>(null);
@@ -193,7 +195,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
             ))}
           </DropdownMenuContent>
         </DropdownMenu>}
-        {onReply && <Button type="button" variant="ghost" size="sm" onClick={onReply}><MsgWriting />{post.settled ? "Open thread" : "Reply"}</Button>}
+        {onReply && <Button type="button" variant="ghost" size="sm" onClick={onReply}><MsgWriting />{post.settled || readOnly ? "Open thread" : "Reply"}</Button>}
         {onWake && <HeaderIconButton label="Wake an Atom" onClick={onWake}><AtSign /></HeaderIconButton>}
         {onMakeTask && !post.task && <HeaderIconButton label="Make a task" onClick={() => void makeTask()} disabled={makingTask}><ClipboardCheckGlyph18 /></HeaderIconButton>}
         <DropdownMenu>

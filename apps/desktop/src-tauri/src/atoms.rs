@@ -97,6 +97,19 @@ pub(crate) struct AtomBoard {
     /// and take everything.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     follow_from: BTreeMap<String, FollowFrom>,
+    /// Follows Board took away when it archived their channel. Each stays as a note
+    /// offering Follow again, until the user follows or unfollows that channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unfollowed: Vec<Unfollowed>,
+}
+
+/// A follow dropped because its channel was archived, with the mode to restore.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Unfollowed {
+    channel: String,
+    mode: BoardFollowMode,
+    at: Instant,
 }
 
 /// A point on Carbon Board's log: messages after `after` are new to a follow.
@@ -124,7 +137,7 @@ fn yes() -> bool {
 
 impl Default for AtomBoard {
     fn default() -> Self {
-        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_from: BTreeMap::new() }
+        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_from: BTreeMap::new(), unfollowed: Vec::new() }
     }
 }
 
@@ -135,16 +148,29 @@ impl AtomBoard {
 
     fn set_follow(&mut self, channel: String, follow: bool) -> Result<()> {
         ensure!(self.channel.as_deref() != Some(channel.as_str()), "That is this Atom's own channel.");
+        // Either answer settles a follow archiving took away, so its note goes.
+        let dropped = self.unfollowed.iter().position(|u| u.channel == channel).map(|i| self.unfollowed.remove(i));
         if !follow {
             self.follows.retain(|c| c != &channel);
             self.follow_modes.remove(&channel);
             self.follow_from.remove(&channel);
         } else if self.follow_mode(&channel).is_none() {
             ensure!(self.follows.len() < 20, "An Atom follows 20 channels at most.");
-            self.follow_modes.insert(channel.clone(), BoardFollowMode::All);
+            self.follow_modes.insert(channel.clone(), dropped.map_or(BoardFollowMode::All, |u| u.mode));
             self.follows.push(channel);
         }
         Ok(())
+    }
+
+    /// Drops the follow of an archived `channel`, keeping a note to follow it again.
+    fn drop_archived(&mut self, channel: &str, at: Instant) -> bool {
+        let Some(mode) = self.follow_mode(channel) else { return false };
+        self.follows.retain(|c| c != channel);
+        self.follow_modes.remove(channel);
+        self.follow_from.remove(channel);
+        self.unfollowed.retain(|u| u.channel != channel);
+        self.unfollowed.push(Unfollowed { channel: channel.to_owned(), mode, at });
+        true
     }
 
     /// Marks where on the log the follow of `channel` began. Called as it is
@@ -224,6 +250,9 @@ struct Routine {
     check_hash: Option<String>,
     #[serde(default)]
     last: Option<RoutineRun>,
+    /// The Board channel whose archiving paused it. Cleared by resuming or editing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_for: Option<crate::automations::ChannelPause>,
 }
 
 /// Builds before the SHA-256 saved a number here. Anything but a string reads
@@ -1099,10 +1128,12 @@ pub(crate) async fn set_look(id: String, look: String) -> Result<(), Fail> {
         .await?)
 }
 
-/// Deletes the Atom, its chat and its folder. Sessions it started stay.
+/// Deletes the Atom, its chat and its folder, and archives its Board channel,
+/// which then goes after 30 days like any other. Sessions it started stay.
 pub(crate) async fn delete(id: String) -> Result<(), Fail> {
     let service = service()?;
     let atom = service.atom(&id).await?;
+    let channel = board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned);
     // First, or the delete takes every hidden session it started with it.
     store::detach_children(&atom.session_id).await?;
     session::manager().delete(&atom.session_id).await?;
@@ -1117,7 +1148,96 @@ pub(crate) async fn delete(id: String) -> Result<(), Fail> {
         let _ = tokio::fs::remove_dir_all(folder).await;
     }
     write_roster(service).await?;
+    if let Some(channel) = channel {
+        if let Err(e) = crate::board::archive::archive_as_owner(&channel).await {
+            eprintln!("[atoms] archiving {channel}: {e:#}");
+        }
+    }
     Ok(())
+}
+
+/// One Atom or routine named in a channel's delete confirm.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelRoutine {
+    pub atom_id: String,
+    pub atom_name: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// Who uses a Board channel: Atoms that follow it and Board-triggered routines
+/// on it, and those archiving took it from, still waiting on Follow again or Resume.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelUsers {
+    pub followers: Vec<board::Named>,
+    pub routines: Vec<ChannelRoutine>,
+    pub unfollowed: Vec<board::Named>,
+    pub paused_routines: Vec<ChannelRoutine>,
+}
+
+pub(crate) async fn channel_users(channel: &str) -> ChannelUsers {
+    let Ok(service) = service() else { return ChannelUsers::default() };
+    let atoms = service.state.lock().await.atoms.clone();
+    let mut out = ChannelUsers::default();
+    for atom in &atoms {
+        let (name, _) = read_identity(&service.folder(&atom.id), &atom.name).await;
+        let named = || board::Named { id: atom.id.clone(), name: name.clone() };
+        if atom.board.follow_mode(channel).is_some() {
+            out.followers.push(named());
+        }
+        if atom.board.unfollowed.iter().any(|u| u.channel == channel) {
+            out.unfollowed.push(named());
+        }
+        for r in atom.routines.iter().filter(|r| r.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+            let row = ChannelRoutine { atom_id: atom.id.clone(), atom_name: name.clone(), id: r.id.clone(), name: r.spec.name.clone() };
+            if r.enabled {
+                out.routines.push(row);
+            } else if r.paused_for.as_ref().is_some_and(|p| p.channel == channel) {
+                out.paused_routines.push(row);
+            }
+        }
+    }
+    out
+}
+
+/// Takes an archived channel out of every Atom's follows and pauses every routine
+/// it triggers, each with a note saying why. Answers what it changed.
+pub(crate) async fn release_channel(channel: &str) -> Result<ChannelUsers> {
+    let Ok(service) = service() else { return Ok(ChannelUsers::default()) };
+    let before = channel_users(channel).await;
+    let now = Utc::now();
+    service
+        .update(|s| {
+            for atom in &mut s.atoms {
+                atom.board.drop_archived(channel, now);
+                for r in atom.routines.iter_mut().filter(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+                    r.enabled = false;
+                    r.paused_for = Some(crate::automations::ChannelPause { channel: channel.to_owned(), at: now });
+                }
+            }
+            Ok(())
+        })
+        .await?;
+    board::reconcile();
+    Ok(ChannelUsers { unfollowed: before.followers, paused_routines: before.routines, ..Default::default() })
+}
+
+/// Drops notes about a channel removed for good: there is nothing left to follow again.
+pub(crate) async fn forget_channel(channel: &str) -> Result<()> {
+    let Ok(service) = service() else { return Ok(()) };
+    if channel_users(channel).await.unfollowed.is_empty() {
+        return Ok(());
+    }
+    service
+        .update(|s| {
+            for atom in &mut s.atoms {
+                atom.board.unfollowed.retain(|u| u.channel != channel);
+            }
+            Ok(())
+        })
+        .await
 }
 
 /// Starts a new chat for the Atom, optionally on another agent. Its folder,
@@ -1290,6 +1410,7 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
     let next = match spec.board.take() {
         Some(trigger) => {
             let trigger = trigger.normalized()?;
+            crate::board::archive::refuse_archived(&trigger.channel)?;
             if trigger.mode == Mode::Worker {
                 return Err(anyhow!("A routine wakes the Atom on messages. Claiming tasks is an automation's worker mode.").into());
             }
@@ -1314,6 +1435,7 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
                     r.next_run = next;
                 }
                 r.spec = spec;
+                r.paused_for = None;
                 return Ok(id);
             }
             let id = Uuid::now_v7().to_string();
@@ -1324,6 +1446,7 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
                 next_run: next,
                 check_hash: None,
                 last: None,
+                paused_for: None,
             });
             Ok(id)
         })
@@ -1339,6 +1462,12 @@ pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> R
             let r = routine_mut(s, &atom, &id)?;
             if enabled && !r.enabled && r.spec.board.is_none() {
                 r.next_run = r.spec.schedule.next(now)?;
+            }
+            if enabled {
+                if let Some(trigger) = &r.spec.board {
+                    crate::board::archive::refuse_archived(&trigger.channel)?;
+                }
+                r.paused_for = None;
             }
             r.enabled = enabled;
             Ok(())
@@ -1378,6 +1507,9 @@ pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> 
 /// Adds or removes a channel whose messages can wake the Atom.
 pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
     let channel = board::normalize_channel(&channel)?;
+    if follow {
+        crate::board::archive::refuse_archived(&channel)?;
+    }
     service()?
         .update(|s| {
             let atom = &mut atom_mut(s, &id)?.board;
