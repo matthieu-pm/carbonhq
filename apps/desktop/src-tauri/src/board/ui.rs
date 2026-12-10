@@ -213,6 +213,7 @@ struct View<'a> {
     metadata: &'a Metadata,
     runs: HashMap<u64, Vec<&'a BoardRun>>,
     dependents: HashMap<u64, Vec<u64>>,
+    owner: super::profile::Profile,
 }
 
 impl<'a> View<'a> {
@@ -253,6 +254,7 @@ impl<'a> View<'a> {
             metadata,
             runs,
             dependents,
+            owner: engine.owner_profile(),
         })
     }
 
@@ -267,15 +269,16 @@ impl<'a> View<'a> {
         let handle = id.rsplit(':').next().unwrap_or(id);
         let handle = actor.map(|a| a.handle.as_str()).unwrap_or(handle);
         let name = actor.map(|a| a.name.as_str()).unwrap_or(handle);
+        // A profile acting for the owner names them as their profile does, once one is set.
         let via = actor
             .and_then(|a| a.via.as_ref()?.get("name")?.as_str())
-            .map(str::to_owned);
+            .map(|via| match principal == owner.id && !self.owner.name.is_empty() {
+                true => self.owner.name.clone(),
+                false => via.to_owned(),
+            });
         let (kind, id, name) = if id == owner.id {
-            (
-                AuthorKind::Owner,
-                owner.handle.as_str(),
-                owner.name.as_str(),
-            )
+            let name = if self.owner.name.is_empty() { &owner.name } else { &self.owner.name };
+            (AuthorKind::Owner, owner.handle.as_str(), name.as_str())
         } else if principal == owner.id && profile == PROFILE {
             (AuthorKind::Carbon, PROFILE, "Carbon")
         } else if let Some(atom) = self
@@ -597,7 +600,12 @@ impl<'a> View<'a> {
             inbox += usize::from(self.inbox_activity(root).is_some_and(|(unread, _)| unread));
             threads += usize::from(self.participates(root));
         }
-        json!({ "state": "on", "channels": channels, "counts": { "inbox": inbox, "threads": threads, "mentions": mentions, "tasks": tasks } })
+        json!({
+            "state": "on",
+            "owner": super::profile::owner_view(&self.engine.owner, &self.owner),
+            "channels": channels,
+            "counts": { "inbox": inbox, "threads": threads, "mentions": mentions, "tasks": tasks },
+        })
     }
 
     fn feed(&self, channel: &str, before: Option<&str>, limit: Option<usize>) -> Result<Value> {
@@ -959,8 +967,11 @@ fn with_view<T>(
 /// Gives the sidebar its channels and counts in a single Board snapshot.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_overview() -> Result<Value, Fail> {
-    let empty = |state| json!({ "state": state, "channels": [], "counts": { "inbox": 0, "threads": 0, "mentions": 0, "tasks": 0 } });
+    let empty = |state, owner| json!({ "state": state, "owner": owner, "channels": [], "counts": { "inbox": 0, "threads": 0, "mentions": 0, "tasks": 0 } });
     let Some(engine) = super::engine() else {
+        // No board, so no saved profile to read: the owner as the login names them.
+        let owner = super::profile::owner_view(&Principal::owner(), &Default::default());
+        let empty = |state| empty(state, owner.clone());
         let Some(error) = super::start_error() else {
             return Ok(empty("off"));
         };
@@ -972,11 +983,30 @@ pub(crate) async fn board_overview() -> Result<Value, Fail> {
     match with_view(&engine, &metadata, |view| Ok(view.overview())) {
         Ok(overview) => Ok(overview),
         Err(error) => {
-            let mut overview = empty("error");
+            let mut overview = empty("error", engine.owner_view());
             overview["detail"] = json!(error.to_string());
             Ok(overview)
         }
     }
+}
+
+/// The Board owner's saved profile, `{ name, avatar }`, for Settings to edit.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_owner_profile() -> Result<super::profile::Profile, Fail> {
+    Ok(engine()?.owner_profile())
+}
+
+/// Saves the owner's profile as the owner acting directly, and pushes it to every client.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_owner_profile_set(
+    name: String,
+    avatar: Option<String>,
+) -> Result<super::profile::Profile, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(engine
+        .set_owner_profile(&owner, &json!({ "name": name, "avatar": avatar }))
+        .map_err(anyhow::Error::from)?)
 }
 
 /// Pages older roots into the channel stream without pulling their replies.
@@ -1514,6 +1544,33 @@ mod tests {
         let state = board.engine.lock();
         assert!(!state.channels.contains_key("releases/shared"));
         assert_eq!(state.head(), head);
+    }
+
+    #[test]
+    fn the_overview_and_the_owners_posts_carry_the_owner_profile() {
+        let board = scratch::open();
+        let engine = &board.engine;
+        let owner = board.user();
+        engine.ui_create_channel("news").unwrap();
+        let root = engine.ui_post("news", "Ship it", None, &[]).unwrap();
+        engine.make_task(&root).unwrap();
+        let atom = Caller::new(owner.principal.clone(), Some("buildie".into()));
+        let reply = answer_id(&engine.post(&atom, &json!({ "re": root, "text": "On it" })).unwrap(), "message").unwrap();
+        let metadata = Metadata::default();
+        let read = |id: &str| with_view(engine, &metadata, |view| Ok((view.overview(), json!(view.post(view.message(id)?))))).unwrap();
+
+        let (overview, post) = read(&root);
+        assert_eq!(overview["owner"], json!({ "handle": "ada", "name": "Ada", "avatar": null }));
+        assert_eq!((post["author"]["id"].clone(), post["author"]["name"].clone()), (json!("ada"), json!("Ada")));
+        assert_eq!(read(&reply).1["author"]["via"], "ada");
+
+        let avatar = crate::board::profile::tests::png(64);
+        engine.set_owner_profile(&owner, &json!({ "name": "Ada Byron", "avatar": avatar })).unwrap();
+        let (overview, post) = read(&root);
+        assert_eq!(overview["owner"], json!({ "handle": "ada", "name": "Ada Byron", "avatar": avatar }));
+        assert_eq!(post["author"], json!({ "kind": "owner", "id": "ada", "name": "Ada Byron", "handle": "@ada" }));
+        assert_eq!(post["task"]["createdBy"]["name"], "Ada Byron");
+        assert_eq!(read(&reply).1["author"]["via"], "Ada Byron");
     }
 
     #[tokio::test]

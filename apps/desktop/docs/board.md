@@ -349,6 +349,31 @@ subtree. The hooks refresh at most once per frame. A reconnect refreshes from th
 server when `live_state` arrives, so edits and read positions saved while a
 client was away are picked up together.
 
+## The owner's profile
+
+**The user's name and photo live on the server, so every client shows the same
+ones** ([profile.rs](../src-tauri/src/board/profile.rs), #406). `<home>/board/profile.json`
+holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
+
+- `board_owner_profile` reads it for Settings. `board_owner_profile_set`
+  writes it as the owner acting directly; a guest, an Atom or any profile, and
+  a token narrowed by `x-board-can`, get 403. Over HTTP it is
+  `GET /api/board/owner`, readable with any token, and `POST` with
+  `{ name, avatar }`, held to the same rule.
+- **Checked on the server, not trusted from the app.** The name is trimmed,
+  at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
+  control characters. The avatar must decode to a PNG, by its signature, of at
+  most 512 KB.
+- **`owner: { handle, name, avatar }` rides every overview**, including `off`
+  and `error`, and `GET /api/board/owner`. `name` falls back to the login
+  before a profile is set; the raw profile keeps `""`.
+- The owner's posts, claims and task history carry the profile's name, as does
+  `via` on a post an Atom or Carbon wrote for the owner. The avatar is not put
+  on every post, since it can be half a megabyte: clients take it from the
+  overview. **Handles never change**, so mentions are untouched.
+- A change emits `board_changed { channels: [] }`, so every client refreshes,
+  and saving the same profile again emits nothing.
+
 ## Messages are untrusted input
 
 Each run's prompt is the automation's prompt, then a fixed paragraph saying the

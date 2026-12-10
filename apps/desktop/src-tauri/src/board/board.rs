@@ -15,6 +15,8 @@ pub(crate) mod blocks;
 pub(crate) mod engine;
 #[path = "http.rs"]
 pub(crate) mod http;
+#[path = "profile.rs"]
+pub(crate) mod profile;
 #[path = "refs.rs"]
 pub(crate) mod refs;
 #[path = "trigger.rs"]

@@ -203,6 +203,11 @@ async fn handle(req: Request<Incoming>, engine: &Arc<Engine>, caller: &Caller, p
     match segments.as_slice() {
         ["me"] if get => ok(engine.me(caller)),
         ["me", ..] => hosted("no_inbox", "inbox"),
+        ["owner"] if get => ok(json!({ "owner": engine.owner_view() })),
+        ["owner"] if post => {
+            engine.set_owner_profile(caller, &json_of(req).await?)?;
+            ok(json!({ "owner": engine.owner_view() }))
+        }
         ["channels"] if get => ok(engine.channels(caller, one(&pairs, "prefix"), one(&pairs, "after"), limit(&pairs, 100)?, flag(&pairs, "archived"))),
         // Owner-only. Delete takes an archived channel alone: archive starts its 30 days.
         ["channels", verb @ ("archive" | "restore" | "delete")] if post => {
@@ -433,6 +438,33 @@ mod compat {
             return Err(format!("{}{text}", String::from_utf8_lossy(&out.stderr)));
         }
         serde_json::from_str(&text[text.find('{').unwrap_or(0)..]).map_err(|e| format!("{e}: {text}"))
+    }
+
+    #[tokio::test]
+    async fn the_owner_profile_reads_for_any_token_and_writes_for_the_owner_alone() {
+        let s = serve().await;
+        let (_, guest_token) = s.board.engine.issue(Principal::guest("Grace").unwrap(), "Grace").unwrap();
+        let client = crate::http();
+        let url = format!("{}/owner", s.url);
+        let avatar = crate::board::profile::tests::png(64);
+        let body = json!({ "name": "Ada Byron", "avatar": avatar });
+
+        let refused = [
+            client.post(&url).bearer_auth(&guest_token).json(&body).send().await.unwrap(),
+            client.post(&url).bearer_auth("server-token").header("x-board-profile", "buildie").json(&body).send().await.unwrap(),
+            client.post(&url).bearer_auth("server-token").header("x-board-can", "*=all").json(&body).send().await.unwrap(),
+        ];
+        assert!(refused.iter().all(|r| r.status() == 403));
+        let bad = client.post(&url).bearer_auth("server-token").json(&json!({ "name": "Ada", "avatar": "data:image/gif;base64,R0lG" })).send().await.unwrap();
+        assert_eq!(bad.status(), 400);
+
+        let set = client.post(&url).bearer_auth("server-token").json(&body).send().await.unwrap();
+        assert_eq!(set.status(), 200);
+        let owner = json!({ "owner": { "handle": "ada", "name": "Ada Byron", "avatar": avatar } });
+        assert_eq!(set.json::<Value>().await.unwrap(), owner);
+        let read = client.get(&url).bearer_auth(&guest_token).send().await.unwrap();
+        assert_eq!(read.json::<Value>().await.unwrap(), owner);
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
     }
 
     #[tokio::test]
