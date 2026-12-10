@@ -24,6 +24,9 @@ export default function ProfilePage({ profile, onSave, onClose, rail, navigation
   serverName: string;
 }) {
   const [editing, setEditing] = useState(false);
+  // Counts openings, so a save landing after its dialog was cancelled and
+  // reopened closes nothing: the new dialog holds edits of its own.
+  const opened = useRef(0);
   const editButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -42,7 +45,10 @@ export default function ProfilePage({ profile, onSave, onClose, rail, navigation
     }>
       <main aria-label="Profile" className="relative min-h-0 flex-1 overflow-y-auto">
         <div className="flex justify-end px-3 pt-3 sm:px-5">
-          <Button ref={editButton} type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>
+          <Button ref={editButton} type="button" variant="ghost" size="sm" onClick={() => {
+            opened.current++;
+            setEditing(true);
+          }}>
             <Pencil strokeWidth={1.6} />Edit profile
           </Button>
         </div>
@@ -66,8 +72,9 @@ export default function ProfilePage({ profile, onSave, onClose, rail, navigation
             <DialogDescription>Shown on Board and in every Carbon app using this server.</DialogDescription>
           </DialogHeader>
           {editing && <ProfileEditor profile={profile} onCancel={() => setEditing(false)} onSave={async next => {
+            const opening = opened.current;
             await onSave(next);
-            setEditing(false);
+            if (opened.current === opening) setEditing(false);
           }} />}
         </DialogContent>
       </Dialog>

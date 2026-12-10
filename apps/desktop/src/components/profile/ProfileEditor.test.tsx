@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { UserProfile } from "@/lib/userProfile";
-import { ProfileEditor } from "./ProfilePage";
+import ProfilePage, { ProfileEditor } from "./ProfilePage";
 
 vi.mock("@/lib/transport", async (original) => ({
   ...await original<typeof import("@/lib/transport")>(),
@@ -12,6 +12,7 @@ vi.mock("@/lib/transport", async (original) => ({
   listen: vi.fn(async () => () => {}),
 }));
 
+vi.mock("@/components/profile/ProfileStats", () => ({ default: () => null }));
 const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -66,4 +67,41 @@ it("unlocks editing when a save fails", async () => {
   await act(async () => { host.querySelector("form")!.requestSubmit(); });
   expect(name.disabled).toBe(false);
   expect(host.querySelector("[role=alert]")?.textContent).toContain("offline");
+});
+
+it("keeps a reopened editor and its new draft when an earlier save resolves", async () => {
+  let finish!: () => void;
+  await act(async () => root.render(<ProfilePage profile={{ name: "Ada", avatar: null }}
+    onSave={() => new Promise<void>((done) => { finish = done; })} onClose={() => {}}
+    rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local"
+  />));
+  const open = () => act(async () => button("Edit profile").click());
+  const dialog = () => document.body.querySelector("[role=dialog]");
+  const name = () => dialog()?.querySelector<HTMLInputElement>("input[autocomplete=name]") ?? null;
+  await open();
+  await act(async () => type(name()!, "Bea"));
+  await act(async () => { dialog()!.querySelector("form")!.requestSubmit(); });
+  const cancel = [...dialog()!.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+  await act(async () => cancel.click());
+  expect(dialog()).toBeNull();
+  await open();
+  await act(async () => type(name()!, "Cy"));
+  expect(name()?.value).toBe("Cy");
+  await act(async () => finish());
+  expect(name()?.value).toBe("Cy");
+});
+
+it("closes the dialog whose save landed", async () => {
+  let finish!: () => void;
+  await act(async () => root.render(<ProfilePage profile={{ name: "Ada", avatar: null }}
+    onSave={() => new Promise<void>((done) => { finish = done; })} onClose={() => {}}
+    rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local"
+  />));
+  const dialog = () => document.body.querySelector("[role=dialog]");
+  await act(async () => button("Edit profile").click());
+  await act(async () => type(dialog()!.querySelector<HTMLInputElement>("input[autocomplete=name]")!, "Bea"));
+  await act(async () => { dialog()!.querySelector("form")!.requestSubmit(); });
+  expect(dialog()).not.toBeNull();
+  await act(async () => finish());
+  expect(dialog()).toBeNull();
 });
