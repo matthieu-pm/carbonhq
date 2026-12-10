@@ -12,8 +12,8 @@ import {
 import { HINT_KEYS, Keys } from "./Sidebar";
 import { cx } from "./Window";
 
-/// The right pane, drawn as `RightPanel` draws it: a sheet of its own with a tab row,
-/// and the active tab's body under it. `onSelect` makes the tabs buttons.
+/// The right pane, drawn as `RightPanel` draws it: a sheet of its own, with
+/// the active tab's body in it. `onSelect` makes the tabs buttons.
 export default function Panel({
   tabs,
   active,
@@ -24,8 +24,9 @@ export default function Panel({
   className,
   label,
 }: {
-  tabs: string[];
-  active: string;
+  /// Absent where the tabs sit in the titlebar over the pane, as the app has them now.
+  tabs?: string[];
+  active?: string;
   counts?: Record<string, number>;
   onSelect?: (tab: string) => void;
   children: ReactNode;
@@ -39,7 +40,7 @@ export default function Panel({
       className={cx("relative flex shrink-0 flex-col", className)}
       style={{ width }}
     >
-      <div className="flex h-[34px] shrink-0 items-center gap-0.5 overflow-hidden px-2 pt-1.5">
+      {tabs && <div className="flex h-[34px] shrink-0 items-center gap-0.5 overflow-hidden px-2 pt-1.5">
         <div className="flex h-full min-w-0 items-center gap-0.5">
           {tabs.map((tab) => {
             const Tab = onSelect ? "button" : "span";
@@ -67,7 +68,7 @@ export default function Panel({
             <RefreshCw className="size-3" />
           </span>
         </div>
-      </div>
+      </div>}
       {children}
     </aside>
   );

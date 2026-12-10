@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { FileCode2 } from "lucide-react";
+import { FileCode2, X } from "lucide-react";
 
 import { BrowserChrome } from "@/components/app/Browser";
 import { HomeCards } from "@/components/app/HomeCards";
@@ -19,10 +19,9 @@ import Panel, {
   Section,
   VercelMark,
 } from "@/components/app/Panel";
-import { ProfileSwitcher, type PreviewProfile } from "@/components/app/ProfileSwitcher";
-import Sidebar, { GroupBreak, SessionRow, TaskHint } from "@/components/app/Sidebar";
-import { AddTab, BranchButton, ChatIcon, ItemTab, PanelToggle } from "@/components/app/Tabs";
-import { GitHubGlyph } from "@/components/GitHubGlyph";
+import Sidebar, { GroupBreak, HintRow, ProjectRow, SessionRow, ShowMoreRow } from "@/components/app/Sidebar";
+import { AddTab, ChatIcon, ItemTab } from "@/components/app/Tabs";
+import { ChangesGlyph, DotsGlyph, GlobeGlyph, TerminalGlyph } from "@/components/app/glyphs";
 import {
   AssistantText,
   CheckpointRail,
@@ -34,7 +33,7 @@ import {
   Turn,
   UserBubble,
 } from "@/components/app/Chat";
-import Window, { type PreviewNavigation } from "@/components/app/Window";
+import Window, { cx, type PreviewNavigation, type RailPlace } from "@/components/app/Window";
 import type { Workspace } from "@/components/app/WorkspaceSwitch";
 import { ClaudeGlyph } from "@/components/ClaudeGlyph";
 import { GreptileGlyph } from "@/components/GreptileGlyph";
@@ -53,7 +52,6 @@ type Started = {
   id: string;
   prompt: string;
   branch: string;
-  profile: PreviewProfile;
   reply: number;
   done: boolean;
   /// Finished while the visitor was looking elsewhere.
@@ -112,19 +110,17 @@ type MergeState = "open" | "confirming" | "merging" | "merged";
 /// does — open another session, answer the one waiting on a question, start a
 /// task, flip the panel's tabs, open the dev server's tab, merge the PR.
 /// `startX` is where a phone's sideways scroll opens; 0 opens on the sidebar.
-export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspaceChange, presentation, previewNavigation }: {
+export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspaceChange, onNavigate, presentation, previewNavigation }: {
   className?: string;
   startX?: number;
   onWorkspaceChange?: (workspace: Workspace) => void;
+  onNavigate?: (place: RailPlace) => void;
   presentation?: { focus: "window" | "agents" | "pr" | "local"; modelPicker: ReactNode };
   previewNavigation?: PreviewNavigation;
 }) {
   const [selected, setSelected] = useState<string>("background");
   const [view, setView] = useState<"chat" | "browser">("chat");
   const [panelTab, setPanelTab] = useState("PR");
-  const [profile, setProfile] = useState<PreviewProfile>("All Profiles");
-  const work = profile !== "Personal";
-  const personal = profile !== "Work";
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [panelShown, setPanelShown] = useState(true);
   const [detailsPanel, setDetailsPanel] = useState(false);
@@ -204,7 +200,6 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
     const task: Started = {
       id,
       prompt,
-      profile: profile === "Personal" ? "Personal" : "Work",
       branch: NEW_BRANCHES[started.length % NEW_BRANCHES.length],
       reply: Math.floor(Math.random() * GENERIC.length),
       done: false,
@@ -242,6 +237,18 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
     tasks: hasPr ? TODOS : undefined,
     context: CONTEXT[selected] ?? 0.04,
   };
+  const panelTabs: PanelTab[] = hasPr ? ["PR", "Changes", "Browser"] : ["Changes"];
+  const closePanel = () => {
+    setPanelShown(false);
+    setDetailsPanel(false);
+  };
+  const togglePanel = (tab: PanelTab) => {
+    if (panelOpen && panelTab === tab) return closePanel();
+    setPanelTab(tab);
+    setDetailsPanel(true);
+    setPanelShown(true);
+    setView("chat");
+  };
   const setSummaryOpen = (open: boolean) => setSummaryChoices((choices) => ({ ...choices, [selected]: open }));
   const openSummaryPanel = (tab: "PR" | "Changes" | "Browser" | "More") => {
     setPanelTab(tab);
@@ -257,6 +264,7 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
         interactive
         previewNavigation={previewNavigation}
         onWorkspaceChange={onWorkspaceChange}
+        onNavigate={onNavigate}
         contentClassName={s.content}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((open) => !open)}
@@ -265,28 +273,22 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
         onForward={history.index < history.ids.length - 1 ? () => step(1) : undefined}
         className="h-full w-full"
         sidebar={
-          // The live list runs by stage, workspace-wide, with no headings:
-          // what wants the reader first, then what is idle, then pull
-          // requests by how far along they are, then what was set aside.
-          <Sidebar onNewTask={() => open("new")} footer={<ProfileSwitcher value={profile} onChange={setProfile} />}>
-            {work && <SessionRow
+          // Chats group under their project, newest first, the one waiting
+          // on the reader wearing its yellow mark.
+          <Sidebar onNewTask={() => open("new")}>
+            <ProjectRow name="carbon" />
+            <SessionRow
+              nested
               title={TITLES.linear}
               unread={answer === undefined ? "command" : undefined}
               trailing={linearWorking ? <Orb /> : answer !== undefined ? "now" : "2m"}
               active={selected === "linear"}
               onClick={() => open("linear")}
-            />}
-            {personal && <SessionRow
-              title={TITLES.speedrun}
-              unread={speedrunRead ? undefined : "add"}
-              trailing="5m"
-              active={selected === "speedrun"}
-              onClick={() => open("speedrun")}
-            />}
-            {work && <GroupBreak />}
-            {started.filter(t => profile === "All Profiles" || t.profile === profile).slice(0, 3).map((t) => (
+            />
+            {started.slice(0, 3).map((t) => (
               <SessionRow
                 key={t.id}
+                nested
                 title={t.prompt}
                 unread={t.unread ? "add" : undefined}
                 trailing={t.done ? "now" : <Orb />}
@@ -294,74 +296,83 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
                 onClick={() => open(t.id)}
               />
             ))}
-            {work && <SessionRow
+            <SessionRow
+              nested
               title={TITLES.comments}
               trailing={<Orb />}
               active={selected === "comments"}
               onClick={() => open("comments")}
-            />}
-            {personal && <SessionRow title="Test run and greeting" trailing="1d" />}
-            {work && <GroupBreak />}
-            {work && <SessionRow
+            />
+            <SessionRow
+              nested
               title={TITLES.background}
               pr={pr}
               trailing={merged ? "now" : "6m"}
               active={selected === "background"}
               onClick={() => open("background")}
-            />}
-            {work && <SessionRow title="Settings theme picker" pr={<PrOpenGlyph />} trailing="18h" />}
-            {work && <GroupBreak />}
-            {personal && <SessionRow title="Draw placed tags as chips" pr={<PrMergedGlyph />} trailing="2d" />}
-            {work && <SessionRow title="Clamp long user bubbles" pr={<PrMergedGlyph />} trailing="3d" />}
-            {work && <GroupBreak />}
-            {/* Set aside: started, not wanted now, so held back at the foot. */}
-            {work && <SessionRow title="Outline view from tree-sitter" trailing="1w" className="opacity-30" />}
-            {work && <SessionRow title="Port drafts to SQLite" trailing="2w" className="opacity-30" />}
-            <TaskHint />
+            />
+            <SessionRow nested title="Settings theme picker" pr={<PrOpenGlyph />} trailing="18h" />
+            <SessionRow nested title="Clamp long user bubbles" pr={<PrMergedGlyph />} trailing="3d" />
+            <ShowMoreRow />
+            <GroupBreak tight />
+            <ProjectRow name="carbonhq.sh" />
+            <SessionRow
+              nested
+              title={TITLES.speedrun}
+              unread={speedrunRead ? undefined : "add"}
+              trailing="5m"
+              active={selected === "speedrun"}
+              onClick={() => open("speedrun")}
+            />
+            <SessionRow nested title="Draw placed tags as chips" pr={<PrMergedGlyph />} trailing="2d" />
+            <SessionRow nested title="Test run and greeting" trailing="1d" />
+            <GroupBreak tight />
+            <ProjectRow name="dotfiles" />
+            <HintRow className="pl-8">No chats yet</HintRow>
+            <GroupBreak tight />
+            <HintRow className="whitespace-normal leading-snug">Drag a task onto the chat to open in split view</HintRow>
           </Sidebar>
         }
         tabs={
           isNew ? (
-            <span className="px-2 text-ui text-muted-foreground">New session</span>
-          ) : hasPr ? (
+            <ItemTab icon={<ChatIcon />} label="New task" active />
+          ) : (
             <>
               <ItemTab
                 icon={<ChatIcon />}
-                label={`ade / ${TITLES.background}`}
+                label={`carbon / ${title}`}
                 active={view === "chat"}
-                onClick={() => setView("chat")}
+                onClick={hasPr ? () => setView("chat") : undefined}
               />
               {/* The browser's pages are tabs of the same row. The one the
                   agent is driving wears the orb where its favicon would be. */}
-              <ItemTab
-                icon={
-                  <span className="-m-0.5 flex shrink-0">
-                    <Orb state="searching" size={18} />
-                  </span>
-                }
-                label="localhost:3000"
-                active={view === "browser"}
-                onClick={() => setView("browser")}
-              />
-              <ItemTab
-                icon={<GitHubGlyph className="size-3.5 shrink-0" />}
-                label="Stop background tasks · Pull Request #44"
-              />
+              {hasPr && (
+                <ItemTab
+                  icon={
+                    <span className="-m-0.5 flex shrink-0">
+                      <Orb state="searching" size={18} />
+                    </span>
+                  }
+                  label="localhost:3000"
+                  active={view === "browser"}
+                  onClick={() => setView("browser")}
+                />
+              )}
               <AddTab />
             </>
-          ) : (
-            // A lone chat is a title rather than a tab.
-            <ItemTab icon={<ChatIcon />} label={`ade / ${title}`} plain />
           )
         }
         headerEnd={
-          <>
-            {!isNew && <BranchButton name={task?.branch ?? BRANCHES[selected as Fixed]} />}
-            {!isNew && (view === "chat" || !hasPr) && <PinnedSummaryToggle open={summaryOpen} onToggle={() => setSummaryOpen(!summaryOpen)} />}
-            {/* The pull request stands in for the panel toggle, lit while the
-                pane is open on it. */}
-            {hasPr ? <ItemTab icon={pr} label="#44" active={panelOpen} fixed onClick={() => setPanelShown((shown) => !shown)} /> : !isNew && <PanelToggle onClick={() => { setPanelTab("Changes"); setDetailsPanel(true); setPanelShown(!panelOpen); }} />}
-          </>
+          !isNew && (
+            <>
+              <ToolButton label="Changes" pressed={panelOpen && panelTab === "Changes"} onClick={() => togglePanel("Changes")}><ChangesGlyph /></ToolButton>
+              <ToolButton label="Terminal"><TerminalGlyph /></ToolButton>
+              <ToolButton label="Browser" pressed={panelOpen && panelTab === "Browser"} onClick={hasPr ? () => togglePanel("Browser") : undefined}><GlobeGlyph /></ToolButton>
+              {hasPr && <ToolButton label="Pull request #44" pressed={panelOpen && panelTab === "PR"} onClick={() => togglePanel("PR")}>{pr}</ToolButton>}
+              {(view === "chat" || !hasPr) && <PinnedSummaryToggle open={summaryOpen} onToggle={() => setSummaryOpen(!summaryOpen)} />}
+              <ToolButton label="More"><DotsGlyph /></ToolButton>
+            </>
+          )
         }
         main={
           isNew ? (
@@ -428,7 +439,7 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
                 )}
               </Transcript>
               <Composer
-                placeholder="Follow-up. @files. /skills."
+                placeholder="Follow-up. @files. /skills. &tasks."
                 mic
                 agent={<ClaudeGlyph className="size-3.5" />}
                 model="Opus 5.5"
@@ -440,10 +451,20 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
             </div>
           )
         }
+        panelWidth={PANEL_WIDTH}
+        panelBar={
+          <>
+            {panelTabs.map((tab) => (
+              <ItemTab key={tab} icon={PANEL_TABS[tab].icon(pr)} label={PANEL_TABS[tab].label} active={panelTab === tab} fixed onClick={() => setPanelTab(tab)} />
+            ))}
+            <AddTab />
+            <span className="flex-1" />
+            <ToolButton label="Close panel" onClick={closePanel}><X className="size-4" /></ToolButton>
+          </>
+        }
         panel={
           panelOpen && (
-            <Panel tabs={hasPr ? ["PR", "Changes", "Browser", "More"] : ["Changes", "More"]} active={panelTab} onSelect={setPanelTab} width={350}
-              label={hasPr ? "Pull request and changes" : undefined}>
+            <Panel width={PANEL_WIDTH} label={hasPr ? "Pull request and changes" : undefined}>
               {panelTab === "PR" && hasPr && (
                 <PrBody
                   checksPassed={checksPassed}
@@ -456,7 +477,6 @@ export function Hero({ className, startX = desktopHeroWindow.startX, onWorkspace
               )}
               {panelTab === "Changes" && <ChangesBody files={summaryData.files} />}
               {panelTab === "Browser" && <DevServerPage tab="Carbon — Run every agent harness in one app" />}
-              {panelTab === "More" && (hasPr ? <MoreBody /> : <div className="px-3 py-3 text-ui text-muted-foreground">No background tasks.</div>)}
             </Panel>
           )
         }
@@ -727,37 +747,28 @@ const TODOS = [
   "Open a PR",
 ];
 
-/// The More tab: the session's task list, then what is still running behind
-/// it. Each section carries its own heading, or neither would.
-function MoreBody() {
+const PANEL_WIDTH = 350;
+
+type PanelTab = "PR" | "Changes" | "Browser";
+
+/// The right panel's tabs, in the titlebar over it as the app draws them.
+const PANEL_TABS: Record<PanelTab, { label: string; icon: (pr: ReactNode) => ReactNode }> = {
+  PR: { label: "#44", icon: (pr) => pr },
+  Changes: { label: "Changes", icon: () => <ChangesGlyph className="size-3.5 shrink-0 text-muted-foreground" /> },
+  Browser: { label: "Browser", icon: () => <GlobeGlyph className="size-3.5 shrink-0 text-muted-foreground" /> },
+};
+
+/// One of the titlebar's icon buttons, lit while its pane is open.
+function ToolButton({ label, pressed, onClick, children }: { label: string; pressed?: boolean; onClick?: () => void; children: ReactNode }) {
+  const Control = onClick ? "button" : "span";
   return (
-    <div className="flex flex-col">
-      <div className="px-3 pt-3 pb-2 text-ui text-muted-foreground">Tasks</div>
-      <ul className="flex flex-col gap-1.5 px-3 pb-3">
-        {TODOS.map((todo) => (
-          <li key={todo} className="flex items-start gap-2 text-chat leading-snug text-muted-foreground">
-            <svg viewBox="0 0 16 16" className="mt-0.5 size-4 shrink-0" aria-hidden>
-              <rect width="16" height="16" rx="6" className="fill-accent-add" />
-              <path
-                d="m4.6 8.3 2.2 2.2 4.6-4.8"
-                fill="none"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="stroke-background"
-              />
-            </svg>
-            {todo}
-          </li>
-        ))}
-      </ul>
-      <div className="px-3 pt-4 pb-2 text-ui text-muted-foreground">Background Tasks</div>
-      <div className="flex items-center gap-2 px-3 py-1.5 text-ui">
-        <Orb size={16} />
-        <span className="min-w-0 flex-1 truncate text-sidebar-foreground">Start the dev server</span>
-        <span className="shrink-0 font-mono text-muted-foreground">pnpm dev</span>
-      </div>
-    </div>
+    <span className="group/tool relative flex shrink-0">
+      <Control {...(onClick ? { type: "button" as const, onClick, "aria-pressed": pressed } : { role: "img" })} aria-label={label}
+        className={cx("grid size-7 place-items-center rounded-[min(var(--radius-md),12px)] text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring", onClick && "hover:bg-accent hover:text-foreground", pressed && "bg-accent text-foreground")}>
+        {children}
+      </Control>
+      <span role="tooltip" className="pointer-events-none absolute top-full right-0 z-50 mt-1 hidden whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-ui text-foreground shadow-lg group-hover/tool:block group-focus-within/tool:block">{label}</span>
+    </span>
   );
 }
 

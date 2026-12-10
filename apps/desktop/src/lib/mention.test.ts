@@ -4,6 +4,18 @@ import { findPromptPaths, isRelativePath } from "./filePath";
 import { highlightSegments, splitMention, withLineBreaks, withPaths } from "./highlight";
 import { applyMention, mentionSpan } from "./mention";
 
+/// Fastest of three runs, in ms. A quadratic scan is slow on every run, while
+/// one run beside a busy `cargo test` can blow a single-shot bound by itself.
+function fastestMs(run: () => void): number {
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const started = performance.now();
+    run();
+    best = Math.min(best, performance.now() - started);
+  }
+  return best;
+}
+
 /// Written against caret positions rather than "the text looks right", because
 /// the caret is the whole input to these — the same string opens the picker or
 /// doesn't depending only on where the cursor is.
@@ -282,9 +294,7 @@ describe("highlightSegments", () => {
   /// quadratic — and this runs on each keystroke in the composer.
   it("stays linear on a long run of unpaired openers", () => {
     const text = "*a ".repeat(24_000);
-    const started = performance.now();
-    roundTrips(text);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(fastestMs(() => roundTrips(text))).toBeLessThan(500);
   });
 
   it("marks a link and keeps its href off the label", () => {
@@ -336,9 +346,7 @@ describe("highlightSegments", () => {
   /// link. Each re-scanned to that same bracket before the memo covered it.
   it("stays linear on openers before an unusable bracket", () => {
     const text = `${"[".repeat(40_000)}]x`;
-    const started = performance.now();
-    roundTrips(text);
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(fastestMs(() => roundTrips(text))).toBeLessThan(200);
   });
 
   it("concatenates back to the original", () => {
@@ -542,16 +550,12 @@ describe("findPromptPaths overlap", () => {
 
   it("stays linear on openers sharing a closed non-http link", () => {
     const text = `${"[".repeat(40_000)}](mailto:x)`;
-    const started = performance.now();
-    round(text);
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(fastestMs(() => round(text))).toBeLessThan(200);
   });
 
   it("stays linear on a token full of internal openers", () => {
     const text = `${"(a".repeat(20_000)}/x`;
-    const started = performance.now();
-    round(text);
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(fastestMs(() => round(text))).toBeLessThan(200);
   });
 });
 
@@ -590,9 +594,7 @@ describe("linkAt line bounds", () => {
   /// cost 395ms then.
   it("stays linear across many lines of unclosed openers", () => {
     const text = "[bad\n".repeat(80_000);
-    const started = performance.now();
-    roundTrip(text);
-    expect(performance.now() - started).toBeLessThan(250);
+    expect(fastestMs(() => roundTrip(text))).toBeLessThan(250);
   });
 });
 

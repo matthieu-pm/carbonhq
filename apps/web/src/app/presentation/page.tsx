@@ -3,7 +3,7 @@ import { Presentation } from "./Presentation";
 
 export const metadata: Metadata = {
   title: "Carbon presentation",
-  description: "Explore Carbon’s agents, coding workspace, and canvas in an interactive presentation.",
+  description: "Explore Carbon’s agents, coding workspace, canvas and campaign in an interactive presentation.",
   robots: { index: false, follow: false },
 };
 

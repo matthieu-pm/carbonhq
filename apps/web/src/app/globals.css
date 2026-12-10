@@ -291,6 +291,99 @@ body {
     var(--color-background);
 }
 
+/* A titlebar tab drawn as the app's `tab-strip` draws it: the lit tab rises
+   out of the frame into the sheet under it, its feet flaring into the sheet's
+   top edge. Unlayered, so it outranks `ItemTab`'s pill utilities inside a
+   strip and leaves them alone everywhere else. */
+[data-app-window] {
+  --tab-edge-top: color-mix(in oklab, var(--color-foreground) 18%, transparent);
+  --tab-edge-side: color-mix(in oklab, var(--color-foreground) 8%, transparent);
+}
+
+[data-tab-strip] [data-item-tab] {
+  --tab-r: 10px;
+  position: relative;
+  border: 1px solid transparent;
+  border-bottom-width: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  height: calc(var(--titlebar-h) - 2px);
+  align-self: flex-end;
+  padding: 0 12px 3px;
+  isolation: isolate;
+  z-index: 1;
+}
+
+[data-tab-strip] [data-item-tab]::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--titlebar-h) / 2 - 17px) 1px calc(var(--titlebar-h) / 2 - 14px);
+  z-index: -1;
+  border-radius: calc(var(--tab-r) - 2px);
+  pointer-events: none;
+  transition: background-color 150ms ease-out;
+}
+
+[data-tab-strip] button[data-item-tab]:not([data-lit]):hover::before {
+  background: color-mix(in oklab, var(--color-sidebar-accent) 50%, transparent);
+}
+
+[data-tab-strip] [data-item-tab][data-lit] {
+  z-index: 10;
+  color: var(--color-foreground);
+  filter: var(--tab-shadow, none);
+  border-radius: var(--tab-r) var(--tab-r) 0 0;
+  /* Fill, then the edge, then fill again under the border: where the edge
+     fades out, the border must still be tab and not the frame showing through. */
+  background:
+    linear-gradient(var(--color-surface-sheet), var(--color-surface-sheet)) padding-box,
+    linear-gradient(var(--color-background), var(--color-background)) padding-box,
+    linear-gradient(var(--tab-edge-top), var(--tab-edge-side) 45%, var(--tab-edge-foot, transparent) 72%) border-box,
+    linear-gradient(var(--color-surface-sheet), var(--color-surface-sheet)) border-box,
+    linear-gradient(var(--color-background), var(--color-background)) border-box;
+}
+
+/* The flares: a square outside each foot holding a quarter circle of frame,
+   the rest the tab's fill. */
+[data-tab-strip] [data-item-tab][data-lit]::before,
+[data-tab-strip] [data-item-tab][data-lit]::after {
+  content: "";
+  position: absolute;
+  inset: auto;
+  bottom: 0;
+  z-index: 0;
+  width: var(--tab-r);
+  height: var(--tab-r);
+  border-radius: 0;
+  pointer-events: none;
+  --edge: transparent calc(var(--tab-r) - 1.5px), var(--tab-edge-foot, transparent) calc(var(--tab-r) - 1px),
+    var(--tab-edge-foot, transparent) calc(var(--tab-r) - 0.5px), var(--color-surface-sheet) var(--tab-r);
+  --floor: transparent calc(var(--tab-r) - 0.5px), var(--color-background) var(--tab-r);
+}
+
+[data-tab-strip] [data-item-tab][data-lit]::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 0, var(--edge)), radial-gradient(circle at 0 0, var(--floor));
+}
+
+[data-tab-strip] [data-item-tab][data-lit]::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 0, var(--edge)), radial-gradient(circle at 100% 0, var(--floor));
+}
+
+:root[data-scheme="light"] [data-home] [data-app-window] {
+  --tab-shadow: drop-shadow(0 0 1px oklch(0 0 0 / 4%)) drop-shadow(0 -1px 2px oklch(0 0 0 / 4%));
+  --tab-edge-top: var(--color-hairline);
+  --tab-edge-side: var(--color-hairline);
+  --tab-edge-foot: var(--color-hairline);
+}
+
+/* The light sheet is plain white, so the lit tab is too. */
+:root[data-scheme="light"] [data-home] [data-tab-strip] [data-item-tab][data-lit] {
+  --color-surface-sheet: #ffffff;
+}
+
 /* The homepage can go light; every other page stays dark. In light the drawn
    app takes the desktop app's own default light palette,
    `[data-theme="default"][data-mode="light"]` over the light ramp, copied the

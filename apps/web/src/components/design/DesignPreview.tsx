@@ -22,7 +22,7 @@ import {
 import { AssistantText, UserBubble } from "@/components/app/Chat";
 import { ItemTab, PanelToggle } from "@/components/app/Tabs";
 import { WorkspaceSwitch, type Workspace } from "@/components/app/WorkspaceSwitch";
-import Window, { CanvasNavigationIcon, TrafficLights, cx, type PreviewNavigation } from "@/components/app/Window";
+import Window, { CanvasNavigationIcon, TrafficLights, cx, type PreviewNavigation, type RailPlace } from "@/components/app/Window";
 import { desktopHeroWindow, mobileHeroImage } from "@/components/illustrations/heroWindowSize";
 import { ScaledWindow } from "@/components/illustrations/ScaledWindow";
 import type { Point, Scene, Tool, useScene } from "./scene";
@@ -80,6 +80,7 @@ export function DesignPreview({
   hero = false,
   file = "onboarding",
   onWorkspaceChange,
+  onNavigate,
   desktopOnly = false,
   canvasNavigation = false,
   previewNavigation,
@@ -90,6 +91,7 @@ export function DesignPreview({
   compactPanel: "inspector" | "chat" | "theme";
   hero?: boolean;
   file?: string;
+  onNavigate?: (place: RailPlace) => void;
   onWorkspaceChange?: (workspace: Workspace) => void;
   desktopOnly?: boolean;
   canvasNavigation?: boolean;
@@ -106,7 +108,7 @@ export function DesignPreview({
   const visibleCompactPanel = canvasNavigation ? state.panel : compactPanel;
   const stage = (zoom: number, compact = false) => previewNavigation ? <div className="h-full bg-[#121212]" /> : <Stage ctl={ctl} zoom={zoom} compact={compact} />;
   const canvasTabs = (
-    <div role="group" aria-label="Canvas tabs" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
+    <div role="group" aria-label="Canvas tabs" className="flex min-w-0 flex-1 items-center gap-0.5 self-stretch overflow-hidden">
       <ItemTab icon={<LayoutGrid className="size-3.5" />} label="Dashboard" fixed />
       <ItemTab icon={<CanvasNavigationIcon name="canvas" className="size-3.5 text-muted-foreground" />} label={file} active />
     </div>
@@ -164,6 +166,7 @@ export function DesignPreview({
               previewNavigation={previewNavigation}
               interactive
               onWorkspaceChange={onWorkspaceChange}
+              onNavigate={onNavigate}
               className="h-full w-full"
               sidebarWidth={248}
               sidebarOpen={showControls}
@@ -171,7 +174,7 @@ export function DesignPreview({
               tabs={canvasNavigation ? canvasTabs : (
                 <>
                   <ItemTab icon={<Layers className="size-3.5 text-muted-foreground" />} label={`${file}.canvas`} active />
-                  <ItemTab icon={<MessageSquare className="size-3.5 text-muted-foreground" />} label="Canvas chat" onClick={toggleChat} active={chatOpen} />
+                  <ItemTab icon={<MessageSquare className="size-3.5 text-muted-foreground" />} label="Canvas chat" onClick={toggleChat} />
                 </>
               )}
               headerEnd={canvasNavigation ? canvasActions : (
