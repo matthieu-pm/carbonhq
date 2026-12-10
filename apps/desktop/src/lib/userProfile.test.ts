@@ -28,7 +28,8 @@ beforeEach(() => {
     if (cmd === "board_owner_profile_adopt") {
       const adopted = !initialized;
       if (adopted) keep();
-      return { adopted, owner: { handle: "ada", ...server } };
+      // As the server does: the overview's owner, whose name falls back to the login.
+      return { adopted, owner: { handle: "ada", name: server.name || "ada", avatar: server.avatar } };
     }
     throw new Error(`unexpected ${cmd}`);
   });
@@ -51,6 +52,7 @@ it("never brings back a profile cleared on another client", async () => {
   saveUserProfile({ name: "Ada Okafor", avatar: PHOTO });
   expect(await syncOwnerProfile()).toEqual(EMPTY);
   expect(server).toEqual(EMPTY);
+  expect(calls("board_owner_profile_adopt")).toHaveLength(1);
 });
 
 it("takes the server's profile over this device's cache", async () => {

@@ -52,18 +52,21 @@ export async function setOwnerProfile(profile: UserProfile): Promise<UserProfile
 }
 
 /** Hands the server this device's profile, which keeps it only if no profile
- * was ever set there (a clear counts as set). Answers the profile it holds now. */
-export async function adoptOwnerProfile(profile: UserProfile): Promise<UserProfile> {
-  const reply = await invoke<{ adopted?: boolean; owner?: unknown } | null>(
+ * was ever set there (a clear counts as set). Answers whether it was kept. */
+export async function adoptOwnerProfile(profile: UserProfile): Promise<boolean> {
+  const reply = await invoke<{ adopted?: boolean } | null>(
     "board_owner_profile_adopt", { name: profile.name, avatar: profile.avatar }, LOCAL);
-  return asProfile(reply?.owner);
+  return reply?.adopted === true;
 }
 
 /// A first read of the server's profile. A device holding a profile offers it
-/// in the same call, so a migration can never overwrite a newer save from
-/// another client or bring back a profile cleared there. Writes no cache:
-/// the caller decides whether the answer is still current.
+/// first through adopt, so a migration can never overwrite a newer save from
+/// another client or bring back a profile cleared there. The answer is then
+/// read back raw: adopt's `owner` is the overview's, whose name falls back to
+/// the login and would be cached as a name nobody chose. Writes no cache: the
+/// caller decides whether the answer is still current.
 export async function syncOwnerProfile(): Promise<UserProfile> {
   const cached = readUserProfile();
-  return isEmptyProfile(cached) ? fetchOwnerProfile() : adoptOwnerProfile(cached);
+  if (!isEmptyProfile(cached)) await adoptOwnerProfile(cached);
+  return fetchOwnerProfile();
 }
