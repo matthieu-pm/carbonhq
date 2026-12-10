@@ -359,7 +359,6 @@ button.board-chip:hover, a.board-chip-link:hover,
 .board-sidebar-row:hover { background: color-mix(in srgb, var(--sidebar-accent) 65%, transparent); }
 .board-sidebar-row[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
 .board-sidebar-mark { align-items: center; display: flex; font-size: 12px; gap: 3px; justify-content: end; }
-.board-sidebar-row[data-archived] > span:not(.board-sidebar-mark) { color: var(--muted-foreground); }
 .board-sidebar-mark:has(.board-unread) { padding-inline-end: 0; }
 
 .board-atom-row-mark {

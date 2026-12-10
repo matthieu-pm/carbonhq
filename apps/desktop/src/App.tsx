@@ -4868,6 +4868,10 @@ function App() {
       onTabChange={(tab) => { setSettingsFocus(null); setSettingsTab(tab); }}
       focus={settingsFocus}
       onFocused={settingsFocused}
+      onOpenBoardChannel={(path) => {
+        openAtoms();
+        pickBoard({ kind: "channel", path });
+      }}
       rail={rail}
       navigation={<>{navigation}<SidebarToggle onToggle={toggleSidebar} /></>}
       fullscreen={fullscreen}

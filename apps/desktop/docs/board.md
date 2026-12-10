@@ -101,8 +101,10 @@ and what uses it: Atoms following it, automations and routines it triggers.
   whose needs completed meanwhile. Removing a channel drops its tasks from the
   needs of tasks elsewhere (`task.needs_changed`), readying any left with
   nothing outstanding. On the page its thread pane reads only: no reactions,
-  no settle, no reply box. It shows only in the
-  sidebar's Archived section, with the days left. Creating a channel at that
+  no settle, no reply box. It is listed only in
+  Settings → Board under Archived channels, with the day it goes, Open
+  (This Mac's server alone, since the Board page reads only that one),
+  Restore and Delete now; the Board sidebar lists channels in use. Creating a channel at that
   path is refused until it is restored or gone.
 - **Archiving releases open claims** in the same write (`task.released`,
   reason "channel archived"), unfollows it from every Atom and pauses every

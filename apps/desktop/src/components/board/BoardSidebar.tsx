@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Archive, AtSign, Hash, Inbox, Plus, UsersRound } from "lucide-react";
+import { AtSign, Hash, Inbox, Plus, UsersRound } from "lucide-react";
 
 import { ClipboardCheckGlyph18, MsgWriting, Thread } from "@/components/icons/nucleo";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { BoardOverview } from "@/lib/board/types";
-import { daysLeft } from "./BoardChannelDelete";
 import "./board.css";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
@@ -37,8 +36,6 @@ export function BoardSidebar({ overview, route, onOpen, onCreate }: {
   onCreate: () => void;
 }) {
   const channels = overview?.channels.filter((channel) => !channel.atomId && !channel.archived) ?? [];
-  // A deleted Atom's channel is archived like any other, so it lands here too.
-  const archived = overview?.channels.filter((channel) => channel.archived) ?? [];
 
   return (
     <div className="board-sidebar">
@@ -74,19 +71,6 @@ export function BoardSidebar({ overview, route, onOpen, onCreate }: {
         ))}
         {overview?.state === "on" && !channels.length && <p className="px-2 pt-1.5 text-xs text-muted-foreground">Channels you make show here.</p>}
       </section>
-      {archived.length > 0 && <section aria-label="Archived">
-        <h2 className="board-sidebar-heading">Archived</h2>
-        {archived.map((channel) => {
-          const left = daysLeft(channel.archived!.purgeAt);
-          return <button type="button" {...OPENS_TAB} className="board-sidebar-row" key={channel.path} data-archived=""
-            aria-current={route?.kind === "channel" && route.path === channel.path ? "page" : undefined}
-            onClick={() => onOpen({ kind: "channel", path: channel.path })}>
-            <Archive className="size-4 shrink-0" aria-hidden />
-            <span className="truncate">{channel.path}</span>
-            <span className="board-sidebar-mark" title="Removed for good after this many days">{left}d</span>
-          </button>;
-        })}
-      </section>}
       <h2 className="board-sidebar-heading">Atoms</h2>
     </div>
   );
