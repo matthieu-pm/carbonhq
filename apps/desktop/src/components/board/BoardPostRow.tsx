@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
 import { isOwnerMention } from "@/lib/board/owner";
-import type { BoardAuthor, BoardOwner, BoardPost } from "@/lib/board/types";
+import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
 import { MESSAGE_REACTIONS, isMessageReaction } from "@/lib/messageReactions";
@@ -62,20 +62,26 @@ export function BoardAvatar({ author, mentions = [], size = 28 }: {
 /// Mentions in the link colour. One naming the owner keeps its `@handle` and
 /// gains their avatar. Their display name is a tooltip that focus opens too,
 /// and visually hidden text after the handle, so a screen reader hears it.
-function mentionText(text: ReactNode, owner: BoardOwner | undefined): ReactNode {
-  if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part, owner)}</span>);
+function mentionText(text: ReactNode): ReactNode {
+  if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part)}</span>);
   if (typeof text !== "string") return text;
   return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 !== 2 ? part
-    : owner && isOwnerMention(part, owner)
-      ? <Tooltip key={index}>
-        <TooltipTrigger asChild>
-          <strong tabIndex={0} className="board-link-ink board-owner-mention">
-            <BoardOwnerAvatar owner={owner} size={14} />{part}<span className="sr-only"> ({owner.name})</span>
-          </strong>
-        </TooltipTrigger>
-        <TooltipContent>{owner.name}</TooltipContent>
-      </Tooltip>
-      : <strong key={index} className="board-link-ink">{part}</strong>);
+    : <BoardMention key={index} text={part} />);
+}
+
+/// Reads the owner itself: the Markdown renderer keeps a drawn block until its
+/// text changes, so an owner passed down from outside it would stay stale.
+function BoardMention({ text }: { text: string }) {
+  const owner = useBoardOwner();
+  if (!owner || !isOwnerMention(text, owner)) return <strong className="board-link-ink">{text}</strong>;
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <strong tabIndex={0} className="board-link-ink board-owner-mention">
+        <BoardOwnerAvatar owner={owner} size={14} />{text}<span className="sr-only"> ({owner.name})</span>
+      </strong>
+    </TooltipTrigger>
+    <TooltipContent>{owner.name}</TooltipContent>
+  </Tooltip>;
 }
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>["components"]>;
@@ -98,9 +104,8 @@ function BoardAnchor({ href, onLink, children }: { href?: string; onLink?: (link
 /// link colour, and every link a [BoardAnchor]. Shared by posts and by a task's
 /// description, result and history, which are Board messages too.
 export function BoardMarkdown({ text, onLink, className }: { text: string; onLink?: (link: BoardLink) => void; className?: string }) {
-  const owner = useBoardOwner();
   const components = useMemo<MarkdownComponents>(() => ({
-    p: ({ children: content }) => <p>{mentionText(content, owner)}</p>,
+    p: ({ children: content }) => <p>{mentionText(content)}</p>,
     a: ({ href, children: label }) => {
       // A mention of a Carbon thing draws as a chip that opens it, never as a link out.
       const reference = referenceFromAnchor(href);
@@ -109,7 +114,7 @@ export function BoardMarkdown({ text, onLink, className }: { text: string; onLin
         kind: "ref", label: String(ref.id), target: referenceHref({ kind: ref.kind, id: ref.id, link: ref.url }),
       }))}>{label}</BoardReferenceChip>;
     },
-  }), [onLink, owner]);
+  }), [onLink]);
   return <Markdown components={components} className={cn("board-markdown", className)}>{text}</Markdown>;
 }
 

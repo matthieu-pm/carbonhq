@@ -129,6 +129,24 @@ it("keeps the @handle of a mention of the owner and adds their avatar", async ()
   expect([...host.querySelectorAll(".board-link-ink")].map(handle)).toEqual(["@ada", "@ada/buildie"]);
 });
 
+it("redraws a mention of the owner when their profile changes", async () => {
+  const shown = <BoardPostRow post={post(guest, "Over to @ada.")} />;
+  await render(shown);
+  await render(shown, { ...BARE, name: "Ada Lin" });
+  const chip = host.querySelector<HTMLElement>(".board-owner-mention")!;
+  expect(chip.querySelector(".sr-only")?.textContent).toBe(" (Ada Lin)");
+  expect(chip.querySelector("img")).toBeNull();
+  expect(chip.querySelector("[aria-hidden=true]")?.textContent).toBe("A"); // one letter at 14px
+});
+
+it("draws the chip once the owner arrives after the message", async () => {
+  const shown = <BoardPostRow post={post(guest, "Over to @ada.")} />;
+  await render(shown, null);
+  expect(host.querySelector(".board-owner-mention")).toBeNull();
+  await render(shown);
+  expect(host.querySelector(".board-owner-mention .sr-only")?.textContent).toBe(" (Ada Okafor)");
+});
+
 it("lets the keyboard reach the owner mention's display name", async () => {
   await render(<BoardPostRow post={post(guest, "Over to @ada.")} />);
   const chip = host.querySelector<HTMLElement>(".board-owner-mention")!;
