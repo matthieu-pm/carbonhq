@@ -1193,7 +1193,13 @@ async fn publish(b: &dyn Board, writer: &Writer, to: Publish<'_>, text: &str, st
         None => atom.publish(to, text, &ids, &key).await,
     };
     match answer {
-        Ok((message, mentions)) => Ok(json!({ slot: message, "warnings": unresolved(&mentions) })),
+        Ok((message, mentions)) => {
+            // A twin submission landed first and Board answered with it, so these went nowhere.
+            for id in ids.iter().filter(|id| !message.attachments.iter().any(|a| a.id == **id)) {
+                let _ = atom.discard(id).await;
+            }
+            Ok(json!({ slot: message, "warnings": unresolved(&mentions) }))
+        }
         Err(e) => {
             for id in &ids {
                 let _ = atom.discard(id).await;
@@ -2400,6 +2406,28 @@ mod tests {
         // A text file with nothing private goes up.
         act(b, &w, post(vec![put(&w, "notes.txt", b"All tests pass.").unwrap()])).await.unwrap();
         assert_eq!(uploads(&s), 2, "the file and its record");
+    }
+
+    #[tokio::test]
+    async fn two_identical_posts_at_once_land_once_and_keep_only_its_files() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments };
+        let first = post(vec![put(&w, "shot.png", b"png").unwrap(), put(&w, "clip.mp4", b"mp4").unwrap()]);
+        let second = post(vec![put(&w, "shot.png", b"png").unwrap(), put(&w, "clip.mp4", b"mp4").unwrap()]);
+        // Both pass the retry check before either posts, since uploads yield.
+        let (a, b2) = tokio::join!(act(b, &w, first), act(b, &w, second));
+        let (a, b2) = (a.unwrap(), b2.unwrap());
+        assert_eq!(a["message"]["id"], b2["message"]["id"]);
+        let kept: Vec<String> = a["message"]["attachments"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap().to_owned()).collect();
+        let mut on_disk: Vec<String> = std::fs::read_dir(s.dir.join("attachments")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".json")).collect();
+        on_disk.sort();
+        let mut kept_sorted = kept.clone();
+        kept_sorted.sort();
+        assert_eq!(on_disk, kept_sorted, "only the landed message's files remain");
+        assert_eq!((uploads(&s), st.left()), (4, 0));
     }
 
     #[tokio::test]
