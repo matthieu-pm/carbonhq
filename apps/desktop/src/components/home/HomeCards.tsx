@@ -12,6 +12,7 @@ import AgentIcon from "@/components/AgentIcon";
 import Orb from "@/components/Orb";
 import PrStateIcon from "@/components/PrStateIcon";
 import { useSubscriptionUsage } from "@/hooks/useSubscriptionUsage";
+import { useTokenActivity } from "@/hooks/useTokenActivity";
 import { basename, relativeTime } from "@/lib/format";
 import {
   buildHeatmap,
@@ -40,6 +41,10 @@ type HomeCardsProps = {
   asking?: ReadonlySet<string>;
   prFor: (repoPath: string, branch: string | null) => PrMark | undefined;
   onOpenSession: (sessionId: string) => void;
+  /// Whether tokens spent in this working directory belong to the scope, the
+  /// way `sessions` was narrowed. Tokens come from every agent on this Mac,
+  /// Carbon's sessions or not. Keep it stable, or the tokens are refiltered every render.
+  inScope: (cwd: string) => boolean;
 };
 
 const RECENT_ROWS = 4;
@@ -47,10 +52,10 @@ const PR_ROWS = 3;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// The cards under the new-task composer: what has been going on, and the ways
-/// back into it. Every figure is read off what the app already holds — the
-/// session index, the sidebar's PR marks and subscription usage — so the page
-/// costs no read of its own beyond the usage poll and `App`'s read of the
-/// index's other side.
+/// back into it. Every figure but tokens is read off what the app already
+/// holds — the session index, the sidebar's PR marks and subscription usage —
+/// so the page costs no read of its own beyond the usage poll, `App`'s read of
+/// the index's other side, and one read of the token ledger per mount.
 ///
 /// Drawn with no sessions in scope too, each card in its empty state: a
 /// profile or project with nothing in it is still the same page, and hiding
@@ -61,10 +66,15 @@ export default function HomeCards({
   asking,
   prFor,
   onOpenSession,
+  inScope,
 }: HomeCardsProps) {
   // The calendar day is a dependency so a page left open past midnight moves on.
   const today = new Date().toDateString();
-  const heatmap = useMemo(() => buildHeatmap(sessions, new Date()), [sessions, today]);
+  const tokenHours = useTokenActivity(inScope);
+  const heatmap = useMemo(
+    () => buildHeatmap(sessions, new Date(), undefined, tokenHours),
+    [sessions, tokenHours, today],
+  );
   const week = useMemo(() => buildWeekStats(sessions, new Date()), [sessions, today]);
 
   // Settled and set-aside sessions are history: counted above, not offered as

@@ -166,19 +166,19 @@ describe("mergeSides", () => {
 });
 
 describe("tokens", () => {
-  it("files a session's tokens under the day it started", () => {
-    const map = buildHeatmap(
-      [
-        { created: at(2026, 10, 11, 9), tokens: 1200 },
-        { created: at(2026, 10, 11, 18), tokens: 300 },
-        { created: at(2026, 10, 10), tokens: undefined },
-        { created: at(2020, 0, 1), tokens: 9_000_000 },
-      ],
-      NOW,
-      1,
-    );
-    expect(map.weeks[0].map((cell) => cell.tokens)).toEqual([0, 0, 1500, 0, 0, 0, 0]);
-    expect(map.tokens).toBe(1500);
+  it("files tokens under the local day of the hour they were spent", () => {
+    const hour = (y: number, m: number, d: number, h: number) => new Date(y, m, d, h).getTime() / 3_600_000;
+    const map = buildHeatmap([], NOW, 1, [
+      [hour(2026, 10, 9, 0), 5],
+      [hour(2026, 10, 9, 23), 7],
+      [hour(2026, 10, 11, 14), 100],
+      // Before the window.
+      [hour(2026, 10, 1, 12), 1000],
+    ]);
+    expect(map.weeks[0].map((cell) => cell.tokens)).toEqual([12, 0, 100, 0, 0, 0, 0]);
+    expect(map.tokens).toBe(112);
+    // Tokens alone are not a session.
+    expect(map.activeDays).toBe(0);
   });
 
   it("shortens a count to three figures and a unit", () => {

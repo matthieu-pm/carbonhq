@@ -1,9 +1,10 @@
 import { sessionBranch } from "@/lib/pr";
 import type { PrMark, SessionIndexItem } from "@/types/events";
 
-/// The figures the new-task home draws, all read off the session index. Days
-/// are **local calendar days** and weeks start on Monday, so a session started
-/// at 11pm counts for the day the reader was sitting in.
+/// The figures the new-task home draws, read off the session index and, for
+/// tokens, the server's token ledger. Days are **local calendar days** and
+/// weeks start on Monday, so a session started at 11pm counts for the day the
+/// reader was sitting in.
 
 const DAY_MS = 86_400_000;
 
@@ -15,7 +16,7 @@ export type DayCell = {
   /// Local midnight.
   date: Date;
   count: number;
-  /// Spent by the sessions started this day, whenever their turns ran.
+  /// Spent this day by any agent on the machine — see `token_ledger.rs`.
   tokens: number;
   /// 0 for none, then 1–4 against the busiest day shown.
   level: 0 | 1 | 2 | 3 | 4;
@@ -28,7 +29,7 @@ export type Heatmap = {
   weeks: DayCell[][];
   total: number;
   activeDays: number;
-  /// Spent by every session shown. A session Carbon has no count for adds 0.
+  /// Spent over the days shown.
   tokens: number;
 };
 
@@ -56,12 +57,13 @@ function addDays(at: Date, days: number): Date {
 }
 
 /// Sessions started per day over the last `weeks` weeks, the current one last.
-/// A session's tokens go to the day it started, like the session itself: the
-/// index holds one total per session, with no record of which day spent it.
+/// Tokens are filed by the hour they were spent, `[hour since the epoch,
+/// tokens]`, so a long session spreads over the days it ran.
 export function buildHeatmap(
-  sessions: Pick<SessionIndexItem, "created" | "tokens">[],
+  sessions: Pick<SessionIndexItem, "created">[],
   now: Date,
   weeks = HEATMAP_WEEKS,
+  tokenHours: Iterable<readonly [number, number]> = [],
 ): Heatmap {
   const today = startOfDay(now);
   const first = addDays(startOfWeek(now), -(weeks - 1) * 7);
@@ -74,7 +76,10 @@ export function buildHeatmap(
     const index = dayIndex(first, startOfDay(new Date(at)));
     if (index < 0 || index >= counts.length) continue;
     counts[index] += 1;
-    tokens[index] += session.tokens ?? 0;
+  }
+  for (const [hour, spent] of tokenHours) {
+    const index = dayIndex(first, startOfDay(new Date(hour * 3_600_000)));
+    if (index >= 0 && index < tokens.length) tokens[index] += spent;
   }
 
   const max = Math.max(...counts);
