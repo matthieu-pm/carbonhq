@@ -64,6 +64,8 @@ impl Change {
 }
 
 type Changes = BTreeMap<String, Change>;
+type HistoryStamp = (u64, i64, i64, i64, i64);
+type HistoryCache = BTreeMap<String, HistoryStamp>;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Manifest {
@@ -298,6 +300,11 @@ impl Replica {
     fn uploads(&self) -> Result<OwnedFd> {
         let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
         Ok(directory(&state, "uploads", true)?)
+    }
+
+    fn history(&self) -> Result<OwnedFd> {
+        let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
+        Ok(directory(&state, "history", true)?)
     }
 
     fn manifest(&self) -> Result<Manifest> {
@@ -536,7 +543,22 @@ impl Replica {
         if preserve || !unchanged {
             self.keep_displaced(root, uploads, &held, name)?;
         } else {
-            fs::unlinkat(uploads, held.as_str(), AtFlags::empty())?;
+            // An editor can still save through a handle it opened before the rename.
+            let history = self.history()?;
+            let archived = format!(
+                "{}--{}--{}",
+                Uuid::new_v4(),
+                hash_text(expected),
+                name.chars().take(32).collect::<String>(),
+            );
+            fs::renameat_with(
+                uploads,
+                held.as_str(),
+                &history,
+                archived.as_str(),
+                RenameFlags::NOREPLACE,
+            )?;
+            fs::fsync(&history)?;
         }
         Ok(())
     }
@@ -580,6 +602,48 @@ impl Replica {
         Ok(())
     }
 
+    fn recover_history(&self, known: HistoryCache) -> Result<HistoryCache> {
+        use std::os::unix::fs::MetadataExt;
+        let _guard = MUTATION.lock().unwrap();
+        let history = self.history()?;
+        let root = self.root()?;
+        let mut current = HistoryCache::new();
+        for entry in Dir::read_from(&history)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            let Some((hash, original)) = name
+                .split_once("--")
+                .and_then(|(_, tail)| tail.split_once("--"))
+            else {
+                continue;
+            };
+            let Ok(Some(file)) = file(&history, name) else {
+                continue;
+            };
+            let meta = file.metadata()?;
+            let stamp = (
+                meta.len(),
+                meta.mtime(),
+                meta.mtime_nsec(),
+                meta.ctime(),
+                meta.ctime_nsec(),
+            );
+            if known.get(name) != Some(&stamp) {
+                let Ok(observed) = version(&file) else {
+                    continue;
+                };
+                if hash_text(&observed) != hash {
+                    self.keep_displaced(&root, &history, name, original)?;
+                    continue;
+                }
+            }
+            current.insert(name.to_owned(), stamp);
+        }
+        Ok(current)
+    }
+
     async fn request(&self, request: Request) -> Result<Reply> {
         let replica = self.clone();
         tokio::task::spawn_blocking(move || match request {
@@ -606,6 +670,14 @@ impl Replica {
         })
         .await?
     }
+}
+
+fn hash_text(version: &Version) -> String {
+    version
+        .hash
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 enum Endpoint {
@@ -885,9 +957,17 @@ impl Shared {
 
     pub(super) async fn run(&self) {
         let mut errors = BTreeMap::new();
+        let mut history_cache = HistoryCache::new();
         loop {
             let replica = self.replica.clone();
-            let _ = tokio::task::spawn_blocking(move || replica.clean_uploads()).await;
+            history_cache = tokio::task::spawn_blocking(move || {
+                let _ = replica.clean_uploads();
+                replica.recover_history(history_cache)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
             let mut next = BTreeMap::new();
             for machine in machines::load()
                 .await
@@ -1103,6 +1183,42 @@ mod tests {
         assert_eq!(copies.len(), 2);
         for copy in copies {
             assert_eq!(fs::read_to_string(copy)?, "Local save");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_save_through_an_open_handle_is_recovered_after_sync() -> Result<()> {
+        let scratch = Scratch::new()?;
+        let (local, here) = scratch.replica("here")?;
+        let (peer, there) = scratch.replica("there")?;
+        let mut history = HistoryCache::new();
+        for (name, replacement) in [("replace.md", Some("Synced edit")), ("delete.md", None)] {
+            let origin = here.join(name);
+            let target = there.join(name);
+            fs::write(&origin, "Original")?;
+            sync(&local, &peer).await?;
+            let mut editor = fs::OpenOptions::new().append(true).open(&target)?;
+            if let Some(replacement) = replacement {
+                fs::write(&origin, replacement)?;
+            } else {
+                fs::remove_file(&origin)?;
+            }
+            sync(&local, &peer).await?;
+            history = peer.recover_history(history)?;
+            assert!(!there.join("Conflicts").exists());
+            editor.write_all(b" and a late save")?;
+            editor.sync_all()?;
+            history = peer.recover_history(history)?;
+            let recovered = conflicts(&there)?.pop().context("missing late save")?;
+            assert_eq!(fs::read_to_string(&recovered)?, "Original and a late save");
+            if let Some(replacement) = replacement {
+                assert_eq!(fs::read_to_string(&target)?, replacement);
+            } else {
+                assert!(!target.exists());
+            }
+            fs::remove_file(recovered)?;
+            fs::remove_dir(there.join("Conflicts"))?;
         }
         Ok(())
     }

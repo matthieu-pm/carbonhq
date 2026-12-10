@@ -26,6 +26,8 @@ Carbon syncs regular files, including files in subfolders, in the background. Ea
 
 If two servers edit the same file before syncing, one version stays at its original path and the other goes in `Conflicts/`. When a file and a folder compete for the same path, the folder keeps its path and the file goes in `Conflicts/`. Put only work you intend to share here. An Atom's memory and standing rules live in its own folder.
 
+Carbon keeps replaced and deleted versions in local history under `atoms-shared-state/history/`. If an editor saves through a file it already had open, Carbon recovers the save into `Conflicts/` and syncs it. Local history stays on the server that created it.
+
 ## Where it shows
 
 **An Atom's chat is an ordinary session drawn on its own page.** `App` renders the real `Chat` and `ChatInput` for it (`atomChat`, `atomComposer`), sending through `handleSendMsg` with a target, as the canvas chat does. Picks made in its composer ride `atomPicks` until the send records them on the session. The Atom's chat id joins `onScreenKey`, so it loads, is marked read and takes its backlog like any pane.
