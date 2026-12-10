@@ -1002,9 +1002,10 @@ fn secret_kind(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Who a `carbon board` call writes as: the Atom whose chat it came from, else `carbon`.
+/// Who a `carbon board` call came from and what it can publish.
 struct Writer {
     profile: String,
+    session_without_atom: bool,
     /// The session the command came from, which owns the claims it makes.
     /// An Atom reset mints a new session, so its old claims go out of reach.
     holder: String,
@@ -1014,14 +1015,26 @@ struct Writer {
     staging: PathBuf,
 }
 
+impl Writer {
+    fn outside_atom(session: Option<&str>, staging: PathBuf) -> Self {
+        Self {
+            profile: PROFILE.to_owned(),
+            session_without_atom: session.is_some(),
+            holder: session.unwrap_or("terminal").to_owned(),
+            private: vec![],
+            staging,
+        }
+    }
+}
+
 async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> Writer {
     let subjects = super::subjects(service).await;
     let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
     let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| std::env::home_dir().unwrap_or_default().join(".carbon"));
     let staging = home.join("board-staging");
     match atom {
-        Some(s) => Writer { profile: profile(s, Some(on)), holder: s.session_id.clone(), private: private_lines(&super::private_files(service, &s.id).await), staging },
-        None => Writer { profile: PROFILE.to_owned(), holder: session.unwrap_or("terminal").to_owned(), private: vec![], staging },
+        Some(s) => Writer { profile: profile(s, Some(on)), session_without_atom: false, holder: s.session_id.clone(), private: private_lines(&super::private_files(service, &s.id).await), staging },
+        None => Writer::outside_atom(session, staging),
     }
 }
 
@@ -1406,8 +1419,7 @@ fn pairs(labels: &[String]) -> Result<std::collections::BTreeMap<String, String>
         .collect()
 }
 
-/// `carbon board …`, run by this server's board as the caller: an Atom's chat
-/// writes as that Atom, anything else as `carbon`. Credentials stay here.
+/// `carbon board …` uses the caller's Board identity without handing out credentials.
 pub(crate) async fn request(request: carbon_proto::BoardRequest) -> Result<Value> {
     let service = super::service()?;
     let backend = backend().context("Carbon Board is off on this server.")?;
@@ -1438,6 +1450,15 @@ async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) 
 
 async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) -> Result<Value> {
     use carbon_proto::BoardAction as A;
+    if writer.session_without_atom
+        && !matches!(
+            &action,
+            A::Read { .. } | A::Whoami | A::Unstage { .. } | A::Scope | A::Channels { .. }
+            | A::ArchiveChannel { .. } | A::RestoreChannel { .. } | A::DeleteChannel { .. }
+        )
+    {
+        bail!("Board posts, replies and task updates from a session require an Atom. Use `carbon session send <atom-session-id>` to send the Atom your update and the Board channel or thread ID.");
+    }
     let p = writer.profile.as_str();
     let atom = b.as_profile(p);
     Ok(match action {
@@ -1485,7 +1506,7 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
             settle(&key, atom.release(&key.task, &lease).await, true)?;
             json!({ "task": { "id": key.task }, "outcome": "released" })
         }
-        A::Whoami => json!({ "profile": p, "board": ON }),
+        A::Whoami => json!({ "profile": (!writer.session_without_atom).then_some(p), "board": ON }),
         A::Stage { stage: token, name, offset, data, complete } => stage(writer, token.as_deref(), &name, offset, &data, complete)?,
         A::Scope => bail!("Ask this server for the scope through its request handler."),
         A::Unstage { stages } => {
@@ -1573,7 +1594,7 @@ pub(crate) async fn mirror_handoff(from_session: &str, to_session: &str, text: &
 
 async fn mirror(backend: &dyn Board, from: &Subject, to: &Subject, private: Vec<PrivateLine>, text: &str, id: &str) -> Result<()> {
     let Some(channel) = channel_on(to, ON).filter(|_| to.board.enabled) else { return Ok(()) };
-    let writer = Writer { profile: profile(from, Some(ON)), holder: from.session_id.clone(), private, staging: PathBuf::new() };
+    let writer = Writer { profile: profile(from, Some(ON)), session_without_atom: false, holder: from.session_id.clone(), private, staging: PathBuf::new() };
     if guard(&writer, text).is_err() || !may_post(backend, channel).await? {
         return Ok(());
     }
@@ -1754,7 +1775,7 @@ mod tests {
         let lines = private_lines(&files);
         let shown: Vec<&str> = lines.iter().map(|l| l.shown.as_str()).collect();
         assert_eq!(shown, ["- Never push to main without the user saying so first.", "name: staging", "The user's staging database password rotates every Monday at 9.", "Lives in Lyon.", "PIN 4821"]);
-        let writer = Writer { profile: "buildie".into(), holder: String::new(), private: lines, staging: PathBuf::new() };
+        let writer = Writer { private: lines, ..writer("buildie") };
         // Whole lines, however they are cased, punctuated or bulleted.
         assert!(guard(&writer, "fyi: the user's staging database password rotates every monday at 9.").is_err());
         assert!(guard(&writer, "Rule: never push to main without the user saying so first").is_err());
@@ -1771,7 +1792,7 @@ mod tests {
 
     #[test]
     fn credentials_never_go_up() {
-        let writer = Writer { profile: "carbon".into(), holder: String::new(), private: vec![], staging: PathBuf::new() };
+        let writer = Writer::outside_atom(None, PathBuf::new());
         for secret in [
             "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "export OPENAI_API_KEY=\"sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa\"",
@@ -1800,7 +1821,7 @@ mod tests {
     use carbon_proto::BoardAction as A;
 
     fn writer(profile: &str) -> Writer {
-        Writer { profile: profile.into(), holder: format!("s-{profile}"), private: vec![], staging: PathBuf::new() }
+        Writer { profile: profile.into(), session_without_atom: false, holder: format!("s-{profile}"), private: vec![], staging: PathBuf::new() }
     }
 
     fn post(channel: &str, text: &str) -> A {
@@ -2282,6 +2303,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_without_an_atom_can_read_but_cannot_publish() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let staging = staging();
+        let session = Writer::outside_atom(Some("ordinary-session"), staging.0.clone());
+        let terminal = Writer::outside_atom(None, staging.0.clone());
+        let root = s.say("dev", "Status?");
+        let task = act(b, &terminal, A::TaskCreate { channel: "dev".into(), text: "Check the release".into(), labels: vec![], attachments: vec![] }).await.unwrap();
+        let task = task["task"]["id"].as_str().unwrap().to_owned();
+        let before = s.engine.head();
+
+        for action in [
+            post("dev", "Ready"),
+            A::Reply { id: root.clone(), text: "Ready".into(), attachments: vec![] },
+            A::TaskCreate { channel: "dev".into(), text: "Ship it".into(), labels: vec![], attachments: vec![] },
+            A::TaskClaim { id: task.clone() },
+            A::TaskRenew { id: format!("{task}@1") },
+            A::TaskComplete { id: format!("{task}@1"), result: Some("Ready".into()) },
+            A::TaskRelease { id: format!("{task}@1") },
+            A::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "cG5n".into(), complete: true },
+        ] {
+            let error = act(b, &session, action).await.unwrap_err();
+            assert!(error.to_string().contains("require an Atom"), "{error}");
+        }
+        assert_eq!(s.engine.head(), before);
+        assert_eq!(staging.left(), 0);
+        assert_eq!(act(b, &session, A::Whoami).await.unwrap(), json!({ "profile": null, "board": ON }));
+        assert_eq!(act(b, &session, A::Read { target: root, limit: None }).await.unwrap()["message"]["text"], "Status?");
+    }
+
+    #[tokio::test]
     async fn an_atom_posts_only_where_the_user_alone_reads_and_never_its_memory() {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
@@ -2296,7 +2348,7 @@ mod tests {
 
         // A short memory fact stays off the board, on every writing path.
         let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
-        let remembering = Writer { profile: "buildie".into(), holder: "s-buildie".into(), private: private.clone(), staging: PathBuf::new() };
+        let remembering = Writer { private: private.clone(), ..writer("buildie") };
         let root = first["message"]["id"].as_str().unwrap().to_owned();
         for action in [
             post("atoms/buildie", "Ada lives in Lyon"),
@@ -2504,7 +2556,7 @@ mod tests {
 
     fn as_session(staging: &Staging, holder: &str) -> Writer {
         let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
-        Writer { profile: "buildie".into(), holder: holder.into(), private, staging: staging.0.clone() }
+        Writer { holder: holder.into(), private, staging: staging.0.clone(), ..writer("buildie") }
     }
 
     /// Streams `bytes` in the way `carbon board --attach` does, answering the stage token.

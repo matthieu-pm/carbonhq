@@ -332,7 +332,12 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
     } else if read {
         print!("{}", render(&data));
     } else if whoami {
-        println!("{} on {}", str_of(&data, "profile"), str_of(&data, "board"));
+        let board = str_of(&data, "board");
+        if let Some(profile) = data["profile"].as_str() {
+            println!("{profile} on {board}");
+        } else {
+            println!("Posting on {board} from this session requires an Atom.");
+        }
     } else if lifecycle {
         print!("{}", channel_summary(&data));
     } else {
