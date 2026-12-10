@@ -106,13 +106,17 @@ and what uses it: Atoms following it, automations and routines it triggers.
   an archived channel is refused with "Restore it first".
 - **Removed for good after 30 days**, or at once with Delete now, which wants
   an archived channel (`409 channel_not_archived`) and a second confirm. The
-  sweep runs `expire_archives` every 5s. Debug builds read
+  sweep runs `sweep_archives` every 5s: it expires what is due and retries any
+  removal that failed. Debug builds read
   `CARBON_BOARD_DAYS_AHEAD` to move that clock forward, for testing expiry.
 - **Removal rewrites the log in place.** A message id is its event index, so
   every record of the channel becomes a `record.removed` stub at the same index
   (keeping `last`), written to a temp file and renamed over `log.jsonl`. The
   `channel.deleted` event is appended first, then files go, then the rewrite:
-  startup finishes a deletion cut short (`finish_deletions`). Only messages
+  startup and the sweep finish a deletion cut short (`finish_deletions`).
+  A file that will not go stops it short of the rewrite, so the records still
+  name what is left and nothing reports done with bytes behind; a part already
+  gone counts as gone. Until then, nothing the channel held reads back. Only messages
   older than that event count as the channel's, so a channel made again at the
   same path keeps its own. An attachment another channel's post still carries
   survives.

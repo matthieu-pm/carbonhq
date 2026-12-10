@@ -412,6 +412,8 @@ impl State {
             "channel.deleted" => {
                 let path = str_of(p, "channel");
                 self.channels.remove(&path);
+                // Until its records are stubbed, nothing it held reads back.
+                self.messages.values_mut().filter(|m| m.channel == path && m.id < index).for_each(|m| m.deleted = true);
                 self.deletions.push((path, index));
             }
             "actor.seen" => {
@@ -511,7 +513,12 @@ impl State {
 
     /// Whether `caller` may read `m`: its channel, and an ask thread only as the owner.
     pub fn sees(&self, caller: &Caller, m: &Message) -> bool {
-        self.caller_access(caller).can("read", &m.channel) && (caller.principal.owner || !self.owner_only(m))
+        !self.removing(m) && self.caller_access(caller).can("read", &m.channel) && (caller.principal.owner || !self.owner_only(m))
+    }
+
+    /// `m` belongs to a deleted channel whose records are still being removed.
+    pub fn removing(&self, m: &Message) -> bool {
+        self.deletions.iter().any(|(path, at)| m.channel == *path && m.id < *at)
     }
 
     /// Who besides the owner reads `channel`.
@@ -795,7 +802,7 @@ impl<'a> Matcher<'a> {
 
     /// [`State::sees`] with the access already worked out.
     pub fn sees(&self, m: &Message, state: &State) -> bool {
-        self.readable(&m.channel) && (self.me.principal.owner || !state.owner_only(m))
+        !state.removing(m) && self.readable(&m.channel) && (self.me.principal.owner || !state.owner_only(m))
     }
 
     pub fn matches(&self, m: &Message, state: &State) -> bool {
@@ -930,8 +937,11 @@ impl Engine {
             #[cfg(test)]
             faults: Mutex::default(),
         };
-        // A deletion the server went down in the middle of is finished before anyone reads.
-        engine.finish_deletions(&mut engine.lock())?;
+        // A deletion the server went down in the middle of is finished before anyone
+        // reads. One that fails again stays pending, and the sweep retries it.
+        if let Err(e) = engine.finish_deletions(&mut engine.lock()) {
+            eprintln!("[board] finishing a channel deletion: {}", e.message);
+        }
         Ok(engine)
     }
 

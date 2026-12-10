@@ -126,10 +126,23 @@ impl Engine {
         self.remove(&mut state, path, by, "deleted")
     }
 
-    /// Removes every archived channel whose 30 days ran out, answering their paths.
+    /// Finishes every removal an earlier failure left pending, then removes every
+    /// archived channel whose 30 days ran out. Answers the paths now gone for good.
     /// Called on the lease sweep's beat.
-    pub fn expire_archives(&self) -> Vec<String> {
-        self.expire_at(clock())
+    pub fn sweep_archives(&self) -> Vec<String> {
+        let mut done = vec![];
+        {
+            let mut state = self.lock();
+            let pending = pending(&state);
+            if !pending.is_empty() {
+                match self.finish_deletions(&mut state) {
+                    Ok(()) => done.extend(pending),
+                    Err(e) => eprintln!("[board] finishing a channel deletion: {}", e.message),
+                }
+            }
+        }
+        done.extend(self.expire_at(clock()));
+        done
     }
 
     fn expire_at(&self, now: DateTime<Utc>) -> Vec<String> {
@@ -184,10 +197,18 @@ impl Engine {
                 kept.extend(ids);
             }
         }
+        // Files go before the records, and an error stops short of the rewrite, so the
+        // records still name what is left and the next try finds it. The metadata goes
+        // last, since it is how a file is known to be Carbon Board's.
         let dir = self.dir.join("attachments");
-        for id in files.iter().filter(|id| !kept.contains(*id) && self.attachment_meta(id).is_some()) {
-            for p in [dir.join(id), dir.join(format!("{id}.json")), super::ui::preview_path(&dir.join(id))] {
-                let _ = std::fs::remove_file(p);
+        for id in files.iter().filter(|id| !kept.contains(*id) && plain_name(id)) {
+            for p in [dir.join(id), super::ui::preview_path(&dir.join(id)), dir.join(format!("{id}.json"))] {
+                match self.fault("unlink").and_then(|()| std::fs::remove_file(&p)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(BoardError::new(503, "unavailable", format!("Carbon Board could not remove a deleted channel's file, and will retry: {e}")));
+                    }
+                    _ => {}
+                }
             }
         }
         let records: Vec<Record> = state
@@ -256,6 +277,23 @@ fn doomed(state: &State) -> HashSet<u64> {
         out.extend(state.records.iter().filter(|r| r.index < *at && r.kind == "channel.created" && r.payload["channel"] == json!(path)).map(|r| r.index));
     }
     out
+}
+
+/// The deleted channels whose messages or files are still on disk.
+fn pending(state: &State) -> Vec<String> {
+    let mut out: Vec<String> = state
+        .deletions
+        .iter()
+        .filter(|(path, at)| state.messages.values().any(|m| m.channel == *path && m.id < *at))
+        .map(|(path, _)| path.clone())
+        .collect();
+    out.dedup();
+    out
+}
+
+/// An attachment id names a file in the attachments folder and nothing outside it.
+fn plain_name(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\'])
 }
 
 /// Refuses to resume anything on a channel that sits in Archived.
@@ -598,5 +636,41 @@ mod tests {
         let state = reopened.lock();
         assert_eq!(state.messages[&id.parse::<u64>().unwrap()].text, "lands on the new log");
         assert!(state.messages.values().all(|m| m.text != "too soon" && m.channel != "old"));
+    }
+
+    #[test]
+    fn a_file_that_will_not_go_keeps_the_removal_pending_until_it_does() {
+        let b = scratch::open();
+        let me = b.user();
+        let file = b.engine.upload(&me, b"diagram", Some("d.png"), Some("image/png")).unwrap()["attachment"]["id"].as_str().unwrap().to_owned();
+        let root = b.post(json!({ "channel": "old", "text": "secret plans", "attachments": [file] }));
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.faults.lock().unwrap().insert("unlink");
+        assert_eq!(b.engine.delete_channel(&me, "old").unwrap_err().status, 503, "never reported done with bytes left behind");
+        assert!(b.engine.attachment_path(&file).is_some() && log(&b).contains("secret plans"));
+        assert!(b.engine.thread(&me, &root, None, None).is_err(), "nothing it held reads back meanwhile");
+        assert!(b.engine.sweep_archives().is_empty(), "still failing");
+
+        // A restart retries too, and a failure there leaves the board open.
+        b.engine.faults.lock().unwrap().clear();
+        std::fs::remove_file(b.dir.join("attachments").join(format!("{file}.json"))).unwrap();
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        assert!(!b.dir.join("attachments").join(&file).exists(), "a part already gone counts as gone");
+        assert!(!log(&b).contains("secret plans"));
+        assert!(reopened.sweep_archives().is_empty(), "nothing left to do");
+    }
+
+    #[test]
+    fn the_sweep_finishes_a_removal_that_failed_while_running() {
+        let b = scratch::open();
+        let me = b.user();
+        b.say("old", "secret plans");
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.faults.lock().unwrap().insert("rename");
+        assert!(b.engine.delete_channel(&me, "old").is_err());
+        b.engine.faults.lock().unwrap().clear();
+        assert_eq!(b.engine.sweep_archives(), ["old"]);
+        assert!(!log(&b).contains("secret plans"));
+        assert!(b.engine.sweep_archives().is_empty());
     }
 }
