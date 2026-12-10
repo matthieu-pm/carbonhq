@@ -62,9 +62,11 @@ it("preserves serialization bytes, property order and unknown fields across edit
   expect(canvasContent(mirror)).toBe(canvasContent(reordered));
 });
 
-it("posts only the changed layer for a 100,000-layer document", () => {
+// 5,000 layers already make a whole-array patch ~700 KB against the 400-byte bound. 100,000 spent
+// 4s cloning and stringifying a 25 MB document, which proved nothing more and timed out under load.
+it("posts only the changed layer for a 5,000-layer document", () => {
   const doc = readDocument(raw);
-  doc.elements = Array.from({ length: 100_000 }, (_, i) => ({
+  doc.elements = Array.from({ length: 5_000 }, (_, i) => ({
     id: String(i),
     page: "page-1",
     parent: null,
@@ -78,16 +80,18 @@ it("posts only the changed layer for a 100,000-layer document", () => {
   }));
   const next: Document = {
     ...doc,
-    elements: doc.elements.map((layer, i) => (i === 50_000 ? { ...layer, x: 4 } : layer)),
+    elements: doc.elements.map((layer, i) => (i === 2_500 ? { ...layer, x: 4 } : layer)),
   };
   const patch = canvasPatch(doc, next);
-  expect(patch.arrays[0][1].entries).toEqual([[50_000, next.elements[50_000]]]);
+  expect(patch.arrays[0][1].entries).toEqual([[2_500, next.elements[2_500]]]);
   expect(JSON.stringify(patch).length).toBeLessThan(400);
   const mirror = applyCanvasPatch(structuredClone(doc), structuredClone(patch));
   expect(canvasContent(mirror)).toBe(canvasContent(next));
 });
 
-it("checks the combined encoded media against the save frame limit", async () => {
+// The frame limit is a fixed 16 MiB, so crossing it means gzipping ~24 MB of incompressible media:
+// each clip must pass alone and fail together. That is 2-3s idle and 10s under load.
+it("checks the combined encoded media against the save frame limit", { timeout: 30_000 }, async () => {
   vi.stubGlobal("crypto", webcrypto);
   const location = { projectPath: "/studio", folder: "", name: "media", archived: false };
   const doc = readDocument(raw);
