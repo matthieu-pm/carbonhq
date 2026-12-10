@@ -239,7 +239,7 @@ import { useAgentUpdates } from "@/hooks/useAgentUpdates";
 import LoginExpiredNotice from "@/components/composer/LoginExpiredNotice";
 import AutoContinueNotice from "@/components/composer/AutoContinueNotice";
 import RecoveryNotice from "@/components/composer/RecoveryNotice";
-import type { Attachment, ChangeSet, IssueQuery, IssueRef, SessionIndexItem, WorktreeDisposition } from "@/types/events";
+import type { Attachment, ChangeSet, IssueQuery, IssueRef, PromptDelivery, SessionIndexItem, WorktreeDisposition } from "@/types/events";
 import { useSlashCommands } from "@/hooks/useSlashCommands";
 import { useMcpMentions } from "@/hooks/useMcpMentions";
 import { useRecorder } from "@/hooks/useTranscription";
@@ -356,6 +356,7 @@ function App() {
     handleStopTask,
     queuedMessages,
     handleCancelQueued,
+    handleSteerQueued,
     handleRespondPermission,
     handleAnswerQuestions,
     handleSelectSessionIndexItem,
@@ -446,14 +447,14 @@ function App() {
   /// send, since the composer clears its text straight after handing it over
   /// and that clear would otherwise be saved as the draft's prompt. It goes
   /// once a session exists, and comes back open if none was made.
-  const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = []) => {
+  const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = [], delivery?: PromptDelivery) => {
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
       const quote = readAtomReply(selectedSessionId);
       const inAtom = !!selectedSessionId && isAtomSession({ projectPath: composerCwd ?? "" }, atomRoot);
       const prompt = quote || inAtom ? formatAtomReply(quote, message) : message;
-      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations);
+      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations, undefined, delivery);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
@@ -3322,7 +3323,7 @@ function App() {
     onOpenPlan: () => showPanel("plan"),
     onRespondPermission: handleRespondPermission,
     onAnswerQuestions: handleAnswerQuestions,
-    onSendNow: handleInterrupt,
+    onSteer: (sessionId, messageId) => void handleSteerQueued(sessionId, messageId),
     onStopTask: (sessionId, taskId) => void handleStopTask(taskId, sessionId),
   };
 
@@ -3402,7 +3403,7 @@ function App() {
       onOpenPlan={() => openAtomPanel(atom, "plan")}
       onOpenSubagentPanel={() => openAtomPanel(atom, "more")}
       onOpenSubagent={(id) => openAtomPanel(atom, "more", id)}
-      onSendNow={() => stopAtom(atom)}
+      onSteer={(sessionId, messageId) => void handleSteerQueued(sessionId, messageId)}
     />
   );
   const atomComposer = (atom: Atom, floating = false) => {
@@ -3412,7 +3413,7 @@ function App() {
     const events = pane.session?.events ?? [];
     const pick = (next: CanvasPick) =>
       setAtomPicks((prev) => ({ ...prev, [atom.sessionId]: { ...prev[atom.sessionId], ...next } }));
-    const send = (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => {
+    const send = (text: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery?: PromptDelivery) => {
       if (!item) return;
       const sent = {
         harness: model.harness, modelId: model.modelId, effort: model.effort, permissionMode: model.permissionMode,
@@ -3423,7 +3424,7 @@ function App() {
       const nav = navGen.current;
       const quote = readAtomReply(atom.sessionId);
       const prompt = formatAtomReply(quote, text);
-      void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
+      void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations, undefined, delivery)
         .then(async (ok) => {
           if (!ok) return;
           if (indexSide !== false) await atoms.refresh();
@@ -3498,7 +3499,7 @@ function App() {
         onOpenPlan={() => openCanvasSessionPanel("plan")}
         onOpenSubagentPanel={() => openCanvasSessionPanel("more")}
         onOpenSubagent={id => openCanvasSessionPanel("more", id)}
-        onSendNow={() => void invoke("interrupt_session", { sessionId: canvasTab.id }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
+        onSteer={(sessionId, messageId) => void invoke("steer_queued", { sessionId, messageId }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
       />}
       cwd={canvasItem?.cwd ?? canvasFile.project}
       harness={canvasModel.harness}
@@ -3658,7 +3659,7 @@ function App() {
     <ChatInput
       floating={floating}
       placeholder={!selectedSessionId && pendingIssue ? "Describe an issue. @files. /skills." : undefined}
-      onSend={(message, attachments, annotations) => void sendFromComposer(message, attachments, annotations)}
+      onSend={(message, attachments, annotations, delivery) => void sendFromComposer(message, attachments, annotations, delivery)}
       commands={slashCommands}
       commandsLoading={slashCommandsLoading}
       mcpServers={mcpServers}

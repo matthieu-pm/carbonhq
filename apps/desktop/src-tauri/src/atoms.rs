@@ -611,6 +611,7 @@ async fn bootstrap(service: &Service, atom: &Atom, prompt: &str) -> Result<()> {
             Some(&name),
             Some(sender(atom, "Carbon")),
             None,
+            None,
             &service.sink,
         )
         .await?;

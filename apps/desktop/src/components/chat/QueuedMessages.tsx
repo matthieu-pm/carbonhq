@@ -1,4 +1,3 @@
-import { CornerDownLeft } from "lucide-react";
 import { useContext, type CSSProperties } from "react";
 
 import { useChatSession } from "@/hooks/useChatSession";
@@ -9,8 +8,6 @@ import ClampedBody from "@/components/chat/ClampedBody";
 import AnnotationPill from "@/components/chat/AnnotationPill";
 import ImageRow from "@/components/chat/ImageRow";
 import { inlineMark } from "@/components/chat/InlineMark";
-import { useHotkey } from "@/hooks/useHotkey";
-import { useChord } from "@/hooks/useShortcuts";
 import { imagesOf, type QueuedPrompt } from "@/hooks/useSessions";
 import {
   SEGMENT_COLOR,
@@ -20,11 +17,12 @@ import {
 } from "@/lib/highlight";
 import { withMcpServers } from "@/lib/mcpMention";
 import { commandBrand } from "@/lib/pluginBrand";
-import { keyLabel, modifierLabels } from "@/lib/shortcuts";
 import { stripSenderPrefix } from "@/lib/relay";
 import { chipLabel } from "@/lib/richText";
 
-/// Prompts typed into the running turn that the app is still holding.
+/// Prompts queued for after the running turn, which the app is still holding
+/// (#402). Each one runs as a turn of its own once the turn before it ends, or
+/// goes into the running turn now from its Steer button.
 ///
 /// They render below the transcript rather than inside it, alongside the
 /// permission and question cards, for the same reason those do: none of them is
@@ -37,31 +35,16 @@ import { chipLabel } from "@/lib/richText";
 /// giving it its own shape would read as a different kind of thing.
 export default function QueuedMessages({
   messages,
-  /// Stops the running turn so the flush that follows it happens now. Drawn
-  /// only where waiting costs a whole turn, which is fx — see `Chat`.
-  onSendNow,
+  /// Moves one held prompt into the running turn. On fx and ACP agents that
+  /// stops the turn, since they take one prompt per turn.
+  onSteer,
 }: {
   messages: QueuedPrompt[];
-  onSendNow?: () => void;
+  onSteer?: (messageId: string) => void;
 }) {
-  // Above the early return, since a hook cannot be conditional — and bound to
-  // the prop rather than to fx by name, so the chord exists exactly where the
-  // button does: on a harness that has one, with something held to send.
-  useHotkey("queue.send", () => onSendNow?.(), { enabled: !!onSendNow && messages.length > 0 });
-  // Read off the store the binding reads, so the hint cannot name a chord the
-  // key no longer fires. Plain text rather than `ShortcutKeys`: a keycap is
-  // chrome, and this line is one muted sentence under a dimmed bubble — two
-  // filled chips in it are the loudest thing on screen after the message.
-  //
-  // Return is drawn as the composer's own glyph rather than as `⏎`, which is
-  // what `keyLabel` answers: the hint under the empty composer says "Press ⏎ to
-  // send" with this icon, so a character here would be a second spelling of one
-  // key a few pixels away. The registry keeps the character for the Settings
-  // tab, where a `Kbd` is a text chip.
   const atom = useContext(AtomConversation);
   const { cwd } = useChatSession();
   const inAtom = !!atom || isAtomSession({ projectPath: cwd ?? "" }, null);
-  const chord = useChord("queue.send");
 
   if (!messages.length) return null;
 
@@ -137,51 +120,32 @@ export default function QueuedMessages({
               )}
             </div>
 
-            {/* Only under the newest, because Esc takes that one back and a hint
-                on every row would promise each of them a key that reaches one.
-                Send now reaches the whole queue rather than this row, and sits
-                here for the same reason: one line under the last of them. */}
-            {i === messages.length - 1 && (
-              <span className="flex items-center gap-1.5 pr-1 text-ui text-muted-foreground/60">
-                {onSendNow && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={onSendNow}
-                      className="flex items-center gap-0.5 rounded-sm hover:text-foreground"
-                    >
-                      {/* One word and no glyph beside it. A send arrow was
-                          tried and dropped: the line is one quiet sentence under
-                          a dimmed bubble, and the arrow made it the loudest
-                          thing on screen after the message itself. "Now" rather
-                          than "Send" because it reads as the pair `Esc to
-                          cancel` already is, and standing under a held prompt
-                          there is nothing else it could send. Judged against a
-                          four-character prompt, where the line is wider than the
-                          bubble whatever it says — the accepted cost, since the
-                          line answers for the whole queue rather than for the
-                          one message above it. */}
-                      Now
-                      {/* Silent where the reader has unbound the chord: the
-                          button still sends, and naming a key that no longer
-                          fires is worse than naming none. */}
-                      {chord && (
-                        <span className="ml-0.5 flex items-center opacity-70">
-                          {modifierLabels(chord).join("")}
-                          {chord.key === "Enter" ? (
-                            <CornerDownLeft className="size-3" strokeWidth={2} />
-                          ) : (
-                            keyLabel(chord)
-                          )}
-                        </span>
-                      )}
-                    </button>
-                    <span aria-hidden>·</span>
-                  </>
-                )}
-                <span>Esc to cancel</span>
-              </span>
-            )}
+            {/* Steer under every row, since it moves that row alone. Esc only
+                under the newest, because Esc takes that one back and a hint on
+                every row would promise each of them a key that reaches one. A
+                steer already asked for waits on the stop it sent, so it says so
+                instead of offering itself again. */}
+            <span className="flex items-center gap-1.5 pr-1 text-ui text-muted-foreground/60">
+              {message.steer ? (
+                <span>Steering — stopping this turn</span>
+              ) : (
+                onSteer && (
+                  <button
+                    type="button"
+                    onClick={() => onSteer(message.id)}
+                    className="rounded-sm hover:text-foreground"
+                  >
+                    Steer
+                  </button>
+                )
+              )}
+              {i === messages.length - 1 && (
+                <>
+                  {(message.steer || onSteer) && <span aria-hidden>·</span>}
+                  <span>Esc to cancel</span>
+                </>
+              )}
+            </span>
           </div>
         );
       })}
