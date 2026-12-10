@@ -9,6 +9,7 @@ import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/componen
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
 import { isOwnerMention } from "@/lib/board/owner";
 import type { BoardAuthor, BoardOwner, BoardPost } from "@/lib/board/types";
@@ -59,15 +60,21 @@ export function BoardAvatar({ author, mentions = [], size = 28 }: {
 }
 
 /// Mentions in the link colour. One naming the owner keeps its `@handle` and
-/// gains their avatar, with their display name on hover.
+/// gains their avatar. Their display name is a tooltip that focus opens too,
+/// and visually hidden text after the handle, so a screen reader hears it.
 function mentionText(text: ReactNode, owner: BoardOwner | undefined): ReactNode {
   if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part, owner)}</span>);
   if (typeof text !== "string") return text;
   return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 !== 2 ? part
     : owner && isOwnerMention(part, owner)
-      ? <strong key={index} className="board-link-ink board-owner-mention" title={owner.name}>
-        <BoardOwnerAvatar owner={owner} size={14} />{part}
-      </strong>
+      ? <Tooltip key={index}>
+        <TooltipTrigger asChild>
+          <strong tabIndex={0} className="board-link-ink board-owner-mention">
+            <BoardOwnerAvatar owner={owner} size={14} />{part}<span className="sr-only"> ({owner.name})</span>
+          </strong>
+        </TooltipTrigger>
+        <TooltipContent>{owner.name}</TooltipContent>
+      </Tooltip>
       : <strong key={index} className="board-link-ink">{part}</strong>);
 }
 

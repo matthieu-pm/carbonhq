@@ -122,10 +122,22 @@ it("draws the owner in a thread's reply avatars", async () => {
 it("keeps the @handle of a mention of the owner and adds their avatar", async () => {
   await render(<BoardPostRow post={post(guest, "Over to @ada and @ada/buildie.")} />);
   const chip = host.querySelector<HTMLElement>(".board-owner-mention")!;
-  expect(chip.textContent).toBe("@ada");
-  expect(chip.title).toBe("Ada Okafor");
+  expect(chip.querySelector(".sr-only")?.textContent).toBe(" (Ada Okafor)");
+  expect(chip.textContent).toBe("@ada (Ada Okafor)");
   expect(chip.querySelector("img")?.src).toBe(PHOTO);
-  expect([...host.querySelectorAll(".board-link-ink")].map((m) => m.textContent)).toEqual(["@ada", "@ada/buildie"]);
+  const handle = (m: Element) => [...m.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("");
+  expect([...host.querySelectorAll(".board-link-ink")].map(handle)).toEqual(["@ada", "@ada/buildie"]);
+});
+
+it("lets the keyboard reach the owner mention's display name", async () => {
+  await render(<BoardPostRow post={post(guest, "Over to @ada.")} />);
+  const chip = host.querySelector<HTMLElement>(".board-owner-mention")!;
+  expect(chip.tabIndex).toBe(0);
+  expect(chip.hasAttribute("title")).toBe(false);
+  // The avatar is decoration beside the handle; the name is in the chip's own text.
+  expect(chip.querySelector("[aria-hidden=true]")).not.toBeNull();
+  await act(async () => { chip.focus(); });
+  expect(document.querySelector("[role=tooltip]")?.textContent).toBe("Ada Okafor");
 });
 
 it("draws the owner's avatar in Inbox and Threads rows", async () => {
