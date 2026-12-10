@@ -146,7 +146,7 @@ fn parent(root: OwnedFd, parts: &[&str], create: bool) -> Result<Option<OwnedFd>
     for part in parts {
         match directory(&current, part, create) {
             Ok(dir) => current = dir,
-            Err(Errno::NOENT) if !create => return Ok(None),
+            Err(Errno::NOENT | Errno::NOTDIR) if !create => return Ok(None),
             Err(err) => return Err(err.into()),
         }
     }
@@ -837,10 +837,14 @@ async fn reconcile_manifests(
         let changed = async {
             if plan.next.version.as_ref() == contents(a) {
                 transfer(local, peer, name, &plan.next, b, plan.preserve).await?;
-                local.apply(name, a, &plan.next, None, false).await?;
+                if a != Some(&plan.next) {
+                    local.apply(name, a, &plan.next, None, false).await?;
+                }
             } else {
                 transfer(peer, local, name, &plan.next, a, plan.preserve).await?;
-                peer.apply(name, b, &plan.next, None, false).await?;
+                if b != Some(&plan.next) {
+                    peer.apply(name, b, &plan.next, None, false).await?;
+                }
             }
             Ok::<_, anyhow::Error>(())
         }
