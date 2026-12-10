@@ -338,6 +338,10 @@ pub(super) struct State {
     pub deletions: Vec<(String, u64)>,
     pub config: Config,
     pub(super) file: Option<std::fs::File>,
+    /// The log was replaced by rename and the directory not yet synced, so the next
+    /// append syncs it first: a crash could otherwise bring back the old log without
+    /// the writes acknowledged on the new one.
+    pub(super) unsynced_rename: bool,
 }
 
 /// Carbon Board, one per server.
@@ -347,6 +351,9 @@ pub struct Engine {
     head: watch::Sender<u64>,
     pub(super) sink: OnceLock<crate::sink::Sink>,
     pub owner: Principal,
+    /// I/O steps a test makes fail, by name (see [`Engine::fault`]).
+    #[cfg(test)]
+    pub(crate) faults: Mutex<std::collections::HashSet<&'static str>>,
 }
 
 fn str_of(v: &Value, key: &str) -> String {
@@ -914,7 +921,15 @@ impl Engine {
         let config: Config = std::fs::read(dir.join("access.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let state = Self::refold(records, config, Some(file));
         let (head, _) = watch::channel(state.head());
-        let engine = Engine { dir: dir.to_owned(), state: Mutex::new(state), head, owner, sink: OnceLock::new() };
+        let engine = Engine {
+            dir: dir.to_owned(),
+            state: Mutex::new(state),
+            head,
+            owner,
+            sink: OnceLock::new(),
+            #[cfg(test)]
+            faults: Mutex::default(),
+        };
         // A deletion the server went down in the middle of is finished before anyone reads.
         engine.finish_deletions(&mut engine.lock())?;
         Ok(engine)
@@ -935,6 +950,7 @@ impl Engine {
             deletions: vec![],
             config,
             file,
+            unsynced_rename: false,
         };
         for record in records {
             state.fold(&record);
@@ -952,6 +968,21 @@ impl Engine {
         } else {
             Some(std::fs::OpenOptions::new().append(true).open(self.dir.join("log.jsonl")).unwrap())
         };
+    }
+
+    /// Makes the directory entry of a renamed log durable.
+    pub(super) fn sync_dir(&self) -> std::io::Result<()> {
+        self.fault("dir_sync")?;
+        std::fs::File::open(&self.dir)?.sync_all()
+    }
+
+    /// Fails as the named I/O step would, when a test asked for it; nothing otherwise.
+    pub(super) fn fault(&self, _step: &'static str) -> std::io::Result<()> {
+        #[cfg(test)]
+        if self.faults.lock().unwrap().contains(_step) {
+            return Err(std::io::Error::other(format!("injected {_step} failure")));
+        }
+        Ok(())
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {
@@ -976,6 +1007,10 @@ impl Engine {
         for r in &records {
             serde_json::to_writer(&mut bytes, r).map_err(BoardError::io)?;
             bytes.push(b'\n');
+        }
+        if state.unsynced_rename {
+            self.sync_dir().map_err(BoardError::io)?;
+            state.unsynced_rename = false;
         }
         let file = state.file.as_mut().ok_or_else(|| BoardError::io("closed"))?;
         let before = file.metadata().map_err(BoardError::io)?.len();

@@ -196,31 +196,48 @@ impl Engine {
                 false => r.clone(),
             })
             .collect();
-        let file = self.rewrite(&records).map_err(|e| BoardError::new(503, "unavailable", format!("Carbon Board could not rewrite its log: {e}")))?;
-        let config = state.config.clone();
-        *state = Engine::refold(records, config, Some(file));
+        self.replace_log(state, records)?;
         self.changed([]);
         Ok(())
     }
 
-    /// Replaces the log whole by temp file and rename, and answers it reopened for appends.
-    fn rewrite(&self, records: &[Record]) -> std::io::Result<std::fs::File> {
+    /// Replaces the log whole by temp file and rename, and moves `state` onto it. The
+    /// append handle is opened on the replacement before the rename, and `state` takes
+    /// it the moment the rename lands, so no write ever goes to the displaced log.
+    fn replace_log(&self, state: &mut State, records: Vec<Record>) -> Answer<()> {
+        let unavailable = |e: std::io::Error| BoardError::new(503, "unavailable", format!("Carbon Board could not rewrite its log: {e}"));
         let path = self.dir.join("log.jsonl");
         let tmp = self.dir.join("log.jsonl.rewrite");
-        {
+        let written = (|| {
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             let mut out = std::io::BufWriter::new(options.open(&tmp)?);
-            for r in records {
+            for r in &records {
                 serde_json::to_writer(&mut out, r)?;
                 out.write_all(b"\n")?;
             }
+            self.fault("write")?;
             out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            self.fault("reopen")?;
+            std::fs::OpenOptions::new().append(true).open(&tmp)
+        })();
+        let replacement = match written.and_then(|file| self.fault("rename").and_then(|()| std::fs::rename(&tmp, &path)).map(|()| file)) {
+            Ok(file) => file,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(unavailable(e));
+            }
+        };
+        let config = state.config.clone();
+        *state = Engine::refold(records, config, Some(replacement));
+        if let Err(e) = self.sync_dir() {
+            // The next append syncs it before it writes, so nothing is acknowledged on
+            // a log a crash could still take back.
+            state.unsynced_rename = true;
+            eprintln!("[board] syncing the rewritten log's directory: {e}");
         }
-        std::fs::rename(&tmp, &path)?;
-        std::fs::File::open(&self.dir)?.sync_all()?;
-        std::fs::OpenOptions::new().append(true).open(&path)
+        Ok(())
     }
 }
 
@@ -518,5 +535,56 @@ mod tests {
         let reopened = Engine::open(&b.dir, owner()).unwrap();
         assert!(reopened.lock().messages.values().all(|m| m.channel != "old"));
         assert!(!std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap().contains("gone soon"));
+    }
+
+    fn log(b: &scratch::Scratch) -> String {
+        std::fs::read_to_string(b.dir.join("log.jsonl")).unwrap()
+    }
+
+    /// The rewrite fails at `step`: the deletion stays pending, writes keep landing on
+    /// the log that is still in place, and a retry finishes the job.
+    fn rewrite_fails_then_recovers(step: &'static str) {
+        let b = scratch::open();
+        let me = b.user();
+        b.say("old", "secret plans");
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.faults.lock().unwrap().insert(step);
+        assert_eq!(b.engine.delete_channel(&me, "old").unwrap_err().status, 503, "{step}");
+        assert!(log(&b).contains("secret plans"), "{step}: the old log stays whole");
+        let after = b.say("live", "written while it was pending");
+        assert!(log(&b).contains("written while it was pending"), "{step}");
+        b.engine.faults.lock().unwrap().clear();
+        b.engine.finish_deletions(&mut b.engine.lock()).unwrap();
+        assert!(!log(&b).contains("secret plans") && log(&b).contains("written while it was pending"), "{step}");
+        assert!(!b.dir.join("log.jsonl.rewrite").exists(), "{step}");
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        assert_eq!(reopened.lock().messages[&after.parse::<u64>().unwrap()].text, "written while it was pending");
+    }
+
+    #[test]
+    fn a_rewrite_failing_before_the_rename_keeps_the_old_log_live() {
+        for step in ["write", "reopen", "rename"] {
+            rewrite_fails_then_recovers(step);
+        }
+    }
+
+    #[test]
+    fn after_the_rename_every_write_goes_to_the_replacement() {
+        let b = scratch::open();
+        let me = b.user();
+        b.say("old", "secret plans");
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.faults.lock().unwrap().insert("dir_sync");
+        b.engine.delete_channel(&me, "old").unwrap();
+        assert!(!log(&b).contains("secret plans"), "renamed into place");
+        // The rename may not be durable yet, so nothing is acknowledged until it is.
+        assert_eq!(b.engine.post(&me, &json!({ "channel": "live", "text": "too soon" })).unwrap_err().status, 503);
+        b.engine.faults.lock().unwrap().clear();
+        let id = b.say("live", "lands on the new log");
+        assert!(log(&b).contains("lands on the new log"));
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        let state = reopened.lock();
+        assert_eq!(state.messages[&id.parse::<u64>().unwrap()].text, "lands on the new log");
+        assert!(state.messages.values().all(|m| m.text != "too soon" && m.channel != "old"));
     }
 }
