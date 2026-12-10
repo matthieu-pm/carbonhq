@@ -85,6 +85,12 @@ export const THEMES: Theme[] = [
         status: "early",
         wide: true,
       },
+      {
+        title: "Share Atoms",
+        art: "atom-gallery",
+        body: "Publish an Atom to a gallery, or add one someone else made, with its role and routines.",
+        status: "planned",
+      },
     ],
   },
   {
@@ -354,6 +360,12 @@ export const THEMES: Theme[] = [
         title: "Safer spawned sessions",
         art: "safer",
         body: "A session an agent starts never gets more freedom than its parent.",
+        status: "planned",
+      },
+      {
+        title: "Carbon Mods",
+        art: "mods",
+        body: "Add themes, panels and slash commands to Carbon, and install mods other people made.",
         status: "planned",
       },
     ],

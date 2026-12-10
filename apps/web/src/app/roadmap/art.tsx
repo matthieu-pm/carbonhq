@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ArrowRight, ArrowUp, Atom, BookOpen, CalendarClock, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, Hash, Inbox, KeyRound, Layers, MousePointer2, PenTool, Square, TerminalSquare, Type } from "lucide-react";
+import { ArrowRight, ArrowUp, Atom, BookOpen, CalendarClock, Check, ChevronDown, Link2, FileCode2, Folder, Frame, Hand, Hash, Inbox, KeyRound, Layers, MousePointer2, PenTool, Plus, Puzzle, Square, TerminalSquare, Type } from "lucide-react";
 
 import { ClaudeGlyph } from "@/components/ClaudeGlyph";
 import { FxGlyph } from "@/components/FxGlyph";
@@ -1203,6 +1203,55 @@ function AtomBoardsUi() {
   );
 }
 
+/// A gallery row whose Add button is clicked at `s`, or never when `s` is absent.
+function GalleryRow({ name, meta, icon, s, verb = "Add" }: { name: string; meta: string; icon: ReactNode; s?: number; verb?: "Add" | "Install" }) {
+  const add = <span className={cx(CHIP, MUTED)}><Plus className="size-2.5" /> {verb}</span>;
+  return (
+    <div className="flex items-center gap-2 border-t border-border py-1">
+      {icon}
+      <p className="min-w-0 flex-1 truncate">{name} <span className={FAINT}>· {meta}</span></p>
+      <span className="relative shrink-0">
+        {s === undefined ? add : (
+          <>
+            <Swap s={s} before={add} after={<span className={cx(CHIP, GREEN)}><Check className="size-2.5" /> {verb === "Add" ? "Added" : "Installed"}</span>} />
+            <Click x={20} y={10} s={s - 0.03} />
+          </>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function AtomGallery() {
+  const atom = (color: string) => <Atom className={cx("size-3.5 shrink-0", color)} />;
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[216px] px-2.5 pt-2 pb-1")}>
+        <p className={cx("flex items-center gap-1.5 pb-1.5", FAINT)}><Atom className="size-3.5" /> Atom gallery</p>
+        <GalleryRow name="Herald" meta="release notes" icon={atom(PURPLE)} />
+        <GalleryRow name="Triage" meta="new issues" icon={atom("text-[#65D9FF] light:text-[#08718B]")} s={0.45} />
+        <GalleryRow name="Tidy" meta="stale branches" icon={atom(GREEN)} />
+      </div>
+    </div>
+  );
+}
+
+function Mods() {
+  return (
+    <div className="grid h-full place-items-center text-[11px]">
+      <div className={cx(PANEL, "w-[216px] px-2.5 pt-2 pb-1")}>
+        <p className={cx("flex items-center gap-1.5 pb-1.5", FAINT)}>
+          <Puzzle className="size-3.5" /> Mods
+          <span className={cx("ml-auto", GREEN, r.rise)} style={at(0.58)}>Midnight theme on</span>
+        </p>
+        <GalleryRow name="Midnight" meta="theme" verb="Install" icon={<i className="size-3.5 shrink-0 rounded-full bg-[linear-gradient(135deg,#1d2b64,#7f53ac)]" />} s={0.4} />
+        <GalleryRow name="Standup" meta="panel" verb="Install" icon={<Square className={cx("size-3.5 shrink-0", FAINT)} />} />
+        <GalleryRow name="/ship" meta="command" verb="Install" icon={<TerminalSquare className={cx("size-3.5 shrink-0", FAINT)} />} />
+      </div>
+    </div>
+  );
+}
+
 /// Every card's art, by the `art` key its item carries. `dur` is one loop.
 export const ART = {
   "atom-memory": { Draw: AtomMemory, dur: "9s" },
@@ -1212,6 +1261,7 @@ export const ART = {
   "atom-tabs": { Draw: AtomTabs, dur: "7s" },
   "atoms-board": { Draw: AtomsBoard, dur: "8s" },
   "atoms-board-ui": { Draw: AtomBoardsUi, dur: "9s" },
+  "atom-gallery": { Draw: AtomGallery, dur: "7s" },
   harnesses: { Draw: Harnesses, dur: "9s" },
   worktrees: { Draw: Worktrees, dur: "8s" },
   changes: { Draw: Changes, dur: "8s" },
@@ -1249,6 +1299,7 @@ export const ART = {
   sharedMcp: { Draw: SharedMcp, dur: "6s" },
   secrets: { Draw: Secrets, dur: "8s" },
   safer: { Draw: SaferSpawn, dur: "7s" },
+  mods: { Draw: Mods, dur: "7s" },
 } as const;
 
 export type ArtId = keyof typeof ART;
