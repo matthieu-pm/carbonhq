@@ -70,9 +70,14 @@ export type BoardChannel = {
   archived?: { at: string; purgeAt: string }; // in Archived: read-only, removed for good at purgeAt
 };
 
+/** The board's owner as their Carbon profile shows them. `handle` has no `@`
+ * and equals an owner post's `author.id`; `name` falls back to the login. */
+export type BoardOwner = { handle: string; name: string; avatar: string | null };
+
 export type BoardOverview = {
   state: "on" | "off" | "error";
   detail?: string;
+  owner?: BoardOwner;         // absent from a server older than the owner profile
   channels: BoardChannel[];   // the saved order (board_channel_move), Atom channels last
   counts: { inbox: number; threads: number; mentions: number; tasks: number };
 };

@@ -9,7 +9,9 @@ import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/componen
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
+import { isOwnerMention } from "@/lib/board/owner";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
@@ -20,6 +22,7 @@ import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
 import { BoardAskCard } from "./BoardAskCard";
 import { BoardFiles, BoardReferenceChip } from "./BoardFiles";
+import { BoardOwnerAvatar, useBoardOwner } from "./BoardOwner";
 import "./board.css";
 
 /// A link a post opens: one Board sent, or a plan card's Plan view.
@@ -45,6 +48,8 @@ export function boardTime(at: string) {
 export function BoardAvatar({ author, mentions = [], size = 28 }: {
   author: BoardAuthor; mentions?: readonly BoardMention[]; size?: number;
 }) {
+  const owner = useBoardOwner();
+  if (author.kind === "owner" && owner) return <BoardOwnerAvatar owner={owner} size={size} label={owner.name} />;
   if (author.kind === "atom") {
     const look = mentions.find((atom) => atom.id === author.id || atom.handle === author.handle || atom.name === author.name)?.look;
     return <span aria-label={author.name} className="shrink-0"><AtomAvatar look={look ?? "molecule"} presence="idle" size={size} /></span>;
@@ -54,12 +59,29 @@ export function BoardAvatar({ author, mentions = [], size = 28 }: {
   </span>;
 }
 
+/// Mentions in the link colour. One naming the owner keeps its `@handle` and
+/// gains their avatar. Their display name is a tooltip that focus opens too,
+/// and visually hidden text after the handle, so a screen reader hears it.
 function mentionText(text: ReactNode): ReactNode {
   if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part)}</span>);
   if (typeof text !== "string") return text;
-  return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 === 2
-    ? <strong key={index} className="board-link-ink">{part}</strong>
-    : part);
+  return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 !== 2 ? part
+    : <BoardMention key={index} text={part} />);
+}
+
+/// Reads the owner itself: the Markdown renderer keeps a drawn block until its
+/// text changes, so an owner passed down from outside it would stay stale.
+function BoardMention({ text }: { text: string }) {
+  const owner = useBoardOwner();
+  if (!owner || !isOwnerMention(text, owner)) return <strong className="board-link-ink">{text}</strong>;
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <strong tabIndex={0} className="board-link-ink board-owner-mention">
+        <BoardOwnerAvatar owner={owner} size={14} />{text}<span className="sr-only"> ({owner.name})</span>
+      </strong>
+    </TooltipTrigger>
+    <TooltipContent>{owner.name}</TooltipContent>
+  </Tooltip>;
 }
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>["components"]>;
@@ -134,6 +156,7 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   const [error, setError] = useState("");
   const [reacting, setReacting] = useState<string | null>(null);
   const [makingTask, setMakingTask] = useState(false);
+  const { author } = post;
   const react = async (emoji: string) => {
     if (!onReact || reacting) return;
     setError("");
@@ -151,13 +174,13 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
     try { await onMakeTask(); } catch (reason) { setError(String(reason)); } finally { setMakingTask(false); }
   };
   return (
-    <article aria-label={`Post by ${post.author.name}`} className={cn("board-post", selected && "board-post-selected")}
+    <article aria-label={`Post by ${author.name}`} className={cn("board-post", selected && "board-post-selected")}
       data-actions-open={defaultActionsOpen || undefined}>
       <BoardAvatar author={post.author} mentions={mentions} />
       <div className="board-post-body">
         <div className="board-post-byline">
-          <strong>{post.author.name}</strong>
-          {post.author.via && <span>via {post.author.via}</span>}
+          <strong>{author.name}</strong>
+          {author.via && <span>via {author.via}</span>}
           <time dateTime={post.createdAt}>{boardTime(post.createdAt)}</time>
         </div>
         {/* An open ask draws as the card that answers it; its text is for readers without Carbon. */}
