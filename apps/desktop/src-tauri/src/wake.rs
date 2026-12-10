@@ -42,6 +42,10 @@ static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default
 /// Machines the Mac's server says it is waking, so the app draws them too.
 static MIRRORED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+/// Why the last wake of a machine failed, kept until it connects or the next
+/// wake starts, so the row says it rather than a bare "could not reach".
+static FAILED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
 fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -56,12 +60,26 @@ pub fn is_waking(id: &str) -> bool {
     lock(&WAKING).contains(id) || lock(&MIRRORED).contains(id)
 }
 
-/// The Mac's server started or finished waking `id`.
+/// Why the last wake of `id` failed, while that still stands.
+pub fn failure(id: &str) -> Option<String> {
+    lock(&FAILED).get(id).cloned()
+}
+
+/// `id` answered, or its command changed: an old failure says nothing now.
+pub fn clear_failure(id: &str) {
+    lock(&FAILED).remove(id);
+}
+
+/// The Mac's server started or finished waking `id`, with why it failed.
 #[cfg(feature = "desktop")]
-pub fn mirror(id: &str, waking: bool) {
+pub fn mirror(id: &str, waking: bool, error: Option<String>) {
     match waking {
         true => lock(&MIRRORED).insert(id.to_string()),
         false => lock(&MIRRORED).remove(id),
+    };
+    match error {
+        Some(error) => lock(&FAILED).insert(id.to_string(), error),
+        None => lock(&FAILED).remove(id),
     };
     crate::servers::announce();
 }
@@ -75,7 +93,7 @@ fn mark(id: &str, waking: bool) {
     {
         if crate::is_server() {
             // An older app answers "does not answer", which costs nothing.
-            let args = serde_json::json!({ "id": id, "waking": waking });
+            let args = serde_json::json!({ "id": id, "waking": waking, "error": failure(id) });
             tokio::spawn(async move { crate::serve::host_call("server_waking", args).await });
         } else {
             crate::servers::announce();
@@ -127,9 +145,13 @@ where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = bool> + Send + 'static,
 {
+    clear_failure(&id);
     mark(&id, true);
     let outcome = attempt(&id, &name, &command, budget, across_processes, answers).await;
     lock(&WAKES).remove(&id);
+    if let Err(error) = &outcome {
+        lock(&FAILED).insert(id.clone(), error.clone());
+    }
     mark(&id, false);
     outcome
 }
@@ -263,6 +285,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "woke\n");
         assert_eq!(asked.load(Ordering::SeqCst), 4);
         assert!(!is_waking("ok"), "the mark goes with the wake");
+        assert_eq!(failure("ok"), None);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -299,6 +322,7 @@ mod tests {
         assert!(error.contains("boat") && error.contains(command), "{error}");
         assert!(error.contains("line 7") && error.contains("line 3") && !error.contains("line 2"), "the last five lines: {error}");
         assert!(!error.contains("secret"), "stdout is never shown: {error}");
+        assert_eq!(failure("fails"), Some(error), "kept for the row");
         assert_eq!(asked.load(Ordering::SeqCst), 0, "a failed wake does not wait");
         assert!(!is_waking("fails"));
     }
@@ -309,6 +333,14 @@ mod tests {
         let error = wake_within("late", "boat", "true", Duration::from_millis(300), false, answers).await.unwrap_err();
         assert!(error.contains("boat did not answer within") && error.contains("`true`"), "{error}");
         assert!(!is_waking("late"));
+        assert_eq!(failure("late"), Some(error.clone()));
+        // The next start begins clean, and a connect clears it too.
+        let (_, answers) = answers_after(0);
+        wake_within("late", "boat", "true", Duration::from_secs(5), false, answers).await.unwrap();
+        assert_eq!(failure("late"), None);
+        lock(&FAILED).insert("late".into(), "old".into());
+        clear_failure("late");
+        assert_eq!(failure("late"), None);
         // Over, so the next start runs it again rather than sharing a failure.
         assert!(!lock(&WAKES).contains_key("late"));
     }

@@ -396,10 +396,14 @@ async fn probe(saved: Saved) -> Row {
     match connect(&saved).await {
         Ok(mut ws) => {
             ws.close(None).await.ok();
+            crate::wake::clear_failure(&saved.id);
             Row { saved, status: "connected", error: None }
         }
         Err(_) if crate::wake::is_waking(&saved.id) => Row { saved, status: "waking", error: None },
-        Err(e) => Row { saved, status: "disconnected", error: Some(e) },
+        Err(e) => {
+            let error = crate::wake::failure(&saved.id).unwrap_or(e);
+            Row { saved, status: "disconnected", error: Some(error) }
+        }
     }
 }
 
@@ -606,6 +610,7 @@ fn with_wake(list: &mut [Saved], name: &str, wake: Option<String>) -> Result<Sav
     let id = find(list, name)?.id;
     let saved = list.iter_mut().find(|s| s.id == id).expect("found above");
     saved.wake = crate::wake::command(wake.as_deref());
+    crate::wake::clear_failure(&id);
     Ok(saved.clone())
 }
 

@@ -171,6 +171,10 @@ pub(crate) fn terminal_endpoint(id: &str) -> Option<String> {
 }
 
 fn info(conn: &Conn) -> ServerInfo {
+    let wake_failed = match conn.status {
+        ServerStatus::Connected => None,
+        _ => crate::wake::failure(&conn.saved.id),
+    };
     ServerInfo {
         id: conn.saved.id.clone(),
         name: conn.saved.name.clone(),
@@ -181,10 +185,12 @@ fn info(conn: &Conn) -> ServerInfo {
         status: match conn.status {
             ServerStatus::Connected => ServerStatus::Connected,
             _ if crate::wake::is_waking(&conn.saved.id) => ServerStatus::Waking,
+            // Not retrying its way back: the wake said it is not coming.
+            _ if wake_failed.is_some() => ServerStatus::Disconnected,
             status => status,
         },
-        stage: conn.stage,
-        error: conn.error.clone(),
+        stage: conn.stage.filter(|_| wake_failed.is_none()),
+        error: wake_failed.or_else(|| conn.error.clone()),
         fix: conn.fix.clone(),
         release: conn.met.as_ref().and_then(|w| w.release.clone()),
         beta: conn.saved.beta,
@@ -623,6 +629,7 @@ async fn serve(id: &str, ws: Socket) {
         };
         conn.outgoing = Some(outgoing);
         conn.status = ServerStatus::Connected;
+        crate::wake::clear_failure(id);
         conn.stage = None;
         conn.error = None;
         conn.fix = None;
@@ -929,6 +936,7 @@ pub async fn set_server_wake(id: String, wake: Option<String>) -> Result<(), Str
         let conn = list.iter_mut().find(|c| c.saved.id == id && id != LOCAL).ok_or("no such server")?;
         conn.saved.wake = crate::wake::command(wake.as_deref());
     }
+    crate::wake::clear_failure(&id);
     announce();
     save().await
 }

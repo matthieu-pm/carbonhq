@@ -964,7 +964,8 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
         }
         "server_waking" => {
             let id = args["id"].as_str().ok_or("server_waking wants an id")?;
-            crate::wake::mirror(id, args["waking"] == true);
+            let error = args["error"].as_str().map(str::to_string);
+            crate::wake::mirror(id, args["waking"] == true, error);
             Ok(serde_json::Value::Null)
         }
         "show_session" => {
