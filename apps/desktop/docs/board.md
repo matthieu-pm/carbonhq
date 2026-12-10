@@ -131,8 +131,8 @@ public by default.
   against it would let any caller read what the server can. The CLI first asks
   for the scope (`BoardAction::Scope`, built by `FileScope`) and judges every
   path against it, canonical so `..` and symlinks reach nothing more: anything
-  it can open, except Carbon's own data (this home, the shared config, every
-  `~/.carbon*`), where only the caller's own evidence passes — its Atom folder
+  it can open, except Carbon's own data (this server's home, the shared config
+  and every folder in the user's home named `.carbon…`, found by listing it), where only the caller's own evidence passes — its Atom folder
   short of memory and AGENTS.md, and the chat images, browser recordings and
   screenshots of its session and the sessions it started. That scope follows
   the asserted session, which is safe only because it narrows what the CLI reads

@@ -92,10 +92,10 @@ impl Scope {
         let list = |key: &str| -> Vec<String> { data[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
         let paths = |key: &str| list(key).into_iter().map(PathBuf::from).collect();
         let mut scope = Scope { carbon: paths("carbon"), own: paths("own"), shots: paths("shots"), shot_prefixes: list("shotPrefixes"), private: paths("private") };
-        // This machine's own Carbon homes count whatever the server named.
+        // Every `~/.carbon*` folder on this machine counts whatever the server named.
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let mine = [home.join(".carbon"), home.join(".carbon-dev"), home.join(".carbon-worktrees")].into_iter().chain(std::env::var_os("CARBON_HOME").map(PathBuf::from));
-        scope.carbon.extend(mine.filter_map(|p| std::fs::canonicalize(p).ok()));
+        let homes = std::fs::read_dir(&home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".carbon")).map(|e| e.path());
+        scope.carbon.extend(homes.chain(std::env::var_os("CARBON_HOME").map(PathBuf::from)).filter_map(|p| std::fs::canonicalize(p).ok()));
         scope
     }
 

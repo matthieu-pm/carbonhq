@@ -1025,7 +1025,8 @@ impl FileScope {
     async fn of(service: &Service, atom: Option<&Subject>, session: Option<&str>) -> Self {
         let user = std::env::home_dir().unwrap_or_default();
         let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| user.join(".carbon"));
-        let mut carbon = vec![home.clone(), user.join(".carbon"), user.join(".carbon-dev"), user.join(".carbon-worktrees")];
+        let mut carbon = vec![home.clone()];
+        carbon.extend(carbon_homes(&user));
         carbon.extend(crate::store::config_dir().await.ok());
         let sessions = match session {
             Some(id) => {
@@ -1056,9 +1057,24 @@ impl FileScope {
     }
 }
 
+/// Every folder in `user`'s home whose name starts with `.carbon`: the release, dev and
+/// worktree homes, and any other a build or a test made.
+fn carbon_homes(user: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(user) else { return vec![] };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".carbon") && e.path().is_dir())
+        .map(|e| e.path())
+        .collect()
+}
+
 /// `session` and every session it started, directly or not, from the index's
-/// `(session, parent)` pairs.
+/// `(session, parent)` pairs. A session the index does not hold gets nothing, since its
+/// ID would only name folders nobody made for it.
 fn own_sessions(session: &str, index: &[(String, Option<String>)]) -> Vec<String> {
+    if !index.iter().any(|(id, _)| id == session) {
+        return vec![];
+    }
     let mut out = vec![session.to_owned()];
     let mut i = 0;
     while i < out.len() && out.len() < OWN_SESSIONS_MAX {
@@ -2531,6 +2547,17 @@ mod tests {
     fn the_scope_names_the_callers_sessions_in_the_keys_the_cli_reads() {
         let index = [OWN, CHILD, STRANGER].map(|id| (id.to_owned(), (id == CHILD).then(|| OWN.to_owned())));
         assert_eq!(own_sessions(OWN, &index), [OWN, CHILD]);
+        assert!(own_sessions("0195dddd-0000-7000-8000-000000000004", &index).is_empty(), "an unknown session gets no exceptions");
+        assert!(own_sessions("../atoms", &index).is_empty());
+        let user = std::env::temp_dir().join(format!("carbon-user-{}", uuid::Uuid::now_v7()));
+        for d in [".carbon", ".carbon-dev", ".carbon-worktrees/x", ".carbon-anything", "projects"] {
+            std::fs::create_dir_all(user.join(d)).unwrap();
+        }
+        std::fs::write(user.join(".carbonrc"), "").unwrap();
+        let mut homes: Vec<String> = carbon_homes(&user).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        homes.sort();
+        let _ = std::fs::remove_dir_all(&user);
+        assert_eq!(homes, [".carbon", ".carbon-anything", ".carbon-dev", ".carbon-worktrees"]);
         let scope = FileScope { carbon: vec!["/h".into()], own: vec![], shots: vec![], shot_prefixes: vec!["0195aaaa-".into()], private: vec![] };
         let wire = serde_json::to_value(scope).unwrap();
         let keys: Vec<&str> = wire.as_object().unwrap().keys().map(String::as_str).collect();
