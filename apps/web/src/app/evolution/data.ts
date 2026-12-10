@@ -201,7 +201,7 @@ export const changelogRoadmap: Shipped[] = [
   { date: "2026-12-04", text: "Both pages share the homepage's nav and footer, and get share cards." },
 ];
 
-export const DISCORD = "https://discord.gg/5sQJGntZc";
+export { DISCORD } from "@/lib/links";
 
 export const sansPosters = [
   "Identity", "Weight axis", "Construction", "Character atlas", "Type scale",
