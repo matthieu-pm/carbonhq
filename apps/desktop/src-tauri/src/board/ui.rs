@@ -987,12 +987,11 @@ pub(crate) async fn board_overview() -> Result<Value, Fail> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_channel_move(path: String, before: Option<String>) -> Result<Value, Fail> {
     let engine = engine()?;
-    let metadata = Metadata::load().await;
-    let atom_channels = metadata.atoms.iter().filter_map(|atom| atom.channel.as_deref()).collect();
     let owner = Caller::new(engine.owner.clone(), None);
-    engine
-        .move_channel(&owner, &path, before.as_deref(), &atom_channels)
+    super::archive::move_channel(&engine, &owner, &path, before.as_deref())
+        .await
         .map_err(anyhow::Error::from)?;
+    let metadata = Metadata::load().await;
     Ok(with_view(&engine, &metadata, |view| Ok(view.overview()))?)
 }
 

@@ -88,7 +88,8 @@ impl Engine {
     /// Moves `path` to sit just before `before` among the channels the owner can reorder,
     /// or last when `before` is absent, gone, archived or an Atom's own channel. A move
     /// names its place by a neighbour, as an Atom's does, so two clients' moves both land.
-    pub(crate) fn move_channel(&self, caller: &Caller, path: &str, before: Option<&str>, atom_channels: &HashSet<&str>) -> Answer<()> {
+    /// Reached through `archive::move_channel`, which reads `atom_channels` in its turn.
+    pub(super) fn move_channel(&self, caller: &Caller, path: &str, before: Option<&str>, atom_channels: &HashSet<&str>) -> Answer<()> {
         owner_only(caller, "reorder")?;
         let state = self.lock();
         let channel = state

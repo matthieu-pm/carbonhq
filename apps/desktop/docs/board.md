@@ -352,7 +352,10 @@ gone, archived or an Atom's channel means last. A move saves every channel in
 the sidebar, so one made later is unplaced and lands last, oldest first, even
 once archiving has emptied the saved order. Before any move, the list keeps path
 order, with restored channels after it. Atom channels stay after the rest and never
-move; an Atom profile is refused with 403.
+move; an Atom profile is refused with 403. A move reads which channels are Atoms'
+own from the roster in a lifecycle turn shared with `assign_channel`, so an Atom
+can't take a channel between that read and the write, and answers `503
+owner_unknown` while the roster can't be read.
 
 - **Archived channels keep no place.** Archiving drops a channel from the order,
   and Restore brings it back last. A purged path made again is a new channel and

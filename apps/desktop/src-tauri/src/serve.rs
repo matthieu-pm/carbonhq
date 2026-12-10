@@ -1860,6 +1860,10 @@ mod tests {
         assert_eq!(channel, json!({ "path": "releases", "shared": false, "readers": [], "unread": 0, "followers": [] }));
         let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
         assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": ["releases"] } }));
+        // No Atoms store runs here, and a roster that can't be read never passes for an empty one.
+        let refused = dispatch("board_channel_move", json!({ "path": "releases", "before": null }), sink.clone(), None, false).await.unwrap_err();
+        assert!(refused.as_str().unwrap().contains("which channels are Atoms' own"), "{refused}");
+        assert!(!home.join("board/order.json").exists());
         let post = call(&sink, "board_post", json!({ "channel": "releases", "text": "Ship it", "labels": { "area": "web" } })).await;
         let root = post["id"].as_str().unwrap();
         assert_eq!(post["labels"], json!({ "area": "web" }));

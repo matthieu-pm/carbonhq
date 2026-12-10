@@ -423,6 +423,8 @@ pub(crate) trait Dependents: Send + Sync {
     async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>);
     /// The live Atom whose own channel `path` is, or why that can't be known yet.
     async fn owner(&self, path: &str) -> Result<Option<crate::atoms::board::Named>, String>;
+    /// Every live Atom's own channel, or why that can't be known yet.
+    async fn atom_channels(&self) -> Result<Vec<String>, String>;
     /// Deleted Atoms' own channels still waiting to be archived.
     async fn retiring(&self) -> Result<Vec<String>, String>;
     /// Drops `path` from those once it is archived or gone.
@@ -458,6 +460,10 @@ impl Dependents for Stores {
 
     async fn owner(&self, path: &str) -> Result<Option<crate::atoms::board::Named>, String> {
         crate::atoms::board::owner_of(path).await.map_err(|e| format!("{e:#}"))
+    }
+
+    async fn atom_channels(&self) -> Result<Vec<String>, String> {
+        crate::atoms::board::atom_channels().await.map_err(|e| format!("{e:#}"))
     }
 
     async fn retiring(&self) -> Result<Vec<String>, String> {
@@ -613,6 +619,23 @@ async fn archive_public_with(engine: &Engine, deps: &dyn Dependents, caller: &Ca
     let _turn = LIFECYCLE.lock().await;
     refuse_atom_channel(deps, path, false).await?;
     archive_in_turn(engine, deps, caller, path).await
+}
+
+/// Moves `path` in the sidebar order. Which channels are Atoms' own is read in a
+/// lifecycle turn shared with [`assign_channel`], so an Atom can't take one between that
+/// read and the write, and a roster that can't be read refuses the move.
+pub(crate) async fn move_channel(engine: &Engine, caller: &Caller, path: &str, before: Option<&str>) -> Answer<()> {
+    move_with(engine, &Stores, caller, path, before).await
+}
+
+async fn move_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str, before: Option<&str>) -> Answer<()> {
+    owner_only(caller, "reorder")?;
+    let _turn = LIFECYCLE.lock().await;
+    let atoms = deps.atom_channels().await.map_err(|why| {
+        BoardError::new(503, "owner_unknown", format!("Carbon can't tell yet which channels are Atoms' own: {why}. Try again once Atoms have loaded."))
+    })?;
+    let atoms: HashSet<&str> = atoms.iter().map(String::as_str).collect();
+    engine.move_channel(caller, path, before, &atoms)
 }
 
 /// Publishes an Atom's ownership of `path` through `record`, in a lifecycle turn that
@@ -1173,6 +1196,12 @@ mod tests {
             }
             Ok(owner)
         }
+        async fn atom_channels(&self) -> Result<Vec<String>, String> {
+            if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("Atoms haven't loaded yet, or couldn't start".into());
+            }
+            Ok(self.owners.lock().unwrap().keys().cloned().collect())
+        }
         async fn retiring(&self) -> Result<Vec<String>, String> {
             if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err("Atoms haven't loaded yet, or couldn't start".into());
@@ -1556,6 +1585,67 @@ mod tests {
         assert!(refused.to_string().contains("archived on Board"), "{refused}");
         assert!(fake.owners.lock().unwrap().is_empty(), "no live Atom on an archived channel");
         assert!(assign_with(&b.engine, fake.as_ref(), "atoms/gone", own(&fake, "atoms/gone", "Gone")).await.is_err(), "nor on one that isn't there");
+    }
+
+    /// The sidebar order as saved, for the move tests.
+    fn saved_order(b: &scratch::Scratch) -> Option<Value> {
+        std::fs::read(b.dir.join("order.json")).ok().map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap()["channels"].clone())
+    }
+
+    #[tokio::test]
+    async fn a_move_refuses_while_atoms_are_unknown_and_reads_ownership_fresh() {
+        let b = scratch::open();
+        for path in ["alpha", "bravo", "atoms/nova"] {
+            b.say(path, "hi");
+        }
+        let fake = Fake::default();
+        fake.unloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = move_with(&b.engine, &fake, &b.user(), "atoms/nova", None).await.unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (503, "owner_unknown"));
+        assert_eq!(saved_order(&b), None, "nothing is saved on a guess");
+
+        fake.unloaded.store(false, std::sync::atomic::Ordering::SeqCst);
+        assign_with(&b.engine, &fake, "atoms/nova", own(&fake, "atoms/nova", "Nova")).await.unwrap();
+        let refused = move_with(&b.engine, &fake, &b.user(), "atoms/nova", Some("alpha")).await.unwrap_err();
+        assert_eq!(refused.code, "atom_channel", "assigned just before the move");
+        move_with(&b.engine, &fake, &b.user(), "alpha", Some("atoms/nova")).await.unwrap();
+        assert_eq!(saved_order(&b), Some(json!(["bravo", "alpha"])), "an Atom's channel is no anchor and never saved");
+        let atom = Caller::new(owner(), Some("nova".into()));
+        assert_eq!(move_with(&b.engine, &fake, &atom, "bravo", None).await.unwrap_err().status, 403);
+    }
+
+    #[tokio::test]
+    async fn a_move_queued_behind_an_assignment_finds_the_channel_owned() {
+        let b = scratch::open();
+        b.say("alpha", "hi");
+        b.say("atoms/vega", "hi");
+        let fake = std::sync::Arc::new(Fake::default());
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finish_rx) = tokio::sync::oneshot::channel::<()>();
+        let assigning = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move {
+                assign_with(&engine, fake.as_ref(), "atoms/vega", async {
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    own(&fake, "atoms/vega", "Vega").await
+                })
+                .await
+            }
+        });
+        started.await.unwrap();
+        let moving = tokio::spawn({
+            let (engine, fake, me) = (b.engine.clone(), fake.clone(), b.user());
+            async move { move_with(&engine, fake.as_ref(), &me, "atoms/vega", Some("alpha")).await }
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(saved_order(&b), None, "the move waits for the assignment's turn");
+        finish.send(()).unwrap();
+        assigning.await.unwrap().unwrap();
+        assert_eq!(moving.await.unwrap().unwrap_err().code, "atom_channel");
+        assert_eq!(saved_order(&b), None);
     }
 
     #[tokio::test]
