@@ -7,8 +7,6 @@ import { FxGlyph } from "@/components/FxGlyph";
 import { GrokGlyph } from "@/components/GrokGlyph";
 import { OpenAIGlyph } from "@/components/OpenAIGlyph";
 import { PiGlyph } from "@/components/PiGlyph";
-import { DesignPreview } from "@/components/design/DesignPreview";
-import { BASE, useScene, type Step } from "@/components/design/scene";
 import styles from "./presentation.module.css";
 
 const agents = [
@@ -51,16 +49,5 @@ export function AgentPicker({ initiallyOpen }: { initiallyOpen: boolean }) {
         </div>
       )}
     </div>
-  );
-}
-
-const canvasStart = { ...BASE, panel: "chat" } as const;
-const noPlayback: Step[] = [];
-
-export function DesignSurface({ onCoding }: { onCoding: () => void }) {
-  const canvas = useScene(canvasStart, noPlayback, false);
-  return (
-    <DesignPreview ctl={canvas} compactPanel="chat" hero desktopOnly
-      onWorkspaceChange={(workspace) => { if (workspace === "Coding") onCoding(); }} />
   );
 }

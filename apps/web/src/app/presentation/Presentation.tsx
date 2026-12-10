@@ -5,38 +5,86 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { DownloadButton } from "@/components/DownloadButton";
 import { Hero } from "@/components/illustrations/Hero";
 import { desktopHeroWindow } from "@/components/illustrations/heroWindowSize";
+import type { RailPlace } from "@/components/app/Window";
 import { Wordmark } from "@/components/Wordmark";
-import { AgentPicker, DesignSurface } from "./Scenes";
+import { AtomsFeature } from "./features/Atoms";
+import { AutomationsFeature } from "./features/Automations";
+import { BoardFeature } from "./features/Board";
+import { CrewFeature } from "./features/Crew";
+import { IssuesFeature } from "./features/Issues";
+import { SpacesFeature } from "./features/Spaces";
+import { DesignFeature } from "./features/Design";
+import { AgentPicker } from "./Scenes";
 import { Showcase } from "./Showcase";
 import styles from "./presentation.module.css";
 
 const chapters = [
   { id: "opening", name: "Intro", title: "Meet Carbon.",
-    description: "A workspace for coding, design, and the agents you already use.", focus: "window" },
-  { id: "intro", name: "Carbon", title: "Your agents. One place to build.",
-    description: "Run coding agents side by side. Explore Carbon from inside the workspace.", focus: "window" },
+    description: "The building block of design and code. A free, open-source workspace for coding agents.", focus: "window" },
   { id: "agents", name: "Agents", title: "Bring your own agent.",
-    description: "Pick a harness and model in the new-task composer. Try switching to Codex or pi.", focus: "agents" },
-  { id: "coding", name: "Coding", title: "Review the work in context.",
-    description: "Open Changes or inspect the checks and comments on this sample pull request.", focus: "pr" },
-  { id: "design", name: "Design", title: "Point to what should change.",
-    description: "Choose Comment in the canvas toolbar, then pin feedback on the welcome screen.", focus: "canvas" },
-  { id: "remote", name: "Run Carbon", title: "Your agents, on your machines.",
-    description: "Sessions can run on this Mac or on a Linux server you connect over SSH.", focus: "local" },
-  { id: "website-coding", name: "Website", title: "The Carbon homepage.",
-    description: "Browse the Carbon website and try the product preview.", focus: "window", showcase: true },
-  { id: "game", name: "Arcade", title: "Tower Shift",
-    description: "Climb the server tower, rescue your crew, and bring the signal back online.", focus: "window", showcase: true },
-  { id: "socials", name: "Socials", title: "Follow Carbon.", description: "", focus: "window", showcase: true },
+    description: "Your agents, your subscriptions. Pick a harness and model in the composer, then try Codex or pi.", focus: "agents" },
+  { id: "crew", name: "Crew", title: "Fan the work out.", surface: "crew",
+    description: "Subagents report back in one card, and sessions a chat starts join its crew, each in its own worktree. Open a crew member.", focus: "window" },
+  { id: "spaces", name: "Spaces", title: "Keep the docs beside the work.", surface: "spaces",
+    description: "Pages, slides, images and videos, linked to your projects. Agents read and edit them too. Open a page, or star one.", focus: "window" },
+  { id: "automations", name: "Automations", title: "Put a prompt on a schedule.", surface: "automations",
+    description: "Each run starts a fresh session, on a schedule or on a Board message. Open one and press Run now.", focus: "window" },
+  { id: "design", name: "Design", title: "Point and ask.", surface: "design",
+    description: "Pick Ask in the canvas toolbar and drag over the orange card. The crop goes to the canvas chat; send it and watch the agent edit the layer.", focus: "window" },
+  { id: "issues", name: "Issues", title: "Your issues, beside the code.", surface: "issues",
+    description: "Linear and GitHub issues in one list, grouped by status. Open one to see what blocks it, then work on it.", focus: "window" },
+  { id: "atoms", name: "Atoms", title: "Agents that stay on.", surface: "atoms",
+    description: "Atoms keep a role, a memory and routines. They work through tasks and wait for you when they need to. Send one a message.", focus: "window" },
+  { id: "board", name: "Board", title: "One board for people and agents.", surface: "board",
+    description: "Atoms post updates, hand off work and claim tasks in channels. Open a thread and reply.", focus: "window" },
+  { id: "remote", name: "Run Carbon", title: "Run Carbon on all your machines.",
+    description: "Sessions run on this Mac or on a Linux server over SSH. Quit the app and they keep running.", focus: "local" },
+  { id: "website-coding", name: "Website", title: "carbonhq.sh",
+    description: "The new homepage, from Carbon is code to Meet Atoms. Scroll it here or open it in a tab.", focus: "window", showcase: true },
+  { id: "designers", name: "Designers", title: "Carbon is design.",
+    description: "The Design. carousel from Instagram. Pick a slide, or let it play through.", focus: "window", showcase: true },
+  { id: "developers", name: "Developers", title: "Carbon is code.",
+    description: "The Build. carousel from Instagram. Pick a slide, or let it play through.", focus: "window", showcase: true },
+  { id: "meet-atoms", name: "Meet Atoms", title: "Meet Atoms.",
+    description: "Give them a shape and a job. They remember, and pass the work along.", focus: "window", showcase: "atoms" },
+  { id: "film", name: "Film", title: "All made from Carbon.",
+    description: "35,000 years of drawing, from charcoal to graphite. Turn the sound on.", focus: "window", showcase: true },
+  { id: "game", name: "Arcade", title: "Tower Shift.",
+    description: "Carbon’s arcade game, on the site. Climb the server tower, rescue your crew and bring the signal back.", focus: "window", showcase: true },
+  { id: "socials", name: "Socials", title: "Follow Carbon.",
+    description: "Instagram, X and LinkedIn. Pick an Instagram post to play it here.", focus: "window", showcase: true },
   { id: "posters", name: "Posters", title: "Carbon posters.",
-    description: "Browse the artwork from the Carbon campaign and poster library.", focus: "window", showcase: true },
-  { id: "outro", name: "Outro", title: "Make something with Carbon.",
-    description: "Bring your agents. Open a project. Start building.", focus: "window" },
+    description: "From the Design. and Build. covers to the poster library.", focus: "window", showcase: true },
+  { id: "community", name: "Community", title: "Join the community.",
+    description: "Carbon is built in the open. Talk to the team, vote, contribute and show your work.", focus: "window", showcase: true },
+  { id: "roadmap", name: "Roadmap", title: "Vote on what’s next.",
+    description: "Every card not shipped yet takes an upvote, one per visitor.", focus: "window", showcase: true },
+  { id: "credits", name: "Credits", title: "Credit where it’s due.",
+    description: "Releases name their contributors, and a shipped feature says how many voted for it.", focus: "window", showcase: true },
+  { id: "showcase", name: "Showcase", title: "Built with Carbon.",
+    description: "A wall of projects people made with Carbon. Add yours from the page.", focus: "window", showcase: true },
+  { id: "coming", name: "Coming", title: "Coming next.",
+    description: "Share your Atoms, and bring new features to your Carbon.", focus: "window", showcase: true },
+  { id: "outro", name: "Outro", title: "Carbon, make anything.",
+    description: "Free and open source. Bring your agents, open a project, start building.", focus: "window" },
 ] as const;
 
 type Chapter = (typeof chapters)[number];
-type CodingFocus = Exclude<Chapter["focus"], "canvas">;
-type Workspace = "coding" | "design";
+type CodingFocus = Chapter["focus"];
+type Workspace = Extract<Chapter, { surface: string }>["surface"] | "coding";
+type ShowcaseKey = Parameters<typeof Showcase>[0]["chapter"];
+
+const workspaces: Workspace[] = ["coding", "crew", "spaces", "automations", "design", "issues", "atoms", "board"];
+
+function workspaceOf(chapter: Chapter): Workspace {
+  return "surface" in chapter ? chapter.surface : "coding";
+}
+
+// The Meet Atoms film plays under the key "atoms", which the Atoms feature chapter owns as an id.
+function showcaseOf(chapter: Chapter): ShowcaseKey | undefined {
+  if (!("showcase" in chapter)) return;
+  return chapter.showcase === true ? chapter.id as ShowcaseKey : chapter.showcase;
+}
 type Size = { width: number; height: number };
 type Bounds = Size & { x: number; y: number };
 type Camera = { x: number; y: number; scale: number };
@@ -75,26 +123,9 @@ function frameFor(surface: HTMLElement, focus: Chapter["focus"], narrow: boolean
     const trigger = locate(surface, '[data-tour-target="agents"]');
     if (trigger) return { x: trigger.x - (narrow ? 190 : 265), y: trigger.y - 160, width: narrow ? 355 : 550, height: 295 };
   }
-  if (focus === "pr") {
-    const panel = locate(surface, '[aria-label="Pull request and changes"]');
-    if (panel) return { ...panel, x: panel.x - 12, y: panel.y - 14, width: panel.width + 24, height: 440 };
-  }
   if (focus === "local") {
     const summary = locate(surface, '[aria-label="Pinned summary"]');
     if (summary) return { ...summary, x: summary.x - 16, y: summary.y - 16, width: summary.width + 32, height: 355 };
-  }
-  if (focus === "canvas") {
-    const artboard = locate(surface, '[data-target="layer-welcome"]');
-    const toolbar = locate(surface, '[aria-label="Canvas tools"]');
-    if (artboard && toolbar) {
-      const top = artboard.y + artboard.height * 0.34;
-      return {
-        x: artboard.x - 90,
-        y: top,
-        width: artboard.width + 200,
-        height: toolbar.y + toolbar.height - top + 24,
-      };
-    }
   }
 }
 
@@ -112,8 +143,7 @@ export function Presentation() {
   const preparedCodingFocus = useRef<CodingFocus>("window");
   const viewport = useRef<HTMLElement>(null);
   const world = useRef<HTMLDivElement>(null);
-  const coding = useRef<HTMLDivElement>(null);
-  const design = useRef<HTMLDivElement>(null);
+  const surfaces = useRef<Partial<Record<Workspace, HTMLDivElement | null>>>({});
   const shell = useRef<HTMLDivElement>(null);
   const route = useRef<HTMLElement>(null);
   const animation = useRef<Animation | null>(null);
@@ -121,7 +151,8 @@ export function Presentation() {
   const chapter = chapters[index];
   const focus = chapter.focus;
   const bookend = chapter.id === "opening" || chapter.id === "outro" ? chapter.id : undefined;
-  const showcase = "showcase" in chapter ? chapter.id : undefined;
+  const showcase = showcaseOf(chapter);
+  const nextWorkspace = workspaceOf(chapter);
 
   const go = useCallback((next: number) => {
     if (!chapters[next]) return;
@@ -135,6 +166,15 @@ export function Presentation() {
 
   function goToChapter(id: Chapter["id"]) {
     go(chapters.findIndex((item) => item.id === id));
+  }
+
+  function openShowcase(key: ShowcaseKey) {
+    go(chapters.findIndex((item) => showcaseOf(item) === key));
+  }
+
+  // The rail's doors lead to the chapter that shows each place.
+  function navigate(place: RailPlace | "board") {
+    goToChapter(place === "home" ? "agents" : place);
   }
 
   useEffect(() => {
@@ -175,9 +215,9 @@ export function Presentation() {
     const element = world.current;
     if (!element || !size.width || !size.height) return;
     const cameraWorld = element;
-    const nextWorkspace: Workspace = focus === "canvas" ? "design" : "coding";
-    const source = nextWorkspace === "design" ? design.current : coding.current;
+    const source = surfaces.current[nextWorkspace];
     if (!source) return;
+    const coding = nextWorkspace === "coding";
     const surface = source;
     const resize = viewedSize.current !== size;
     viewedSize.current = size;
@@ -201,7 +241,7 @@ export function Presentation() {
     async function travel() {
       setTraveling(animate);
       const changingWorkspace = activeWorkspace.current !== nextWorkspace;
-      const changingTask = focus !== "canvas" && preparedCodingFocus.current !== focus &&
+      const changingTask = coding && preparedCodingFocus.current !== focus &&
         (focus === "agents" || preparedCodingFocus.current === "agents");
       if (changingWorkspace || changingTask) {
         // Pull back before the app opens a new task or switches workspaces.
@@ -212,14 +252,14 @@ export function Presentation() {
         activeWorkspace.current = nextWorkspace;
         setWorkspace(nextWorkspace);
       }
-      if (focus !== "canvas" && preparedCodingFocus.current !== focus) {
+      if (coding && preparedCodingFocus.current !== focus) {
         preparedCodingFocus.current = focus;
         setCodingFocus(focus);
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         if (canceled) return;
       }
       const frame = frameFor(surface, focus, narrow);
-      const align = narrow ? 0.5 : focus === "canvas" ? 0.4 : focus === "pr" || focus === "local" ? 0.67 : 0.5;
+      const align = narrow ? 0.5 : focus === "local" ? 0.67 : 0.5;
       let destination = overview || !frame || focus === "window" ? full : frameCamera(size, frame, narrow ? 14 : 30, align);
       if (bookend) {
         destination = frameCamera(size, wholeWindow, narrow ? 10 : 8, bookend === "opening" && !narrow ? 0.74 : 0.5);
@@ -237,7 +277,7 @@ export function Presentation() {
       canceled = true;
       cancelAnimationFrame(frameId);
     };
-  }, [bookend, focus, overview, showcase, size]);
+  }, [bookend, focus, nextWorkspace, overview, showcase, size]);
 
   useEffect(() => {
     const syncChapter = () => {
@@ -311,17 +351,24 @@ export function Presentation() {
         aria-label={showcase ? chapter.name : "Carbon workspace preview"} aria-busy={traveling} aria-hidden={!!bookend}>
         <div ref={world} className={styles.world} data-ready={ready} inert={!!showcase} aria-hidden={!!showcase}
           style={{ width: wholeWindow.width, height: wholeWindow.height }}>
-          <div ref={coding} data-surface="coding" className={styles.surface} data-active={workspace === "coding"}
-            inert={!!bookend || traveling || workspace !== "coding"} aria-hidden={traveling || workspace !== "coding"}>
-            <Hero onWorkspaceChange={(next) => { if (next === "Design") goToChapter("design"); }}
-              presentation={{ focus: codingFocus, modelPicker: <AgentPicker key={codingFocus} initiallyOpen={codingFocus === "agents"} /> }} />
-          </div>
-          <div ref={design} data-surface="design" className={styles.surface} data-active={workspace === "design"}
-            inert={!!bookend || traveling || workspace !== "design"} aria-hidden={traveling || workspace !== "design"}>
-            <DesignSurface onCoding={() => goToChapter("coding")} />
-          </div>
+          {workspaces.map((id) => (
+            <div key={id} ref={(node) => { surfaces.current[id] = node; }} data-surface={id} className={styles.surface}
+              data-active={workspace === id} inert={!!bookend || traveling || workspace !== id}
+              aria-hidden={traveling || workspace !== id}>
+              {id === "coding" ? (
+                <Hero onWorkspaceChange={(next) => { if (next === "Design") goToChapter("design"); }} onNavigate={navigate}
+                  presentation={{ focus: codingFocus, modelPicker: <AgentPicker key={codingFocus} initiallyOpen={codingFocus === "agents"} /> }} />
+              ) : id === "design" ? <DesignFeature onNavigate={navigate} />
+                : id === "crew" ? <CrewFeature onNavigate={navigate} active={workspace === "crew" && !bookend} />
+                : id === "spaces" ? <SpacesFeature onNavigate={navigate} />
+                : id === "automations" ? <AutomationsFeature onNavigate={navigate} />
+                : id === "issues" ? <IssuesFeature onNavigate={navigate} />
+                : id === "atoms" ? <AtomsFeature onNavigate={navigate} />
+                : <BoardFeature onNavigate={navigate} />}
+            </div>
+          ))}
         </div>
-        {showcase && <Showcase key={showcase} chapter={showcase} />}
+        {showcase && <Showcase key={showcase} chapter={showcase} onOpen={openShowcase} />}
       </main>
 
       {bookend && (
@@ -331,7 +378,7 @@ export function Presentation() {
             <p>{chapter.description}</p>
             <div className={styles.coverActions}>
               {bookend === "opening" ? (
-                <button type="button" className={styles.download} onClick={() => goToChapter("intro")}>
+                <button type="button" className={styles.download} onClick={() => goToChapter("agents")}>
                   Start presentation <ArrowRight aria-hidden="true" />
                 </button>
               ) : (

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCheck, ChevronDown, CircleDashed, Plus, Search } from "lucide-react";
+import { CheckCheck, CircleDashed, Folder, Plus, Search } from "lucide-react";
 
 import { cx } from "./Window";
 
@@ -85,10 +85,10 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* The filter is where project grouping went; drafts and the settled
-          list are the two glyphs beside it. */}
+      {/* Chats group under their project; drafts and the settled list are
+          the two glyphs beside the heading. */}
       <div className="mt-4 flex items-start justify-between py-1 pr-2 pl-3">
-        <span className="flex items-center gap-1 pl-1 text-ui text-muted-foreground">All Projects<ChevronDown className="size-3" /></span>
+        <span className="flex items-center gap-1 pl-1 text-ui text-muted-foreground">Projects</span>
         <span className="flex items-center gap-0.5 text-muted-foreground">
           <span className="grid size-6 place-items-center">
             <CircleDashed className="size-3" />
@@ -124,6 +124,21 @@ export function HeadingRow({ label, className }: { label: string; className?: st
   );
 }
 
+/// A project's heading row, its chats nested under it.
+export function ProjectRow({ name, className }: { name: string; className?: string }) {
+  return (
+    <div className={cx("flex min-h-7 shrink-0 items-center gap-2 pl-2 text-ui text-sidebar-foreground/80", className)}>
+      <Folder className="size-4 shrink-0 fill-current text-muted-foreground" />
+      <span className="truncate">{name}</span>
+    </div>
+  );
+}
+
+/// The quiet row that opens the rest of a project's chats.
+export function ShowMoreRow() {
+  return <div className="flex min-h-7 shrink-0 items-center pl-8 text-ui text-muted-foreground">Show more</div>;
+}
+
 /// The break between two runs in the list. `shrink-0` is load-bearing: a bare
 /// height in a flex column shrinks to nothing the moment the list overflows,
 /// i.e. on exactly the long sidebar it exists for.
@@ -146,6 +161,7 @@ export function SessionRow({
   depth = 0,
   guides = [],
   opens = false,
+  nested = false,
   active = false,
   unread,
   pr,
@@ -158,6 +174,8 @@ export function SessionRow({
   depth?: number;
   guides?: boolean[];
   opens?: boolean;
+  /// Under a `ProjectRow`: the title lines up with the project's name.
+  nested?: boolean;
   active?: boolean;
   /// `add` is the green "finished and unread" mark, `command` the yellow
   /// "waiting on you" one. Yellow wins where both apply.
@@ -252,6 +270,7 @@ export function SessionRow({
       {/* A fixed slot rather than padding, so every row at a level starts its
           title on the same column whatever else the row is carrying. */}
       {depth > 0 && <span className="shrink-0" style={{ width: ownRail + ELBOW - 8 }} />}
+      {nested && <span className="w-6 shrink-0" />}
 
       {pr && <span className="mr-1 flex shrink-0 items-center">{pr}</span>}
 

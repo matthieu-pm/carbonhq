@@ -1,14 +1,19 @@
 "use client";
 
-import { ArrowUpRight, Globe, Gamepad2 } from "lucide-react";
+import { ArrowUpRight, Copy, Globe, Gamepad2, Play } from "lucide-react";
 import Image from "next/image";
-import { useState } from "react";
-import { LINKEDIN, SITE, X_PROFILE } from "@/lib/links";
+import { useRef, useState } from "react";
+import { INSTAGRAM, LINKEDIN, SITE, X_PROFILE } from "@/lib/links";
+import { CarouselScene, Player, ReelScene, type CarouselId, type ReelId } from "./Campaign";
+import { ComingScene, CommunityScene } from "./Community";
 import styles from "./showcase.module.css";
 
 const pages = {
   "website-coding": { path: "/", title: "Carbon homepage" },
   game: { path: "/game", title: "Tower Shift game" },
+  roadmap: { path: "/roadmap", title: "Carbon roadmap", live: true },
+  credits: { path: "/changelog", title: "Carbon changelog" },
+  showcase: { path: "/showcase", title: "Carbon showcase", live: true },
 } as const;
 
 const socials = [
@@ -16,7 +21,21 @@ const socials = [
   { name: "LinkedIn", handle: "Carbon", href: LINKEDIN, file: "carbon-linkedin.png", width: 4200, height: 700 },
 ];
 
+type Playable = CarouselId | ReelId;
+
+// Instagram's grid, newest first, each post opening the chapter that plays it.
+const posts: { image: string; title: string; kind: "carousel" | "reel"; chapter: Playable }[] = [
+  { image: "design-cover.webp", title: "Design.", kind: "carousel", chapter: "designers" },
+  { image: "build-cover.webp", title: "Build.", kind: "carousel", chapter: "developers" },
+  { image: "campaign/ig-atoms.webp", title: "Meet Atoms.", kind: "reel", chapter: "atoms" },
+  { image: "campaign/ig-designers.webp", title: "Carbon for designers", kind: "reel", chapter: "designers" },
+  { image: "campaign/ig-developers.webp", title: "Carbon for developers", kind: "reel", chapter: "developers" },
+  { image: "campaign/ig-film.webp", title: "All made from Carbon", kind: "reel", chapter: "film" },
+];
+
 const posters = [
+  { file: "design-cover", title: "Design.", series: "Instagram" },
+  { file: "build-cover", title: "Build.", series: "Instagram" },
   { file: "one-place", title: "Your agents. One place to build.", series: "Coding agents" },
   { file: "ticket-to-merge", title: "Ticket to merge", series: "Coding agents" },
   { file: "make-room", title: "Make room for ideas.", series: "Film" },
@@ -30,43 +49,85 @@ const posters = [
   { file: "another-pass", title: "Make another pass.", series: "Motion" },
 ];
 
-type ShowcaseId = keyof typeof pages | "socials" | "posters";
+type ShowcaseId = keyof typeof pages | Playable | "socials" | "posters" | "community" | "coming";
 const host = new URL(SITE).host;
 const asset = "/presentation/";
 
 function BrowserScene({ page }: { page: keyof typeof pages }) {
   const { path, title } = pages[page];
+  // Votes and submitted projects live in the production store, which a preview or a local
+  // build has no key for: framed from here, those pages draw no upvotes and one card.
+  const src = "live" in pages[page] ? new URL(path, SITE).href : path;
   const Icon = page === "game" ? Gamepad2 : Globe;
 
   return (
     <div className={styles.browser}>
       <div className={styles.addressBar}>
         <span><Icon aria-hidden="true" />{host}{path}</span>
-        <a href={path} target="_blank" rel="noreferrer">
+        <a href={src} target="_blank" rel="noreferrer">
           Open in new tab <ArrowUpRight aria-hidden="true" />
         </a>
       </div>
-      <iframe title={title} src={path} allow="fullscreen" />
+      <iframe title={title} src={src} allow="fullscreen" />
     </div>
   );
 }
 
-function SocialScene() {
+function Instagram({ onOpen }: { onOpen: (chapter: Playable) => void }) {
   return (
-    <ul className={styles.socials}>
-      {socials.map(({ name, handle, href, file, width, height }) => (
-        <li key={name}>
-          <a className={styles.social} href={href} target="_blank" rel="noreferrer">
-            <span className={styles.socialHeader}>
-              <strong>{name}</strong>
-              <span>{handle}</span>
-              <ArrowUpRight aria-hidden="true" />
-            </span>
-            <Image src={asset + file} alt="" width={width} height={height} unoptimized />
-          </a>
-        </li>
-      ))}
-    </ul>
+    <section className={styles.instagram} aria-label="Instagram">
+      <a className={styles.socialHeader} href={INSTAGRAM} target="_blank" rel="noreferrer">
+        <strong>Instagram</strong>
+        <span>@carbonhq</span>
+        <ArrowUpRight aria-hidden="true" />
+      </a>
+      <div className={styles.profile}>
+        <Image src="/icon.png" alt="" width={64} height={64} unoptimized />
+        <p>
+          <strong>carbonhq</strong>
+          <span>The building block of design and code.</span>
+          <span>Free, open-source workspace for coding agents. Mac.</span>
+        </p>
+      </div>
+      <ul className={styles.grid}>
+        {posts.map(({ image, title, kind, chapter }) => (
+          <li key={image}>
+            <button type="button" aria-label={`${title}, ${kind}. Play it here.`} onClick={() => onOpen(chapter)}>
+              <Image src={asset + image} alt="" fill sizes="160px" unoptimized />
+              {kind === "carousel" ? <Copy aria-hidden="true" /> : <Play aria-hidden="true" />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function SocialScene({ onOpen }: { onOpen: (chapter: Playable) => void }) {
+  const feed = useRef<HTMLVideoElement>(null);
+
+  return (
+    <div className={styles.wall}>
+      <Instagram onOpen={onOpen} />
+      <figure className={styles.feed}>
+        <Player video={feed} file="feed-designers" label="The Design. carousel in the Instagram feed" story loop />
+        <figcaption>Design. in the feed</figcaption>
+      </figure>
+      <ul className={styles.socials}>
+        {socials.map(({ name, handle, href, file, width, height }) => (
+          <li key={name}>
+            <a className={styles.social} href={href} target="_blank" rel="noreferrer">
+              <span className={styles.socialHeader}>
+                <strong>{name}</strong>
+                <span>{handle}</span>
+                <ArrowUpRight aria-hidden="true" />
+              </span>
+              <Image src={asset + file} alt="" width={width} height={height} unoptimized />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -96,10 +157,16 @@ function PosterGallery() {
   );
 }
 
-export function Showcase({ chapter }: { chapter: ShowcaseId }) {
+export function Showcase({ chapter, onOpen }: { chapter: ShowcaseId; onOpen: (chapter: ShowcaseId) => void }) {
   return (
     <div className={styles.scene} data-scene={chapter}>
-      {chapter === "socials" ? <SocialScene /> : chapter === "posters" ? <PosterGallery /> : <BrowserScene page={chapter} />}
+      {chapter === "socials" ? <SocialScene onOpen={onOpen} />
+        : chapter === "posters" ? <PosterGallery />
+        : chapter === "community" ? <CommunityScene onOpen={onOpen} />
+        : chapter === "coming" ? <ComingScene />
+        : chapter === "designers" || chapter === "developers" ? <CarouselScene id={chapter} />
+        : chapter === "atoms" || chapter === "film" ? <ReelScene id={chapter} />
+        : <BrowserScene page={chapter} />}
     </div>
   );
 }

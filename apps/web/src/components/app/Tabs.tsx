@@ -16,10 +16,9 @@ export function ChatIcon({ className = "size-4" }: { className?: string }) {
   );
 }
 
-/// One tab of the titlebar strip. The active one is raised out of the darker
-/// strip the way a browser's is — the segmented control's thumb, which is
-/// that same picture small. A lone chat is a title rather than a tab: nothing
-/// beside it to pick between, so no pill to say which is picked.
+/// One tab. In a titlebar strip (`Window`'s `data-tab-strip`) the lit one is a
+/// browser's tab rising into the sheet, drawn in globals.css; anywhere else it
+/// keeps the segmented control's raised pill.
 export function ItemTab({
   icon,
   label,
@@ -42,6 +41,8 @@ export function ItemTab({
   return (
     <Tab
       {...(onClick && { type: "button" as const, onClick, "aria-current": active || undefined })}
+      data-item-tab=""
+      data-lit={active || plain || undefined}
       className={cx(
         "flex h-7 items-center gap-1.5 rounded-md px-2 text-left text-ui",
         onClick && "transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",

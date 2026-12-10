@@ -1,6 +1,8 @@
 export const REPO = "https://github.com/matthieu-pm/carbonhq";
 export const X_PROFILE = "https://x.com/carbonhq_";
+export const INSTAGRAM = "https://www.instagram.com/carbonhq/";
 export const LINKEDIN = "https://www.linkedin.com/company/carbonhq-global/";
+export const DISCORD = "https://discord.gg/5sQJGntZc";
 
 export const SITE = "https://carbonhq.sh";
 
