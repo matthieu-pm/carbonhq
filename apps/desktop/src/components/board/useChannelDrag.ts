@@ -38,6 +38,10 @@ export function useChannelDrag({ channels, list, onDrop }: {
   const [drag, setDrag] = useState<ChannelDrag | null>(null);
   const latest = useRef(channels);
   latest.current = channels;
+  // The drop goes to this render's handler, which judges the move against the
+  // order on screen now, not the one when the press began.
+  const drop = useRef(onDrop);
+  drop.current = onDrop;
   // Cancels the gesture in progress; an unmount mid-drag must not leave the
   // window listeners, the body's drag class or a ghost behind.
   const abort = useRef<(() => void) | null>(null);
@@ -89,7 +93,7 @@ export function useChannelDrag({ channels, list, onDrop }: {
 
     /// `released`: the button is already up. Escape and a lost capture end the
     /// drag with it still down.
-    const finish = (drop: boolean, released = drop) => {
+    const finish = (dropped: boolean, released = dropped) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -117,7 +121,7 @@ export function useChannelDrag({ channels, list, onDrop }: {
         for (const type of ["pointerup", "pointercancel", "pointerdown"] as const) window.addEventListener(type, end, true);
       }
       setDrag(null);
-      if (drop && target?.line) onDrop(target.move);
+      if (dropped && target?.line) drop.current(target.move);
     };
     // Judged where the button comes up, not at the last move: a release
     // outside the list drops nothing, however good the place before it.

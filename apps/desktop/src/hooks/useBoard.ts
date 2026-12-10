@@ -141,25 +141,24 @@ export function useBoardOverview() {
   // tick as another's answer starts from that answer.
   const shown = useRef(query.data);
   shown.current = query.data;
-  // The last overview the server answered, and the moves sent since, oldest
-  // first. What draws is always the one replayed over the other, so a refused
-  // move drops out of the replay rather than being undone against neighbours
-  // another pending move has already shifted. Moves are numbered as sent: the
-  // server applies them in that order, so an answer is newer than the
-  // confirmed one only if its move was sent later, and it already holds every
-  // move sent before it.
-  const confirmed = useRef<{ overview: BoardOverview; seq: number } | undefined>(undefined);
-  const pending = useRef<{ move: ChannelMove; seq: number }[]>([]);
-  const sent = useRef(0);
+  // The last overview the server answered, and the moves not yet answered,
+  // oldest first. What draws is always the one replayed over the other, so a
+  // refused move drops out of the replay rather than being undone against
+  // neighbours another move has already shifted.
+  const confirmed = useRef<BoardOverview | undefined>(undefined);
+  const pending = useRef<{ move: ChannelMove }[]>([]);
+  // One write out at a time. The server runs each request on its own task, so
+  // two sent together can run in either order and answer from either
+  // snapshot; one at a time, each answer is the order after every move before it.
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
 
-  /// Draws the move at once, then sends it, and answers the order now drawn:
-  /// a late answer to an older move is not the order on screen, and the
-  /// sidebar announces the channel's place from what this returns. A refusal
-  /// leaves the moves still in flight drawn over the last confirmed order,
-  /// and rejects with the server's reason.
-  const move = useCallback(async (next: ChannelMove) => {
+  /// Draws the move at once, queues it behind any write still out, and
+  /// answers the order drawn once its own write lands: the sidebar announces
+  /// the channel's place from that. A refusal leaves the other queued moves
+  /// drawn over the last confirmed order, and rejects with the server's reason.
+  const move = useCallback((next: ChannelMove): Promise<BoardOverview> => {
     const redraw = () => {
-      const base = confirmed.current?.overview;
+      const base = confirmed.current;
       if (!base) return undefined;
       const channels = pending.current.reduce((list, { move: m }) => [...applyChannelMove(list, m)], base.channels);
       const drawn = { ...base, channels };
@@ -167,29 +166,31 @@ export function useBoardOverview() {
       replace(() => drawn);
       return drawn;
     };
-    const seq = ++sent.current;
     // With nothing pending, what shows is what the server last said.
-    if (!pending.current.length && shown.current) confirmed.current = { overview: shown.current, seq: seq - 1 };
-    pending.current.push({ move: next, seq });
+    if (!pending.current.length) confirmed.current = shown.current;
+    const entry = { move: next };
+    pending.current.push(entry);
     const release = hold();
     redraw();
-    const settle = () => { pending.current = pending.current.filter((e) => e.seq !== seq); };
-    try {
-      const overview = await boardChannelMove(next);
-      settle();
-      if (seq > (confirmed.current?.seq ?? 0)) {
-        confirmed.current = { overview, seq };
-        pending.current = pending.current.filter((e) => e.seq > seq);
+    const settle = () => { pending.current = pending.current.filter((e) => e !== entry); };
+    const write = async () => {
+      try {
+        const overview = await boardChannelMove(next);
+        settle();
+        confirmed.current = overview;
+        const drawn = redraw();
+        release();
+        return drawn ?? overview;
+      } catch (error) {
+        settle();
+        redraw();
+        if (!release()) refresh();
+        throw error;
       }
-      const drawn = redraw();
-      release();
-      return drawn ?? overview;
-    } catch (error) {
-      settle();
-      redraw();
-      if (!release()) refresh();
-      throw error;
-    }
+    };
+    const done = writes.current.then(write);
+    writes.current = done.catch(() => undefined);
+    return done;
   }, [hold, refresh, replace]);
 
   return { ...query, move };

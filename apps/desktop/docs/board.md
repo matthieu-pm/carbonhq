@@ -299,14 +299,15 @@ named by its neighbour as `atom_move` is, and the overview lists channels in
 the saved order. `useBoardOverview().move` draws it at once
 (`applyChannelMove` in [channelOrder.ts](../src/lib/board/channelOrder.ts)),
 starts no read while it is out, and takes the overview the server answers.
-**What draws is the last confirmed overview with every pending move replayed
-over it, oldest first.** A refused move drops out of that replay. Undoing it
-against its old neighbour was the first shape, and it put the channel in the
-wrong place once another pending move had moved that neighbour. Moves are
-numbered as sent, and an answer replaces the confirmed overview only if its
-move was sent after the one that overview answered. The server applies moves
-in order, so a late answer to an older move would draw a stale order. The
-reason for a refusal shows under the section.
+**What draws is the last confirmed overview with every unanswered move
+replayed over it, oldest first.** A refused move drops out of that replay.
+Undoing it against its old neighbour was the first shape, and it put the
+channel in the wrong place once another move had shifted that neighbour.
+**One write is out at a time; the rest queue, drawn at once.** `serve.rs`
+runs each request on its own task, so two writes sent together can run in
+either order and answer from either snapshot, and the client cannot tell which.
+Numbering them by send order was tried and was wrong for exactly that reason.
+The reason for a refusal shows under the section.
 
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the

@@ -27,6 +27,7 @@ let server: BoardChannel[];
 let queue: { move: ChannelMove; resolve: () => void; reject: (reason: Error) => void }[];
 const answer = (move: ChannelMove, error?: Error) => act(async () => {
   const at = queue.findIndex((q) => q.move === move || (q.move.path === move.path && q.move.before === move.before));
+  if (at < 0) throw new Error(`move ${JSON.stringify(move)} is not out`);
   const [entry] = queue.splice(at, 1);
   if (error) entry.reject(error);
   else entry.resolve();
@@ -260,6 +261,22 @@ describe("a drag's end", () => {
     expect(moves).toEqual([{ path: "a", before: null }]);
   });
 
+  it("judges a drop against the order at release when another client moved meanwhile", async () => {
+    await carry();
+    // Another client puts b first while a is carried.
+    server = [...applyChannelMove(server, { path: "b", before: "a" })];
+    await act(async () => listeners.get("board_changed")!({ server: "local", payload: {} }));
+    await settle();
+    expect(shown()).toBe("b a c");
+    const rect = (top: number) => ({ top, bottom: top + 30, left: 0, right: 200, width: 200, height: 30, x: 0, y: top, toJSON() {} }) as DOMRect;
+    ["b", "a", "c"].forEach((path, i) => { row(path).getBoundingClientRect = () => rect(i * 30); });
+    await pointer("pointermove", 50, 5);
+    expect(document.querySelector(".board-drop-line")).not.toBeNull();
+    await pointer("pointerup", 50, 5);
+    expect(moves).toEqual([{ path: "a", before: "b" }]);
+    expect(shown()).toBe("a b c");
+  });
+
   it("ends the gesture when the pointer capture is lost", async () => {
     await carry();
     await act(async () => { row("a").dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 })); });
@@ -341,27 +358,18 @@ describe("overlapping moves", () => {
     expect(shown()).toBe("b a c d");
   });
 
-  it("keeps a later move of the same row when the first is refused after it lands", async () => {
-    await send({ path: "a", before: null });
-    await send({ path: "a", before: "c" });
-    await answer({ path: "a", before: "c" });
-    expect(shown()).toBe("b a c d");
-    await answer({ path: "a", before: null }, failed);
-    await settle();
-    expect(shown()).toBe("b a c d");
-  });
-
   it("keeps the first move of the same row when the later one is refused", async () => {
     await send({ path: "a", before: null });
     await send({ path: "a", before: "c" });
-    await answer({ path: "a", before: "c" }, failed);
-    expect(shown()).toBe("b c d a");
+    expect(shown()).toBe("b a c d");
     await answer({ path: "a", before: null });
+    expect(shown()).toBe("b a c d");
+    await answer({ path: "a", before: "c" }, failed);
     await settle();
     expect(shown()).toBe("b c d a");
   });
 
-  it("replays a pending move over an earlier answer", async () => {
+  it("replays a queued move over an earlier answer", async () => {
     await send({ path: "a", before: null });
     await send({ path: "b", before: "a" });
     expect(shown()).toBe("c d b a");
@@ -372,52 +380,68 @@ describe("overlapping moves", () => {
     expect(shown()).toBe("c d b a");
   });
 
-  it("never lets an older move's late answer replace a newer one", async () => {
-    // The server applies each move as it arrives; only the answers come back late.
-    const replies: (() => void)[] = [];
-    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) => {
-      if (command === "board_overview") return overviewOf(server);
-      if (command === "board_channel_move") {
-        server = [...applyChannelMove(server, args as ChannelMove)];
-        const answered = overviewOf(server);
-        return new Promise((done) => { replies.push(() => done(answered)); });
-      }
-      return null;
-    }) as never);
-    let first!: Promise<unknown>;
-    await act(async () => { first = moveChannel({ path: "a", before: null }); });
+  it("sends one write at a time and draws the queued ones at once", async () => {
+    await send({ path: "a", before: null });
     await send({ path: "b", before: null });
-    expect(shown()).toBe("c d a b");
-    await act(async () => replies[1]());
-    expect(shown()).toBe("c d a b");
-    await act(async () => replies[0]());
+    await send({ path: "c", before: "a" });
+    expect(shown()).toBe("d c a b");
+    expect(moves).toEqual([{ path: "a", before: null }]);
+    await answer({ path: "a", before: null });
+    expect(moves).toHaveLength(2);
+    await answer({ path: "b", before: null });
+    expect(moves).toHaveLength(3);
+    await answer({ path: "c", before: "a" });
     await settle();
-    expect(shown()).toBe("c d a b");
-    // The older move answers with the order on screen, which is what its
-    // announcement reads, not its own stale snapshot (b c d a).
-    expect(((await first) as BoardOverview).channels.map((c) => c.path).join(" ")).toBe("c d a b");
+    expect(shown()).toBe("d c a b");
   });
 
-  it("announces from the order on screen when an older move answers last", async () => {
-    const replies: (() => void)[] = [];
+  /// The server runs each request on its own task and answers from its own
+  /// snapshot, so two writes out at once could run in either order, or answer
+  /// in either order. Sent one at a time, neither can happen.
+  const server_runs_late = () => {
+    const runs: (() => void)[] = [];
     vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) => {
       if (command === "board_overview") return overviewOf(server);
       if (command === "board_channel_move") {
-        server = [...applyChannelMove(server, args as ChannelMove)];
-        const answered = overviewOf(server);
-        return new Promise((done) => { replies.push(() => done(answered)); });
+        moves.push(args as ChannelMove);
+        return new Promise((done) => runs.push(() => {
+          server = [...applyChannelMove(server, args as ChannelMove)];
+          done(overviewOf(server));
+        }));
       }
       return null;
     }) as never);
-    // a steps down twice; the server holds b c a d, and the first step's
-    // answer, which arrives last, says b a c d.
+    return runs;
+  };
+  const sidebarOf = () => server.filter((c) => !c.atomId && !c.archived).map((c) => c.path).join(" ");
+
+  it("cannot have its writes run out of order on the server", async () => {
+    const runs = server_runs_late();
+    await send({ path: "a", before: null });
+    await send({ path: "b", before: null });
+    expect(shown()).toBe("c d a b");
+    // The second write is not out yet, so the server has nothing to run first.
+    expect(runs).toHaveLength(1);
+    await act(async () => runs[0]());
+    expect(runs).toHaveLength(2);
+    await act(async () => runs[1]());
+    await settle();
+    expect(sidebarOf()).toBe("c d a b");
+    expect(shown()).toBe("c d a b");
+  });
+
+  it("cannot take an older write's answer after a newer one, and announces what it draws", async () => {
+    const runs = server_runs_late();
+    // a steps down twice from the keyboard.
     await act(async () => row("a").focus());
     await key("ArrowDown");
     await key("ArrowDown");
     expect(shown()).toBe("b c a d");
-    await act(async () => replies[1]());
-    await act(async () => replies[0]());
+    expect(runs).toHaveLength(1);
+    await act(async () => runs[0]());
+    await act(async () => runs[1]());
     await settle();
+    expect(sidebarOf()).toBe("b c a d");
     expect(shown()).toBe("b c a d");
     expect(said()).toBe("a moved to position 3 of 4 in Channels.");
   });
@@ -426,8 +450,8 @@ describe("overlapping moves", () => {
     await send({ path: "d", before: "a" });
     await send({ path: "c", before: "d" });
     expect(shown()).toBe("c d a b");
-    await answer({ path: "c", before: "d" }, failed);
     await answer({ path: "d", before: "a" }, failed);
+    await answer({ path: "c", before: "d" }, failed);
     await settle();
     expect(shown()).toBe("a b c d");
   });
