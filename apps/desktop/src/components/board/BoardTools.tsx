@@ -5,7 +5,7 @@ import { CanvasLibrary } from "@/components/canvases/CanvasLibrary";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import DocTabBodies from "@/components/layout/DocTabBodies";
 import NewTab, { NewTabToolIcon, type NewTabAction } from "@/components/layout/NewTab";
-import ViewTabs, { closeActiveTab, isNewTabView, settleNewTab, type RowSiblings, type ViewTab } from "@/components/layout/ViewTabs";
+import ViewTabs, { closeActiveTab, isNewTabView, settleNewTab, type RowSiblings, type SiblingTab, type ViewTab } from "@/components/layout/ViewTabs";
 import type { PanelTab } from "@/components/RightPanel";
 import { useCanvasLibrary } from "@/hooks/useCanvasLibrary";
 import { PageHotkeys, useHotkey } from "@/hooks/useHotkey";
@@ -18,8 +18,7 @@ import type { Project } from "@/types/events";
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
 
 export { BOARD_TOOL_ROW };
-/// The row an Atoms page New tab leads: the Board's tools are every Board
-/// tab's, and none of them belongs beside a New tab.
+/// A New tab can be the only Atoms tab, with no Board tab to host tools.
 const NEW_TAB_ROW = "atoms-new-tab";
 const TOOLS: PanelTab[] = ["browser", "design"];
 const EMPTY: PanelTab[] = [];
@@ -44,8 +43,8 @@ export function BoardTools({
   onNewTab?: () => void;
   /// The Atoms tab the Board is shown in, leading the row as an Atom's chat
   /// tab leads its own: the view or channel's name and mark, and its close.
-  lead: { title: string; icon: ReactNode; close?: () => void };
-  /// The lit tab is the Atoms page's New tab: the row shows the tabs alone.
+  lead: Pick<SiblingTab, "label" | "icon" | "active" | "close">;
+  /// New tab has no Board tab to host its tools.
   bare?: boolean;
 }) {
   const [canvasTab, setCanvasTab] = useState(false);
@@ -88,8 +87,8 @@ export function BoardTools({
   return <PageHotkeys.Provider value>
     {active && viewsHost && createPortal(
       <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
-        <ViewTabs active={active} sessionId={bare ? NEW_TAB_ROW : BOARD_TOOL_ROW} title={lead.title} chatIcon={lead.icon} closeChat={lead.close}
-          label="Board tabs" tab={view ?? "chat"} onChange={(tab) => setView(tab === "chat" ? null : tab)}
+        <ViewTabs active={active} sessionId={bare ? NEW_TAB_ROW : BOARD_TOOL_ROW} title={lead.label} chatIcon={lead.icon} closeChat={lead.close}
+          label="Board tabs" tab={lead.active ? view ?? "chat" : null} onChange={(tab) => setView(tab === "chat" ? null : tab)}
           alignX={alignX} siblings={siblings} repoTabs={false} onNewTab={onNewTab}
           fullTools={canvasTab && !bare ? ["design"] : EMPTY} fullTerminals={[]} closeTerminal={noop}
           availableTools={bare ? EMPTY : TOOLS} openTool={(tool) => tool === "design" ? addCanvas() : showBrowser()}
