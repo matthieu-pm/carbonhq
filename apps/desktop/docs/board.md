@@ -395,6 +395,43 @@ subtree. The hooks refresh at most once per frame. A reconnect refreshes from th
 server when `live_state` arrives, so edits and read positions saved while a
 client was away are picked up together.
 
+## The owner's profile
+
+**The user's name and photo live on the server, so every client shows the same
+ones** ([profile.rs](../src-tauri/src/board/profile.rs), #406). `<home>/board/profile.json`
+holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
+
+- `board_owner_profile` reads it for Settings. `board_owner_profile_set`
+  writes it as the owner acting directly; a guest, an Atom or any profile, and
+  a token narrowed by `x-board-can`, get 403. Over HTTP it is
+  `GET /api/board/owner`, readable with any token, and `POST` with
+  `{ name, avatar }`, held to the same rule.
+- **`board_owner_profile_adopt` moves a device's local profile up once**
+  (`POST /api/board/owner/adopt` over HTTP), answering `{ adopted, owner }`.
+  It saves only on a server that never had a profile, under the same lock as
+  a set, so of two devices racing exactly one lands. "Never had one" is
+  `profile.json` being absent: every save writes it, a clear included, and
+  nothing removes it, so a stale device can't bring back a profile the user
+  cleared. An unreadable file reads as empty and refuses adopting too, but a
+  set always rewrites it, even one equal to that empty read: skipped, a
+  clear would leave the old content to come back once the file reads again.
+  Same caller rule and checks as a set.
+- **Checked on the server, not trusted from the app.** The name is trimmed,
+  at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
+  control characters. The avatar must be at most 512 KB and decode whole as a
+  PNG of at most 1024 pixels a side, under a 16 MB decode allocation cap. Every
+  chunk's CRC is checked through an empty IEND that ends the file, since
+  `image` stops after the pixels: a file missing even its last byte is refused.
+- **`owner: { handle, name, avatar }` rides every overview**, including `off`
+  and `error`, and `GET /api/board/owner`. `name` falls back to the login
+  before a profile is set; the raw profile keeps `""`.
+- The owner's posts, claims and task history carry the profile's name, as does
+  `via` on a post an Atom or Carbon wrote for the owner. The avatar is not put
+  on every post, since it can be half a megabyte: clients take it from the
+  overview. **Handles never change**, so mentions are untouched.
+- A change emits `board_changed { channels: [] }`, so every client refreshes,
+  and saving the same profile again emits nothing.
+
 ## Messages are untrusted input
 
 Each run's prompt is the automation's prompt, then a fixed paragraph saying the

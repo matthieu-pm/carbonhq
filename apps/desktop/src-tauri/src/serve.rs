@@ -1485,6 +1485,9 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_channel(channel: String) => crate::board::channel(channel).await;
         board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
         board_overview() => crate::board::ui::board_overview().await;
+        board_owner_profile() => crate::board::ui::board_owner_profile().await;
+        board_owner_profile_set(name: String, avatar: Option<String>) => crate::board::ui::board_owner_profile_set(name, avatar).await;
+        board_owner_profile_adopt(name: String, avatar: Option<String>) => crate::board::ui::board_owner_profile_adopt(name, avatar).await;
         board_feed(channel: String, before: Option<String>, limit: Option<usize>) => crate::board::ui::board_feed(channel, before, limit).await;
         board_thread(id: String) => crate::board::ui::board_thread(id).await;
         board_set_thread_settled(id: String, settled: bool) => crate::board::ui::board_set_thread_settled(id, settled).await;
@@ -1924,7 +1927,24 @@ mod tests {
         engine.by_owner(&crate::board::engine::Caller::new(engine.owner.clone(), None), root, "block", &json!({ "reason": "Wait." })).unwrap();
         assert_eq!(call(&sink, "board_retry_task", json!({ "id": root })).await, Value::Null);
         assert_eq!(call(&sink, "board_task", json!({ "id": root })).await["task"]["state"], "ready");
-        assert!(dispatch("board_retry_task", json!({ "id": "missing-run" }), sink, None, false).await.unwrap_err().is_string());
+        assert!(dispatch("board_retry_task", json!({ "id": "missing-run" }), sink.clone(), None, false).await.unwrap_err().is_string());
+
+        assert_eq!(call(&sink, "board_owner_profile", Value::Null).await, json!({ "name": "", "avatar": null }));
+        while events.try_recv().is_ok() {}
+        let adopted = call(&sink, "board_owner_profile_adopt", json!({ "name": "Ada Lovelace" })).await;
+        assert_eq!(adopted["adopted"], true);
+        assert_eq!(adopted["owner"]["name"], "Ada Lovelace");
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": [] } }));
+        assert_eq!(call(&sink, "board_owner_profile_adopt", json!({ "name": "Stale" })).await["adopted"], false);
+        let profile = json!({ "name": "Ada Byron", "avatar": null });
+        assert_eq!(call(&sink, "board_owner_profile_set", profile.clone()).await, profile);
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": [] } }));
+        assert_eq!(call(&sink, "board_owner_profile", Value::Null).await, profile);
+        assert_eq!(call(&sink, "board_overview", Value::Null).await["owner"]["name"], "Ada Byron");
+        let refused = dispatch("board_owner_profile_set", json!({ "name": "x".repeat(81) }), sink.clone(), None, false).await.unwrap_err();
+        assert_eq!(refused, "name: at most 80 characters");
 
         let log = std::fs::read_to_string(home.join("board/log.jsonl")).unwrap();
         assert!(!log.contains("board_changed"));
