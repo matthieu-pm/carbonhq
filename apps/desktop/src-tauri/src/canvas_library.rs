@@ -2,6 +2,8 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 #[cfg(any(feature = "serve", feature = "desktop"))]
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 #[cfg(any(feature = "serve", feature = "desktop"))]
 use std::io::Read;
@@ -54,6 +56,26 @@ struct Entry {
     name: String,
     modified: u64,
     archived: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CanvasPath {
+    pub(crate) folder: String,
+    pub(crate) name: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CanvasMove {
+    pub(crate) from: CanvasPath,
+    pub(crate) to: CanvasPath,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FolderRemoval {
+    parent: String,
+    renamed_folders: HashMap<String, String>,
+    pub(crate) canvases: Vec<CanvasMove>,
 }
 
 #[derive(Deserialize)]
@@ -176,12 +198,31 @@ fn inventory(project: &Path) -> Result<Library> {
         return Ok(library);
     }
     let root = directory(project, "canvases", false)?;
+    #[cfg(unix)]
+    let _checkout = lock_library(&root)?;
     scan(&root, false, &mut library)?;
     if root.join(ARCHIVE).try_exists()? {
         scan(&directory(&root, ARCHIVE, false)?, true, &mut library)?;
     }
     library.folders.sort();
     Ok(library)
+}
+
+fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        match to.symlink_metadata() {
+            Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+        fs::rename(from, to)
+    }
 }
 
 /// A conflicting file from a pull or another window must survive a move.
@@ -212,8 +253,7 @@ fn relocate_as(from: PathBuf, to: PathBuf, name: &str, new: String) -> Result<St
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
-        use rustix::fs::{renameat_with, RenameFlags, CWD};
-        renameat_with(CWD, &source, CWD, &dest, RenameFlags::NOREPLACE)
+        rename_exclusive(&source, &dest)
             .with_context(|| format!("Could not move canvas to {}", dest.display()))?;
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -247,6 +287,159 @@ fn lock_library(root: &Path) -> Result<File> {
     let file = File::open(root)?;
     file.lock()?;
     Ok(file)
+}
+
+fn move_with_suffix(source: &Path, destination: &Path, name: &OsStr) -> Result<OsString> {
+    let path = Path::new(name);
+    let (mut stem, extension) = if source.symlink_metadata()?.is_dir() {
+        (name, None)
+    } else if let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(EXT)) {
+        (OsStr::new(stem), Some(OsStr::new("canvas.json")))
+    } else {
+        (path.file_stem().unwrap_or(name), path.extension())
+    };
+    let mut number = 2;
+    loop {
+        let mut next = stem.to_os_string();
+        next.push(format!(" ({number})"));
+        if let Some(extension) = extension {
+            next.push(".");
+            next.push(extension);
+        }
+        match rename_exclusive(source, &destination.join(&next)) {
+            Ok(()) => return Ok(next),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) if error.kind() == ErrorKind::InvalidFilename => {
+                let Some(text) = stem.to_str().filter(|text| !text.is_empty()) else {
+                    return Err(error.into());
+                };
+                stem = OsStr::new(&text[..text.floor_char_boundary(text.len() - 1)]);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn lift_folder(project: &Path, folder: &str) -> Result<FolderRemoval> {
+    ensure!(!folder.is_empty(), "Choose a canvas folder to remove");
+    let root = directory(project, "canvases", false)?;
+    #[cfg(unix)]
+    let _checkout = lock_library(&root)?;
+    let (parent, name) = folder.rsplit_once('/').unwrap_or(("", folder));
+    check_name(name)?;
+    let destination = folder_path(&root, parent, false)?;
+    let source = directory(&destination, name, false)?;
+    let mut contents = Library::default();
+    scan(&source, false, &mut contents)?;
+
+    let placeholder = source.join(".gitkeep");
+    let has_placeholder = placeholder
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0);
+    let mut entries = fs::read_dir(&source)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+
+    let mut moved = Vec::new();
+    let mut removed_placeholder = false;
+    // Keep the source name occupied until moves finish so old canvas paths never name different documents.
+    let result = (|| -> Result<()> {
+        let mut conflicts = Vec::new();
+        for entry in entries {
+            let name = entry.file_name();
+            if has_placeholder && name == ".gitkeep" {
+                continue;
+            }
+            if parent.is_empty() && name.eq_ignore_ascii_case(ARCHIVE) {
+                conflicts.push(name);
+                continue;
+            }
+            match rename_exclusive(&source.join(&name), &destination.join(&name)) {
+                Ok(()) => moved.push((name.clone(), name)),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => conflicts.push(name),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        for name in conflicts {
+            let next = move_with_suffix(&source.join(&name), &destination, &name)?;
+            moved.push((name, next));
+        }
+        if has_placeholder {
+            fs::remove_file(&placeholder)?;
+            removed_placeholder = true;
+        }
+        fs::remove_dir(&source)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let rollback = (|| -> std::io::Result<()> {
+            for (original, current) in moved.iter().rev() {
+                rename_exclusive(&destination.join(current), &source.join(original))?;
+            }
+            if removed_placeholder {
+                File::create_new(&placeholder)?;
+            }
+            Ok(())
+        })();
+        rollback.with_context(|| {
+            format!(
+                "Could not roll back the move from {} after an error: {error}",
+                source.display()
+            )
+        })?;
+        return Err(error).context("Could not move the folder contents");
+    }
+
+    let renamed: HashMap<_, _> = moved
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let from = from.into_string().ok()?;
+            let to = to.into_string().ok()?;
+            (from != to).then_some((from, to))
+        })
+        .collect();
+    let renamed_folders = contents
+        .folders
+        .into_iter()
+        .filter(|name| !name.contains('/'))
+        .filter_map(|name| renamed.get(&name).map(|to| (name, to.clone())))
+        .collect();
+    let join = |parent: &str, child: &str| match (parent, child) {
+        ("", child) => child.to_owned(),
+        (parent, "") => parent.to_owned(),
+        (parent, child) => format!("{parent}/{child}"),
+    };
+    let canvases = contents
+        .canvases
+        .into_iter()
+        .map(|entry| {
+            let (head, rest) = entry.folder.split_once('/').unwrap_or((&entry.folder, ""));
+            let head = renamed.get(head).map_or(head, String::as_str);
+            let filename = format!("{}{EXT}", entry.name);
+            let name = if entry.folder.is_empty() {
+                renamed
+                    .get(&filename)
+                    .and_then(|name| name.strip_suffix(EXT))
+                    .unwrap_or(&entry.name)
+            } else {
+                &entry.name
+            };
+            CanvasMove {
+                from: CanvasPath {
+                    folder: join(folder, &entry.folder),
+                    name: entry.name.clone(),
+                },
+                to: CanvasPath {
+                    folder: join(parent, &join(head, rest)),
+                    name: name.to_owned(),
+                },
+            }
+        })
+        .collect();
+    Ok(FolderRemoval {
+        parent: parent.to_owned(),
+        renamed_folders,
+        canvases,
+    })
 }
 
 fn apply(project: &Path, action: Action) -> Result<String> {
@@ -358,6 +551,20 @@ pub(crate) async fn change(project_path: String, action: Action) -> Result<Strin
     })
     .await
     .context("Canvas update stopped")??)
+}
+
+/// Lift a folder's contents under the same lock as canvas saves and moves.
+pub(crate) async fn remove_folder(
+    project_path: String,
+    folder: String,
+) -> Result<FolderRemoval, crate::Fail> {
+    let project = document_root(project_path).await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _guard = WRITES.blocking_lock();
+        lift_folder(&project, &folder)
+    })
+    .await
+    .context("Canvas folder removal stopped")??)
 }
 
 fn document_path(project: &Path, folder: &str, name: &str, archived: bool) -> Result<PathBuf> {
@@ -531,6 +738,146 @@ pub(crate) async fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_folder_lifts_items_and_renames_only_conflicts() -> Result<()> {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let parent = project.join("canvases/Parent");
+        let source = parent.join("Remove");
+        fs::create_dir_all(source.join("Nested/Drafts"))?;
+        fs::create_dir(source.join("Remove"))?;
+        fs::create_dir(parent.join("Nested"))?;
+        fs::write(parent.join(".gitkeep"), "")?;
+        fs::write(source.join(".gitkeep"), "")?;
+        fs::write(parent.join("Home.canvas.json"), "existing")?;
+        fs::write(source.join("Home.canvas.json"), "moving")?;
+        fs::write(
+            source.join("Home (2).canvas.json"),
+            "keep the original name",
+        )?;
+        fs::write(source.join("Nested/Drafts/Child.canvas.json"), "nested")?;
+        fs::write(
+            source.join("Remove/Reuse.canvas.json"),
+            "same-named subfolder",
+        )?;
+        fs::write(source.join("notes.txt"), "keep loose files")?;
+        let removal = lift_folder(&project, "Parent/Remove")?;
+        assert_eq!(removal.parent, "Parent");
+        assert_eq!(
+            removal.renamed_folders.get("Nested").map(String::as_str),
+            Some("Nested (2)")
+        );
+        assert_eq!(
+            fs::read_to_string(parent.join("Home.canvas.json"))?,
+            "existing"
+        );
+        assert_eq!(
+            fs::read_to_string(parent.join("Home (2).canvas.json"))?,
+            "keep the original name"
+        );
+        assert_eq!(
+            fs::read_to_string(parent.join("Home (3).canvas.json"))?,
+            "moving"
+        );
+        assert_eq!(
+            fs::read_to_string(parent.join("Nested (2)/Drafts/Child.canvas.json"))?,
+            "nested"
+        );
+        assert_eq!(
+            fs::read_to_string(parent.join("Remove (2)/Reuse.canvas.json"))?,
+            "same-named subfolder"
+        );
+        assert!(!source.exists());
+        assert_eq!(
+            fs::read_to_string(parent.join("notes.txt"))?,
+            "keep loose files"
+        );
+        assert!(parent.join(".gitkeep").is_file());
+        assert!(removal.canvases.iter().any(|canvas| {
+            canvas.from.folder == "Parent/Remove"
+                && canvas.from.name == "Home"
+                && canvas.to.folder == "Parent"
+                && canvas.to.name == "Home (3)"
+        }));
+        assert!(removal.canvases.iter().any(|canvas| {
+            canvas.from.folder == "Parent/Remove/Nested/Drafts"
+                && canvas.to.folder == "Parent/Nested (2)/Drafts"
+                && canvas.to.name == "Child"
+        }));
+        fs::remove_dir_all(project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_folder_leaves_no_old_canvas_paths_for_stale_saves() -> Result<()> {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = project.join("canvases");
+        fs::create_dir_all(root.join("A/A"))?;
+        let original = r#"{"version":1,"elements":[]}"#;
+        fs::write(root.join("A/X.canvas.json"), original)?;
+        fs::write(root.join("A/A/X.canvas.json"), original)?;
+        let removal = lift_folder(&project, "A")?;
+        assert_eq!(
+            removal.renamed_folders.get("A").map(String::as_str),
+            Some("A (2)")
+        );
+        let edited = r##"{"version":1,"elements":[],"pages":[{"background":"#abcdef"}]}"##;
+        assert!(save_document(&project, "A", "X", original, edited, false).is_err());
+        assert_eq!(fs::read_to_string(root.join("X.canvas.json"))?, original);
+        assert_eq!(
+            fs::read_to_string(root.join("A (2)/X.canvas.json"))?,
+            original
+        );
+        fs::remove_dir_all(project)?;
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn removing_a_folder_can_number_a_canvas_at_the_filename_limit() -> Result<()> {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = project.join("canvases");
+        let source = root.join("Remove");
+        fs::create_dir_all(&source)?;
+        let name = "a".repeat(255 - EXT.len());
+        let filename = format!("{name}{EXT}");
+        fs::write(root.join(&filename), "existing")?;
+        fs::write(source.join(&filename), "moving")?;
+        let removal = lift_folder(&project, "Remove")?;
+        let moved = &removal.canvases[0];
+        assert_eq!(moved.from.name, name);
+        assert!(moved.to.name.ends_with(" (2)"));
+        assert_eq!(fs::read_to_string(root.join(&filename))?, "existing");
+        assert_eq!(
+            fs::read_to_string(root.join(format!("{}{EXT}", moved.to.name)))?,
+            "moving"
+        );
+        assert!(!source.exists());
+        fs::remove_dir_all(project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_folder_preserves_the_archive_and_accepts_empty_folders() -> Result<()> {
+        let project = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let root = project.join("canvases");
+        fs::create_dir_all(root.join(".archive/Empty"))?;
+        fs::create_dir(root.join("Empty"))?;
+        fs::write(root.join(".archive/Empty/Archived.canvas.json"), "archived")?;
+        fs::write(root.join("Empty/.gitkeep"), "")?;
+        assert!(lift_folder(&project, "").is_err());
+        assert!(lift_folder(&project, ".archive").is_err());
+        assert!(lift_folder(&project, "Empty/../.archive").is_err());
+        let removal = lift_folder(&project, "Empty")?;
+        assert!(removal.canvases.is_empty());
+        assert!(!root.join("Empty").exists());
+        assert_eq!(
+            fs::read_to_string(root.join(".archive/Empty/Archived.canvas.json"))?,
+            "archived"
+        );
+        fs::remove_dir_all(project)?;
+        Ok(())
+    }
 
     #[test]
     fn stale_edits_cannot_overwrite_or_recreate_a_moved_canvas() -> Result<()> {

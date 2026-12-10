@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { listenForCanvasActivity } from "@/lib/canvasActivity";
-import { relocateCanvasDocument } from "@/components/canvases/useCanvasDocument";
+import { flushCanvasDocument, relocateCanvasDocument } from "@/components/canvases/useCanvasDocument";
 import { moveCanvasChat } from "@/lib/canvasChat";
 import { projectLabel } from "@/lib/servers";
 import { invoke, listen, qualify } from "@/lib/transport";
@@ -16,6 +16,7 @@ type Inventory = { folders: string[]; canvases: Entry[] };
 export type CanvasAction =
   | { kind: "create"; folder: string }
   | { kind: "folder"; folder: string; name: string }
+  | { kind: "removeFolder"; folder: string }
   | { kind: "archive"; folder: string; name: string }
   | { kind: "restore"; folder: string; name: string }
   | { kind: "move"; folder: string; name: string; destination: string }
@@ -62,6 +63,37 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
         const archive = payload.command.group === "archive";
         relocateCanvasDocument(file, file, archive, !archive);
       }
+      refresh();
+    });
+    return () => { void off.then(remove => remove()); };
+  }, [refresh, follow]);
+
+  useEffect(() => {
+    type Path = Omit<CanvasFile, "project">;
+    type FolderRemoved = {
+      project: string;
+      folder: string;
+      removal: {
+        parent: string;
+        renamedFolders: Record<string, string>;
+        canvases: { from: Path; to: Path }[];
+      };
+    };
+    const off = listen<FolderRemoved>("canvas_folder_removed", ({ payload, server }) => {
+      const project = qualify(payload.project, server);
+      const { folder, removal } = payload;
+      for (const { from, to } of removal.canvases) {
+        follow({ ...from, project }, { ...to, project });
+      }
+      setLocation((current) => {
+        if (current.project !== project || current.archived) return current;
+        if (current.folder === folder) return { ...current, folder: removal.parent };
+        const prefix = folder + "/";
+        if (!current.folder.startsWith(prefix)) return current;
+        const [child, ...rest] = current.folder.slice(prefix.length).split("/");
+        const name = Object.hasOwn(removal.renamedFolders, child) ? removal.renamedFolders[child] : child;
+        return { ...current, folder: [removal.parent, name, ...rest].filter(Boolean).join("/") };
+      });
       refresh();
     });
     return () => { void off.then(remove => remove()); };
@@ -116,6 +148,14 @@ export function useCanvasLibrary(projects: Project[], visible: boolean) {
     writing.current = true;
     setBusy(true);
     try {
+      if (action.kind === "removeFolder") {
+        const affected = tabs.filter((tab) =>
+          tab.project === project && (tab.folder === action.folder || tab.folder.startsWith(action.folder + "/")),
+        );
+        await Promise.all(affected.map(flushCanvasDocument));
+        await invoke("remove_canvas_folder", { projectPath: project, folder: action.folder });
+        return true;
+      }
       const name = await invoke<string>("change_canvas_library", { projectPath: project, action });
       if (action.kind === "create") open({ project, folder: action.folder, name });
       const file = { project, folder: action.folder, name };

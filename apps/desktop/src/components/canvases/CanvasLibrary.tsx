@@ -7,6 +7,7 @@ import {
   ArchiveRestore,
   Ellipsis,
   Folder,
+  FolderMinus,
   FolderPlus,
   LayoutGrid,
   List,
@@ -23,7 +24,7 @@ import { TabActivityBeam, TabActivityOrb } from "@/components/layout/TabActivity
 import { ItemTab, TitleInput } from "@/components/layout/ViewTabs";
 import TabStrip from "@/components/layout/TabStrip";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -221,6 +222,7 @@ export function CanvasLibrary({
   const [layout, setLayout] = useLocalStorage<"grid" | "list">("carbon.canvasLibrary.layout", "grid");
   const [creation, setCreation] = useState<Creation | null>(null);
   const [moving, setMoving] = useState<CanvasFile | null>(null);
+  const [removing, setRemoving] = useState<Location | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   // The menu's Rename opens the field only once the menu has closed, or the menu's focus trap keeps it.
   const pendingRename = useRef<string | null>(null);
@@ -376,7 +378,7 @@ export function CanvasLibrary({
         <Suspense fallback={<p role="status" className="m-4 text-ui">Opening canvas…</p>}>
           <CanvasEditor key={canvasKey(library.active)} file={library.active} projects={projects}
             collapsed={collapsed} controlsOpen={controlsOpen} onPeekHover={onPeekHover} onPeekNavigate={onPeekNavigate} sidebarStyle={style} resizeHandle={handle}
-            libraryError={creation || moving ? "" : error || library.renameError}
+            libraryError={creation || moving || removing ? "" : error || library.renameError}
             onRename={(name) => void library.rename(library.active!, name)} />
         </Suspense>
       ) : (
@@ -431,24 +433,47 @@ export function CanvasLibrary({
                 </Button>
               </div>
             )}
-            {(error || library.renameError) && !creation && !moving && (
+            {(error || library.renameError) && !creation && !moving && !removing && (
               <p role="alert" className="mb-3 text-ui text-destructive">
                 {error || library.renameError}
               </p>
             )}
             <div className={cn(collection, folders.length > 0 && "mb-3")}>
               {folders.map((f) => (
-                <button
+                <article
                   key={canvasKey({ ...f, name: "" })}
-                  onClick={() => browse(f)}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-hairline bg-surface-frame/30 p-3 text-left hover:bg-sidebar-accent/50"
+                  className="relative min-w-0 rounded-lg border border-hairline bg-surface-frame/30 hover:bg-sidebar-accent/50"
                 >
-                  <Folder className="size-5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0">
-                    <span className="block truncate text-ui font-medium">{basename(f.folder)}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{f.projectLabel}</span>
-                  </span>
-                </button>
+                  <button
+                    onClick={() => browse(f)}
+                    className="flex w-full cursor-pointer items-center gap-3 p-3 pr-10 text-left"
+                  >
+                    <Folder className="size-5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-ui font-medium">{basename(f.folder)}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{f.projectLabel}</span>
+                    </span>
+                  </button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        aria-label={`Actions for folder ${basename(f.folder)}`}
+                        variant="ghost"
+                        size="icon-xs"
+                        disabled={library.busy}
+                        className="absolute top-2 right-2 text-muted-foreground"
+                      >
+                        <Ellipsis />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-40">
+                      <DropdownMenuItem className="text-ui" onSelect={() => { setError(""); setRemoving(f); }}>
+                        <FolderMinus />
+                        Remove folder…
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </article>
               ))}
             </div>
             <div className={collection}>
@@ -582,24 +607,33 @@ export function CanvasLibrary({
         </section>
       )}
       <Dialog
-        open={visible && !!(creation || moving)}
+        open={visible && !!(creation || moving || removing)}
         onOpenChange={(open) => {
           if (!open && !library.busy) {
             setCreation(null);
             setMoving(null);
+            setRemoving(null);
             setError("");
           }
         }}
       >
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent {...(!removing && { "aria-describedby": undefined })}>
           <DialogTitle>
-            {moving ? "Move canvas" : creation?.kind === "folder" ? "New folder" : "New canvas"}
+            {removing ? `Remove “${basename(removing.folder)}”?` : moving ? "Move canvas" : creation?.kind === "folder" ? "New folder" : "New canvas"}
           </DialogTitle>
+          {removing && (
+            <DialogDescription>
+              Canvases and subfolders move up one level. Moved items get a numbered suffix if the parent already has that name.
+            </DialogDescription>
+          )}
           <form
             className="grid gap-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (moving) {
+              if (removing) {
+                void mutate(removing.project, { kind: "removeFolder", folder: removing.folder })
+                  .then((ok) => { if (ok) setRemoving(null); });
+              } else if (moving) {
                 void mutate(moving.project, {
                   kind: "move",
                   name: moving.name,
@@ -645,13 +679,19 @@ export function CanvasLibrary({
                 {error}
               </p>
             )}
-            <Button
-              type="submit"
-              className="justify-self-end"
-              disabled={library.busy || (!!creation && !creation.project) || (creation?.kind === "folder" && !creation.name.trim())}
-            >
-              {moving ? "Move" : creation?.kind === "folder" ? "Create folder" : "Create canvas"}
-            </Button>
+            <div className="flex justify-end gap-2">
+              {removing && (
+                <Button type="button" variant="secondary" disabled={library.busy} onClick={() => { setRemoving(null); setError(""); }}>
+                  Cancel
+                </Button>
+              )}
+              <Button
+                type="submit"
+                disabled={library.busy || (!!creation && !creation.project) || (creation?.kind === "folder" && !creation.name.trim())}
+              >
+                {removing ? "Remove folder" : moving ? "Move" : creation?.kind === "folder" ? "Create folder" : "Create canvas"}
+              </Button>
+            </div>
           </form>
         </DialogContent>
       </Dialog>

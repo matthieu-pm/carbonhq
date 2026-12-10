@@ -673,7 +673,7 @@ pub(crate) async fn change_library(
         _ => unreachable!(),
     }
     let result = library::change(project, action).await?;
-    match crate::store::relocate_linked_canvas(&old, &new).await {
+    match crate::store::relocate_linked_canvases(|link| (*link == old).then(|| new.clone())).await {
         Ok(items) => {
             for item in items {
                 let _ = sink.emit(crate::orchestration::SESSION_CHANGED, &item);
@@ -690,6 +690,68 @@ pub(crate) async fn change_library(
         }
     }
     Ok(result)
+}
+
+/// Update canvas identities before telling windows to refresh the library.
+pub(crate) async fn remove_folder(
+    project: String,
+    folder: String,
+    sink: &Sink,
+) -> Result<(), crate::Fail> {
+    let mut history = HISTORY.lock().await;
+    let mut drafts = DRAFTS.lock().await;
+    let removal = library::remove_folder(project.clone(), folder.clone()).await?;
+    let destinations: HashMap<_, _> = removal
+        .canvases
+        .iter()
+        .map(|canvas| {
+            (
+                (canvas.from.folder.as_str(), canvas.from.name.as_str()),
+                &canvas.to,
+            )
+        })
+        .collect();
+    let moved = |key: &CanvasKey| {
+        key.0 == project && destinations.contains_key(&(key.1.as_str(), key.2.as_str()))
+    };
+    history.retain(|edit| !moved(&edit.key));
+    drafts.retain(|key, slot| {
+        if !moved(key) {
+            return true;
+        }
+        if slot.draft.send_replace(None).is_some() {
+            let _ = preview_changed(key, &slot.sink);
+        }
+        false
+    });
+    drop(drafts);
+    match crate::store::relocate_linked_canvases(|link| {
+        if link.project != project || link.archived {
+            return None;
+        }
+        let to = destinations.get(&(link.folder.as_str(), link.name.as_str()))?;
+        Some(CanvasLink {
+            folder: to.folder.clone(),
+            name: to.name.clone(),
+            ..link.clone()
+        })
+    })
+    .await
+    {
+        Ok(items) => {
+            for item in items {
+                let _ = sink.emit(crate::orchestration::SESSION_CHANGED, &item);
+            }
+        }
+        Err(err) => eprintln!("[move session canvas links] {err}"),
+    }
+    let _ = sink.emit(
+        "canvas_folder_removed",
+        json!({ "project": project, "folder": folder, "removal": removal }),
+    );
+    // The next move must see the links and notify windows after this move.
+    drop(history);
+    Ok(())
 }
 
 /// Dispatch library and document work on the machine that owns the attached checkout.
