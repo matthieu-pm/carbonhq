@@ -140,8 +140,9 @@ public by default.
   screenshot regenerated under the same name posts anew, while a plain post keeps
   the key it always had. The key is checked before anything uploads, so a retry
   uploads nothing. A post Board refuses takes back what it uploaded
-  (`discard_upload`), every post deletes its stages whatever became of it, and a
-  stage untouched for an hour is swept. Staging and posts carrying files need
+  (`discard_upload`), every post deletes its stages whatever became of it, a
+  CLI that hits a refused file drops what it staged (`Unstage`), and a stage
+  untouched for an hour is swept. Staging and posts carrying files need
   protocol v35, since a v34 server would post the words alone and answer
   success. `tasks complete` takes none: a result is a note, not a message. A
   CLI post mentions Carbon items by writing the `carbon://` link itself, which

@@ -301,6 +301,9 @@ pub enum BoardAction {
         data: String,
         complete: bool,
     },
+    /// Drops this session's stages when a post will not go ahead, such as when a
+    /// later file is refused.
+    Unstage { stages: Vec<String> },
 }
 
 impl BoardAction {
@@ -308,7 +311,7 @@ impl BoardAction {
     fn carries_files(&self) -> bool {
         match self {
             BoardAction::Post { attachments, .. } | BoardAction::Reply { attachments, .. } | BoardAction::TaskCreate { attachments, .. } => !attachments.is_empty(),
-            BoardAction::Stage { .. } => true,
+            BoardAction::Stage { .. } | BoardAction::Unstage { .. } => true,
             _ => false,
         }
     }

@@ -113,12 +113,24 @@ impl Files {
     }
 
     /// Streams every file to the server in chunks, answering the stage IDs a post names.
+    /// A refusal drops what was already staged, so nothing waits on the server for a post
+    /// that will not come.
     fn staged(&self, session: Option<String>, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Result<Vec<String>, String> {
+        let opened = self.opened()?;
+        let mut stages = vec![];
+        let streamed = Self::stream(opened, &session, &mut stages, send);
+        if streamed.is_err() && !stages.is_empty() {
+            let _ = send(Request::Board(BoardRequest { session_id: session, action: BoardAction::Unstage { stages } }));
+        }
+        streamed
+    }
+
+    fn stream(opened: Vec<Opened>, session: &Option<String>, stages: &mut Vec<String>, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Result<Vec<String>, String> {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use std::io::Read;
-        let mut stages = vec![];
-        for mut f in self.opened()? {
+        for mut f in opened {
             let stage = uuid::Uuid::new_v4().to_string();
+            stages.push(stage.clone());
             let mut offset = 0;
             loop {
                 let count = (f.size - offset).min(CHUNK as u64) as usize;
@@ -138,9 +150,8 @@ impl Files {
                 }
                 offset = end;
             }
-            stages.push(stage);
         }
-        Ok(stages)
+        Ok(stages.clone())
     }
 
     fn sent(&self) -> Result<Vec<String>, String> {
@@ -328,6 +339,31 @@ mod tests {
         assert!(chunks.iter().all(|c| c.0 == stages[0] && Some(c.1.as_str()) == path.file_name().and_then(|n| n.to_str())));
         assert_eq!(chunks.iter().map(|c| (c.2, c.4)).collect::<Vec<_>>(), [(0, false), (CHUNK as u64, false), (2 * CHUNK as u64, true)]);
         assert_eq!(chunks.into_iter().flat_map(|c| c.3).collect::<Vec<_>>(), bytes);
+    }
+
+    #[test]
+    fn a_refused_file_drops_the_files_staged_before_it() {
+        let dir = std::env::temp_dir().join(format!("carbon-cli-unstage-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(at("shot.png"), b"png").unwrap();
+        std::fs::write(at("token.txt"), b"ghp_").unwrap();
+        let mut seen = vec![];
+        let error = Files { attachments: vec![at("shot.png"), at("token.txt")] }
+            .staged(None, &mut |request| {
+                let Request::Board(BoardRequest { action, .. }) = request else { panic!("not a board request") };
+                let answer = match &action {
+                    BoardAction::Stage { name, .. } if name == "token.txt" => Response::Error { message: "That looks like a GitHub token.".into() },
+                    _ => Response::Board { data: json!({ "written": 3 }) },
+                };
+                seen.push(action);
+                Ok(answer)
+            })
+            .unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(error.contains("GitHub token"));
+        let staged: Vec<&String> = seen.iter().filter_map(|a| match a { BoardAction::Stage { stage, .. } => Some(stage), _ => None }).collect();
+        assert!(matches!(seen.last(), Some(BoardAction::Unstage { stages }) if stages.iter().collect::<Vec<_>>() == staged), "{seen:?}");
     }
 
     #[test]

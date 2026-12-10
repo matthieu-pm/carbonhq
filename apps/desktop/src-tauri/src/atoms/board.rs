@@ -1316,6 +1316,10 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
         A::Stage { stage: id, name, offset, data, complete } => stage(writer, &id, &name, offset, &data, complete)?,
+        A::Unstage { stages } => {
+            discard_stages(writer, &stages);
+            json!({ "stages": stages.len() })
+        }
     })
 }
 
@@ -2410,8 +2414,14 @@ mod tests {
         assert!(act(b, &theirs, post.clone()).await.unwrap_err().to_string().contains("staged no file"));
         assert!(stage(&theirs, &id, "shot.png", 0, "cG5n", true).unwrap_err().to_string().contains("belongs to another upload"));
         assert_eq!((uploads(&s), st.left()), (0, 1), "and leaves it where it was");
+        act(b, &theirs, A::Unstage { stages: vec![id.clone()] }).await.unwrap();
+        assert_eq!(st.left(), 1, "nor can it drop it");
         act(b, &mine, post).await.unwrap();
         assert_eq!((uploads(&s), st.left()), (2, 0));
+        // A post that will not go ahead drops its own stages at once.
+        let dropped = put(&mine, "shot.png", b"png").unwrap();
+        act(b, &mine, A::Unstage { stages: vec![dropped] }).await.unwrap();
+        assert_eq!(st.left(), 0);
     }
 
     #[tokio::test]
