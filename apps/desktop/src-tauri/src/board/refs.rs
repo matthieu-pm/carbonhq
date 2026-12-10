@@ -339,9 +339,8 @@ mod tests {
     }
 
     #[test]
-    fn every_link_the_carbon_skill_shows_reads_back_as_its_kind_and_id() {
-        let skill = include_str!("../../../../cli/skill/SKILL.md");
-        let found: Vec<(String, String)> = parse(skill).into_iter().map(|m| (m.kind, m.id)).collect();
+    fn every_link_the_guides_show_reads_back_as_its_kind_and_id() {
+        let guides = [("SKILL.md", include_str!("../../../../cli/skill/SKILL.md")), ("ATOM.md", include_str!("../atoms/ATOM.md"))];
         let wanted = [
             ("session", "01a25d0f-2165-75e7-8bd4-4e371f18d308"),
             ("page", "01JPAGE7Z3K"),
@@ -353,8 +352,11 @@ mod tests {
             ("mcp", "carbon:\ngithub"),
             ("skill", "/Users/me/.claude/skills/carbon"),
         ];
-        for (kind, id) in wanted {
-            assert!(found.iter().any(|(k, i)| k == kind && i == id), "the skill's {kind} example reads back as {found:?}");
+        for (name, guide) in guides {
+            let found: Vec<(String, String)> = parse(guide).into_iter().map(|m| (m.kind, m.id)).collect();
+            for (kind, id) in wanted {
+                assert!(found.iter().any(|(k, i)| k == kind && i == id), "{name}'s {kind} example reads back as {found:?}");
+            }
         }
         assert_eq!(KINDS.len(), wanted.len(), "every kind has an example");
     }

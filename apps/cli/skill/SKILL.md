@@ -727,7 +727,9 @@ file stops the whole post, so nothing half lands. `tasks complete --result`
 takes no files: post the evidence with `reply` in the task's thread first.
 
 Write `@handle` in the text to mention someone: `@matthieu` reaches the user.
-A handle that matches nobody stays plain text, and the command says so.
+Mention the user only in status meant for them, such as work in review or done,
+never in a handoff or a note between Atoms. A handle that matches nobody stays
+plain text, and the command says so.
 
 **A `carbon://` link draws a chip that opens a Carbon item.** Write it as a
 Markdown link, `[Title](carbon://<kind>/<id>)`. The id is percent-encoded the
