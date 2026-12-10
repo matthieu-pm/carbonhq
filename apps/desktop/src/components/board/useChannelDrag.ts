@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { changesChannelOrder, type ChannelMove } from "@/lib/board/channelOrder";
 import type { BoardChannel } from "@/lib/board/types";
@@ -38,6 +38,10 @@ export function useChannelDrag({ channels, list, onDrop }: {
   const [drag, setDrag] = useState<ChannelDrag | null>(null);
   const latest = useRef(channels);
   latest.current = channels;
+  // Cancels the gesture in progress; an unmount mid-drag must not leave the
+  // window listeners, the body's drag class or a ghost behind.
+  const abort = useRef<(() => void) | null>(null);
+  useEffect(() => () => abort.current?.(), []);
 
   const start = (e: React.PointerEvent<HTMLElement>, path: string) => {
     if (e.button !== 0 || e.ctrlKey) return;
@@ -88,6 +92,8 @@ export function useChannelDrag({ channels, list, onDrop }: {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape, true);
+      el.removeEventListener("lostpointercapture", lost);
+      abort.current = null;
       if (!live) return;
       cancelAnimationFrame(frame);
       if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
@@ -99,7 +105,17 @@ export function useChannelDrag({ channels, list, onDrop }: {
       setDrag(null);
       if (drop && target?.line) onDrop(target.move);
     };
-    const up = (ev: PointerEvent) => ev.pointerId === pointerId && finish(true);
+    // Judged where the button comes up, not at the last move: a release
+    // outside the list drops nothing, however good the place before it.
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (live) target = channelTargetAt(list.current, ev.clientX, ev.clientY, path, latest.current);
+      finish(true);
+    };
+    // The capture taken away (the window losing focus, the row unmounting)
+    // ends the gesture with no drop. Our own release in `finish` comes after
+    // this listener is removed.
+    const lost = () => finish(false);
     const cancel = (ev: PointerEvent) => ev.pointerId === pointerId && finish(false);
     const escape = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape" || !live) return;
@@ -112,6 +128,8 @@ export function useChannelDrag({ channels, list, onDrop }: {
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape, true);
+    el.addEventListener("lostpointercapture", lost);
+    abort.current = () => finish(false);
   };
 
   return { drag, start };

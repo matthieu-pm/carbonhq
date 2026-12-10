@@ -206,6 +206,58 @@ it("drops nothing on Escape", async () => {
   expect(document.querySelector(".board-drag-ghost")).toBeNull();
 });
 
+describe("a drag's end", () => {
+  // happy-dom lays nothing out: the list spans x 0–200, its rows 30px each.
+  const lay = () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 200, width: 200, height, x: 0, y: top, toJSON() {} }) as DOMRect;
+    row("a").parentElement!.getBoundingClientRect = () => rect(0, 90);
+    ["a", "b", "c"].forEach((path, i) => { row(path).getBoundingClientRect = () => rect(i * 30, 30); });
+  };
+  const pointer = (type: string, x: number, y: number, target: EventTarget = window) => act(async () => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
+  });
+  /// Carries a to a place that would move it, in front of c.
+  const carry = async () => {
+    lay();
+    await pointer("pointerdown", 50, 5, row("a"));
+    await pointer("pointermove", 50, 70);
+    expect(document.querySelector(".board-drop-line")).not.toBeNull();
+  };
+
+  it("drops nothing when the button comes up outside the list", async () => {
+    await carry();
+    await pointer("pointerup", 500, 70);
+    expect(moves).toEqual([]);
+    expect(shown()).toBe("a b c");
+    expect(document.querySelector(".board-drag-ghost")).toBeNull();
+    expect(document.body.classList.contains("session-drag")).toBe(false);
+  });
+
+  it("drops where the button comes up, not at the last move", async () => {
+    await carry();
+    await pointer("pointerup", 50, 85);
+    expect(moves).toEqual([{ path: "a", before: null }]);
+  });
+
+  it("ends the gesture when the pointer capture is lost", async () => {
+    await carry();
+    await act(async () => { row("a").dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 })); });
+    expect(document.querySelector(".board-drag-ghost")).toBeNull();
+    expect(document.body.classList.contains("session-drag")).toBe(false);
+    await pointer("pointerup", 50, 70);
+    expect(moves).toEqual([]);
+  });
+
+  it("clears the gesture when the sidebar unmounts mid-drag", async () => {
+    await carry();
+    await act(async () => root.render(<div />));
+    expect(document.querySelector(".board-drag-ghost")).toBeNull();
+    expect(document.body.classList.contains("session-drag")).toBe(false);
+    await pointer("pointerup", 50, 70);
+    expect(moves).toEqual([]);
+  });
+});
+
 describe("overlapping moves", () => {
   const failed = new Error("refused");
   // Four channels, read in as another client's change would be.
