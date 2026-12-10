@@ -191,10 +191,11 @@ function Demo() {
   }
   // `?refuse=move` makes every move fail, to see the order snap back and the reason.
   const moveChannel = async (move: ChannelMove) => {
+    const undo = undoChannelMove(channels, move.path);
     setChannels((list) => [...applyChannelMove(list, move)]);
     await new Promise((done) => setTimeout(done, 300));
     if (refuseMoves) {
-      setChannels((list) => [...applyChannelMove(list, undoChannelMove(list, move.path))]);
+      setChannels((list) => [...applyChannelMove(list, undo)]);
       throw new Error("The Board server refused the move.");
     }
   };
