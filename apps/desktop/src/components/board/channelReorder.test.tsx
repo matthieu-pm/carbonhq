@@ -336,7 +336,8 @@ describe("overlapping moves", () => {
       }
       return null;
     }) as never);
-    await send({ path: "a", before: null });
+    let first!: Promise<unknown>;
+    await act(async () => { first = moveChannel({ path: "a", before: null }); });
     await send({ path: "b", before: null });
     expect(shown()).toBe("c d a b");
     await act(async () => replies[1]());
@@ -344,6 +345,33 @@ describe("overlapping moves", () => {
     await act(async () => replies[0]());
     await settle();
     expect(shown()).toBe("c d a b");
+    // The older move answers with the order on screen, which is what its
+    // announcement reads, not its own stale snapshot (b c d a).
+    expect(((await first) as BoardOverview).channels.map((c) => c.path).join(" ")).toBe("c d a b");
+  });
+
+  it("announces from the order on screen when an older move answers last", async () => {
+    const replies: (() => void)[] = [];
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) => {
+      if (command === "board_overview") return overviewOf(server);
+      if (command === "board_channel_move") {
+        server = [...applyChannelMove(server, args as ChannelMove)];
+        const answered = overviewOf(server);
+        return new Promise((done) => { replies.push(() => done(answered)); });
+      }
+      return null;
+    }) as never);
+    // a steps down twice; the server holds b c a d, and the first step's
+    // answer, which arrives last, says b a c d.
+    await act(async () => row("a").focus());
+    await key("ArrowDown");
+    await key("ArrowDown");
+    expect(shown()).toBe("b c a d");
+    await act(async () => replies[1]());
+    await act(async () => replies[0]());
+    await settle();
+    expect(shown()).toBe("b c a d");
+    expect(said()).toBe("a moved to position 3 of 4 in Channels.");
   });
 
   it("puts the confirmed order back when every pending move is refused", async () => {

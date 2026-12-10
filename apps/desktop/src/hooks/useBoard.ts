@@ -152,17 +152,20 @@ export function useBoardOverview() {
   const pending = useRef<{ move: ChannelMove; seq: number }[]>([]);
   const sent = useRef(0);
 
-  /// Draws the move at once, then sends it. A refusal leaves the moves still
-  /// in flight drawn over the last confirmed order, and rejects with the
-  /// server's reason.
+  /// Draws the move at once, then sends it, and answers the order now drawn:
+  /// a late answer to an older move is not the order on screen, and the
+  /// sidebar announces the channel's place from what this returns. A refusal
+  /// leaves the moves still in flight drawn over the last confirmed order,
+  /// and rejects with the server's reason.
   const move = useCallback(async (next: ChannelMove) => {
     const redraw = () => {
       const base = confirmed.current?.overview;
-      if (!base) return;
+      if (!base) return undefined;
       const channels = pending.current.reduce((list, { move: m }) => [...applyChannelMove(list, m)], base.channels);
       const drawn = { ...base, channels };
       shown.current = drawn;
       replace(() => drawn);
+      return drawn;
     };
     const seq = ++sent.current;
     // With nothing pending, what shows is what the server last said.
@@ -178,9 +181,9 @@ export function useBoardOverview() {
         confirmed.current = { overview, seq };
         pending.current = pending.current.filter((e) => e.seq > seq);
       }
-      redraw();
+      const drawn = redraw();
       release();
-      return overview;
+      return drawn ?? overview;
     } catch (error) {
       settle();
       redraw();
