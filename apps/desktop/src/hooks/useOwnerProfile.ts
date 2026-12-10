@@ -21,7 +21,7 @@ export function useOwnerProfile() {
       const current = ++revision.current;
       const read = synced.current
         ? fetchOwnerProfile().then((server) => { saveUserProfile(server); return server; })
-        : syncOwnerProfile();
+        : syncOwnerProfile().then((server) => { saveUserProfile(server); return server; });
       read.then((server) => {
         synced.current = true;
         if (active && current === revision.current) setProfile((shown) => sameProfile(shown, server) ? shown : server);

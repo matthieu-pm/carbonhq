@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { invoke } from "@/lib/transport";
-import { readUserProfile, saveUserProfile, syncOwnerProfile, type UserProfile } from "./userProfile";
+import { saveUserProfile, syncOwnerProfile, type UserProfile } from "./userProfile";
 
 vi.mock("@/lib/transport", async (original) => ({
   ...await original<typeof import("@/lib/transport")>(),
@@ -10,18 +10,25 @@ vi.mock("@/lib/transport", async (original) => ({
 }));
 
 const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
+const EMPTY: UserProfile = { name: "", avatar: null };
 const mocked = vi.mocked(invoke);
+// The server's profile, and whether one was ever set there: a clear counts.
 let server: UserProfile;
+let initialized: boolean;
 
 beforeEach(() => {
   localStorage.clear();
-  server = { name: "", avatar: null };
+  server = EMPTY;
+  initialized = false;
   mocked.mockImplementation(async (cmd, args) => {
+    const next = args as UserProfile;
+    const keep = () => { server = { name: next.name.trim(), avatar: next.avatar || null }; initialized = true; };
     if (cmd === "board_owner_profile") return server;
-    if (cmd === "board_owner_profile_set") {
-      const next = args as UserProfile;
-      server = { name: next.name.trim(), avatar: next.avatar || null };
-      return server;
+    if (cmd === "board_owner_profile_set") { keep(); return server; }
+    if (cmd === "board_owner_profile_adopt") {
+      const adopted = !initialized;
+      if (adopted) keep();
+      return { adopted, owner: { handle: "ada", ...server } };
     }
     throw new Error(`unexpected ${cmd}`);
   });
@@ -29,37 +36,60 @@ beforeEach(() => {
 
 afterEach(() => mocked.mockReset());
 
-const sets = () => mocked.mock.calls.filter(([cmd]) => cmd === "board_owner_profile_set");
+const calls = (cmd: string) => mocked.mock.calls.filter(([name]) => name === cmd);
 
-it("pushes a profile kept only on this device up once", async () => {
+it("hands a profile kept only on this device to a server that never had one", async () => {
   saveUserProfile({ name: "Ada Okafor ", avatar: PHOTO });
   expect(await syncOwnerProfile()).toEqual({ name: "Ada Okafor", avatar: PHOTO });
-  expect(sets()).toHaveLength(1);
-  expect(readUserProfile()).toEqual({ name: "Ada Okafor", avatar: PHOTO });
+  expect(calls("board_owner_profile_adopt")).toHaveLength(1);
+  expect(calls("board_owner_profile_set")).toHaveLength(0);
+});
 
-  // Cleared on another client later: this device follows rather than pushing its copy back.
-  server = { name: "", avatar: null };
-  expect(await syncOwnerProfile()).toEqual({ name: "", avatar: null });
-  expect(sets()).toHaveLength(1);
-  expect(readUserProfile()).toEqual({ name: "", avatar: null });
+it("never brings back a profile cleared on another client", async () => {
+  server = EMPTY;
+  initialized = true;
+  saveUserProfile({ name: "Ada Okafor", avatar: PHOTO });
+  expect(await syncOwnerProfile()).toEqual(EMPTY);
+  expect(server).toEqual(EMPTY);
 });
 
 it("takes the server's profile over this device's cache", async () => {
   saveUserProfile({ name: "Old name", avatar: null });
   server = { name: "Ada Okafor", avatar: PHOTO };
+  initialized = true;
   expect(await syncOwnerProfile()).toEqual(server);
-  expect(sets()).toHaveLength(0);
-  expect(readUserProfile()).toEqual(server);
+  expect(server.name).toBe("Ada Okafor");
 });
 
-it("pushes nothing when neither side has a profile", async () => {
-  expect(await syncOwnerProfile()).toEqual({ name: "", avatar: null });
-  expect(sets()).toHaveLength(0);
+it("only reads when this device holds no profile", async () => {
+  expect(await syncOwnerProfile()).toEqual(EMPTY);
+  expect(mocked.mock.calls.map(([cmd]) => cmd)).toEqual(["board_owner_profile"]);
 });
 
-it("keeps the cache when the server cannot answer", async () => {
+it("keeps a profile another client saved while this device's migration was on its way", async () => {
+  saveUserProfile({ name: "Legacy", avatar: null });
+  const delivered: (() => void)[] = [];
+  const answer = mocked.getMockImplementation()!;
+  mocked.mockImplementationOnce((cmd, args) => new Promise((resolve) => delivered.push(() => resolve(answer(cmd, args)))));
+  const migration = syncOwnerProfile();
+  // Another client saves first; the delayed migration reaches the server after it.
+  server = { name: "New server name", avatar: null };
+  initialized = true;
+  delivered[0]();
+  expect(await migration).toEqual({ name: "New server name", avatar: null });
+  expect(server.name).toBe("New server name");
+});
+
+it("writes no cache, leaving that to whoever accepts the answer", async () => {
+  saveUserProfile({ name: "Old name", avatar: null });
+  server = { name: "Ada Okafor", avatar: null };
+  initialized = true;
+  await syncOwnerProfile();
+  expect(JSON.parse(localStorage.getItem("carbon.user-profile")!)).toEqual({ name: "Old name", avatar: null });
+});
+
+it("rejects when the server cannot answer", async () => {
   saveUserProfile({ name: "Ada Okafor", avatar: null });
-  mocked.mockRejectedValue(new Error("unknown command: board_owner_profile"));
+  mocked.mockRejectedValue(new Error("unknown command: board_owner_profile_adopt"));
   await expect(syncOwnerProfile()).rejects.toThrow("unknown command");
-  expect(readUserProfile()).toEqual({ name: "Ada Okafor", avatar: null });
 });

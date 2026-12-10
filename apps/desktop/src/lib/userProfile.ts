@@ -4,9 +4,6 @@ import { invoke, LOCAL } from "@/lib/transport";
 export type UserProfile = { name: string; avatar: string | null };
 
 const KEY = "carbon.user-profile";
-/// Set once this device's profile has met the server's, so a profile cleared
-/// on another client is never pushed back up from this device's cache.
-const SYNCED_KEY = "carbon.user-profile.synced";
 export const MAX_PROFILE_NAME_LENGTH = 80;
 const DEFAULT_PROFILE: UserProfile = { name: "", avatar: null };
 const PNG = "data:image/png;base64,";
@@ -46,19 +43,19 @@ export async function setOwnerProfile(profile: UserProfile): Promise<UserProfile
   return asProfile(await invoke<unknown>("board_owner_profile_set", { name: profile.name, avatar: profile.avatar }, LOCAL));
 }
 
-/// What a first read of the server's profile settles: the server's profile
-/// wins, except that a device holding a profile the server has never seen
-/// pushes it up, once.
+/** Hands the server this device's profile, which keeps it only if no profile
+ * was ever set there (a clear counts as set). Answers the profile it holds now. */
+export async function adoptOwnerProfile(profile: UserProfile): Promise<UserProfile> {
+  const reply = await invoke<{ adopted?: boolean; owner?: unknown } | null>(
+    "board_owner_profile_adopt", { name: profile.name, avatar: profile.avatar }, LOCAL);
+  return asProfile(reply?.owner);
+}
+
+/// A first read of the server's profile. A device holding a profile offers it
+/// in the same call, so a migration can never overwrite a newer save from
+/// another client or bring back a profile cleared there. Writes no cache:
+/// the caller decides whether the answer is still current.
 export async function syncOwnerProfile(): Promise<UserProfile> {
-  const server = await fetchOwnerProfile();
   const cached = readUserProfile();
-  if (isEmptyProfile(server) && !isEmptyProfile(cached) && localStorage.getItem(SYNCED_KEY) !== "1") {
-    const saved = await setOwnerProfile(cached);
-    localStorage.setItem(SYNCED_KEY, "1");
-    saveUserProfile(saved);
-    return saved;
-  }
-  localStorage.setItem(SYNCED_KEY, "1");
-  saveUserProfile(server);
-  return server;
+  return isEmptyProfile(cached) ? fetchOwnerProfile() : adoptOwnerProfile(cached);
 }
