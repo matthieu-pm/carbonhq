@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useBoardOverview } from "@/hooks/useBoard";
@@ -23,16 +23,25 @@ const overviewOf = (channels: BoardChannel[]): BoardOverview =>
   ({ state: "on", channels, counts: { inbox: 0, threads: 0, mentions: 0, tasks: 0 } });
 
 let server: BoardChannel[];
-/// The server's answer to a move, held until the test lets it go.
-let pending: { move: ChannelMove; resolve: () => void; reject: (reason: Error) => void } | null;
+/// The server's answers to moves, oldest first, each held until the test lets it go.
+let queue: { move: ChannelMove; resolve: () => void; reject: (reason: Error) => void }[];
+const answer = (move: ChannelMove, error?: Error) => act(async () => {
+  const at = queue.findIndex((q) => q.move === move || (q.move.path === move.path && q.move.before === move.before));
+  const [entry] = queue.splice(at, 1);
+  if (error) entry.reject(error);
+  else entry.resolve();
+});
 let listeners: Map<string, (event: { server: string; payload: unknown }) => void>;
 let moves: ChannelMove[];
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
+let moveChannel: (move: ChannelMove) => Promise<unknown>;
+
 function Harness() {
   const overview = useBoardOverview();
+  moveChannel = overview.move;
   return <BoardSidebar overview={overview.data} onOpen={() => {}} onCreate={() => {}} onMoveChannel={overview.move} />;
 }
 
@@ -48,7 +57,7 @@ const key = (k: string) => act(async () => {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server = [channel("a"), channel("b"), channel("c"), channel("atoms/buildie", { atomId: "buildie" }), channel("old", { archived: { at: "", purgeAt: "" } })];
-  pending = null;
+  queue = [];
   moves = [];
   listeners = new Map();
   vi.mocked(listen).mockImplementation((async (name: string, handler: never) => {
@@ -60,7 +69,7 @@ beforeEach(async () => {
     if (command === "board_channel_move") {
       const move = args as ChannelMove;
       moves.push(move);
-      await new Promise<void>((resolve, reject) => { pending = { move, resolve, reject }; });
+      await new Promise<void>((resolve, reject) => { queue.push({ move, resolve, reject }); });
       server = [...applyChannelMove(server, move)];
       return overviewOf(server);
     }
@@ -93,7 +102,7 @@ it("draws ⌥↑ before the server answers, then takes its overview and announce
   expect(shown()).toBe("a c b");
   // The server's answer wins: here it also carries a channel made meanwhile.
   server = [...server, channel("d")];
-  await act(async () => pending!.resolve());
+  await answer(moves[moves.length - 1]);
   await settle();
   expect(shown()).toBe("a c b d");
   expect(said()).toBe("c moved to position 2 of 4 in Channels.");
@@ -104,7 +113,7 @@ it("moves down with ⌥↓ and does nothing past either end", async () => {
   await act(async () => row("a").focus());
   await key("ArrowDown");
   expect(moves).toEqual([{ path: "a", before: "c" }]);
-  await act(async () => pending!.resolve());
+  await answer(moves[moves.length - 1]);
   await settle();
   expect(shown()).toBe("b a c");
   await act(async () => row("c").focus());
@@ -123,7 +132,7 @@ it("puts the order back and shows the reason when the server refuses", async () 
   await act(async () => row("b").focus());
   await key("ArrowUp");
   expect(shown()).toBe("b a c");
-  await act(async () => pending!.reject(new Error("An Atom cannot reorder channels.")));
+  await answer(moves[0], new Error("An Atom cannot reorder channels."));
   await settle();
   expect(shown()).toBe("a b c");
   expect(alert()).toBe("Could not move b. An Atom cannot reorder channels.");
@@ -138,7 +147,7 @@ it("keeps a read that lands mid-move from drawing the old order", async () => {
   await settle();
   expect(shown()).toBe("a c b");
   const reads = vi.mocked(invoke).mock.calls.filter(([command]) => command === "board_overview").length;
-  await act(async () => pending!.resolve());
+  await answer(moves[moves.length - 1]);
   await settle();
   expect(shown()).toBe("a c b");
   // The skipped read is made once the move lets go.
@@ -155,7 +164,7 @@ it("moves from the row's menu, with the end item disabled", async () => {
   await act(async () => item("Move down").click());
   expect(moves).toEqual([{ path: "a", before: "c" }]);
   expect(shown()).toBe("b a c");
-  await act(async () => pending!.resolve());
+  await answer(moves[moves.length - 1]);
   await settle();
   expect(said()).toBe("a moved to position 2 of 3 in Channels.");
 });
@@ -195,4 +204,71 @@ it("drops nothing on Escape", async () => {
   await act(async () => { window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 50, clientY: 85 })); });
   expect(moves).toEqual([]);
   expect(document.querySelector(".board-drag-ghost")).toBeNull();
+});
+
+describe("overlapping moves", () => {
+  const failed = new Error("refused");
+  // Four channels, read in as another client's change would be.
+  beforeEach(async () => {
+    server = ["a", "b", "c", "d"].map((p) => channel(p));
+    await act(async () => listeners.get("board_changed")!({ server: "local", payload: {} }));
+    await settle();
+  });
+  const send = (move: ChannelMove) => {
+    let done: Promise<unknown>;
+    return act(async () => { done = moveChannel(move).catch((e) => e); }).then(() => done!);
+  };
+
+  it("drops a refused move from under a later one still pending", async () => {
+    await send({ path: "a", before: null });
+    await send({ path: "b", before: null });
+    expect(shown()).toBe("c d a b");
+    await answer({ path: "a", before: null }, failed);
+    expect(shown()).toBe("a c d b");
+    await answer({ path: "b", before: null });
+    await settle();
+    expect(shown()).toBe("a c d b");
+  });
+
+  it("keeps a later move of the same row when the first is refused", async () => {
+    await send({ path: "a", before: null });
+    await send({ path: "a", before: "c" });
+    expect(shown()).toBe("b a c d");
+    await answer({ path: "a", before: null }, failed);
+    expect(shown()).toBe("b a c d");
+    await answer({ path: "a", before: "c" });
+    await settle();
+    expect(shown()).toBe("b a c d");
+  });
+
+  it("keeps the first move of the same row when the later one is refused", async () => {
+    await send({ path: "a", before: null });
+    await send({ path: "a", before: "c" });
+    await answer({ path: "a", before: "c" }, failed);
+    expect(shown()).toBe("b c d a");
+    await answer({ path: "a", before: null });
+    await settle();
+    expect(shown()).toBe("b c d a");
+  });
+
+  it("replays a pending move over an earlier answer", async () => {
+    await send({ path: "a", before: null });
+    await send({ path: "b", before: "a" });
+    expect(shown()).toBe("c d b a");
+    await answer({ path: "a", before: null });
+    expect(shown()).toBe("c d b a");
+    await answer({ path: "b", before: "a" });
+    await settle();
+    expect(shown()).toBe("c d b a");
+  });
+
+  it("puts the confirmed order back when every pending move is refused", async () => {
+    await send({ path: "d", before: "a" });
+    await send({ path: "c", before: "d" });
+    expect(shown()).toBe("c d a b");
+    await answer({ path: "c", before: "d" }, failed);
+    await answer({ path: "d", before: "a" }, failed);
+    await settle();
+    expect(shown()).toBe("a b c d");
+  });
 });

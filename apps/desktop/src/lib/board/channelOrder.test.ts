@@ -6,7 +6,6 @@ import {
   channelMoveAnnouncement,
   sendChannelMove,
   stepChannelMove,
-  undoChannelMove,
 } from "./channelOrder";
 
 /// `a b @x ~z` is channels a and b, an Atom's channel x and an archived z.
@@ -57,17 +56,6 @@ describe("stepChannelMove", () => {
     expect(stepChannelMove(s, "c", 1)).toBeNull();
     expect(stepChannelMove(s, "x", 1)).toBeNull();
     expect(paths(applyChannelMove(s, stepChannelMove(s, "a", 1)!))).toBe("x b a c");
-  });
-});
-
-describe("undoChannelMove", () => {
-  it("puts a channel back without undoing another move", () => {
-    const start = board("a b c d");
-    const undo = undoChannelMove(start, "a");
-    const moved = applyChannelMove(applyChannelMove(start, { path: "a", before: null }), { path: "d", before: "b" });
-    expect(paths(moved)).toBe("d b c a");
-    expect(paths(applyChannelMove(moved, undo))).toBe("d a b c");
-    expect(undoChannelMove(start, "d")).toEqual({ path: "d", before: null });
   });
 });
 

@@ -298,9 +298,12 @@ one of the two can hold focus). A move is `board_channel_move { path, before }`,
 named by its neighbour as `atom_move` is, and the overview lists channels in
 the saved order. `useBoardOverview().move` draws it at once
 (`applyChannelMove` in [channelOrder.ts](../src/lib/board/channelOrder.ts)),
-starts no read while it is out, and takes the overview the server answers. A
-refusal moves only that channel back, with `undoChannelMove`, so another move
-in flight keeps its place, and the reason shows under the section.
+starts no read while it is out, and takes the overview the server answers.
+**What draws is the last confirmed overview with every pending move replayed
+over it, oldest first.** A refused move drops out of that replay. Undoing it
+against its old neighbour was the first shape, and it put the channel in the
+wrong place once another pending move had moved that neighbour. The reason
+shows under the section.
 
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the

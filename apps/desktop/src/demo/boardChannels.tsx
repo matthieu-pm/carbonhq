@@ -27,7 +27,7 @@ import DemoThemeBar from "@/demo/ThemeBar";
 import { useCodeTheme } from "@/hooks/useCodeTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { writeDraft } from "@/hooks/useDraft";
-import { applyChannelMove, undoChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
+import { applyChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
 import type { BoardAuthor, BoardChannel, BoardOverview, BoardPost } from "@/lib/board/types";
 import "../App.css";
 
@@ -191,11 +191,11 @@ function Demo() {
   }
   // `?refuse=move` makes every move fail, to see the order snap back and the reason.
   const moveChannel = async (move: ChannelMove) => {
-    const undo = undoChannelMove(channels, move.path);
+    const before = channels;
     setChannels((list) => [...applyChannelMove(list, move)]);
     await new Promise((done) => setTimeout(done, 300));
     if (refuseMoves) {
-      setChannels((list) => [...applyChannelMove(list, undo)]);
+      setChannels(before);
       throw new Error("The Board server refused the move.");
     }
   };

@@ -49,14 +49,6 @@ export function stepChannelMove(shown: readonly Placed[], path: string, delta: -
   return { path, before };
 }
 
-/// The move that puts a channel back where it sits now: before the channel
-/// after it. Undoes a refused move without touching any other move in flight.
-export function undoChannelMove(channels: readonly Placed[], path: string): ChannelMove {
-  const side = channels.filter(orderable);
-  const i = side.findIndex((c) => c.path === path);
-  return { path, before: side[i + 1]?.path ?? null };
-}
-
 /// The sentence a screen reader hears once a move lands.
 export function channelMoveAnnouncement(channels: readonly Placed[], path: string): string {
   const side = channels.filter(orderable);

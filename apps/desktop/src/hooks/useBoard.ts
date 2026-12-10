@@ -9,7 +9,7 @@ import type {
   BoardThread,
   BoardThreadCard,
 } from "@/lib/board/types";
-import { applyChannelMove, undoChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
+import { applyChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 
 type BoardQuery<T> = {
@@ -137,26 +137,46 @@ export function boardChannelMove(move: ChannelMove): Promise<BoardOverview> {
 export function useBoardOverview() {
   const query = useBoardQuery<BoardOverview>("board_overview");
   const { replace, hold, refresh } = query;
-  // What the sidebar draws, kept current between a move and the render after
-  // it, so a second quick move computes its undo from the first one's result.
-  const latest = useRef(query.data);
-  latest.current = query.data;
+  // What draws now, kept ahead of the render so a move started in the same
+  // tick as another's answer starts from that answer.
+  const shown = useRef(query.data);
+  shown.current = query.data;
+  // The last overview the server answered, and the moves sent since, oldest
+  // first. What draws is always the one replayed over the other, so a refused
+  // move drops out of the replay rather than being undone against neighbours
+  // another pending move has already shifted.
+  const confirmed = useRef<BoardOverview | undefined>(undefined);
+  const pending = useRef<{ move: ChannelMove }[]>([]);
 
-  /// Draws the move at once, then sends it. The server's overview is taken
-  /// once no other move is in flight; a refusal moves this channel back and
-  /// rejects with the server's reason.
+  /// Draws the move at once, then sends it. A refusal leaves the moves still
+  /// in flight drawn over the last confirmed order, and rejects with the
+  /// server's reason.
   const move = useCallback(async (next: ChannelMove) => {
-    const draw = (m: ChannelMove) => (data: BoardOverview) => ({ ...data, channels: [...applyChannelMove(data.channels, m)] });
-    const undo = latest.current && undoChannelMove(latest.current.channels, next.path);
-    if (latest.current) latest.current = draw(next)(latest.current);
+    const redraw = () => {
+      const base = confirmed.current;
+      if (!base) return;
+      const channels = pending.current.reduce((list, { move: m }) => [...applyChannelMove(list, m)], base.channels);
+      const drawn = { ...base, channels };
+      shown.current = drawn;
+      replace(() => drawn);
+    };
+    // With nothing pending, what shows is what the server last said.
+    if (!pending.current.length) confirmed.current = shown.current;
+    const entry = { move: next };
+    pending.current.push(entry);
     const release = hold();
-    replace(draw(next));
+    redraw();
+    const settle = () => { pending.current = pending.current.filter((e) => e !== entry); };
     try {
       const overview = await boardChannelMove(next);
-      if (!release()) replace(() => overview);
+      settle();
+      confirmed.current = overview;
+      redraw();
+      release();
       return overview;
     } catch (error) {
-      if (undo) replace(draw(undo));
+      settle();
+      redraw();
       if (!release()) refresh();
       throw error;
     }
