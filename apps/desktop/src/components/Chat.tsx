@@ -590,6 +590,32 @@ function ChatImpl({
   // *below* this node and cannot move it, where it would have counted as
   // backfill in a height diff.
   const anchorBeforeStep = useRef<{ key: string; top: number } | null>(null);
+
+  // The turn at the top of the view, and where it was. A turn off screen is drawn at a guessed
+  // height until it is first shown (`content-visibility` in App.css), and WebKit has no scroll
+  // anchoring, so scrolling up into one pushed the text being read down by the difference.
+  // Chromium anchors on its own, which leaves this nothing to correct there.
+  const topTurn = useRef<{ node: HTMLElement; top: number } | null>(null);
+  const holdTopTurn = (scroller: HTMLElement) => {
+    const nodes = contentRef.current?.querySelectorAll<HTMLElement>("[data-turn]");
+    if (!nodes?.length) return;
+    const edge = scroller.getBoundingClientRect().top;
+    // The first turn whose bottom is below the edge; turns are in order, so halve.
+    let lo = 0,
+      hi = nodes.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (nodes[mid].getBoundingClientRect().bottom > edge) hi = mid;
+      else lo = mid + 1;
+    }
+    topTurn.current = { node: nodes[lo], top: nodes[lo].getBoundingClientRect().top };
+  };
+  const keepTopTurn = (scroller: HTMLElement) => {
+    const held = topTurn.current;
+    if (!held?.node.isConnected) return;
+    const moved = held.node.getBoundingClientRect().top - held.top;
+    if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+  };
   // A rail jump aimed at a turn not mounted yet, honoured once it is.
   const pendingJump = useRef<string | null>(null);
 
@@ -749,6 +775,7 @@ function ChatImpl({
     if (!scroller || !content) return;
     const ro = new ResizeObserver(() => {
       if (followRef.current) pin(scroller);
+      else keepTopTurn(scroller);
       syncAtBottom();
       // A turn that grew or collapsed moves every turn under it, with no scroll
       // event to notice it by.
@@ -798,6 +825,7 @@ function ChatImpl({
     }
     setAtBottom(atEnd);
     syncActive();
+    if (!followRef.current) holdTopTurn(el);
   };
 
   // Re-arms the pin as well as scrolling: pressing this is the reader saying they

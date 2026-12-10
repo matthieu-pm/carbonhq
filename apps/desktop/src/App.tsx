@@ -242,7 +242,7 @@ import { useAgentUpdates } from "@/hooks/useAgentUpdates";
 import LoginExpiredNotice from "@/components/composer/LoginExpiredNotice";
 import AutoContinueNotice from "@/components/composer/AutoContinueNotice";
 import RecoveryNotice from "@/components/composer/RecoveryNotice";
-import type { Attachment, ChangeSet, IssueQuery, IssueRef, SessionIndexItem, WorktreeDisposition } from "@/types/events";
+import type { AgentEvent, Attachment, ChangeSet, IssueQuery, IssueRef, SessionIndexItem, SessionSnapshot, WorktreeDisposition } from "@/types/events";
 import { useSlashCommands } from "@/hooks/useSlashCommands";
 import { useMcpMentions } from "@/hooks/useMcpMentions";
 import { useRecorder } from "@/hooks/useTranscription";
@@ -287,6 +287,9 @@ import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
 /// settings page is drawn, before paint.
+const latestChangeRange = (events: AgentEvent[], session: SessionSnapshot | null) => changeRange(events, session?.tailBaseline, "latest");
+const sessionChangeRange = (events: AgentEvent[], session: SessionSnapshot | null) => changeRange(events, session?.tailBaseline);
+
 function SettingsReady({ onReady }: { onReady: (ready: boolean) => void }) {
   useLayoutEffect(() => onReady(true), [onReady]);
   return null;
@@ -1105,10 +1108,11 @@ function App() {
     selectedSession?.sessionId,
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
-    (events) => {
+    // Held across renders: the store keeps its answer only while `derive` is the same function.
+    useCallback((events: AgentEvent[]) => {
       const { subagents, commandTaskIds, resultByCallId, todos } = buildTranscript(events, busy, liveTaskIds);
       return { subagents, commandTaskIds, resultByCallId, todos };
-    },
+    }, [busy, liveTaskIds]),
     (a, b) => similar(a, b, 4),
   );
   const hasBackgroundTasks = backgroundTasks.some((task) => !commandTaskIds.has(task.taskId));
@@ -1968,16 +1972,8 @@ function App() {
     models.find((m) => m.id === modelId)?.acceptsImages ?? true;
 
   const [summaryDiff, setSummaryDiff] = useState<{ session: string; earlier: ChangeSet | null } | null>(null);
-  const latestRange = useSessionDerived(
-    selectedSession?.sessionId,
-    (events, session) => changeRange(events, session?.tailBaseline, "latest"),
-    similar,
-  );
-  const { baseline, head, previous } = useSessionDerived(
-    selectedSession?.sessionId,
-    (events, session) => changeRange(events, session?.tailBaseline),
-    similar,
-  );
+  const latestRange = useSessionDerived(selectedSession?.sessionId, latestChangeRange, similar);
+  const { baseline, head, previous } = useSessionDerived(selectedSession?.sessionId, sessionChangeRange, similar);
 
   // A pull request appears because something happened, and the thing that
   // happens is a turn — the agent running `gh pr create`, or the reader opening

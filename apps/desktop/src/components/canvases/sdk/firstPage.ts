@@ -10,7 +10,7 @@ export function firstPage(raw: string): Document {
 
 let worker: Worker | null | undefined;
 let next = 0;
-const waiting = new Map<number, { resolve: (doc: Document) => void; reject: (error: Error) => void }>();
+const waiting = new Map<number, { raw: string; resolve: (doc: Document) => void; reject: (error: Error) => void }>();
 
 /// `firstPage` off the main thread: parsing a 30MB canvas there froze the dashboard for its
 /// length, once per card (#400). Falls back to the main thread where no worker can start.
@@ -24,10 +24,19 @@ export function readFirstPage(raw: string): Promise<Document> {
         if (data.error !== undefined) call?.reject(Error(data.error));
         else call?.resolve(data.doc!);
       };
+      // A worker that fails to load or dies hands what it held back to the main thread, rather
+      // than leaving those cards failed until their canvas next changes.
       worker.onerror = () => {
-        for (const call of waiting.values()) call.reject(Error("Canvas preview worker stopped."));
+        const held = [...waiting.values()];
         waiting.clear();
         worker = null;
+        for (const call of held) {
+          try {
+            call.resolve(firstPage(call.raw));
+          } catch (e) {
+            call.reject(e instanceof Error ? e : Error(String(e)));
+          }
+        }
       };
     } catch {
       worker = null;
@@ -36,7 +45,7 @@ export function readFirstPage(raw: string): Promise<Document> {
   if (!worker) return Promise.resolve().then(() => firstPage(raw));
   const id = ++next;
   return new Promise((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
+    waiting.set(id, { raw, resolve, reject });
     worker!.postMessage({ id, raw });
   });
 }

@@ -10,7 +10,7 @@ import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import type { Harness, SessionStatus } from "@/types/events";
+import type { AgentEvent, Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
 import { stripTasks } from "@/lib/atomAsks";
 import type { MessageReaction } from "@/lib/messageReactions";
@@ -427,12 +427,14 @@ function AtomView({ atom, act, childTasks: tasks, presence, visible, suspended, 
   );
 }
 
+const storedPreview = (events: AgentEvent[], session: unknown) => (session ? atomPreview(events) : undefined);
+
 /// An Atom's newest line, read from its own transcript in the store so an event
 /// re-renders this one row. `preview` stands in where the store holds nothing —
 /// a demo's faked Atoms.
 function AtomPreview({ sessionId, preview, fallback }: {
   sessionId: string; preview?: (sessionId: string) => string | undefined; fallback: string;
 }) {
-  const stored = useSessionDerived(sessionId, (events, session) => (session ? atomPreview(events) : undefined));
+  const stored = useSessionDerived(sessionId, storedPreview);
   return <>{stored || preview?.(sessionId) || fallback}</>;
 }

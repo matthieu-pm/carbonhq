@@ -25,6 +25,8 @@ const open = new Map<string, CanvasSession>();
 const parked: CanvasSession[] = [];
 const PARKED_COUNT = 3;
 const PARKED_CHARS = 64 << 20;
+// Unviewed this long, a parked canvas goes too, which also lets go of one whose project left.
+const PARKED_MS = 10 * 60_000;
 
 function trimParked() {
   let chars = parked.reduce((n, s) => n + s.chars, 0);
@@ -63,6 +65,7 @@ export class CanvasSession {
   private archived = false;
   /** The saved file's length, what parking it costs. */
   chars = 0;
+  private expiry?: ReturnType<typeof setTimeout>;
   constructor(public file: CanvasFile) {}
   private key() {
     return (this.archived ? "archive:" : "") + canvasKey(this.file);
@@ -78,6 +81,7 @@ export class CanvasSession {
   get = () => this.snapshot;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
+    clearTimeout(this.expiry);
     const at = parked.indexOf(this);
     if (at >= 0) parked.splice(at, 1);
     return () => {
@@ -102,11 +106,17 @@ export class CanvasSession {
       const at = parked.indexOf(this);
       if (at >= 0) parked.splice(at, 1);
       parked.push(this);
+      clearTimeout(this.expiry);
+      this.expiry = setTimeout(() => {
+        const at = parked.indexOf(this);
+        if (at >= 0) parked.splice(at, 1).forEach((s) => s.drop());
+      }, PARKED_MS);
       trimParked();
     }
   }
   /** Forgets the session, so the next open reads the file again. */
   drop() {
+    clearTimeout(this.expiry);
     const key = this.key();
     if (open.get(key) === this) open.delete(key);
     this.writer?.dispose();
@@ -419,9 +429,19 @@ export function useCanvasDocument(file: CanvasFile) {
     const offPreview = listen<Change>("canvas_preview_changed", onChange);
     // One read, once every watch is in place. Read first, each watch arming then had to read
     // again for a save landing in between: a second full read of a 30MB canvas on every open (#400).
-    // A parked canvas is already on screen; this read only compares.
-    void Promise.all([watch.armed, off, offPreview]).then(() => {
+    // A parked canvas is already on screen; this read only compares. Arming asks every server
+    // holding a watched canvas, so one slow or out of reach must not hold this canvas shut: past
+    // a second it reads anyway, and compares again once the watch is in place.
+    let readAt = 0;
+    const first = () => {
+      readAt = performance.now();
       if (live) void session.load(!!session.get().doc);
+    };
+    const late = setTimeout(first, 1000);
+    void Promise.all([watch.armed, off, offPreview]).then(() => {
+      clearTimeout(late);
+      if (!readAt) first();
+      else if (live) void session.load(true);
     });
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
