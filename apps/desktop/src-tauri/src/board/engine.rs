@@ -1052,7 +1052,7 @@ impl Engine {
         }
         let file = state.file.as_mut().ok_or_else(|| BoardError::io("closed"))?;
         let before = file.metadata().map_err(BoardError::io)?.len();
-        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_data()) {
+        if let Err(error) = self.fault("append").and_then(|()| file.write_all(&bytes)).and_then(|()| file.sync_data()) {
             // Whatever part landed would sit under the next write, so take it back.
             let _ = file.set_len(before);
             return Err(BoardError::io(error));

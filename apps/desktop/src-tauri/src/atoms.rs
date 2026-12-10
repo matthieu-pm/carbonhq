@@ -290,6 +290,11 @@ enum Outcome {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     atoms: Vec<Atom>,
+    /// Own channels of deleted Atoms not yet archived, saved with the removal itself so
+    /// a stop, a Board not running or a failed write can't leave one live for good. The
+    /// Board sweep retries each, and no Atom is given one meanwhile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retiring: Vec<String>,
 }
 
 /// What the page draws per Atom: the record joined with what its folder says.
@@ -1154,7 +1159,13 @@ async fn remove_atom(service: &Service, engine: Option<&crate::board::engine::En
     let remove = service.update(|s| {
         let at = s.atoms.iter().position(|a| a.id == id).context("That Atom no longer exists.")?;
         let atom = s.atoms.remove(at);
-        Ok(board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned))
+        let channel = board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned);
+        if let Some(channel) = &channel {
+            if !s.retiring.contains(channel) {
+                s.retiring.push(channel.clone());
+            }
+        }
+        Ok(channel)
     });
     crate::board::archive::retire_atom_channel(engine, remove).await?;
     let folder = service.folder(id);
@@ -1256,6 +1267,26 @@ pub(crate) async fn uses_channel(channel: &str) -> Result<bool> {
 
 fn loaded() -> Result<&'static Service> {
     SERVICE.get().context("Atoms haven't loaded yet, or couldn't start")
+}
+
+/// Own channels of deleted Atoms still waiting to be archived. An error while the store
+/// hasn't loaded, since an unread list may hold some.
+pub(crate) async fn retiring_channels() -> Result<Vec<String>> {
+    Ok(loaded()?.state.lock().await.retiring.clone())
+}
+
+/// Drops `channel` from the retirements once it is archived or gone.
+pub(crate) async fn retired(channel: &str) -> Result<()> {
+    let service = loaded()?;
+    if !service.state.lock().await.retiring.iter().any(|c| c == channel) {
+        return Ok(());
+    }
+    service
+        .update(|s| {
+            s.retiring.retain(|c| c != channel);
+            Ok(())
+        })
+        .await
 }
 
 /// Drops notes about a channel removed for good: there is nothing left to follow again.
@@ -1685,6 +1716,7 @@ mod tests {
                     .unwrap()
                 })
                 .collect(),
+            retiring: Vec::new(),
         }
     }
 
@@ -1766,7 +1798,9 @@ mod tests {
         // A directory where roster.md goes, so its write fails.
         std::fs::create_dir_all(service.root().join("roster.md")).unwrap();
         assert!(remove_atom(service, Some(&b.engine), "nova").await.is_err(), "the refresh still reports its failure");
-        assert!(service.state.lock().await.atoms.is_empty());
+        let state = service.state.lock().await.clone();
+        assert!(state.atoms.is_empty());
+        assert_eq!(state.retiring, ["atoms/nova"], "saved with the removal itself");
         assert!(crate::board::archive::refuse_archived_in(Some(&b.engine), "atoms/nova").is_err(), "the removal had landed, and its channel with it");
     }
 

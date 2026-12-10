@@ -164,7 +164,11 @@ and what uses it: Atoms following it, automations and routines it triggers.
   (`archive::retire_atom_channel`), and the channel is read from the row
   actually removed, so provisioning can neither move it first nor hand it to a
   new Atom in between. The roster file is rewritten after, and its failure
-  can't skip the archive. Delete now and expiry check again and leave a live
+  can't skip the archive. The removal also saves the channel in
+  `atoms.json`'s `retiring`, in the same write, and the archive clears it. A
+  Board not yet running, a failed append or a stop between the two leaves it
+  there, and the sweep retries it once Atoms have loaded. Meanwhile
+  `assign_channel` refuses it and provisioning skips it as taken. Delete now and expiry check again and leave a live
   Atom's channel archived for the owner to restore. All three answer
   `503 owner_unknown` while the Atoms store hasn't loaded
   (`atoms::board::owner_of`), since an unread roster is not an empty one.
