@@ -993,9 +993,8 @@ async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> W
 /// Carbon's own data. There, only the caller's own files go through: its sessions'
 /// browser recordings, screenshots and chat images, and its Atom folder short of memory
 /// and AGENTS.md. So no path reaches another Atom's folder, another session's files,
-/// credentials or the board's own store, however it is spelled. The exceptions follow
-/// the asserted session ID, which is safe only because this narrows what the CLI reads
-/// under its own access and grants nothing on the server.
+/// credentials or the board's own store, however it is spelled. The exceptions go only
+/// to a session the kernel verifies (see [`crate::peer`]).
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileScope {
@@ -1022,12 +1021,11 @@ fn canonical(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
 }
 
 impl FileScope {
+    /// The scope for `session`, which must be one the kernel verified (see
+    /// [`crate::peer`]); `None` gets Carbon's data refused with no exceptions.
     async fn of(service: &Service, atom: Option<&Subject>, session: Option<&str>) -> Self {
         let user = std::env::home_dir().unwrap_or_default();
         let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| user.join(".carbon"));
-        let mut carbon = vec![home.clone()];
-        carbon.extend(carbon_homes(&user));
-        carbon.extend(crate::store::config_dir().await.ok());
         let sessions = match session {
             Some(id) => {
                 let index = crate::store::read_index().await.unwrap_or_default();
@@ -1035,15 +1033,24 @@ impl FileScope {
             }
             None => vec![],
         };
+        let config = crate::store::config_dir().await.ok();
+        Self::build(&home, &user, config, &sessions, atom.map(|a| service.folder(&a.id)))
+    }
+
+    /// Every exception is a fixed folder under this home joined with a session the index
+    /// holds, or the verified Atom's own folder.
+    fn build(home: &Path, user: &Path, config: Option<PathBuf>, sessions: &[String], atom_folder: Option<PathBuf>) -> Self {
+        let mut carbon = vec![home.to_owned()];
+        carbon.extend(carbon_homes(user));
+        carbon.extend(config);
         let browsers = [home.join("browser"), home.join("browser-dev"), user.join(".carbon/browser")];
         let mut own = vec![];
-        for s in &sessions {
+        for s in sessions {
             own.push(home.join("attachments").join(s));
             own.extend(browsers.iter().map(|b| b.join("recordings").join(s)));
         }
         let mut private = vec![];
-        if let Some(a) = atom {
-            let folder = service.folder(&a.id);
+        if let Some(folder) = atom_folder {
             private.extend([folder.join("memory"), folder.join("AGENTS.md")]);
             own.push(folder);
         }
@@ -1055,6 +1062,12 @@ impl FileScope {
             private: canonical(private),
         }
     }
+}
+
+/// A session ID safe to join under a fixed root: hex digits and dashes, nothing that
+/// could climb out of the folder it names.
+fn plain_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
 /// Every folder in `user`'s home whose name starts with `.carbon`: the release, dev and
@@ -1072,14 +1085,14 @@ fn carbon_homes(user: &Path) -> Vec<PathBuf> {
 /// `(session, parent)` pairs. A session the index does not hold gets nothing, since its
 /// ID would only name folders nobody made for it.
 fn own_sessions(session: &str, index: &[(String, Option<String>)]) -> Vec<String> {
-    if !index.iter().any(|(id, _)| id == session) {
+    if !plain_id(session) || !index.iter().any(|(id, _)| id == session) {
         return vec![];
     }
     let mut out = vec![session.to_owned()];
     let mut i = 0;
     while i < out.len() && out.len() < OWN_SESSIONS_MAX {
         let parent = out[i].clone();
-        for (child, _) in index.iter().filter(|(_, p)| p.as_deref() == Some(parent.as_str())) {
+        for (child, _) in index.iter().filter(|(c, p)| p.as_deref() == Some(parent.as_str()) && plain_id(c)) {
             if !out.contains(child) && out.len() < OWN_SESSIONS_MAX {
                 out.push(child.clone());
             }
@@ -1362,7 +1375,10 @@ pub(crate) async fn request(request: carbon_proto::BoardRequest) -> Result<Value
     let service = super::service()?;
     let backend = backend().context("Carbon Board is off on this server.")?;
     if let carbon_proto::BoardAction::Scope = request.action {
-        let session = request.session_id.as_deref();
+        // Exceptions only for a caller the kernel shows running under the session it
+        // names; anyone else gets Carbon's data refused whole.
+        let verified = crate::peer::verified_session(request.session_id.as_deref()).await;
+        let session = verified.as_deref();
         let subjects = super::subjects(service).await;
         let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
         return Ok(serde_json::to_value(FileScope::of(service, atom, session).await)?);
@@ -2541,6 +2557,21 @@ mod tests {
         kept_sorted.sort();
         assert_eq!(on_disk, kept_sorted, "only the landed message's files remain");
         assert_eq!((uploads(&s), st.left()), (4, 0));
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_caller_gets_exceptions() {
+        let (home, user) = (PathBuf::from("/h/.carbon"), PathBuf::from("/h"));
+        // Off the local socket nothing is verified, whatever session the request names.
+        assert_eq!(crate::peer::verified_session(Some(OWN)).await, None);
+        let unverified = FileScope::build(&home, &user, None, &[], None);
+        assert!(unverified.own.is_empty() && unverified.shot_prefixes.is_empty() && unverified.private.is_empty());
+        assert!(unverified.carbon.contains(&home), "Carbon's data stays refused");
+        let index = [OWN, CHILD].map(|id| (id.to_owned(), (id == CHILD).then(|| OWN.to_owned())));
+        let verified = FileScope::build(&home, &user, None, &own_sessions(OWN, &index), Some(home.join("atoms/a")));
+        assert!(verified.own.contains(&home.join(format!("browser/recordings/{CHILD}"))));
+        assert!(verified.own.contains(&home.join("atoms/a")) && verified.private.contains(&home.join("atoms/a/memory")));
+        assert_eq!(verified.shot_prefixes, ["0195aaaa-", "0195bbbb-"]);
     }
 
     #[test]

@@ -134,9 +134,16 @@ public by default.
   it can open, except Carbon's own data (this server's home, the shared config
   and every folder in the user's home named `.carbon…`, found by listing it), where only the caller's own evidence passes — its Atom folder
   short of memory and AGENTS.md, and the chat images, browser recordings and
-  screenshots of its session and the sessions it started. That scope follows
-  the asserted session, which is safe only because it narrows what the CLI reads
-  under its own access and grants nothing on the server. The CLI then streams
+  screenshots of its session and the sessions it started. **Those exceptions
+  go only to a caller the kernel vouches for** ([peer.rs](../src-tauri/src/peer.rs)):
+  the socket's peer pid must descend from the live agent child of the session
+  the request names. No peer pid, a pid outside that tree, a session with no
+  child running, `--machine` and anything forwarded from another server all get
+  Carbon's data refused with no exceptions, and the CLI refuses a scope reply it
+  cannot read. The allowlist joins only plain session ids the index holds under
+  fixed folders. **The scope prevents accidents, not deliberate copying**: an
+  agent runs as the same OS user, so one set on posting a Carbon file can copy
+  it out first. The CLI then streams
   each file in 256 KiB chunks (`BoardAction::Stage`). The first chunk answers a
   stage token minted by the server, and later chunks and the post must present
   it; the stage's folder under `<home>/board-staging/` is named by the token's

@@ -256,6 +256,10 @@ fn refusal(line: &str) -> Option<String> {
 /// Reads one request, answers it, closes. A connection carries one command so
 /// that a client crashing mid-line costs nothing but itself.
 async fn handle(stream: UnixStream, app: &Sink) -> Result<()> {
+    crate::peer::with_caller(crate::peer::peer_pid(&stream), handle_from(stream, app)).await
+}
+
+async fn handle_from(stream: UnixStream, app: &Sink) -> Result<()> {
     let (read_half, mut write_half) = stream.into_split();
 
     let mut line = String::new();
