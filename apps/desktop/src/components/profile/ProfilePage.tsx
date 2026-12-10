@@ -75,7 +75,9 @@ export default function ProfilePage({ profile, onSave, onClose, rail, navigation
   );
 }
 
-function ProfileEditor({ profile, onSave, onCancel }: {
+/// Editing locks while a save is pending: the dialog closes when it lands,
+/// so an edit made meanwhile would be dropped without a word.
+export function ProfileEditor({ profile, onSave, onCancel }: {
   profile: UserProfile;
   onSave: (profile: UserProfile) => Promise<void>;
   onCancel: () => void;
@@ -114,6 +116,7 @@ function ProfileEditor({ profile, onSave, onCancel }: {
       <label className="flex flex-col gap-1.5 text-sm font-medium">
         Display name
         <Input value={draft.name} maxLength={MAX_PROFILE_NAME_LENGTH} autoComplete="name" placeholder="Your name"
+          disabled={saving}
           onChange={event => {
             const name = event.target.value;
             setDraft(current => ({ ...current, name }));
@@ -126,10 +129,10 @@ function ProfileEditor({ profile, onSave, onCancel }: {
           event.currentTarget.value = "";
           if (file) void setPhoto(file);
         }} />
-        <Button type="button" variant="outline" size="sm" disabled={reading} onClick={() => picker.current?.click()}>
+        <Button type="button" variant="outline" size="sm" disabled={reading || saving} onClick={() => picker.current?.click()}>
           {reading ? "Opening photo…" : draft.avatar ? "Change photo" : "Choose photo"}
         </Button>
-        {draft.avatar && <Button type="button" variant="ghost" size="sm" disabled={reading}
+        {draft.avatar && <Button type="button" variant="ghost" size="sm" disabled={reading || saving}
           onClick={() => { setError(null); setDraft({ ...draft, avatar: null }); }}>Remove</Button>}
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
