@@ -51,17 +51,32 @@ export function stepChannelMove(shown: readonly Placed[], path: string, delta: -
 
 /// The sentence a screen reader hears once a move lands.
 export function channelMoveAnnouncement(channels: readonly Placed[], path: string): string {
+  const at = positionIn(channels, path);
+  return at ? `${path} moved to ${at}.` : "";
+}
+
+/// "position 2 of 3 in Channels", or "" for a channel the section doesn't list.
+function positionIn(channels: readonly Placed[], path: string): string {
   const side = channels.filter(orderable);
   const i = side.findIndex((c) => c.path === path);
-  return i < 0 ? "" : `${path} moved to position ${i + 1} of ${side.length} in Channels.`;
+  return i < 0 ? "" : `position ${i + 1} of ${side.length} in Channels`;
+}
+
+/// A refused move, carrying the channels drawn once it dropped out, so the
+/// refusal can say where the channel really is.
+export class ChannelMoveRefused extends Error {
+  constructor(readonly reason: unknown, readonly channels: readonly Placed[]) {
+    super(String(reason).replace(/^Error: /, ""));
+  }
 }
 
 export type ChannelMoveResult = { ok: boolean; message: string };
 
 /// Sends a move and answers what the reader should hear: where the channel
 /// landed, read off the server's channels when `send` answers them, or why it
-/// didn't. `send` is called before the first await, so its optimistic draw
-/// lands in the same frame as the action.
+/// didn't and, for a `ChannelMoveRefused`, where it is instead. `send` is
+/// called before the first await, so its optimistic draw lands in the same
+/// frame as the action.
 export async function sendChannelMove(
   channels: readonly Placed[],
   move: ChannelMove,
@@ -71,6 +86,10 @@ export async function sendChannelMove(
     const answer = await send(move);
     return { ok: true, message: channelMoveAnnouncement(answer?.channels ?? applyChannelMove(channels, move), move.path) };
   } catch (e) {
-    return { ok: false, message: `Could not move ${move.path}. ${String(e).replace(/^Error: /, "")}` };
+    const refused = e instanceof ChannelMoveRefused ? e : undefined;
+    const reason = String(refused ? refused.reason : e).replace(/^Error: /, "");
+    const at = refused ? positionIn(refused.channels, move.path) : "";
+    const message = [`Could not move ${move.path}.`, reason, at && `${move.path} is at ${at}.`].filter(Boolean).join(" ");
+    return { ok: false, message };
   }
 }

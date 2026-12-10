@@ -138,8 +138,25 @@ it("puts the order back and shows the reason when the server refuses", async () 
   await answer(moves[0], new Error("An Atom cannot reorder channels."));
   await settle();
   expect(shown()).toBe("a b c");
-  expect(alert()).toBe("Could not move b. An Atom cannot reorder channels.");
+  expect(alert()).toBe("Could not move b. An Atom cannot reorder channels. b is at position 2 of 3 in Channels.");
   expect(said()).toBe("");
+});
+
+it("announces where the server put an accepted move, and where the row is after the next one is refused", async () => {
+  await act(async () => row("a").focus());
+  await key("ArrowDown");
+  await key("ArrowDown");
+  expect(shown()).toBe("b c a");
+  await answer({ path: "a", before: "c" });
+  await settle();
+  // The second move still draws, but the server has only said position 2.
+  expect(shown()).toBe("b c a");
+  expect(said()).toBe("a moved to position 2 of 3 in Channels.");
+  await answer({ path: "a", before: null }, new Error("Move refused."));
+  await settle();
+  expect(shown()).toBe("b a c");
+  expect(alert()).toBe("Could not move a. Move refused. a is at position 2 of 3 in Channels.");
+  expect(said()).toBe("a moved to position 2 of 3 in Channels.");
 });
 
 it("keeps a read that lands mid-move from drawing the old order", async () => {
@@ -436,7 +453,7 @@ describe("overlapping moves", () => {
     expect(said()).toBe("d moved to position 3 of 4 in Channels.");
   });
 
-  it("cannot take an older write's answer after a newer one, and announces what it draws", async () => {
+  it("cannot take an older write's answer after a newer one, and announces where the server put it", async () => {
     const runs = server_runs_late();
     // a steps down twice from the keyboard.
     await act(async () => row("a").focus());

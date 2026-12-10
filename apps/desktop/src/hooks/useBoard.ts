@@ -9,7 +9,7 @@ import type {
   BoardThread,
   BoardThreadCard,
 } from "@/lib/board/types";
-import { applyChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
+import { applyChannelMove, ChannelMoveRefused, type ChannelMove } from "@/lib/board/channelOrder";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 
 type BoardQuery<T> = {
@@ -153,9 +153,11 @@ export function useBoardOverview() {
   const writes = useRef<Promise<unknown>>(Promise.resolve());
 
   /// Draws the move at once, queues it behind any write still out, and
-  /// answers the order drawn once its own write lands: the sidebar announces
-  /// the channel's place from that. A refusal leaves the other queued moves
-  /// drawn over the last confirmed order, and rejects with the server's reason.
+  /// answers the server's overview once its own write lands: the sidebar
+  /// announces the channel's place from that, never from moves still queued,
+  /// which may yet be refused. A refusal leaves the other queued moves drawn
+  /// over the last confirmed order, and rejects with a `ChannelMoveRefused`
+  /// holding the server's reason and that order.
   const move = useCallback((next: ChannelMove): Promise<BoardOverview> => {
     const redraw = () => {
       const base = confirmed.current;
@@ -178,14 +180,14 @@ export function useBoardOverview() {
         const overview = await boardChannelMove(next);
         settle();
         confirmed.current = overview;
-        const drawn = redraw();
+        redraw();
         release();
-        return drawn ?? overview;
+        return overview;
       } catch (error) {
         settle();
-        redraw();
+        const drawn = redraw();
         if (!release()) refresh();
-        throw error;
+        throw new ChannelMoveRefused(error, drawn?.channels ?? []);
       }
     };
     const done = writes.current.then(write);

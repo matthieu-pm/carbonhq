@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyChannelMove,
+  ChannelMoveRefused,
   changesChannelOrder,
   channelMoveAnnouncement,
   sendChannelMove,
@@ -79,5 +80,12 @@ describe("sendChannelMove", () => {
       throw new Error("An Atom cannot reorder channels.");
     });
     expect(result).toEqual({ ok: false, message: "Could not move b. An Atom cannot reorder channels." });
+  });
+
+  it("says where the channel is after a refusal that carries the order drawn", async () => {
+    const result = await sendChannelMove(board("a b c"), { path: "a", before: null }, async () => {
+      throw new ChannelMoveRefused(new Error("Move refused."), board("b @x a c"));
+    });
+    expect(result).toEqual({ ok: false, message: "Could not move a. Move refused. a is at position 2 of 3 in Channels." });
   });
 });
