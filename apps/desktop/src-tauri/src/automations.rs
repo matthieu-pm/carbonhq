@@ -1121,8 +1121,8 @@ pub(crate) async fn board_triggered() -> Vec<ChannelUser> {
 /// `still` is asked under the store's lock, right before anything changes: an archive
 /// that a Restore overtook pauses nothing.
 pub(crate) async fn pause_for_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<Vec<ChannelUser>> {
-    let Some(service) = SERVICE.get() else { return Ok(vec![]) };
-    if !uses_channel(channel).await {
+    let service = loaded()?;
+    if !uses_channel(channel).await? {
         return Ok(vec![]);
     }
     let now = Utc::now();
@@ -1147,9 +1147,15 @@ pub(crate) async fn pause_for_channel(channel: &str, still: &(dyn Fn() -> bool +
 }
 
 /// Whether an enabled automation runs on `channel`.
-pub(crate) async fn uses_channel(channel: &str) -> bool {
-    let Some(service) = SERVICE.get() else { return false };
-    service.state.lock().await.automations.iter().any(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel))
+/// Whether an enabled automation runs on `channel`. An error, never `false`, while the
+/// automations store hasn't loaded, for the reason `atoms::uses_channel` gives.
+pub(crate) async fn uses_channel(channel: &str) -> Result<bool> {
+    let service = loaded()?;
+    Ok(service.state.lock().await.automations.iter().any(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel)))
+}
+
+fn loaded() -> Result<&'static Service> {
+    SERVICE.get().context("Automations haven't loaded yet, or couldn't start")
 }
 
 /// A Board trigger as the listener needs it.

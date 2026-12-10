@@ -426,8 +426,9 @@ fn failures() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<Strin
 /// automations. A seam so the ordering against Restore can be tested.
 #[async_trait::async_trait]
 pub(crate) trait Dependents: Send + Sync {
-    /// Whether anything still follows or runs on `path`.
-    async fn in_use(&self, path: &str) -> bool;
+    /// Whether anything still follows or runs on `path`, or why that can't be known yet:
+    /// a store not loaded is never an empty one.
+    async fn in_use(&self, path: &str) -> Result<bool, String>;
     /// Stops what uses `path`, asking `still` under each store's lock right before it
     /// changes anything. Answers what it stopped and what failed.
     async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>);
@@ -438,8 +439,9 @@ struct Stores;
 
 #[async_trait::async_trait]
 impl Dependents for Stores {
-    async fn in_use(&self, path: &str) -> bool {
-        crate::atoms::uses_channel(path).await || crate::automations::uses_channel(path).await
+    async fn in_use(&self, path: &str) -> Result<bool, String> {
+        let atoms = crate::atoms::uses_channel(path).await.map_err(|e| format!("{e:#}"))?;
+        Ok(atoms || crate::automations::uses_channel(path).await.map_err(|e| format!("{e:#}"))?)
     }
 
     async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>) {
@@ -490,7 +492,7 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
     let archived = engine.lock().archived_channels();
     failures().retain(|path, (generation, _)| archived.iter().any(|(p, g)| p == path && g == generation));
     for (path, generation) in archived {
-        if deps.in_use(&path).await {
+        if deps.in_use(&path).await != Ok(false) {
             reconcile(engine, deps, &path, generation).await;
         }
     }
@@ -514,19 +516,20 @@ async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) 
 /// come back with follows and triggers its archiving had promised to stop.
 async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()> {
     let Some(generation) = engine.lock().archive_generation(path) else { return Ok(()) };
-    if !deps.in_use(path).await {
+    if deps.in_use(path).await == Ok(false) {
         failures().remove(path);
         return Ok(());
     }
     reconcile(engine, deps, path, generation).await;
-    if !deps.in_use(path).await {
-        return Ok(());
-    }
-    let detail = failures()
-        .get(path)
-        .filter(|(g, _)| *g == generation)
-        .map(|(_, detail)| detail.clone())
-        .unwrap_or_else(|| "something started using it again".into());
+    let detail = match deps.in_use(path).await {
+        Ok(false) => return Ok(()),
+        Err(why) => why,
+        Ok(true) => failures()
+            .get(path)
+            .filter(|(g, _)| *g == generation)
+            .map(|(_, detail)| detail.clone())
+            .unwrap_or_else(|| "something started using it again".into()),
+    };
     Err(BoardError::conflict(
         "cleanup_pending",
         format!("Carbon couldn't stop everything that uses {path} yet: {detail}. It keeps trying; try again once it has."),
@@ -541,7 +544,7 @@ async fn reconcile_view(engine: &Engine, deps: &dyn Dependents, path: &str) -> V
     if let Some(detail) = failed {
         return json!({ "state": "failed", "detail": detail });
     }
-    if deps.in_use(path).await {
+    if deps.in_use(path).await != Ok(false) {
         return json!({ "state": "pending" });
     }
     Value::Null
@@ -997,6 +1000,8 @@ mod tests {
     struct Fake {
         users: std::sync::Mutex<BTreeSet<String>>,
         failing: std::sync::atomic::AtomicBool,
+        /// The stores haven't loaded, or never will: nothing can be read or written.
+        unloaded: std::sync::atomic::AtomicBool,
         /// Runs after the stores are read and before the guarded write, as a Restore
         /// from elsewhere could.
         midway: std::sync::Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -1015,10 +1020,16 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Dependents for Fake {
-        async fn in_use(&self, path: &str) -> bool {
-            self.uses(path)
+        async fn in_use(&self, path: &str) -> Result<bool, String> {
+            if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("Atoms haven't loaded yet, or couldn't start".into());
+            }
+            Ok(self.uses(path))
         }
         async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>) {
+            if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return (json!({}), vec!["Atoms haven't loaded yet, or couldn't start".into()]);
+            }
             if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
                 return (json!({}), vec!["atoms.json: disk full".into()]);
             }
@@ -1134,6 +1145,56 @@ mod tests {
         fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
         block_on(delete_with(&b.engine, &fake, &b.user(), "rec-delete")).unwrap();
         assert!(!b.engine.lock().channels.contains_key("rec-delete") && !fake.uses("rec-delete"));
+    }
+
+    #[test]
+    fn after_a_restart_a_due_archive_waits_for_its_stores_to_load() {
+        let b = scratch::open();
+        b.say("rec-late", "hi");
+        // Archived with its follows and routines still on, then the server went down.
+        b.engine.archive_channel(&b.user(), "rec-late").unwrap();
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        let fake = Fake::using(&["rec-late"]);
+        fake.unloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        for _ in 0..3 {
+            assert!(block_on(sweep_with(&reopened, &fake, due)).is_empty(), "an unread store is not an empty one");
+        }
+        assert!(reopened.lock().archived("rec-late"));
+        assert_eq!(block_on(reconcile_view(&reopened, &fake, "rec-late"))["state"], "failed");
+
+        fake.unloaded.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(block_on(sweep_with(&reopened, &fake, due)), ["rec-late"]);
+        assert!(!fake.uses("rec-late"), "stopped first, then gone");
+    }
+
+    #[test]
+    fn a_store_that_never_loads_keeps_the_archive_and_refuses_restore_and_delete() {
+        let b = scratch::open();
+        b.say("rec-broken", "hi");
+        b.engine.archive_channel(&b.user(), "rec-broken").unwrap();
+        let fake = Fake::using(&["rec-broken"]);
+        fake.unloaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert!(block_on(sweep_with(&b.engine, &fake, due)).is_empty());
+        let refused = block_on(restore_with(&b.engine, &fake, &b.user(), "rec-broken")).unwrap_err();
+        assert_eq!(refused.code, "cleanup_pending");
+        assert!(refused.message.contains("haven't loaded"), "{}", refused.message);
+        assert_eq!(block_on(delete_with(&b.engine, &fake, &b.user(), "rec-broken")).unwrap_err().code, "cleanup_pending");
+        assert!(b.engine.lock().archived("rec-broken") && fake.uses("rec-broken"));
+    }
+
+    #[test]
+    fn the_real_stores_unloaded_never_read_as_unused() {
+        // Nothing in this test process starts Atoms or automations.
+        let b = scratch::open();
+        b.say("rec-real", "hi");
+        b.engine.archive_channel(&b.user(), "rec-real").unwrap();
+        assert!(block_on(Stores.in_use("rec-real")).is_err());
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert!(block_on(sweep_with(&b.engine, &Stores, due)).is_empty());
+        assert!(b.engine.lock().archived("rec-real"));
+        assert_eq!(block_on(restore_with(&b.engine, &Stores, &b.user(), "rec-real")).unwrap_err().code, "cleanup_pending");
     }
 
     #[test]

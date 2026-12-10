@@ -130,6 +130,10 @@ and what uses it: Atoms following it, automations and routines it triggers.
   `409 cleanup_pending` and the reason while a store write still fails.
   Expiry waits past the 30 days. A restored channel so always comes back with
   its follows and triggers stopped, offered back as Follow again and Resume.
+  A store not loaded is never an empty one: Board starts before Atoms, and
+  `atoms::uses_channel` and `automations::uses_channel` answer an error until
+  their store has loaded, or forever if it couldn't. Until then nothing ends an
+  archiving.
 - **Removed for good after 30 days**, or at once with Delete now, which wants
   an archived channel (`409 channel_not_archived`) and a second confirm. The
   sweep runs every 5s: it retries any removal that failed and expires what is

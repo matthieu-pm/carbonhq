@@ -1209,8 +1209,8 @@ pub(crate) async fn channel_users(channel: &str) -> ChannelUsers {
 /// `still` is asked under the store's lock, right before anything changes: an archive
 /// that a Restore overtook changes nothing.
 pub(crate) async fn release_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<ChannelUsers> {
-    let Ok(service) = service() else { return Ok(ChannelUsers::default()) };
-    if !uses_channel(channel).await {
+    let service = loaded()?;
+    if !uses_channel(channel).await? {
         return Ok(ChannelUsers::default());
     }
     let before = channel_users(channel).await;
@@ -1238,11 +1238,18 @@ pub(crate) async fn release_channel(channel: &str, still: &(dyn Fn() -> bool + S
 }
 
 /// Whether any Atom follows `channel` or runs a routine on it, from memory alone.
-pub(crate) async fn uses_channel(channel: &str) -> bool {
-    let Ok(service) = service() else { return false };
-    service.state.lock().await.atoms.iter().any(|a| {
+/// Whether an Atom follows `channel` or a routine runs on it. An error, never `false`,
+/// while the Atoms store hasn't loaded: archived channels wait on this answer before
+/// they may go, and an unread `atoms.json` can still hold follows of one.
+pub(crate) async fn uses_channel(channel: &str) -> Result<bool> {
+    let service = loaded()?;
+    Ok(service.state.lock().await.atoms.iter().any(|a| {
         a.board.follow_mode(channel).is_some() || a.routines.iter().any(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel))
-    })
+    }))
+}
+
+fn loaded() -> Result<&'static Service> {
+    SERVICE.get().context("Atoms haven't loaded yet, or couldn't start")
 }
 
 /// Drops notes about a channel removed for good: there is nothing left to follow again.
