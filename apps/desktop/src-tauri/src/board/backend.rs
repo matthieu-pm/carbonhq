@@ -262,6 +262,10 @@ pub(crate) trait Board: Send + Sync {
     /// A post, reply or task carrying files: the message, and what became of each
     /// `@handle` in it, as Board's post answers.
     async fn publish(&self, to: Publish<'_>, text: &str, attachments: &[String], key: &str) -> Result<(Message, Vec<Value>)>;
+    /// What this writer already posted under `key`, so a retry uploads nothing again.
+    async fn posted(&self, key: &str) -> Result<Option<Message>>;
+    /// Deletes a file this writer uploaded and no post carries, after the post failed.
+    async fn discard(&self, id: &str) -> Result<()>;
     /// The text and channel of the message `id` names, when every principal in `readers` may
     /// read it. A backend that can't check answers `None`, so a mention never carries more
     /// than its writer posted.
@@ -511,6 +515,18 @@ impl Board for Native {
         };
         let mentions = answer["mentions"].as_array().cloned().unwrap_or_default();
         Ok((read(answer[slot].take())?, mentions))
+    }
+
+    async fn posted(&self, key: &str) -> Result<Option<Message>> {
+        match self.engine.posted(&self.caller, key) {
+            Ok(mut answer) => Ok(Some(read(answer["message"].take())?)),
+            Err(e) if e.status == 404 => Ok(None),
+            Err(e) => Err(refused(e)),
+        }
+    }
+
+    async fn discard(&self, id: &str) -> Result<()> {
+        self.engine.discard_upload(&self.caller, id).map_err(refused)
     }
 
     async fn save_attachment(&self, id: &str, dest: &std::path::Path) -> Result<()> {

@@ -1216,6 +1216,25 @@ impl Engine {
         Ok(json!({ "attachment": meta }))
     }
 
+    /// Deletes an upload no message carries, when `caller`'s principal made it. A post that
+    /// failed after its files went up leaves nothing behind this way.
+    pub fn discard_upload(&self, caller: &Caller, id: &str) -> Answer<()> {
+        let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+        let meta = self.attachment_meta(id).ok_or_else(missing)?;
+        if meta["by"].as_str() != Some(caller.principal.id.as_str()) {
+            return Err(missing());
+        }
+        let state = self.lock();
+        if state.messages.values().any(|m| m.attachments.iter().any(|a| a["id"] == id)) {
+            return Err(BoardError::conflict("attachment_posted", format!("{id} is on a message")));
+        }
+        let dir = self.dir.join("attachments");
+        for path in [dir.join(id), dir.join(format!("{id}.json")), super::ui::preview_path(&dir.join(id))] {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
     /// Where an attachment's bytes live, for a preview or a copy on this machine.
     pub fn attachment_path(&self, id: &str) -> Option<std::path::PathBuf> {
         self.attachment_meta(id)?;

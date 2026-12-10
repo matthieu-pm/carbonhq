@@ -68,8 +68,9 @@ use std::path::PathBuf;
 /// v32 adds `canvas rename`.
 /// v33 adds `carbon video save`.
 /// v34 adds `carbon board`: posts, replies, reads and tasks on the server's Carbon Board.
-/// v35 adds files to `carbon board` posts. A v34 server would post the words alone and
-/// answer success, so only a post carrying files requires v35.
+/// v35 adds files to `carbon board` posts, streamed first with `Stage`. A v34 server would
+/// post the words alone and answer success, so only staging and a post carrying files
+/// require v35.
 pub const PROTOCOL_VERSION: u32 = 35;
 
 pub mod canvas;
@@ -244,16 +245,16 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        /// Absolute paths on the server, each uploaded as one Board attachment. Left
-        /// out of the line when empty, so a plain post is the shape v34 reads.
+        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
     Reply {
         id: String,
         text: String,
-        /// Absolute paths on the server, each uploaded as one Board attachment. Left
-        /// out of the line when empty, so a plain post is the shape v34 reads.
+        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
@@ -268,8 +269,8 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        /// Absolute paths on the server, each uploaded as one Board attachment. Left
-        /// out of the line when empty, so a plain post is the shape v34 reads.
+        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
     },
@@ -290,6 +291,16 @@ pub enum BoardAction {
     TaskRelease { id: String },
     /// Which profile this caller writes as, and on which board.
     Whoami,
+    /// One base64 chunk of a file for a later post, at most 256 KiB, under a stage ID
+    /// the CLI mints. The CLI reads the file itself, so the server never opens a
+    /// caller's path. `complete` on the last chunk seals it.
+    Stage {
+        stage: String,
+        name: String,
+        offset: u64,
+        data: String,
+        complete: bool,
+    },
 }
 
 impl BoardAction {
@@ -297,6 +308,7 @@ impl BoardAction {
     fn carries_files(&self) -> bool {
         match self {
             BoardAction::Post { attachments, .. } | BoardAction::Reply { attachments, .. } | BoardAction::TaskCreate { attachments, .. } => !attachments.is_empty(),
+            BoardAction::Stage { .. } => true,
             _ => false,
         }
     }
@@ -1812,7 +1824,7 @@ mod tests {
             .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::Whoami })])
             .chain([&Request::Board(BoardRequest {
                 session_id: None,
-                action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["/tmp/a.png".into()] },
+                action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["0195aaaa-stage".into()] },
             })])
             .map(Request::version)
             .max();
@@ -1833,14 +1845,16 @@ mod tests {
             channel: "c".into(),
             text: "t".into(),
             labels: vec![],
-            attachments: vec!["/tmp/a.png".into()],
+            attachments: vec!["0195aaaa-stage".into()],
         };
         let rich = Request::Board(BoardRequest { session_id: None, action: rich });
         assert_eq!(rich.version(), 35);
         let line = serde_json::to_string(&rich).unwrap();
-        assert!(line.contains(r#""attachments":["/tmp/a.png"]"#), "{line}");
+        assert!(line.contains(r#""attachments":["0195aaaa-stage"]"#), "{line}");
         let back: Request = serde_json::from_str(&line).unwrap();
-        assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["/tmp/a.png"]));
+        assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["0195aaaa-stage"]));
+        let chunk = BoardAction::Stage { stage: "0195aaaa-stage".into(), name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
+        assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
     }
 
     #[test]

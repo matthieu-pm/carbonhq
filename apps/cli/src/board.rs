@@ -62,8 +62,11 @@ pub struct Reply {
     json: bool,
 }
 
-/// Board's limit, stated again so an 11th file is refused before anything uploads.
+/// Board's limits, stated again so an 11th file or a huge one is refused before anything uploads.
 const FILES_PER_MESSAGE: usize = 10;
+const FILE_MAX: u64 = 100 * 1024 * 1024;
+/// What one `Stage` request carries, well under the socket's line limit once base64.
+const CHUNK: usize = 256 * 1024;
 
 #[derive(Args)]
 pub struct Files {
@@ -72,22 +75,76 @@ pub struct Files {
     attachments: Vec<String>,
 }
 
+/// A file this process opened, ready to stream.
+struct Opened {
+    name: String,
+    file: std::fs::File,
+    size: u64,
+}
+
 impl Files {
-    /// Paths made absolute against this directory, since the server reads them from its own.
-    fn checked(self) -> Result<Vec<String>, String> {
+    /// Every file opened here, under this process's own file access, before anything is
+    /// sent: the server never opens a path a caller names.
+    fn opened(&self) -> Result<Vec<Opened>, String> {
         if self.attachments.len() > FILES_PER_MESSAGE {
             return Err(format!("A Board message holds {FILES_PER_MESSAGE} files; this names {}.", self.attachments.len()));
         }
         self.attachments
             .iter()
             .map(|path| {
-                let absolute = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
-                if !absolute.is_file() {
-                    return Err(format!("No file at {path}."));
+                let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => format!("No file at {path}."),
+                    _ => format!("Can't read {path}: {e}"),
+                })?;
+                let meta = file.metadata().map_err(|e| format!("Can't read {path}: {e}"))?;
+                if !meta.is_file() {
+                    return Err(format!("{path} is a folder, not a file."));
                 }
-                Ok(absolute.to_string_lossy().into_owned())
+                if meta.len() > FILE_MAX {
+                    return Err(format!("{path} is {} MB; Board takes 100 MB a file.", meta.len().div_ceil(1024 * 1024)));
+                }
+                let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).ok_or_else(|| format!("{path}: Board needs a UTF-8 file name."))?;
+                if name.starts_with('.') {
+                    return Err(format!("{path}: Board takes no file whose name starts with a dot."));
+                }
+                Ok(Opened { name: name.to_owned(), file, size: meta.len() })
             })
             .collect()
+    }
+
+    /// Streams every file to the server in chunks, answering the stage IDs a post names.
+    fn staged(&self, session: Option<String>, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Result<Vec<String>, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use std::io::Read;
+        let mut stages = vec![];
+        for mut f in self.opened()? {
+            let stage = uuid::Uuid::new_v4().to_string();
+            let mut offset = 0;
+            loop {
+                let count = (f.size - offset).min(CHUNK as u64) as usize;
+                let mut bytes = vec![0; count];
+                f.file.read_exact(&mut bytes).map_err(|e| format!("{} changed while it was read: {e}", f.name))?;
+                let end = offset + count as u64;
+                let complete = end == f.size;
+                let action = BoardAction::Stage { stage: stage.clone(), name: f.name.clone(), offset, data: STANDARD.encode(&bytes), complete };
+                match send(Request::Board(BoardRequest { session_id: session.clone(), action }))? {
+                    Response::Board { data } if data["written"].as_u64() == Some(end) => {}
+                    Response::Board { .. } => return Err(format!("The server answered an unexpected offset for {}.", f.name)),
+                    Response::Error { message } => return Err(message),
+                    other => return Err(unexpected(other)),
+                }
+                if complete {
+                    break;
+                }
+                offset = end;
+            }
+            stages.push(stage);
+        }
+        Ok(stages)
+    }
+
+    fn sent(&self) -> Result<Vec<String>, String> {
+        self.staged(parent_session_id(), &mut send)
     }
 }
 
@@ -137,11 +194,11 @@ pub struct Json {
 pub fn run(command: BoardCommand) -> Result<(), String> {
     use BoardAction as A;
     let (action, json) = match command {
-        BoardCommand::Post(a) => (A::Post { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.checked()? }, a.json),
-        BoardCommand::Reply(a) => (A::Reply { id: a.id, text: a.text, attachments: a.files.checked()? }, a.json),
+        BoardCommand::Post(a) => (A::Post { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.sent()? }, a.json),
+        BoardCommand::Reply(a) => (A::Reply { id: a.id, text: a.text, attachments: a.files.sent()? }, a.json),
         BoardCommand::Read(a) => (A::Read { target: a.target, limit: a.limit }, a.json),
         BoardCommand::Whoami(a) => (A::Whoami, a.json),
-        BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.checked()? }, a.json),
+        BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.sent()? }, a.json),
         BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id }, a.json),
         BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.claim }, a.json),
         BoardCommand::Tasks(TasksCommand::Complete(a)) => (A::TaskComplete { id: a.claim, result: a.result }, a.json),
@@ -223,13 +280,54 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn eleven_files_or_a_missing_one_are_refused_before_anything_uploads() {
-        let eleven = Files { attachments: vec!["Cargo.toml".into(); 11] };
-        assert!(eleven.checked().unwrap_err().contains("holds 10 files"));
-        let missing = Files { attachments: vec!["no/such/file.png".into()] };
-        assert_eq!(missing.checked().unwrap_err(), "No file at no/such/file.png.");
-        let here = Files { attachments: vec!["Cargo.toml".into()] }.checked().unwrap();
-        assert!(std::path::Path::new(&here[0]).is_absolute());
+    fn files_are_opened_here_and_refused_before_anything_is_sent() {
+        let dir = std::env::temp_dir().join(format!("carbon-cli-attach-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(at("shot.png"), b"png").unwrap();
+        std::fs::write(at(".env"), b"KEY=1").unwrap();
+        // A file this process may not read, which the server could have.
+        std::fs::write(at("locked.png"), b"png").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(at("locked.png"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let mut sent = 0;
+        let mut refused = |paths: Vec<String>| {
+            let files = Files { attachments: paths };
+            files.staged(None, &mut |_| { sent += 1; Err("sent".into()) }).unwrap_err()
+        };
+        assert!(refused(vec![at("shot.png"); 11]).contains("holds 10 files"));
+        assert_eq!(refused(vec![at("shot.png"), at("missing.png")]), format!("No file at {}.", at("missing.png")));
+        assert!(refused(vec![at("shot.png"), at("locked.png")]).starts_with(&format!("Can't read {}", at("locked.png"))));
+        assert!(refused(vec![at(".env")]).contains("starts with a dot"));
+        assert!(refused(vec![dir.to_string_lossy().into_owned()]).contains("a folder"));
+        std::fs::File::create(at("huge.mp4")).unwrap().set_len(FILE_MAX + 1).unwrap();
+        assert!(refused(vec![at("huge.mp4")]).contains("100 MB a file"));
+        assert_eq!(sent, 0, "nothing goes to the server before every file opens");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_streams_in_chunks_under_one_stage() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let path = std::env::temp_dir().join(format!("carbon-cli-stream-{}.bin", uuid::Uuid::new_v4()));
+        let bytes: Vec<u8> = (0..CHUNK * 2 + 100).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut chunks = vec![];
+        let stages = Files { attachments: vec![path.to_string_lossy().into_owned()] }
+            .staged(Some("s-1".into()), &mut |request| {
+                let Request::Board(BoardRequest { session_id, action: BoardAction::Stage { stage, name, offset, data, complete } }) = request else { panic!("not a stage") };
+                assert_eq!(session_id.as_deref(), Some("s-1"));
+                let data = STANDARD.decode(data).unwrap();
+                let written = offset + data.len() as u64;
+                chunks.push((stage, name, offset, data, complete));
+                Ok(Response::Board { data: json!({ "written": written }) })
+            })
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|c| c.0 == stages[0] && Some(c.1.as_str()) == path.file_name().and_then(|n| n.to_str())));
+        assert_eq!(chunks.iter().map(|c| (c.2, c.4)).collect::<Vec<_>>(), [(0, false), (CHUNK as u64, false), (2 * CHUNK as u64, true)]);
+        assert_eq!(chunks.into_iter().flat_map(|c| c.3).collect::<Vec<_>>(), bytes);
     }
 
     #[test]
