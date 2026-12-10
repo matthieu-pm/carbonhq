@@ -173,8 +173,8 @@ it("moves from the row's menu, with the end item disabled", async () => {
   expect(document.activeElement).toBe(row("a"));
 });
 
-it("gives focus back to the row when the menu is dismissed, so its keys still work", async () => {
-  await act(async () => row("b").focus());
+it("puts focus on the menu's own row when it is dismissed, not the row focused before", async () => {
+  await act(async () => row("a").focus());
   await act(async () => {
     row("b").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }));
   });
@@ -415,19 +415,25 @@ describe("overlapping moves", () => {
   };
   const sidebarOf = () => server.filter((c) => !c.atomId && !c.archived).map((c) => c.path).join(" ");
 
-  it("cannot have its writes run out of order on the server", async () => {
+  it("cannot have its writes run out of order on the server, and announces the order it ends on", async () => {
     const runs = server_runs_late();
-    await send({ path: "a", before: null });
-    await send({ path: "b", before: null });
-    expect(shown()).toBe("c d a b");
+    await act(async () => row("a").focus());
+    await key("ArrowDown");
+    await act(async () => row("d").focus());
+    await key("ArrowUp");
+    expect(shown()).toBe("b a d c");
     // The second write is not out yet, so the server has nothing to run first.
+    // Run first, d before c then a before c would leave b d a c.
     expect(runs).toHaveLength(1);
     await act(async () => runs[0]());
     expect(runs).toHaveLength(2);
     await act(async () => runs[1]());
     await settle();
-    expect(sidebarOf()).toBe("c d a b");
-    expect(shown()).toBe("c d a b");
+    await act(async () => listeners.get("board_changed")!({ server: "local", payload: {} }));
+    await settle();
+    expect(sidebarOf()).toBe("b a d c");
+    expect(shown()).toBe("b a d c");
+    expect(said()).toBe("d moved to position 3 of 4 in Channels.");
   });
 
   it("cannot take an older write's answer after a newer one, and announces what it draws", async () => {
