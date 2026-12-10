@@ -17,6 +17,8 @@ pub(crate) mod engine;
 pub(crate) mod http;
 #[path = "profile.rs"]
 pub(crate) mod profile;
+#[path = "order.rs"]
+mod order;
 #[path = "refs.rs"]
 pub(crate) mod refs;
 #[path = "trigger.rs"]

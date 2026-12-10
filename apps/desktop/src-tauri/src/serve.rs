@@ -1504,6 +1504,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_task(id: String) => crate::board::ui::board_task(id).await;
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
+        board_channel_move(path: String, before: Option<String>) => crate::board::ui::board_channel_move(path, before).await;
         board_channel_impact(path: String) => crate::board::ui::board_channel_impact(path).await;
         board_archive_channel(path: String) => crate::board::ui::board_archive_channel(path).await;
         board_restore_channel(path: String) => crate::board::ui::board_restore_channel(path).await;
@@ -1862,6 +1863,10 @@ mod tests {
         assert_eq!(channel, json!({ "path": "releases", "shared": false, "readers": [], "unread": 0, "followers": [] }));
         let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
         assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": ["releases"] } }));
+        // No Atoms store runs here, and a roster that can't be read never passes for an empty one.
+        let refused = dispatch("board_channel_move", json!({ "path": "releases", "before": null }), sink.clone(), None, false).await.unwrap_err();
+        assert!(refused.as_str().unwrap().contains("which channels are Atoms' own"), "{refused}");
+        assert!(!home.join("board/order.json").exists());
         let post = call(&sink, "board_post", json!({ "channel": "releases", "text": "Ship it", "labels": { "area": "web" } })).await;
         let root = post["id"].as_str().unwrap();
         assert_eq!(post["labels"], json!({ "area": "web" }));

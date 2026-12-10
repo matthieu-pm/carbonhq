@@ -291,6 +291,24 @@ tab on that view and was lost on switching view. The Board no longer keeps a
 tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
 
+**The Channels section reorders; nothing else in the sidebar does** (#405).
+Drag a row, pick Move up or Move down from its menu, or press ⌥↑/⌥↓ on a
+focused row (the Atoms list's own `atom.moveUp`/`atom.moveDown`, since only
+one of the two can hold focus). A move is `board_channel_move { path, before }`,
+named by its neighbour as `atom_move` is, and the overview lists channels in
+the saved order. `useBoardOverview().move` draws it at once
+(`applyChannelMove` in [channelOrder.ts](../src/lib/board/channelOrder.ts)),
+starts no read while it is out, and takes the overview the server answers.
+**What draws is the last confirmed overview with every unanswered move
+replayed over it, oldest first.** A refused move drops out of that replay.
+Undoing it against its old neighbour was the first shape, and it put the
+channel in the wrong place once another move had shifted that neighbour.
+**One write is out at a time; the rest queue, drawn at once.** `serve.rs`
+runs each request on its own task, so two writes sent together can run in
+either order and answer from either snapshot, and the client cannot tell which.
+Numbering them by send order was tried and was wrong for exactly that reason.
+The reason for a refusal shows under the section.
+
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
 Markdown pipeline links all three; each is underlined, behind its service's
@@ -342,6 +360,34 @@ when it is newer than both cursors. The channel counts unread posts and replies.
 Settled threads contribute no unread counts. Inbox counts unread threads.
 Threads counts the active conversations it lists.
 Mentions counts unread mentions. Tasks counts open tasks.
+
+**The channel order is the owner's too, and lives on the server** (#405,
+[order.rs](../src-tauri/src/board/order.rs)). `<home>/board/order.json` lists
+channel paths, written under the board's lock by `board_channel_move { path,
+before }`, which answers the new overview. A move names its place by a
+neighbour, as an Atom's does, so two clients' moves both land; an anchor that is
+gone, archived or an Atom's channel means last. A move saves every channel in
+the sidebar, so one made later is unplaced and lands last, oldest first, even
+once archiving has emptied the saved order. Before any move, the list keeps path
+order, with restored channels after it. Atom channels stay after the rest and never
+move; an Atom profile is refused with 403. A move reads which channels are Atoms'
+own from the roster in a lifecycle turn shared with `assign_channel`, so an Atom
+can't take a channel between that read and the write, and answers `503
+owner_unknown` while the roster can't be read.
+
+- **Archived channels keep no place.** Archiving drops a channel from the order,
+  and Restore brings it back last. A purged path made again is a new channel and
+  lands last too.
+- **Neither writes the file.** It carries the log's head when it was saved, and
+  each channel the index of the event that last made, archived or restored it
+  (`Channel::since`). An entry for a channel moved on since is ignored, so no
+  crash between an archive and a write here can leave a stale place. The next
+  move writes the file without it.
+- **Only the overview reads the file**, and lists by path if it can't, so a bad
+  order file never blocks a feed, thread or task read. A move replaces a file that
+  no longer parses, but refuses one it can't read, and reports a failed write.
+- No order existed before this one, in the app or on the server, so there was
+  nothing to adopt.
 
 Every saved Board write emits `board_changed { channels }` through the server.
 An empty channel list refreshes all views, as with a grant that can cover a

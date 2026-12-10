@@ -98,7 +98,6 @@ body.session-drag.atom-drag-refused * { cursor: not-allowed !important; }
 @keyframes atom-lift { from { opacity: 0; scale: 0.96; } }
 @keyframes atom-landed { from { background: color-mix(in oklab, var(--ring) 30%, transparent); } }
 
-.atom-attention { position: absolute; right: 0; bottom: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-command); }
 
 .atom-conversation {
   position: relative;

@@ -18,6 +18,7 @@ import {
   moveTab,
   navigate,
   newTabDocument,
+  newTabToAtom,
   openTab,
   readAtomsTabs,
   reorderRow,
@@ -140,6 +141,27 @@ describe("the New tab", () => {
     s = stepTab(s, -1, all)!.state;
     expect(activeView(s)).toEqual(fresh("a"));
     expect(stepTab(s, -1, all)).toBeNull();
+  });
+
+  it("closes into a tab already showing its Atom, since the Atom's tools are one set", () => {
+    const s = newTabToAtom(openTab(go(initialTabs(), atom("a")), fresh("a"), false, "n"), "a");
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([atom("a")]);
+    expect(s.active).toBe(s.tabs[0].id);
+  });
+
+  it("moves on in place where no other tab shows its Atom", () => {
+    const s = newTabToAtom(openTab(go(initialTabs(), atom("b")), fresh("a"), false, "n"), "a");
+    expect(s.tabs.map((t) => viewOf(t))).toEqual([atom("b"), atom("a")]);
+    expect(s.active).toBe("n");
+    expect(stepTab(s, -1, all)!.view).toEqual(fresh("a"));
+  });
+
+  it("closes unlit, leaving the lit tab lit", () => {
+    let s = openTab(go(initialTabs(), atom("a")), fresh("a"), false, "n");
+    s = openTab(s, threads, false, "t");
+    s = newTabToAtom(s, "a", "n");
+    expect(s.tabs.map((t) => t.id)).not.toContain("n");
+    expect(s.active).toBe("t");
   });
 
   it("keeps its Atom, or none, across a restart, and drops a bad one", () => {
