@@ -108,7 +108,9 @@ async fn note_task(machine: &str, task: &TaskSummary) -> Result<()> {
 
 /// Runs for the life of the server: the ones holding a watched task every
 /// [`POLL`], and every machine reached by address on start and each
-/// [`SWEEP_ALL`]. A machine down now is simply asked again next round.
+/// [`SWEEP_ALL`]. A machine down now is simply asked again next round, and
+/// one still answering the last round is skipped, so a slow machine never
+/// holds back the others' next round.
 pub(super) fn start(app: Sink) {
     let poll = std::env::var("CARBON_TASK_PULL_MS")
         .ok()
@@ -117,12 +119,13 @@ pub(super) fn start(app: Sink) {
         .unwrap_or(POLL);
     tokio::spawn(async move {
         let mut swept: Option<tokio::time::Instant> = None;
+        let mut in_flight = HashMap::new();
         loop {
             let all = swept.is_none_or(|at| at.elapsed() >= SWEEP_ALL);
             if all {
                 swept = Some(tokio::time::Instant::now());
             }
-            if let Err(error) = round(&app, all).await {
+            if let Err(error) = round(&app, all, &mut in_flight).await {
                 eprintln!("[task pull err] {error:#}");
             }
             tokio::time::sleep(poll).await;
@@ -130,27 +133,37 @@ pub(super) fn start(app: Sink) {
     });
 }
 
-async fn round(app: &Sink, all: bool) -> Result<()> {
+/// Starts a pull on each machine due one and not already in one.
+async fn round(
+    app: &Sink,
+    all: bool,
+    in_flight: &mut HashMap<String, tokio::task::JoinHandle<()>>,
+) -> Result<()> {
     let watch = read_watch().await?;
     let saved = machines::load().await;
     let mut asked: HashMap<String, Vec<String>> = HashMap::new();
     for (task, watched) in &watch.tasks {
         asked.entry(watched.machine.clone()).or_default().push(task.clone());
     }
-    let pulls = saved
+    in_flight.retain(|_, pull| !pull.is_finished());
+    let due = saved
         .iter()
-        .filter(|m| !m.off && ((all && m.ssh.is_none()) || asked.contains_key(&m.id)))
-        .map(|machine| {
-            let tasks = asked.get(&machine.id).cloned().unwrap_or_default();
-            async move {
-                match tokio::time::timeout(PULL_LIMIT, pull(machine, tasks, app)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => eprintln!("[task pull {}] {error:#}", machine.name),
-                    Err(_) => eprintln!("[task pull {}] gave up after {PULL_LIMIT:?}", machine.name),
-                }
+        .filter(|m| !m.off && ((all && m.ssh.is_none()) || asked.contains_key(&m.id)));
+    for machine in due {
+        if in_flight.contains_key(&machine.id) {
+            continue;
+        }
+        let tasks = asked.get(&machine.id).cloned().unwrap_or_default();
+        let (machine, app) = (machine.clone(), app.clone());
+        let id = machine.id.clone();
+        in_flight.insert(id, tokio::spawn(async move {
+            match tokio::time::timeout(PULL_LIMIT, pull(&machine, tasks, &app)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => eprintln!("[task pull {}] {error:#}", machine.name),
+                Err(_) => eprintln!("[task pull {}] gave up after {PULL_LIMIT:?}", machine.name),
             }
-        });
-    futures_util::future::join_all(pulls).await;
+        }));
+    }
     // A machine removed from the list can never be asked again.
     let known: HashSet<_> = saved.iter().map(|m| m.id.clone()).collect();
     edit_watch(|watch| {

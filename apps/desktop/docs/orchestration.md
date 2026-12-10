@@ -172,7 +172,9 @@ parent records, or a parent session deleted there, is sent back as
 `deliveryError` and marks the record `delivery_refused`, which neither push nor
 pull offers again. Any other `deliveryError` is an older build's word for an
 unreachable parent: it is still offered, and the next failed push turns it back
-into `completionPending`.
+into `completionPending`. Each machine's pull runs on its own, and a machine
+still answering the last round is skipped, so a silent one never holds back
+the rest.
 While the parent has not collected it, `task status` shows `completionPending`,
 not `deliveryError`, and the push retries every 30s. Remote parent consumption
 is not mirrored back, and cross-server awaited edges are refused rather than

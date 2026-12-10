@@ -483,3 +483,47 @@ async fn a_deleted_parent_session_is_refused_for_good() {
     parent.stop().await;
     child.stop().await;
 }
+
+/// A machine that admits a connection and then never answers a command.
+async fn silent_machine() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { return };
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else { return };
+                let _hello = socket.next().await;
+                let _ = socket.send(tokio_tungstenite::tungstenite::Message::text("{}")).await;
+                while let Some(Ok(_)) = socket.next().await {}
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_silent_machine_does_not_hold_back_the_others() {
+    let silent = silent_machine().await;
+    let mut parent = Server::new("parent", PARENT);
+    let mut child = Server::new("child", CHILD);
+    child.start().await;
+    let token = std::fs::read_to_string(child.data().join("serve-token")).unwrap();
+    parent.lists(&[("silent", silent, "any"), ("child", child.port, token.trim())]);
+    // The silent machine holds a task too, so every round asks it.
+    std::fs::create_dir_all(parent.data().join("delegated-tasks")).unwrap();
+    std::fs::write(
+        parent.data().join("delegated-tasks/remote.json"),
+        json!({"version":1,"tasks":{"silent-task":{"machine":"machine-silent"}}}).to_string(),
+    )
+    .unwrap();
+    parent.start().await;
+    let started = std::time::Instant::now();
+    let task = delegate(&parent, "beside-silent", "plain work").await;
+    // One stuck round would hold the next for the whole minute a pull may take.
+    delivered_once(&parent, &child, &task).await;
+    assert!(started.elapsed() < Duration::from_secs(20), "took {:?}", started.elapsed());
+    assert!(parent.watched()["tasks"].get("silent-task").is_some());
+    parent.stop().await;
+    child.stop().await;
+}
