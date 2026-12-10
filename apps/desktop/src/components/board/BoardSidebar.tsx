@@ -50,6 +50,9 @@ export function BoardSidebar({ overview, route, onOpen, onCreate, onMoveChannel 
   const all = overview?.channels ?? NO_CHANNELS;
   const channels = all.filter(orderable);
   const list = useRef<HTMLDivElement>(null);
+  // Set by a menu move, which puts focus back on its row itself; any other
+  // close (Escape, a click away) lets the menu return focus where it was.
+  const movedFromMenu = useRef(false);
   const [said, setSaid] = useState("");
   const [error, setError] = useState("");
   // Cleared first, so the same sentence twice in a row is still read out.
@@ -140,12 +143,16 @@ export function BoardSidebar({ overview, route, onOpen, onCreate, onMoveChannel 
             return (
               <ContextMenu key={channel.path}>
                 <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
-                {/* Focus is put back by `commit`; Radix's own return would race the reorder. */}
-                <ContextMenuContent className="w-max min-w-48 whitespace-nowrap" onCloseAutoFocus={(e) => e.preventDefault()}>
-                  <ContextMenuItem disabled={!up} onSelect={() => up && void commit(up, true)}>
+                {/* After a move, focus is put back by `commit`: Radix's own return would race the reorder. */}
+                <ContextMenuContent className="w-max min-w-48 whitespace-nowrap" onCloseAutoFocus={(e) => {
+                  if (!movedFromMenu.current) return;
+                  movedFromMenu.current = false;
+                  e.preventDefault();
+                }}>
+                  <ContextMenuItem disabled={!up} onSelect={() => { if (up) { movedFromMenu.current = true; void commit(up, true); } }}>
                     <ArrowUpOutline18 />Move up<ShortcutKeys ids={["atom.moveUp"]} className="ml-auto pl-4" />
                   </ContextMenuItem>
-                  <ContextMenuItem disabled={!down} onSelect={() => down && void commit(down, true)}>
+                  <ContextMenuItem disabled={!down} onSelect={() => { if (down) { movedFromMenu.current = true; void commit(down, true); } }}>
                     <ArrowDownOutline18 />Move down<ShortcutKeys ids={["atom.moveDown"]} className="ml-auto pl-4" />
                   </ContextMenuItem>
                 </ContextMenuContent>

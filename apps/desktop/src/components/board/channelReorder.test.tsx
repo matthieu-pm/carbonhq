@@ -167,6 +167,25 @@ it("moves from the row's menu, with the end item disabled", async () => {
   await answer(moves[moves.length - 1]);
   await settle();
   expect(said()).toBe("a moved to position 2 of 3 in Channels.");
+  expect(document.activeElement).toBe(row("a"));
+});
+
+it("gives focus back to the row when the menu is dismissed, so its keys still work", async () => {
+  await act(async () => row("b").focus());
+  await act(async () => {
+    row("b").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }));
+  });
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(menu).not.toBeNull();
+  await act(async () => {
+    (document.activeElement ?? menu).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  await settle();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(moves).toEqual([]);
+  expect(document.activeElement).toBe(row("b"));
+  await key("ArrowUp");
+  expect(moves).toEqual([{ path: "b", before: "a" }]);
 });
 
 it("drags a row, drawing a drop line, and drops it where the line was", async () => {
