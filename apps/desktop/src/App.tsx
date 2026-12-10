@@ -1146,6 +1146,10 @@ function App() {
     () => allSessions.filter((i) => sessionInSpace(projects, space, i.projectPath) && !isAtomSession(i, atomRoot)),
     [allSessions, projects, space, atomRoot],
   );
+  const homeTokensInScope = useCallback(
+    (cwd: string) => sessionInSpace(projects, space, cwd),
+    [projects, space],
+  );
 
   // Split groups: frontend-only, filed under the space they were made in. A
   // member whose project has since left the space is not drawn, and a group
@@ -4315,6 +4319,7 @@ function App() {
       asking={askingSessions}
       prFor={prMarks.prFor}
       onOpenSession={(sessionId) => goToSession(() => void selectAndLeaveCrew(sessionId))}
+      inScope={homeTokensInScope}
     />
   );
 

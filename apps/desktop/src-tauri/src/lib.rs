@@ -118,6 +118,7 @@ pub mod sink;
 pub mod skills;
 pub mod store;
 mod profile_usage;
+mod token_ledger;
 mod terminal;
 #[cfg(feature = "desktop")]
 mod terminal_client;
