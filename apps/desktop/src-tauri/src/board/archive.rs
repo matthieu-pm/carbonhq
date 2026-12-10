@@ -60,10 +60,12 @@ fn missing(path: &str) -> BoardError {
 }
 
 impl Engine {
-    /// What `path` holds now, or `None` when there is no such channel.
-    pub fn channel_contents(&self, path: &str) -> Option<Contents> {
+    /// What `path` holds now and its archive state, read under one lock, or `None` when
+    /// there is no such channel: an expiry or Delete now can take it at any moment.
+    pub fn channel_snapshot(&self, path: &str) -> Option<(Contents, Value)> {
         let state = self.lock();
-        state.channels.contains_key(path).then(|| contents(&state, path))
+        let channel = state.channels.get(path)?;
+        Some((contents(&state, path), super::engine::channel_view(channel)["archived"].clone()))
     }
 
     /// Moves `path` into Archived, releasing every open claim in it in the same write:
@@ -333,8 +335,7 @@ async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Ve
 /// those archiving stopped, which Restore offers back.
 pub(crate) async fn impact(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
     owner_only(caller, "inspect")?;
-    let held = engine.channel_contents(path).ok_or_else(|| missing(path))?;
-    let archived = super::engine::channel_view(&engine.lock().channels[path])["archived"].clone();
+    let (held, archived) = engine.channel_snapshot(path).ok_or_else(|| missing(path))?;
     let users = crate::atoms::channel_users(path).await;
     let (automations, paused) = automations_on(path).await;
     Ok(json!({
@@ -672,5 +673,30 @@ mod tests {
         assert_eq!(b.engine.sweep_archives(), ["old"]);
         assert!(!log(&b).contains("secret plans"));
         assert!(b.engine.sweep_archives().is_empty());
+    }
+
+    #[test]
+    fn impact_answers_not_found_for_a_channel_going_under_it() {
+        let b = std::sync::Arc::new(scratch::open());
+        let me = b.user();
+        let remover = {
+            let b = b.clone();
+            std::thread::spawn(move || {
+                let me = b.user();
+                for i in 0..200 {
+                    b.say("churn", &format!("round {i}"));
+                    b.engine.archive_channel(&me, "churn").unwrap();
+                    b.engine.delete_channel(&me, "churn").unwrap();
+                }
+            })
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        while !remover.is_finished() {
+            if let Err(e) = rt.block_on(impact(&b.engine, &me, "churn")) {
+                assert_eq!(e.code, "channel_not_found");
+            }
+        }
+        remover.join().unwrap();
+        assert_eq!(rt.block_on(impact(&b.engine, &me, "churn")).unwrap_err().status, 404);
     }
 }
