@@ -96,4 +96,6 @@ export type BoardChannelImpact = {
   unfollowed: BoardNamed[];       // Atoms archiving stopped, offered Follow again
   pausedAutomations: BoardNamed[];
   pausedRoutines: BoardChannelRoutine[];
+  /** Archived and still used by something archiving has yet to stop: the sweep retries every 5s. */
+  reconcile?: { state: "pending" } | { state: "failed"; detail: string } | null;
 };

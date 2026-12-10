@@ -1118,12 +1118,20 @@ pub(crate) async fn board_triggered() -> Vec<ChannelUser> {
 
 /// Pauses every enabled automation triggered by `channel`, noting why. Answers
 /// the ones it paused.
-pub(crate) async fn pause_for_channel(channel: &str) -> Result<Vec<ChannelUser>> {
+/// `still` is asked under the store's lock, right before anything changes: an archive
+/// that a Restore overtook pauses nothing.
+pub(crate) async fn pause_for_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<Vec<ChannelUser>> {
     let Some(service) = SERVICE.get() else { return Ok(vec![]) };
+    if !uses_channel(channel).await {
+        return Ok(vec![]);
+    }
     let now = Utc::now();
     let paused = service
         .update(|s| {
             let mut paused = vec![];
+            if !still() {
+                return Ok(paused);
+            }
             for a in s.automations.iter_mut().filter(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
                 a.enabled = false;
                 a.paused_for = Some(ChannelPause { channel: channel.to_owned(), at: now });
@@ -1136,6 +1144,12 @@ pub(crate) async fn pause_for_channel(channel: &str) -> Result<Vec<ChannelUser>>
         crate::board::reconcile();
     }
     Ok(paused)
+}
+
+/// Whether an enabled automation runs on `channel`.
+pub(crate) async fn uses_channel(channel: &str) -> bool {
+    let Some(service) = SERVICE.get() else { return false };
+    service.state.lock().await.automations.iter().any(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel))
 }
 
 /// A Board trigger as the listener needs it.

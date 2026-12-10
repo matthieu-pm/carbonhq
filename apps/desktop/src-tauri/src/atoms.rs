@@ -1204,12 +1204,20 @@ pub(crate) async fn channel_users(channel: &str) -> ChannelUsers {
 
 /// Takes an archived channel out of every Atom's follows and pauses every routine
 /// it triggers, each with a note saying why. Answers what it changed.
-pub(crate) async fn release_channel(channel: &str) -> Result<ChannelUsers> {
+/// `still` is asked under the store's lock, right before anything changes: an archive
+/// that a Restore overtook changes nothing.
+pub(crate) async fn release_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<ChannelUsers> {
     let Ok(service) = service() else { return Ok(ChannelUsers::default()) };
+    if !uses_channel(channel).await {
+        return Ok(ChannelUsers::default());
+    }
     let before = channel_users(channel).await;
     let now = Utc::now();
-    service
+    let acted = service
         .update(|s| {
+            if !still() {
+                return Ok(false);
+            }
             for atom in &mut s.atoms {
                 atom.board.drop_archived(channel, now);
                 for r in atom.routines.iter_mut().filter(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
@@ -1217,11 +1225,22 @@ pub(crate) async fn release_channel(channel: &str) -> Result<ChannelUsers> {
                     r.paused_for = Some(crate::automations::ChannelPause { channel: channel.to_owned(), at: now });
                 }
             }
-            Ok(())
+            Ok(true)
         })
         .await?;
+    if !acted {
+        return Ok(ChannelUsers::default());
+    }
     board::reconcile();
     Ok(ChannelUsers { unfollowed: before.followers, paused_routines: before.routines, ..Default::default() })
+}
+
+/// Whether any Atom follows `channel` or runs a routine on it, from memory alone.
+pub(crate) async fn uses_channel(channel: &str) -> bool {
+    let Ok(service) = service() else { return false };
+    service.state.lock().await.atoms.iter().any(|a| {
+        a.board.follow_mode(channel).is_some() || a.routines.iter().any(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel))
+    })
 }
 
 /// Drops notes about a channel removed for good: there is nothing left to follow again.

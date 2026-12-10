@@ -239,6 +239,9 @@ pub struct Archived {
     pub at: String,
     pub by: Value,
     pub purge_at: String,
+    /// The index of its `channel.archived`: which archiving this is, so work done for
+    /// one never lands after a Restore or on a later archiving.
+    pub generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -401,7 +404,7 @@ impl State {
             }
             "channel.archived" => {
                 if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
-                    c.archived = Some(Archived { at: record.created_at.clone(), by: p["by"].clone(), purge_at: str_of(p, "purgeAt") });
+                    c.archived = Some(Archived { at: record.created_at.clone(), by: p["by"].clone(), purge_at: str_of(p, "purgeAt"), generation: index });
                 }
             }
             "channel.restored" => {
@@ -501,6 +504,16 @@ impl State {
     }
 
     /// Whether `channel` sits in Archived: readable, but out of lists and closed to writes.
+    /// Which archiving `channel` sits in, if it is archived.
+    pub fn archive_generation(&self, channel: &str) -> Option<u64> {
+        self.channels.get(channel).and_then(|c| c.archived.as_ref()).map(|a| a.generation)
+    }
+
+    /// Every archived channel with its archiving.
+    pub fn archived_channels(&self) -> Vec<(String, u64)> {
+        self.channels.values().filter_map(|c| c.archived.as_ref().map(|a| (c.path.clone(), a.generation))).collect()
+    }
+
     pub fn archived(&self, channel: &str) -> bool {
         self.channels.get(channel).is_some_and(|c| c.archived.is_some())
     }

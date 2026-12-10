@@ -125,8 +125,9 @@ export function DeleteNowDialog({ path, impact, onClose, onConfirm }: {
 }
 
 /** Takes the composer's place while a channel is archived. */
-export function ArchivedBar({ purgeAt, onRestore, onDeleteNow }: {
+export function ArchivedBar({ purgeAt, reconcile, onRestore, onDeleteNow }: {
   purgeAt: string;
+  reconcile?: BoardChannelImpact["reconcile"];
   onRestore: () => Promise<void>;
   onDeleteNow: () => void;
 }) {
@@ -139,6 +140,10 @@ export function ArchivedBar({ purgeAt, onRestore, onDeleteNow }: {
       <p className="min-w-0 flex-1">
         Archived. It reads only, and is removed for good on {purgeDay(purgeAt)}
         {left > 0 && <span className="text-muted-foreground"> ({count(left, "day")} left)</span>}.
+        {reconcile?.state === "pending" && <span className="block text-muted-foreground">Stopping the Atoms, automations and routines that use it…</span>}
+        {reconcile?.state === "failed" && <span role="alert" className="block text-destructive">
+          Couldn't stop everything that uses it yet: {reconcile.detail}. Carbon keeps trying.
+        </span>}
         {failed && <span role="alert" className="block text-destructive">{failed}</span>}
       </p>
       <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={onDeleteNow}>Delete now</Button>

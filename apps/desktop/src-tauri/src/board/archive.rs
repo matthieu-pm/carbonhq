@@ -357,10 +357,6 @@ fn engine() -> Answer<std::sync::Arc<Engine>> {
     super::engine().ok_or_else(|| BoardError::new(503, "unavailable", "Carbon Board is unavailable. Check the Carbon server log."))
 }
 
-fn unavailable(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
-
 /// Automations triggered by `path`: the enabled ones, and the ones its archiving paused.
 async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Vec<crate::automations::ChannelUser>) {
     let all: Vec<_> = crate::automations::board_triggered().await.into_iter().filter(|a| a.channel == path).collect();
@@ -387,49 +383,144 @@ pub(crate) async fn impact(engine: &Engine, caller: &Caller, path: &str) -> Answ
         "unfollowed": users.unfollowed,
         "pausedAutomations": paused,
         "pausedRoutines": users.paused_routines,
+        "reconcile": reconcile_view(engine, &Stores, path).await,
     }))
 }
 
+/// Archive, restore, delete and every reconcile pass run one at a time, so a Restore
+/// can never land between a pass's check and the follows and pauses it writes.
+static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The last reconcile pass that failed, by channel, with the archiving it was for.
+/// Derived state: the log says which channels are archived, and the sweep redoes
+/// whatever still uses one, so nothing here needs to survive a restart.
+static FAILED: std::sync::Mutex<std::collections::BTreeMap<String, (u64, String)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn failures() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, (u64, String)>> {
+    FAILED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What depends on a channel outside Board: Atoms' follows and routines, and
+/// automations. A seam so the ordering against Restore can be tested.
+#[async_trait::async_trait]
+pub(crate) trait Dependents: Send + Sync {
+    /// Whether anything still follows or runs on `path`.
+    async fn in_use(&self, path: &str) -> bool;
+    /// Stops what uses `path`, asking `still` under each store's lock right before it
+    /// changes anything. Answers what it stopped and what failed.
+    async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>);
+}
+
+/// The real stores.
+struct Stores;
+
+#[async_trait::async_trait]
+impl Dependents for Stores {
+    async fn in_use(&self, path: &str) -> bool {
+        crate::atoms::uses_channel(path).await || crate::automations::uses_channel(path).await
+    }
+
+    async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>) {
+        let mut out = json!({});
+        let mut problems = vec![];
+        match crate::atoms::release_channel(path, still).await {
+            Ok(users) => {
+                out["unfollowed"] = json!(users.unfollowed);
+                out["pausedRoutines"] = json!(users.paused_routines);
+            }
+            Err(e) => problems.push(format!("{e:#}")),
+        }
+        match crate::automations::pause_for_channel(path, still).await {
+            Ok(paused) => out["pausedAutomations"] = json!(paused),
+            Err(e) => problems.push(format!("{e:#}")),
+        }
+        (out, problems)
+    }
+}
+
+/// Stops what still depends on `path` while it sits in archiving `generation`. Every
+/// change is checked against that archiving under its store's lock, so a pass a Restore
+/// overtook changes nothing. Answers what it stopped.
+async fn reconcile(engine: &Engine, deps: &dyn Dependents, path: &str, generation: u64) -> Value {
+    let still = || engine.lock().archive_generation(path) == Some(generation);
+    let (out, problems) = deps.stop(path, &still).await;
+    if problems.is_empty() {
+        failures().remove(path);
+    } else {
+        let detail = problems.join("; ");
+        eprintln!("[board] stopping what uses archived {path}: {detail}");
+        failures().insert(path.to_owned(), (generation, detail));
+    }
+    out
+}
+
+/// Redoes the work of every archiving that something still escapes: a pass that failed,
+/// or never ran because the server went down after the archive landed. Called on the
+/// sweep's beat, and so after every restart.
+pub(crate) async fn reconcile_archived(engine: &Engine) {
+    reconcile_archived_with(engine, &Stores).await
+}
+
+async fn reconcile_archived_with(engine: &Engine, deps: &dyn Dependents) {
+    let _turn = LIFECYCLE.lock().await;
+    let archived = engine.lock().archived_channels();
+    failures().retain(|path, (generation, _)| archived.iter().any(|(p, g)| p == path && g == generation));
+    for (path, generation) in archived {
+        if deps.in_use(&path).await {
+            reconcile(engine, deps, &path, generation).await;
+        }
+    }
+}
+
+/// Where stopping what uses an archived `path` stands, for the page: `pending` while
+/// something still uses it, `failed` with the reason once a pass has failed, else null.
+async fn reconcile_view(engine: &Engine, deps: &dyn Dependents, path: &str) -> Value {
+    let Some(generation) = engine.lock().archive_generation(path) else { return Value::Null };
+    let failed = failures().get(path).filter(|(g, _)| *g == generation).map(|(_, detail)| detail.clone());
+    if let Some(detail) = failed {
+        return json!({ "state": "failed", "detail": detail });
+    }
+    if deps.in_use(path).await {
+        return json!({ "state": "pending" });
+    }
+    Value::Null
+}
+
 /// Archives `path` and stops what depends on it: Atoms stop following it and its
-/// automations and routines pause, each keeping a note that says why.
+/// automations and routines pause, each keeping a note that says why. A step that
+/// fails is retried on the sweep, and the answer's `reconcile` says so.
 pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
     owner_only(caller, "archive")?;
     if let Some(atom) = atom_owning(path).await {
         return Err(BoardError::conflict("atom_channel", format!("{path} is {}'s own channel. It goes when the Atom is deleted.", atom.name)));
     }
-    archive_unchecked(engine, caller, path).await
+    archive_with(engine, &Stores, caller, path).await
 }
 
 /// Archives an Atom's channel as its Atom is deleted.
 pub(crate) async fn archive_as_owner(path: &str) -> Answer<Value> {
     let engine = engine()?;
-    archive_unchecked(&engine, &Caller::new(engine.owner.clone(), None), path).await
+    archive_with(&engine, &Stores, &Caller::new(engine.owner.clone(), None), path).await
 }
 
-async fn archive_unchecked(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+async fn archive_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
+    let _turn = LIFECYCLE.lock().await;
     let mut out = engine.archive_channel(caller, path)?;
-    let mut problems = vec![];
-    match crate::atoms::release_channel(path).await {
-        Ok(users) => {
-            out["unfollowed"] = json!(users.unfollowed);
-            out["pausedRoutines"] = json!(users.paused_routines);
-        }
-        Err(e) => problems.push(unavailable(e)),
+    let generation = engine.lock().archive_generation(path).ok_or_else(|| missing(path))?;
+    let stopped = reconcile(engine, deps, path, generation).await;
+    for (key, value) in stopped.as_object().into_iter().flatten() {
+        out[key] = value.clone();
     }
-    match crate::automations::pause_for_channel(path).await {
-        Ok(paused) => out["pausedAutomations"] = json!(paused),
-        Err(e) => problems.push(unavailable(e)),
-    }
-    if !problems.is_empty() {
-        out["problems"] = json!(problems);
-    }
+    out["reconcile"] = reconcile_view(engine, deps, path).await;
     Ok(out)
 }
 
 /// Restores `path` whole. What archiving stopped stays stopped; the answer names it
 /// so the caller can offer Follow again and Resume.
 pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    let _turn = LIFECYCLE.lock().await;
     let mut out = engine.restore_channel(caller, path)?;
+    failures().remove(path);
     let users = crate::atoms::channel_users(path).await;
     out["unfollowed"] = json!(users.unfollowed);
     out["pausedRoutines"] = json!(users.paused_routines);
@@ -439,7 +530,9 @@ pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Ans
 
 /// Removes an archived channel for good.
 pub(crate) async fn delete(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    let _turn = LIFECYCLE.lock().await;
     let out = engine.delete_channel(caller, path)?;
+    failures().remove(path);
     forget(path).await;
     Ok(out)
 }
@@ -789,5 +882,97 @@ mod tests {
         assert!(!needs(&both).contains(&doomed.parse().unwrap()) && needs(&still).len() == 1);
         let reopened = Engine::open(&b.dir, owner()).unwrap();
         assert_eq!(reopened.lock().messages[&both.parse::<u64>().unwrap()].task.as_ref().unwrap().state, "ready", "it holds after a restart");
+    }
+
+    /// Stand-in stores: the channels something still uses, and whether a write fails.
+    #[derive(Default)]
+    struct Fake {
+        users: std::sync::Mutex<BTreeSet<String>>,
+        failing: std::sync::atomic::AtomicBool,
+        /// Runs after the stores are read and before the guarded write, as a Restore
+        /// from elsewhere could.
+        midway: std::sync::Mutex<Option<Box<dyn Fn() + Send>>>,
+    }
+
+    impl Fake {
+        fn using(paths: &[&str]) -> Self {
+            let fake = Fake::default();
+            fake.users.lock().unwrap().extend(paths.iter().map(|p| p.to_string()));
+            fake
+        }
+        fn uses(&self, path: &str) -> bool {
+            self.users.lock().unwrap().contains(path)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Dependents for Fake {
+        async fn in_use(&self, path: &str) -> bool {
+            self.uses(path)
+        }
+        async fn stop(&self, path: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> (Value, Vec<String>) {
+            if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+                return (json!({}), vec!["atoms.json: disk full".into()]);
+            }
+            if let Some(midway) = self.midway.lock().unwrap().take() {
+                midway();
+            }
+            if still() && self.users.lock().unwrap().remove(path) {
+                return (json!({ "unfollowed": [path] }), vec![]);
+            }
+            (json!({}), vec![])
+        }
+    }
+
+    #[test]
+    fn an_archive_cut_short_before_its_dependents_is_finished_by_the_sweep() {
+        let b = scratch::open();
+        b.say("rec-cut", "hi");
+        // The archive landed and the server went down before anything else ran.
+        b.engine.archive_channel(&b.user(), "rec-cut").unwrap();
+        let fake = Fake::using(&["rec-cut"]);
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-cut"))["state"], "pending");
+        block_on(reconcile_archived_with(&b.engine, &fake));
+        assert!(!fake.uses("rec-cut"));
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-cut")), Value::Null);
+    }
+
+    #[test]
+    fn a_failed_pass_shows_on_the_channel_and_the_sweep_retries_it() {
+        let b = scratch::open();
+        b.say("rec-fail", "hi");
+        let fake = Fake::using(&["rec-fail"]);
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        let out = block_on(archive_with(&b.engine, &fake, &b.user(), "rec-fail")).unwrap();
+        assert_eq!(out["reconcile"], json!({ "state": "failed", "detail": "atoms.json: disk full" }));
+        block_on(reconcile_archived_with(&b.engine, &fake));
+        assert!(fake.uses("rec-fail"), "still failing");
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(reconcile_archived_with(&b.engine, &fake));
+        assert!(!fake.uses("rec-fail"));
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-fail")), Value::Null);
+    }
+
+    #[test]
+    fn a_restore_overtaking_a_pass_leaves_its_dependents_alone() {
+        let b = scratch::open();
+        b.say("rec-race", "hi");
+        let fake = Fake::using(&["rec-race"]);
+        let engine = b.engine.clone();
+        let me = b.user();
+        *fake.midway.lock().unwrap() = Some(Box::new(move || {
+            engine.restore_channel(&me, "rec-race").unwrap();
+        }));
+        let out = block_on(archive_with(&b.engine, &fake, &b.user(), "rec-race")).unwrap();
+        assert!(fake.uses("rec-race"), "the write saw the Restore and changed nothing: {out}");
+        assert!(!b.engine.lock().archived("rec-race"));
+        // Archived again and restored straight after, the late sweep finds nothing to stop.
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        block_on(archive_with(&b.engine, &fake, &b.user(), "rec-race")).unwrap();
+        block_on(restore(&b.engine, &b.user(), "rec-race")).unwrap();
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(reconcile_archived_with(&b.engine, &fake));
+        assert!(fake.uses("rec-race"), "a live channel keeps what uses it");
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-race")), Value::Null);
     }
 }

@@ -111,6 +111,16 @@ and what uses it: Atoms following it, automations and routines it triggers.
   re-adds none of them; the Board page and the Atoms page offer Follow again
   (with the saved mode) and Resume. Following, resuming or saving a trigger on
   an archived channel is refused with "Restore it first".
+- **Stopping dependents is redone until it holds.** It runs after the
+  archive lands, so a crash or a failed store write could leave an Atom
+  following or an automation running. The log is the record of what to do:
+  the sweep (every 5s, and so after every restart) redoes it for any archived
+  channel something still uses (`reconcile_archived`). Each pass is for one
+  archiving, the index of its `channel.archived`, and every store write asks,
+  under its own lock, whether the channel still sits in that archiving; archive,
+  restore, delete and the sweep also take one lifecycle lock in turn. So a pass
+  a Restore overtook changes nothing. The archived bar and `carbon board
+  archive` say when work is pending or failed, with the reason.
 - **Removed for good after 30 days**, or at once with Delete now, which wants
   an archived channel (`409 channel_not_archived`) and a second confirm. The
   sweep runs `sweep_archives` every 5s: it expires what is due and retries any

@@ -392,8 +392,8 @@ fn channel_summary(data: &Value) -> String {
         let (lead, tail) = if restored { ("Still paused since it was archived", " Resume them from the Automations page, or an Atom's routine from its panel.") } else { ("Paused", "") };
         out.push_str(&format!("{lead}: {}.{tail}\n", paused.join(", ")));
     }
-    for problem in data["problems"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        out.push_str(&format!("Could not update what uses it: {problem}\n"));
+    if data["reconcile"]["state"] == "failed" {
+        out.push_str(&format!("Couldn't stop everything that uses it yet: {}. Carbon keeps trying.\n", str_of(&data["reconcile"], "detail")));
     }
     out
 }

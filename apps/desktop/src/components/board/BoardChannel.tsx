@@ -66,6 +66,13 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
   const feed = useBoardFeed(path);
   const thread = useBoardThread(threadId);
   const impact = useBoardChannelImpact(path);
+  const reconcile = impact.data?.reconcile;
+  // The server's sweep retries every 5s; read its progress at the same pace until it is done.
+  useEffect(() => {
+    if (!reconcile) return;
+    const timer = setInterval(() => impact.refresh(), 5000);
+    return () => clearInterval(timer);
+  }, [reconcile?.state, impact.refresh]);
   const [deleting, setDeleting] = useState<"archive" | "now">();
   const archived = channel.archived;
 
@@ -202,7 +209,7 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
     <BoardChannelView channel={channel} posts={posts} mentions={mentions} firstUnread={unread?.first}
       disabled={Boolean(archived)} notes={notes || undefined}
       onDelete={channel.atomId || archived ? undefined : () => setDeleting("archive")}
-      footer={archived && <ArchivedBar purgeAt={archived.purgeAt} onRestore={() => lifecycle("board_restore_channel")}
+      footer={archived && <ArchivedBar purgeAt={archived.purgeAt} reconcile={reconcile} onRestore={() => lifecycle("board_restore_channel")}
         onDeleteNow={() => setDeleting("now")} />}
       thread={threadPane} threadId={threadId} wakes={wakes} onOpenThread={(id) => { setMentionRequest(undefined); onThread(id); }}
       onWake={(id) => { setMentionRequest({ postId: id }); onThread(id); }} onLoadOlder={loadOlder}

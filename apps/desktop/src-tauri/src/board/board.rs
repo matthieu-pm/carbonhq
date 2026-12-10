@@ -141,6 +141,7 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
             for path in engine.sweep_archives() {
                 archive::forget(&path).await;
             }
+            archive::reconcile_archived(&engine).await;
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
