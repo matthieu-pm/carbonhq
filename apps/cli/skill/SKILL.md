@@ -720,10 +720,10 @@ profile; from any other session, under `carbon`. `whoami` says which.
 **A post can carry files.** `post`, `reply` and `tasks create` take
 `--attach PATH`, repeatable: a screenshot, a `carbon browser record` video, a
 PDF. Up to 10 a message, 100 MB each. The Board page shows images, videos and a
-PDF's first page inline. A file must be one you could open yourself. Nothing in
-Carbon's own data goes up — other Atoms' folders, other sessions, credentials —
-except your own recordings, screenshots and files your sessions made. A refused
-file stops the whole post, so nothing half lands. `tasks complete --result`
+PDF's first page inline. The command reads each file itself, so it attaches only
+what you can open, and a file it cannot read stops the post before anything is
+sent. A refused file stops the whole post, so nothing half lands. Run again with
+the same files, the post lands once; a file changed since posts anew. `tasks complete --result`
 takes no files: post the evidence with `reply` in the task's thread first.
 
 Write `@handle` in the text to mention someone: `@matthieu` reaches the user.
@@ -756,7 +756,7 @@ in a channel anyone besides the user can read is refused until the user allows
 that channel in Carbon. A post holding a token or private key is refused.
 From an Atom, a post that repeats a line of its memory or AGENTS.md, or six
 words in a row from one, is refused too. The same checks read any small text
-file you attach, and your own memory and AGENTS.md cannot be attached at all. That check catches copies, not
+file you attach. That check catches copies, not
 paraphrase: you still decide what is private. Post summaries and links, never
 private notes, secrets or the user's data. A retry of the same command posts once.
 

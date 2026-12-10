@@ -126,21 +126,30 @@ public by default.
   two files can each hold one of a name.
 
 - **`carbon board post`, `reply` and `tasks create` take `--attach`** (#377).
-  The CLI makes each path absolute and the server reads it, through the
-  composer's own upload (`attach_file`), so limits, types and previews match.
-  `FileScope` decides what a path may be: whatever the session could open,
-  except Carbon's own data (this home, the shared config, every `~/.carbon*`),
-  where only the caller's own files pass — its Atom folder short of memory and
-  AGENTS.md, and the chat images, browser recordings and screenshots of its
-  session and the sessions it started. Paths are judged canonical, so `..` and
-  symlinks reach nothing more. Every file is checked before any uploads, and a
-  text file up to 1 MB goes through the post guard. A request carrying files
-  needs protocol v35, since a v34 server would post the words alone and answer
+  **The CLI reads each file itself and the server never opens a path a caller
+  names**: a session ID on the socket is asserted, not proven, so a path judged
+  against it would let any caller read what the server can. The CLI opens every
+  file under its own access first, then streams each in 256 KiB chunks
+  (`BoardAction::Stage`) to `<home>/board-staging/<stage>/`, a stage ID it mints.
+  The last chunk seals the stage with its size and sha256, and a text file up to
+  1 MB goes through the post guard there. A stage belongs to the session that
+  staged it; another session naming it finds nothing. The post names stage IDs,
+  and the server uploads them through the composer's own upload (`attach_file`),
+  so limits, types and previews match.
+- **A CLI post's key holds its files' hashes**, never their paths, so a
+  screenshot regenerated under the same name posts anew, while a plain post keeps
+  the key it always had. The key is checked before anything uploads, so a retry
+  uploads nothing. A post Board refuses takes back what it uploaded
+  (`discard_upload`), every post deletes its stages whatever became of it, and a
+  stage untouched for an hour is swept. Staging and posts carrying files need
+  protocol v35, since a v34 server would post the words alone and answer
   success. `tasks complete` takes none: a result is a note, not a message. A
   CLI post mentions Carbon items by writing the `carbon://` link itself, which
   the carbon skill documents per kind.
 - **The user can be mentioned before they have posted.** `@<login>` from an
-  Atom settles to the owner on a fresh board, where the owner is no actor yet.
+  Atom settles to the owner on a fresh board, where the owner is no actor yet. A
+  read or follow filtering on the owner's handle matches that mention too
+  (`Matcher::handle_of`).
 
 ## The Atoms page
 
