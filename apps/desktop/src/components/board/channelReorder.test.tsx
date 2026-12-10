@@ -38,11 +38,12 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 let moveChannel: (move: ChannelMove) => Promise<unknown>;
+let opened: ReturnType<typeof vi.fn<(route: unknown) => void>>;
 
 function Harness() {
   const overview = useBoardOverview();
   moveChannel = overview.move;
-  return <BoardSidebar overview={overview.data} onOpen={() => {}} onCreate={() => {}} onMoveChannel={overview.move} />;
+  return <BoardSidebar overview={overview.data} onOpen={opened} onCreate={() => {}} onMoveChannel={overview.move} />;
 }
 
 const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 40)); });
@@ -58,6 +59,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   server = [channel("a"), channel("b"), channel("c"), channel("atoms/buildie", { atomId: "buildie" }), channel("old", { archived: { at: "", purgeAt: "" } })];
   queue = [];
+  opened = vi.fn<(route: unknown) => void>();
   moves = [];
   listeners = new Map();
   vi.mocked(listen).mockImplementation((async (name: string, handler: never) => {
@@ -267,6 +269,23 @@ describe("a drag's end", () => {
     expect(moves).toEqual([]);
   });
 
+  it("swallows the click of a release held past an Escape, and only that one", async () => {
+    await carry();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector(".board-drag-ghost")).toBeNull();
+    // The button stays down a while before it comes up over the row.
+    await settle();
+    await act(async () => {
+      row("a").dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 50, clientY: 5 }));
+      row("a").click();
+    });
+    expect(opened).not.toHaveBeenCalled();
+    expect(moves).toEqual([]);
+    await settle();
+    await act(async () => row("a").click());
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
   it("clears the gesture when the sidebar unmounts mid-drag", async () => {
     await carry();
     expect(document.body.classList.contains("session-drag")).toBe(true);
@@ -318,6 +337,16 @@ describe("overlapping moves", () => {
     await answer({ path: "a", before: null }, failed);
     expect(shown()).toBe("b a c d");
     await answer({ path: "a", before: "c" });
+    await settle();
+    expect(shown()).toBe("b a c d");
+  });
+
+  it("keeps a later move of the same row when the first is refused after it lands", async () => {
+    await send({ path: "a", before: null });
+    await send({ path: "a", before: "c" });
+    await answer({ path: "a", before: "c" });
+    expect(shown()).toBe("b a c d");
+    await answer({ path: "a", before: null }, failed);
     await settle();
     expect(shown()).toBe("b a c d");
   });

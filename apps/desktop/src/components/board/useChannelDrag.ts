@@ -87,7 +87,9 @@ export function useChannelDrag({ channels, list, onDrop }: {
       update();
     };
 
-    const finish = (drop: boolean) => {
+    /// `released`: the button is already up. Escape and a lost capture end the
+    /// drag with it still down.
+    const finish = (drop: boolean, released = drop) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -98,10 +100,22 @@ export function useChannelDrag({ channels, list, onDrop }: {
       cancelAnimationFrame(frame);
       if (el.hasPointerCapture?.(pointerId)) el.releasePointerCapture(pointerId);
       document.body.classList.remove("session-drag");
-      // The click after a captured release would open the channel just dropped.
+      // The click after the release would open the channel just carried, so it
+      // is swallowed until that release, however long the button stays down
+      // after an Escape. A new press means the release never came.
       const swallow = (c: Event) => c.stopPropagation();
       el.addEventListener("click", swallow, { capture: true });
-      setTimeout(() => el.removeEventListener("click", swallow, { capture: true }), 0);
+      const stop = () => el.removeEventListener("click", swallow, { capture: true });
+      if (released) setTimeout(stop, 0);
+      else {
+        const end = (ev: PointerEvent) => {
+          if (ev.type !== "pointerdown" && ev.pointerId !== pointerId) return;
+          for (const type of ["pointerup", "pointercancel", "pointerdown"] as const) window.removeEventListener(type, end, true);
+          if (ev.type === "pointerdown") stop();
+          else setTimeout(stop, 0);
+        };
+        for (const type of ["pointerup", "pointercancel", "pointerdown"] as const) window.addEventListener(type, end, true);
+      }
       setDrag(null);
       if (drop && target?.line) onDrop(target.move);
     };
@@ -116,7 +130,7 @@ export function useChannelDrag({ channels, list, onDrop }: {
     // ends the gesture with no drop. Our own release in `finish` comes after
     // this listener is removed.
     const lost = () => finish(false);
-    const cancel = (ev: PointerEvent) => ev.pointerId === pointerId && finish(false);
+    const cancel = (ev: PointerEvent) => ev.pointerId === pointerId && finish(false, true);
     const escape = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape" || !live) return;
       ev.preventDefault();
