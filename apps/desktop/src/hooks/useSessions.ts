@@ -1196,14 +1196,21 @@ const handleSendMsg = async (
       // The prompt is held, and the queue draws its own pending row — so the
       // provisional would be that sentence on screen twice.
       dropProvisional(sessionId, provisional);
-      setQueuedBySession((prev) => ({
-        ...prev,
-        // By id: the server's `queue_changed` usually lands before this reply.
-        [sessionId]: [
-          ...(prev[sessionId] ?? []).filter((q) => q.message.id !== queued.id),
-          { message: queued, attachments, annotations },
-        ],
-      }));
+      setQueuedBySession((prev) => {
+        // The server's `queue_changed` usually lands before this reply and
+        // already has the row in the server's order, so it is filled in place.
+        // Otherwise it goes where the server's `hold` puts it: a steer behind
+        // the steers at the front, anything else at the back.
+        const rows = [...(prev[sessionId] ?? [])];
+        const at = rows.findIndex((q) => q.message.id === queued.id);
+        if (at >= 0) rows[at] = { ...rows[at], attachments, annotations };
+        else {
+          const firstQueued = rows.findIndex((q) => !q.message.steer);
+          const to = queued.steer && firstQueued >= 0 ? firstQueued : rows.length;
+          rows.splice(to, 0, { message: queued, attachments, annotations });
+        }
+        return { ...prev, [sessionId]: rows };
+      });
       applySentIssues();
       return true;
     }
@@ -1296,6 +1303,7 @@ const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null, overri
 const sendCanvasMessage = async (
   file: CanvasFile, id: string, draft: boolean, message: string, attachments: Attachment[],
   replaceDeleted?: () => string, annotations: PendingAnnotation[] = [], override: CanvasPick = {},
+  delivery?: PromptDelivery,
 ) => {
   const project = file.project;
   const server = serverOfPath(project);
@@ -1313,7 +1321,7 @@ const sendCanvasMessage = async (
     harness, modelId, effort, permissionMode, fast,
     projectPath: project, useWorktree: !item && prefs.useWorktree, branch: item?.branch ?? null,
   };
-  if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations)) {
+  if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations, file, delivery)) {
     throw Error("Could not send the canvas message.");
   }
 };
@@ -2337,7 +2345,7 @@ useEffect(() => {
 
             // A prompt going out is the other start of a blank stretch, and
             // the only one on fx: it mints `model_request_started` with the
-            // *first update it gets back*, so a queue flushed by Send now
+            // *first update it gets back*, so a queue flushed by a steer's stop
             // leaves the turn open and the screen dead until the model speaks.
             // `handleSendMsg` writes the wait optimistically for a prompt the
             // reader sent from the composer; this covers one the backend hands

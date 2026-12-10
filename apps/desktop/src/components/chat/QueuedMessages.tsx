@@ -124,7 +124,8 @@ export default function QueuedMessages({
                 under the newest, because Esc takes that one back and a hint on
                 every row would promise each of them a key that reaches one. A
                 steer already asked for waits on the stop it sent, so it says so
-                instead of offering itself again. */}
+                instead of offering itself again, and offers no Esc: the stop has
+                gone out, and taking the prompt back would not take it back. */}
             <span className="flex items-center gap-1.5 pr-1 text-ui text-muted-foreground/60">
               {message.steer ? (
                 <span>Steering — stopping this turn</span>
@@ -139,9 +140,9 @@ export default function QueuedMessages({
                   </button>
                 )
               )}
-              {i === messages.length - 1 && (
+              {i === messages.length - 1 && !message.steer && (
                 <>
-                  {(message.steer || onSteer) && <span aria-hidden>·</span>}
+                  {onSteer && <span aria-hidden>·</span>}
                   <span>Esc to cancel</span>
                 </>
               )}

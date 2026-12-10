@@ -531,7 +531,7 @@ async fn close_unanswered_stop(
 
     // Checked and closed under one lock. Released between the two, the read
     // loop could end this turn and open the next, which this would then close.
-    let (closed, next) = {
+    let (closed, next, reserved) = {
         let mut tracker = status.lock().await;
         if !tracker.turn_in_flight() || tracker.epoch() != epoch {
             return;
@@ -545,8 +545,14 @@ async fn close_unanswered_stop(
             closing_turn("aborted", None),
         );
         tracker.note_main_event(&closed.payload);
-        let next = tracker.on_event(&closed.payload);
-        (closed, next)
+        let mut next = tracker.on_event(&closed.payload);
+        // Reserved under the same lock, as `ingest_event` does at any turn's
+        // end, or a prompt queued behind this turn waits for one never coming.
+        let reserved = !s.queued.lock().await.is_empty();
+        if reserved {
+            next = tracker.on_send().or(next);
+        }
+        (closed, next, reserved)
     };
     if let Some(next) = next {
         publish_status(session_id, next, app).await;
@@ -561,7 +567,7 @@ async fn close_unanswered_stop(
         flush_seq: &s.seq,
         flush_transport: &s.stdin,
     };
-    ingest_event(&ctx, closed, app, false).await;
+    ingest_event(&ctx, closed, app, Tracking::Caller { reserved }).await;
 }
 
 /// What a child that exited leaves behind: its background tasks, which died
@@ -1500,8 +1506,12 @@ impl SessionManager {
                 {
                     // fx and ACP refuse a second prompt mid-turn, so a steer
                     // there is a stop; the turn it ends hands this prompt over.
+                    // A failed stop is logged, not returned: the prompt is held
+                    // and drawn already, and goes out at the turn's end anyway.
                     if steer {
-                        s.interrupt().await?;
+                        if let Err(err) = s.interrupt().await {
+                            eprintln!("[steer stop err] {err:#}");
+                        }
                     }
                     return Ok(SendOutcome {
                         snapshot: None,
@@ -2594,7 +2604,7 @@ pub struct Session {
     pub status: Arc<Mutex<StatusTracker>>,
     /// Permission requests the mapper has registered and nobody has answered.
     pub pending_permissions: PendingPermissions,
-    /// Prompts typed during a running turn, waiting for the next boundary.
+    /// Prompts typed during a running turn, waiting for its end.
     /// Shared with the stdout task, which is what flushes them.
     pub queued: QueuedMessages,
 }
@@ -2976,16 +2986,34 @@ impl Session {
                 hold(&mut held, message);
                 None
             } else {
-                Some(message)
+                Some((at, message))
             }
         };
         publish_queue(&self.id, &self.queued, app).await;
 
         match taken {
-            None => self.interrupt().await?,
-            Some(m) => {
-                self.steer(&m.text, &m.attachment_paths, &m.issues, &m.mcp_servers, m.canvas_target.as_deref(), &m.annotations, m.from, app)
-                    .await?
+            // Logged, for `send_msg`'s reason: the steer is held and drawn, and
+            // the turn's end hands it over whether or not the stop landed.
+            None => {
+                if let Err(err) = self.interrupt().await {
+                    eprintln!("[steer stop err] {err:#}");
+                }
+            }
+            Some((at, m)) => {
+                let sent = self
+                    .steer(&m.text, &m.attachment_paths, &m.issues, &m.mcp_servers, m.canvas_target.as_deref(), &m.annotations, m.from.clone(), app)
+                    .await;
+                // `steer` errs only where nothing was logged yet — an
+                // attachment or a skill that could not be prepared — so the
+                // prompt goes back where it was rather than vanishing.
+                if let Err(err) = sent {
+                    let mut held = self.queued.lock().await;
+                    let at = at.min(held.len());
+                    held.insert(at, m);
+                    drop(held);
+                    publish_queue(&self.id, &self.queued, app).await;
+                    return Err(err);
+                }
             }
         }
         Ok(true)
@@ -3955,13 +3983,21 @@ async fn follow_branch(ctx: &Ingest<'_>, app: &Sink) {
 /// drift, and the drift would be silent — a second harness whose deltas were
 /// persisted looks exactly like one whose logs are simply larger.
 pub async fn ingest(ctx: &Ingest<'_>, agent_event: AgentEvent, app: &Sink) {
-    ingest_event(ctx, agent_event, app, true).await
+    ingest_event(ctx, agent_event, app, Tracking::Here).await
 }
 
-/// [`ingest`], with `tracked` false for an event whose status change the
-/// caller already made under its own lock — Stop's close, which has to check
-/// and close the turn in one step.
-async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink, tracked: bool) {
+/// Who moves the status tracker for an event [`ingest_event`] is handed.
+enum Tracking {
+    /// `ingest_event`, and it reserves the next turn itself.
+    Here,
+    /// The caller, under its own lock — Stop's close, which has to check and
+    /// close the turn in one step. `reserved` says it reserved the next turn
+    /// for a held prompt there too, which the flush then hands over.
+    Caller { reserved: bool },
+}
+
+/// [`ingest`], for a caller that may already have moved the tracker itself.
+async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink, tracking: Tracking) {
     // Filled here rather than in the mapper because only the session layer
     // knows the cwd. Freezing the tree id onto the closing event is what
     // stops an idle session's diff from absorbing everything that later
@@ -4031,8 +4067,8 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     let (next_status, reserved, limit_reset, canvas_use) = {
         let mut tracker = ctx.status.lock().await;
         let canvas_use = tracker.canvases.observe(&agent_event);
-        if !tracked {
-            (None, false, None, canvas_use)
+        if let Tracking::Caller { reserved } = tracking {
+            (None, reserved, None, canvas_use)
         } else {
             let before = tracker.status();
             if agent_event.subagent.is_none() {
@@ -4158,7 +4194,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     // Delivering a prompt there means `turn/start`, which waits for a response
     // that only the read loop can deliver — so awaiting it here is the reader
     // waiting on itself, and the session stops dead. Reachable, not theoretical:
-    // type while Codex is working and the next tool boundary hangs the session.
+    // a queued prompt flushed here would hang the session at the turn's end.
     //
     // Spawned rather than made fire-and-forget so the send still reports its own
     // failure. Ordering is unaffected — the queue was drained under one lock, and
@@ -4477,7 +4513,22 @@ pub async fn flush_queued(
 
         if !texts.is_empty() {
             match transport.open_turn(&texts.join("\n\n"), &[]).await {
-                Some(Ok(())) => delivered = true,
+                Some(Ok(())) => {
+                    delivered = true;
+                    // A steer sent while this flush was preparing found the
+                    // reserved turn in flight and stopped nothing, since no
+                    // prompt was open yet. The turn it meant is this one.
+                    if queued.lock().await.first().is_some_and(|m| m.steer) {
+                        let stopped = match transport {
+                            Transport::Fx(fx) => crate::harness::fx::cancel(fx),
+                            Transport::Acp(acp) => crate::harness::agents::cancel(acp),
+                            _ => Ok(()),
+                        };
+                        if let Err(err) = stopped {
+                            eprintln!("[steer stop err] {err:#}");
+                        }
+                    }
+                }
                 Some(Err(err)) => {
                     eprintln!("[queued flush err] {err}");
                     report_send_failure(session_id, harness, &err.to_string(), seq, app).await;

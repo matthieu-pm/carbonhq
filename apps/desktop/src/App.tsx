@@ -3341,7 +3341,7 @@ function App() {
     });
   };
   const canvasSending = useRef(new Set<string>());
-  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = [], annotations: PendingAnnotation[] = []) => {
+  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = [], annotations: PendingAnnotation[] = [], delivery?: PromptDelivery) => {
     if (!canvasFile || !canvasTab || !canvasDock) throw Error("Open a canvas conversation first.");
     const { id, draft } = canvasTab;
     if (canvasSending.current.has(id)) throw Error("Another message is being sent to this conversation.");
@@ -3356,7 +3356,7 @@ function App() {
       const server = serverOfPath(canvasFile.project);
       const attachments = capture ? [await invoke<Attachment>("canvas_snapshot", { png: await capture() }, server), ...pinned] : pinned;
       canvasDock.setOpen(true);
-      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id]);
+      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id], delivery);
       // The session's own record carries the picks from here.
       setCanvasChatPicks(({ [id]: _, [destination]: __, ...rest }) => rest);
       canvasDock.sent(destination);
@@ -3506,7 +3506,7 @@ function App() {
       modelTakesImages={canvasModel.model?.acceptsImages ?? true}
       issueTrackers={integrations.connected}
       busy={paneState(canvasDock.active).busy}
-      send={(text, attachments, annotations) => sendFromCanvas(text, undefined, attachments, annotations)}
+      send={(text, attachments, annotations, delivery) => sendFromCanvas(text, undefined, attachments, annotations, delivery)}
       onStop={() => invoke("interrupt_session", { sessionId: canvasDock.active }, serverOfPath(canvasFile.project))}
       onOpenInTasks={canvasTab.draft ? undefined : () => goToSession(() => void handleSelectSessionIndexItem(canvasTab.id))}
       dictation={dictationServer === LOCAL && dictateControl}

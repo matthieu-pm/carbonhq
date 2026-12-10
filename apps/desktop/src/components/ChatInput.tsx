@@ -1263,7 +1263,8 @@ export default function ChatInput({
                     // The queue chord holds the prompt for after the turn. Read
                     // here rather than bound on the document, since every mounted
                     // composer would answer one there. Idle, it simply sends.
-                    const pressed = !e.nativeEvent.isComposing && chordFromKey(e);
+                    // Not while a picker is open: half a `/` or `@` is no prompt.
+                    const pressed = !e.nativeEvent.isComposing && !(menuOpen && rowCount > 0) && chordFromKey(e);
                     if (pressed && queueChord && sameChord(pressed, queueChord)) {
                       e.preventDefault();
                       e.stopPropagation();

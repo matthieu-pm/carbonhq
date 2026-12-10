@@ -40,7 +40,7 @@ import {
   type CanvasChatDock,
   type CanvasPick,
 } from "@/lib/canvasChat";
-import type { ApprovalPolicy, Attachment, Effort, Harness, Model, ModelId, SessionIndexItem } from "@/types/events";
+import type { ApprovalPolicy, Attachment, Effort, Harness, Model, ModelId, PromptDelivery, SessionIndexItem } from "@/types/events";
 
 /// A conversation's place is fixed once it exists, and a canvas has no branch to
 /// pick, so the row's project, branch and worktree controls never render. Their
@@ -94,7 +94,7 @@ export function CanvasComposer({
   cwd: string;
   issueTrackers: Connected;
   busy: boolean;
-  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => Promise<string>;
+  send: (text: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery?: PromptDelivery) => Promise<string>;
   onStop: () => Promise<void>;
   /// Opens the active conversation in Tasks. Absent until it has been sent to.
   onOpenInTasks?: () => void;
@@ -235,12 +235,12 @@ export function CanvasComposer({
     </>
   );
 
-  async function sendMessage(message: string, annotations: PendingAnnotation[]) {
+  async function sendMessage(message: string, annotations: PendingAnnotation[], delivery?: PromptDelivery) {
     const draft = readDraft(key);
     try {
       setSending(prev => ({ ...prev, [key]: true }));
       setError("");
-      await sendWithAttachments(key, async attachments => { await send(message, attachments, annotations); });
+      await sendWithAttachments(key, async attachments => { await send(message, attachments, annotations, delivery); });
     } catch (e) {
       const next = readDraft(key);
       writeDraft(key, [draft, next].filter(Boolean).join("\n"));
@@ -292,10 +292,10 @@ export function CanvasComposer({
       <ChatInput floating sessionId={active.id} draftKey={key} canvasInputRef={registerCanvasComposer}
         cwd={cwd} sessions={items} commands={commands} commandsLoading={loading} mcpServers={mcpServers}
         issueTrackers={issueTrackers} issuesConnected={issueTrackers.linear || issueTrackers.github}
-        placeholder={busy ? "Queue a follow-up…" : "Ask about this canvas…"}
+        placeholder={busy ? "Steer this turn…" : "Ask about this canvas…"}
         held={sending[key] ? "Sending message…" : null}
         busy={busy} modelTakesImages={modelTakesImages}
-        onSend={(text, _pins, annotations) => void sendMessage(text, annotations)} onStop={() => void onStop().catch(e => setError(String(e)))}
+        onSend={(text, _pins, annotations, delivery) => void sendMessage(text, annotations, delivery)} onStop={() => void onStop().catch(e => setError(String(e)))}
         dictating={dictating} dictation={dictation} onCancelRecording={onCancelRecording}
         error={errors[key] || appError} onDismissError={() => errors[key] ? setError("") : onDismissAppError()}
         toolbar={<ComposerToolbar
