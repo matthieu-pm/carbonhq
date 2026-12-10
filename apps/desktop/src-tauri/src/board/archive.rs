@@ -373,10 +373,6 @@ async fn atom_owning(path: &str) -> Option<crate::atoms::board::Named> {
     crate::atoms::board::owner_of(path).await.ok().flatten()
 }
 
-fn engine() -> Answer<std::sync::Arc<Engine>> {
-    super::engine().ok_or_else(|| BoardError::new(503, "unavailable", "Carbon Board is unavailable. Check the Carbon server log."))
-}
-
 /// Automations triggered by `path`: the enabled ones, and the ones its archiving paused.
 async fn automations_on(path: &str) -> (Vec<crate::automations::ChannelUser>, Vec<crate::automations::ChannelUser>) {
     let all: Vec<_> = crate::automations::board_triggered().await.into_iter().filter(|a| a.channel == path).collect();
@@ -609,12 +605,26 @@ async fn assign_with<T>(engine: &Engine, path: &str, record: impl std::future::F
     record.await
 }
 
-/// Archives an Atom's channel as its Atom is deleted.
-pub(crate) async fn archive_as_owner(path: &str) -> Answer<Value> {
-    let engine = engine()?;
-    archive_with(&engine, &Stores, &Caller::new(engine.owner.clone(), None), path).await
+/// Runs an Atom's removal from the roster and archives the channel its removed row held,
+/// as the owner, in one lifecycle turn shared with [`assign_channel`]. A failed archive
+/// is logged: the Atom is gone by then, and its channel stays for the owner to archive.
+pub(crate) async fn retire_atom_channel(engine: Option<&Engine>, remove: impl std::future::Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<()> {
+    retire_with(engine, &Stores, remove).await
 }
 
+async fn retire_with(engine: Option<&Engine>, deps: &dyn Dependents, remove: impl std::future::Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<()> {
+    let _turn = LIFECYCLE.lock().await;
+    let Some(channel) = remove.await? else { return Ok(()) };
+    let Some(engine) = engine else { return Ok(()) };
+    let owner = Caller::new(engine.owner.clone(), None);
+    if let Err(e) = archive_in_turn(engine, deps, &owner, &channel).await {
+        eprintln!("[board] archiving {channel} for a deleted Atom: {}", e.message);
+    }
+    Ok(())
+}
+
+/// An archive with no owner check: what an archiving that skipped it would leave, for tests.
+#[cfg(test)]
 async fn archive_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     let _turn = LIFECYCLE.lock().await;
     archive_in_turn(engine, deps, caller, path).await
@@ -1310,13 +1320,21 @@ mod tests {
         assert!(!b.engine.lock().archived("atoms/vega"));
     }
 
+    /// Takes `name`'s row off the stand-in roster and answers the channel it held.
+    fn take_row(fake: &Fake, name: &str) -> Option<String> {
+        let mut owners = fake.owners.lock().unwrap();
+        let channel = owners.iter().find(|(_, n)| n.as_str() == name).map(|(c, _)| c.clone())?;
+        owners.remove(&channel);
+        Some(channel)
+    }
+
     #[test]
     fn a_deleted_atoms_channel_still_archives_and_expires() {
         let b = scratch::open();
         b.say("atoms/lyra", "hi");
-        // Lyra's removal takes it off the roster first, then archives its channel as the owner.
         let fake = Fake::default();
-        block_on(archive_with(&b.engine, &fake, &Caller::new(owner(), None), "atoms/lyra")).unwrap();
+        fake.owners.lock().unwrap().insert("atoms/lyra".into(), "Lyra".into());
+        block_on(retire_with(Some(&b.engine), &fake, async { Ok(take_row(&fake, "Lyra")) })).unwrap();
         assert!(b.engine.lock().archived("atoms/lyra"));
         let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
         assert_eq!(block_on(sweep_with(&b.engine, &fake, due)), ["atoms/lyra"]);
@@ -1390,6 +1408,84 @@ mod tests {
         assigning.await.unwrap().unwrap();
         assert_eq!(archiving.await.unwrap().unwrap_err().code, "atom_channel");
         assert!(!b.engine.lock().archived("atoms/vega"));
+    }
+
+    #[tokio::test]
+    async fn a_removal_queued_behind_a_channel_move_archives_the_channel_the_atom_ended_on() {
+        let b = scratch::open();
+        b.say("atoms/nova", "hi");
+        b.say("atoms/nova-2", "hi");
+        let fake = std::sync::Arc::new(Fake::default());
+        fake.owners.lock().unwrap().insert("atoms/nova".into(), "Nova".into());
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finish_rx) = tokio::sync::oneshot::channel::<()>();
+        // Provisioning moves Nova to a new channel, and is saving it.
+        let assigning = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move {
+                assign_with(&engine, "atoms/nova-2", async {
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    fake.owners.lock().unwrap().remove("atoms/nova");
+                    own(&fake, "atoms/nova-2", "Nova").await
+                })
+                .await
+            }
+        });
+        started.await.unwrap();
+        let removing = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move { retire_with(Some(&engine), fake.as_ref(), async { Ok(take_row(&fake, "Nova")) }).await }
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(fake.owners.lock().unwrap().contains_key("atoms/nova"), "the removal waits for the move's turn");
+        finish.send(()).unwrap();
+        assigning.await.unwrap().unwrap();
+        removing.await.unwrap().unwrap();
+        assert!(fake.owners.lock().unwrap().is_empty());
+        let state = b.engine.lock();
+        assert!(state.archived("atoms/nova-2"), "the channel Nova ended on goes with it");
+        assert!(!state.archived("atoms/nova"), "the one it had left is not Nova's to take");
+    }
+
+    #[tokio::test]
+    async fn an_atom_recreated_while_its_namesake_is_removed_gets_no_archived_channel() {
+        let b = scratch::open();
+        b.say("atoms/nova", "hi");
+        let fake = std::sync::Arc::new(Fake::default());
+        fake.owners.lock().unwrap().insert("atoms/nova".into(), "Nova".into());
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finish_rx) = tokio::sync::oneshot::channel::<()>();
+        // Nova's removal has taken it off the roster and not yet archived its channel.
+        let removing = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move {
+                retire_with(Some(&engine), fake.as_ref(), async {
+                    let channel = take_row(&fake, "Nova");
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    Ok(channel)
+                })
+                .await
+            }
+        });
+        started.await.unwrap();
+        // A new Nova is provisioned onto the path the old one just left.
+        let assigning = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move { assign_with(&engine, "atoms/nova", own(&fake, "atoms/nova", "Nova")).await }
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(fake.owners.lock().unwrap().is_empty(), "the new Nova waits for the removal's turn");
+        finish.send(()).unwrap();
+        removing.await.unwrap().unwrap();
+        assert!(assigning.await.unwrap().unwrap_err().to_string().contains("archived on Board"), "so it tries the next name");
+        assert!(b.engine.lock().archived("atoms/nova"), "the old Nova's channel went with it");
+        assert!(fake.owners.lock().unwrap().is_empty(), "and no live Atom owns it");
     }
 
     #[test]

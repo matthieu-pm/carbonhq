@@ -1138,27 +1138,30 @@ pub(crate) async fn set_look(id: String, look: String) -> Result<(), Fail> {
 pub(crate) async fn delete(id: String) -> Result<(), Fail> {
     let service = service()?;
     let atom = service.atom(&id).await?;
-    let channel = board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned);
     // First, or the delete takes every hidden session it started with it.
     store::detach_children(&atom.session_id).await?;
     session::manager().delete(&atom.session_id).await?;
-    service
-        .update(|s| {
-            s.atoms.retain(|a| a.id != id);
-            Ok(())
-        })
-        .await?;
-    let folder = service.folder(&atom.id);
+    remove_atom(service, crate::board::engine().as_deref(), &id).await?;
+    Ok(())
+}
+
+/// Takes the Atom off the roster and archives the channel its removed row held, in one
+/// lifecycle turn: a copy read earlier could name a channel provisioning has since
+/// moved, and a gap after the removal could let provisioning hand the channel to
+/// another Atom first. The folder and roster file are tidied after, so a failure there
+/// can't skip the archive.
+async fn remove_atom(service: &Service, engine: Option<&crate::board::engine::Engine>, id: &str) -> Result<()> {
+    let remove = service.update(|s| {
+        let at = s.atoms.iter().position(|a| a.id == id).context("That Atom no longer exists.")?;
+        let atom = s.atoms.remove(at);
+        Ok(board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned))
+    });
+    crate::board::archive::retire_atom_channel(engine, remove).await?;
+    let folder = service.folder(id);
     if folder.starts_with(service.root()) {
         let _ = tokio::fs::remove_dir_all(folder).await;
     }
-    write_roster(service).await?;
-    if let Some(channel) = channel {
-        if let Err(e) = crate::board::archive::archive_as_owner(&channel).await {
-            eprintln!("[atoms] archiving {channel}: {e:#}");
-        }
-    }
-    Ok(())
+    write_roster(service).await
 }
 
 /// One Atom or routine named in a channel's delete confirm.
@@ -1750,6 +1753,21 @@ mod tests {
         let home = std::env::temp_dir().join(format!("carbon-atoms-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&home).unwrap();
         Box::leak(Box::new(Service { home, state: Mutex::new(state), sink: Sink::new(|_, _| {}), running: Default::default() }))
+    }
+
+    #[tokio::test]
+    async fn a_roster_file_that_wont_write_after_a_removal_still_leaves_the_channel_archived() {
+        let b = crate::board::scratch::open();
+        b.say("atoms/nova", "hi");
+        let mut state = roster(&[("nova", false)]);
+        state.atoms[0].board.channel = Some("atoms/nova".into());
+        state.atoms[0].board.on = Some(board::ON.into());
+        let service = store(state);
+        // A directory where roster.md goes, so its write fails.
+        std::fs::create_dir_all(service.root().join("roster.md")).unwrap();
+        assert!(remove_atom(service, Some(&b.engine), "nova").await.is_err(), "the refresh still reports its failure");
+        assert!(service.state.lock().await.atoms.is_empty());
+        assert!(crate::board::archive::refuse_archived_in(Some(&b.engine), "atoms/nova").is_err(), "the removal had landed, and its channel with it");
     }
 
     /// A follow and a routine save queued on the store while the channel is archived and

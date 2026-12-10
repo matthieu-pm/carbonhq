@@ -159,8 +159,12 @@ and what uses it: Atoms following it, automations and routines it triggers.
   included, get 403 before anything is looked up. So does an owner token
   narrowed by `x-board-can` without `manage` on that channel (`read` for the
   impact read): the scope binds the owner too. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
-  and the page offers no Delete for it: deleting the Atom archives it, after
-  taking it off the roster. Delete now and expiry check again and leave a live
+  and the page offers no Delete for it: deleting the Atom archives it. The
+  removal from the roster and that archive share one lifecycle turn
+  (`archive::retire_atom_channel`), and the channel is read from the row
+  actually removed, so provisioning can neither move it first nor hand it to a
+  new Atom in between. The roster file is rewritten after, and its failure
+  can't skip the archive. Delete now and expiry check again and leave a live
   Atom's channel archived for the owner to restore. All three answer
   `503 owner_unknown` while the Atoms store hasn't loaded
   (`atoms::board::owner_of`), since an unread roster is not an empty one.
