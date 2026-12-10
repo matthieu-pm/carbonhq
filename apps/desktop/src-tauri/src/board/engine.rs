@@ -1296,6 +1296,9 @@ impl Engine {
             return false;
         }
         let state = self.lock();
+        if state.archived(path) {
+            return false;
+        }
         let guests = guests(&state);
         if self.held_by_others(&state, path, &guests).is_some() {
             return false;
