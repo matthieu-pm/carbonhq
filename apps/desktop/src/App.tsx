@@ -146,7 +146,7 @@ import type { Inventory as AutomationInventory } from "@/components/automations/
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
+import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, newTabToAtom, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
 import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
@@ -1541,6 +1541,12 @@ function App() {
     return undefined;
   };
   const pickAtom = (id: string, click?: AtomsClick) => goAtoms({ kind: "atom", atomId: id }, click);
+  /// A New tab's card or URL moving its tab on to the Atom (`newTabToAtom`).
+  const newTabOnToAtom = (id: string, click = atomsClick()) => {
+    if (click.newTab) return pickAtom(id, click);
+    if (click.tab === readAtomsTabs().active) clearBoardSelection();
+    editAtomsTabs((s) => newTabToAtom(s, id, click.tab));
+  };
   /// The Atom a view belongs to: its own, or the one that started its task.
   const atomOfView = (view: AtomsView) =>
     view.kind === "atom" || view.kind === "new" ? view.atomId : view.kind === "task" ? view.atomId ?? ownerAtom(view.sessionId)?.id : undefined;
@@ -4126,7 +4132,7 @@ function App() {
       (view, lit) => {
         if (atom) {
           atomDocks.change(atom, (dock) => ({ ...dock, main: view }));
-          pickAtom(atom.id, click);
+          newTabOnToAtom(atom.id, click);
           return;
         }
         // The Board's tools are every Board tab's: lit only in the tab on screen.
@@ -4138,9 +4144,9 @@ function App() {
     ? [{ tool: "page", open: newDocFromNewTab(false) }, { tool: "slides", open: newDocFromNewTab(true) }]
     : [];
   const atomsNewTabTools: NewTabAction[] = newTabAtom ? [
-    { tool: "terminal", open: () => { pickAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
+    { tool: "terminal", open: () => { newTabOnToAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
     { tool: "browser", open: () => {
-      pickAtom(newTabAtom.id);
+      newTabOnToAtom(newTabAtom.id);
       setPendingTab(newTabAtom.sessionId, true);
       atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
     } },
@@ -4151,7 +4157,7 @@ function App() {
   ];
   const openNewTabUrl = (url: string) => {
     if (newTabAtom) {
-      pickAtom(newTabAtom.id);
+      newTabOnToAtom(newTabAtom.id);
       setPendingTab(newTabAtom.sessionId, true);
       atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
       void openInBrowser(newTabAtom.sessionId, url, true).catch(() => undefined);

@@ -154,6 +154,19 @@ export function tabShowing(state: AtomsTabsState, view: AtomsView): AtomsTab | n
   return state.tabs.find((t) => viewKey(viewOf(t)) === key) ?? null;
 }
 
+/// A New tab (`tabId`) moving on to its Atom's chat. An Atom's tools are the
+/// Atom's, not a tab's, so where another tab already shows that chat the New
+/// tab closes into it, as a browser's "switch to tab" does; otherwise it
+/// moves on in place, keeping Back. A New tab no longer lit closes without
+/// lighting anything.
+export function newTabToAtom(state: AtomsTabsState, atomId: string, tabId = state.active): AtomsTabsState {
+  const view: AtomsView = { kind: "atom", atomId };
+  const open = state.tabs.find((t) => t.id !== tabId && viewKey(viewOf(t)) === viewKey(view));
+  if (!open || !state.tabs.some((t) => t.id === tabId)) return navigate(state, view, tabId);
+  const tabs = state.tabs.filter((t) => t.id !== tabId);
+  return { tabs, active: state.active === tabId ? open.id : state.active };
+}
+
 /// A click on the Atoms page, read while it is handled: whether it asked for a
 /// new tab, which tab it was made in and what that tab showed (`viewKey`).
 /// Taken before anything async, so a link resolved later still lands where it
