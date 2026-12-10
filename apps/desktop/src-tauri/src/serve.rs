@@ -1510,6 +1510,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_ask_plan(session_id: String) => ok(crate::atoms::asks::board_ask_plan(&session_id));
         board_retry_task(id: String) => crate::board::board_retry_task(id).await;
         atom_list() => crate::atoms::list().await;
+        atom_shared_sync(request: crate::atoms::shared::Request) => crate::atoms::shared::request(request).await;
         atom_own_channel(name: String) => crate::atoms::own_channel(name).await;
         atom_create(name: Option<String>, look: Option<String>, harness: crate::harness::Harness, follows: Option<Vec<crate::atoms::NewFollow>>) => crate::atoms::create(name, look, harness, follows).await;
         atom_rename(id: String, name: String) => crate::atoms::rename(id, name).await;

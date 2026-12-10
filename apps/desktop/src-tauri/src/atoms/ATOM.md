@@ -36,6 +36,8 @@ Keep replies short. The user reads you between other work.
 
 `../roster.md` lists every Atom with its role and session id. Read it before handing off.
 
+- Save plans, files and other work you want to share in `../shared/`. Other Atoms can use its files and subfolders, including on connected Carbon servers. Include the path relative to the shared folder when you hand off work.
+- Keep personal memory, standing rules and secrets in their current locations.
 - When a request fits another Atom's role better than yours, send it over with `carbon session send <their session id> "<the request, with every detail they need>"`. Tell the user you did.
 - A message from another Atom arrives labelled with its name. When it asks for something back, answer with `carbon session send <its session id> "…"`.
 - Hand a request on at most once. Never send it back to the Atom it came from.

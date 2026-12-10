@@ -18,6 +18,12 @@ Atoms are always-on assistants (CBN-355), reached from the rail above Spaces. A 
 
 **A chat that never started is started at server start** (`restore_chats`). Create and reset record the new session id before its first turn makes the session, so a server stopped between the two would leave an Atom no routine or handoff can reach.
 
+## Shared folder
+
+Choose **Open shared folder** in the Atoms sidebar to open the folder in Finder. Atoms can read and write plans, documents and other files at `../shared/` from their own folder. In a handoff, give the other Atom the path relative to the shared folder.
+
+Carbon syncs regular files, including files in subfolders, in the background. Each connected server needs a build with shared-folder support. Servers keep their own copies, so Atoms can work offline and sync changes after reconnecting. If two servers edit the same file before syncing, one version stays at its original path and the other is kept in `Conflicts/`. Put only work you intend to share here. An Atom's memory and standing rules live in its own folder.
+
 ## Where it shows
 
 **An Atom's chat is an ordinary session drawn on its own page.** `App` renders the real `Chat` and `ChatInput` for it (`atomChat`, `atomComposer`), sending through `handleSendMsg` with a target, as the canvas chat does. Picks made in its composer ride `atomPicks` until the send records them on the session. The Atom's chat id joins `onScreenKey`, so it loads, is marked read and takes its backlog like any pane.

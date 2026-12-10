@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Star, X } from "lucide-react";
+import { FolderOpen, Plus, Search, Star, X } from "lucide-react";
 
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import "./atoms-workspace.css";
@@ -26,6 +26,8 @@ import AtomAvatar from "./AtomAvatar";
 import NewAtomDialog from "./NewAtomDialog";
 import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
 import { OPENS_TAB } from "@/lib/newTabIntent";
+import { load as loadOpenApps } from "@/lib/openWith";
+import { invoke, LOCAL } from "@/lib/transport";
 
 export type AtomsPageProps = {
   sidebarCollapsed: boolean;
@@ -142,11 +144,23 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
   active?: boolean;
 }) {
   const { inventory, error, onSelect, currentId, onMoveAtom } = props;
+  const sharedFolder = inventory?.sharedFolder;
   const { style, handle } = useSidebarResize({ reserveChatSpace: active && !props.sidebarCollapsed });
   const roster = rosterOf(props);
   const [creating, setCreating] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  const [folderError, setFolderError] = useState("");
+  const openSharedFolder = async (path: string) => {
+    setFolderError("");
+    try {
+      const finder = (await loadOpenApps()).find(app => app.kind === "files");
+      if (!finder) throw new Error("Finder is unavailable.");
+      await invoke("open_in_app", { appPath: finder.path, path }, LOCAL);
+    } catch (error) {
+      setFolderError(`Could not open the shared folder. ${String(error)}`);
+    }
+  };
   const searchButton = useRef<HTMLButtonElement>(null);
   const nav = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -284,11 +298,13 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
           <HeaderIconButton label="Close search" onClick={closeSearch}><X /></HeaderIconButton>
         </> : <>
           <h1 className="mr-auto text-sm font-medium">Atoms</h1>
+          {sharedFolder && <HeaderIconButton label="Open shared folder" onClick={() => void openSharedFolder(sharedFolder)}><FolderOpen /></HeaderIconButton>}
           <Button ref={searchButton} variant="ghost" size="icon-sm" aria-label="Search Atoms" onClick={() => setSearching(true)}><Search /></Button>
           <HeaderIconButton label="New Atom" onClick={() => setCreating(true)}><Plus /></HeaderIconButton>
         </>}
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {folderError && <p role="alert" className="px-2 py-2 text-ui text-destructive">{folderError}</p>}
         {props.boardSections}
         {(pinned.length > 0 || (drag && !drag.atom.favorite)) && (
           <ul aria-label="Favorite Atoms" className={cn("atom-favorites", !pinned.length && "atom-zone-empty")} {...zone(true)}>
