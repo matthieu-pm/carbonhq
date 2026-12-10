@@ -780,11 +780,22 @@ pub(super) struct Matcher<'a> {
     access: Access,
     me: &'a Caller,
     owner: &'a Principal,
+    /// A read of one channel's history, which still finds that channel archived.
+    history: bool,
 }
 
 impl<'a> Matcher<'a> {
     pub fn new(filters: &'a Filters, me: &'a Caller, owner: &'a Principal, state: &State) -> Self {
-        Matcher { filters, access: state.caller_access(me), me, owner }
+        Matcher { filters, access: state.caller_access(me), me, owner, history: false }
+    }
+
+    /// The same, reading one channel's history: a filter naming exactly one channel and
+    /// searching nothing. Search and follows never reach Archived; this alone does.
+    pub fn history(filters: &'a Filters, me: &'a Caller, owner: &'a Principal, state: &State) -> Self {
+        let f = filters;
+        let one = f.channel.as_deref().is_some_and(|c| !c.ends_with('/'));
+        let searching = f.text.is_some() || f.by.is_some() || f.mentions.is_some() || !f.label.is_empty() || f.from.is_some();
+        Matcher { history: one && !searching, ..Self::new(filters, me, owner, state) }
     }
 
     /// The handle behind a mentioned actor id. The owner counts before they have an
@@ -810,8 +821,7 @@ impl<'a> Matcher<'a> {
         if !self.sees(m, state) {
             return false;
         }
-        // Archived is out of every search and follow; only a read naming it exactly finds it.
-        if state.archived(&m.channel) && f.channel.as_deref() != Some(m.channel.as_str()) {
+        if state.archived(&m.channel) && !self.history {
             return false;
         }
         if let Some(c) = &f.channel {
@@ -1413,7 +1423,7 @@ impl Engine {
     /// Threads with a matching message, one summary each, by latest activity.
     pub fn threads(&self, caller: &Caller, filters: &Filters, after: Option<&str>, before: Option<&str>, limit: usize) -> Answer {
         let state = self.lock();
-        let matcher = Matcher::new(filters, caller, &self.owner, &state);
+        let matcher = Matcher::history(filters, caller, &self.owner, &state);
         let mut roots: Vec<(u64, &Message)> = state
             .messages
             .values()

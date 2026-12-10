@@ -111,6 +111,17 @@ impl Engine {
         }
         let mut events: Vec<_> = self.seen(&state, caller).into_iter().collect();
         events.push(("channel.restored".into(), json!({ "channel": path, "by": caller.author() }), None));
+        // Its tasks were frozen: one whose needs all completed meanwhile is ready now.
+        let completed = |n: &u64| state.messages.get(n).and_then(|m| m.task.as_ref()).is_some_and(|t| t.state == "completed");
+        let mut due: Vec<_> = state
+            .messages
+            .values()
+            .filter(|m| m.channel == path && !m.deleted)
+            .filter(|m| m.task.as_ref().is_some_and(|t| t.state == "waiting" && t.needs.iter().all(completed)))
+            .map(|m| (m.id, m.thread.clone()))
+            .collect();
+        due.sort();
+        events.extend(due.into_iter().map(|(id, thread)| ("task.ready".into(), json!({ "id": id, "thread": thread }), None)));
         self.append(&mut state, events)?;
         Ok(json!({ "channel": super::engine::channel_view(&state.channels[path]), "contents": contents(&state, path).view() }))
     }
@@ -171,9 +182,11 @@ impl Engine {
     /// between them is finished on the next open, since `channel.deleted` landed first.
     fn remove(&self, state: &mut State, path: &str, by: Value, reason: &str) -> Answer<Value> {
         let held = contents(state, path);
-        let mut payload = json!({ "channel": path, "by": by, "reason": reason });
+        let mut payload = json!({ "channel": path, "by": by.clone(), "reason": reason });
         payload.as_object_mut().unwrap().extend(held.view().as_object().unwrap().clone());
-        self.append(state, vec![("channel.deleted".into(), payload, None)])?;
+        let mut events = vec![("channel.deleted".into(), payload, None)];
+        events.extend(unhook_needs(state, path, &by));
+        self.append(state, events)?;
         self.finish_deletions(state)?;
         Ok(json!({ "channel": path, "removed": held.view() }))
     }
@@ -279,6 +292,31 @@ fn doomed(state: &State) -> HashSet<u64> {
         out.extend(state.records.iter().filter(|r| r.index < *at && r.kind == "channel.created" && r.payload["channel"] == json!(path)).map(|r| r.index));
     }
     out
+}
+
+/// What deleting `path` changes in tasks elsewhere: a task that needs one of its tasks
+/// drops that need, since it can never complete, and is ready if the rest have.
+fn unhook_needs(state: &State, path: &str, by: &Value) -> Vec<(String, Value, Option<String>)> {
+    let gone: HashSet<u64> = state.messages.values().filter(|m| m.channel == path).map(|m| m.id).collect();
+    let completed = |n: &u64| state.messages.get(n).and_then(|m| m.task.as_ref()).is_some_and(|t| t.state == "completed");
+    let mut hooked: Vec<_> = state
+        .messages
+        .values()
+        .filter(|m| m.channel != path && !m.deleted)
+        .filter_map(|m| m.task.as_ref().map(|t| (m, t)))
+        .filter(|(_, t)| matches!(t.state.as_str(), "waiting" | "ready" | "blocked") && t.needs.iter().any(|n| gone.contains(n)))
+        .collect();
+    hooked.sort_by_key(|(m, _)| m.id);
+    let mut events = vec![];
+    for (m, t) in hooked {
+        let needs: Vec<u64> = t.needs.iter().copied().filter(|n| !gone.contains(n)).collect();
+        let ready = t.state != "blocked" && !needs.is_empty() && needs.iter().all(completed) && !state.archived(&m.channel);
+        events.push(("task.needs_changed".into(), json!({ "id": m.id, "thread": m.thread, "by": by, "needs": needs, "reason": "needed task deleted" }), None));
+        if ready {
+            events.push(("task.ready".into(), json!({ "id": m.id, "thread": m.thread }), None));
+        }
+    }
+    events
 }
 
 /// The deleted channels whose messages or files are still on disk.
@@ -443,6 +481,12 @@ mod tests {
         assert!(found["threads"].as_array().unwrap().is_empty(), "search leaves it out");
         let named = b.engine.threads(&me, &Filters { channel: Some("old".into()), ..Default::default() }, None, None, 50).unwrap();
         assert_eq!(named["threads"].as_array().unwrap().len(), 1, "a read naming it still finds it");
+        let searched = b.engine.threads(&me, &Filters { channel: Some("old".into()), text: Some("release".into()), ..Default::default() }, None, None, 50).unwrap();
+        assert!(searched["threads"].as_array().unwrap().is_empty(), "a search inside it finds nothing");
+        let tree = b.engine.threads(&me, &Filters { channel: Some("old/".into()), ..Default::default() }, None, None, 50).unwrap();
+        assert!(tree["threads"].as_array().unwrap().is_empty(), "a subtree read is a listing, not its history");
+        let followed = block_on(b.engine.events(&me, &Filters { channel: Some("old".into()), ..Default::default() }, Some("0"), std::time::Duration::ZERO, false, None)).unwrap();
+        assert!(followed["events"].as_array().unwrap().is_empty(), "a follow naming it gets nothing");
         assert!(b.engine.thread(&me, &root, None, None).is_ok());
 
         for refused in [
@@ -698,5 +742,52 @@ mod tests {
         }
         remover.join().unwrap();
         assert_eq!(rt.block_on(impact(&b.engine, &me, "churn")).unwrap_err().status, 404);
+    }
+
+    fn task(b: &scratch::Scratch, channel: &str, text: &str, needs: &[&str]) -> String {
+        b.engine.create_task(&b.user(), &json!({ "channel": channel, "text": text, "needs": needs })).unwrap()["task"]["id"].as_str().unwrap().to_owned()
+    }
+
+    fn complete(b: &scratch::Scratch, id: &str) {
+        let claim = b.engine.claim(&b.user(), id, &json!({})).unwrap()["claim"].clone();
+        b.engine.by_claim(&b.user(), id, "complete", &json!({ "epoch": claim["epoch"], "token": claim["token"], "result": "done" })).unwrap();
+    }
+
+    fn state_of(b: &scratch::Scratch, id: &str) -> String {
+        b.engine.lock().messages[&id.parse::<u64>().unwrap()].task.as_ref().unwrap().state.clone()
+    }
+
+    #[test]
+    fn an_archived_task_stays_frozen_and_restore_readies_what_came_due() {
+        let b = scratch::open();
+        let me = b.user();
+        let first = task(&b, "build", "Compile", &[]);
+        let waiting = task(&b, "ship", "Release", &[&first]);
+        b.engine.archive_channel(&me, "ship").unwrap();
+        complete(&b, &first);
+        assert_eq!(state_of(&b, &waiting), "waiting", "nothing moves in Archived");
+        b.engine.restore_channel(&me, "ship").unwrap();
+        assert_eq!(state_of(&b, &waiting), "ready", "restore readies it in the same write");
+    }
+
+    #[test]
+    fn deleting_a_channel_unhooks_tasks_elsewhere_that_needed_its_tasks() {
+        let b = scratch::open();
+        let me = b.user();
+        let doomed = task(&b, "old", "Old prerequisite", &[]);
+        let done = task(&b, "build", "Compile", &[]);
+        complete(&b, &done);
+        let both = task(&b, "ship", "Release", &[&doomed, &done]);
+        let only = task(&b, "ship", "Announce", &[&doomed]);
+        let still = task(&b, "ship", "Follow up", &[&doomed, &task(&b, "build", "Test", &[])]);
+        b.engine.archive_channel(&me, "old").unwrap();
+        b.engine.delete_channel(&me, "old").unwrap();
+        assert_eq!(state_of(&b, &both), "ready", "its other need completed");
+        assert_eq!(state_of(&b, &only), "ready", "it needs nothing now");
+        assert_eq!(state_of(&b, &still), "waiting", "it still waits on the live one");
+        let needs = |id: &str| b.engine.lock().messages[&id.parse::<u64>().unwrap()].task.as_ref().unwrap().needs.clone();
+        assert!(!needs(&both).contains(&doomed.parse().unwrap()) && needs(&still).len() == 1);
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        assert_eq!(reopened.lock().messages[&both.parse::<u64>().unwrap()].task.as_ref().unwrap().state, "ready", "it holds after a restart");
     }
 }

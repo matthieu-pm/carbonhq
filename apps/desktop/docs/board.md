@@ -93,8 +93,15 @@ and what uses it: Atoms following it, automations and routines it triggers.
 
 - **Archived is read-only and out of sight.** `require` refuses anything but
   `read`, and `task_root` answers `409 channel_archived`. The channel leaves
-  `channels()`, searches (unless the filter names it exactly), `claim_ready`,
-  refs, inbox, mentions, tasks and overview counts. It shows only in the
+  `channels()`, every search and follow, `claim_ready`, refs, inbox,
+  mentions, tasks and overview counts. Only a read of its own history finds
+  it: a filter naming exactly that channel and searching nothing
+  (`Matcher::history`). Its tasks are frozen, so a prerequisite completing
+  elsewhere readies none of them; Restore readies, in its own write, each one
+  whose needs completed meanwhile. Removing a channel drops its tasks from the
+  needs of tasks elsewhere (`task.needs_changed`), readying any left with
+  nothing outstanding. On the page its thread pane reads only: no reactions,
+  no settle, no reply box. It shows only in the
   sidebar's Archived section, with the days left. Creating a channel at that
   path is refused until it is restored or gone.
 - **Archiving releases open claims** in the same write (`task.released`,

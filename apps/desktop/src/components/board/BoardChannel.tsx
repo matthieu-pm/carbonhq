@@ -152,7 +152,7 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
       }} />
     : undefined;
   const threadPane = threadId && (thread.data ? <BoardThreadPane thread={thread.data} mentions={mentions} onClose={closeThread}
-    disabled={Boolean(channel.archived)}
+    disabled={Boolean(channel.archived)} archived={Boolean(channel.archived)}
     postingNotice={postingNotice}
     onLink={onLink} onReact={onReact} error={thread.error} onRetry={thread.refresh} mentionRequest={mentionRequest?.postId === threadId ? mentionRequest : undefined} onReply={async (text, alsoPost, attachments) => {
       await invoke<BoardPost>("board_reply", { id: threadId, text, alsoPost, attachments }, LOCAL);

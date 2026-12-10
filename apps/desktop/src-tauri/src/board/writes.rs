@@ -881,7 +881,8 @@ impl Engine {
             .messages
             .values()
             .filter_map(|m| m.task.as_ref().map(|t| (m, t)))
-            .filter(|(_, t)| t.state == "waiting" && t.needs.contains(&done))
+            // An archived channel is frozen; Restore readies what came due meanwhile.
+            .filter(|(m, t)| t.state == "waiting" && t.needs.contains(&done) && !state.archived(&m.channel))
             .filter(|(_, t)| t.needs.iter().all(|n| *n == done || state.messages.get(n).and_then(|m| m.task.as_ref()).is_some_and(|t| t.state == "completed")))
             .map(|(m, _)| ev("task.ready", json!({ "id": m.id, "thread": m.thread })))
             .collect()
