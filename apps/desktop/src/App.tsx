@@ -4182,7 +4182,6 @@ function App() {
       ? boardChannels.find((channel) => channel.path === activeBoardRoute.path)?.atomId
       : undefined,
     onSelect: pickAtom,
-    boardAtomUnread: new Set(boardChannels.flatMap((channel) => channel.unread && channel.atomId ? [channel.atomId] : [])),
     boardSections: <BoardSidebar overview={boardOverview.data} route={boardShown ? boardRoute : undefined}
       onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} />,
     tasks: atomTasks,

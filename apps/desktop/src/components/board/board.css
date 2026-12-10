@@ -361,12 +361,6 @@ button.board-chip:hover, a.board-chip-link:hover,
 .board-sidebar-mark { align-items: center; display: flex; font-size: 12px; gap: 3px; justify-content: end; }
 .board-sidebar-mark:has(.board-unread) { padding-inline-end: 0; }
 
-.board-atom-row-mark {
-  flex: none;
-  margin-inline-start: auto;
-  margin-inline-end: 2px;
-}
-
 .board-state {
   align-content: center;
   display: grid;
