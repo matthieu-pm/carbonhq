@@ -82,7 +82,8 @@ export default function ServersSettings() {
   } | null>(null);
   const saveWake = (id: string) => async (wake: string | null) => {
     await invoke("set_server_wake", { id, wake }, LOCAL);
-    setWakeEditing(null);
+    // Only this row's editor: another may have opened while the save ran.
+    setWakeEditing((open) => (open === id ? null : open));
   };
 
   return (
@@ -673,13 +674,15 @@ function WakeField({
           placeholder={WAKE_PLACEHOLDER}
           aria-label="Wake command"
           aria-invalid={!!problem}
+          // Locked while its save runs, so nothing typed meanwhile is lost to it.
+          readOnly={busy}
           autoFocus
           className="font-mono text-code"
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
         />
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         {initial && (
