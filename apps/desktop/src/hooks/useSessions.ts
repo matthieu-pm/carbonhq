@@ -1,6 +1,7 @@
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, qualify, serverOfPath, serverOfSession, type ServerId } from "@/lib/transport";
 import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
+import { isWakeFailure, noteWakeFailure } from "@/lib/wake";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
@@ -1280,6 +1281,9 @@ const handleSendMsg = async (
       // the composer still holds the text and the error says why.
       dropProvisional(sessionId, provisional);
     }
+    // A wake's failure comes back here alone, so Settings and the picker learn of it here.
+    const server = serverOfPath(cwd);
+    if (isNewSession && server !== LOCAL && isWakeFailure(String(e))) noteWakeFailure(server, String(e));
     if (target) throw e;
     fail(e);
     return false;

@@ -19,7 +19,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
-import { serverConnected, serverName, useServers } from "@/lib/servers";
+import { serverName, useServers } from "@/lib/servers";
+import { canStartOn, pickerNote, useWakeFailures } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
@@ -51,7 +52,12 @@ export default function ProjectSelector({
   // Picking a project picks its server, so the menu is grouped by server and
   // there is no server control anywhere else. One server draws no headings,
   // which is every reader who has added none.
-  useServers();
+  const servers = useServers();
+  const failures = useWakeFailures();
+  const info = (id: ServerId) => servers.find((s) => s.id === id);
+  const note = (id: ServerId) => (id === LOCAL ? null : pickerNote(info(id), id in failures));
+  // A machine with a wake command can be picked while asleep: the send wakes it.
+  const pickable = (id: ServerId) => id === LOCAL || canStartOn(info(id));
   const groups = new Map<ServerId, Project[]>();
   for (const project of projects) {
     const server = serverOfPath(project.path);
@@ -122,18 +128,19 @@ export default function ProjectSelector({
                 {grouped && (
                   <DropdownMenuLabel className="flex text-ui font-normal text-muted-foreground">
                     {serverName(server)}
-                    {!serverConnected(server) && <span className="ml-auto pl-3 opacity-70">disconnected</span>}
+                    {note(server) && <span className="ml-auto pl-3 opacity-70">{note(server)}</span>}
                   </DropdownMenuLabel>
                 )}
                 {list.map((project) => (
                   // Two projects can share a folder name, so the full path is the
                   // tooltip rather than the label. A disconnected server's
-                  // projects stay listed and cannot be picked: nothing could send.
+                  // projects stay listed and cannot be picked, unless a wake
+                  // command can bring it back: otherwise nothing could send.
                   <DropdownMenuRadioItem
                     key={project.path}
                     value={project.path}
                     title={displayPath(project.path)}
-                    disabled={!serverConnected(server)}
+                    disabled={!pickable(server)}
                     className="text-ui"
                   >
                     <span className="truncate">{project.name}</span>

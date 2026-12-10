@@ -90,13 +90,17 @@ const local = connect(
   () => {},
 );
 
-type Remote = { info: ServerInfo; conn: ReturnType<typeof connect> };
+/// `waking` is a wake in flight, shared by every send that meets it.
+type Remote = { info: ServerInfo; conn: ReturnType<typeof connect>; waking: Promise<void> | null };
 const remotes: Remote[] = [];
-const announce = () => void emit("servers_changed", remotes.map((r) => r.info));
+/// The row as `servers.rs`' `info` draws it: waking until the server answers.
+const view = (r: Remote): ServerInfo => (r.waking && r.info.status !== "connected" ? { ...r.info, status: "waking" } : r.info);
+const announce = () => void emit("servers_changed", remotes.map(view));
 
-function addRemote(url: string, token: string, name: string, id = crypto.randomUUID().slice(0, 8)): ServerInfo {
-  const info: ServerInfo = { id, name, named: true, url, ssh: null, on: true, status: "connecting", stage: null, error: null, fix: null, release: null, beta: false, latest: null, restarting: false, wake: null };
+function addRemote(url: string, token: string, name: string, id = crypto.randomUUID().slice(0, 8), wake: string | null = null): ServerInfo {
+  const info: ServerInfo = { id, name, named: true, url, ssh: null, on: true, status: "connecting", stage: null, error: null, fix: null, release: null, beta: false, latest: null, restarting: false, wake };
   const remote: Remote = {
+    waking: null,
     info,
     conn: connect(
       url,
@@ -113,7 +117,35 @@ function addRemote(url: string, token: string, name: string, id = crypto.randomU
 }
 
 if (query.get("remote")) {
-  addRemote(query.get("remoteUrl") ?? "ws://127.0.0.1:7319", query.get("remote")!, query.get("remoteName") ?? "vps", "vps1");
+  addRemote(query.get("remoteUrl") ?? "ws://127.0.0.1:7319", query.get("remote")!, query.get("remoteName") ?? "vps", "vps1", query.get("remoteWake"));
+}
+
+/// `servers.rs`' `wake_if_asleep`, as far as a page can go. A page cannot run
+/// the command, so this marks the row waking and waits for the server to
+/// answer: run the command by hand beside the demo. `?wakeFails=<stderr>`
+/// stands in for a command exiting non-zero, `?wakeSeconds=` shortens the
+/// 180 s budget. The sentences are `wake.rs`' own.
+function wakeIfAsleep(remote: Remote): Promise<void> {
+  const { name, wake, on, status } = remote.info;
+  if (!wake || !on || status === "connected") return Promise.resolve();
+  remote.waking ??= (async () => {
+    announce();
+    const fails = query.get("wakeFails");
+    if (fails) {
+      await new Promise((r) => setTimeout(r, 2500));
+      throw `The wake command for ${name}, \`${wake}\`, exited with code 3:\n  ${fails}`;
+    }
+    const seconds = Number(query.get("wakeSeconds") ?? 180);
+    const deadline = Date.now() + seconds * 1000;
+    while (remote.info.status !== "connected") {
+      if (Date.now() > deadline) throw `${name} did not answer within ${seconds} s of running its wake command \`${wake}\`.`;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  })().finally(() => {
+    remote.waking = null;
+    announce();
+  });
+  return remote.waking;
 }
 
 /// A stand-in for the app's Chromium, which a page cannot embed: each
@@ -204,10 +236,17 @@ mockIPC(
     if (browser.handled) return browser.value;
     switch (cmd) {
       case "list_servers":
-        return remotes.map((r) => r.info);
+        return remotes.map(view);
       case "add_server": {
         const url = String(a.url).replace(/^(?!ws:\/\/)/, "ws://");
-        return addRemote(url, String(a.token), (a.name as string) ?? new URL(url).hostname);
+        const wake = typeof a.wake === "string" && a.wake.trim() ? a.wake.trim() : null;
+        return addRemote(url, String(a.token), (a.name as string) ?? new URL(url).hostname, undefined, wake);
+      }
+      case "set_server_wake": {
+        const remote = remotes.find((r) => r.info.id === a.id)!;
+        remote.info = { ...remote.info, wake: typeof a.wake === "string" && a.wake.trim() ? a.wake.trim() : null };
+        announce();
+        return null;
       }
       case "remove_server":
         remotes.splice(remotes.findIndex((r) => r.info.id === a.id), 1);
@@ -267,6 +306,8 @@ mockIPC(
         if (a.server === "local") return local.call(String(a.cmd), withOwner(String(a.cmd), a.args as Record<string, unknown>));
         const remote = remotes.find((r) => r.info.id === a.server);
         if (!remote) throw `no server named ${a.server}`;
+        const args = a.args as Record<string, unknown>;
+        if (a.cmd === "send_msg" && args?.isNewSession === true) await wakeIfAsleep(remote);
         return remote.conn.call(String(a.cmd), a.args);
       }
       default:

@@ -67,6 +67,7 @@ import { isToday, relativeTime } from "@/lib/format";
 import { groupName, type SplitGroup } from "@/lib/groups";
 import { sessionBranch } from "@/lib/pr";
 import { serverConnected, serverName, useServers } from "@/lib/servers";
+import { pickerNote, useWakeFailures } from "@/lib/wake";
 import { LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
@@ -445,8 +446,14 @@ export default function Sidebar({
 
   // Read for the re-render alone: a server dropping or coming back moves the
   // dimming on its rows and projects.
-  useServers();
-  const offline = (path: string) => !serverConnected(serverOfPath(path));
+  const servers = useServers();
+  const wakeFailures = useWakeFailures();
+  /// What a remote project's heading says while its server cannot answer —
+  /// "waking…" or "wakes on start" for a machine with a wake command — or null.
+  const offline = (path: string): string | null => {
+    const id = serverOfPath(path);
+    return serverConnected(id) ? null : (pickerNote(servers.find((s) => s.id === id), id in wakeFailures) ?? "disconnected");
+  };
   const serverLabel = (path: string) =>
     serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;
 
@@ -504,7 +511,7 @@ export default function Sidebar({
       // did I finish today" — so everything older is held back rather than
       // filtered out. A row on a server that dropped stays listed — its agent
       // is still running there — and fades with its project.
-      faded={(archivedShown && !isToday(item.modified)) || offline(item.cwd)}
+      faded={(archivedShown && !isToday(item.modified)) || !!offline(item.cwd)}
       aside={!archivedShown && (aside || Boolean(item.aside))}
       // Nothing refreshes marks over here: the archived view asks for no
       // repos, so its rows draw from a cache nothing will update.
@@ -537,7 +544,7 @@ export default function Sidebar({
             label={run.project ? run.project.name : "Other"}
             onClick={run.project ? () => onNewSessionInProject(run.project!.path) : undefined}
             server={run.project ? serverLabel(run.project.path) : null}
-            offline={run.project ? offline(run.project.path) : false}
+            offline={run.project ? offline(run.project.path) : null}
           />,
           ...run.drafts.map((draft) => (
             <DraftRow
@@ -592,7 +599,7 @@ export default function Sidebar({
           project={project}
           label={project ? project.name : "Other"}
           server={project ? serverLabel(project.path) : null}
-          offline={project ? offline(project.path) : false}
+          offline={project ? offline(project.path) : null}
           open={open}
           onToggle={() => toggle(key)}
           mark={archivedShown ? null : projectMark(group.rows, statusOf, askingSessions)}
@@ -840,14 +847,15 @@ function HeadingRow({
   onClick,
   label,
   server = null,
-  offline = false,
+  offline = null,
 }: {
   onClick?: () => void;
   label: string;
   /// A remote project's server, drawn as a dimmer `-name` suffix so a
   /// hyphenated project still reads as two parts. Null for this Mac's.
   server?: string | null;
-  offline?: boolean;
+  /// Why the server cannot answer, drawn after the label. Null while it can.
+  offline?: string | null;
 }) {
   // `pr-0.5` is the session rows' own right inset, so the plus lands under their
   // timestamps rather than short of them.
@@ -861,7 +869,7 @@ function HeadingRow({
       {server !== null && <span className="text-muted-foreground/40">-{server}</span>}
     </span>
   );
-  const mark = offline && <span className="ml-2 shrink-0 text-muted-foreground/60">disconnected</span>;
+  const mark = offline && <span className="ml-2 shrink-0 text-muted-foreground/60">{offline}</span>;
 
   if (!onClick) {
     return (

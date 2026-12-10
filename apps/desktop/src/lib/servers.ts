@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import { channel } from "@/lib/channel";
 import { invoke, listen, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
+import { settleWakeFailures } from "@/lib/wake";
 import type { ServerInfo } from "@/types/events";
 
 /// The remote servers this app holds a connection to, as Rust last said. A
@@ -34,6 +35,7 @@ function start() {
     heard = true;
     const was = servers;
     servers = payload;
+    settleWakeFailures(payload);
     changed.emit();
     // A server that restarted lost every watch it held, and nothing on screen
     // changed to arm them again.

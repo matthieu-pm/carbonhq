@@ -1,6 +1,6 @@
 import { GlobeOff } from "lucide-react";
 import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Children, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import CommandChip from "@/components/settings/CommandChip";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
@@ -28,18 +28,13 @@ import { useCopied } from "@/hooks/useCopied";
 import { useLocalServer, useServers } from "@/lib/servers";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
+import { forgetWakeFailure, serverDetail, STAGE_LABELS, useWakeFailures, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
 import type { Failure, Fix, RemoteAccess, ServerInfo, ServerStatus, Stage } from "@/types/events";
 
 type TrustHost = Extract<Fix, { kind: "trust_host" }>;
 
-const STAGE_LABELS: Record<Stage, string> = {
-  connecting: "Connecting…",
-  finding: "Finding the server…",
-  starting: "Starting the server…",
-};
-
 /// The rail's colours, as the Accounts tab spends them: green for reachable,
-/// yellow for still trying, grey for not.
+/// yellow for still trying — pulsing while a wake runs — grey for not.
 function StatusDot({ status }: { status: ServerStatus }) {
   return (
     <span
@@ -48,20 +43,11 @@ function StatusDot({ status }: { status: ServerStatus }) {
         "size-1.5 shrink-0 rounded-full",
         status === "connected" && "bg-accent-add",
         status === "connecting" && "bg-accent-command",
+        status === "waking" && "animate-pulse bg-accent-command",
         status === "disconnected" && "bg-muted-foreground/40",
       )}
     />
   );
-}
-
-/// What a server's row says under its name: where a connect is, why it
-/// failed, or simply how it is reached.
-function detailOf(server: ServerInfo): string {
-  const address = server.beta ? `${server.ssh ?? server.url} · Beta` : (server.ssh ?? server.url);
-  if (!server.on) return `Off · ${address}`;
-  if (server.status === "connecting" && server.stage) return STAGE_LABELS[server.stage];
-  if (server.status === "disconnected" && server.error) return server.error;
-  return address;
 }
 
 /// Every Carbon server this app shows, This Mac first. A remote one's
@@ -69,9 +55,11 @@ function detailOf(server: ServerInfo): string {
 /// dimmed, while it is not — its agents keep running there either way.
 export default function ServersSettings() {
   const servers = useServers();
+  const wakeFailures = useWakeFailures();
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [wakeEditing, setWakeEditing] = useState<string | null>(null);
   const [updates, setUpdates] = useState<Record<string, UpdateState>>({});
   const patchUpdate = (id: string, next: UpdateState) =>
     setUpdates((all) => ({ ...all, [id]: { ...all[id], ...next } }));
@@ -93,6 +81,11 @@ export default function ServersSettings() {
     name: string;
     connect: () => Promise<string>;
   } | null>(null);
+  const saveWake = (id: string) => async (wake: string | null) => {
+    await invoke("set_server_wake", { id, wake }, LOCAL);
+    forgetWakeFailure(id);
+    setWakeEditing(null);
+  };
 
   return (
     <>
@@ -129,7 +122,8 @@ export default function ServersSettings() {
             <Row
             hidden={renaming === server.id}
             name={server.name}
-            detail={detailOf(server)}
+            detail={serverDetail(server, wakeFailures[server.id] ?? null)}
+            failed={server.status !== "connected" && server.status !== "waking" && !!wakeFailures[server.id]}
             status={server.status}
             fix={server.fix}
             onTrust={(fix) => setTrusting({ server, fix })}
@@ -155,6 +149,11 @@ export default function ServersSettings() {
               setConfirming(null);
               setRenaming(server.id);
             }}
+            onWake={() => {
+              setConfirming(null);
+              setWakeEditing(server.id);
+            }}
+            hasWake={!!server.wake}
             beta={server.beta}
             onBeta={(beta) => void invoke("set_server_beta", { id: server.id, beta }, LOCAL).catch(console.error)}
             confirming={confirming === server.id}
@@ -166,6 +165,15 @@ export default function ServersSettings() {
             }}
             onCheckUpdate={server.status === "connected" ? () => checkUpdate(server.id) : undefined}
           >
+            {wakeEditing === server.id ? (
+              <WakeField
+                initial={server.wake}
+                onSave={saveWake(server.id)}
+                onCancel={() => setWakeEditing(null)}
+              />
+            ) : (
+              server.wake && <WakeLine wake={server.wake} onEdit={() => setWakeEditing(server.id)} />
+            )}
             {showsUpdate(server, updates[server.id] ?? {}) && (
               <UpdateLine server={server} state={updates[server.id] ?? {}} onChange={(next) => patchUpdate(server.id, next)} />
             )}
@@ -177,13 +185,13 @@ export default function ServersSettings() {
       <AddServerDialog
         open={adding}
         onClose={() => setAdding(false)}
-        onInstall={(line, name) => {
+        onInstall={(line, name, wake) => {
           setAdding(false);
           setInstalling({
             line,
             name: name || line.replace(/^ssh\s+/, ""),
             connect: async () =>
-              (await invoke<ServerInfo>("add_ssh_server", { line, name: name || null }, LOCAL)).id,
+              (await invoke<ServerInfo>("add_ssh_server", { line, name: name || null, wake }, LOCAL)).id,
           });
         }}
       />
@@ -454,6 +462,7 @@ function Row({
   hidden = false,
   name,
   detail,
+  failed = false,
   status,
   fix = null,
   onTrust,
@@ -464,6 +473,8 @@ function Row({
   onToggle,
   onRetry,
   onRename,
+  onWake,
+  hasWake = false,
   beta = false,
   onBeta,
   onCheckUpdate,
@@ -476,6 +487,8 @@ function Row({
   hidden?: boolean;
   name: string;
   detail: ReactNode;
+  /// The detail is a failed wake's message, which can run to several lines.
+  failed?: boolean;
   status: ServerStatus;
   fix?: Fix | null;
   onTrust?: (fix: TrustHost) => void;
@@ -491,6 +504,9 @@ function Row({
   /// Present while a connect is not running, to start one now.
   onRetry?: () => void;
   onRename?: () => void;
+  /// Opens the wake command's field under the row.
+  onWake?: () => void;
+  hasWake?: boolean;
   /// The server takes beta releases. Its own channel, never the app's.
   beta?: boolean;
   onBeta?: (beta: boolean) => void;
@@ -518,7 +534,7 @@ function Row({
         <StatusDot status={status} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="truncate text-ui font-medium">{name}</span>
-          <span className="text-ui text-muted-foreground">
+          <span className={cn("text-ui text-muted-foreground", failed && "whitespace-pre-line text-destructive")}>
             <span className="sr-only">{status}. </span>
             {detail}
           </span>
@@ -561,6 +577,11 @@ function Row({
                     }}
                   >
                     {onRename && <DropdownMenuItem onSelect={elsewhere(onRename)}>Rename</DropdownMenuItem>}
+                    {onWake && (
+                      <DropdownMenuItem onSelect={elsewhere(onWake)}>
+                        {hasWake ? "Edit wake command" : "Add wake command"}
+                      </DropdownMenuItem>
+                    )}
                     {onCheckUpdate && <DropdownMenuItem onSelect={onCheckUpdate}>Check for updates</DropdownMenuItem>}
                     {onBeta && (
                       <DropdownMenuItem onSelect={() => onBeta(!beta)}>
@@ -583,8 +604,101 @@ function Row({
       {/* Under the whole row, not the text column, so the buttons stay level
           with the name and the strip gets the row's width. Indented past the
           dot. */}
-      {children && <div className="pl-4.5">{children}</div>}
+      {Children.toArray(children).length > 0 && <div className="flex flex-col gap-2 pl-4.5">{children}</div>}
     </div>
+  );
+}
+
+/// A saved wake command, under its machine's row.
+function WakeLine({ wake, onEdit }: { wake: string; onEdit: () => void }) {
+  return (
+    <div className="flex min-h-7 min-w-0 items-center gap-1.5 text-ui text-muted-foreground">
+      <span className="shrink-0">Wakes with</span>
+      <code className="min-w-0 truncate font-mono text-code text-foreground">{wake}</code>
+      <Button variant="ghost" size="sm" className="ml-auto shrink-0" onClick={onEdit}>
+        Edit
+      </Button>
+    </div>
+  );
+}
+
+/// A machine's wake command, edited in place. Saving an empty field clears it.
+function WakeField({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: string | null;
+  onSave: (wake: string | null) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(initial ?? "");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const save = async (wake: string | null) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onSave(wake);
+    } catch (err) {
+      setProblem(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const answer = wakeToSave(text);
+    if ("problem" in answer) setProblem(answer.problem);
+    else void save(answer.wake);
+  };
+
+  return (
+    <form
+      onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onCancel();
+      }}
+      className="flex flex-col gap-1.5"
+    >
+      <span className="text-ui font-medium">Wake command</span>
+      <div className="flex gap-1.5">
+        <Input
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setProblem(null);
+          }}
+          placeholder={WAKE_PLACEHOLDER}
+          aria-label="Wake command"
+          aria-invalid={!!problem}
+          autoFocus
+          className="font-mono text-code"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+        />
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        {initial && (
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void save(null)}>
+            Clear
+          </Button>
+        )}
+        <Button type="submit" variant="secondary" size="sm" disabled={busy}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+      {problem ? (
+        <p className="text-ui text-destructive">{problem}</p>
+      ) : (
+        <p className="text-ui text-muted-foreground">{WAKE_HINT}</p>
+      )}
+    </form>
   );
 }
 
@@ -652,13 +766,14 @@ function AddServerDialog({
   open: boolean;
   onClose: () => void;
   /// Reached Carbon's absence over a working login: set it up there.
-  onInstall: (line: string, name: string) => void;
+  onInstall: (line: string, name: string, wake: string | null) => void;
 }) {
   const [viaSsh, setViaSsh] = useState(true);
   const [line, setLine] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
+  const [wake, setWake] = useState("");
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<Stage | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -684,6 +799,7 @@ function AddServerDialog({
     setUrl("");
     setToken("");
     setName("");
+    setWake("");
     setFailure(null);
     setViaSsh(true);
     setStarted(false);
@@ -691,15 +807,21 @@ function AddServerDialog({
   };
 
   const add = async () => {
+    // Checked before anything connects, so a refused command costs no login.
+    const checked = wakeToSave(wake);
+    if ("problem" in checked) {
+      setFailure({ message: checked.problem, fix: null });
+      return;
+    }
     setStarted(true);
     setBusy(true);
     setStage(null);
     setFailure(null);
     try {
       if (viaSsh) {
-        await invoke<ServerInfo>("add_ssh_server", { line, name: name.trim() || null }, LOCAL);
+        await invoke<ServerInfo>("add_ssh_server", { line, name: name.trim() || null, wake: checked.wake }, LOCAL);
       } else {
-        await invoke<ServerInfo>("add_server", { url, token, name: name.trim() || null }, LOCAL);
+        await invoke<ServerInfo>("add_server", { url, token, name: name.trim() || null, wake: checked.wake }, LOCAL);
       }
       close();
     } catch (err) {
@@ -707,7 +829,7 @@ function AddServerDialog({
       if (failed.fix?.kind === "install") {
         const [l, n] = [line.trim(), name.trim()];
         close();
-        onInstall(l, n);
+        onInstall(l, n, checked.wake);
         return;
       }
       setFailure(failed);
@@ -775,6 +897,17 @@ function AddServerDialog({
           )}
           <Field label="Name" hint="Optional. Drawn after its projects' names in the sidebar.">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="vps" />
+          </Field>
+          <Field label="Wake command" hint={`Optional. ${WAKE_HINT}`}>
+            <Input
+              value={wake}
+              onChange={(e) => setWake(e.target.value)}
+              placeholder={WAKE_PLACEHOLDER}
+              className="font-mono text-code"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
           </Field>
           {failure && (
             <div className="flex flex-col items-start gap-1.5">
