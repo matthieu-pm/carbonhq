@@ -1,9 +1,10 @@
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { AtSign, GitPullRequest, Link2, MoreHorizontal, SmilePlus } from "lucide-react";
+import { AtSign, GitPullRequest, Link2, MoreHorizontal } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
 import LinkMark from "@/components/browser/LinkMark";
 import { Markdown } from "@/components/chat/Markdown";
+import MessageReactionPicker from "@/components/chat/MessageReactionPicker";
 import { MsgWriting, ClipboardCheckGlyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
 import type { BoardAuthor, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
+import { MESSAGE_REACTIONS, isMessageReaction } from "@/lib/messageReactions";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 import { openLink } from "@/lib/openLink";
 import { cn } from "@/lib/utils";
@@ -24,18 +26,14 @@ import "./board.css";
 export type BoardLink = BoardPost["links"][number] | { kind: "plan"; label: string; target: string };
 
 const TIMES = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const REACTIONS = [
-  ["thumbsup", "👍"],
-  ["heart", "❤️"],
-  ["tada", "🎉"],
-  ["eyes", "👀"],
-  ["white_check_mark", "✅"],
-  ["rocket", "🚀"],
-];
+
+function reactionCode(name: string) {
+  return name === "+1" ? "thumbsup" : name;
+}
 
 function reactionGlyph(name: string) {
-  const code = name === "+1" ? "thumbsup" : name;
-  return REACTIONS.find(([value]) => value === code)?.[1] ?? `:${name}:`;
+  const code = reactionCode(name);
+  return isMessageReaction(code) ? MESSAGE_REACTIONS[code].glyph : `:${name}:`;
 }
 const LINK_ICONS = { run: QuickTimerGlyph18, session: MsgWriting, pr: GitPullRequest, atom: MsgWriting, url: Link2, ref: Link2 };
 
@@ -182,19 +180,14 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </div>
       {(onReact || onReply || onWake || onMakeTask) && <div className="board-post-actions" role="group" aria-label="Message actions">
-        {onReact && <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="React"><SmilePlus /></Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {REACTIONS.map(([name, glyph]) => (
-              <DropdownMenuItem disabled={!!reacting} key={name}
-                onSelect={() => void react(post.reactions.find(({ emoji }) => reactionGlyph(emoji) === glyph)?.emoji ?? name)}>
-                {glyph}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>}
+        {onReact && <MessageReactionPicker
+          selected={post.reactions.filter(({ mine }) => mine).map(({ emoji }) => reactionCode(emoji)).filter(isMessageReaction)}
+          busy={!!reacting}
+          onSelect={(name) => {
+            const matches = post.reactions.filter(({ emoji }) => reactionCode(emoji) === name);
+            void react(matches.find(({ mine }) => mine)?.emoji ?? matches[0]?.emoji ?? name);
+          }}
+        />}
         {onReply && <Button type="button" variant="ghost" size="sm" onClick={onReply}><MsgWriting />{post.settled || readOnly ? "Open thread" : "Reply"}</Button>}
         {onWake && <HeaderIconButton label="Wake an Atom" onClick={onWake}><AtSign /></HeaderIconButton>}
         {onMakeTask && !post.task && <HeaderIconButton label="Make a task" onClick={() => void makeTask()} disabled={makingTask}><ClipboardCheckGlyph18 /></HeaderIconButton>}

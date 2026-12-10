@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Plus, Search, Star, X } from "lucide-react";
 
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import type { Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
 import { stripTasks } from "@/lib/atomAsks";
+import type { MessageReaction } from "@/lib/messageReactions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ArrowDownOutline18, ArrowUpOutline18, StarGlyph18, StarOutline18 } from "@/components/icons/nucleo";
@@ -351,11 +352,14 @@ function titleIfTruncated(event: React.PointerEvent<HTMLElement>) {
   else el.removeAttribute("title");
 }
 
-function AtomView({ atom, childTasks: tasks, presence, visible, suspended, ...props }: AtomsPageProps & {
+function AtomView({ atom, act, childTasks: tasks, presence, visible, suspended, ...props }: AtomsPageProps & {
   atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; visible: boolean; suspended: boolean;
 }) {
   const editor = useRef<HTMLDivElement>(null);
-  const conversation = useMemo(() => ({ editor, sessionId: atom.sessionId, look: atom.look, presence }), [atom.sessionId, atom.look, presence]);
+  const { id, sessionId, look, reactions } = atom;
+  const react = useCallback((messageId: string, emoji: MessageReaction, on: boolean) =>
+    act<void>("atom_react", { id, sessionId, messageId, emoji, on }), [act, id, sessionId]);
+  const conversation = useMemo(() => ({ editor, sessionId, look, presence, reactions, react }), [sessionId, look, presence, reactions, react]);
   // A task whose every wait is a card in the chat needs no row here. One still
   // waiting on something else — a secret request, or a card in a session the
   // task started, which stays with the task — keeps its row beside its card.

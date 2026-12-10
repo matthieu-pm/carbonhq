@@ -1477,8 +1477,13 @@ describe("messageView", () => {
   });
 
   it("still ends on the last words when the log holds no message for them", () => {
-    expect(rows([prompt(0, "go", false), callStarted(1, "a"), result(2, "a"), completed(3, "Finished.")]))
-      .toEqual(["prompt go", "text Finished."]);
+    const reply = text(1, "Starting.");
+    const finish = completed(4, "Finished.");
+    const log = [prompt(0, "go", false), reply, callStarted(2, "a"), result(3, "a"), finish];
+    expect(rows(log)).toEqual(["prompt go", "text Starting.", "text Finished."]);
+    const { turns, resultByCallId } = buildTranscript(log, false);
+    const messageIds = messageView(turns[0], resultByCallId).flatMap((item) => item.kind === "text" ? [item.messageId] : []);
+    expect(messageIds).toEqual([reply.id, finish.id]);
   });
 
   /// `Chat` drops such a turn rather than drawing an empty wrapper with a gap.

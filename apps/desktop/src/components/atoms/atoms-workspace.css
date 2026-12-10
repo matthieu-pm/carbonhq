@@ -176,6 +176,7 @@ body.session-drag.atom-drag-refused * { cursor: not-allowed !important; }
 .atom-conversation .chat-turn > .user-message:not(:last-child) { margin-bottom: 6px; }
 
 .atom-conversation .assistant-message { flex-direction: row; align-items: center; gap: 4px; }
+.atom-conversation .assistant-message:has(> [data-message-reactions]) { flex-wrap: wrap; }
 
 /* Dense placement puts the trailing actions in the free cell beside the text.
    The actions track can shrink so a full-row quote cannot size it to untruncated text. */
@@ -194,8 +195,12 @@ body.session-drag.atom-drag-refused * { cursor: not-allowed !important; }
 
 @container (max-width: 600px) {
   .atom-conversation .assistant-prose { max-width: calc(100% - 56px); }
+  .atom-conversation .assistant-message:has(.message-reaction-trigger) > .assistant-prose { max-width: calc(100% - 84px); }
   .atom-conversation .user-message:has(> .sent-actions) {
     grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 60px));
+  }
+  .atom-conversation .user-message:has(.message-reaction-trigger) {
+    grid-template-columns: minmax(0, 1fr) fit-content(calc(100% - 84px));
   }
   .atom-conversation .sent-actions { flex-wrap: wrap; justify-content: end; max-width: 100%; }
   .atom-conversation .sent-actions .message-time { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }

@@ -8,6 +8,7 @@ import FileLink from "@/components/chat/FileLink";
 import ImageRow from "@/components/chat/ImageRow";
 import { inlineMark } from "@/components/chat/InlineMark";
 import MessageActions from "@/components/chat/MessageActions";
+import { useAtomMessageReactions } from "@/components/chat/AtomMessageReactions";
 import SentMessageEditAction, { SentMessageInlineEditor, useSentMessageEditing } from "@/components/chat/SentMessageEditor";
 import { useChatSession, useSessionPath } from "@/hooks/useChatSession";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
@@ -72,6 +73,7 @@ import { OPENS_TAB } from "@/lib/newTabIntent";
 /// becoming a link to nowhere.
 export default function UserMessage({
   eventId,
+  reactable = false,
   text,
   images = [],
   issues = [],
@@ -85,6 +87,7 @@ export default function UserMessage({
   /// The event drawn, which is how a send still waiting on its uploads finds
   /// its bubble.
   eventId?: string;
+  reactable?: boolean;
   text: string;
   images?: ImageRef[];
   /// What this prompt was tagged with. Not drawn — the tags are already in the
@@ -117,6 +120,7 @@ export default function UserMessage({
   const { cwd: sessionCwd } = useChatSession();
   const cwd = writtenIn ?? sessionCwd;
   const atom = useContext(AtomConversation);
+  const reactions = useAtomMessageReactions(reactable ? eventId : undefined, "end");
   const original = stripSenderPrefix(text, from);
   const inAtom = !!atom || isAtomSession({ projectPath: sessionCwd ?? "" }, null);
   const reply = inAtom && !from ? parseAtomReply(original) : null;
@@ -404,11 +408,12 @@ export default function UserMessage({
       ) : (
         // Markdown and sigils copied raw — what was typed, not what was drawn.
         // The relay's sender line stays off, since the row above says it.
-        body && <div className="sent-actions flex items-center gap-1">
-          <MessageActions text={body} ts={ts} />
+        (body || reactions) && <div className="sent-actions flex items-center gap-1">
+          <MessageActions text={body} ts={ts} reactionPicker={reactions?.picker} />
           {!inAtom && <SentMessageEditAction eventId={eventId} own={!from} />}
         </div>
       )}
+      {uploading === null && reactions?.row}
     </div>
   );
 }
