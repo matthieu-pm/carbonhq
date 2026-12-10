@@ -1,6 +1,3 @@
-import { useSyncExternalStore } from "react";
-
-import { channel } from "@/lib/channel";
 import type { ServerInfo, Stage } from "@/types/events";
 
 /// A machine's wake command: one line this Mac runs through the login shell
@@ -51,65 +48,27 @@ export const STAGE_LABELS: Record<Stage, string> = {
   starting: "Starting the server…",
 };
 
-/// Whether a rejected send is a wake that failed or timed out. A wake's
-/// failure comes back as the send's rejection alone, never on the row, so
-/// these are the sentences `wake.rs` and `servers.rs` word it in.
+/// Whether an error is a wake that failed or timed out, in the sentences
+/// `wake.rs` and `servers.rs` word one in.
 export function isWakeFailure(message: string): boolean {
   return /wake command|woke, but Carbon could not connect/.test(message);
 }
 
-/// The last wake that failed, by server, until that server wakes or connects.
-/// Replaced whole on each change, so it is its own `useSyncExternalStore` snapshot.
-let failures: Readonly<Record<string, string>> = {};
-const failuresChanged = channel<void>();
-
-export function noteWakeFailure(server: string, message: string): void {
-  failures = { ...failures, [server]: message };
-  failuresChanged.emit();
-}
-
-/// A new or cleared command makes the last failure about a command no longer set.
-export function forgetWakeFailure(server: string): void {
-  if (!(server in failures)) return;
-  const { [server]: _gone, ...rest } = failures;
-  failures = rest;
-  failuresChanged.emit();
-}
-
-export const wakeFailures = (): Readonly<Record<string, string>> => failures;
-
-export function useWakeFailures(): Readonly<Record<string, string>> {
-  return useSyncExternalStore(failuresChanged.subscribe, wakeFailures, wakeFailures);
-}
-
-/// `server`'s last failed wake while it is still down: the one a send here met,
-/// else the one the server put on the row — a wake the CLI started included.
-export function wakeFailureOf(server: ServerInfo | undefined, seen: Readonly<Record<string, string>>): string | null {
-  if (!server || server.status === "connected" || server.status === "waking") return null;
-  if (seen[server.id]) return seen[server.id];
-  return server.error && isWakeFailure(server.error) ? server.error : null;
-}
-
-/// Retires the failures of servers that are waking again or answer now.
-export function settleWakeFailures(servers: ServerInfo[]): void {
-  const settled = servers.filter((s) => s.id in failures && (s.status === "waking" || s.status === "connected"));
-  if (!settled.length) return;
-  const next = { ...failures };
-  for (const s of settled) delete next[s.id];
-  failures = next;
-  failuresChanged.emit();
+/// `server`'s failed or timed-out wake while it is still down, which the
+/// server keeps in `error` until the next wake, a connect or a new command.
+export function wakeFailureOf(server: ServerInfo | undefined): string | null {
+  if (!server || server.status !== "disconnected" || !server.error) return null;
+  return isWakeFailure(server.error) ? server.error : null;
 }
 
 /// What a server's Settings row says under its name: where a connect or a
-/// wake is, why it failed, or simply how it is reached. `failure` is the
-/// machine's last failed wake, which outranks a connect error.
-export function serverDetail(server: ServerInfo, failure: string | null = null): string {
+/// wake is, why it failed, or simply how it is reached.
+export function serverDetail(server: ServerInfo): string {
   const address = server.beta ? `${server.ssh ?? server.url} · Beta` : (server.ssh ?? server.url);
   if (!server.on) return `Off · ${address}`;
   // The command itself is on the row's own wake line, just below.
   if (server.status === "waking") return "Waking…";
   if (server.status === "connecting" && server.stage) return STAGE_LABELS[server.stage];
-  if (server.status !== "connected" && failure) return failure;
   if (server.status === "disconnected" && server.error) return server.error;
   return address;
 }
@@ -123,25 +82,22 @@ export function canStartOn(server: ServerInfo | undefined): boolean {
 
 /// The note beside a machine's name in the project picker, or `null` for one
 /// that answers.
-export function pickerNote(server: ServerInfo | undefined, failed = false): string | null {
+export function pickerNote(server: ServerInfo | undefined): string | null {
   if (!server) return "disconnected";
   if (!server.on) return "off";
   if (server.status === "connected") return null;
   if (server.status === "waking") return "waking…";
-  if (server.wake) return failed ? "wake failed" : "wakes on start";
+  if (server.wake) return wakeFailureOf(server) ? "wake failed" : "wakes on start";
   return "disconnected";
 }
 
 /// The line over the composer while the open session's server cannot answer.
 /// `busy` is a wake or reconnect underway, which nothing should interrupt.
-export function offlineNotice(
-  server: ServerInfo,
-  failure: string | null = null,
-): { title: string; reason: string | null; busy: boolean } {
+export function offlineNotice(server: ServerInfo): { title: string; reason: string | null; busy: boolean } {
   if (server.on && server.status === "waking") {
     return { title: `Waking ${server.name}…`, reason: server.wake, busy: true };
   }
   const connecting = server.on && server.status === "connecting";
-  const reason = !server.on ? "turned off" : connecting ? "Reconnecting…" : (failure ?? server.error);
+  const reason = !server.on ? "turned off" : connecting ? "Reconnecting…" : server.error;
   return { title: `${server.name} is offline`, reason, busy: connecting };
 }

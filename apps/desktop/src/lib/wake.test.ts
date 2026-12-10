@@ -2,16 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   canStartOn,
-  forgetWakeFailure,
   isWakeFailure,
   looksSecret,
-  noteWakeFailure,
   offlineNotice,
   pickerNote,
   serverDetail,
-  settleWakeFailures,
   wakeFailureOf,
-  wakeFailures,
   wakeToSave,
 } from "@/lib/wake";
 import type { ServerInfo } from "@/types/events";
@@ -170,54 +166,26 @@ describe("wake failures", () => {
     expect(isWakeFailure(message)).toBe(true);
   });
 
-  it("leaves other send errors alone", () => {
+  it("leaves other errors alone", () => {
     expect(isWakeFailure("boat is not connected")).toBe(false);
-    expect(isWakeFailure("Claude Code is not installed on boat")).toBe(false);
+    expect(isWakeFailure("could not reach ws://127.0.0.1:7418: Connection refused")).toBe(false);
   });
 
-  it("shows the failure on the row, over a stale connect error", () => {
+  it("is read off the row while the machine is down", () => {
+    const failed = boat({ status: "disconnected", wake: "boat resume bx_1", error: EXITED });
+    expect(wakeFailureOf(failed)).toBe(EXITED);
+    expect(serverDetail(failed)).toBe(EXITED);
+    expect(pickerNote(failed)).toBe("wake failed");
+    expect(canStartOn(failed)).toBe(true);
+    expect(offlineNotice({ ...failed, error: TIMED_OUT })).toEqual({ title: "boat is offline", reason: TIMED_OUT, busy: false });
+  });
+
+  it("is not a failure for a connect error, a new wake or a connection", () => {
     const down = boat({ status: "disconnected", wake: "boat resume bx_1", error: "connection refused" });
-    expect(serverDetail(down, EXITED)).toBe(EXITED);
-    expect(serverDetail({ ...down, status: "waking" }, EXITED)).toBe("Waking…");
-    expect(serverDetail({ ...down, status: "connected" }, EXITED)).toBe("ssh root@boat");
-  });
-
-  it("marks the picker and the composer notice", () => {
-    const down = boat({ status: "disconnected", wake: "boat resume bx_1" });
-    expect(pickerNote(down, true)).toBe("wake failed");
-    expect(canStartOn(down)).toBe(true);
-    expect(offlineNotice(down, TIMED_OUT)).toEqual({ title: "boat is offline", reason: TIMED_OUT, busy: false });
-  });
-
-  it("is kept until the machine wakes again or connects", () => {
-    noteWakeFailure("s1", EXITED);
-    noteWakeFailure("s2", TIMED_OUT);
-    const before = wakeFailures();
-    settleWakeFailures([boat({ status: "disconnected" }), boat({ id: "s2", status: "disconnected" })]);
-    expect(wakeFailures()).toBe(before);
-
-    settleWakeFailures([boat({ status: "waking" }), boat({ id: "s2", status: "disconnected" })]);
-    expect(wakeFailures()).toEqual({ s2: TIMED_OUT });
-
-    settleWakeFailures([boat({ id: "s2", status: "connected" })]);
-    expect(wakeFailures()).toEqual({});
-  });
-
-  it("reads one the server put on the row, a CLI wake's included", () => {
-    const down = boat({ status: "disconnected", wake: "boat resume bx_1", error: TIMED_OUT });
-    expect(wakeFailureOf(down, {})).toBe(TIMED_OUT);
-    expect(wakeFailureOf({ ...down, error: "connection refused" }, {})).toBeNull();
-    expect(wakeFailureOf({ ...down, error: "connection refused" }, { s1: EXITED })).toBe(EXITED);
-    expect(wakeFailureOf({ ...down, status: "waking" }, { s1: EXITED })).toBeNull();
-    expect(wakeFailureOf(undefined, {})).toBeNull();
-  });
-
-  it("is dropped when the command changes", () => {
-    noteWakeFailure("s1", EXITED);
-    forgetWakeFailure("s1");
-    expect(wakeFailures()).toEqual({});
-    const before = wakeFailures();
-    forgetWakeFailure("s1");
-    expect(wakeFailures()).toBe(before);
+    expect(wakeFailureOf(down)).toBeNull();
+    expect(pickerNote(down)).toBe("wakes on start");
+    expect(wakeFailureOf({ ...down, status: "waking", error: EXITED })).toBeNull();
+    expect(wakeFailureOf({ ...down, status: "connected", error: EXITED })).toBeNull();
+    expect(wakeFailureOf(undefined)).toBeNull();
   });
 });

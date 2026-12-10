@@ -90,17 +90,25 @@ const local = connect(
   () => {},
 );
 
-/// `waking` is a wake in flight, shared by every send that meets it.
-type Remote = { info: ServerInfo; conn: ReturnType<typeof connect>; waking: Promise<void> | null };
+/// `waking` is a wake in flight, shared by every send that meets it;
+/// `wakeFailed` the last one's failure, kept on the row as `servers.rs` keeps it.
+type Remote = { info: ServerInfo; conn: ReturnType<typeof connect>; waking: Promise<void> | null; wakeFailed: string | null };
 const remotes: Remote[] = [];
-/// The row as `servers.rs`' `info` draws it: waking until the server answers.
-const view = (r: Remote): ServerInfo => (r.waking && r.info.status !== "connected" ? { ...r.info, status: "waking" } : r.info);
+/// The row as `servers.rs`' `info` draws it: waking until the server answers,
+/// then a failed wake's message on a disconnected row until the next wake.
+function view(r: Remote): ServerInfo {
+  if (r.info.status === "connected") return r.info;
+  if (r.waking) return { ...r.info, status: "waking" };
+  if (r.wakeFailed) return { ...r.info, status: "disconnected", error: r.wakeFailed };
+  return r.info;
+}
 const announce = () => void emit("servers_changed", remotes.map(view));
 
 function addRemote(url: string, token: string, name: string, id = crypto.randomUUID().slice(0, 8), wake: string | null = null): ServerInfo {
   const info: ServerInfo = { id, name, named: true, url, ssh: null, on: true, status: "connecting", stage: null, error: null, fix: null, release: null, beta: false, latest: null, restarting: false, wake };
   const remote: Remote = {
     waking: null,
+    wakeFailed: null,
     info,
     conn: connect(
       url,
@@ -108,6 +116,7 @@ function addRemote(url: string, token: string, name: string, id = crypto.randomU
       (event, payload) => void emit("server_event", { server: id, event, payload }),
       (status, error) => {
         remote.info = { ...remote.info, status, error: error ?? null };
+        if (status === "connected") remote.wakeFailed = null;
         announce();
       },
     ),
@@ -129,6 +138,7 @@ function wakeIfAsleep(remote: Remote): Promise<void> {
   const { name, wake, on, status } = remote.info;
   if (!wake || !on || status === "connected") return Promise.resolve();
   remote.waking ??= (async () => {
+    remote.wakeFailed = null;
     announce();
     const fails = query.get("wakeFails");
     if (fails) {
@@ -141,10 +151,15 @@ function wakeIfAsleep(remote: Remote): Promise<void> {
       if (Date.now() > deadline) throw `${name} did not answer within ${seconds} s of running its wake command \`${wake}\`.`;
       await new Promise((r) => setTimeout(r, 250));
     }
-  })().finally(() => {
-    remote.waking = null;
-    announce();
-  });
+  })()
+    .catch((e) => {
+      remote.wakeFailed = String(e);
+      throw e;
+    })
+    .finally(() => {
+      remote.waking = null;
+      announce();
+    });
   return remote.waking;
 }
 
@@ -245,6 +260,7 @@ mockIPC(
       case "set_server_wake": {
         const remote = remotes.find((r) => r.info.id === a.id)!;
         remote.info = { ...remote.info, wake: typeof a.wake === "string" && a.wake.trim() ? a.wake.trim() : null };
+        remote.wakeFailed = null;
         announce();
         return null;
       }

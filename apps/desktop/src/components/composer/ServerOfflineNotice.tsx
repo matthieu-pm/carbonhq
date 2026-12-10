@@ -4,14 +4,14 @@ import Orb from "@/components/Orb";
 import { Button } from "@/components/ui/button";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { offlineNotice, useWakeFailures, wakeFailureOf } from "@/lib/wake";
+import { offlineNotice } from "@/lib/wake";
 import type { ServerInfo } from "@/types/events";
 
 /// The open session's server is not connected. Rust reconnects on its own with
 /// backoff, so this says that much and offers Try again, which skips the wait.
 /// A machine being woken says so instead, since a send there waits rather than fails.
 export default function ServerOfflineNotice({ server }: { server: ServerInfo }) {
-  const { title, reason, busy } = offlineNotice(server, wakeFailureOf(server, useWakeFailures()));
+  const { title, reason, busy } = offlineNotice(server);
   const waking = server.status === "waking";
 
   return (

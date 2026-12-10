@@ -67,7 +67,7 @@ import { isToday, relativeTime } from "@/lib/format";
 import { groupName, type SplitGroup } from "@/lib/groups";
 import { sessionBranch } from "@/lib/pr";
 import { serverConnected, serverName, useServers } from "@/lib/servers";
-import { pickerNote, useWakeFailures, wakeFailureOf } from "@/lib/wake";
+import { pickerNote } from "@/lib/wake";
 import { LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
@@ -447,13 +447,11 @@ export default function Sidebar({
   // Read for the re-render alone: a server dropping or coming back moves the
   // dimming on its rows and projects.
   const servers = useServers();
-  const wakeFailures = useWakeFailures();
   /// What a remote project's heading says while its server cannot answer —
   /// "waking…" or "wakes on start" for a machine with a wake command — or null.
   const offline = (path: string): string | null => {
     const id = serverOfPath(path);
-    const server = servers.find((s) => s.id === id);
-    return serverConnected(id) ? null : (pickerNote(server, !!wakeFailureOf(server, wakeFailures)) ?? "disconnected");
+    return serverConnected(id) ? null : (pickerNote(servers.find((s) => s.id === id)) ?? "disconnected");
   };
   const serverLabel = (path: string) =>
     serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;

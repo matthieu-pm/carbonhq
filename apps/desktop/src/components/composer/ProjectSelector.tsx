@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
 import { serverName, useServers } from "@/lib/servers";
-import { canStartOn, pickerNote, useWakeFailures, wakeFailureOf } from "@/lib/wake";
+import { canStartOn, pickerNote } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
@@ -53,9 +53,8 @@ export default function ProjectSelector({
   // there is no server control anywhere else. One server draws no headings,
   // which is every reader who has added none.
   const servers = useServers();
-  const failures = useWakeFailures();
   const info = (id: ServerId) => servers.find((s) => s.id === id);
-  const note = (id: ServerId) => (id === LOCAL ? null : pickerNote(info(id), !!wakeFailureOf(info(id), failures)));
+  const note = (id: ServerId) => (id === LOCAL ? null : pickerNote(info(id)));
   // A machine with a wake command can be picked while asleep: the send wakes it.
   const pickable = (id: ServerId) => id === LOCAL || canStartOn(info(id));
   const groups = new Map<ServerId, Project[]>();
