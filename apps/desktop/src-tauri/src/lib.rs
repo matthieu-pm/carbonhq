@@ -85,6 +85,7 @@ pub mod markdown_export;
 #[cfg(feature = "desktop")]
 pub mod notifications;
 pub mod orchestration;
+pub(crate) mod peer;
 pub mod recovery;
 pub mod secrets;
 pub mod drafts;

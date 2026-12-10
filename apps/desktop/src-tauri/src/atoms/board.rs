@@ -5,7 +5,8 @@
 //! See docs/atoms.md.
 use super::{BoardFollowMode, Service, Subject};
 use crate::board::{
-    backend::{Board, Event, Filters, Lease, Message, PROFILE},
+    backend::{Board, Event, Filters, Lease, Message, Publish, PROFILE},
+    engine::{ATTACHMENTS_PER_MESSAGE, ATTACHMENT_MAX},
     trigger::{self, Context as MessageContext, SavedFile, Trigger},
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, OnceLock},
     time::Duration,
 };
@@ -972,14 +973,358 @@ struct Writer {
     holder: String,
     /// The Atom's private lines, for an Atom.
     private: Vec<PrivateLine>,
+    /// Where its files wait for a post, one folder per stage ID.
+    staging: PathBuf,
 }
 
 async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> Writer {
     let subjects = super::subjects(service).await;
     let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
+    let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| std::env::home_dir().unwrap_or_default().join(".carbon"));
+    let staging = home.join("board-staging");
     match atom {
-        Some(s) => Writer { profile: profile(s, Some(on)), holder: s.session_id.clone(), private: private_lines(&super::private_files(service, &s.id).await) },
-        None => Writer { profile: PROFILE.to_owned(), holder: session.unwrap_or("terminal").to_owned(), private: vec![] },
+        Some(s) => Writer { profile: profile(s, Some(on)), holder: s.session_id.clone(), private: private_lines(&super::private_files(service, &s.id).await), staging },
+        None => Writer { profile: PROFILE.to_owned(), holder: session.unwrap_or("terminal").to_owned(), private: vec![], staging },
+    }
+}
+
+/// What `carbon board --attach` may read, which the CLI asks for and judges each path
+/// against before it opens one: whatever the calling session could open itself, except
+/// Carbon's own data. There, only the caller's own files go through: its sessions'
+/// browser recordings, screenshots and chat images, and its Atom folder short of memory
+/// and AGENTS.md. So no path reaches another Atom's folder, another session's files,
+/// credentials or the board's own store, however it is spelled. The exceptions go only
+/// to a session the kernel verifies (see [`crate::peer`]).
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileScope {
+    /// Carbon's data directories, canonical: this server's home, the shared config, and
+    /// the default homes of every build on this machine.
+    carbon: Vec<PathBuf>,
+    /// Inside those, the caller's own folders.
+    own: Vec<PathBuf>,
+    /// Folders screenshots of every session share, and the name prefixes of the caller's.
+    shots: Vec<PathBuf>,
+    shot_prefixes: Vec<String>,
+    /// Inside `own`, private all the same.
+    private: Vec<PathBuf>,
+}
+
+/// Sessions under the caller counted as its own, so an Atom can post what the
+/// sessions it started recorded. Bounded, since the index is a tree only by convention.
+const OWN_SESSIONS_MAX: usize = 200;
+
+fn canonical(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = paths.into_iter().map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();
+    out.dedup();
+    out
+}
+
+impl FileScope {
+    /// The scope for `session`, which must be one the kernel verified (see
+    /// [`crate::peer`]); `None` gets Carbon's data refused with no exceptions.
+    async fn of(service: &Service, atom: Option<&Subject>, session: Option<&str>) -> Self {
+        let user = std::env::home_dir().unwrap_or_default();
+        let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| user.join(".carbon"));
+        let sessions = match session {
+            Some(id) => {
+                let index = crate::store::read_index().await.unwrap_or_default();
+                own_sessions(id, &index.into_iter().map(|s| (s.session_id, s.parent_session_id)).collect::<Vec<_>>())
+            }
+            None => vec![],
+        };
+        let config = crate::store::config_dir().await.ok();
+        Self::build(&home, &user, config, &sessions, atom.map(|a| service.folder(&a.id)))
+    }
+
+    /// Every exception is a fixed folder under this home joined with a session the index
+    /// holds, or the verified Atom's own folder.
+    fn build(home: &Path, user: &Path, config: Option<PathBuf>, sessions: &[String], atom_folder: Option<PathBuf>) -> Self {
+        let mut carbon = vec![home.to_owned()];
+        carbon.extend(carbon_homes(user));
+        carbon.extend(config);
+        let browsers = [home.join("browser"), home.join("browser-dev"), user.join(".carbon/browser")];
+        let mut own = vec![];
+        for s in sessions {
+            own.push(home.join("attachments").join(s));
+            own.extend(browsers.iter().map(|b| b.join("recordings").join(s)));
+        }
+        let mut private = vec![];
+        if let Some(folder) = atom_folder {
+            private.extend([folder.join("memory"), folder.join("AGENTS.md")]);
+            own.push(folder);
+        }
+        FileScope {
+            carbon: canonical(carbon),
+            own: canonical(own),
+            shots: canonical(browsers.iter().map(|b| b.join("shots"))),
+            shot_prefixes: sessions.iter().map(|s| format!("{}-", &s[..8.min(s.len())])).collect(),
+            private: canonical(private),
+        }
+    }
+}
+
+/// A session ID safe to join under a fixed root: hex digits and dashes, nothing that
+/// could climb out of the folder it names.
+fn plain_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+/// Every folder in `user`'s home whose name starts with `.carbon`: the release, dev and
+/// worktree homes, and any other a build or a test made.
+fn carbon_homes(user: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(user) else { return vec![] };
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".carbon") && e.path().is_dir())
+        .map(|e| e.path())
+        .collect()
+}
+
+/// `session` and every session it started, directly or not, from the index's
+/// `(session, parent)` pairs. A session the index does not hold gets nothing, since its
+/// ID would only name folders nobody made for it.
+fn own_sessions(session: &str, index: &[(String, Option<String>)]) -> Vec<String> {
+    if !plain_id(session) || !index.iter().any(|(id, _)| id == session) {
+        return vec![];
+    }
+    let mut out = vec![session.to_owned()];
+    let mut i = 0;
+    while i < out.len() && out.len() < OWN_SESSIONS_MAX {
+        let parent = out[i].clone();
+        for (child, _) in index.iter().filter(|(c, p)| p.as_deref() == Some(parent.as_str()) && plain_id(c)) {
+            if !out.contains(child) && out.len() < OWN_SESSIONS_MAX {
+                out.push(child.clone());
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+
+/// A chunk of a staged file, the size Pages' asset upload takes too.
+const STAGE_CHUNK: usize = 256 * 1024;
+/// A stage no post named in this long was abandoned, and is swept.
+const STAGE_TTL: Duration = Duration::from_secs(60 * 60);
+/// A text file this size or under is read through the post guard, so a copy of memory or
+/// a key cannot leave as a file when it could not as words.
+const READ_FILE_MAX: u64 = 1024 * 1024;
+
+/// A file `carbon board --attach` streamed in. The CLI reads it under the caller's own
+/// file access, so this server never opens a path a caller names. The stage token the
+/// first chunk answers is the only way back to it: a session ID on the socket is asserted,
+/// not proven, so it grants nothing here.
+#[derive(Serialize, Deserialize)]
+struct Staged {
+    name: String,
+    #[serde(default)]
+    size: u64,
+    /// Set once the last chunk landed and the guard passed.
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+/// Where a stage token's file waits. The folder is named by the token's hash, so a
+/// listing of the staging folder shows no token.
+fn stage_dir(writer: &Writer, token: &str) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    ensure!(token.len() == 43 && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "That is not a stage token.");
+    let hash: String = Sha256::digest(token.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
+    Ok(writer.staging.join(hash))
+}
+
+fn read_staged(dir: &Path) -> Option<Staged> {
+    serde_json::from_slice(&std::fs::read(dir.join("stage.json")).ok()?).ok()
+}
+
+fn write_staged(dir: &Path, staged: &Staged) -> Result<()> {
+    crate::store::write_private_atomic(&dir.join("stage.json"), &serde_json::to_vec(staged)?)?;
+    Ok(())
+}
+
+/// Deletes stages untouched for [`STAGE_TTL`], which no post will name now.
+fn sweep_stages(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|age| age > STAGE_TTL) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn sha256_of(path: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// One chunk of a file for a later post. The first chunk comes with no token and answers
+/// a new one, which every later chunk and the post present. The last chunk seals the
+/// stage: its size and hash are recorded, and a text file goes through the post guard.
+/// A chunk sent again after a lost answer is taken as already written.
+fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &str, complete: bool) -> Result<Value> {
+    use base64::Engine as _;
+    use std::io::{Read, Seek, Write};
+    ensure!(!name.is_empty() && name.chars().count() <= 255 && !name.contains(['/', '\\', '\0']) && name != "stage.json", "{name:?} is not a file name Board takes.");
+    ensure!(!name.starts_with('.'), "--attach {name}: Board takes no file whose name starts with a dot.");
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| anyhow::anyhow!("A staged chunk must be base64."))?;
+    ensure!(bytes.len() <= STAGE_CHUNK, "A staged chunk is at most 256 KiB.");
+    let end = offset + bytes.len() as u64;
+    ensure!(end <= ATTACHMENT_MAX, "--attach {name}: it is over 100 MB; Board takes 100 MB a file.");
+    sweep_stages(&writer.staging);
+    let (stage, dir) = match token {
+        Some(token) => {
+            let dir = stage_dir(writer, token)?;
+            let s = read_staged(&dir).context("No upload holds that stage token. Run the command again.")?;
+            ensure!(s.name == name, "That stage token holds another file.");
+            if let Some(sha256) = s.sha256 {
+                ensure!(complete && end == s.size, "That stage is already sealed.");
+                return Ok(json!({ "stage": token, "written": end, "sha256": sha256 }));
+            }
+            (token.to_owned(), dir)
+        }
+        None => {
+            ensure!(offset == 0, "A new stage starts at 0.");
+            let token = crate::board::access::secret();
+            let dir = stage_dir(writer, &token)?;
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(&dir)?;
+            write_staged(&dir, &Staged { name: name.into(), size: 0, sha256: None })?;
+            (token, dir)
+        }
+    };
+    let path = dir.join(name);
+    let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(&path)?;
+    let current = file.metadata()?.len();
+    if offset == current {
+        file.write_all(&bytes)?;
+    } else {
+        let mut landed = vec![0; bytes.len()];
+        let same = end == current && file.seek(std::io::SeekFrom::Start(offset)).is_ok() && file.read_exact(&mut landed).is_ok() && landed == bytes;
+        ensure!(same, "That stage has {current} bytes, so the next chunk starts there.");
+    }
+    if !complete {
+        return Ok(json!({ "stage": stage, "written": end }));
+    }
+    let size = std::fs::metadata(&path)?.len();
+    ensure!(size == end, "That stage has {size} bytes, not {end}.");
+    if size <= READ_FILE_MAX {
+        if let Ok(text) = String::from_utf8(std::fs::read(&path)?) {
+            if let Err(e) = guard(writer, &text) {
+                let _ = std::fs::remove_dir_all(&dir);
+                bail!("--attach {name}: {e}");
+            }
+        }
+    }
+    let sha256 = sha256_of(&path)?;
+    write_staged(&dir, &Staged { name: name.into(), size, sha256: Some(sha256.clone()) })?;
+    Ok(json!({ "stage": stage, "written": end, "sha256": sha256 }))
+}
+
+/// The sealed stages a post names, by their tokens.
+fn staged(writer: &Writer, stages: &[String]) -> Result<Vec<(PathBuf, Staged)>> {
+    ensure!(
+        stages.len() <= ATTACHMENTS_PER_MESSAGE,
+        "A Board message holds {ATTACHMENTS_PER_MESSAGE} files; this names {}.",
+        stages.len()
+    );
+    stages
+        .iter()
+        .map(|id| {
+            let dir = stage_dir(writer, id)?;
+            let s = read_staged(&dir).context("No file is staged under that token. Run the command again.")?;
+            ensure!(s.sha256.is_some(), "{} has not finished uploading.", s.name);
+            Ok((dir.join(&s.name), s))
+        })
+        .collect()
+}
+
+/// Deletes the stages `tokens` name, whatever became of the post.
+fn discard_stages(writer: &Writer, tokens: &[String]) {
+    for token in tokens {
+        if let Ok(dir) = stage_dir(writer, token) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Says which `@handle`s a post left as words, from what Board answered for each.
+fn unresolved(mentions: &[Value]) -> Vec<String> {
+    mentions
+        .iter()
+        .filter(|m| m["actor"].is_null())
+        .map(|m| {
+            let written = m["written"].as_str().unwrap_or("@");
+            let candidates: Vec<String> = m["candidates"].as_array().into_iter().flatten().filter_map(|c| c["handle"].as_str()).map(|h| format!("@{h}")).collect();
+            if candidates.is_empty() {
+                format!("{written} matched nobody on this board, so it stays plain text.")
+            } else {
+                format!("{written} could be {}, so it stays plain text. Write the full handle.", candidates.join(" or "))
+            }
+        })
+        .collect()
+}
+
+/// A post, reply or task from `carbon board`, with its staged files uploaded. `key` names
+/// the write for retries; files join it by content, so a file regenerated under the same
+/// name posts anew, while a plain post keeps the key it always had. A retry of a write
+/// that landed uploads nothing, and a refused post takes back what it uploaded. The
+/// caller checked the channel and ran the guard over the words.
+async fn publish(b: &dyn Board, writer: &Writer, to: Publish<'_>, text: &str, stages: &[String], key_parts: &[&str]) -> Result<Value> {
+    let files = staged(writer, stages)?;
+    let mut parts: Vec<String> = key_parts.iter().map(|p| (*p).to_owned()).collect();
+    parts.extend(files.iter().map(|(_, s)| format!("{}\u{1e}{}", s.name, s.sha256.as_deref().unwrap_or_default())));
+    let key = key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
+    let atom = b.as_profile(&writer.profile);
+    let slot = if matches!(to, Publish::Task { .. }) { "task" } else { "message" };
+    if !files.is_empty() {
+        if let Some(landed) = atom.posted(&key).await? {
+            return Ok(json!({ slot: landed, "warnings": [] }));
+        }
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(files.len());
+    let mut failed = None;
+    for (path, _) in &files {
+        match atom.attach(path).await {
+            Ok(file) => ids.push(file.id),
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
+        }
+    }
+    let answer = match failed {
+        Some(e) => Err(e),
+        None => atom.publish(to, text, &ids, &key).await,
+    };
+    match answer {
+        Ok((message, mentions)) => {
+            // A twin submission landed first and Board answered with it, so these went nowhere.
+            for id in ids.iter().filter(|id| !message.attachments.iter().any(|a| a.id == **id)) {
+                let _ = atom.discard(id).await;
+            }
+            Ok(json!({ slot: message, "warnings": unresolved(&mentions) }))
+        }
+        Err(e) => {
+            for id in &ids {
+                let _ = atom.discard(id).await;
+            }
+            Err(e)
+        }
     }
 }
 
@@ -1029,33 +1374,53 @@ fn pairs(labels: &[String]) -> Result<std::collections::BTreeMap<String, String>
 pub(crate) async fn request(request: carbon_proto::BoardRequest) -> Result<Value> {
     let service = super::service()?;
     let backend = backend().context("Carbon Board is off on this server.")?;
+    if let carbon_proto::BoardAction::Scope = request.action {
+        // Exceptions only for a caller the kernel shows running under the session it
+        // names; anyone else gets Carbon's data refused whole.
+        let verified = crate::peer::verified_session(request.session_id.as_deref()).await;
+        let session = verified.as_deref();
+        let subjects = super::subjects(service).await;
+        let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
+        return Ok(serde_json::to_value(FileScope::of(service, atom, session).await)?);
+    }
     let writer = writer(service, request.session_id.as_deref(), ON).await;
     act(backend.as_ref(), &writer, request.action).await
 }
 
 async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) -> Result<Value> {
     use carbon_proto::BoardAction as A;
+    let named = match &action {
+        A::Post { attachments, .. } | A::Reply { attachments, .. } | A::TaskCreate { attachments, .. } => attachments.clone(),
+        _ => vec![],
+    };
+    let answer = act_on(b, writer, action).await;
+    // Posted, landed before or refused, the post is done with its files either way.
+    discard_stages(writer, &named);
+    answer
+}
+
+async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) -> Result<Value> {
+    use carbon_proto::BoardAction as A;
     let p = writer.profile.as_str();
     let atom = b.as_profile(p);
     Ok(match action {
-        A::Post { channel, text, labels } => {
+        A::Post { channel, text, labels, attachments } => {
             guard(writer, &text)?;
             checked_channel(b, &channel).await?;
-            let k = key(&[p, &channel, &text]);
-            json!({ "message": atom.post(&channel, &text, &pairs(&labels)?, &k).await? })
+            let labels = pairs(&labels)?;
+            publish(b, writer, Publish::Post { channel: &channel, labels: &labels }, &text, &attachments, &[p, &channel, &text]).await?
         }
-        A::Reply { id, text } => {
+        A::Reply { id, text, attachments } => {
             guard(writer, &text)?;
             checked_channel(b, &channel_of(b, &id).await?).await?;
-            let k = key(&[p, &id, &text]);
-            json!({ "message": atom.reply(&id, &text, &k).await? })
+            publish(b, writer, Publish::Reply { id: &id }, &text, &attachments, &[p, &id, &text]).await?
         }
         A::Read { target, limit } => read(b, &target, limit).await?,
-        A::TaskCreate { channel, text, labels } => {
+        A::TaskCreate { channel, text, labels, attachments } => {
             guard(writer, &text)?;
             checked_channel(b, &channel).await?;
-            let k = key(&[p, "task", &channel, &text]);
-            json!({ "task": atom.create_task(&channel, &text, &pairs(&labels)?, &k).await? })
+            let labels = pairs(&labels)?;
+            publish(b, writer, Publish::Task { channel: &channel, labels: &labels }, &text, &attachments, &[p, "task", &channel, &text]).await?
         }
         A::TaskClaim { id } => {
             let claimed = atom.claim(&id).await?;
@@ -1084,6 +1449,12 @@ async fn act(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardAction) 
             json!({ "task": { "id": key.task }, "outcome": "released" })
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
+        A::Stage { stage: token, name, offset, data, complete } => stage(writer, token.as_deref(), &name, offset, &data, complete)?,
+        A::Scope => bail!("Ask this server for the scope through its request handler."),
+        A::Unstage { stages } => {
+            discard_stages(writer, &stages);
+            json!({ "stages": stages.len() })
+        }
     })
 }
 
@@ -1153,7 +1524,7 @@ pub(crate) async fn mirror_handoff(from_session: &str, to_session: &str, text: &
 
 async fn mirror(backend: &dyn Board, from: &Subject, to: &Subject, private: Vec<PrivateLine>, text: &str, id: &str) -> Result<()> {
     let Some(channel) = channel_on(to, ON).filter(|_| to.board.enabled) else { return Ok(()) };
-    let writer = Writer { profile: profile(from, Some(ON)), holder: from.session_id.clone(), private };
+    let writer = Writer { profile: profile(from, Some(ON)), holder: from.session_id.clone(), private, staging: PathBuf::new() };
     if guard(&writer, text).is_err() || !may_post(backend, channel).await? {
         return Ok(());
     }
@@ -1333,7 +1704,7 @@ mod tests {
         let lines = private_lines(&files);
         let shown: Vec<&str> = lines.iter().map(|l| l.shown.as_str()).collect();
         assert_eq!(shown, ["- Never push to main without the user saying so first.", "name: staging", "The user's staging database password rotates every Monday at 9.", "Lives in Lyon.", "PIN 4821"]);
-        let writer = Writer { profile: "buildie".into(), holder: String::new(), private: lines };
+        let writer = Writer { profile: "buildie".into(), holder: String::new(), private: lines, staging: PathBuf::new() };
         // Whole lines, however they are cased, punctuated or bulleted.
         assert!(guard(&writer, "fyi: the user's staging database password rotates every monday at 9.").is_err());
         assert!(guard(&writer, "Rule: never push to main without the user saying so first").is_err());
@@ -1350,7 +1721,7 @@ mod tests {
 
     #[test]
     fn credentials_never_go_up() {
-        let writer = Writer { profile: "carbon".into(), holder: String::new(), private: vec![] };
+        let writer = Writer { profile: "carbon".into(), holder: String::new(), private: vec![], staging: PathBuf::new() };
         for secret in [
             "token: ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "export OPENAI_API_KEY=\"sk-proj-aaaaaaaaaaaaaaaaaaaaaaaa\"",
@@ -1379,11 +1750,11 @@ mod tests {
     use carbon_proto::BoardAction as A;
 
     fn writer(profile: &str) -> Writer {
-        Writer { profile: profile.into(), holder: format!("s-{profile}"), private: vec![] }
+        Writer { profile: profile.into(), holder: format!("s-{profile}"), private: vec![], staging: PathBuf::new() }
     }
 
     fn post(channel: &str, text: &str) -> A {
-        A::Post { channel: channel.into(), text: text.into(), labels: vec![] }
+        A::Post { channel: channel.into(), text: text.into(), labels: vec![], attachments: vec![] }
     }
 
     /// What `listen` would hand `plan`: every message posted on `channel` after `after`.
@@ -1635,13 +2006,13 @@ mod tests {
         assert!(d.prompt.contains(&format!("carbon board reply {}", asked.id)));
 
         let text = "One nit: https://github.com/x/y/pull/1";
-        let answer = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into() }).await.unwrap();
+        let answer = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), attachments: vec![] }).await.unwrap();
         let reply: Message = serde_json::from_value(answer["message"].clone()).unwrap();
         assert_eq!(reply.by.actor, "local:user:ada+reviewie");
         assert_eq!(reply.re.as_deref(), Some(asked.id.as_str()));
         assert!(plan(&subjects, ON, &me, &follow, &reply, &BTreeSet::new(), None, &none).is_empty(), "an Atom's own reply wakes no one");
         // A retried reply lands once.
-        let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into() }).await.unwrap();
+        let again = act(b, &writer("reviewie"), A::Reply { id: asked.id.clone(), text: text.into(), attachments: vec![] }).await.unwrap();
         assert_eq!(again["message"]["id"], answer["message"]["id"]);
 
         // Once Reviewie has posted, Board settles a mention of it to its actor, and that still wakes it.
@@ -1851,12 +2222,12 @@ mod tests {
 
         // A short memory fact stays off the board, on every writing path.
         let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
-        let remembering = Writer { profile: "buildie".into(), holder: "s-buildie".into(), private: private.clone() };
+        let remembering = Writer { profile: "buildie".into(), holder: "s-buildie".into(), private: private.clone(), staging: PathBuf::new() };
         let root = first["message"]["id"].as_str().unwrap().to_owned();
         for action in [
             post("atoms/buildie", "Ada lives in Lyon"),
-            A::Reply { id: root.clone(), text: "she lives in lyon!".into() },
-            A::TaskCreate { channel: "atoms/buildie".into(), text: "Lives in Lyon".into(), labels: vec![] },
+            A::Reply { id: root.clone(), text: "she lives in lyon!".into(), attachments: vec![] },
+            A::TaskCreate { channel: "atoms/buildie".into(), text: "Lives in Lyon".into(), labels: vec![], attachments: vec![] },
         ] {
             assert!(act(b, &remembering, action).await.unwrap_err().to_string().contains("memory"));
         }
@@ -1876,7 +2247,7 @@ mod tests {
         assert_eq!(b.readers("atoms/buildie").await.unwrap(), vec!["Grace"]);
         let refused = act(b, &writer("buildie"), post("atoms/buildie", "hi")).await;
         assert!(refused.unwrap_err().to_string().contains("Others can read atoms/buildie"));
-        assert!(act(b, &writer("buildie"), A::Reply { id: root, text: "hi".into() }).await.is_err());
+        assert!(act(b, &writer("buildie"), A::Reply { id: root, text: "hi".into(), attachments: vec![] }).await.is_err());
         assert!(act(b, &writer("buildie"), A::Read { target: "atoms/buildie".into(), limit: None }).await.is_ok());
     }
 
@@ -1886,7 +2257,7 @@ mod tests {
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
         ensure_channels(b, &mut subjects, ON).await;
-        let made = act(b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()] })
+        let made = act(b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()], attachments: vec![] })
             .await
             .unwrap();
         let id = made["task"]["id"].as_str().unwrap().to_owned();
@@ -1908,7 +2279,7 @@ mod tests {
         let task = b.thread(&id).await.unwrap().message.task.unwrap();
         assert_eq!(task["state"], "completed");
         assert!(held(&writer("buildie"), &claim).is_err(), "a finished claim is forgotten");
-        assert!(act(b, &writer("buildie"), A::TaskCreate { channel: "x".into(), text: "t".into(), labels: vec!["nolabel".into()] }).await.is_err());
+        assert!(act(b, &writer("buildie"), A::TaskCreate { channel: "x".into(), text: "t".into(), labels: vec!["nolabel".into()], attachments: vec![] }).await.is_err());
     }
 
     /// A claim stays with the command that made it: a later claim of the same
@@ -1922,7 +2293,7 @@ mod tests {
         ensure_channels(b, &mut subjects, ON).await;
         // Its own sessions: the lease store is one per process, shared by tests running at once.
         let before = Writer { holder: "s-claims-before".into(), ..writer("buildie") };
-        let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![] }).await.unwrap();
+        let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![], attachments: vec![] }).await.unwrap();
         let id = made["task"]["id"].as_str().unwrap().to_owned();
 
         // The first claim lapses on the board while its session still has it.
@@ -2032,5 +2403,264 @@ mod tests {
         assert!(plan(&subjects, "b", &me(), &follow, &answer, &BTreeSet::new(), None, &none).is_empty());
         subjects[0].routines[0].enabled = false;
         assert!(plan(&subjects, "b", &me(), &follow, &failed, &BTreeSet::new(), None, &none).is_empty());
+    }
+
+    const OWN: &str = "0195aaaa-0000-7000-8000-000000000001";
+    const CHILD: &str = "0195bbbb-0000-7000-8000-000000000002";
+    const STRANGER: &str = "0195cccc-0000-7000-8000-000000000003";
+
+    /// A staging folder of its own, deleted with the test.
+    struct Staging(PathBuf);
+
+    impl Drop for Staging {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn staging() -> Staging {
+        Staging(std::env::temp_dir().join(format!("carbon-staging-{}", uuid::Uuid::now_v7())))
+    }
+
+    impl Staging {
+        fn left(&self) -> usize {
+            std::fs::read_dir(&self.0).map(|d| d.count()).unwrap_or(0)
+        }
+    }
+
+    fn as_session(staging: &Staging, holder: &str) -> Writer {
+        let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
+        Writer { profile: "buildie".into(), holder: holder.into(), private, staging: staging.0.clone() }
+    }
+
+    /// Streams `bytes` in the way `carbon board --attach` does, answering the stage token.
+    fn put(w: &Writer, name: &str, bytes: &[u8]) -> Result<String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[]] } else { bytes.chunks(STAGE_CHUNK).collect() };
+        let (mut token, mut offset) = (None::<String>, 0);
+        for (i, chunk) in chunks.iter().enumerate() {
+            let answer = stage(w, token.as_deref(), name, offset, &STANDARD.encode(chunk), i + 1 == chunks.len())?;
+            token = Some(answer["stage"].as_str().unwrap().to_owned());
+            offset += chunk.len() as u64;
+        }
+        Ok(token.unwrap())
+    }
+
+    fn uploads(s: &Scratch) -> usize {
+        std::fs::read_dir(s.dir.join("attachments")).map(|d| d.count()).unwrap_or(0)
+    }
+
+    async fn buildie_board() -> Scratch {
+        let s = scratch::open();
+        let mut subjects = vec![Subject::test("a", "Buildie")];
+        ensure_channels(&s.board, &mut subjects, ON).await;
+        s
+    }
+
+    #[tokio::test]
+    async fn a_cli_post_carries_files_a_carbon_link_and_a_mention_of_the_user() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        let task = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Ship rich posts".into(), labels: vec![], attachments: vec![] })
+            .await
+            .unwrap()["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // A chunk boundary inside the recording, to prove the parts join up.
+        let video: Vec<u8> = (0..STAGE_CHUNK + 10).map(|i| (i % 251) as u8).collect();
+        let evidence = |shot: &[u8]| vec![put(&w, "shot.png", shot).unwrap(), put(&w, "clip.mp4", b"\x00\x00\x00\x18ftypmp42").unwrap(), put(&w, "flow.mp4", &video).unwrap()];
+        let text = format!("In review, @ada. And @nobody. [Rich posts](carbon://session/{CHILD})");
+        let reply = |attachments: Vec<String>| A::Reply { id: task.clone(), text: text.clone(), attachments };
+        let answer = act(b, &w, reply(evidence(b"\x89PNG one"))).await.unwrap();
+        // The user never posted on this board, and is mentioned all the same.
+        let m = &answer["message"];
+        let posted = m["text"].as_str().unwrap();
+        assert_eq!(posted, format!("In review, @[local:user:ada]. And @nobody. [Rich posts](carbon://session/{CHILD})"));
+        let chips = crate::board::refs::parse(posted);
+        assert_eq!((chips[0].kind.as_str(), chips[0].id.as_str(), chips[0].label.as_str()), ("session", CHILD, "Rich posts"));
+        let names: Vec<&str> = m["attachments"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["shot.png", "clip.mp4", "flow.mp4"]);
+        assert_eq!(m["attachments"][0]["type"], "image/png");
+        assert_eq!(m["attachments"][1]["type"], "video/mp4");
+        assert_eq!(m["attachments"][2]["size"], video.len());
+        assert_eq!(answer["warnings"], json!(["@nobody matched nobody on this board, so it stays plain text."]));
+        assert_eq!((uploads(&s), st.left()), (6, 0), "three files and their records, and no stage left");
+
+        // A retry with the same files lands once and uploads nothing more.
+        assert_eq!(act(b, &w, reply(evidence(b"\x89PNG one"))).await.unwrap()["message"]["id"], m["id"]);
+        assert_eq!((uploads(&s), st.left()), (6, 0));
+        // A screenshot regenerated in place, same name and same words, is a new post.
+        let again = act(b, &w, reply(evidence(b"\x89PNG two"))).await.unwrap();
+        assert_ne!(again["message"]["id"], m["id"]);
+        assert_eq!(uploads(&s), 12);
+
+        // `tasks create` takes files too.
+        let made = act(b, &w, A::TaskCreate { channel: "atoms/buildie".into(), text: "Check it".into(), labels: vec![], attachments: vec![put(&w, "shot.png", b"png").unwrap()] })
+            .await
+            .unwrap();
+        assert_eq!(made["task"]["attachments"][0]["name"], "shot.png");
+    }
+
+    #[tokio::test]
+    async fn files_are_checked_before_any_uploads() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        let good = || put(&w, "shot.png", b"png").unwrap();
+        let refused = |r: Result<String>, why: &str| {
+            let error = r.err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(error.contains(why), "{error:?} should say {why:?}");
+        };
+        // What a chunk names is checked before anything lands.
+        refused(put(&w, ".env", b"KEY=1"), "starts with a dot");
+        refused(put(&w, "../escape.png", b"png"), "not a file name");
+        refused(stage(&w, Some("../../atoms/b"), "x.png", 0, "cG5n", true).map(|_| String::new()), "not a stage token");
+        refused(stage(&w, None, "huge.mp4", ATTACHMENT_MAX - 2, "cG5n", true).map(|_| String::new()), "100 MB a file");
+        refused(stage(&w, None, "x.png", 9, "cG5n", true).map(|_| String::new()), "starts at 0");
+        // The guard reads a text file once it is whole, and drops it on a refusal.
+        refused(put(&w, "memory-copy.txt", b"Note to self: lives in Lyon."), "repeats your memory");
+        refused(put(&w, "token.txt", b"ghp_0123456789abcdefghij0123"), "a GitHub token");
+        assert_eq!(st.left(), 0, "a refused file leaves no stage");
+
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments };
+        let error = |a| async { act(b, &w, a).await.unwrap_err().to_string() };
+        assert!(error(post((0..11).map(|_| good()).collect())).await.contains("holds 10 files"));
+        let half = stage(&w, None, "half.mp4", 0, "cG5n", false).unwrap()["stage"].as_str().unwrap().to_owned();
+        assert!(error(post(vec![good(), half])).await.contains("has not finished uploading"));
+        assert_eq!((uploads(&s), st.left()), (0, 0), "a refused post uploads nothing and keeps no stage");
+        // A text file with nothing private goes up.
+        act(b, &w, post(vec![put(&w, "notes.txt", b"All tests pass.").unwrap()])).await.unwrap();
+        assert_eq!(uploads(&s), 2, "the file and its record");
+    }
+
+    #[tokio::test]
+    async fn two_identical_posts_at_once_land_once_and_keep_only_its_files() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments };
+        let first = post(vec![put(&w, "shot.png", b"png").unwrap(), put(&w, "clip.mp4", b"mp4").unwrap()]);
+        let second = post(vec![put(&w, "shot.png", b"png").unwrap(), put(&w, "clip.mp4", b"mp4").unwrap()]);
+        // Both pass the retry check before either posts, since uploads yield.
+        let (a, b2) = tokio::join!(act(b, &w, first), act(b, &w, second));
+        let (a, b2) = (a.unwrap(), b2.unwrap());
+        assert_eq!(a["message"]["id"], b2["message"]["id"]);
+        let kept: Vec<String> = a["message"]["attachments"].as_array().unwrap().iter().map(|f| f["id"].as_str().unwrap().to_owned()).collect();
+        let mut on_disk: Vec<String> = std::fs::read_dir(s.dir.join("attachments")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".json")).collect();
+        on_disk.sort();
+        let mut kept_sorted = kept.clone();
+        kept_sorted.sort();
+        assert_eq!(on_disk, kept_sorted, "only the landed message's files remain");
+        assert_eq!((uploads(&s), st.left()), (4, 0));
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_caller_gets_exceptions() {
+        let (home, user) = (PathBuf::from("/h/.carbon"), PathBuf::from("/h"));
+        // Off the local socket nothing is verified, whatever session the request names.
+        assert_eq!(crate::peer::verified_session(Some(OWN)).await, None);
+        let unverified = FileScope::build(&home, &user, None, &[], None);
+        assert!(unverified.own.is_empty() && unverified.shot_prefixes.is_empty() && unverified.private.is_empty());
+        assert!(unverified.carbon.contains(&home), "Carbon's data stays refused");
+        let index = [OWN, CHILD].map(|id| (id.to_owned(), (id == CHILD).then(|| OWN.to_owned())));
+        let verified = FileScope::build(&home, &user, None, &own_sessions(OWN, &index), Some(home.join("atoms/a")));
+        assert!(verified.own.contains(&home.join(format!("browser/recordings/{CHILD}"))));
+        assert!(verified.own.contains(&home.join("atoms/a")) && verified.private.contains(&home.join("atoms/a/memory")));
+        assert_eq!(verified.shot_prefixes, ["0195aaaa-", "0195bbbb-"]);
+    }
+
+    #[test]
+    fn the_scope_names_the_callers_sessions_in_the_keys_the_cli_reads() {
+        let index = [OWN, CHILD, STRANGER].map(|id| (id.to_owned(), (id == CHILD).then(|| OWN.to_owned())));
+        assert_eq!(own_sessions(OWN, &index), [OWN, CHILD]);
+        assert!(own_sessions("0195dddd-0000-7000-8000-000000000004", &index).is_empty(), "an unknown session gets no exceptions");
+        assert!(own_sessions("../atoms", &index).is_empty());
+        let user = std::env::temp_dir().join(format!("carbon-user-{}", uuid::Uuid::now_v7()));
+        for d in [".carbon", ".carbon-dev", ".carbon-worktrees/x", ".carbon-anything", "projects"] {
+            std::fs::create_dir_all(user.join(d)).unwrap();
+        }
+        std::fs::write(user.join(".carbonrc"), "").unwrap();
+        let mut homes: Vec<String> = carbon_homes(&user).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        homes.sort();
+        let _ = std::fs::remove_dir_all(&user);
+        assert_eq!(homes, [".carbon", ".carbon-anything", ".carbon-dev", ".carbon-worktrees"]);
+        let scope = FileScope { carbon: vec!["/h".into()], own: vec![], shots: vec![], shot_prefixes: vec!["0195aaaa-".into()], private: vec![] };
+        let wire = serde_json::to_value(scope).unwrap();
+        let keys: Vec<&str> = wire.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["carbon", "own", "private", "shotPrefixes", "shots"]);
+    }
+
+    #[tokio::test]
+    async fn a_staged_file_answers_only_to_its_token() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        // The session ID is asserted, so it opens nothing: two writers claiming the same
+        // session hold different stages, and only a token reaches one.
+        let (mine, impostor) = (as_session(&st, OWN), as_session(&st, OWN));
+        let token = put(&mine, "shot.png", b"png").unwrap();
+        let dir = std::fs::read_dir(&st.0).unwrap().next().unwrap().unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!dir.contains(&token), "the folder name gives no token away");
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Look".into(), labels: vec![], attachments };
+        let refusal = |a| async { act(b, &impostor, a).await.unwrap_err().to_string() };
+        let forged = crate::board::access::secret();
+        assert!(refusal(post(vec![forged.clone()])).await.contains("No file is staged under that token"));
+        assert!(refusal(post(vec![dir.clone()])).await.contains("not a stage token"));
+        assert!(refusal(post(vec![String::new()])).await.contains("not a stage token"));
+        assert!(stage(&impostor, Some(&forged), "shot.png", 3, "cG5n", true).unwrap_err().to_string().contains("No upload holds that stage token"));
+        // A chunk with no token starts a stage of its own and never joins mine.
+        let other = stage(&impostor, None, "shot.png", 0, "cG5n", true).unwrap()["stage"].as_str().unwrap().to_owned();
+        assert_ne!(other, token);
+        act(b, &impostor, A::Unstage { stages: vec![forged] }).await.unwrap();
+        assert_eq!((uploads(&s), st.left()), (0, 2), "mine is where it was");
+        assert_eq!(act(b, &mine, post(vec![token])).await.unwrap()["message"]["attachments"][0]["name"], "shot.png");
+        // A post that will not go ahead drops its own stages at once.
+        act(b, &impostor, A::Unstage { stages: vec![other] }).await.unwrap();
+        assert_eq!((uploads(&s), st.left()), (2, 0));
+    }
+
+    #[tokio::test]
+    async fn a_refused_post_takes_back_its_uploads_and_old_stages_are_swept() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        // Board itself refuses this one, after the files went up.
+        let long = "x".repeat(crate::board::engine::TEXT_MAX + 1);
+        let files = vec![put(&w, "shot.png", b"png").unwrap(), put(&w, "clip.mp4", b"mp4").unwrap()];
+        act(b, &w, A::Post { channel: "atoms/buildie".into(), text: long, labels: vec![], attachments: files }).await.unwrap_err();
+        assert_eq!((uploads(&s), st.left()), (0, 0));
+
+        let abandoned = put(&w, "shot.png", b"png").unwrap();
+        let hour_ago = std::time::SystemTime::now() - STAGE_TTL - Duration::from_secs(60);
+        let abandoned = stage_dir(&w, &abandoned).unwrap();
+        std::fs::File::open(&abandoned).unwrap().set_modified(hour_ago).unwrap();
+        let fresh = put(&w, "next.png", b"png").unwrap();
+        assert!(!abandoned.exists(), "a stage no post named for an hour is swept");
+        assert!(stage_dir(&w, &fresh).unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn files_go_only_where_carbon_may_post() {
+        let s = buildie_board().await;
+        let b: &dyn Board = &s.board;
+        let st = staging();
+        let w = as_session(&st, OWN);
+        let root = s.say("atoms/buildie", "Release checklist");
+        // Once someone else reads the channel, nothing is uploaded or posted there.
+        grace(&s);
+        grant(&s, "atoms/buildie", &["read"]);
+        let post = A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments: vec![put(&w, "shot.png", b"png").unwrap()] };
+        assert!(act(b, &w, post).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+        let reply = A::Reply { id: root.clone(), text: "Evidence".into(), attachments: vec![put(&w, "shot.png", b"png").unwrap()] };
+        assert!(act(b, &w, reply).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+        let task = A::TaskCreate { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments: vec![put(&w, "shot.png", b"png").unwrap()] };
+        assert!(act(b, &w, task).await.unwrap_err().to_string().contains("Others can read atoms/buildie"));
+        assert_eq!((uploads(&s), st.left()), (0, 0));
     }
 }

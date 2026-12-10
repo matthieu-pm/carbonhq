@@ -443,6 +443,7 @@ fn atom_md(name: &str, folder: &Path) -> String {
     include_str!("atoms/ATOM.md")
         .replace("{name}", name)
         .replace("{folder}", &folder.display().to_string())
+        .replace("{user}", &crate::board::access::Principal::owner().handle)
 }
 
 async fn write_guides(folder: &Path, name: &str) -> Result<()> {
@@ -1708,9 +1709,12 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_names_the_atom_and_its_folder() {
+    fn the_guide_names_the_atom_its_folder_and_whom_to_mention() {
         let text = atom_md("Atlas", Path::new("/tmp/atoms/x"));
         assert!(text.contains("Atlas"));
         assert!(text.contains("/tmp/atoms/x"));
+        let user = crate::board::access::Principal::owner().handle;
+        assert!(text.contains(&format!("Mention `@{user}`, the user")), "the Board section names the user's own handle");
+        assert!(!text.contains('{'), "every placeholder is filled");
     }
 }

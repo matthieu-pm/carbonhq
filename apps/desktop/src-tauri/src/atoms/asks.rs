@@ -846,8 +846,8 @@ pub(super) async fn reply(board: &dyn Board, me: &Me, message: &Message, resolve
         return Ok(());
     }
     let note = if !by_user(message, me) {
-        let who = me.handle.as_deref().map(|h| format!("@{h}")).unwrap_or_else(|| "the user".into());
-        format!("Only {who} can answer this card. Carbon sent nothing.")
+        // Plain prose: the note is for whoever replied, and must not ping the user.
+        "Only the user can answer this card. Carbon sent nothing.".to_owned()
     } else if let Some(card) = card {
         match parse(&card, &message.text) {
             Err(hint) => hint,
@@ -1218,7 +1218,8 @@ mod tests {
         assert!(resolve.sent().is_empty());
         let refused = notes(&s, &card.id).await;
         assert_eq!(refused.len(), 1);
-        assert!(refused[0].starts_with("Only @ada can answer"));
+        assert!(refused[0].starts_with("Only the user can answer"), "{}", refused[0]);
+        assert!(!refused[0].contains('@'), "{}", refused[0]);
         assert_eq!(view(&card.id).unwrap()["status"]["state"], "open");
         // Carbon's own notes and the Atom's own replies are let be.
         let own = reply_as(&s, &Caller::new(scratch::owner(), Some(card.by.profile.clone().unwrap())), &card.id, "on it");

@@ -1124,35 +1124,42 @@ pub(crate) async fn board_attach(paths: Vec<String>) -> Result<Vec<Value>, Fail>
     let owner = Caller::new(engine.owner.clone(), None);
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        let described = crate::attachments::read_attachments(vec![path.clone()]).await;
-        let Some(file) = described.first() else {
-            out.push(json!({ "path": path, "error": "This isn't a file Carbon can attach." }));
-            continue;
-        };
-        let source = std::path::PathBuf::from(&path);
-        let upload = {
-            // The attachment reader types images alone; a PDF needs its type for a preview and for `/file`.
-            let kind = file.mime_type.clone().unwrap_or_else(|| crate::pages::assets::mime_type(&file.name).to_owned());
-            let (engine, owner, name) = (engine.clone(), owner.clone(), file.name.clone());
-            tokio::task::spawn_blocking(move || engine.upload_file(&owner, &source, Some(&name), Some(&kind))).await
-        };
-        match upload {
-            Ok(Ok(answer)) => {
-                let meta = &answer["attachment"];
-                if meta["type"] == "application/pdf" {
-                    if let Some(stored) = engine.attachment_path(meta["id"].as_str().unwrap_or_default()) {
-                        pdf_preview(&stored).await;
-                    }
-                }
-                let mut view = json!(file_view(&engine, meta));
+        match attach_file(&engine, &owner, &path).await {
+            Ok(mut view) => {
                 view["source"] = json!(path);
                 out.push(view);
             }
-            Ok(Err(error)) => out.push(json!({ "path": path, "error": error.message })),
-            Err(error) => out.push(json!({ "path": path, "error": error.to_string() })),
+            Err(error) => out.push(json!({ "path": path, "error": error })),
         }
     }
     Ok(out)
+}
+
+/// Uploads one file off this machine's disk as `caller`, typed and previewed as the
+/// composer's are, and answers the file as a post row draws it. The composer and
+/// `carbon board --attach` both come through here, so both store the same thing.
+pub(crate) async fn attach_file(engine: &std::sync::Arc<Engine>, caller: &Caller, path: &str) -> Result<Value, String> {
+    let described = crate::attachments::read_attachments(vec![path.to_owned()]).await;
+    let file = described.first().ok_or("This isn't a file Carbon can attach.")?;
+    let source = std::path::PathBuf::from(path);
+    let upload = {
+        // The attachment reader types images alone; a PDF needs its type for a preview and for `/file`.
+        let kind = file.mime_type.clone().unwrap_or_else(|| crate::pages::assets::mime_type(&file.name).to_owned());
+        let (engine, caller, name) = (engine.clone(), caller.clone(), file.name.clone());
+        tokio::task::spawn_blocking(move || engine.upload_file(&caller, &source, Some(&name), Some(&kind))).await
+    };
+    let answer = match upload {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(error)) => return Err(error.message),
+        Err(error) => return Err(error.to_string()),
+    };
+    let meta = &answer["attachment"];
+    if meta["type"] == "application/pdf" {
+        if let Some(stored) = engine.attachment_path(meta["id"].as_str().unwrap_or_default()) {
+            pdf_preview(&stored).await;
+        }
+    }
+    Ok(json!(file_view(engine, meta)))
 }
 
 /// Draws a PDF's first page beside it with macOS's `sips`. Anywhere else, or when `sips`

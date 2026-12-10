@@ -733,11 +733,21 @@ pub(super) struct Matcher<'a> {
     filters: &'a Filters,
     access: Access,
     me: &'a Caller,
+    owner: &'a Principal,
 }
 
 impl<'a> Matcher<'a> {
-    pub fn new(filters: &'a Filters, me: &'a Caller, state: &State) -> Self {
-        Matcher { filters, access: state.caller_access(me), me }
+    pub fn new(filters: &'a Filters, me: &'a Caller, owner: &'a Principal, state: &State) -> Self {
+        Matcher { filters, access: state.caller_access(me), me, owner }
+    }
+
+    /// The handle behind a mentioned actor id. The owner counts before they have an
+    /// actor row, since a mention of them is settled to their id on a fresh board too.
+    fn handle_of(&self, state: &State, id: &str) -> Option<String> {
+        match state.actors.get(id) {
+            Some(a) => Some(a.handle.to_lowercase()),
+            None => id.eq_ignore_ascii_case(&self.owner.id).then(|| self.owner.handle.to_lowercase()),
+        }
     }
 
     pub fn readable(&self, channel: &str) -> bool {
@@ -792,7 +802,7 @@ impl<'a> Matcher<'a> {
                 said.iter().any(|t| *t == self.me.actor_id().to_lowercase() || *t == self.me.handle().to_lowercase())
             } else {
                 let held = |h: &str| h == who || h.starts_with(&format!("{who}/"));
-                said.iter().any(|t| held(t) || state.actors.get(t.as_str()).is_some_and(|a| held(&a.handle.to_lowercase())))
+                said.iter().any(|t| held(t) || self.handle_of(state, t).is_some_and(|h| held(&h)))
             };
             if !hit {
                 return false;
@@ -1026,7 +1036,7 @@ impl Engine {
         let mut changes = self.head.subscribe();
         if let Some(last) = last {
             let state = self.lock();
-            let matcher = Matcher::new(filters, caller, &state);
+            let matcher = Matcher::new(filters, caller, &self.owner, &state);
             let mut found: Vec<Value> = state.records.iter().rev().filter_map(|r| self.event_view(&state, r, &matcher, criteria, all)).take(last).collect();
             found.reverse();
             return Ok(json!({ "events": found, "cursor": state.head().to_string() }));
@@ -1039,7 +1049,7 @@ impl Engine {
         loop {
             let (events, scanned_page) = {
                 let state = self.lock();
-                let matcher = Matcher::new(filters, caller, &state);
+                let matcher = Matcher::new(filters, caller, &self.owner, &state);
                 let end = state.head().min(cursor + PAGE);
                 let mut events = vec![];
                 for r in &state.records[cursor as usize..end as usize] {
@@ -1302,7 +1312,7 @@ impl Engine {
     /// Threads with a matching message, one summary each, by latest activity.
     pub fn threads(&self, caller: &Caller, filters: &Filters, after: Option<&str>, before: Option<&str>, limit: usize) -> Answer {
         let state = self.lock();
-        let matcher = Matcher::new(filters, caller, &state);
+        let matcher = Matcher::new(filters, caller, &self.owner, &state);
         let mut roots: Vec<(u64, &Message)> = state
             .messages
             .values()

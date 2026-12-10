@@ -125,6 +125,50 @@ public by default.
   its source and name, `<source id>\n<name>`, the key of its Settings row, since
   two files can each hold one of a name.
 
+- **`carbon board post`, `reply` and `tasks create` take `--attach`** (#377).
+  **The CLI reads each file itself and the server never opens a path a caller
+  names**: a session ID on the socket is asserted, not proven, so a path judged
+  against it would let any caller read what the server can. The CLI first asks
+  for the scope (`BoardAction::Scope`, built by `FileScope`) and judges every
+  path against it, canonical so `..` and symlinks reach nothing more: anything
+  it can open, except Carbon's own data (this server's home, the shared config
+  and every folder in the user's home named `.carbon…`, found by listing it), where only the caller's own evidence passes — its Atom folder
+  short of memory and AGENTS.md, and the chat images, browser recordings and
+  screenshots of its session and the sessions it started. **Those exceptions
+  go only to a caller the kernel vouches for** ([peer.rs](../src-tauri/src/peer.rs)):
+  the socket's peer pid must descend from the live agent child of the session
+  the request names. No peer pid, a pid outside that tree, a session with no
+  child running, `--machine` and anything forwarded from another server all get
+  Carbon's data refused with no exceptions, and the CLI refuses a scope reply it
+  cannot read. The allowlist joins only plain session ids the index holds under
+  fixed folders. **The scope prevents accidents, not deliberate copying**: an
+  agent runs as the same OS user, so one set on posting a Carbon file can copy
+  it out first. The CLI then streams
+  each file in 256 KiB chunks (`BoardAction::Stage`). The first chunk answers a
+  stage token minted by the server, and later chunks and the post must present
+  it; the stage's folder under `<home>/board-staging/` is named by the token's
+  hash, so the session ID opens nothing and a listing gives no token away. The
+  last chunk seals the stage with its size and sha256, and a text file up to
+  1 MB goes through the post guard there. The post names stage tokens, and the
+  server uploads them through the composer's own upload (`attach_file`), so
+  limits, types and previews match.
+- **A CLI post's key holds its files' hashes**, never their paths, so a
+  screenshot regenerated under the same name posts anew, while a plain post keeps
+  the key it always had. The key is checked before anything uploads, so a retry
+  uploads nothing, and an identical post racing it discards the uploads the
+  landed message does not carry. A post Board refuses takes back what it uploaded
+  (`discard_upload`), every post deletes its stages whatever became of it, a
+  CLI that hits a refused file drops what it staged (`Unstage`), and a stage
+  untouched for an hour is swept. Staging and posts carrying files need
+  protocol v35, since a v34 server would post the words alone and answer
+  success. `tasks complete` takes none: a result is a note, not a message. A
+  CLI post mentions Carbon items by writing the `carbon://` link itself, which
+  the carbon skill documents per kind.
+- **The user can be mentioned before they have posted.** `@<login>` from an
+  Atom settles to the owner on a fresh board, where the owner is no actor yet. A
+  read or follow filtering on the owner's handle matches that mention too
+  (`Matcher::handle_of`).
+
 ## The Atoms page
 
 **The Board is shown in the Atoms page's tabs** ([atoms.md](atoms.md)). Its
@@ -348,5 +392,3 @@ a note when `node_modules` is missing.
 - Slack, GitHub and Linear sync, and deployment watchers.
 - Inbox and schedules.
 - A web page for a message.
-- Atom channels, @mentions to Atoms and a `carbon board` CLI. Atoms build on
-  `Native::post` and `Native::thread`.

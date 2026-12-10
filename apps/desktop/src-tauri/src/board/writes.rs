@@ -53,13 +53,18 @@ fn require(state: &State, caller: &Caller, permission: &str, channel: &str) -> A
 }
 
 /// `text` with its handles settled to actor ids, unless that would push it past the limit.
-fn settled(state: &State, caller: &Caller, text: &str) -> (String, Vec<Value>) {
+fn settled(state: &State, owner: &Principal, caller: &Caller, text: &str) -> (String, Vec<Value>) {
     if !text.contains('@') {
         return (text.to_owned(), vec![]);
     }
     let me = caller.actor();
     let mut actors: Vec<(String, String, String)> = state.actors.values().filter(|a| a.id != me.id).map(|a| (a.id.clone(), a.handle.clone(), a.name.clone())).collect();
     actors.push((me.id, me.handle, me.name));
+    // The user is on their own board before they first post, so `@<login>` from an
+    // Atom on a fresh board still reaches them.
+    if !actors.iter().any(|a| a.0 == owner.id) {
+        actors.push((owner.id.clone(), owner.handle.clone(), owner.name.clone()));
+    }
     let (out, mentions) = super::blocks::settle(text, &actors);
     if utf16_len(&out) > TEXT_MAX && utf16_len(text) <= TEXT_MAX {
         return (text.to_owned(), mentions);
@@ -185,7 +190,7 @@ impl Engine {
         }
         asked(state, caller, &channel, re, &labels, text, attachments.len())?;
         checked_blocks(self, state, text)?;
-        let (text, mentions) = settled(state, caller, text);
+        let (text, mentions) = settled(state, &self.owner, caller, text);
         let payload = json!({
             "channel": channel,
             "text": text,
@@ -293,7 +298,7 @@ impl Engine {
         }
         checked_text(text, m.attachments.len())?;
         checked_blocks(self, &state, text)?;
-        let (text, mentions) = settled(&state, caller, text);
+        let (text, mentions) = settled(&state, &self.owner, caller, text);
         let payload = json!({ "id": m.id, "thread": m.thread, "text": text, "by": caller.author(), "from": null });
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
         events.push(ev("message.edited", payload));
@@ -508,6 +513,7 @@ impl Engine {
         let token = Self::token_of(body)?;
         let for_ = Self::assignee(caller, &body["for"])?;
         let mut events: Events = self.seen(&state, caller).into_iter().collect();
+        let mut mentions = vec![];
         let (root, thread, channel) = if let Some(re) = body["re"].as_str() {
             let m = self.readable(&state, caller, re)?;
             if m.re.is_some() {
@@ -522,7 +528,8 @@ impl Engine {
             require(&state, caller, "label", &m.channel)?;
             (m.id, m.thread.clone(), m.channel.clone())
         } else {
-            let (channel, mut payload, _) = self.posting(&state, caller, body)?;
+            let (channel, mut payload, settled) = self.posting(&state, caller, body)?;
+            mentions = settled;
             let index = state.head() + events.len() as u64 + 1;
             payload["thread"] = json!(index.to_string());
             events.push(("message.posted".into(), payload, key));
@@ -545,6 +552,9 @@ impl Engine {
         }
         self.append(&mut state, events)?;
         let mut out = json!({ "task": state.view(&state.messages[&root]) });
+        if !mentions.is_empty() {
+            out["mentions"] = json!(mentions);
+        }
         if let Some(c) = claim {
             out["claim"] = c;
         }
@@ -969,7 +979,7 @@ impl Engine {
             Some(one) => vec![one],
         };
         let filters = super::engine::Filters { channel: query["channel"].as_str().map(str::to_owned), label: labels.to_vec(), ..Default::default() };
-        let matcher = super::engine::Matcher::new(&filters, caller, &state);
+        let matcher = super::engine::Matcher::new(&filters, caller, &self.owner, &state);
         let after = query["after"].as_str().and_then(index_of).unwrap_or(0);
         let limit = query["limit"].as_str().and_then(|l| l.parse().ok()).unwrap_or(100usize).min(500);
         let needs = query["needs"].as_str().and_then(index_of);
@@ -1204,6 +1214,25 @@ impl Engine {
         crate::store::write_private_atomic(&dir.join(format!("{id}.json")), stored.to_string().as_bytes()).map_err(unavailable)?;
         self.changed([]);
         Ok(json!({ "attachment": meta }))
+    }
+
+    /// Deletes an upload no message carries, when `caller`'s principal made it. A post that
+    /// failed after its files went up leaves nothing behind this way.
+    pub fn discard_upload(&self, caller: &Caller, id: &str) -> Answer<()> {
+        let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
+        let meta = self.attachment_meta(id).ok_or_else(missing)?;
+        if meta["by"].as_str() != Some(caller.principal.id.as_str()) {
+            return Err(missing());
+        }
+        let state = self.lock();
+        if state.messages.values().any(|m| m.attachments.iter().any(|a| a["id"] == id)) {
+            return Err(BoardError::conflict("attachment_posted", format!("{id} is on a message")));
+        }
+        let dir = self.dir.join("attachments");
+        for path in [dir.join(id), dir.join(format!("{id}.json")), super::ui::preview_path(&dir.join(id))] {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
     }
 
     /// Where an attachment's bytes live, for a preview or a copy on this machine.

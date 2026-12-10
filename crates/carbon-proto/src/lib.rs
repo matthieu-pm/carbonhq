@@ -68,7 +68,10 @@ use std::path::PathBuf;
 /// v32 adds `canvas rename`.
 /// v33 adds `carbon video save`.
 /// v34 adds `carbon board`: posts, replies, reads and tasks on the server's Carbon Board.
-pub const PROTOCOL_VERSION: u32 = 34;
+/// v35 adds files to `carbon board` posts, streamed first with `Stage`. A v34 server would
+/// post the words alone and answer success, so only staging and a post carrying files
+/// require v35.
+pub const PROTOCOL_VERSION: u32 = 35;
 
 pub mod canvas;
 
@@ -173,6 +176,7 @@ impl Request {
             Request::Pages(_) => 14,
             Request::Secret(_) => 15,
             Request::Video(_) => 33,
+            Request::Board(board) if board.action.carries_files() => 35,
             Request::Board(_) => 34,
             // v12 is when the wrapper itself arrived. A newer request inside it
             // has to stamp its own version, or a v12 app parses the wrapper and
@@ -241,8 +245,19 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
-    Reply { id: String, text: String },
+    Reply {
+        id: String,
+        text: String,
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
     /// A channel's threads, or the whole thread holding a message ID.
     Read {
         target: String,
@@ -254,6 +269,10 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
+        /// of the line when empty, so a plain post is the shape v34 reads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
     },
     /// Holds for Board's fixed lease, five minutes.
     TaskClaim {
@@ -272,6 +291,35 @@ pub enum BoardAction {
     TaskRelease { id: String },
     /// Which profile this caller writes as, and on which board.
     Whoami,
+    /// One base64 chunk of a file for a later post, at most 256 KiB. The CLI reads the
+    /// file itself, so the server never opens a caller's path. The first chunk has no
+    /// `stage` and answers a new token, which later chunks and the post present.
+    /// `complete` on the last chunk seals it.
+    Stage {
+        #[serde(default)]
+        stage: Option<String>,
+        name: String,
+        offset: u64,
+        data: String,
+        complete: bool,
+    },
+    /// Drops stages by token when a post will not go ahead, such as when a later
+    /// file is refused.
+    Unstage { stages: Vec<String> },
+    /// Which paths `--attach` may read: Carbon's data folders, and the caller's own
+    /// evidence inside them. The CLI judges every path against it before opening one.
+    Scope,
+}
+
+impl BoardAction {
+    /// Files a v34 server would drop while answering success.
+    fn carries_files(&self) -> bool {
+        match self {
+            BoardAction::Post { attachments, .. } | BoardAction::Reply { attachments, .. } | BoardAction::TaskCreate { attachments, .. } => !attachments.is_empty(),
+            BoardAction::Stage { .. } | BoardAction::Unstage { .. } | BoardAction::Scope => true,
+            _ => false,
+        }
+    }
 }
 
 /// `carbon video`. The path is absolute on the server that runs the request,
@@ -1782,10 +1830,40 @@ mod tests {
             .chain([&replace, &rename])
             .chain([&Request::Video(VideoRequest::Save { path: "/tmp/a.mp4".into(), session_id: None })])
             .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::Whoami })])
+            .chain([&Request::Board(BoardRequest {
+                session_id: None,
+                action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["0195aaaa-stage".into()] },
+            })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn a_board_post_needs_v35_only_when_it_carries_files() {
+        let plain = Request::Board(BoardRequest {
+            session_id: None,
+            action: BoardAction::Post { channel: "c".into(), text: "t".into(), labels: vec![], attachments: vec![] },
+        });
+        assert_eq!(plain.version(), 34);
+        let line = serde_json::to_value(&plain).unwrap();
+        assert_eq!(line["action"], serde_json::json!({ "kind": "post", "channel": "c", "text": "t", "labels": [] }), "a v34 server reads it as before");
+        let rich = BoardAction::TaskCreate {
+            channel: "c".into(),
+            text: "t".into(),
+            labels: vec![],
+            attachments: vec!["0195aaaa-stage".into()],
+        };
+        let rich = Request::Board(BoardRequest { session_id: None, action: rich });
+        assert_eq!(rich.version(), 35);
+        let line = serde_json::to_string(&rich).unwrap();
+        assert!(line.contains(r#""attachments":["0195aaaa-stage"]"#), "{line}");
+        let back: Request = serde_json::from_str(&line).unwrap();
+        assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["0195aaaa-stage"]));
+        let chunk = BoardAction::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
+        assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
+        assert_eq!(Request::Board(BoardRequest { session_id: None, action: BoardAction::Scope }).version(), 35);
     }
 
     #[test]
