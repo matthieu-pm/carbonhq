@@ -1,6 +1,6 @@
 import { Cog6ToothIcon } from "@heroicons/react/16/solid";
 import { HoverCard } from "radix-ui";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -67,7 +67,8 @@ import { isToday, relativeTime } from "@/lib/format";
 import { groupName, type SplitGroup } from "@/lib/groups";
 import { sessionBranch } from "@/lib/pr";
 import { serverConnected, serverName, useServers } from "@/lib/servers";
-import { pickerNote } from "@/lib/wake";
+import OfflineMark from "@/components/sidebar/OfflineMark";
+import { offlineOf, type Offline } from "@/lib/wake";
 import { LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
@@ -448,10 +449,10 @@ export default function Sidebar({
   // dimming on its rows and projects.
   const servers = useServers();
   /// What a remote project's heading says while its server cannot answer —
-  /// "waking…" or "wakes on start" for a machine with a wake command — or null.
-  const offline = (path: string): string | null => {
+  /// "waking…", "wakes on start", a failed wake with its reason — or null.
+  const offline = (path: string): Offline | null => {
     const id = serverOfPath(path);
-    return serverConnected(id) ? null : (pickerNote(servers.find((s) => s.id === id)) ?? "disconnected");
+    return serverConnected(id) ? null : (offlineOf(servers.find((s) => s.id === id)) ?? { note: "disconnected", reason: null });
   };
   const serverLabel = (path: string) =>
     serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;
@@ -854,7 +855,7 @@ function HeadingRow({
   /// hyphenated project still reads as two parts. Null for this Mac's.
   server?: string | null;
   /// Why the server cannot answer, drawn after the label. Null while it can.
-  offline?: string | null;
+  offline?: Offline | null;
 }) {
   // `pr-0.5` is the session rows' own right inset, so the plus lands under their
   // timestamps rather than short of them.
@@ -868,7 +869,10 @@ function HeadingRow({
       {server !== null && <span className="text-muted-foreground/40">-{server}</span>}
     </span>
   );
-  const mark = offline && <span className="ml-2 shrink-0 text-muted-foreground/60">{offline}</span>;
+  const mark = offline && <OfflineMark offline={offline} focusable={false} className="ml-2" />;
+  // The mark sits inside a button, so the button carries the wake's message.
+  const reasonId = useId();
+  const reason = offline?.reason && <span id={reasonId} className="sr-only">{offline.reason}</span>;
 
   if (!onClick) {
     return (
@@ -884,6 +888,7 @@ function HeadingRow({
       type="button"
       onClick={onClick}
       aria-label={`New task in ${label}`}
+      aria-describedby={reason ? reasonId : undefined}
       // Hover stops short of `--foreground`: at full strength the heading became
       // the brightest text in the pane, louder than the sessions it labels.
       className={cn(
@@ -893,6 +898,7 @@ function HeadingRow({
     >
       {text}
       {mark}
+      {reason}
       <Plus className="ml-auto size-3.5 shrink-0 opacity-0 transition-opacity duration-150 group-hover/heading:opacity-100" />
     </button>
   );

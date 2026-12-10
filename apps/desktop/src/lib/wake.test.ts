@@ -5,6 +5,7 @@ import {
   isWakeFailure,
   looksSecret,
   offlineNotice,
+  offlineOf,
   pickerNote,
   serverDetail,
   wakeFailureOf,
@@ -187,5 +188,13 @@ describe("wake failures", () => {
     expect(wakeFailureOf({ ...down, status: "waking", error: EXITED })).toBeNull();
     expect(wakeFailureOf({ ...down, status: "connected", error: EXITED })).toBeNull();
     expect(wakeFailureOf(undefined)).toBeNull();
+  });
+
+  it("carries its reason to the sidebar's mark", () => {
+    const failed = boat({ status: "disconnected", wake: "boat resume bx_1", error: EXITED });
+    expect(offlineOf(failed)).toEqual({ note: "wake failed", reason: EXITED });
+    expect(offlineOf({ ...failed, error: "connection refused" })).toEqual({ note: "wakes on start", reason: null });
+    expect(offlineOf({ ...failed, status: "waking" })).toEqual({ note: "waking…", reason: null });
+    expect(offlineOf(boat())).toBeNull();
   });
 });

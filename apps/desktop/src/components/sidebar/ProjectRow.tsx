@@ -13,12 +13,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
+import OfflineMark from "@/components/sidebar/OfflineMark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { projectAppearance } from "@/lib/projectAppearance";
 import { projectFolders, shortFolder } from "@/lib/projectFolders";
 import type { ProjectMark } from "@/lib/sessionGroups";
 import { splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
+import type { Offline } from "@/lib/wake";
 import type { Project } from "@/types/events";
 
 /// What a project row can do. Absent on the Other row, which is no project.
@@ -54,7 +56,7 @@ export default function ProjectRow({
   /// A remote project's server, drawn as a dimmer `-name` suffix.
   server: string | null;
   /// Why the server cannot answer, drawn at the row's end. Null while it can.
-  offline: string | null;
+  offline: Offline | null;
   open: boolean;
   onToggle: () => void;
   mark: ProjectMark | null;
@@ -95,7 +97,7 @@ export default function ProjectRow({
         {label}
         {server !== null && <span className="text-muted-foreground/40">-{server}</span>}
       </span>
-      {offline && <span className="shrink-0 text-ui text-muted-foreground/60">{offline}</span>}
+      {offline && <OfflineMark offline={offline} focusable />}
 
       {/* Only while closed: open, every chat below says it for itself. */}
       {!open && mark && (

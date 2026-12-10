@@ -80,6 +80,16 @@ export function canStartOn(server: ServerInfo | undefined): boolean {
   return server.status === "connected" || !!server.wake;
 }
 
+/// A remote project's server while it cannot answer: the short note drawn
+/// beside its name, and a failed wake's message where there is one.
+export type Offline = { note: string; reason: string | null };
+
+/// `server`'s offline mark, or `null` while it answers.
+export function offlineOf(server: ServerInfo | undefined): Offline | null {
+  const note = pickerNote(server);
+  return note ? { note, reason: wakeFailureOf(server) } : null;
+}
+
 /// The note beside a machine's name in the project picker, or `null` for one
 /// that answers.
 export function pickerNote(server: ServerInfo | undefined): string | null {

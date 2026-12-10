@@ -1,5 +1,5 @@
 import { Folder, FolderPlus } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import AttachProjectDialog from "@/components/composer/AttachProjectDialog";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
 import { serverName, useServers } from "@/lib/servers";
-import { canStartOn, pickerNote } from "@/lib/wake";
+import { canStartOn, pickerNote, wakeFailureOf } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
@@ -55,6 +55,11 @@ export default function ProjectSelector({
   const servers = useServers();
   const info = (id: ServerId) => servers.find((s) => s.id === id);
   const note = (id: ServerId) => (id === LOCAL ? null : pickerNote(info(id)));
+  // A failed wake's message, drawn under its server's heading and named by
+  // that server's projects, which stay pickable: a send wakes it again.
+  const reason = (id: ServerId) => (id === LOCAL ? null : wakeFailureOf(info(id)));
+  const reasonIds = useId();
+  const reasonId = (id: ServerId) => `${reasonIds}-${id}`;
   // A machine with a wake command can be picked while asleep: the send wakes it.
   const pickable = (id: ServerId) => id === LOCAL || canStartOn(info(id));
   const groups = new Map<ServerId, Project[]>();
@@ -130,6 +135,11 @@ export default function ProjectSelector({
                     {note(server) && <span className="ml-auto pl-3 opacity-70">{note(server)}</span>}
                   </DropdownMenuLabel>
                 )}
+                {grouped && reason(server) && (
+                  <p id={reasonId(server)} className="max-w-72 px-2 pb-1.5 text-ui whitespace-pre-line text-destructive/90">
+                    {reason(server)}
+                  </p>
+                )}
                 {list.map((project) => (
                   // Two projects can share a folder name, so the full path is the
                   // tooltip rather than the label. A disconnected server's
@@ -140,6 +150,7 @@ export default function ProjectSelector({
                     value={project.path}
                     title={displayPath(project.path)}
                     disabled={!pickable(server)}
+                    aria-describedby={grouped && reason(server) ? reasonId(server) : undefined}
                     className="text-ui"
                   >
                     <span className="truncate">{project.name}</span>
