@@ -10,6 +10,7 @@ import {
   pickerNote,
   serverDetail,
   settleWakeFailures,
+  wakeFailureOf,
   wakeFailures,
   wakeToSave,
 } from "@/lib/wake";
@@ -200,6 +201,15 @@ describe("wake failures", () => {
 
     settleWakeFailures([boat({ id: "s2", status: "connected" })]);
     expect(wakeFailures()).toEqual({});
+  });
+
+  it("reads one the server put on the row, a CLI wake's included", () => {
+    const down = boat({ status: "disconnected", wake: "boat resume bx_1", error: TIMED_OUT });
+    expect(wakeFailureOf(down, {})).toBe(TIMED_OUT);
+    expect(wakeFailureOf({ ...down, error: "connection refused" }, {})).toBeNull();
+    expect(wakeFailureOf({ ...down, error: "connection refused" }, { s1: EXITED })).toBe(EXITED);
+    expect(wakeFailureOf({ ...down, status: "waking" }, { s1: EXITED })).toBeNull();
+    expect(wakeFailureOf(undefined, {})).toBeNull();
   });
 
   it("is dropped when the command changes", () => {

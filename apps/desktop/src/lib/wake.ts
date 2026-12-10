@@ -82,6 +82,14 @@ export function useWakeFailures(): Readonly<Record<string, string>> {
   return useSyncExternalStore(failuresChanged.subscribe, wakeFailures, wakeFailures);
 }
 
+/// `server`'s last failed wake while it is still down: the one a send here met,
+/// else the one the server put on the row — a wake the CLI started included.
+export function wakeFailureOf(server: ServerInfo | undefined, seen: Readonly<Record<string, string>>): string | null {
+  if (!server || server.status === "connected" || server.status === "waking") return null;
+  if (seen[server.id]) return seen[server.id];
+  return server.error && isWakeFailure(server.error) ? server.error : null;
+}
+
 /// Retires the failures of servers that are waking again or answer now.
 export function settleWakeFailures(servers: ServerInfo[]): void {
   const settled = servers.filter((s) => s.id in failures && (s.status === "waking" || s.status === "connected"));

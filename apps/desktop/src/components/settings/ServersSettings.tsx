@@ -28,7 +28,7 @@ import { useCopied } from "@/hooks/useCopied";
 import { useLocalServer, useServers } from "@/lib/servers";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { forgetWakeFailure, serverDetail, STAGE_LABELS, useWakeFailures, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
+import { forgetWakeFailure, serverDetail, STAGE_LABELS, useWakeFailures, wakeFailureOf, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
 import type { Failure, Fix, RemoteAccess, ServerInfo, ServerStatus, Stage } from "@/types/events";
 
 type TrustHost = Extract<Fix, { kind: "trust_host" }>;
@@ -122,8 +122,8 @@ export default function ServersSettings() {
             <Row
             hidden={renaming === server.id}
             name={server.name}
-            detail={serverDetail(server, wakeFailures[server.id] ?? null)}
-            failed={server.status !== "connected" && server.status !== "waking" && !!wakeFailures[server.id]}
+            detail={serverDetail(server, wakeFailureOf(server, wakeFailures))}
+            failed={!!wakeFailureOf(server, wakeFailures)}
             status={server.status}
             fix={server.fix}
             onTrust={(fix) => setTrusting({ server, fix })}

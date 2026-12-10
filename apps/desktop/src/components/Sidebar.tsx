@@ -67,7 +67,7 @@ import { isToday, relativeTime } from "@/lib/format";
 import { groupName, type SplitGroup } from "@/lib/groups";
 import { sessionBranch } from "@/lib/pr";
 import { serverConnected, serverName, useServers } from "@/lib/servers";
-import { pickerNote, useWakeFailures } from "@/lib/wake";
+import { pickerNote, useWakeFailures, wakeFailureOf } from "@/lib/wake";
 import { LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
@@ -452,7 +452,8 @@ export default function Sidebar({
   /// "waking…" or "wakes on start" for a machine with a wake command — or null.
   const offline = (path: string): string | null => {
     const id = serverOfPath(path);
-    return serverConnected(id) ? null : (pickerNote(servers.find((s) => s.id === id), id in wakeFailures) ?? "disconnected");
+    const server = servers.find((s) => s.id === id);
+    return serverConnected(id) ? null : (pickerNote(server, !!wakeFailureOf(server, wakeFailures)) ?? "disconnected");
   };
   const serverLabel = (path: string) =>
     serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;
