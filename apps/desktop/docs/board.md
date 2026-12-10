@@ -343,6 +343,27 @@ Settled threads contribute no unread counts. Inbox counts unread threads.
 Threads counts the active conversations it lists.
 Mentions counts unread mentions. Tasks counts open tasks.
 
+**The channel order is the owner's too, and lives on the server** (#405,
+[order.rs](../src-tauri/src/board/order.rs)). `<home>/board/order.json` lists
+channel paths, written under the board's lock by `board_channel_move { path,
+before }`, which answers the new overview. A move names its place by a
+neighbour, as an Atom's does, so two clients' moves both land; an anchor that is
+gone, archived or an Atom's channel means last. A move saves every channel in
+the sidebar, so one made later is unplaced and lands last, oldest first. Before
+any move, the list keeps path order. Atom channels stay after the rest and never
+move; an Atom profile is refused with 403.
+
+- **Archived channels keep no place.** Archiving drops a channel from the order,
+  and Restore brings it back last. A purged path made again is a new channel and
+  lands last too.
+- **Neither writes the file.** It carries the log's head when it was saved, and
+  each channel the index of the event that last made, archived or restored it
+  (`Channel::since`). An entry for a channel moved on since is ignored, so no
+  crash between an archive and a write here can leave a stale place. The next
+  move writes the file without it.
+- No order existed before this one, in the app or on the server, so there was
+  nothing to adopt.
+
 Every saved Board write emits `board_changed { channels }` through the server.
 An empty channel list refreshes all views, as with a grant that can cover a
 subtree. The hooks refresh at most once per frame. A reconnect refreshes from the

@@ -73,7 +73,7 @@ export type BoardChannel = {
 export type BoardOverview = {
   state: "on" | "off" | "error";
   detail?: string;
-  channels: BoardChannel[];   // sorted: Atom channels last, then by path
+  channels: BoardChannel[];   // the saved order (board_channel_move), Atom channels last
   counts: { inbox: number; threads: number; mentions: number; tasks: number };
 };
 

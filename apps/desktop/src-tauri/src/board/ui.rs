@@ -210,6 +210,7 @@ struct View<'a> {
     engine: &'a Engine,
     state: &'a State,
     read: Read,
+    order: super::order::Order,
     metadata: &'a Metadata,
     runs: HashMap<u64, Vec<&'a BoardRun>>,
     dependents: HashMap<u64, Vec<u64>>,
@@ -250,6 +251,7 @@ impl<'a> View<'a> {
             engine,
             state,
             read: Read::load(engine)?,
+            order: super::order::Order::load(engine)?,
             metadata,
             runs,
             dependents,
@@ -590,7 +592,8 @@ impl<'a> View<'a> {
                 )
             })
             .collect();
-        channels.sort_by_key(|channel| (channel.atom_id.is_some(), channel.path));
+        let sidebar = super::order::Sidebar::new(self.state, &self.order);
+        channels.sort_by_key(|channel| sidebar.key(channel.path, channel.atom_id.is_some()));
         let mut inbox = 0;
         let mut threads = 0;
         for root in self.roots().filter(|root| !root.settled) {
@@ -977,6 +980,20 @@ pub(crate) async fn board_overview() -> Result<Value, Fail> {
             Ok(overview)
         }
     }
+}
+
+/// Moves a channel just before `before` in the sidebar, or last, and answers the new
+/// overview. The order lives on the server, so every client draws the same list.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_channel_move(path: String, before: Option<String>) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let metadata = Metadata::load().await;
+    let atom_channels = metadata.atoms.iter().filter_map(|atom| atom.channel.as_deref()).collect();
+    let owner = Caller::new(engine.owner.clone(), None);
+    engine
+        .move_channel(&owner, &path, before.as_deref(), &atom_channels)
+        .map_err(anyhow::Error::from)?;
+    Ok(with_view(&engine, &metadata, |view| Ok(view.overview()))?)
 }
 
 /// Pages older roots into the channel stream without pulling their replies.
