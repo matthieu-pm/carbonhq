@@ -4184,7 +4184,7 @@ function App() {
     onSelect: pickAtom,
     boardAtomUnread: new Set(boardChannels.flatMap((channel) => channel.unread && channel.atomId ? [channel.atomId] : [])),
     boardSections: <BoardSidebar overview={boardOverview.data} route={boardShown ? boardRoute : undefined}
-      onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} />,
+      onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} onMoveChannel={boardOverview.move} />,
     tasks: atomTasks,
     preview: (id: string) => atomPreview(sessions.find(s => s.sessionId === id)?.events),
     status: atomStatus,

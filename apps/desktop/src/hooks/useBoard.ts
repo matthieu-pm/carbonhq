@@ -9,6 +9,7 @@ import type {
   BoardThread,
   BoardThreadCard,
 } from "@/lib/board/types";
+import { applyChannelMove, undoChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 
 type BoardQuery<T> = {
@@ -25,23 +26,33 @@ function useBoardQuery<T>(command: string, key?: string, value?: string | boolea
   const [result, setResult] = useState<BoardQuery<T> & { request: typeof request }>();
   const run = useRef<() => void>(() => {});
   const refresh = useCallback(() => run.current(), []);
+  // Hook-wide, so `replace` can drop a read already in flight.
+  const revision = useRef(0);
+  // While a write is held no read starts, since one could answer the state from
+  // before the write and draw it over the optimistic one; `replace` drops any
+  // already out. `missed` asks for a fresh read once the last hold lets go.
+  const holds = useRef(0);
+  const missed = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     let frame: number | undefined;
-    let revision = 0;
     const fetch = async () => {
-      const current = ++revision;
+      if (holds.current) {
+        missed.current = true;
+        return;
+      }
+      const current = ++revision.current;
       setResult(previous => {
         const data = previous?.request === request ? previous.data : undefined;
         return { request, data, error: null, loading: data === undefined };
       });
       try {
         const data = await request();
-        if (active && current === revision) setResult({ request, data, error: null, loading: false });
+        if (active && current === revision.current) setResult({ request, data, error: null, loading: false });
       } catch (error) {
-        if (active && current === revision) {
+        if (active && current === revision.current) {
           setResult(previous => ({
             request,
             data: previous?.data,
@@ -82,17 +93,76 @@ function useBoardQuery<T>(command: string, key?: string, value?: string | boolea
     };
   }, [enabled, key, request, value]);
 
+  /// Draws `update` over the data now, and drops every read already in flight.
+  const replace = useCallback((update: (data: T) => T) => {
+    revision.current++;
+    setResult(previous => previous?.request === request && previous.data !== undefined
+      ? { ...previous, data: update(previous.data), error: null, loading: false }
+      : previous);
+  }, [request]);
+
+  /// Holds reads off the data until the returned release is called, which
+  /// answers how many holds remain.
+  const hold = useCallback(() => {
+    holds.current++;
+    let held = true;
+    return () => {
+      if (held) holds.current--;
+      held = false;
+      if (!holds.current && missed.current) {
+        missed.current = false;
+        refresh();
+      }
+      return holds.current;
+    };
+  }, [refresh]);
+
   const current = enabled && result?.request === request ? result : undefined;
   return {
     data: current?.data,
     error: current?.error ?? null,
     loading: current?.loading ?? enabled,
     refresh,
+    replace,
+    hold,
   };
 }
 
+/// Asks the server to move a Board channel in the sidebar's order; answers the
+/// new overview.
+export function boardChannelMove(move: ChannelMove): Promise<BoardOverview> {
+  return invoke<BoardOverview>("board_channel_move", move, LOCAL);
+}
+
 export function useBoardOverview() {
-  return useBoardQuery<BoardOverview>("board_overview");
+  const query = useBoardQuery<BoardOverview>("board_overview");
+  const { replace, hold, refresh } = query;
+  // What the sidebar draws, kept current between a move and the render after
+  // it, so a second quick move computes its undo from the first one's result.
+  const latest = useRef(query.data);
+  latest.current = query.data;
+
+  /// Draws the move at once, then sends it. The server's overview is taken
+  /// once no other move is in flight; a refusal moves this channel back and
+  /// rejects with the server's reason.
+  const move = useCallback(async (next: ChannelMove) => {
+    const draw = (m: ChannelMove) => (data: BoardOverview) => ({ ...data, channels: [...applyChannelMove(data.channels, m)] });
+    const undo = latest.current && undoChannelMove(latest.current.channels, next.path);
+    if (latest.current) latest.current = draw(next)(latest.current);
+    const release = hold();
+    replace(draw(next));
+    try {
+      const overview = await boardChannelMove(next);
+      if (!release()) replace(() => overview);
+      return overview;
+    } catch (error) {
+      if (undo) replace(draw(undo));
+      if (!release()) refresh();
+      throw error;
+    }
+  }, [hold, refresh, replace]);
+
+  return { ...query, move };
 }
 
 /** What deleting a channel takes with it, and what archiving it stopped. */

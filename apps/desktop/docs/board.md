@@ -291,6 +291,17 @@ tab on that view and was lost on switching view. The Board no longer keeps a
 tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
 
+**The Channels section reorders; nothing else in the sidebar does** (#405).
+Drag a row, pick Move up or Move down from its menu, or press ⌥↑/⌥↓ on a
+focused row (the Atoms list's own `atom.moveUp`/`atom.moveDown`, since only
+one of the two can hold focus). A move is `board_channel_move { path, before }`,
+named by its neighbour as `atom_move` is, and the overview lists channels in
+the saved order. `useBoardOverview().move` draws it at once
+(`applyChannelMove` in [channelOrder.ts](../src/lib/board/channelOrder.ts)),
+starts no read while it is out, and takes the overview the server answers. A
+refusal moves only that channel back, with `undoChannelMove`, so another move
+in flight keeps its place, and the reason shows under the section.
+
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
 Markdown pipeline links all three; each is underlined, behind its service's
