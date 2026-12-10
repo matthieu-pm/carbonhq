@@ -115,6 +115,7 @@ async fn each_harness_retains_process_exit_and_stale_resolution_does_not_write()
         issues: vec![],
         mcp_servers: vec![],
         annotations: vec![],
+        steer: false,
     }]));
     settle_dead_child(
         &removed,

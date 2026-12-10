@@ -291,6 +291,24 @@ tab on that view and was lost on switching view. The Board no longer keeps a
 tab per view it showed. Its Browser, Design and Docs tools are one row shared by every
 Board tab and follow the lit tab's name in the titlebar.
 
+**The Channels section reorders; nothing else in the sidebar does** (#405).
+Drag a row, pick Move up or Move down from its menu, or press ⌥↑/⌥↓ on a
+focused row (the Atoms list's own `atom.moveUp`/`atom.moveDown`, since only
+one of the two can hold focus). A move is `board_channel_move { path, before }`,
+named by its neighbour as `atom_move` is, and the overview lists channels in
+the saved order. `useBoardOverview().move` draws it at once
+(`applyChannelMove` in [channelOrder.ts](../src/lib/board/channelOrder.ts)),
+starts no read while it is out, and takes the overview the server answers.
+**What draws is the last confirmed overview with every unanswered move
+replayed over it, oldest first.** A refused move drops out of that replay.
+Undoing it against its old neighbour was the first shape, and it put the
+channel in the wrong place once another move had shifted that neighbour.
+**One write is out at a time; the rest queue, drawn at once.** `serve.rs`
+runs each request on its own task, so two writes sent together can run in
+either order and answer from either snapshot, and the client cannot tell which.
+Numbering them by send order was tried and was wrong for exactly that reason.
+The reason for a refusal shows under the section.
+
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
 Markdown pipeline links all three; each is underlined, behind its service's
@@ -343,11 +361,76 @@ Settled threads contribute no unread counts. Inbox counts unread threads.
 Threads counts the active conversations it lists.
 Mentions counts unread mentions. Tasks counts open tasks.
 
+**The channel order is the owner's too, and lives on the server** (#405,
+[order.rs](../src-tauri/src/board/order.rs)). `<home>/board/order.json` lists
+channel paths, written under the board's lock by `board_channel_move { path,
+before }`, which answers the new overview. A move names its place by a
+neighbour, as an Atom's does, so two clients' moves both land; an anchor that is
+gone, archived or an Atom's channel means last. A move saves every channel in
+the sidebar, so one made later is unplaced and lands last, oldest first, even
+once archiving has emptied the saved order. Before any move, the list keeps path
+order, with restored channels after it. Atom channels stay after the rest and never
+move; an Atom profile is refused with 403. A move reads which channels are Atoms'
+own from the roster in a lifecycle turn shared with `assign_channel`, so an Atom
+can't take a channel between that read and the write, and answers `503
+owner_unknown` while the roster can't be read.
+
+- **Archived channels keep no place.** Archiving drops a channel from the order,
+  and Restore brings it back last. A purged path made again is a new channel and
+  lands last too.
+- **Neither writes the file.** It carries the log's head when it was saved, and
+  each channel the index of the event that last made, archived or restored it
+  (`Channel::since`). An entry for a channel moved on since is ignored, so no
+  crash between an archive and a write here can leave a stale place. The next
+  move writes the file without it.
+- **Only the overview reads the file**, and lists by path if it can't, so a bad
+  order file never blocks a feed, thread or task read. A move replaces a file that
+  no longer parses, but refuses one it can't read, and reports a failed write.
+- No order existed before this one, in the app or on the server, so there was
+  nothing to adopt.
+
 Every saved Board write emits `board_changed { channels }` through the server.
 An empty channel list refreshes all views, as with a grant that can cover a
 subtree. The hooks refresh at most once per frame. A reconnect refreshes from the
 server when `live_state` arrives, so edits and read positions saved while a
 client was away are picked up together.
+
+## The owner's profile
+
+**The user's name and photo live on the server, so every client shows the same
+ones** ([profile.rs](../src-tauri/src/board/profile.rs), #406). `<home>/board/profile.json`
+holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
+
+- `board_owner_profile` reads it for Settings. `board_owner_profile_set`
+  writes it as the owner acting directly; a guest, an Atom or any profile, and
+  a token narrowed by `x-board-can`, get 403. Over HTTP it is
+  `GET /api/board/owner`, readable with any token, and `POST` with
+  `{ name, avatar }`, held to the same rule.
+- **`board_owner_profile_adopt` moves a device's local profile up once**
+  (`POST /api/board/owner/adopt` over HTTP), answering `{ adopted, owner }`.
+  It saves only on a server that never had a profile, under the same lock as
+  a set, so of two devices racing exactly one lands. "Never had one" is
+  `profile.json` being absent: every save writes it, a clear included, and
+  nothing removes it, so a stale device can't bring back a profile the user
+  cleared. An unreadable file reads as empty and refuses adopting too, but a
+  set always rewrites it, even one equal to that empty read: skipped, a
+  clear would leave the old content to come back once the file reads again.
+  Same caller rule and checks as a set.
+- **Checked on the server, not trusted from the app.** The name is trimmed,
+  at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
+  control characters. The avatar must be at most 512 KB and decode whole as a
+  PNG of at most 1024 pixels a side, under a 16 MB decode allocation cap. Every
+  chunk's CRC is checked through an empty IEND that ends the file, since
+  `image` stops after the pixels: a file missing even its last byte is refused.
+- **`owner: { handle, name, avatar }` rides every overview**, including `off`
+  and `error`, and `GET /api/board/owner`. `name` falls back to the login
+  before a profile is set; the raw profile keeps `""`.
+- The owner's posts, claims and task history carry the profile's name, as does
+  `via` on a post an Atom or Carbon wrote for the owner. The avatar is not put
+  on every post, since it can be half a megabyte: clients take it from the
+  overview. **Handles never change**, so mentions are untouched.
+- A change emits `board_changed { channels: [] }`, so every client refreshes,
+  and saving the same profile again emits nothing.
 
 ## Messages are untrusted input
 

@@ -1732,6 +1732,14 @@ space: string | null,
 lastSelected: string, };
 
 /**
+ * How a prompt sent while a turn runs should land (#402). Absent on the wire
+ * means each harness's old default: steer where the agent takes a prompt
+ * without being stopped, queue on fx and ACP agents, so a relayed `carbon
+ * session send` never interrupts one.
+ */
+export type PromptDelivery = "steer" | "queue";
+
+/**
  * A provider to offer in the Add-account flow.
  */
 export type ProviderChoice = { id: string, label: string, };
@@ -1842,8 +1850,8 @@ preview: string | null, };
 export type QueueChangedEvent = { sessionId: string, queued: Array<QueuedMessage>, };
 
 /**
- * A prompt typed while a turn was running, held here until the turn reaches a
- * point where handing it to the CLI costs nothing.
+ * A prompt typed while a turn was running, held here until that turn ends.
+ * Each one then opens a turn of its own, oldest first.
  *
  * It is *not* persisted while it waits, and that is what makes cancelling it
  * clean: the log is append-only, so a queued message written on arrival could
@@ -1880,7 +1888,13 @@ mcpServers: Array<string>,
  * Browser annotations, crops still where they were taken until delivery
  * stores them.
  */
-annotations: Array<AnnotationInput>, };
+annotations: Array<AnnotationInput>, 
+/**
+ * A steer waiting on the stop it asked for, on a harness that takes one
+ * prompt per turn. Held at the front, and every leading steer goes out
+ * together as the turn after the stop.
+ */
+steer: boolean, };
 
 export type RecoveryAction = "resume" | "retry" | "inspect";
 

@@ -1485,6 +1485,9 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_channel(channel: String) => crate::board::channel(channel).await;
         board_allow_channel(channel: String, allowed: bool) => crate::board::allow(channel, allowed).await;
         board_overview() => crate::board::ui::board_overview().await;
+        board_owner_profile() => crate::board::ui::board_owner_profile().await;
+        board_owner_profile_set(name: String, avatar: Option<String>) => crate::board::ui::board_owner_profile_set(name, avatar).await;
+        board_owner_profile_adopt(name: String, avatar: Option<String>) => crate::board::ui::board_owner_profile_adopt(name, avatar).await;
         board_feed(channel: String, before: Option<String>, limit: Option<usize>) => crate::board::ui::board_feed(channel, before, limit).await;
         board_thread(id: String) => crate::board::ui::board_thread(id).await;
         board_set_thread_settled(id: String, settled: bool) => crate::board::ui::board_set_thread_settled(id, settled).await;
@@ -1501,6 +1504,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         board_task(id: String) => crate::board::ui::board_task(id).await;
         board_make_task(from_post_id: String) => crate::board::ui::board_make_task(from_post_id).await;
         board_create_channel(path: String) => crate::board::ui::board_create_channel(path).await;
+        board_channel_move(path: String, before: Option<String>) => crate::board::ui::board_channel_move(path, before).await;
         board_channel_impact(path: String) => crate::board::ui::board_channel_impact(path).await;
         board_archive_channel(path: String) => crate::board::ui::board_archive_channel(path).await;
         board_restore_channel(path: String) => crate::board::ui::board_restore_channel(path).await;
@@ -1588,11 +1592,11 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
             harness: Harness, model: ModelId, effort: Option<Effort>,
             permission_mode: ApprovalPolicy, fast: bool, cwd: String,
             branch: Option<String>, use_worktree: bool, worktree_name: Option<String>,
-            base_ref: Option<String>, is_new_session: bool,
+            base_ref: Option<String>, is_new_session: bool, delivery: Option<crate::session::PromptDelivery>,
         ) => crate::send_msg(
             &session_id, &prompt, canvas_prompt, attachment_paths, annotations, harness, model, effort,
             permission_mode, fast, &cwd, branch.as_deref(), use_worktree,
-            worktree_name.as_deref(), base_ref.as_deref(), is_new_session, sink,
+            worktree_name.as_deref(), base_ref.as_deref(), is_new_session, delivery, sink,
         ).await;
         interrupt_session(session_id: String) => crate::interrupt_session(&session_id, sink).await;
         list_work_recovery(session_id: Option<String>) => crate::recovery::list_work_recovery(session_id).await;
@@ -1603,6 +1607,7 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         stop_task(session_id: String, task_id: String) => crate::stop_task(&session_id, &task_id).await;
         context_breakdown(session_id: String) => crate::context_breakdown(&session_id).await;
         cancel_queued(session_id: String) => crate::cancel_queued(&session_id, sink).await;
+        steer_queued(session_id: String, message_id: String) => crate::steer_queued(&session_id, &message_id, sink).await;
         respond_permission(session_id: String, request_id: String, option_id: String) =>
             crate::respond_permission(&session_id, &request_id, &option_id, sink).await;
         answer_questions(session_id: String, request_id: String, answers: HashMap<String, String>) =>
@@ -1858,6 +1863,10 @@ mod tests {
         assert_eq!(channel, json!({ "path": "releases", "shared": false, "readers": [], "unread": 0, "followers": [] }));
         let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
         assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": ["releases"] } }));
+        // No Atoms store runs here, and a roster that can't be read never passes for an empty one.
+        let refused = dispatch("board_channel_move", json!({ "path": "releases", "before": null }), sink.clone(), None, false).await.unwrap_err();
+        assert!(refused.as_str().unwrap().contains("which channels are Atoms' own"), "{refused}");
+        assert!(!home.join("board/order.json").exists());
         let post = call(&sink, "board_post", json!({ "channel": "releases", "text": "Ship it", "labels": { "area": "web" } })).await;
         let root = post["id"].as_str().unwrap();
         assert_eq!(post["labels"], json!({ "area": "web" }));
@@ -1918,7 +1927,24 @@ mod tests {
         engine.by_owner(&crate::board::engine::Caller::new(engine.owner.clone(), None), root, "block", &json!({ "reason": "Wait." })).unwrap();
         assert_eq!(call(&sink, "board_retry_task", json!({ "id": root })).await, Value::Null);
         assert_eq!(call(&sink, "board_task", json!({ "id": root })).await["task"]["state"], "ready");
-        assert!(dispatch("board_retry_task", json!({ "id": "missing-run" }), sink, None, false).await.unwrap_err().is_string());
+        assert!(dispatch("board_retry_task", json!({ "id": "missing-run" }), sink.clone(), None, false).await.unwrap_err().is_string());
+
+        assert_eq!(call(&sink, "board_owner_profile", Value::Null).await, json!({ "name": "", "avatar": null }));
+        while events.try_recv().is_ok() {}
+        let adopted = call(&sink, "board_owner_profile_adopt", json!({ "name": "Ada Lovelace" })).await;
+        assert_eq!(adopted["adopted"], true);
+        assert_eq!(adopted["owner"]["name"], "Ada Lovelace");
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": [] } }));
+        assert_eq!(call(&sink, "board_owner_profile_adopt", json!({ "name": "Stale" })).await["adopted"], false);
+        let profile = json!({ "name": "Ada Byron", "avatar": null });
+        assert_eq!(call(&sink, "board_owner_profile_set", profile.clone()).await, profile);
+        let change: Value = serde_json::from_str(&events.try_recv().unwrap().text).unwrap();
+        assert_eq!(change, json!({ "event": "board_changed", "payload": { "channels": [] } }));
+        assert_eq!(call(&sink, "board_owner_profile", Value::Null).await, profile);
+        assert_eq!(call(&sink, "board_overview", Value::Null).await["owner"]["name"], "Ada Byron");
+        let refused = dispatch("board_owner_profile_set", json!({ "name": "x".repeat(81) }), sink.clone(), None, false).await.unwrap_err();
+        assert_eq!(refused, "name: at most 80 characters");
 
         let log = std::fs::read_to_string(home.join("board/log.jsonl")).unwrap();
         assert!(!log.contains("board_changed"));

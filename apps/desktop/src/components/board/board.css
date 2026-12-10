@@ -173,6 +173,12 @@
 .board-markdown p:last-child { margin-bottom: 0; }
 .board-markdown :not(pre) > code { background: transparent; padding-inline: 0; font-weight: 600; }
 .board-link-ink { color: var(--board-link, var(--profile-blue)); }
+.board-owner-mention {
+  align-items: center;
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: -2px;
+}
 
 .board-post-actions {
   align-items: center;
@@ -361,12 +367,6 @@ button.board-chip:hover, a.board-chip-link:hover,
 .board-sidebar-mark { align-items: center; display: flex; font-size: 12px; gap: 3px; justify-content: end; }
 .board-sidebar-mark:has(.board-unread) { padding-inline-end: 0; }
 
-.board-atom-row-mark {
-  flex: none;
-  margin-inline-start: auto;
-  margin-inline-end: 2px;
-}
-
 .board-state {
   align-content: center;
   display: grid;
@@ -487,3 +487,36 @@ a.board-chip-link span {
 }
 a.board-chip-link:hover span, a.board-chip-link:focus-visible span { text-decoration-color: currentColor; }
 a.board-chip-link img { width: 12px; height: 12px; }
+
+/* Reordering the Channels section, drawn like the Atoms list's. */
+.board-channel-dragging { opacity: 0.4; }
+.board-drop-line {
+  position: fixed;
+  z-index: 60;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ring);
+  pointer-events: none;
+}
+.board-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 61;
+  display: flex;
+  max-width: 220px;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 14px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18), 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+  font-size: var(--text-ui);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .board-drop-line { transition: left 80ms ease-out, top 80ms ease-out; }
+  .board-channel-landed { animation: board-channel-landed 900ms ease-out; }
+}
+@keyframes board-channel-landed { from { background: color-mix(in oklab, var(--ring) 30%, transparent); } }

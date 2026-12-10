@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
 import ProfileMenu from "@/components/profile/ProfileMenu";
 import ProfilePage from "@/components/profile/ProfilePage";
-import { readUserProfile } from "@/lib/userProfile";
 
 import "./App.css";
 import { openPage, pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
@@ -140,16 +139,18 @@ import { BoardChannel } from "@/components/board/BoardChannel";
 import type { BoardLink } from "@/components/board/BoardPostRow";
 import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardTools, BOARD_TOOL_ROW } from "@/components/board/BoardTools";
+import { BoardOwnerContext } from "@/components/board/BoardOwner";
 import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
+import { useOwnerProfile } from "@/hooks/useOwnerProfile";
 import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
 import { acknowledgeFocus, parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
 
 import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDetailsToggled, toggleAtomPane, toggleAtomTerminal, useAtomDocks, type AtomDock, type AtomRef } from "@/components/atoms/atomDock";
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
-import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
+import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, newTabToAtom, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
 import { atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
@@ -242,7 +243,7 @@ import { useAgentUpdates } from "@/hooks/useAgentUpdates";
 import LoginExpiredNotice from "@/components/composer/LoginExpiredNotice";
 import AutoContinueNotice from "@/components/composer/AutoContinueNotice";
 import RecoveryNotice from "@/components/composer/RecoveryNotice";
-import type { AgentEvent, Attachment, ChangeSet, IssueQuery, IssueRef, SessionIndexItem, SessionSnapshot, WorktreeDisposition } from "@/types/events";
+import type { AgentEvent, Attachment, ChangeSet, IssueQuery, IssueRef, PromptDelivery, SessionIndexItem, SessionSnapshot, WorktreeDisposition } from "@/types/events";
 import { useSlashCommands } from "@/hooks/useSlashCommands";
 import { useMcpMentions } from "@/hooks/useMcpMentions";
 import { useRecorder } from "@/hooks/useTranscription";
@@ -363,6 +364,7 @@ function App() {
     handleStopTask,
     queuedMessages,
     handleCancelQueued,
+    handleSteerQueued,
     handleRespondPermission,
     handleAnswerQuestions,
     handleSelectSessionIndexItem,
@@ -453,14 +455,14 @@ function App() {
   /// send, since the composer clears its text straight after handing it over
   /// and that clear would otherwise be saved as the draft's prompt. It goes
   /// once a session exists, and comes back open if none was made.
-  const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = []) => {
+  const sendFromComposer = async (message: string, attachments: Attachment[], annotations: PendingAnnotation[] = [], delivery?: PromptDelivery) => {
     const id = openDraftRef.current;
     if (!id || selectedSessionId) {
       const trayKey = attachmentKey(selectedSessionId, composerCwd);
       const quote = readAtomReply(selectedSessionId);
       const inAtom = !!selectedSessionId && isAtomSession({ projectPath: composerCwd ?? "" }, atomRoot);
       const prompt = quote || inAtom ? formatAtomReply(quote, message) : message;
-      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations);
+      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations, undefined, delivery);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
@@ -944,7 +946,7 @@ function App() {
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab | "profile">("appearance");
-  const [userProfile, setUserProfile] = useState(readUserProfile);
+  const [userProfile, saveProfile] = useOwnerProfile();
   const profileOpen = settingsOpen && settingsTab === "profile";
   // The pane acknowledges a Board chip's request once its entry is shown.
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -1560,6 +1562,12 @@ function App() {
     return undefined;
   };
   const pickAtom = (id: string, click?: AtomsClick) => goAtoms({ kind: "atom", atomId: id }, click);
+  /// A New tab's card or URL moving its tab on to the Atom (`newTabToAtom`).
+  const newTabOnToAtom = (id: string, click = atomsClick()) => {
+    if (click.newTab) return pickAtom(id, click);
+    if (click.tab === readAtomsTabs().active) clearBoardSelection();
+    editAtomsTabs((s) => newTabToAtom(s, id, click.tab));
+  };
   /// The Atom a view belongs to: its own, or the one that started its task.
   const atomOfView = (view: AtomsView) =>
     view.kind === "atom" || view.kind === "new" ? view.atomId : view.kind === "task" ? view.atomId ?? ownerAtom(view.sessionId)?.id : undefined;
@@ -3330,7 +3338,7 @@ function App() {
     onOpenPlan: () => showPanel("plan"),
     onRespondPermission: handleRespondPermission,
     onAnswerQuestions: handleAnswerQuestions,
-    onSendNow: handleInterrupt,
+    onSteer: (sessionId, messageId) => void handleSteerQueued(sessionId, messageId),
     onStopTask: (sessionId, taskId) => void handleStopTask(taskId, sessionId),
   };
 
@@ -3348,7 +3356,7 @@ function App() {
     });
   };
   const canvasSending = useRef(new Set<string>());
-  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = [], annotations: PendingAnnotation[] = []) => {
+  const sendFromCanvas = async (text: string, capture?: () => Promise<string>, pinned: Attachment[] = [], annotations: PendingAnnotation[] = [], delivery?: PromptDelivery) => {
     if (!canvasFile || !canvasTab || !canvasDock) throw Error("Open a canvas conversation first.");
     const { id, draft } = canvasTab;
     if (canvasSending.current.has(id)) throw Error("Another message is being sent to this conversation.");
@@ -3363,7 +3371,7 @@ function App() {
       const server = serverOfPath(canvasFile.project);
       const attachments = capture ? [await invoke<Attachment>("canvas_snapshot", { png: await capture() }, server), ...pinned] : pinned;
       canvasDock.setOpen(true);
-      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id]);
+      await sendCanvasMessage(canvasFile, id, draft, text, attachments, replaceDeleted, annotations, canvasChatPicks[id], delivery);
       // The session's own record carries the picks from here.
       setCanvasChatPicks(({ [id]: _, [destination]: __, ...rest }) => rest);
       canvasDock.sent(destination);
@@ -3410,7 +3418,7 @@ function App() {
       onOpenPlan={() => openAtomPanel(atom, "plan")}
       onOpenSubagentPanel={() => openAtomPanel(atom, "more")}
       onOpenSubagent={(id) => openAtomPanel(atom, "more", id)}
-      onSendNow={() => stopAtom(atom)}
+      onSteer={(sessionId, messageId) => void handleSteerQueued(sessionId, messageId)}
     />
   );
   const atomComposer = (atom: Atom, floating = false) => {
@@ -3419,7 +3427,7 @@ function App() {
     const pane = paneState(atom.sessionId);
     const pick = (next: CanvasPick) =>
       setAtomPicks((prev) => ({ ...prev, [atom.sessionId]: { ...prev[atom.sessionId], ...next } }));
-    const send = (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => {
+    const send = (text: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery?: PromptDelivery) => {
       if (!item) return;
       const sent = {
         harness: model.harness, modelId: model.modelId, effort: model.effort, permissionMode: model.permissionMode,
@@ -3430,7 +3438,7 @@ function App() {
       const nav = navGen.current;
       const quote = readAtomReply(atom.sessionId);
       const prompt = formatAtomReply(quote, text);
-      void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations)
+      void handleSendMsg(prompt, attachments, null, { id: atom.sessionId, isNew: false, pick: sent }, annotations, undefined, delivery)
         .then(async (ok) => {
           if (!ok) return;
           if (indexSide !== false) await atoms.refresh();
@@ -3504,14 +3512,14 @@ function App() {
         onOpenPlan={() => openCanvasSessionPanel("plan")}
         onOpenSubagentPanel={() => openCanvasSessionPanel("more")}
         onOpenSubagent={id => openCanvasSessionPanel("more", id)}
-        onSendNow={() => void invoke("interrupt_session", { sessionId: canvasTab.id }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
+        onSteer={(sessionId, messageId) => void invoke("steer_queued", { sessionId, messageId }, serverOfPath(canvasFile.project)).catch(e => setError(String(e)))}
       />}
       cwd={canvasItem?.cwd ?? canvasFile.project}
       harness={canvasModel.harness}
       modelTakesImages={canvasModel.model?.acceptsImages ?? true}
       issueTrackers={integrations.connected}
       busy={paneState(canvasDock.active).busy}
-      send={(text, attachments, annotations) => sendFromCanvas(text, undefined, attachments, annotations)}
+      send={(text, attachments, annotations, delivery) => sendFromCanvas(text, undefined, attachments, annotations, delivery)}
       onStop={() => invoke("interrupt_session", { sessionId: canvasDock.active }, serverOfPath(canvasFile.project))}
       onOpenInTasks={canvasTab.draft ? undefined : () => goToSession(() => void handleSelectSessionIndexItem(canvasTab.id))}
       dictation={dictationServer === LOCAL && dictateControl}
@@ -3664,7 +3672,7 @@ function App() {
     <ChatInput
       floating={floating}
       placeholder={!selectedSessionId && pendingIssue ? "Describe an issue. @files. /skills." : undefined}
-      onSend={(message, attachments, annotations) => void sendFromComposer(message, attachments, annotations)}
+      onSend={(message, attachments, annotations, delivery) => void sendFromComposer(message, attachments, annotations, delivery)}
       commands={slashCommands}
       commandsLoading={slashCommandsLoading}
       mcpServers={mcpServers}
@@ -4131,7 +4139,7 @@ function App() {
       (view, lit) => {
         if (atom) {
           atomDocks.change(atom, (dock) => ({ ...dock, main: view }));
-          pickAtom(atom.id, click);
+          newTabOnToAtom(atom.id, click);
           return;
         }
         // The Board's tools are every Board tab's: lit only in the tab on screen.
@@ -4143,9 +4151,9 @@ function App() {
     ? [{ tool: "page", open: newDocFromNewTab(false) }, { tool: "slides", open: newDocFromNewTab(true) }]
     : [];
   const atomsNewTabTools: NewTabAction[] = newTabAtom ? [
-    { tool: "terminal", open: () => { pickAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
+    { tool: "terminal", open: () => { newTabOnToAtom(newTabAtom.id); setBoardTerminalRequest(newTabAtom.sessionId); } },
     { tool: "browser", open: () => {
-      pickAtom(newTabAtom.id);
+      newTabOnToAtom(newTabAtom.id);
       setPendingTab(newTabAtom.sessionId, true);
       atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
     } },
@@ -4156,7 +4164,7 @@ function App() {
   ];
   const openNewTabUrl = (url: string) => {
     if (newTabAtom) {
-      pickAtom(newTabAtom.id);
+      newTabOnToAtom(newTabAtom.id);
       setPendingTab(newTabAtom.sessionId, true);
       atomDocks.change(newTabAtom, (d) => expandAtomTab(d, "browser"));
       void openInBrowser(newTabAtom.sessionId, url, true).catch(() => undefined);
@@ -4187,9 +4195,8 @@ function App() {
       ? boardChannels.find((channel) => channel.path === activeBoardRoute.path)?.atomId
       : undefined,
     onSelect: pickAtom,
-    boardAtomUnread: new Set(boardChannels.flatMap((channel) => channel.unread && channel.atomId ? [channel.atomId] : [])),
     boardSections: <BoardSidebar overview={boardOverview.data} route={boardShown ? boardRoute : undefined}
-      onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} />,
+      onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} onMoveChannel={boardOverview.move} />,
     tasks: atomTasks,
     status: atomStatus,
     thinking: (id: string) => atoms.activity.get(id)?.thinking ?? false,
@@ -4314,6 +4321,7 @@ function App() {
   return (
     <TooltipProvider>
     <DiffWorkerPool pair={codeThemePair}>
+    <BoardOwnerContext value={boardOverview.data?.owner}>
     {atomsOpen && !settingsOpen && creatingBoardChannel && <CreateBoardChannelDialog onClose={() => setCreatingBoardChannel(false)}
       onCreate={async (path) => {
         const channel = await invoke<BoardChannelData>("board_create_channel", { path }, LOCAL);
@@ -4871,7 +4879,7 @@ function App() {
     <QuitDialog />
     <LinkDialog />
     {profileOpen && (
-      <ProfilePage profile={userProfile} onChange={setUserProfile} onClose={closeSettings} rail={rail}
+      <ProfilePage profile={userProfile} onSave={saveProfile} onClose={closeSettings} rail={rail}
         navigation={navigation} activity={activityCards} fullscreen={fullscreen} server={activeServer}
         serverName={currentServer?.name ?? "Carbon server"} />
     )}
@@ -4934,6 +4942,7 @@ function App() {
       onClose={() => setWorktreePrompt(null)}
     />
     {serverUpdateDialog}
+    </BoardOwnerContext>
     </DiffWorkerPool>
     </TooltipProvider>
   );

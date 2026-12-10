@@ -45,6 +45,9 @@ import { setAtomReply, useAtomReply } from "@/hooks/useAtomReply";
 import { useDraft } from "@/hooks/useDraft";
 import { useFileSearch } from "@/hooks/useFileSearch";
 import { useHotkey } from "@/hooks/useHotkey";
+import { useChord } from "@/hooks/useShortcuts";
+import { chordFromKey, formatChord, sameChord } from "@/lib/shortcuts";
+import type { PromptDelivery } from "@/types/events";
 import { useIssueSearch } from "@/hooks/useIssueSearch";
 import { useRecentCommands } from "@/hooks/useRecentCommands";
 import { highlightSegments } from "@/lib/highlight";
@@ -88,7 +91,9 @@ type ChatInputProps = {
   /// backend re-reads each one, so a pinned screenshot is never uploaded twice —
   /// but a prompt that ends up *queued* is drawn from these, rather than having
   /// its paths described a second time.
-  onSend: (message: string, attachments: Attachment[], annotations: PendingAnnotation[]) => void;
+  /// `delivery` says how a prompt sent mid-turn lands: Enter steers it into
+  /// the turn, the `queue.send` chord holds it for after (#402).
+  onSend: (message: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery: PromptDelivery) => void;
   /// What the `/` picker offers. Empty until the backend's probe lands, and
   /// empty forever where the harness publishes none — fx, and Codex with no
   /// skills installed. A command typed by hand still works either way, since
@@ -775,13 +780,14 @@ export default function ChatInput({
     };
   }, [attachKey, archived, away, canvasInputRef]);
 
-  // `busy` no longer gates this: a prompt typed into a running turn is queued
-  // rather than refused, and the CLI folds it into that turn on its own.
+  // `busy` no longer gates this: a prompt typed into a running turn steers it,
+  // or waits for its end on the queue chord.
   //
   // A notice does gate it. Backend refuses the same send anyway, so this is not
   // the guard — it is what stops the reader finding that out by writing a
   // prompt and pressing a button that was never going to work.
   const preparingAnnotations = annotations.some(a => a.preparing);
+  const queueChord = useChord("queue.send");
   const canSend =
     !preparingAnnotations && !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
 
@@ -795,8 +801,8 @@ export default function ChatInput({
       {dictation}
 
       {/* One button, two jobs, and what is typed decides which. Stopping is what
-          an empty composer during a turn is for; with text in it the prompt is
-          queued onto the running turn instead, so Send has to stay reachable —
+          an empty composer during a turn is for; with text in it the prompt
+          steers the running turn instead, so Send has to stay reachable —
           refusing it is the behaviour this replaced. `type="button"` on Stop so
           pressing it can't also submit.
 
@@ -853,7 +859,13 @@ export default function ChatInput({
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                {stopping ? "Stop" : held ? held : busy ? "Send — queued onto this turn" : "Send"}
+                {stopping
+                  ? "Stop"
+                  : held
+                    ? held
+                    : busy
+                      ? `Steer this turn${queueChord ? ` · ${formatChord(queueChord).join("")} queues it for after` : ""}`
+                      : "Send"}
               </TooltipContent>
             </Tooltip>
           );
@@ -861,7 +873,7 @@ export default function ChatInput({
     </div>
   );
 
-  const submit = () => {
+  const submit = (delivery: PromptDelivery = "steer") => {
     // Enter has its own path into here, so the disabled button is not the
     // guard — without this, the one route that never touches the button still
     // sends.
@@ -879,7 +891,7 @@ export default function ChatInput({
     // typed by hand counts the same as one picked.
     for (const name of usedCommands(trimmed, commands)) recordCommand(name);
 
-    onSend(trimmed, attachments, annotations);
+    onSend(trimmed, attachments, annotations, delivery);
     if (draftKey && quote) setAtomReply(draftKey, null);
     setMessage("");
     // The box is empty, so the caret has nowhere else to be — and left where it
@@ -1205,13 +1217,10 @@ export default function ChatInput({
                           .join(" ")
                   )}
                   onKeyDown={(e) => {
-                    // Enter is the composer's on its own and with Shift, and
-                    // nobody else's: a modified one belongs to whatever document
-                    // binding claims it — `queue.send` is CmdEnter by default and
-                    // the reader may rebind it onto any modifier. Those listeners
-                    // run *after* this one, so anything done here happens as well
-                    // as the chord: picking a row, sending the draft, or growing a
-                    // list marker behind a flush.
+                    // Enter is the composer's on its own and with Shift. A modified
+                    // one is the queue chord's, read below, or belongs to whatever
+                    // document binding claims it. Those listeners run *after* this
+                    // one, so anything done here happens as well as the chord.
                     const plainEnter = !e.metaKey && !e.ctrlKey && !e.altKey;
 
                     // Whichever picker is open owns these keys, and only while it
@@ -1238,9 +1247,8 @@ export default function ChatInput({
                         pickRow(active);
                         return;
                       }
-                      // ⌘⏎ picks and keeps the `#` list open. Stopped here, or
-                      // `queue.send`'s document binding on the same chord would
-                      // fire as well.
+                      // ⌘⏎ picks and keeps the `#` list open, ahead of the
+                      // queue chord below that shares it by default.
                       if (issue && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1251,6 +1259,18 @@ export default function ChatInput({
 
                     // Esc is not read here — it is the document listener's, so it
                     // works with the composer unfocused too.
+
+                    // The queue chord holds the prompt for after the turn. Read
+                    // here rather than bound on the document, since every mounted
+                    // composer would answer one there. Idle, it simply sends.
+                    // Not while a picker is open: half a `/` or `@` is no prompt.
+                    const pressed = !e.nativeEvent.isComposing && !(menuOpen && rowCount > 0) && chordFromKey(e);
+                    if (pressed && queueChord && sameChord(pressed, queueChord)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      submit("queue");
+                      return;
+                    }
 
                     // Shift+Enter is the only way to get a newline; plain Enter sends.
                     if (e.key === "Enter" && plainEnter && !e.nativeEvent.isComposing) {

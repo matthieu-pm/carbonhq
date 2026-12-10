@@ -66,7 +66,7 @@ impl BoardError {
     pub fn conflict(code: &str, message: impl Into<String>) -> Self {
         Self::new(409, code, message)
     }
-    fn io(error: impl std::fmt::Display) -> Self {
+    pub(super) fn io(error: impl std::fmt::Display) -> Self {
         Self::new(503, "unavailable", format!("Carbon Board could not write its log: {error}"))
     }
     pub fn body(&self) -> Value {
@@ -226,6 +226,12 @@ impl Message {
 #[derive(Clone, Debug, Default)]
 pub struct Channel {
     pub path: String,
+    /// The index of the event that last made, archived or restored it. A sidebar order saved
+    /// before then no longer places it, so it lands last (`order.rs`).
+    pub since: u64,
+    /// The index of its last restore, or 0. Before any saved order, a restored channel
+    /// still lands last.
+    pub restored: u64,
     pub last_index: u64,
     pub messages: u64,
     pub threads: u64,
@@ -357,6 +363,8 @@ pub struct Engine {
     head: watch::Sender<u64>,
     pub(super) sink: OnceLock<crate::sink::Sink>,
     pub owner: Principal,
+    /// The owner's name and photo, saved beside the log (see `profile.rs`).
+    pub(super) profile: Mutex<super::profile::Stored>,
     /// The last pass that failed to stop what uses an archived channel, by channel, with
     /// the archiving it was for. Derived: the sweep redoes whatever still uses an
     /// archived channel, so nothing here needs to survive a restart.
@@ -387,7 +395,7 @@ impl State {
         match record.kind.as_str() {
             "message.posted" => {
                 let message = posted_message(record);
-                let channel = self.channels.entry(message.channel.clone()).or_insert_with(|| Channel { path: message.channel.clone(), by: message.principal().to_owned(), ..Default::default() });
+                let channel = self.channels.entry(message.channel.clone()).or_insert_with(|| Channel { path: message.channel.clone(), since: index, by: message.principal().to_owned(), ..Default::default() });
                 channel.authors.insert(message.principal().to_owned());
                 channel.last_index = index;
                 channel.messages += 1;
@@ -407,16 +415,19 @@ impl State {
             "channel.created" => {
                 let path = str_of(p, "channel");
                 let by = p["by"]["principal"].as_str().unwrap_or_default().to_owned();
-                self.channels.entry(path.clone()).or_insert(Channel { path, by, ..Default::default() });
+                self.channels.entry(path.clone()).or_insert(Channel { path, since: index, by, ..Default::default() });
             }
             "channel.archived" => {
                 if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
                     c.archived = Some(Archived { at: record.created_at.clone(), by: p["by"].clone(), purge_at: str_of(p, "purgeAt"), generation: index });
+                    c.since = index;
                 }
             }
             "channel.restored" => {
                 if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
                     c.archived = None;
+                    c.since = index;
+                    c.restored = index;
                 }
             }
             "channel.deleted" => {
@@ -968,6 +979,7 @@ impl Engine {
             state: Mutex::new(state),
             head,
             owner,
+            profile: Mutex::new(super::profile::Stored::load(dir)),
             sink: OnceLock::new(),
             reconcile_failures: std::sync::Mutex::default(),
             #[cfg(test)]

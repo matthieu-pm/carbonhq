@@ -12,11 +12,13 @@ import {
   admitFiles, applyReference, fileName, groupReferences, rankReferences, REFERENCE_LABELS,
   type BoardAttachAnswer, type BoardFile, type BoardReference,
 } from "@/lib/board/context";
+import type { BoardOwner } from "@/lib/board/types";
 import { channel } from "@/lib/channel";
 import { applyMention, mentionSpan } from "@/lib/mention";
 import { invoke, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { BoardFiles, ReferenceIcon, type PendingFile } from "./BoardFiles";
+import { BoardOwnerAvatar, useBoardOwner } from "./BoardOwner";
 import "./board.css";
 
 export type BoardMention = {
@@ -54,6 +56,7 @@ function usePinned(key: string): BoardFile[] {
 
 type Option =
   | { id: string; type: "atom"; atom: BoardMention }
+  | { id: string; type: "owner"; owner: BoardOwner }
   | { id: string; type: "ref"; ref: BoardReference };
 
 export function BoardComposer({ placeholder, mentions = [], onSend, disabled, allowLabels, mentionRequest, draftKey }: {
@@ -212,12 +215,17 @@ export function BoardComposer({ placeholder, mentions = [], onSend, disabled, al
   const matches = span?.trigger === "@" ? mentions.filter((atom) => `${atom.name} ${atom.handle}`.toLowerCase().includes(query)) : [];
   const followers = matches.filter((atom) => atom.wakes);
   const others = mentionOnlyFollowers ? [] : matches.filter((atom) => !atom.wakes);
+  const owner = useBoardOwner();
+  const people: Option[] = span?.trigger === "@" && !mentionOnlyFollowers && owner
+    && `${owner.name} @${owner.handle}`.toLowerCase().includes(query)
+    ? [{ id: `owner-${owner.handle}`, type: "owner", owner }] : [];
   const refGroups = searching ? groupReferences(rankReferences(query, found).slice(0, PICKER_REFERENCES)) : [];
   const atomOption = (atom: BoardMention): Option => ({ id: `atom-${atom.id}`, type: "atom", atom });
   const refOption = (ref: BoardReference): Option => ({ id: `ref-${ref.kind}-${ref.id}`, type: "ref", ref });
   const options: Option[] = [
     ...followers.map(atomOption),
     ...others.map(atomOption),
+    ...people,
     ...refGroups.flatMap((group) => group.refs.map(refOption)),
   ];
   const open = !!span && options.length > 0;
@@ -226,9 +234,9 @@ export function BoardComposer({ placeholder, mentions = [], onSend, disabled, al
 
   function choose(option: Option) {
     if (!span) return;
-    const next = option.type === "atom"
-      ? applyMention(text, span, option.atom.handle.replace(/^@/, ""))
-      : applyReference(text, span, option.ref);
+    const next = option.type === "atom" ? applyMention(text, span, option.atom.handle.replace(/^@/, ""))
+      : option.type === "owner" ? applyMention(text, span, option.owner.handle)
+        : applyReference(text, span, option.ref);
     setText(next.text);
     setCaret(next.caret);
     setDismissed(true);
@@ -291,6 +299,10 @@ export function BoardComposer({ placeholder, mentions = [], onSend, disabled, al
         <span className="truncate">{option.atom.name}</span>
         <span className="truncate text-muted-foreground">{option.atom.handle}</span>
         <span className="ml-auto truncate pl-2 text-muted-foreground">{option.atom.wakes ? option.atom.role : "Doesn’t follow this channel"}</span>
+      </> : option.type === "owner" ? <>
+        <BoardOwnerAvatar owner={option.owner} size={16} />
+        <span className="truncate">{option.owner.name}</span>
+        <span className="truncate text-muted-foreground">@{option.owner.handle}</span>
       </> : <>
         <ReferenceIcon kind={option.ref.kind} />
         <span className="truncate">{option.ref.title}</span>
@@ -311,6 +323,7 @@ export function BoardComposer({ placeholder, mentions = [], onSend, disabled, al
       {open && <div className="board-mention-picker" role="listbox" aria-label={span?.trigger === "#" ? "Mention a Carbon item" : "Mention an Atom or a Carbon item"} id={listId}>
         {group("Wakes and answers here", followers.map(atomOption))}
         {group("Mention only, won’t wake", others.map(atomOption))}
+        {group("People", people)}
         {refGroups.map(({ kind, refs }) => group(REFERENCE_LABELS[kind], refs.map(refOption)))}
       </div>}
       <BoardFiles files={files} pending={pending} compact onRemove={busy ? undefined : (id) => setPinned(key, files.filter((file) => file.id !== id))} />

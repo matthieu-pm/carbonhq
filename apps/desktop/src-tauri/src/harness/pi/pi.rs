@@ -532,7 +532,9 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
     Ok((child, client))
 }
 
-/// Stops the running agent and drops whatever was queued behind it.
+/// Stops the running agent and drops whatever pi itself queued behind it.
+/// Prompts held in Carbon's own queue are not pi's, and go out when the
+/// stopped turn ends.
 ///
 /// Order is load-bearing: `abort` ends the agent that is running and leaves
 /// anything steered or followed up behind it to start the moment it does, so

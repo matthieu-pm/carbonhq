@@ -27,6 +27,7 @@ import DemoThemeBar from "@/demo/ThemeBar";
 import { useCodeTheme } from "@/hooks/useCodeTheme";
 import { useTheme } from "@/hooks/useTheme";
 import { writeDraft } from "@/hooks/useDraft";
+import { applyChannelMove, type ChannelMove } from "@/lib/board/channelOrder";
 import type { BoardAuthor, BoardChannel, BoardOverview, BoardPost } from "@/lib/board/types";
 import "../App.css";
 
@@ -102,6 +103,7 @@ const SCREENS = ["browse", "mention-1", "mention-2", "mention-3", "tools", "atom
 const start = SCREENS.find((value) => value === new URLSearchParams(location.search).get("screen")) ?? "browse";
 const sticky = new URLSearchParams(location.search).get("controls") !== "hide";
 const noOp = () => {};
+const refuseMoves = new URLSearchParams(location.search).get("refuse") === "move";
 
 function Demo() {
   const [collapsed, setCollapsed] = useState(false);
@@ -187,7 +189,17 @@ function Demo() {
     setThread(next === "mention-3" ? MENTION.id : next === "error" ? SHARED_POST.id : undefined);
     setScreen(next);
   }
-  const sidebar = <BoardSidebar overview={overview} route={tool ? undefined : route} onOpen={open} onCreate={() => setCreating(true)} />;
+  // `?refuse=move` makes every move fail, to see the order snap back and the reason.
+  const moveChannel = async (move: ChannelMove) => {
+    const before = channels;
+    setChannels((list) => [...applyChannelMove(list, move)]);
+    await new Promise((done) => setTimeout(done, 300));
+    if (refuseMoves) {
+      setChannels(before);
+      throw new Error("The Board server refused the move.");
+    }
+  };
+  const sidebar = <BoardSidebar overview={overview} route={tool ? undefined : route} onOpen={open} onCreate={() => setCreating(true)} onMoveChannel={moveChannel} />;
   const tools: NewTabAction[] = [
     ...(channel.atomId ? [{ tool: "terminal" as const, open: () => setTool("Terminal") }] : []),
     { tool: "browser", open: () => setTool("Browser") },

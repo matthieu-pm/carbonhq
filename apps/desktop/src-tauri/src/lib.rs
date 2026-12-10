@@ -251,6 +251,9 @@ async fn send_msg(
     // composer. `None` for everything else the composer sends.
     base_ref: Option<&str>,
     is_new_session: bool,
+    // Steer or queue, for a prompt sent while a turn runs. Optional so the iOS
+    // app and older clients still send; absent keeps each harness's default.
+    delivery: Option<session::PromptDelivery>,
     sink: Sink,
 ) -> Result<SendOutcome, Fail> {
     // The tolerant `Deserialize` reads a name this build doesn't know as
@@ -316,6 +319,7 @@ async fn send_msg(
             None,
             None,
             None,
+            delivery,
             &sink,
         )
         .await?;
@@ -809,6 +813,13 @@ async fn cancel_queued(
     sink: Sink,
 ) -> Result<Option<QueuedMessage>, Fail> {
     Ok(manager().cancel_queued(session_id, &sink).await)
+}
+
+/// Moves one held prompt into the running turn, the Steer button on a queued
+/// row. `false` where the turn ended first and the flush already has it.
+#[cfg_attr(feature = "desktop", tauri::command)]
+async fn steer_queued(session_id: &str, message_id: &str, sink: Sink) -> Result<bool, Fail> {
+    Ok(manager().steer_queued(session_id, message_id, &sink).await?)
 }
 
 /// Answers a permission request the agent is blocked on. `option_id` names one

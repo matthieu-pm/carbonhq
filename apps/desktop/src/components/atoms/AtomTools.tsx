@@ -239,7 +239,12 @@ export default function AtomTools({
   const planShown = dock.side.includes("plan") || dock.full.includes("plan");
   const newTabTools: NewTabAction[] = [
     { tool: "terminal", open: fromNewTab(() => controls.current?.addFull()) },
-    { tool: "browser", open: fromNewTab(() => expandTool("browser")) },
+    // Always a fresh page, as a browser's New tab is; `expandTool` would show
+    // whatever page is already lit.
+    { tool: "browser", open: fromNewTab(() => {
+      setPendingTab(sessionId, true);
+      onDock((d) => expandAtomTab(d, "browser"));
+    }) },
     ...(pages ? [
       { tool: "page" as const, open: docFromNewTab(false) },
       { tool: "slides" as const, open: docFromNewTab(true) },

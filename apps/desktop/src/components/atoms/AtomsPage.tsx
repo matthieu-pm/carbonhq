@@ -34,7 +34,6 @@ import { invoke, LOCAL } from "@/lib/transport";
 export type AtomsPageProps = {
   sidebarCollapsed: boolean;
   boardSections?: ReactNode;
-  boardAtomUnread?: ReadonlySet<string>;
   boardCurrentAtomId?: string;
   detailsOpen: boolean;
   onToggleDetails: () => void;
@@ -78,7 +77,6 @@ function rosterOf(props: AtomsPageProps) {
     const status = props.status(atom.sessionId);
     return {
       atom, tasks,
-      needs: atomNeedsYou(atom, tasks, status, props.asking),
       presence: atomPresence(status, props.thinking(atom.sessionId), props.asking.has(atom.sessionId), tasks),
     };
   });
@@ -221,11 +219,9 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
 
   const { drag, start } = useAtomDrag({ atoms, root: nav, scroller, onDrop: (move) => void commit(move), onRefused: refuse });
 
-  function entry({ atom: item, presence, needs }: typeof roster[number], pinned: boolean) {
+  function entry({ atom: item, presence }: typeof roster[number], pinned: boolean) {
     const up = stepMove(shown, item.id, -1);
     const down = stepMove(shown, item.id, 1);
-    const boardUnread = props.boardAtomUnread?.has(item.id);
-    const attention = needs || boardUnread;
     return (
       <li key={item.id} className={cn("group/atom relative min-w-0", drag?.atom.id === item.id && "atom-dragging", landed === item.id && "atom-landed")}>
         <ContextMenu>
@@ -235,13 +231,11 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
               onPointerDown={(e) => start(e, item)} onClick={() => onSelect(item.id)}>
               <span className="relative flex shrink-0">
                 <AtomAvatar look={item.look} size={pinned ? 54 : 36} presence={presence} />
-                {attention && (pinned || !props.boardSections) && <span aria-label="Needs you" className="atom-attention" />}
               </span>
               <span className="min-w-0">
                 <span className="block truncate">{item.name}</span>
                 {!pinned && <span className="block truncate text-xs text-muted-foreground"><AtomPreview sessionId={item.sessionId} preview={props.preview} fallback={item.role || AGENT_NAMES[item.harness]} /></span>}
               </span>
-              {!pinned && props.boardSections && attention && <span aria-label={boardUnread ? "Unread Board channel" : "Needs you"} className="board-unread board-atom-row-mark" />}
             </button>
           </ContextMenuTrigger>
           {/* Focus is put back by `commit`, on the Atom's new place; Radix's own

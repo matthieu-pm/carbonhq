@@ -102,10 +102,11 @@ export const SHORTCUTS = [
   { id: "atoms.open", label: "Open Atoms", group: "Panels and views", chord: k("o", { shift: true }) },
   { id: "automations.open", label: "Open automations", group: "Panels and views", chord: k("y") },
 
-  // Bound only while an Atom in the Atoms list has focus. ⌥↑↓ is the
-  // move-line pair every editor ships, and ⌘⌥↑↓ is already the project walk.
-  { id: "atom.moveUp", label: "Move Atom up", group: "Atoms", chord: k("ArrowUp", { meta: false, alt: true }) },
-  { id: "atom.moveDown", label: "Move Atom down", group: "Atoms", chord: k("ArrowDown", { meta: false, alt: true }) },
+  // Bound only while an Atom or a Board channel in the Atoms sidebar has
+  // focus. ⌥↑↓ is the move-line pair every editor ships, and ⌘⌥↑↓ is already
+  // the project walk.
+  { id: "atom.moveUp", label: "Move Atom or channel up", group: "Atoms", chord: k("ArrowUp", { meta: false, alt: true }) },
+  { id: "atom.moveDown", label: "Move Atom or channel down", group: "Atoms", chord: k("ArrowDown", { meta: false, alt: true }) },
   { id: "atom.favorite", label: "Add Atom to or remove from favorites", group: "Atoms", chord: k("s", { shift: true }) },
 
   { id: "dictate", label: "Dictate", group: "Composer", chord: k("d") },
@@ -116,7 +117,7 @@ export const SHORTCUTS = [
   { id: "harness.next", label: "Next agent", group: "Composer", chord: k("a", { shift: true }) },
   { id: "worktree.toggle", label: "Toggle worktree", group: "Composer", chord: k("t", { shift: true }) },
   { id: "project.next", label: "Next project in picker", group: "Composer", chord: k("p", { alt: true }) },
-  { id: "queue.send", label: "Send queued prompts now", group: "Composer", chord: k("Enter") },
+  { id: "queue.send", label: "Queue the prompt for after the turn", group: "Composer", chord: k("Enter") },
   { id: "composer.draft", label: "Save as draft", group: "Composer", chord: k("s") },
   { id: "agent.update", label: "Update the agent's CLI", group: "Composer", chord: k("u") },
 

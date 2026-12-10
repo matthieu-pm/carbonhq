@@ -108,7 +108,7 @@ export default function PinnedSummary({ data, docked, onOpen, onHide, hidden, on
   return (
     <section id="preview-pinned-summary" aria-label="Pinned summary" className={cx("min-h-0 overflow-y-auto", docked ? "flex-1" : "rounded-2xl bg-background")}>
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pt-3 pb-1">
-        <span className="truncate text-xs text-muted-foreground">ade</span>
+        <span className="truncate text-xs text-muted-foreground">carbon</span>
         <div ref={menu} className="relative" onKeyDown={(event) => { if (event.key === "Escape") { setMenuOpen(false); menu.current?.querySelector('button')?.focus(); }
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();

@@ -7,9 +7,11 @@ import {
     DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
     DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { isOwnerActor } from "@/lib/board/owner";
 import type { BoardTask, BoardTaskState } from "@/lib/board/types";
 import { relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useBoardOwner } from "../BoardOwner";
 import type { BoardLink } from "../BoardPostRow";
 import TaskDetail, { type TaskAction, type TaskHistory } from "./TaskDetail";
 import {
@@ -62,8 +64,10 @@ function Filter({ icon, label, value, children }: {
 }
 
 function ClaimIcon({ task, looks }: { task: BoardTask; looks: TaskLooks }) {
+    const owner = useBoardOwner();
     if (!task.claim) return null;
     const { actor, name } = task.claim;
+    if (isOwnerActor(actor, owner)) return <TaskPersonIcon name={name} owner />;
     const look = looks.get(actor) ?? looks.get(name);
     if (task.runId && !look) return <CirclePlayOutline12 className="board-task-icon" aria-hidden />;
     return <TaskPersonIcon name={name} look={look} />;
