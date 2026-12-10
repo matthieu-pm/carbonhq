@@ -44,6 +44,7 @@ import { deliverAnswer } from "@/lib/askClaims";
 import { usePendingSecretSessions, type SecretHandoff } from "@/lib/secrets";
 import { mergeMissed, missedEvents, replayedQueueIds, resetToTail, type LiveState, type SessionRecovery } from "@/lib/resync";
 import { forgetTranscript, keepTranscript, takeTranscript } from "@/lib/keptTranscripts";
+import { getSessions, setSessions, setWorking, similar, useSessionDerived, useSessionShapes, type SessionShape } from "@/lib/sessionStore";
 import { playNotification } from "@/lib/sound";
 import { activeSpace, allowedInSpace, moveSpace, orderProjects, PROJECT_ORDER_KEY, SPACE_KEY, SPACE_LIST_KEY } from "@/lib/space";
 import { FIRST_MOUNT } from "@/lib/turnWindow";
@@ -217,14 +218,18 @@ const NO_QUEUE: QueuedPrompt[] = [];
 /// What a transcript pane draws for one session. The selected session's fields
 /// on the hook's return are this, spread.
 export type PaneState = {
-  session: SessionSnapshot | null;
+  /// Without its events: a pane reads those from the store itself, so an event
+  /// re-renders that pane alone. See `useSession`.
+  session: SessionShape | SessionSnapshot | null;
   busy: boolean;
-  working: Working | null;
+  /// Read from the store by the pane, gated on `busy`; a demo may fake it.
+  working?: Working | null;
   backgroundTaskCount: number;
   liveTaskIds: ReadonlySet<string>;
-  compacting: boolean;
-  apiRetry: ApiRetryState | null;
   queuedMessages: QueuedPrompt[];
+  /// Read off the events by the pane where absent; a demo may fake them.
+  compacting?: boolean;
+  apiRetry?: ApiRetryState | null;
 };
 
 /// The project picked most recently, which is what launch reopens. The list is
@@ -241,7 +246,7 @@ function lastSelected(list: Project[]): Project | null {
 // compaction is still running. Gated on `busy` for the same reason as the task
 // set: a `started` with no `completed` after it is the shape a killed session
 // leaves in the log forever.
-function compactingOf(session: SessionSnapshot | null, busy: boolean): boolean {
+export function compactingOf(session: SessionSnapshot | null, busy: boolean): boolean {
   if (!busy || !session) return false;
   for (let i = session.events.length - 1; i >= 0; i--) {
     const p = session.events[i].payload;
@@ -263,7 +268,7 @@ function compactingOf(session: SessionSnapshot | null, busy: boolean): boolean {
 //
 // Gated on `busy` like the one above: an `api_retry` at the tail of a log is
 // exactly what a session killed mid-retry leaves behind forever.
-function apiRetryOf(session: SessionSnapshot | null, busy: boolean): ApiRetryState | null {
+export function apiRetryOf(session: SessionSnapshot | null, busy: boolean): ApiRetryState | null {
   if (!busy || !session) return null;
   for (let i = session.events.length - 1; i >= 0; i--) {
     const p = session.events[i].payload;
@@ -290,7 +295,10 @@ export function useSessions() {
     // every user-initiated change; restoring a session writes live state only.
     const [prefs, setPrefs] = useComposerPrefs();
 
-    const [sessions, setSessions] = useState<SessionSnapshot[]>([]);
+    // Loaded transcripts live in a module store, so an event re-renders only
+    // who reads that session; this list re-renders the hook only when one
+    // arrives, leaves or changes a field besides `events`. See `sessionStore`.
+    const sessions = useSessionShapes();
     const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
     const [newTaskId, setNewTaskId] = useState<string>(() => crypto.randomUUID());
     const [sessionIndexItems, setSessionIndexItems] = useState<SessionIndexItem[]>([]);
@@ -387,8 +395,9 @@ export function useSessions() {
     // sessionId → the current blank-screen wait, or absent when something is
     // actually rendering. Not derived from the event list: `model_request_started`
     // and the thinking deltas that drive it are transient and unpersisted, so
-    // this is the only place the state lives.
-    const [workingBySession, setWorkingBySession] = useState<Record<string, Working | null>>({});
+    // this is the only place the state lives. Kept in the session store, which
+    // the transcript reads: see `setWorking`.
+    const setWorkingBySession = setWorking;
     // The background tasks each live child holds, as the CLI last published
     // them. Live state, not read off the log: a task outlives the turn that
     // spawned it, so `busy` can no longer say whether the log's last set is
@@ -403,8 +412,8 @@ export function useSessions() {
     const [queuedBySession, setQueuedBySession] = useState<Record<string, QueuedPrompt[]>>({});
 
     // Read across the cancel's await, so it comes from a ref rather than the
-    // closure's copy — the rule `sessionsRef` follows. Assigned during render
-    // and not in an effect, which would leave it a render behind.
+    // closure's copy. Assigned during render and not in an effect, which would
+    // leave it a render behind.
     const queuedRef = useRef(queuedBySession);
     queuedRef.current = queuedBySession;
     // sessionId → the newest `queue_changed` taken, so an attachment read
@@ -1633,7 +1642,7 @@ const handleSelectSessionIndexItem = async (sessionId: string): Promise<boolean>
     // Nothing to go back to leaves `null`, the empty composer. Not where the
     // reader asked to be, but a state they can act from.
     const restorable =
-      previous && sessionsRef.current.some((s) => s.sessionId === previous)
+      previous && getSessions().some((s) => s.sessionId === previous)
         ? previous
         : null;
 
@@ -2304,7 +2313,7 @@ useEffect(() => {
               payload.type === "questions_asked" ||
               payload.type === "permission_decided";
             const sessionId = agentEvent.sessionId;
-            if (!urgent && !onScreen(sessionId) && sessionsRef.current.some((s) => s.sessionId === sessionId)) {
+            if (!urgent && !onScreen(sessionId) && getSessions().some((s) => s.sessionId === sessionId)) {
               // Nothing draws an off-screen preview, so retiring it renders nothing.
               if (retiring) retireStreamingBlock(sessionId);
               deferEvent(agentEvent);
@@ -2596,13 +2605,6 @@ tasksBySessionRef.current = tasksBySession;
 const showArchivedRef = useRef(showArchived);
 showArchivedRef.current = showArchived;
 
-/// The loaded sessions as of now, for the one reader that runs after an `await`
-/// and so cannot trust the copy its closure captured. `deleteSession` empties a
-/// row out of `sessions` without touching the selection unless that row *was*
-/// the selection — so a session validated before a read can be gone by the time
-/// the read answers.
-const sessionsRef = useRef(sessions);
-sessionsRef.current = sessions;
 const asksBySessionRef = useRef(asksBySession);
 asksBySessionRef.current = asksBySession;
 const catchUpReads = useRef(new Map<string, symbol>());
@@ -2613,7 +2615,7 @@ const catchUpReads = useRef(new Map<string, symbol>());
 /// this delivers. Answers false where the server no longer has the session.
 const catchUp = async (
   sessionId: string,
-  held = sessionsRef.current.find((s) => s.sessionId === sessionId)?.events ?? [],
+  held = getSessions().find((s) => s.sessionId === sessionId)?.events ?? [],
   // The server already said what is still queued, so a missed delivery must
   // not retire a row by position: that row is one still waiting.
   queueKnown = false,
@@ -2731,7 +2733,7 @@ useEffect(() => {
     }
     readServer(server);
 
-    for (const s of sessionsRef.current) {
+    for (const s of getSessions()) {
       if (!ours(s.sessionId)) continue;
       retireStreamingBlock(s.sessionId);
       catchUp(s.sessionId, undefined, !!payload.queued).catch((e) => console.error("could not catch up", s.sessionId, e));
@@ -2739,7 +2741,7 @@ useEffect(() => {
     // A transcript opened while this server was down never loaded, so there is
     // nothing above to catch up — it is read now rather than left blank.
     for (const id of [selectedSessionIdRef.current, ...onScreenRef.current]) {
-      if (!id || !ours(id) || sessionsRef.current.some((s) => s.sessionId === id)) continue;
+      if (!id || !ours(id) || getSessions().some((s) => s.sessionId === id)) continue;
       loadTail(id)
         .then((found) => {
           // Deleted on the server while it was down: leave the selection on
@@ -2790,11 +2792,10 @@ const setOnScreen = (ids: string[]) => {
 const onScreen = (sessionId: string) =>
   sessionId === selectedSessionIdRef.current || onScreenRef.current.has(sessionId);
 
-/// Events for loaded sessions nobody is looking at, merged into `sessions` in
-/// one write every `BACKLOG_MS` rather than one per event. Every write here
-/// re-renders all of `App`, so six agents streaming in the background cost six
-/// renders per tool call they made; batched, the transcripts still keep up and
-/// the screen pays once. A session coming on screen takes its backlog at once.
+/// Events for loaded sessions nobody is looking at, merged into the store in
+/// one write every `BACKLOG_MS` rather than one per event. A write re-renders
+/// only that session's readers — an Atom's preview line, a crew card — which
+/// need no more than this. A session coming on screen takes its backlog at once.
 const backlogRef = useRef(new Map<string, AgentEvent[]>());
 const backlogTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -2928,7 +2929,7 @@ const loadTail = (sessionId: string, touch = true): Promise<boolean> => {
 /// hovered long enough to be worth warming. Touches no selection ref, so a
 /// prefetch cannot be read as a move the rollback owns.
 const ensureLoaded = async (sessionId: string, touch = true) => {
-  if (sessionsRef.current.some((s) => s.sessionId === sessionId)) return;
+  if (getSessions().some((s) => s.sessionId === sessionId)) return;
   try {
     await loadTail(sessionId, touch);
   } catch (e) {
@@ -2964,7 +2965,7 @@ const dropNeighbours = () => {
 /// its first turn for as long as it stays loaded.
 const pageReads = useRef(new Set<string>());
 const loadOlder = async (sessionId: string, attempt = 0) => {
-  const before = sessionsRef.current.find((s) => s.sessionId === sessionId)?.olderBefore;
+  const before = getSessions().find((s) => s.sessionId === sessionId)?.olderBefore;
   if (before == null || pageReads.current.has(sessionId)) return;
   pageReads.current.add(sessionId);
   try {
@@ -3152,7 +3153,7 @@ const canAnnounce = (sessionId: string): boolean => {
   );
   const projectPath =
     sessionIndexItemsRef.current.find((i) => i.sessionId === sessionId)?.projectPath ??
-    sessionsRef.current.find((s) => s.sessionId === sessionId)?.projectPath ??
+    getSessions().find((s) => s.sessionId === sessionId)?.projectPath ??
     null;
 
   return allowedInSpace(projectsRef.current, space, projectPath);
@@ -3502,13 +3503,6 @@ useDockBadge(statusBySession, allAsksBySession, sessionIndexItems);
 // and the flush that empties it is the thing that clears these.
 const queuedMessages = selectedSessionId ? queuedBySession[selectedSessionId] ?? [] : [];
 
-// Gated on `busy` for the same reason the background-task set is: this is live
-// state, and a session that ended while it was unmounted has no event left to
-// arrive and clear it.
-const working: Working | null = busy && selectedSessionId
-  ? workingBySession[selectedSessionId] ?? null
-  : null;
-
 // Not gated on `busy`, unlike the two around it: a task outlives the turn that
 // spawned it, and that is the whole point of the set having its own indicator.
 const backgroundTasks: BackgroundTask[] = useMemo(
@@ -3530,8 +3524,6 @@ const liveTaskIdsBySession = useMemo(
 );
 const liveTaskIds = liveTaskIdsBySession[selectedSessionId ?? ""] ?? NO_TASKS;
 
-const compacting = compactingOf(selectedSession, busy);
-const apiRetry = apiRetryOf(selectedSession, busy);
 
 /// The live state one split pane draws — what the selected session's own
 /// fields above answer, for any loaded session.
@@ -3545,11 +3537,8 @@ const paneState = (sessionId: string): PaneState => {
   return {
     session,
     busy: paneBusy,
-    working: paneBusy ? workingBySession[sessionId] ?? null : null,
     backgroundTaskCount: tasksBySession[sessionId]?.length ?? 0,
     liveTaskIds: liveTaskIdsBySession[sessionId] ?? NO_TASKS,
-    compacting: compactingOf(session, paneBusy),
-    apiRetry: apiRetryOf(session, paneBusy),
     queuedMessages: queuedBySession[sessionId] ?? NO_QUEUE,
   };
 };
@@ -3558,10 +3547,10 @@ const paneState = (sessionId: string): PaneState => {
 // switch, never folded back into the composer's pick. `fast` is what was asked
 // for; this is what the CLI did with it, and the two disagreeing is the whole
 // point of drawing it.
-const fastNote = fastNotice(selectedSession?.events ?? []);
+const fastNote = useSessionDerived(selectedSessionId, fastNotice);
 
-const contextUsage = contextUsageOf(selectedSession?.events ?? []);
+const contextUsage = useSessionDerived(selectedSessionId, contextUsageOf, similar);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, backgroundTasks, liveTaskIds, tasksBySession, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

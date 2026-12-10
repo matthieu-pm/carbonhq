@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@/lib/transport";
-import { CanvasSession, openCanvasDocument } from "./useCanvasDocument";
+import { CanvasSession, openCanvasDocument, releaseParkedCanvases } from "./useCanvasDocument";
 import { canvasContent, CanvasSaveState, type CanvasSaveRequest } from "./canvasSave";
 import { newLayer, readDocument, type Document } from "./document";
 
@@ -74,7 +74,10 @@ beforeEach(() => {
       }
     });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  releaseParkedCanvases();
+});
 const tick = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
@@ -153,6 +156,9 @@ it("flushes the last queued change after closing and releases the worker only af
   release();
   await saving;
   expect(JSON.parse(disk).pages[0].background).toBe("blue");
+  // Closed and saved, the canvas is parked with its worker until it is let go.
+  expect(SaveWorker.instances[0].terminated).toBe(false);
+  releaseParkedCanvases();
   expect(SaveWorker.instances[0].terminated).toBe(true);
 });
 
@@ -409,5 +415,33 @@ it("keeps the worker alive through a queued refresh after the last tab closes", 
   finish(disk);
   await firstRead;
   await tick();
+  expect(SaveWorker.instances.map(worker => worker.terminated)).toEqual([false]);
+  releaseParkedCanvases();
   expect(SaveWorker.instances.map(worker => worker.terminated)).toEqual([true]);
+});
+
+it("reopens a closed canvas from memory and only compares the next read", async () => {
+  const session = openCanvasDocument({ ...file, name: "parked" });
+  const close = session.subscribe(() => {});
+  await session.load();
+  const doc = session.get().doc;
+  close();
+  await tick();
+  const again = openCanvasDocument({ ...file, name: "parked" });
+  expect(again).toBe(session);
+  again.subscribe(() => {});
+  await again.load(true);
+  expect(again.get().doc).toBe(doc);
+});
+
+it("lets the oldest parked canvas go past the cap", async () => {
+  const sessions = ["a", "b", "c", "d"].map((name) => openCanvasDocument({ ...file, name: `cap-${name}` }));
+  for (const session of sessions) {
+    const close = session.subscribe(() => {});
+    await session.load();
+    close();
+    await tick();
+  }
+  expect(openCanvasDocument({ ...file, name: "cap-a" })).not.toBe(sessions[0]);
+  expect(openCanvasDocument({ ...file, name: "cap-d" })).toBe(sessions[3]);
 });

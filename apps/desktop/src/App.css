@@ -1533,6 +1533,12 @@ body.session-drag * {
 .conversation-column:has(~ .conversation-rail[data-state="open"]) .chat-scroll { margin-right: 320px; padding-left: 320px; }
 .chat-scroll::-webkit-scrollbar,
 #pinned-summary::-webkit-scrollbar { width: 5px; }
+/* A turn off screen skips layout and paint (#400). A long transcript is thousands of rows, and
+   every pin, avatar and rail reading forced a layout of all of them: a 7,000-event session spent
+   65s of its 70s backfill relaying out turns nobody could see. `auto` remembers each turn's last
+   drawn height, so the scrollbar and the rail stay true once a turn has been seen. The newest
+   turn is left out: it is the one streaming and the one the pin measures. */
+.chat-turn:not(:last-child) { content-visibility: auto; contain-intrinsic-size: auto 480px; }
 .summary-popover {
   width: min(320px, calc(100vw - 24px)); max-height: min(var(--radix-popover-content-available-height), calc(100dvh - 72px));
   transform-origin: var(--radix-popover-content-transform-origin);

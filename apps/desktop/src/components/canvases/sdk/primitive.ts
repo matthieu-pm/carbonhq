@@ -270,11 +270,13 @@ export const canvasEditor = definePrimitive({
     // Text layers size themselves; the board reports what it measured so handles fit them.
     const measured = new Map<string, { width: number; height: number }>();
     const observed = new WeakMap<Element, string>();
+    const reportOnce = new WeakSet<Element>();
     const sizes = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const key = observed.get(entry.target),
           el = entry.target as HTMLElement;
         if (key) measured.set(key, { width: el.offsetWidth, height: el.offsetHeight });
+        if (reportOnce.delete(el)) sizes.unobserve(el);
       }
       context.store.set({ layout: get().layout + 1 });
     });
@@ -823,13 +825,19 @@ export const canvasEditor = definePrimitive({
       element,
       /**
        * Registers a drawn layer: its element for every measurement, and its rendered size, for layers
-       * whose CSS hugs or fills. One observer serves every layer, and a batch of new sizes asks the
+       * whose CSS hugs or fills (`sizesItself`). One observer serves every layer, and a batch of new sizes asks the
        * overlays to measure again once: per layer, opening a page re-ran every layer's bindings n² times.
        */
-      attach(el: HTMLElement, key: string) {
+      attach(el: HTMLElement, key: string, sizesItself = true) {
         nodes.set(key, el);
         observed.set(el, key);
+        // A layer with a size in pixels is observed for its first report alone. WebKit checks every
+        // observed element on every frame, which was a quarter of each pan step on a page of
+        // thousands (#400). That first report is still needed: it is what tells the overlays a
+        // layer has arrived, after layout, and without it a selected layer mounting out of view
+        // kept its selection box hidden.
         sizes.observe(el);
+        if (!sizesItself) reportOnce.add(el);
         const s = get();
         el.toggleAttribute("data-selected", s.selected.includes(key));
         el.toggleAttribute("data-building", s.building.includes(key));
@@ -1141,10 +1149,13 @@ export const canvasEditor = definePrimitive({
       attrs: () => ({ style: css({ position: "absolute", left: "0", top: "0" }) }),
       live: live((s: State) => ({ style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0` })),
     }),
-    // What draws at a constant screen size reads the zoom here, beside the layers rather than above them.
+    // What draws at a constant screen size reads the zoom here, beside the layers rather than above
+    // them. The overlays sit beside the world, not in it, so they take its transform themselves.
     overlays: slot({
       attrs: () => ({}),
-      live: live((s: State) => ({ style: `--canvas-zoom:${s.viewport.zoom}` })),
+      live: live((s: State) => ({
+        style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0;--canvas-zoom:${s.viewport.zoom}`,
+      })),
     }),
     zoom: slot({
       attrs: () => ({}),
