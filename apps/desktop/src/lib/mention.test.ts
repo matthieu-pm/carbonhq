@@ -4,17 +4,38 @@ import { findPromptPaths, isRelativePath } from "./filePath";
 import { highlightSegments, splitMention, withLineBreaks, withPaths } from "./highlight";
 import { applyMention, mentionSpan } from "./mention";
 
-/// Fastest of three runs, in ms. A quadratic scan is slow on every run, while
-/// one run beside a busy `cargo test` can blow a single-shot bound by itself.
-function fastestMs(run: () => void): number {
-  let best = Infinity;
-  for (let i = 0; i < 3; i++) {
-    const started = performance.now();
-    run();
-    best = Math.min(best, performance.now() - started);
-  }
-  return best;
+/// CPU time `run` takes, in ms. Wall time also counts the time the process sat
+/// descheduled, which is most of what a busy machine adds.
+function cpuMs(run: () => void): number {
+  const started = process.cpuUsage();
+  run();
+  const spent = process.cpuUsage(started);
+  return (spent.user + spent.system) / 1000;
 }
+
+/// How one run over `build(4 * n)` compares with four runs over `build(n)`:
+/// ~1 for a linear scan, ~4 for a quadratic one. Both sides read the same
+/// number of characters, so load slows them alike, where a bound in ms failed
+/// at 522ms against 250ms beside a busy `cargo test`. Fastest of five
+/// interleaved samples per side, after a warm-up, so neither a cold JIT nor one
+/// slow core decides it.
+function growth(build: (n: number) => string, run: (text: string) => void, n: number): number {
+  const small = build(n);
+  const large = build(4 * n);
+  run(small);
+  run(large);
+  let four = Infinity;
+  let one = Infinity;
+  for (let i = 0; i < 5; i++) {
+    four = Math.min(four, cpuMs(() => [small, small, small, small].forEach(run)));
+    one = Math.min(one, cpuMs(() => run(large)));
+  }
+  return one / four;
+}
+
+/// Linear code measured 0.7–1.3 at load 40 on ten cores; the quadratic scans
+/// these tests guard against, planted back, measured 3.3–5.7.
+const LINEAR = 2;
 
 /// Written against caret positions rather than "the text looks right", because
 /// the caret is the whole input to these — the same string opens the picker or
@@ -293,8 +314,7 @@ describe("highlightSegments", () => {
   /// Every unpaired opener used to re-scan the whole remainder, which is
   /// quadratic — and this runs on each keystroke in the composer.
   it("stays linear on a long run of unpaired openers", () => {
-    const text = "*a ".repeat(24_000);
-    expect(fastestMs(() => roundTrips(text))).toBeLessThan(500);
+    expect(growth((n) => "*a ".repeat(n), roundTrips, 6_000)).toBeLessThan(LINEAR);
   });
 
   it("marks a link and keeps its href off the label", () => {
@@ -345,8 +365,7 @@ describe("highlightSegments", () => {
   /// The reported shape: many openers before one bracket that cannot form a
   /// link. Each re-scanned to that same bracket before the memo covered it.
   it("stays linear on openers before an unusable bracket", () => {
-    const text = `${"[".repeat(40_000)}]x`;
-    expect(fastestMs(() => roundTrips(text))).toBeLessThan(200);
+    expect(growth((n) => `${"[".repeat(n)}]x`, roundTrips, 10_000)).toBeLessThan(LINEAR);
   });
 
   it("concatenates back to the original", () => {
@@ -549,13 +568,11 @@ describe("findPromptPaths overlap", () => {
   });
 
   it("stays linear on openers sharing a closed non-http link", () => {
-    const text = `${"[".repeat(40_000)}](mailto:x)`;
-    expect(fastestMs(() => round(text))).toBeLessThan(200);
+    expect(growth((n) => `${"[".repeat(n)}](mailto:x)`, round, 10_000)).toBeLessThan(LINEAR);
   });
 
   it("stays linear on a token full of internal openers", () => {
-    const text = `${"(a".repeat(20_000)}/x`;
-    expect(fastestMs(() => round(text))).toBeLessThan(200);
+    expect(growth((n) => `${"(a".repeat(n)}/x`, round, 5_000)).toBeLessThan(LINEAR);
   });
 });
 
@@ -588,13 +605,12 @@ describe("linkAt line bounds", () => {
     roundTrip(text);
   });
 
-  /// 400k characters, because the first version of this test used 100k and
-  /// passed at 25ms while the scan was still quadratic — `indexOf` read the
-  /// whole remaining text before the line bound was applied. The same input
-  /// cost 395ms then.
+  /// The first version of this test used 100k characters and passed at 25ms
+  /// while the scan was still quadratic — `indexOf` read the whole remaining
+  /// text before the line bound was applied. That scan, planted back, measures
+  /// 2.6 here at 100k and 3.3–3.6 at 200k, hence 200k.
   it("stays linear across many lines of unclosed openers", () => {
-    const text = "[bad\n".repeat(80_000);
-    expect(fastestMs(() => roundTrip(text))).toBeLessThan(250);
+    expect(growth((n) => "[bad\n".repeat(n), roundTrip, 10_000)).toBeLessThan(LINEAR);
   });
 });
 
