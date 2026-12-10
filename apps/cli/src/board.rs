@@ -1,6 +1,7 @@
 use carbon_proto::{BoardAction, BoardRequest, Request, Response};
 use clap::{Args, Subcommand};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use super::{parent_session_id, send, unexpected};
 
@@ -75,6 +76,47 @@ pub struct Files {
     attachments: Vec<String>,
 }
 
+/// Which paths `--attach` may read, as the server says: Carbon's data folders, and the
+/// caller's own evidence inside them. Every list is canonical.
+#[derive(Default)]
+struct Scope {
+    carbon: Vec<PathBuf>,
+    own: Vec<PathBuf>,
+    shots: Vec<PathBuf>,
+    shot_prefixes: Vec<String>,
+    private: Vec<PathBuf>,
+}
+
+impl Scope {
+    fn read(data: &Value) -> Self {
+        let list = |key: &str| -> Vec<String> { data[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
+        let paths = |key: &str| list(key).into_iter().map(PathBuf::from).collect();
+        let mut scope = Scope { carbon: paths("carbon"), own: paths("own"), shots: paths("shots"), shot_prefixes: list("shotPrefixes"), private: paths("private") };
+        // This machine's own Carbon homes count whatever the server named.
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let mine = [home.join(".carbon"), home.join(".carbon-dev"), home.join(".carbon-worktrees")].into_iter().chain(std::env::var_os("CARBON_HOME").map(PathBuf::from));
+        scope.carbon.extend(mine.filter_map(|p| std::fs::canonicalize(p).ok()));
+        scope
+    }
+
+    /// Refuses a path in Carbon's own data unless it is the caller's own evidence, judged
+    /// on the path as it really is, so `..` and symlinks reach nothing more.
+    fn admit(&self, path: &str, real: &Path) -> Result<(), String> {
+        if self.private.iter().any(|p| real.starts_with(p)) {
+            return Err(format!("--attach {path}: that is your memory or AGENTS.md, which Board never carries. Post a summary instead."));
+        }
+        let shot = real.parent().is_some_and(|dir| self.shots.iter().any(|s| s == dir))
+            && real.file_name().and_then(|n| n.to_str()).is_some_and(|n| self.shot_prefixes.iter().any(|p| n.starts_with(p.as_str())));
+        let own = shot || self.own.iter().any(|o| real.starts_with(o));
+        if !own && self.carbon.iter().any(|c| real.starts_with(c)) {
+            return Err(format!(
+                "--attach {path}: that is in Carbon's own data, which holds other sessions, other Atoms and credentials. Attach files from a project, this session's browser recordings and screenshots, or your own folder."
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A file this process opened, ready to stream.
 struct Opened {
     name: String,
@@ -85,14 +127,17 @@ struct Opened {
 impl Files {
     /// Every file opened here, under this process's own file access, before anything is
     /// sent: the server never opens a path a caller names.
-    fn opened(&self) -> Result<Vec<Opened>, String> {
+    fn opened(&self, scope: &Scope) -> Result<Vec<Opened>, String> {
         if self.attachments.len() > FILES_PER_MESSAGE {
             return Err(format!("A Board message holds {FILES_PER_MESSAGE} files; this names {}.", self.attachments.len()));
         }
         self.attachments
             .iter()
             .map(|path| {
-                let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+                let real = std::fs::canonicalize(path).map_err(|_| format!("No file at {path}."))?;
+                scope.admit(path, &real)?;
+                // The path judged is the one opened, so a symlink swapped in between reaches nothing more.
+                let file = std::fs::File::open(&real).map_err(|e| match e.kind() {
                     std::io::ErrorKind::NotFound => format!("No file at {path}."),
                     _ => format!("Can't read {path}: {e}"),
                 })?;
@@ -115,8 +160,8 @@ impl Files {
     /// Streams every file to the server in chunks, answering the stage IDs a post names.
     /// A refusal drops what was already staged, so nothing waits on the server for a post
     /// that will not come.
-    fn staged(&self, session: Option<String>, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Result<Vec<String>, String> {
-        let opened = self.opened()?;
+    fn staged(&self, scope: &Scope, session: Option<String>, send: &mut dyn FnMut(Request) -> Result<Response, String>) -> Result<Vec<String>, String> {
+        let opened = self.opened(scope)?;
         let mut stages = vec![];
         let streamed = Self::stream(opened, &session, &mut stages, send);
         if streamed.is_err() && !stages.is_empty() {
@@ -161,7 +206,16 @@ impl Files {
     }
 
     fn sent(&self) -> Result<Vec<String>, String> {
-        self.staged(parent_session_id(), &mut send)
+        if self.attachments.is_empty() {
+            return Ok(vec![]);
+        }
+        let session = parent_session_id();
+        let scope = match send(Request::Board(BoardRequest { session_id: session.clone(), action: BoardAction::Scope }))? {
+            Response::Board { data } => Scope::read(&data),
+            Response::Error { message } => return Err(message),
+            other => return Err(unexpected(other)),
+        };
+        self.staged(&scope, session, &mut send)
     }
 }
 
@@ -310,7 +364,7 @@ mod tests {
         let mut sent = 0;
         let mut refused = |paths: Vec<String>| {
             let files = Files { attachments: paths };
-            files.staged(None, &mut |_| { sent += 1; Err("sent".into()) }).unwrap_err()
+            files.staged(&Scope::default(), None, &mut |_| { sent += 1; Err("sent".into()) }).unwrap_err()
         };
         assert!(refused(vec![at("shot.png"); 11]).contains("holds 10 files"));
         assert_eq!(refused(vec![at("shot.png"), at("missing.png")]), format!("No file at {}.", at("missing.png")));
@@ -324,6 +378,62 @@ mod tests {
     }
 
     #[test]
+    fn carbons_own_data_is_refused_except_the_callers_evidence() {
+        const OWN: &str = "0195aaaa-0000-7000-8000-000000000001";
+        const STRANGER: &str = "0195cccc-0000-7000-8000-000000000003";
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("carbon-cli-scope-{}", uuid::Uuid::new_v4()));
+        let (project, home) = (root.join("project"), root.join("home"));
+        let write = |path: PathBuf| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"png").unwrap();
+        };
+        write(project.join("shot.png"));
+        for f in ["atoms/a/report.png", "atoms/a/AGENTS.md", "atoms/a/memory/lyon.md", "atoms/b/memory/secret.md", "atoms/b/report.png", "credentials.json", "board/log.jsonl"] {
+            write(home.join(f));
+        }
+        for s in [OWN, STRANGER] {
+            write(home.join(format!("browser/recordings/{s}/flow.mp4")));
+            write(home.join(format!("browser/shots/{}-1.png", &s[..8])));
+        }
+        std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).unwrap();
+        // What the server answers for Atom a's chat, session OWN.
+        let scope = Scope::read(&json!({
+            "carbon": [home],
+            "own": [home.join(format!("browser/recordings/{OWN}")), home.join("atoms/a")],
+            "shots": [home.join("browser/shots")],
+            "shotPrefixes": [format!("{}-", &OWN[..8])],
+            "private": [home.join("atoms/a/memory"), home.join("atoms/a/AGENTS.md")],
+        }));
+        let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let sent = std::cell::Cell::new(0);
+        let try_files = |paths: Vec<String>| Files { attachments: paths }.staged(&scope, None, &mut |_| {
+            sent.set(sent.get() + 1);
+            Ok(Response::Board { data: json!({ "written": 3, "stage": "token-1" }) })
+        });
+        for (path, why) in [
+            ("home/credentials.json", "Carbon's own data"),
+            ("home/board/log.jsonl", "Carbon's own data"),
+            ("home/atoms/b/report.png", "Carbon's own data"),
+            ("home/atoms/b/memory/secret.md", "Carbon's own data"),
+            ("home/atoms/a/../b/report.png", "Carbon's own data"),
+            ("project/innocent.md", "Carbon's own data"),
+            (&format!("home/browser/recordings/{STRANGER}/flow.mp4"), "Carbon's own data"),
+            (&format!("home/browser/shots/{}-1.png", &STRANGER[..8]), "Carbon's own data"),
+            ("home/atoms/a/memory/lyon.md", "your memory or AGENTS.md"),
+            ("home/atoms/a/AGENTS.md", "your memory or AGENTS.md"),
+        ] {
+            let error = try_files(vec![at("project/shot.png"), at(path)]).unwrap_err();
+            assert!(error.contains(why), "{path}: {error}");
+        }
+        assert_eq!(sent.get(), 0, "a refused path sends nothing");
+        // Its own recordings, screenshots and folder, and any project file, go up.
+        for ok in ["project/shot.png", &format!("home/browser/recordings/{OWN}/flow.mp4"), &format!("home/browser/shots/{}-1.png", &OWN[..8]), "home/atoms/a/report.png"] {
+            assert_eq!(try_files(vec![at(ok)]).unwrap(), ["token-1"], "{ok}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_file_streams_in_chunks_under_one_stage() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let path = std::env::temp_dir().join(format!("carbon-cli-stream-{}.bin", uuid::Uuid::new_v4()));
@@ -331,7 +441,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let mut chunks = vec![];
         let stages = Files { attachments: vec![path.to_string_lossy().into_owned()] }
-            .staged(Some("s-1".into()), &mut |request| {
+            .staged(&Scope::default(), Some("s-1".into()), &mut |request| {
                 let Request::Board(BoardRequest { session_id, action: BoardAction::Stage { stage, name, offset, data, complete } }) = request else { panic!("not a stage") };
                 assert_eq!(session_id.as_deref(), Some("s-1"));
                 let data = STANDARD.decode(data).unwrap();
@@ -359,7 +469,7 @@ mod tests {
         std::fs::write(at("token.txt"), b"ghp_").unwrap();
         let mut seen = vec![];
         let error = Files { attachments: vec![at("shot.png"), at("token.txt")] }
-            .staged(None, &mut |request| {
+            .staged(&Scope::default(), None, &mut |request| {
                 let Request::Board(BoardRequest { action, .. }) = request else { panic!("not a board request") };
                 let answer = match &action {
                     BoardAction::Stage { name, .. } if name == "token.txt" => Response::Error { message: "That looks like a GitHub token.".into() },

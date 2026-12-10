@@ -306,6 +306,9 @@ pub enum BoardAction {
     /// Drops stages by token when a post will not go ahead, such as when a later
     /// file is refused.
     Unstage { stages: Vec<String> },
+    /// Which paths `--attach` may read: Carbon's data folders, and the caller's own
+    /// evidence inside them. The CLI judges every path against it before opening one.
+    Scope,
 }
 
 impl BoardAction {
@@ -313,7 +316,7 @@ impl BoardAction {
     fn carries_files(&self) -> bool {
         match self {
             BoardAction::Post { attachments, .. } | BoardAction::Reply { attachments, .. } | BoardAction::TaskCreate { attachments, .. } => !attachments.is_empty(),
-            BoardAction::Stage { .. } | BoardAction::Unstage { .. } => true,
+            BoardAction::Stage { .. } | BoardAction::Unstage { .. } | BoardAction::Scope => true,
             _ => false,
         }
     }
@@ -1860,6 +1863,7 @@ mod tests {
         assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["0195aaaa-stage"]));
         let chunk = BoardAction::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
+        assert_eq!(Request::Board(BoardRequest { session_id: None, action: BoardAction::Scope }).version(), 35);
     }
 
     #[test]

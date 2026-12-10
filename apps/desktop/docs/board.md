@@ -128,18 +128,28 @@ public by default.
 - **`carbon board post`, `reply` and `tasks create` take `--attach`** (#377).
   **The CLI reads each file itself and the server never opens a path a caller
   names**: a session ID on the socket is asserted, not proven, so a path judged
-  against it would let any caller read what the server can. The CLI opens every
-  file under its own access first, then streams each in 256 KiB chunks
-  (`BoardAction::Stage`) to `<home>/board-staging/<stage>/`, a stage ID it mints.
-  The last chunk seals the stage with its size and sha256, and a text file up to
-  1 MB goes through the post guard there. A stage belongs to the session that
-  staged it; another session naming it finds nothing. The post names stage IDs,
-  and the server uploads them through the composer's own upload (`attach_file`),
-  so limits, types and previews match.
+  against it would let any caller read what the server can. The CLI first asks
+  for the scope (`BoardAction::Scope`, built by `FileScope`) and judges every
+  path against it, canonical so `..` and symlinks reach nothing more: anything
+  it can open, except Carbon's own data (this home, the shared config, every
+  `~/.carbon*`), where only the caller's own evidence passes — its Atom folder
+  short of memory and AGENTS.md, and the chat images, browser recordings and
+  screenshots of its session and the sessions it started. That scope follows
+  the asserted session, which is safe only because it narrows what the CLI reads
+  under its own access and grants nothing on the server. The CLI then streams
+  each file in 256 KiB chunks (`BoardAction::Stage`). The first chunk answers a
+  stage token minted by the server, and later chunks and the post must present
+  it; the stage's folder under `<home>/board-staging/` is named by the token's
+  hash, so the session ID opens nothing and a listing gives no token away. The
+  last chunk seals the stage with its size and sha256, and a text file up to
+  1 MB goes through the post guard there. The post names stage tokens, and the
+  server uploads them through the composer's own upload (`attach_file`), so
+  limits, types and previews match.
 - **A CLI post's key holds its files' hashes**, never their paths, so a
   screenshot regenerated under the same name posts anew, while a plain post keeps
   the key it always had. The key is checked before anything uploads, so a retry
-  uploads nothing. A post Board refuses takes back what it uploaded
+  uploads nothing, and an identical post racing it discards the uploads the
+  landed message does not carry. A post Board refuses takes back what it uploaded
   (`discard_upload`), every post deletes its stages whatever became of it, a
   CLI that hits a refused file drops what it staged (`Unstage`), and a stage
   untouched for an hour is swept. Staging and posts carrying files need

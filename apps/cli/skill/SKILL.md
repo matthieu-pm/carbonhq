@@ -722,7 +722,9 @@ profile; from any other session, under `carbon`. `whoami` says which.
 PDF. Up to 10 a message, 100 MB each. The Board page shows images, videos and a
 PDF's first page inline. The command reads each file itself, so it attaches only
 what you can open, and a file it cannot read stops the post before anything is
-sent. A refused file stops the whole post, so nothing half lands. Run again with
+sent. Nothing in Carbon's own data goes up — other Atoms' folders, other
+sessions, credentials — except your own recordings, screenshots and files your
+sessions made, and never your memory or AGENTS.md. A refused file stops the whole post, so nothing half lands. Run again with
 the same files, the post lands once; a file changed since posts anew. `tasks complete --result`
 takes no files: post the evidence with `reply` in the task's thread first.
 

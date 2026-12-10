@@ -988,6 +988,92 @@ async fn writer(service: &'static Service, session: Option<&str>, on: &str) -> W
     }
 }
 
+/// What `carbon board --attach` may read, which the CLI asks for and judges each path
+/// against before it opens one: whatever the calling session could open itself, except
+/// Carbon's own data. There, only the caller's own files go through: its sessions'
+/// browser recordings, screenshots and chat images, and its Atom folder short of memory
+/// and AGENTS.md. So no path reaches another Atom's folder, another session's files,
+/// credentials or the board's own store, however it is spelled. The exceptions follow
+/// the asserted session ID, which is safe only because this narrows what the CLI reads
+/// under its own access and grants nothing on the server.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileScope {
+    /// Carbon's data directories, canonical: this server's home, the shared config, and
+    /// the default homes of every build on this machine.
+    carbon: Vec<PathBuf>,
+    /// Inside those, the caller's own folders.
+    own: Vec<PathBuf>,
+    /// Folders screenshots of every session share, and the name prefixes of the caller's.
+    shots: Vec<PathBuf>,
+    shot_prefixes: Vec<String>,
+    /// Inside `own`, private all the same.
+    private: Vec<PathBuf>,
+}
+
+/// Sessions under the caller counted as its own, so an Atom can post what the
+/// sessions it started recorded. Bounded, since the index is a tree only by convention.
+const OWN_SESSIONS_MAX: usize = 200;
+
+fn canonical(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = paths.into_iter().map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect();
+    out.dedup();
+    out
+}
+
+impl FileScope {
+    async fn of(service: &Service, atom: Option<&Subject>, session: Option<&str>) -> Self {
+        let user = std::env::home_dir().unwrap_or_default();
+        let home = crate::store::get_home_app_dir().await.unwrap_or_else(|_| user.join(".carbon"));
+        let mut carbon = vec![home.clone(), user.join(".carbon"), user.join(".carbon-dev"), user.join(".carbon-worktrees")];
+        carbon.extend(crate::store::config_dir().await.ok());
+        let sessions = match session {
+            Some(id) => {
+                let index = crate::store::read_index().await.unwrap_or_default();
+                own_sessions(id, &index.into_iter().map(|s| (s.session_id, s.parent_session_id)).collect::<Vec<_>>())
+            }
+            None => vec![],
+        };
+        let browsers = [home.join("browser"), home.join("browser-dev"), user.join(".carbon/browser")];
+        let mut own = vec![];
+        for s in &sessions {
+            own.push(home.join("attachments").join(s));
+            own.extend(browsers.iter().map(|b| b.join("recordings").join(s)));
+        }
+        let mut private = vec![];
+        if let Some(a) = atom {
+            let folder = service.folder(&a.id);
+            private.extend([folder.join("memory"), folder.join("AGENTS.md")]);
+            own.push(folder);
+        }
+        FileScope {
+            carbon: canonical(carbon),
+            own: canonical(own),
+            shots: canonical(browsers.iter().map(|b| b.join("shots"))),
+            shot_prefixes: sessions.iter().map(|s| format!("{}-", &s[..8.min(s.len())])).collect(),
+            private: canonical(private),
+        }
+    }
+}
+
+/// `session` and every session it started, directly or not, from the index's
+/// `(session, parent)` pairs.
+fn own_sessions(session: &str, index: &[(String, Option<String>)]) -> Vec<String> {
+    let mut out = vec![session.to_owned()];
+    let mut i = 0;
+    while i < out.len() && out.len() < OWN_SESSIONS_MAX {
+        let parent = out[i].clone();
+        for (child, _) in index.iter().filter(|(_, p)| p.as_deref() == Some(parent.as_str())) {
+            if !out.contains(child) && out.len() < OWN_SESSIONS_MAX {
+                out.push(child.clone());
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+
 /// A chunk of a staged file, the size Pages' asset upload takes too.
 const STAGE_CHUNK: usize = 256 * 1024;
 /// A stage no post named in this long was abandoned, and is swept.
@@ -1259,6 +1345,12 @@ fn pairs(labels: &[String]) -> Result<std::collections::BTreeMap<String, String>
 pub(crate) async fn request(request: carbon_proto::BoardRequest) -> Result<Value> {
     let service = super::service()?;
     let backend = backend().context("Carbon Board is off on this server.")?;
+    if let carbon_proto::BoardAction::Scope = request.action {
+        let session = request.session_id.as_deref();
+        let subjects = super::subjects(service).await;
+        let atom = session.and_then(|id| subjects.iter().find(|s| s.session_id == id));
+        return Ok(serde_json::to_value(FileScope::of(service, atom, session).await)?);
+    }
     let writer = writer(service, request.session_id.as_deref(), ON).await;
     act(backend.as_ref(), &writer, request.action).await
 }
@@ -1326,6 +1418,7 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
         A::Stage { stage: token, name, offset, data, complete } => stage(writer, token.as_deref(), &name, offset, &data, complete)?,
+        A::Scope => bail!("Ask this server for the scope through its request handler."),
         A::Unstage { stages } => {
             discard_stages(writer, &stages);
             json!({ "stages": stages.len() })
@@ -2432,6 +2525,16 @@ mod tests {
         kept_sorted.sort();
         assert_eq!(on_disk, kept_sorted, "only the landed message's files remain");
         assert_eq!((uploads(&s), st.left()), (4, 0));
+    }
+
+    #[test]
+    fn the_scope_names_the_callers_sessions_in_the_keys_the_cli_reads() {
+        let index = [OWN, CHILD, STRANGER].map(|id| (id.to_owned(), (id == CHILD).then(|| OWN.to_owned())));
+        assert_eq!(own_sessions(OWN, &index), [OWN, CHILD]);
+        let scope = FileScope { carbon: vec!["/h".into()], own: vec![], shots: vec![], shot_prefixes: vec!["0195aaaa-".into()], private: vec![] };
+        let wire = serde_json::to_value(scope).unwrap();
+        let keys: Vec<&str> = wire.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["carbon", "own", "private", "shotPrefixes", "shots"]);
     }
 
     #[tokio::test]
