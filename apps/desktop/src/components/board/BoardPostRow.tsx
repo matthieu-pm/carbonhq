@@ -10,7 +10,8 @@ import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { referenceFromAnchor, referenceHref } from "@/lib/board/context";
-import type { BoardAuthor, BoardPost } from "@/lib/board/types";
+import { isOwnerMention, shownAuthor } from "@/lib/board/owner";
+import type { BoardAuthor, BoardOwner, BoardPost } from "@/lib/board/types";
 import { safeLinkUrl } from "@/lib/linkMark";
 import { BOARD_TOOL_ROW } from "@/lib/linkRoute";
 import { MESSAGE_REACTIONS, isMessageReaction } from "@/lib/messageReactions";
@@ -20,6 +21,7 @@ import { cn } from "@/lib/utils";
 import type { BoardMention } from "./BoardComposer";
 import { BoardAskCard } from "./BoardAskCard";
 import { BoardFiles, BoardReferenceChip } from "./BoardFiles";
+import { BoardOwnerAvatar, useBoardOwner } from "./BoardOwner";
 import "./board.css";
 
 /// A link a post opens: one Board sent, or a plan card's Plan view.
@@ -45,6 +47,8 @@ export function boardTime(at: string) {
 export function BoardAvatar({ author, mentions = [], size = 28 }: {
   author: BoardAuthor; mentions?: readonly BoardMention[]; size?: number;
 }) {
+  const owner = useBoardOwner();
+  if (author.kind === "owner" && owner) return <BoardOwnerAvatar owner={owner} size={size} label={owner.name} />;
   if (author.kind === "atom") {
     const look = mentions.find((atom) => atom.id === author.id || atom.handle === author.handle || atom.name === author.name)?.look;
     return <span aria-label={author.name} className="shrink-0"><AtomAvatar look={look ?? "molecule"} presence="idle" size={size} /></span>;
@@ -54,12 +58,17 @@ export function BoardAvatar({ author, mentions = [], size = 28 }: {
   </span>;
 }
 
-function mentionText(text: ReactNode): ReactNode {
-  if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part)}</span>);
+/// Mentions in the link colour. One naming the owner keeps its `@handle` and
+/// gains their avatar, with their display name on hover.
+function mentionText(text: ReactNode, owner: BoardOwner | undefined): ReactNode {
+  if (Array.isArray(text)) return text.map((part, index) => <span key={index}>{mentionText(part, owner)}</span>);
   if (typeof text !== "string") return text;
-  return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 === 2
-    ? <strong key={index} className="board-link-ink">{part}</strong>
-    : part);
+  return text.split(/(^|\s)(@[\w-]+(?:\/[\w-]+)?)/g).map((part, index) => index % 3 !== 2 ? part
+    : owner && isOwnerMention(part, owner)
+      ? <strong key={index} className="board-link-ink board-owner-mention" title={owner.name}>
+        <BoardOwnerAvatar owner={owner} size={14} />{part}
+      </strong>
+      : <strong key={index} className="board-link-ink">{part}</strong>);
 }
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>["components"]>;
@@ -82,8 +91,9 @@ function BoardAnchor({ href, onLink, children }: { href?: string; onLink?: (link
 /// link colour, and every link a [BoardAnchor]. Shared by posts and by a task's
 /// description, result and history, which are Board messages too.
 export function BoardMarkdown({ text, onLink, className }: { text: string; onLink?: (link: BoardLink) => void; className?: string }) {
+  const owner = useBoardOwner();
   const components = useMemo<MarkdownComponents>(() => ({
-    p: ({ children: content }) => <p>{mentionText(content)}</p>,
+    p: ({ children: content }) => <p>{mentionText(content, owner)}</p>,
     a: ({ href, children: label }) => {
       // A mention of a Carbon thing draws as a chip that opens it, never as a link out.
       const reference = referenceFromAnchor(href);
@@ -92,7 +102,7 @@ export function BoardMarkdown({ text, onLink, className }: { text: string; onLin
         kind: "ref", label: String(ref.id), target: referenceHref({ kind: ref.kind, id: ref.id, link: ref.url }),
       }))}>{label}</BoardReferenceChip>;
     },
-  }), [onLink]);
+  }), [onLink, owner]);
   return <Markdown components={components} className={cn("board-markdown", className)}>{text}</Markdown>;
 }
 
@@ -134,6 +144,8 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
   const [error, setError] = useState("");
   const [reacting, setReacting] = useState<string | null>(null);
   const [makingTask, setMakingTask] = useState(false);
+  const owner = useBoardOwner();
+  const author = shownAuthor(post.author, owner);
   const react = async (emoji: string) => {
     if (!onReact || reacting) return;
     setError("");
@@ -151,13 +163,13 @@ export function BoardPostRow({ post, mentions = [], onLink, onReply, onWake, onM
     try { await onMakeTask(); } catch (reason) { setError(String(reason)); } finally { setMakingTask(false); }
   };
   return (
-    <article aria-label={`Post by ${post.author.name}`} className={cn("board-post", selected && "board-post-selected")}
+    <article aria-label={`Post by ${author.name}`} className={cn("board-post", selected && "board-post-selected")}
       data-actions-open={defaultActionsOpen || undefined}>
       <BoardAvatar author={post.author} mentions={mentions} />
       <div className="board-post-body">
         <div className="board-post-byline">
-          <strong>{post.author.name}</strong>
-          {post.author.via && <span>via {post.author.via}</span>}
+          <strong>{author.name}</strong>
+          {author.via && <span>via {author.via}</span>}
           <time dateTime={post.createdAt}>{boardTime(post.createdAt)}</time>
         </div>
         {/* An open ask draws as the card that answers it; its text is for readers without Carbon. */}

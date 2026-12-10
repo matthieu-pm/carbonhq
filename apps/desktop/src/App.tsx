@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import SubscriptionUsageButton from "@/components/SubscriptionUsageButton";
 import ProfileMenu from "@/components/profile/ProfileMenu";
 import ProfilePage from "@/components/profile/ProfilePage";
-import { readUserProfile } from "@/lib/userProfile";
 
 import "./App.css";
 import { openPage, pagePromptContext, setPageChatHandler, setPageOpener, setPageTaskHandler, type LocatedPage, type Page, type PageTarget } from "@/lib/pages";
@@ -137,9 +136,11 @@ import { BoardChannel } from "@/components/board/BoardChannel";
 import type { BoardLink } from "@/components/board/BoardPostRow";
 import { BOARD_LABELS, BoardRouteIcon, BoardSidebar, CreateBoardChannelDialog, type BoardRoute } from "@/components/board/BoardSidebar";
 import { BoardTools, BOARD_TOOL_ROW } from "@/components/board/BoardTools";
+import { BoardOwnerContext } from "@/components/board/BoardOwner";
 import { BoardView } from "@/components/board/BoardView";
 import { BoardState } from "@/components/board/BoardState";
 import { useBoardOverview } from "@/hooks/useBoard";
+import { useOwnerProfile } from "@/hooks/useOwnerProfile";
 import type { BoardChannel as BoardChannelData, BoardThread } from "@/lib/board/types";
 import { acknowledgeFocus, parseReferenceHref, referencedThreadView, settingsFocusFor, type ParsedReference, type SettingsFocus } from "@/lib/board/context";
 import type { Inventory as AutomationInventory } from "@/components/automations/types";
@@ -932,7 +933,7 @@ function App() {
   // The visible section also belongs to history. Closing resets the next
   // open to Personalization; Back and Forward restore their own section instead.
   const [settingsTab, setSettingsTab] = useState<SettingsTab | "profile">("appearance");
-  const [userProfile, setUserProfile] = useState(readUserProfile);
+  const [userProfile, saveProfile] = useOwnerProfile();
   const profileOpen = settingsOpen && settingsTab === "profile";
   // The pane acknowledges a Board chip's request once its entry is shown.
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus | null>(null);
@@ -4315,6 +4316,7 @@ function App() {
   return (
     <TooltipProvider>
     <DiffWorkerPool pair={codeThemePair}>
+    <BoardOwnerContext value={boardOverview.data?.owner}>
     {atomsOpen && !settingsOpen && creatingBoardChannel && <CreateBoardChannelDialog onClose={() => setCreatingBoardChannel(false)}
       onCreate={async (path) => {
         const channel = await invoke<BoardChannelData>("board_create_channel", { path }, LOCAL);
@@ -4872,7 +4874,7 @@ function App() {
     <QuitDialog />
     <LinkDialog />
     {profileOpen && (
-      <ProfilePage profile={userProfile} onChange={setUserProfile} onClose={closeSettings} rail={rail}
+      <ProfilePage profile={userProfile} onSave={saveProfile} onClose={closeSettings} rail={rail}
         navigation={navigation} activity={activityCards} fullscreen={fullscreen} server={activeServer}
         serverName={currentServer?.name ?? "Carbon server"} />
     )}
@@ -4935,6 +4937,7 @@ function App() {
       onClose={() => setWorktreePrompt(null)}
     />
     {serverUpdateDialog}
+    </BoardOwnerContext>
     </DiffWorkerPool>
     </TooltipProvider>
   );

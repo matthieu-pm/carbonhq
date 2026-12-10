@@ -4,6 +4,7 @@ import { CircleDashed, Link2, MessageCircle, RotateCcw, Undo2, X } from "lucide-
 import { CirclePlayOutline12 } from "@/components/icons/nucleo";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { claimantName, isOwnerActor, shownAuthor } from "@/lib/board/owner";
 import type { BoardPost, BoardTask } from "@/lib/board/types";
 import { relativeTime } from "@/lib/format";
 import {
@@ -11,6 +12,7 @@ import {
 } from "./TaskParts";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 import { findBareUrls } from "@/lib/highlight";
+import { BoardOwnerAvatar, useBoardOwner } from "../BoardOwner";
 import { BoardMarkdown, type BoardLink } from "../BoardPostRow";
 
 export type TaskAction = "release" | "retry" | "unblock";
@@ -93,7 +95,8 @@ export default function TaskDetail({
     const stopped = heldReason?.startsWith("Stopped in Carbon (run ");
     const canRetry = stopped && !!runId && heldReason?.startsWith(`Stopped in Carbon (run ${runId})`);
     const sessionId = task.sessionId;
-    const by = task.createdBy;
+    const owner = useBoardOwner();
+    const by = shownAuthor(task.createdBy, owner);
 
     const act = async (action: TaskAction) => {
         if (pending) return;
@@ -164,8 +167,9 @@ export default function TaskDetail({
                     <>
                         <Property label="Claimed by">
                             <span className="board-task-inline">
-                                <TaskPersonIcon name={claim.name} look={looks.get(claim.actor) ?? looks.get(claim.name)} />
-                                {claim.name}
+                                <TaskPersonIcon name={claim.name} look={looks.get(claim.actor) ?? looks.get(claim.name)}
+                                    owner={isOwnerActor(claim.actor, owner)} />
+                                {claimantName(claim, owner)}
                             </span>
                         </Property>
                         <Property label="Lease"><TaskLease endsAt={claim.leaseEndsAt} now={now} /></Property>
@@ -181,7 +185,7 @@ export default function TaskDetail({
                 </Property>
                 <Property label="Created">
                     <span className="board-task-inline">
-                        <TaskPersonIcon name={by.name} look={looks.get(by.id)} />
+                        <TaskPersonIcon name={by.name} look={looks.get(by.id)} owner={by.kind === "owner"} />
                         {by.name} · <time dateTime={task.createdAt}>{relativeTime(task.createdAt)}</time>
                     </span>
                 </Property>
@@ -208,7 +212,9 @@ export default function TaskDetail({
                 <ol className="board-task-history">
                     {history?.map(post => (
                         <li key={post.id}>
-                            <CircleDashed aria-hidden className="board-task-icon text-muted-foreground" />
+                            {post.author.kind === "owner" && owner
+                                ? <span className="board-task-history-person"><BoardOwnerAvatar owner={owner} size={14} /></span>
+                                : <CircleDashed aria-hidden className="board-task-icon text-muted-foreground" />}
                             <BoardMarkdown text={post.text} onLink={onOpenLink} />
                             <time dateTime={post.createdAt}>{relativeTime(post.createdAt)}</time>
                         </li>

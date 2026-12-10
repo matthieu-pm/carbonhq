@@ -367,6 +367,10 @@
     margin-top: 2px;
 }
 
+.board-task-history-person {
+    margin-top: 1px;
+}
+
 .board-task-history > li > time {
     color: var(--muted-foreground);
 }

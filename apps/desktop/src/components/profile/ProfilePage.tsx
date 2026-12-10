@@ -10,11 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { PROJECT_IMAGE_TYPES, readSquareImage } from "@/lib/projectAppearance";
 import type { ServerId } from "@/lib/transport";
-import { MAX_PROFILE_NAME_LENGTH, saveUserProfile, type UserProfile } from "@/lib/userProfile";
+import { MAX_PROFILE_NAME_LENGTH, type UserProfile } from "@/lib/userProfile";
 
-export default function ProfilePage({ profile, onChange, onClose, rail, navigation, activity, fullscreen, server, serverName }: {
+export default function ProfilePage({ profile, onSave, onClose, rail, navigation, activity, fullscreen, server, serverName }: {
   profile: UserProfile;
-  onChange: (profile: UserProfile) => void;
+  onSave: (profile: UserProfile) => Promise<void>;
   onClose: () => void;
   rail: ReactNode;
   navigation: ReactNode;
@@ -63,11 +63,10 @@ export default function ProfilePage({ profile, onChange, onClose, rail, navigati
           }}>
           <DialogHeader>
             <DialogTitle>Edit profile</DialogTitle>
-            <DialogDescription>Changes are saved on this device.</DialogDescription>
+            <DialogDescription>Shown on Board and in every Carbon app using this server.</DialogDescription>
           </DialogHeader>
-          {editing && <ProfileEditor profile={profile} onCancel={() => setEditing(false)} onSave={next => {
-            saveUserProfile(next);
-            onChange(next);
+          {editing && <ProfileEditor profile={profile} onCancel={() => setEditing(false)} onSave={async next => {
+            await onSave(next);
             setEditing(false);
           }} />}
         </DialogContent>
@@ -78,11 +77,12 @@ export default function ProfilePage({ profile, onChange, onClose, rail, navigati
 
 function ProfileEditor({ profile, onSave, onCancel }: {
   profile: UserProfile;
-  onSave: (profile: UserProfile) => void;
+  onSave: (profile: UserProfile) => Promise<void>;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(profile);
   const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const name = draft.name.trim();
@@ -103,12 +103,13 @@ function ProfileEditor({ profile, onSave, onCancel }: {
   return (
     <form className="flex flex-col gap-5" onSubmit={event => {
       event.preventDefault();
-      if (reading || (name === profile.name && draft.avatar === profile.avatar)) return;
-      try {
-        onSave({ name, avatar: draft.avatar });
-      } catch {
-        setError("Your profile could not be saved.");
-      }
+      if (reading || saving || (name === profile.name && draft.avatar === profile.avatar)) return;
+      setSaving(true);
+      setError(null);
+      onSave({ name, avatar: draft.avatar }).catch(reason => {
+        setError(`Your profile could not be saved. ${reason instanceof Error ? reason.message : String(reason)}`.trim());
+        setSaving(false);
+      });
     }}>
       <label className="flex flex-col gap-1.5 text-sm font-medium">
         Display name
@@ -134,7 +135,9 @@ function ProfileEditor({ profile, onSave, onCancel }: {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" type="button" onClick={onCancel}>Cancel</Button>
-        <Button size="sm" type="submit" disabled={reading || (name === profile.name && draft.avatar === profile.avatar)}>Save changes</Button>
+        <Button size="sm" type="submit" disabled={reading || saving || (name === profile.name && draft.avatar === profile.avatar)}>
+          {saving ? "Saving…" : "Save changes"}
+        </Button>
       </div>
     </form>
   );

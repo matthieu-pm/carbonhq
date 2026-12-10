@@ -1,6 +1,6 @@
-import { ChevronRight, CircleUserRound, Settings, UserRound } from "lucide-react";
-import { useState } from "react";
+import { ChevronRight, CircleUserRound, Settings } from "lucide-react";
 
+import ProfileAvatar from "@/components/profile/ProfileAvatar";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,20 +15,7 @@ import type { UserProfile } from "@/lib/userProfile";
 import { cn } from "@/lib/utils";
 
 export function UserAvatar({ profile, className }: { profile: UserProfile; className?: string }) {
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
-  const photo = profile.avatar !== failedPhoto ? profile.avatar : null;
-  const initial = Array.from(profile.name)[0]?.toLocaleUpperCase();
-  return (
-    <span aria-hidden className={cn(
-      "grid shrink-0 place-items-center overflow-hidden rounded-full font-medium text-muted-foreground",
-      !photo && "bg-muted",
-      className,
-    )}>
-      {photo ? <img src={photo} alt="" draggable={false}
-        className="size-full rounded-full object-cover outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-        onError={() => setFailedPhoto(photo)} /> : initial || <UserRound className="size-1/2" strokeWidth={1.5} />}
-    </span>
-  );
+  return <ProfileAvatar name={profile.name} avatar={profile.avatar} className={className} />;
 }
 
 export default function ProfileMenu({ profile, current, onOpen, onProfile, onSettings }: {
@@ -46,7 +33,7 @@ export default function ProfileMenu({ profile, current, onOpen, onProfile, onSet
             <Button variant="ghost" size="icon" aria-label="Profile menu"
               className={cn("size-9 transition-none hover:bg-sidebar-accent/50 dark:hover:bg-sidebar-accent/50 data-open:bg-sidebar-accent",
                 current && "bg-sidebar-accent")}>
-              <UserAvatar profile={profile} className="size-6 text-xs [&_svg]:size-3.5" />
+              <UserAvatar profile={profile} className="size-6 text-[10px] [&_svg]:size-3.5" />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -56,7 +43,7 @@ export default function ProfileMenu({ profile, current, onOpen, onProfile, onSet
         className="w-56 p-1.5" aria-label="Profile menu">
         <DropdownMenuItem textValue="Profile" onSelect={onProfile} aria-current={current === "profile" ? "page" : undefined}
           className="gap-2.5 px-2 py-2">
-          <UserAvatar profile={profile} className="size-7 text-xs" />
+          <UserAvatar profile={profile} className="size-7 text-[11px]" />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium">{profile.name || "Your profile"}</span>
             <span className="block text-xs text-muted-foreground">Personal profile</span>
