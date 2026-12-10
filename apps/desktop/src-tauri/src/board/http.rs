@@ -446,7 +446,7 @@ mod compat {
         let (_, guest_token) = s.board.engine.issue(Principal::guest("Grace").unwrap(), "Grace").unwrap();
         let client = crate::http();
         let url = format!("{}/owner", s.url);
-        let avatar = crate::board::profile::tests::png(64);
+        let avatar = crate::board::profile::tests::png(16, 16);
         let body = json!({ "name": "Ada Byron", "avatar": avatar });
 
         let refused = [

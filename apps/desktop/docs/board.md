@@ -362,8 +362,9 @@ holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
   `{ name, avatar }`, held to the same rule.
 - **Checked on the server, not trusted from the app.** The name is trimmed,
   at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
-  control characters. The avatar must decode to a PNG, by its signature, of at
-  most 512 KB.
+  control characters. The avatar must be at most 512 KB and decode whole as a
+  PNG of at most 1024 pixels a side, under a 16 MB decode allocation cap, so a
+  file cut short or a bare signature is refused.
 - **`owner: { handle, name, avatar }` rides every overview**, including `off`
   and `error`, and `GET /api/board/owner`. `name` falls back to the login
   before a profile is set; the raw profile keeps `""`.

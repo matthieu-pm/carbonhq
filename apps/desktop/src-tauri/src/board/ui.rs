@@ -1564,7 +1564,7 @@ mod tests {
         assert_eq!((post["author"]["id"].clone(), post["author"]["name"].clone()), (json!("ada"), json!("Ada")));
         assert_eq!(read(&reply).1["author"]["via"], "ada");
 
-        let avatar = crate::board::profile::tests::png(64);
+        let avatar = crate::board::profile::tests::png(16, 16);
         engine.set_owner_profile(&owner, &json!({ "name": "Ada Byron", "avatar": avatar })).unwrap();
         let (overview, post) = read(&root);
         assert_eq!(overview["owner"], json!({ "handle": "ada", "name": "Ada Byron", "avatar": avatar }));

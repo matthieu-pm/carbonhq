@@ -11,8 +11,12 @@ use std::path::Path;
 pub const MAX_NAME: usize = 80;
 /// Decoded bytes. The app draws a 256px PNG, far below this.
 pub const MAX_AVATAR: usize = 512 * 1024;
+/// Pixels on a side. A small file can still claim a huge canvas, so this and
+/// `MAX_DECODED` bound what decoding it may allocate.
+pub const MAX_SIDE: u32 = 1024;
+/// Bytes decoding may allocate: a 1024px square at 16 bits per RGBA channel is 8 MB.
+const MAX_DECODED: u64 = 16 * 1024 * 1024;
 const PNG_URL: &str = "data:image/png;base64,";
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const FILE: &str = "profile.json";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +29,8 @@ pub struct Profile {
 
 impl Profile {
     /// Checks a profile a client sent: a name of at most 80 characters, and an
-    /// avatar that is a PNG data URL of at most 512 KB once decoded.
+    /// avatar that is a PNG data URL of at most 512 KB once decoded, which
+    /// decodes whole as a PNG of at most 1024 pixels a side.
     pub fn checked(name: &str, avatar: Option<&str>) -> Result<Self, BoardError> {
         let name = name.trim();
         if super::engine::length(name) > MAX_NAME {
@@ -48,9 +53,7 @@ impl Profile {
             if bytes.len() > MAX_AVATAR {
                 return Err(too_large());
             }
-            if !bytes.starts_with(PNG_MAGIC) {
-                return Err(BoardError::bad("avatar: not a PNG image"));
-            }
+            decode_png(&bytes)?;
             Ok(avatar.to_owned())
         });
         Ok(Profile { name: name.to_owned(), avatar: avatar.transpose()? })
@@ -66,6 +69,24 @@ impl Profile {
             }),
             Err(_) => Self::default(),
         }
+    }
+}
+
+/// Decodes every row, so a file cut short or a signature with nothing behind it
+/// is refused rather than saved and sent to every client.
+fn decode_png(bytes: &[u8]) -> Result<(), BoardError> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODED);
+    reader.limits(limits);
+    match reader.decode() {
+        Ok(_) => Ok(()),
+        Err(image::ImageError::Limits(_)) => {
+            Err(BoardError::bad(format!("avatar: at most {MAX_SIDE} by {MAX_SIDE} pixels")))
+        }
+        Err(_) => Err(BoardError::bad("avatar: not a PNG image")),
     }
 }
 
@@ -125,11 +146,32 @@ pub(crate) mod tests {
     use crate::sink::Sink;
     use std::sync::{Arc, Mutex};
 
-    /// A PNG data URL of `size` bytes: the signature, then zeros.
-    pub(crate) fn png(size: usize) -> String {
-        let mut bytes = PNG_MAGIC.to_vec();
-        bytes.resize(size, 0);
+    /// A real PNG, `noise` making it barely compress so a file near the size cap is cheap to make.
+    pub(crate) fn png_bytes(width: u32, height: u32, noise: bool) -> Vec<u8> {
+        let mut seed = 0x2545_f491_u32;
+        let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [a, b, c, _] = seed.to_le_bytes();
+            if noise { image::Rgba([a, b, c, 255]) } else { image::Rgba([x as u8, y as u8, 128, 255]) }
+        });
+        // Fast and unfiltered: default compression of noise takes seconds in a debug build.
+        let mut bytes = Vec::new();
+        let encoder = image::codecs::png::PngEncoder::new_with_quality(
+            &mut bytes,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        );
+        image::ImageEncoder::write_image(encoder, picture.as_raw(), width, height, image::ExtendedColorType::Rgba8).unwrap();
+        bytes
+    }
+
+    pub(crate) fn url(bytes: &[u8]) -> String {
         format!("{PNG_URL}{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    /// A small real PNG as a data URL, the shape the app sends.
+    pub(crate) fn png(width: u32, height: u32) -> String {
+        url(&png_bytes(width, height, false))
     }
 
     #[test]
@@ -141,7 +183,7 @@ pub(crate) mod tests {
         assert_eq!(board.engine.owner_profile(), Profile::default());
         assert_eq!(board.engine.owner_view(), json!({ "handle": "ada", "name": "Ada", "avatar": null }));
 
-        let avatar = png(1024);
+        let avatar = png(256, 256);
         let saved = board.engine.set_owner_profile(&board.user(), &json!({ "name": "  Ada Byron  ", "avatar": avatar })).unwrap();
         assert_eq!(saved, Profile { name: "Ada Byron".into(), avatar: Some(avatar.clone()) });
         assert_eq!(board.engine.owner_view(), json!({ "handle": "ada", "name": "Ada Byron", "avatar": avatar }));
@@ -165,14 +207,17 @@ pub(crate) mod tests {
         let board = scratch::open();
         let set = |body: Value| board.engine.set_owner_profile(&board.user(), &body).unwrap_err();
         let jpeg = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff"));
-        let gif_as_png = format!("{PNG_URL}{}", base64::engine::general_purpose::STANDARD.encode(b"GIF89a"));
         assert_eq!(set(json!({ "name": "Ada", "avatar": jpeg })).message, "avatar: a data:image/png;base64 URL");
-        assert_eq!(set(json!({ "name": "Ada", "avatar": gif_as_png })).message, "avatar: not a PNG image");
+        assert_eq!(set(json!({ "name": "Ada", "avatar": url(b"GIF89a") })).message, "avatar: not a PNG image");
         assert_eq!(set(json!({ "name": "Ada", "avatar": format!("{PNG_URL}not base64!") })).message, "avatar: not valid base64");
         assert_eq!(set(json!({ "name": "Ada", "avatar": "https://example.com/a.png" })).status, 400);
         assert_eq!(set(json!({ "name": "Ada", "avatar": 7 })).message, "avatar: a string or null");
-        let large = set(json!({ "name": "Ada", "avatar": png(MAX_AVATAR + 1) }));
+        let noisy = png_bytes(370, 370, true);
+        assert!(noisy.len() > MAX_AVATAR);
+        let large = set(json!({ "name": "Ada", "avatar": url(&noisy) }));
         assert_eq!((large.status, large.code.as_str()), (413, "too_large"));
+        let wide = set(json!({ "name": "Ada", "avatar": png(MAX_SIDE + 1, 1) }));
+        assert_eq!(wide.message, "avatar: at most 1024 by 1024 pixels");
         assert_eq!(set(json!({ "name": "a".repeat(MAX_NAME + 1), "avatar": null })).message, "name: at most 80 characters");
         assert_eq!(set(json!({ "name": "Ada\nByron", "avatar": null })).status, 400);
         assert_eq!(set(json!({ "avatar": null })).message, "name: a string");
@@ -181,9 +226,26 @@ pub(crate) mod tests {
 
         // The limits themselves pass, counted as the app's field counts them.
         let name = "é".repeat(MAX_NAME);
-        let saved = board.engine.set_owner_profile(&board.user(), &json!({ "name": name, "avatar": png(MAX_AVATAR) })).unwrap();
+        let near_cap = png_bytes(350, 350, true);
+        assert!(near_cap.len() > 400 * 1024 && near_cap.len() <= MAX_AVATAR);
+        let saved = board.engine.set_owner_profile(&board.user(), &json!({ "name": name, "avatar": url(&near_cap) })).unwrap();
         assert_eq!(saved.name, name);
+        board.engine.set_owner_profile(&board.user(), &json!({ "name": "Ada", "avatar": png(MAX_SIDE, 1) })).unwrap();
         assert!(set(json!({ "name": "😀".repeat(MAX_NAME / 2 + 1), "avatar": null })).status == 400);
+    }
+
+    #[test]
+    fn a_truncated_png_is_refused_and_the_saved_profile_is_kept() {
+        let board = scratch::open();
+        let kept = board.engine.set_owner_profile(&board.user(), &json!({ "name": "Ada Byron", "avatar": png(64, 64) })).unwrap();
+        let whole = png_bytes(64, 64, true);
+        let signature = &whole[..8];
+        for cut in [signature, &whole[..whole.len() / 2], &whole[..whole.len() - 40]] {
+            let refused = board.engine.set_owner_profile(&board.user(), &json!({ "name": "Mallory", "avatar": url(cut) })).unwrap_err();
+            assert_eq!(refused.message, "avatar: not a PNG image");
+        }
+        assert_eq!(board.engine.owner_profile(), kept);
+        assert_eq!(Engine::open(&board.dir, scratch::owner()).unwrap().owner_profile(), kept);
     }
 
     #[test]
