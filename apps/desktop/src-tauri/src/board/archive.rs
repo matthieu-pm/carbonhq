@@ -155,43 +155,44 @@ impl Engine {
         self.remove(&mut state, path, by, "deleted")
     }
 
-    /// Finishes every removal an earlier failure left pending, then removes every
-    /// archived channel whose 30 days ran out. Answers the paths now gone for good.
-    /// Called on the lease sweep's beat.
-    pub fn sweep_archives(&self) -> Vec<String> {
-        let mut done = vec![];
-        {
-            let mut state = self.lock();
-            let pending = pending(&state);
-            if !pending.is_empty() {
-                match self.finish_deletions(&mut state) {
-                    Ok(()) => done.extend(pending),
-                    Err(e) => eprintln!("[board] finishing a channel deletion: {}", e.message),
-                }
+    /// Finishes every removal an earlier failure left pending. Answers the paths now
+    /// gone for good.
+    pub fn finish_pending_deletions(&self) -> Vec<String> {
+        let mut state = self.lock();
+        let pending = pending(&state);
+        if pending.is_empty() {
+            return pending;
+        }
+        match self.finish_deletions(&mut state) {
+            Ok(()) => pending,
+            Err(e) => {
+                eprintln!("[board] finishing a channel deletion: {}", e.message);
+                vec![]
             }
         }
-        done.extend(self.expire_at(clock()));
-        done
     }
 
-    fn expire_at(&self, now: DateTime<Utc>) -> Vec<String> {
-        let mut state = self.lock();
+    /// The archived channels whose 30 days have run out at `now`.
+    pub fn due_archives(&self, now: DateTime<Utc>) -> Vec<String> {
         let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
-        let due: Vec<String> = state
+        self.lock()
             .channels
             .values()
             .filter(|c| c.archived.as_ref().is_some_and(|a| a.purge_at.as_str() <= at.as_str()))
             .map(|c| c.path.clone())
-            .collect();
-        let mut removed = vec![];
-        for path in due {
-            let by = json!({ "actor": null, "principal": null, "profile": null });
-            match self.remove(&mut state, &path, by, "expired") {
-                Ok(_) => removed.push(path),
-                Err(e) => eprintln!("[board] removing archived {path}: {e}"),
-            }
+            .collect()
+    }
+
+    /// Removes `path` for good if it is still archived and due at `now`.
+    fn expire(&self, path: &str, now: DateTime<Utc>) -> Answer<bool> {
+        let mut state = self.lock();
+        let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let due = state.channels.get(path).and_then(|c| c.archived.as_ref()).is_some_and(|a| a.purge_at.as_str() <= at.as_str());
+        if !due {
+            return Ok(false);
         }
-        removed
+        let by = json!({ "actor": null, "principal": null, "profile": null });
+        self.remove(&mut state, path, by, "expired").map(|_| true)
     }
 
     /// Records the deletion, then makes it so: the files go, then the records. A crash
@@ -475,15 +476,17 @@ async fn reconcile(engine: &Engine, deps: &dyn Dependents, path: &str, generatio
     out
 }
 
-/// Redoes the work of every archiving that something still escapes: a pass that failed,
-/// or never ran because the server went down after the archive landed. Called on the
-/// sweep's beat, and so after every restart.
-pub(crate) async fn reconcile_archived(engine: &Engine) {
-    reconcile_archived_with(engine, &Stores).await
+/// The sweep's archive beat, and so also the first thing after a restart: finishes
+/// removals left pending, redoes what an archiving has yet to stop (a pass that failed,
+/// or never ran because the server went down after the archive landed), then expires
+/// what is due once nothing uses it. Answers the channels now gone for good.
+pub(crate) async fn sweep(engine: &Engine) -> Vec<String> {
+    sweep_with(engine, &Stores, clock()).await
 }
 
-async fn reconcile_archived_with(engine: &Engine, deps: &dyn Dependents) {
+async fn sweep_with(engine: &Engine, deps: &dyn Dependents, now: DateTime<Utc>) -> Vec<String> {
     let _turn = LIFECYCLE.lock().await;
+    let mut gone = engine.finish_pending_deletions();
     let archived = engine.lock().archived_channels();
     failures().retain(|path, (generation, _)| archived.iter().any(|(p, g)| p == path && g == generation));
     for (path, generation) in archived {
@@ -491,6 +494,43 @@ async fn reconcile_archived_with(engine: &Engine, deps: &dyn Dependents) {
             reconcile(engine, deps, &path, generation).await;
         }
     }
+    for path in engine.due_archives(now) {
+        if let Err(e) = settle(engine, deps, &path).await {
+            eprintln!("[board] keeping archived {path} past its 30 days: {}", e.message);
+            continue;
+        }
+        match engine.expire(&path, now) {
+            Ok(true) => gone.push(path),
+            Ok(false) => {}
+            Err(e) => eprintln!("[board] removing archived {path}: {}", e.message),
+        }
+    }
+    gone
+}
+
+/// Finishes stopping what uses archived `path` before a step that ends its archiving:
+/// Restore, Delete now and expiry. Each drops the archiving the sweep's retries are
+/// keyed on, so cleanup still owed would never be redone, and a restored channel would
+/// come back with follows and triggers its archiving had promised to stop.
+async fn settle(engine: &Engine, deps: &dyn Dependents, path: &str) -> Answer<()> {
+    let Some(generation) = engine.lock().archive_generation(path) else { return Ok(()) };
+    if !deps.in_use(path).await {
+        failures().remove(path);
+        return Ok(());
+    }
+    reconcile(engine, deps, path, generation).await;
+    if !deps.in_use(path).await {
+        return Ok(());
+    }
+    let detail = failures()
+        .get(path)
+        .filter(|(g, _)| *g == generation)
+        .map(|(_, detail)| detail.clone())
+        .unwrap_or_else(|| "something started using it again".into());
+    Err(BoardError::conflict(
+        "cleanup_pending",
+        format!("Carbon couldn't stop everything that uses {path} yet: {detail}. It keeps trying; try again once it has."),
+    ))
 }
 
 /// Where stopping what uses an archived `path` stands, for the page: `pending` while
@@ -539,8 +579,13 @@ async fn archive_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, p
 /// Restores `path` whole. What archiving stopped stays stopped; the answer names it
 /// so the caller can offer Follow again and Resume.
 pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    restore_with(engine, &Stores, caller, path).await
+}
+
+async fn restore_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     engine.authorize_lifecycle(caller, "restore", "manage", path)?;
     let _turn = LIFECYCLE.lock().await;
+    settle(engine, deps, path).await?;
     let mut out = engine.restore_channel(caller, path)?;
     failures().remove(path);
     let users = crate::atoms::channel_users(path).await;
@@ -552,8 +597,13 @@ pub(crate) async fn restore(engine: &Engine, caller: &Caller, path: &str) -> Ans
 
 /// Removes an archived channel for good.
 pub(crate) async fn delete(engine: &Engine, caller: &Caller, path: &str) -> Answer<Value> {
+    delete_with(engine, &Stores, caller, path).await
+}
+
+async fn delete_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     engine.authorize_lifecycle(caller, "delete", "manage", path)?;
     let _turn = LIFECYCLE.lock().await;
+    settle(engine, deps, path).await?;
     let out = engine.delete_channel(caller, path)?;
     failures().remove(path);
     forget(path).await;
@@ -755,13 +805,13 @@ mod tests {
         b.say("old", "bye");
         b.say("newer", "later");
         b.engine.archive_channel(&me, "old").unwrap();
-        assert!(b.engine.expire_at(Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1)).is_empty());
+        assert!(block_on(sweep_with(&b.engine, &Fake::default(), Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1))).is_empty());
         let purge_at = b.engine.lock().channels["old"].archived.clone().unwrap().purge_at;
         let due: DateTime<Utc> = purge_at.parse::<DateTime<Utc>>().unwrap() + chrono::Duration::seconds(1);
-        assert_eq!(b.engine.expire_at(due), ["old"]);
+        assert_eq!(block_on(sweep_with(&b.engine, &Fake::default(), due)), ["old"]);
         assert_eq!(b.engine.lock().records.last().unwrap().payload["reason"], "expired");
         b.engine.archive_channel(&me, "newer").unwrap();
-        assert!(b.engine.expire_at(Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1)).is_empty());
+        assert!(block_on(sweep_with(&b.engine, &Fake::default(), Utc::now() + chrono::Duration::days(ARCHIVE_DAYS - 1))).is_empty());
         let state = b.engine.lock();
         assert!(!state.channels.contains_key("old") && state.archived("newer"));
     }
@@ -845,7 +895,7 @@ mod tests {
         assert_eq!(b.engine.delete_channel(&me, "old").unwrap_err().status, 503, "never reported done with bytes left behind");
         assert!(b.engine.attachment_path(&file).is_some() && log(&b).contains("secret plans"));
         assert!(b.engine.thread(&me, &root, None, None).is_err(), "nothing it held reads back meanwhile");
-        assert!(b.engine.sweep_archives().is_empty(), "still failing");
+        assert!(b.engine.finish_pending_deletions().is_empty(), "still failing");
 
         // A restart retries too, and a failure there leaves the board open.
         b.engine.faults.lock().unwrap().clear();
@@ -853,7 +903,7 @@ mod tests {
         let reopened = Engine::open(&b.dir, owner()).unwrap();
         assert!(!b.dir.join("attachments").join(&file).exists(), "a part already gone counts as gone");
         assert!(!log(&b).contains("secret plans"));
-        assert!(reopened.sweep_archives().is_empty(), "nothing left to do");
+        assert!(reopened.finish_pending_deletions().is_empty(), "nothing left to do");
     }
 
     #[test]
@@ -865,9 +915,9 @@ mod tests {
         b.engine.faults.lock().unwrap().insert("rename");
         assert!(b.engine.delete_channel(&me, "old").is_err());
         b.engine.faults.lock().unwrap().clear();
-        assert_eq!(b.engine.sweep_archives(), ["old"]);
+        assert_eq!(b.engine.finish_pending_deletions(), ["old"]);
         assert!(!log(&b).contains("secret plans"));
-        assert!(b.engine.sweep_archives().is_empty());
+        assert!(b.engine.finish_pending_deletions().is_empty());
     }
 
     #[test]
@@ -990,7 +1040,7 @@ mod tests {
         b.engine.archive_channel(&b.user(), "rec-cut").unwrap();
         let fake = Fake::using(&["rec-cut"]);
         assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-cut"))["state"], "pending");
-        block_on(reconcile_archived_with(&b.engine, &fake));
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
         assert!(!fake.uses("rec-cut"));
         assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-cut")), Value::Null);
     }
@@ -1003,10 +1053,10 @@ mod tests {
         fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
         let out = block_on(archive_with(&b.engine, &fake, &b.user(), "rec-fail")).unwrap();
         assert_eq!(out["reconcile"], json!({ "state": "failed", "detail": "atoms.json: disk full" }));
-        block_on(reconcile_archived_with(&b.engine, &fake));
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
         assert!(fake.uses("rec-fail"), "still failing");
         fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
-        block_on(reconcile_archived_with(&b.engine, &fake));
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
         assert!(!fake.uses("rec-fail"));
         assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-fail")), Value::Null);
     }
@@ -1024,13 +1074,80 @@ mod tests {
         let out = block_on(archive_with(&b.engine, &fake, &b.user(), "rec-race")).unwrap();
         assert!(fake.uses("rec-race"), "the write saw the Restore and changed nothing: {out}");
         assert!(!b.engine.lock().archived("rec-race"));
-        // Archived again and restored straight after, the late sweep finds nothing to stop.
+        // A failure kept for that archiving says nothing about the next one.
         fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
         block_on(archive_with(&b.engine, &fake, &b.user(), "rec-race")).unwrap();
-        block_on(restore(&b.engine, &b.user(), "rec-race")).unwrap();
+        let first = b.engine.lock().archive_generation("rec-race").unwrap();
+        b.engine.restore_channel(&b.user(), "rec-race").unwrap();
         fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
-        block_on(reconcile_archived_with(&b.engine, &fake));
-        assert!(fake.uses("rec-race"), "a live channel keeps what uses it");
-        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-race")), Value::Null);
+        b.engine.archive_channel(&b.user(), "rec-race").unwrap();
+        assert_ne!(b.engine.lock().archive_generation("rec-race"), Some(first));
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-race"))["state"], "pending", "not the old failure");
+        block_on(sweep_with(&b.engine, &fake, Utc::now()));
+        assert!(!fake.uses("rec-race"));
+    }
+
+    #[test]
+    fn restore_waits_for_a_failed_cleanup_and_then_brings_the_channel_back_stopped() {
+        let b = scratch::open();
+        b.say("rec-restore", "hi");
+        let fake = Fake::using(&["rec-restore"]);
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        block_on(archive_with(&b.engine, &fake, &b.user(), "rec-restore")).unwrap();
+        let refused = block_on(restore_with(&b.engine, &fake, &b.user(), "rec-restore")).unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (409, "cleanup_pending"));
+        assert!(refused.message.contains("atoms.json: disk full"), "{}", refused.message);
+        assert!(b.engine.lock().archived("rec-restore") && fake.uses("rec-restore"), "nothing comes back with its follows still on");
+        assert_eq!(block_on(reconcile_view(&b.engine, &fake, "rec-restore"))["state"], "failed", "and the sweep still owes it");
+
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(restore_with(&b.engine, &fake, &b.user(), "rec-restore")).unwrap();
+        assert!(!b.engine.lock().archived("rec-restore"));
+        assert!(!fake.uses("rec-restore"), "restored with what archiving stopped still stopped, to offer back");
+    }
+
+    #[test]
+    fn restore_after_a_restart_finishes_the_cleanup_the_archive_never_ran() {
+        let b = scratch::open();
+        b.say("rec-restart", "hi");
+        // The archive landed and the server went down before anything else ran.
+        b.engine.archive_channel(&b.user(), "rec-restart").unwrap();
+        let reopened = Engine::open(&b.dir, owner()).unwrap();
+        let fake = Fake::using(&["rec-restart"]);
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(block_on(restore_with(&reopened, &fake, &b.user(), "rec-restart")).unwrap_err().code, "cleanup_pending");
+        assert!(reopened.lock().archived("rec-restart"));
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(restore_with(&reopened, &fake, &b.user(), "rec-restart")).unwrap();
+        assert!(!reopened.lock().archived("rec-restart") && !fake.uses("rec-restart"));
+    }
+
+    #[test]
+    fn delete_now_waits_for_pending_cleanup() {
+        let b = scratch::open();
+        b.say("rec-delete", "hi");
+        let fake = Fake::using(&["rec-delete"]);
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        block_on(archive_with(&b.engine, &fake, &b.user(), "rec-delete")).unwrap();
+        assert_eq!(block_on(delete_with(&b.engine, &fake, &b.user(), "rec-delete")).unwrap_err().code, "cleanup_pending");
+        assert!(b.engine.lock().archived("rec-delete"), "the retries still have their archiving to key on");
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        block_on(delete_with(&b.engine, &fake, &b.user(), "rec-delete")).unwrap();
+        assert!(!b.engine.lock().channels.contains_key("rec-delete") && !fake.uses("rec-delete"));
+    }
+
+    #[test]
+    fn expiry_waits_for_pending_cleanup() {
+        let b = scratch::open();
+        b.say("rec-expire", "hi");
+        let fake = Fake::using(&["rec-expire"]);
+        fake.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        block_on(archive_with(&b.engine, &fake, &b.user(), "rec-expire")).unwrap();
+        let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
+        assert!(block_on(sweep_with(&b.engine, &fake, due)).is_empty(), "kept past its 30 days while something uses it");
+        assert!(b.engine.lock().archived("rec-expire") && fake.uses("rec-expire"));
+        fake.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(block_on(sweep_with(&b.engine, &fake, due)), ["rec-expire"]);
+        assert!(!b.engine.lock().channels.contains_key("rec-expire") && !fake.uses("rec-expire"));
     }
 }

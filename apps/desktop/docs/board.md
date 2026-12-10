@@ -118,16 +118,22 @@ and what uses it: Atoms following it, automations and routines it triggers.
   archive lands, so a crash or a failed store write could leave an Atom
   following or an automation running. The log is the record of what to do:
   the sweep (every 5s, and so after every restart) redoes it for any archived
-  channel something still uses (`reconcile_archived`). Each pass is for one
+  channel something still uses (`archive::sweep`). Each pass is for one
   archiving, the index of its `channel.archived`, and every store write asks,
   under its own lock, whether the channel still sits in that archiving; archive,
   restore, delete and the sweep also take one lifecycle lock in turn. So a pass
   a Restore overtook changes nothing. The archived bar and `carbon board
   archive` say when work is pending or failed, with the reason.
+- **Nothing ends an archiving with that work still owed** (`settle`). Restore,
+  Delete now and expiry each drop the archiving the retries are keyed on, so
+  each first finishes stopping what uses the channel, and refuses with
+  `409 cleanup_pending` and the reason while a store write still fails.
+  Expiry waits past the 30 days. A restored channel so always comes back with
+  its follows and triggers stopped, offered back as Follow again and Resume.
 - **Removed for good after 30 days**, or at once with Delete now, which wants
   an archived channel (`409 channel_not_archived`) and a second confirm. The
-  sweep runs `sweep_archives` every 5s: it expires what is due and retries any
-  removal that failed. Debug builds read
+  sweep runs every 5s: it retries any removal that failed and expires what is
+  due once nothing uses it. Debug builds read
   `CARBON_BOARD_DAYS_AHEAD` to move that clock forward, for testing expiry.
 - **Removal rewrites the log in place.** A message id is its event index, so
   every record of the channel becomes a `record.removed` stub at the same index
