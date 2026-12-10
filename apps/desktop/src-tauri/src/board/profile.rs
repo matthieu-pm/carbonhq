@@ -78,9 +78,13 @@ impl Profile {
     }
 }
 
-/// Decodes every row, so a file cut short or a signature with nothing behind it
-/// is refused rather than saved and sent to every client.
+/// Walks every chunk and decodes every row, so a file cut short anywhere, its
+/// last byte included, or a signature with nothing behind it is refused rather
+/// than saved and sent to every client.
 fn decode_png(bytes: &[u8]) -> Result<(), BoardError> {
+    if !chunks_end_at_iend(bytes) {
+        return Err(BoardError::bad("avatar: not a PNG image"));
+    }
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
@@ -94,6 +98,33 @@ fn decode_png(bytes: &[u8]) -> Result<(), BoardError> {
         }
         Err(_) => Err(BoardError::bad("avatar: not a PNG image")),
     }
+}
+
+/// Whether every chunk after the signature is whole with a matching CRC, and the
+/// file ends exactly with an empty IEND. `image` stops reading after the pixel
+/// data, so a broken IEND would pass it.
+fn chunks_end_at_iend(bytes: &[u8]) -> bool {
+    let Some(mut rest) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n".as_slice()) else { return false };
+    loop {
+        let Some((head, _)) = rest.split_first_chunk::<8>() else { return false };
+        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let Some(stored) = rest.get(8 + length..12 + length) else { return false };
+        let checked = &rest[4..8 + length];
+        if crc32(checked) != u32::from_be_bytes([stored[0], stored[1], stored[2], stored[3]]) {
+            return false;
+        }
+        if &head[4..8] == b"IEND" {
+            return length == 0 && rest.len() == 12;
+        }
+        rest = &rest[12 + length..];
+    }
+}
+
+/// PNG's CRC-32 (ISO-HDLC), bitwise: at most 512 KB passes through it.
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg()))
+    })
 }
 
 fn too_large() -> BoardError {
@@ -263,12 +294,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn crc32_matches_the_png_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+    }
+
+    #[test]
     fn a_truncated_png_is_refused_and_the_saved_profile_is_kept() {
         let board = scratch::open();
         let kept = board.engine.set_owner_profile(&board.user(), &json!({ "name": "Ada Byron", "avatar": png(64, 64) })).unwrap();
         let whole = png_bytes(64, 64, true);
         let signature = &whole[..8];
-        for cut in [signature, &whole[..whole.len() / 2], &whole[..whole.len() - 40]] {
+        let mut trailing = whole.clone();
+        trailing.extend_from_slice(b"junk");
+        let mut bad_crc = whole.clone();
+        *bad_crc.last_mut().unwrap() ^= 1;
+        for cut in [signature, &whole[..whole.len() / 2], &whole[..whole.len() - 40], &whole[..whole.len() - 1], &trailing, &bad_crc] {
             let refused = board.engine.set_owner_profile(&board.user(), &json!({ "name": "Mallory", "avatar": url(cut) })).unwrap_err();
             assert_eq!(refused.message, "avatar: not a PNG image");
         }
