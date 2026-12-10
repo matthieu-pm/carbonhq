@@ -35,7 +35,7 @@ export function BoardSidebar({ overview, route, onOpen, onCreate }: {
   onOpen: (route: BoardRoute) => void;
   onCreate: () => void;
 }) {
-  const channels = overview?.channels.filter((channel) => !channel.atomId) ?? [];
+  const channels = overview?.channels.filter((channel) => !channel.atomId && !channel.archived) ?? [];
 
   return (
     <div className="board-sidebar">

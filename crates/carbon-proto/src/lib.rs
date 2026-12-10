@@ -71,7 +71,8 @@ use std::path::PathBuf;
 /// v35 adds files to `carbon board` posts, streamed first with `Stage`. A v34 server would
 /// post the words alone and answer success, so only staging and a post carrying files
 /// require v35.
-pub const PROTOCOL_VERSION: u32 = 35;
+/// v36 adds channel archive, restore and delete to `carbon board`, and lists channels.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 pub mod canvas;
 
@@ -176,6 +177,7 @@ impl Request {
             Request::Pages(_) => 14,
             Request::Secret(_) => 15,
             Request::Video(_) => 33,
+            Request::Board(board) if board.action.manages_channels() => 36,
             Request::Board(board) if board.action.carries_files() => 35,
             Request::Board(_) => 34,
             // v12 is when the wrapper itself arrived. A newer request inside it
@@ -309,6 +311,16 @@ pub enum BoardAction {
     /// Which paths `--attach` may read: Carbon's data folders, and the caller's own
     /// evidence inside them. The CLI judges every path against it before opening one.
     Scope,
+    /// The channels the caller reads, or with `archived` the ones in Archived alone.
+    Channels {
+        #[serde(default)]
+        archived: bool,
+    },
+    /// Moves a channel into Archived for 30 days. Owner-only, never an Atom's own channel.
+    ArchiveChannel { channel: String },
+    RestoreChannel { channel: String },
+    /// Removes an archived channel for good.
+    DeleteChannel { channel: String },
 }
 
 impl BoardAction {
@@ -319,6 +331,11 @@ impl BoardAction {
             BoardAction::Stage { .. } | BoardAction::Unstage { .. } | BoardAction::Scope => true,
             _ => false,
         }
+    }
+
+    /// Channel listing and lifecycle, which a v35 server answers `unknown variant`.
+    fn manages_channels(&self) -> bool {
+        matches!(self, BoardAction::Channels { .. } | BoardAction::ArchiveChannel { .. } | BoardAction::RestoreChannel { .. } | BoardAction::DeleteChannel { .. })
     }
 }
 
@@ -1834,6 +1851,7 @@ mod tests {
                 session_id: None,
                 action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["0195aaaa-stage".into()] },
             })])
+            .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::ArchiveChannel { channel: "old".into() } })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
@@ -1864,6 +1882,23 @@ mod tests {
         let chunk = BoardAction::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: BoardAction::Scope }).version(), 35);
+    }
+
+    #[test]
+    fn channel_lifecycle_needs_v36() {
+        for action in [
+            BoardAction::Channels { archived: true },
+            BoardAction::ArchiveChannel { channel: "old".into() },
+            BoardAction::RestoreChannel { channel: "old".into() },
+            BoardAction::DeleteChannel { channel: "old".into() },
+        ] {
+            let request = Request::Board(BoardRequest { session_id: None, action });
+            assert_eq!(request.version(), 36);
+            let line = serde_json::to_string(&request).unwrap();
+            assert!(matches!(serde_json::from_str::<Request>(&line).unwrap(), Request::Board(_)), "{line}");
+        }
+        let line = serde_json::to_value(Request::Board(BoardRequest { session_id: None, action: BoardAction::DeleteChannel { channel: "old".into() } })).unwrap();
+        assert_eq!(line["action"], serde_json::json!({ "kind": "delete_channel", "channel": "old" }));
     }
 
     #[test]

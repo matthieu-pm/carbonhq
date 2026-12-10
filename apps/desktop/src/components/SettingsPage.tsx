@@ -112,6 +112,7 @@ export default function SettingsPage({
   onTabChange,
   focus,
   onFocused,
+  onOpenBoardChannel,
   rail,
   navigation,
   collapsed = false,
@@ -189,6 +190,8 @@ export default function SettingsPage({
   focus?: SettingsFocus | null;
   /// Acknowledges `focus` once its entry is shown.
   onFocused?: (n: number) => void;
+  /// Opens an archived Board channel on the Atoms page, to read it.
+  onOpenBoardChannel?: (path: string) => void;
 }) {
   const transcription = useTranscriptionSettings(open);
 
@@ -268,7 +271,7 @@ export default function SettingsPage({
                 nothing names a group the reader cannot reach. Connecting
                 happens on the issues page. */}
             <IssueTrackerRow {...integrations} />
-            <BoardRow />
+            <BoardRow onOpenChannel={onOpenBoardChannel} />
           </Section>
         ),
         about: (

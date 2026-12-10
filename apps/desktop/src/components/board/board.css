@@ -46,6 +46,26 @@
 .board-stream { padding: 8px 16px 16px; }
 .board-channel-composer { padding: 0 16px 16px; }
 
+/* Where the composer was, while a channel sits in Archived. */
+.board-archived-bar {
+  align-items: center;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  display: flex;
+  gap: 8px;
+  margin: 0 16px 16px;
+  padding: 8px 8px 8px 12px;
+}
+
+.board-restored-notes {
+  border-bottom: 1px solid var(--hairline);
+  display: grid;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 8px 16px;
+}
+.board-restored-note { align-items: center; color: var(--muted-foreground); display: flex; gap: 6px; }
+
 .board-thread {
   flex: 1;
   border-inline-start: 1px solid var(--hairline);

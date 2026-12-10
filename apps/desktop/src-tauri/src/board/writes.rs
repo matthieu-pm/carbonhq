@@ -45,6 +45,9 @@ fn until(lease: u64) -> String {
 }
 
 fn require(state: &State, caller: &Caller, permission: &str, channel: &str) -> Answer<()> {
+    if permission != "read" && state.archived(channel) {
+        return Err(super::engine::archived_error(channel));
+    }
     if state.caller_access(caller).can(permission, channel) {
         Ok(())
     } else {
@@ -376,6 +379,10 @@ impl Engine {
         let m = self.readable(state, caller, id)?;
         if m.task.is_none() {
             return Err(BoardError::not_found("not_a_task", format!("#{} isn't a task", m.id)));
+        }
+        // Every caller of this writes, and an archived channel takes no writes.
+        if state.archived(&m.channel) {
+            return Err(super::engine::archived_error(&m.channel));
         }
         Ok(m)
     }
@@ -718,7 +725,7 @@ impl Engine {
                 let mut roots: Vec<&Message> = state
                     .messages
                     .values()
-                    .filter(|m| m.task.is_some() && !m.deleted && within(&m.channel) && access.can("label", &m.channel))
+                    .filter(|m| m.task.is_some() && !m.deleted && within(&m.channel) && access.can("label", &m.channel) && !state.archived(&m.channel))
                     .filter(|m| {
                         let t = m.task.as_ref().unwrap();
                         (t.state == "ready" || t.lapsed()) && labels.iter().all(|(k, v)| m.labels.get(k) == Some(v))
@@ -874,7 +881,8 @@ impl Engine {
             .messages
             .values()
             .filter_map(|m| m.task.as_ref().map(|t| (m, t)))
-            .filter(|(_, t)| t.state == "waiting" && t.needs.contains(&done))
+            // An archived channel is frozen; Restore readies what came due meanwhile.
+            .filter(|(m, t)| t.state == "waiting" && t.needs.contains(&done) && !state.archived(&m.channel))
             .filter(|(_, t)| t.needs.iter().all(|n| *n == done || state.messages.get(n).and_then(|m| m.task.as_ref()).is_some_and(|t| t.state == "completed")))
             .map(|(m, _)| ev("task.ready", json!({ "id": m.id, "thread": m.thread })))
             .collect()

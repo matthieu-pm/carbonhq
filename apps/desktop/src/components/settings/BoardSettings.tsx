@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
+import { DeleteNowDialog, daysLeft, purgeDay } from "@/components/board/BoardChannelDelete";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
 import SettingRow from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import Spinner from "@/components/ui/spinner";
 import { serverName, useServers } from "@/lib/servers";
+import type { BoardChannel, BoardChannelImpact, BoardOverview } from "@/lib/board/types";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 
 type Token = { id: string; name: string; guest: boolean; handle: string; created: string };
@@ -21,7 +23,7 @@ function describe(status: Status, where: string) {
 
 /// Carbon Board, kept by each Carbon server: always on, nothing to sign in to.
 /// Clients such as Board's own `vb` reach it with a token issued here.
-export default function BoardRow() {
+export default function BoardRow({ onOpenChannel }: { onOpenChannel?: (path: string) => void }) {
   const id = useId();
   const remotes = useServers();
   const [server, setServer] = useState(LOCAL);
@@ -29,17 +31,21 @@ export default function BoardRow() {
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const [issued, setIssued] = useState<Issued>();
+  const [archived, setArchived] = useState<BoardChannel[]>([]);
 
   const refresh = useCallback(async () => {
     try {
       setStatus(await invoke<Status>("board_status", {}, server));
       setError("");
+      const overview = await invoke<BoardOverview>("board_overview", {}, server);
+      setArchived(overview.channels.filter((channel) => channel.archived));
     } catch (e) {
       setError(String(e));
     }
   }, [server]);
   useEffect(() => {
     setStatus(undefined);
+    setArchived([]);
     setIssued(undefined);
     setAdding(false);
     void refresh();
@@ -87,6 +93,8 @@ export default function BoardRow() {
       )}
       {issued && <IssuedToken issued={issued} onDone={() => (setIssued(undefined), setAdding(false))} />}
       {status && status.tokens.length > 0 && <Tokens server={server} tokens={status.tokens} onChanged={refresh} />}
+      {status && archived.length > 0 && <Archived server={server} channels={archived} onChanged={refresh}
+        onOpen={server === LOCAL ? onOpenChannel : undefined} />}
       {error && <p className="text-ui text-destructive">{error}</p>}
     </div>
   );
@@ -197,5 +205,93 @@ function Tokens({ server, tokens, onChanged }: { server: string; tokens: Token[]
         </li>
       ))}
     </ul>
+  );
+}
+
+/// Deleted channels, kept read-only for 30 days. They live here rather than in the
+/// Board sidebar, which lists only channels still in use.
+function Archived({ server, channels, onChanged, onOpen }: {
+  server: string;
+  channels: BoardChannel[];
+  onChanged: () => void;
+  /// This Mac's alone: the Board page reads only the local server.
+  onOpen?: (path: string) => void;
+}) {
+  const [deleting, setDeleting] = useState<{ path: string; impact?: BoardChannelImpact }>();
+  const [busy, setBusy] = useState<string>();
+  const [restored, setRestored] = useState<{ path: string; stopped: boolean }>();
+  const [error, setError] = useState("");
+
+  const restore = async (path: string) => {
+    setBusy(path);
+    setError("");
+    setRestored(undefined);
+    try {
+      const out = await invoke<Pick<BoardChannelImpact, "unfollowed" | "pausedAutomations" | "pausedRoutines">>(
+        "board_restore_channel", { path }, server);
+      const stopped = [out.unfollowed, out.pausedAutomations, out.pausedRoutines].some((list) => list?.length);
+      setRestored({ path, stopped });
+      onChanged();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  const deleteNow = async (path: string) => {
+    setRestored(undefined);
+    setDeleting({ path });
+    // Only for the counts in the confirm: without them it still says what goes.
+    const impact = await invoke<BoardChannelImpact>("board_channel_impact", { path }, server).catch(() => undefined);
+    setDeleting((open) => open?.path === path ? { path, impact } : open);
+  };
+
+  return (
+    <section aria-label="Archived channels" className="grid gap-1 text-ui">
+      <h3 className="px-2 pt-2 font-medium">Archived channels</h3>
+      <p className="px-2 pb-1 text-muted-foreground">Deleted channels read only for 30 days, then go for good. Restore brings one back whole.</p>
+      {channels.map((channel) => {
+        const left = daysLeft(channel.archived!.purgeAt);
+        return (
+          <div key={channel.path} className="flex items-center justify-between gap-3 rounded-md px-2 py-1 hover:bg-muted/50">
+            <span className="min-w-0 truncate">
+              {channel.path}
+              <span className="text-muted-foreground">
+                {" "}· deleted for good {purgeDay(channel.archived!.purgeAt)}{left > 0 && ` (${left} ${left === 1 ? "day" : "days"} left)`}
+              </span>
+            </span>
+            <span className="flex shrink-0 gap-1.5">
+              {onOpen && (
+                <Button variant="ghost" size="sm" onClick={() => onOpen(channel.path)}>
+                  Open
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" className="text-destructive" disabled={busy === channel.path}
+                onClick={() => void deleteNow(channel.path)}>
+                Delete now
+              </Button>
+              <Button variant="outline" size="sm" disabled={busy === channel.path} onClick={() => void restore(channel.path)}>
+                {busy === channel.path ? "Restoring…" : "Restore"}
+              </Button>
+            </span>
+          </div>
+        );
+      })}
+      {restored && (
+        <p role="status" className="px-2 text-muted-foreground">
+          Restored {restored.path}.
+          {restored.stopped && " Its channel page offers Follow again and Resume for what archiving stopped."}
+        </p>
+      )}
+      {error && <p role="alert" className="px-2 text-destructive">{error}</p>}
+      {deleting && (
+        <DeleteNowDialog path={deleting.path} impact={deleting.impact} onClose={() => setDeleting(undefined)}
+          onConfirm={async () => {
+            await invoke("board_delete_channel", { path: deleting.path }, server);
+            setDeleting(undefined);
+            onChanged();
+          }} />
+      )}
+    </section>
   );
 }

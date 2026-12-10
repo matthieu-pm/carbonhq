@@ -44,6 +44,13 @@ pub(crate) struct Me {
 /// kept for another board is never used against this one.
 pub(super) const ON: &str = "carbon-board";
 
+/// An Atom or automation by id and the name the page shows for it.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Named {
+    pub id: String,
+    pub name: String,
+}
+
 /// The board behind the Atoms: Carbon Board in this process, once it is up.
 pub(super) fn backend() -> Option<Arc<dyn Board>> {
     crate::board::board().ok().map(|b| b as Arc<dyn Board>)
@@ -238,6 +245,18 @@ pub(crate) async fn roster() -> Vec<BoardAtom> {
         follows: atom.board.follows,
         enabled: atom.board.enabled,
     }).collect()
+}
+
+/// The live Atom whose own channel `channel` is, if any. An error, never `None`, while
+/// the Atoms store hasn't loaded: an Atom's channel goes only with the Atom, and an
+/// unread roster can still hold the Atom it belongs to.
+pub(crate) async fn owner_of(channel: &str) -> Result<Option<Named>> {
+    let service = super::service().map_err(|_| anyhow::anyhow!("Atoms haven't loaded yet, or couldn't start"))?;
+    Ok(super::subjects(service)
+        .await
+        .into_iter()
+        .find(|atom| channel_on(atom, ON) == Some(channel))
+        .map(|atom| Named { id: atom.id, name: atom.name }))
 }
 
 /// Text outside code, where Board's own rule says mentions count.
@@ -534,9 +553,12 @@ async fn supervise(service: &'static Service) {
     let on = ON.to_owned();
     let mut made: HashMap<String, String> = HashMap::new();
 
-    for (id, result) in ensure_channels(backend.as_ref(), &mut subjects, &on).await {
+    let reserved = reserved_channels().await.unwrap_or_default();
+    for (id, result) in ensure_channels(backend.as_ref(), &mut subjects, &on, &reserved).await {
         let saved = match result {
-            Ok(channel) => super::record_channel(service, &id, &channel, &on).await.map_err(|e| format!("Could not save {channel}: {e:#}")),
+            Ok(channel) => crate::board::archive::assign_channel(&channel, super::record_channel(service, &id, &channel, &on))
+                .await
+                .map_err(|e| format!("Could not save {channel}: {e:#}")),
             Err(e) => Err(e),
         };
         if let Err(e) = saved {
@@ -607,9 +629,9 @@ async fn supervise(service: &'static Service) {
 /// Makes the private channel each switched-on Atom is missing, or moves it to
 /// the one its new name wants, and updates `subjects` to match. Answers what
 /// changed per Atom: the channel to record, or why it could not be made.
-async fn ensure_channels(backend: &dyn Board, subjects: &mut [Subject], on: &str) -> Vec<(String, Result<String, String>)> {
+async fn ensure_channels(backend: &dyn Board, subjects: &mut [Subject], on: &str, reserved: &HashSet<String>) -> Vec<(String, Result<String, String>)> {
     let mut changed = Vec::new();
-    let mut taken: HashSet<String> = subjects.iter().filter_map(|s| channel_on(s, on).map(str::to_owned)).collect();
+    let mut taken = taken_channels(subjects, on, reserved);
     for s in subjects.iter_mut().filter(|s| s.board.enabled) {
         let current = channel_on(s, on).map(str::to_owned);
         if current.is_some() && current.as_deref() == Some(wanted_channel(&s.name, current.as_deref(), &taken).as_str()) {
@@ -655,10 +677,24 @@ async fn ensure_channels(backend: &dyn Board, subjects: &mut [Subject], on: &str
     changed
 }
 
+/// Deleted Atoms' channels still waiting to be archived, which no new Atom may take.
+async fn reserved_channels() -> Result<HashSet<String>> {
+    Ok(super::retiring_channels().await?.into_iter().collect())
+}
+
+/// The paths a new channel is never given: those the Atoms on `on` hold, and `reserved`.
+/// Provisioning and its dry run both start from it, and an archived path is refused by
+/// both Board checks, so the channel New Atom hides is the one the Atom then gets.
+fn taken_channels(subjects: &[Subject], on: &str, reserved: &HashSet<String>) -> HashSet<String> {
+    let mut taken: HashSet<String> = subjects.iter().filter_map(|s| channel_on(s, on).map(str::to_owned)).collect();
+    taken.extend(reserved.iter().cloned());
+    taken
+}
+
 /// The channel `ensure_channels` would give a new Atom named `name`, joining
 /// `subjects`, worked out without making anything. `None` when it would find none.
-async fn prospective_channel(backend: &dyn Board, subjects: &[Subject], name: &str, on: &str) -> Result<Option<String>> {
-    let mut taken: HashSet<String> = subjects.iter().filter_map(|s| channel_on(s, on).map(str::to_owned)).collect();
+async fn prospective_channel(backend: &dyn Board, subjects: &[Subject], name: &str, on: &str, reserved: &HashSet<String>) -> Result<Option<String>> {
+    let mut taken = taken_channels(subjects, on, reserved);
     for _ in 0..ADOPT_TRIES {
         let wanted = wanted_channel(name, None, &taken);
         if backend.may_be_private(&wanted).await? {
@@ -679,14 +715,15 @@ pub(super) fn follow_point() -> Option<super::FollowFrom> {
 /// [`prospective_channel`] on Carbon Board, or `None` while it is down.
 pub(super) async fn own_channel_for(subjects: &[Subject], name: &str) -> Result<Option<String>> {
     let Some(backend) = backend() else { return Ok(None) };
-    prospective_channel(backend.as_ref(), subjects, name, ON).await
+    prospective_channel(backend.as_ref(), subjects, name, ON, &reserved_channels().await?).await
 }
 
 /// Makes `channel` private to the user, or adopts it where Board says that is
 /// safe. `false` when Board refuses it as not private, or anyone else reads it.
 async fn private_channel(backend: &dyn Board, channel: &str) -> Result<bool> {
     if let Err(e) = backend.create_private_channel(channel).await {
-        if crate::board::backend::reason(&e) == Some("channel_not_private") {
+        // An archived path is taken until it is restored or gone, so the next name is tried.
+        if matches!(crate::board::backend::reason(&e), Some("channel_not_private" | "channel_archived")) {
             return Ok(false);
         }
         return Err(e);
@@ -1455,7 +1492,19 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
             discard_stages(writer, &stages);
             json!({ "stages": stages.len() })
         }
+        A::Channels { archived } => atom.channels(archived).await?,
+        A::ArchiveChannel { channel } => lifecycle(b, p)?.archive_channel(&channel).await?,
+        A::RestoreChannel { channel } => lifecycle(b, p)?.restore_channel(&channel).await?,
+        A::DeleteChannel { channel } => lifecycle(b, p)?.delete_channel(&channel).await?,
     })
+}
+
+/// The board a channel's archive, restore or delete goes to: the owner's own, for a
+/// terminal or an ordinary session acting for the user. An Atom is refused before
+/// anything is looked up, since only the user decides a channel goes.
+fn lifecycle(b: &dyn Board, profile: &str) -> Result<Box<dyn Board>> {
+    ensure!(profile == PROFILE, "Atoms can't archive, restore or delete Board channels. Ask the user to do it from the Board page.");
+    Ok(b.as_owner())
 }
 
 /// One claim as the session that made it names it: `<task>@<epoch>`, the
@@ -1550,6 +1599,7 @@ pub(crate) fn view(subject: &Subject, me: Option<&Me>, on: Option<&str>, others:
         "others": others,
         "follows": subject.board.follows,
         "followModes": subject.board.follow_modes,
+        "unfollowed": subject.board.unfollowed,
         "profile": profile,
         "mention": mention,
         "live": live(&subject.id),
@@ -1790,17 +1840,28 @@ mod tests {
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie"), Subject::test("c", "Shippie")];
         subjects[2].board.enabled = false;
-        let changed = ensure_channels(b, &mut subjects, ON).await;
+        let changed = ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         assert_eq!(changed, vec![("a".into(), Ok("atoms/buildie".into())), ("b".into(), Ok("atoms/reviewie".into()))]);
         assert!(b.channel_exists("atoms/buildie").await.unwrap() && !b.channel_exists("atoms/shippie").await.unwrap());
         assert!(b.readers("atoms/buildie").await.unwrap().is_empty());
         // Settled: a second pass changes nothing.
-        assert!(ensure_channels(b, &mut subjects, ON).await.is_empty());
+        assert!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await.is_empty());
         // A rename moves the Atom to the channel its new name says.
         subjects[0].name = "Builder".into();
-        assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("a".into(), Ok("atoms/builder".into()))]);
+        assert_eq!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await, vec![("a".into(), Ok("atoms/builder".into()))]);
         // A channel recorded for another board is made again on this one.
-        assert_eq!(ensure_channels(b, &mut subjects, "other").await.len(), 2);
+        assert_eq!(ensure_channels(b, &mut subjects, "other", &HashSet::new()).await.len(), 2);
+    }
+
+    /// A deleted Atom's channel still waiting to be archived is skipped like a taken one,
+    /// so a new Atom of the same name is never offered it.
+    #[tokio::test]
+    async fn a_channel_waiting_to_be_archived_is_skipped() {
+        let s = scratch::open();
+        let b: &dyn Board = &s.board;
+        let reserved: HashSet<String> = ["atoms/nova".to_owned()].into();
+        let mut subjects = vec![Subject::test("a", "Nova")];
+        assert_eq!(ensure_channels(b, &mut subjects, ON, &reserved).await, vec![("a".into(), Ok("atoms/nova-2".into()))]);
     }
 
     /// A grant made before the Atom's channel existed, on its exact path or on
@@ -1812,14 +1873,14 @@ mod tests {
         grace(&s);
         grant(&s, "atoms/buildie", &["read"]);
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
+        assert_eq!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
         assert!(b.readers("atoms/buildie-2").await.unwrap().is_empty());
 
         // A reader of everything under `atoms/` can't read a channel made after:
         // Board closes the exact path as it makes it.
         grant(&s, "atoms/", &["read"]);
         let mut subjects = vec![Subject::test("b", "Reviewie")];
-        assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("b".into(), Ok("atoms/reviewie".into()))]);
+        assert_eq!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await, vec![("b".into(), Ok("atoms/reviewie".into()))]);
         assert!(b.readers("atoms/reviewie").await.unwrap().is_empty());
         s.say("atoms/reviewie", "for the user alone");
         let peek = s.engine.channel_messages(&grace_caller(), "atoms/reviewie", None, 10).unwrap();
@@ -1831,7 +1892,7 @@ mod tests {
             s.say(n, "here first");
         }
         let mut subjects = vec![Subject::test("c", "Shippie")];
-        let err = ensure_channels(b, &mut subjects, ON).await[0].1.clone().unwrap_err();
+        let err = ensure_channels(b, &mut subjects, ON, &HashSet::new()).await[0].1.clone().unwrap_err();
         assert!(err.starts_with("Found no channel only you can read; tried atoms/shippie,"), "{err}");
         assert_eq!(subjects[0].board.channel, None);
     }
@@ -1848,7 +1909,7 @@ mod tests {
         s.engine.revoke_grant(&s.user(), &id).unwrap();
         assert!(b.readers("atoms/buildie").await.unwrap().is_empty());
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        assert_eq!(ensure_channels(b, &mut subjects, ON).await, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
+        assert_eq!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await, vec![("a".into(), Ok("atoms/buildie-2".into()))]);
     }
 
     /// The whole Atom path on Carbon Board: mention, wake, reply as the Atom, read, retry.
@@ -1858,7 +1919,7 @@ mod tests {
         let b: &dyn Board = &s.board;
         let me = super::me(b);
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let channel = subjects[0].board.channel.clone().unwrap();
         let files = s.dir.join("picked");
         std::fs::create_dir_all(&files).unwrap();
@@ -1922,7 +1983,7 @@ mod tests {
         let b: &dyn Board = &s.board;
         let me = super::me(b);
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let channel = subjects[0].board.channel.clone().unwrap();
         let files = s.dir.join("picked");
         std::fs::create_dir_all(&files).unwrap();
@@ -1986,7 +2047,7 @@ mod tests {
         let me = super::me(b);
         assert_eq!((me.principal.as_str(), me.handle.as_deref()), ("local:user:ada", Some("ada")));
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         subjects[1].board.follows = vec!["dev".into()];
 
         let start = b.head().await.unwrap();
@@ -2068,12 +2129,15 @@ mod tests {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         // Predicted, then made for real, so the two can never disagree.
-        async fn check(b: &dyn Board, roster: &[Subject], name: &str, expected: &str) {
-            assert_eq!(prospective_channel(b, roster, name, ON).await.unwrap().as_deref(), Some(expected));
+        async fn check_reserving(b: &dyn Board, roster: &[Subject], name: &str, expected: &str, reserved: &HashSet<String>) {
+            assert_eq!(prospective_channel(b, roster, name, ON, reserved).await.unwrap().as_deref(), Some(expected));
             let mut all = roster.to_vec();
             all.push(Subject::test("new", name));
-            let made = ensure_channels(b, &mut all, ON).await;
+            let made = ensure_channels(b, &mut all, ON, reserved).await;
             assert_eq!(made.last().unwrap().1, Ok(expected.to_owned()));
+        }
+        async fn check(b: &dyn Board, roster: &[Subject], name: &str, expected: &str) {
+            check_reserving(b, roster, name, expected, &HashSet::new()).await
         }
 
         // An unowned, owner-private atoms/scout is adopted, so it is the one to hide.
@@ -2092,6 +2156,16 @@ mod tests {
         grant(&s, "atoms/rover", &["read"]);
         assert!(!b.may_be_private("atoms/rover").await.unwrap());
         check(b, &[], "Rover", "atoms/rover-2").await;
+
+        // An archived atoms/echo is taken until it is restored or gone, by the dry run as by the create.
+        s.say("atoms/echo", "an archived Echo's");
+        s.engine.archive_channel(&s.user(), "atoms/echo").unwrap();
+        assert!(!b.may_be_private("atoms/echo").await.unwrap());
+        check(b, &[], "Echo", "atoms/echo-2").await;
+
+        // A deleted Nova's channel waiting to be archived is skipped by both.
+        s.say("atoms/nova", "a deleted Nova's");
+        check_reserving(b, &[], "Nova", "atoms/nova-2", &["atoms/nova".to_owned()].into()).await;
     }
 
     #[tokio::test]
@@ -2212,7 +2286,7 @@ mod tests {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let shipped = "Shipped the fix: https://github.com/x/y/pull/2";
         let first = act(b, &writer("buildie"), post("atoms/buildie", shipped)).await.unwrap();
         assert_eq!(first["message"]["by"]["actor"], "local:user:ada+buildie");
@@ -2256,7 +2330,7 @@ mod tests {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let made = act(b, &writer("buildie"), A::TaskCreate { channel: "atoms/buildie".into(), text: "Bump the SDK".into(), labels: vec!["area=deps".into()], attachments: vec![] })
             .await
             .unwrap();
@@ -2290,7 +2364,7 @@ mod tests {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         // Its own sessions: the lease store is one per process, shared by tests running at once.
         let before = Writer { holder: "s-claims-before".into(), ..writer("buildie") };
         let made = act(b, &before, A::TaskCreate { channel: "atoms/buildie".into(), text: "Rotate the key".into(), labels: vec![], attachments: vec![] }).await.unwrap();
@@ -2336,10 +2410,10 @@ mod tests {
         grace(&s);
         grant(&s, &base, &["read"]);
         let mut subjects = vec![Subject::test("a", name)];
-        let first = ensure_channels(b, &mut subjects, ON).await;
+        let first = ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let fallback = first[0].1.clone().unwrap();
         assert_eq!(fallback, format!("atoms/{}", candidate(&slug(name), 2)));
-        assert!(ensure_channels(b, &mut subjects, ON).await.is_empty(), "a second pass keeps {fallback}");
+        assert!(ensure_channels(b, &mut subjects, ON, &HashSet::new()).await.is_empty(), "a second pass keeps {fallback}");
         assert_eq!(subjects[0].board.channel.as_deref(), Some(fallback.as_str()));
     }
 
@@ -2348,7 +2422,7 @@ mod tests {
         let s = scratch::open();
         let b: &dyn Board = &s.board;
         let mut subjects = vec![Subject::test("a", "Buildie"), Subject::test("b", "Reviewie")];
-        ensure_channels(b, &mut subjects, ON).await;
+        ensure_channels(b, &mut subjects, ON, &HashSet::new()).await;
         let text = format!("{}🔧", "x".repeat(4_998));
         let header = "Handoff from Buildie to Reviewie through Carbon:\n\n";
         // A retried send mirrors once.
@@ -2453,7 +2527,7 @@ mod tests {
     async fn buildie_board() -> Scratch {
         let s = scratch::open();
         let mut subjects = vec![Subject::test("a", "Buildie")];
-        ensure_channels(&s.board, &mut subjects, ON).await;
+        ensure_channels(&s.board, &mut subjects, ON, &HashSet::new()).await;
         s
     }
 

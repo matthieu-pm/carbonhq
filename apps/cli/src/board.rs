@@ -18,6 +18,32 @@ pub enum BoardCommand {
     Tasks(TasksCommand),
     /// Which profile this session writes as, and on which board.
     Whoami(Json),
+    /// List channels, or with --archived the ones waiting to be removed.
+    Channels(Channels),
+    /// Delete a channel: it moves to Archived, read-only, and is removed for good after 30 days.
+    /// Atoms stop following it and the automations and routines it triggers pause. Owner only.
+    Archive(ChannelRef),
+    /// Bring an archived channel back with everything in it. Follows and paused automations stay as they are.
+    Restore(ChannelRef),
+    /// Remove an archived channel now, with its threads, tasks and files. Cannot be undone.
+    Delete(ChannelRef),
+}
+
+#[derive(Args)]
+pub struct Channels {
+    /// Only channels in Archived, with when each is removed.
+    #[arg(long)]
+    archived: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+pub struct ChannelRef {
+    /// The channel, like `project/releases`.
+    channel: String,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
@@ -279,6 +305,10 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
         BoardCommand::Reply(a) => (A::Reply { id: a.id, text: a.text, attachments: a.files.sent()? }, a.json),
         BoardCommand::Read(a) => (A::Read { target: a.target, limit: a.limit }, a.json),
         BoardCommand::Whoami(a) => (A::Whoami, a.json),
+        BoardCommand::Channels(a) => (A::Channels { archived: a.archived }, a.json),
+        BoardCommand::Archive(a) => (A::ArchiveChannel { channel: a.channel }, a.json),
+        BoardCommand::Restore(a) => (A::RestoreChannel { channel: a.channel }, a.json),
+        BoardCommand::Delete(a) => (A::DeleteChannel { channel: a.channel }, a.json),
         BoardCommand::Tasks(TasksCommand::Create(a)) => (A::TaskCreate { channel: a.channel, text: a.text, labels: a.labels, attachments: a.files.sent()? }, a.json),
         BoardCommand::Tasks(TasksCommand::Claim(a)) => (A::TaskClaim { id: a.id }, a.json),
         BoardCommand::Tasks(TasksCommand::Renew(a)) => (A::TaskRenew { id: a.claim }, a.json),
@@ -287,6 +317,7 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
     };
     let read = matches!(action, A::Read { .. });
     let whoami = matches!(action, A::Whoami);
+    let lifecycle = matches!(action, A::Channels { .. } | A::ArchiveChannel { .. } | A::RestoreChannel { .. } | A::DeleteChannel { .. });
     let data = match send(Request::Board(BoardRequest { session_id: parent_session_id(), action }))? {
         Response::Board { data } => data,
         Response::Error { message } => return Err(message),
@@ -302,6 +333,8 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
         print!("{}", render(&data));
     } else if whoami {
         println!("{} on {}", str_of(&data, "profile"), str_of(&data, "board"));
+    } else if lifecycle {
+        print!("{}", channel_summary(&data));
     } else {
         // A write prints what the next command names: a claim's reference, else the id it made or touched.
         let message = ["message", "task"].iter().map(|k| &data[k]).find(|m| m.is_object());
@@ -309,6 +342,60 @@ pub fn run(command: BoardCommand) -> Result<(), String> {
         println!("{id}");
     }
     Ok(())
+}
+
+fn names(list: &Value, key: &str) -> Vec<String> {
+    list.as_array().into_iter().flatten().filter_map(|v| v[key].as_str().map(str::to_owned)).collect()
+}
+
+fn plural(n: u64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A channel list, or what an archive, restore or delete did, for a person to read.
+fn channel_summary(data: &Value) -> String {
+    let mut out = String::new();
+    if let Some(rows) = data["channels"].as_array() {
+        if rows.is_empty() {
+            out.push_str("No channels.\n");
+        }
+        for c in rows {
+            let until = c["archived"]["purgeAt"].as_str().map(|at| format!("  removed {at}")).unwrap_or_default();
+            out.push_str(&format!("{}  {}{until}\n", str_of(c, "path"), plural(c["threads"].as_u64().unwrap_or(0), "thread")));
+        }
+        return out;
+    }
+    let held = if data["removed"].is_object() { &data["removed"] } else { &data["contents"] };
+    let counts = format!(
+        "{}, {}, {}",
+        plural(held["threads"].as_u64().unwrap_or(0), "thread"),
+        plural(held["openTasks"].as_u64().unwrap_or(0), "open task"),
+        plural(held["files"].as_u64().unwrap_or(0), "file")
+    );
+    if data["removed"].is_object() {
+        return format!("Deleted {} for good: {counts}.\n", str_of(data, "channel"));
+    }
+    let path = str_of(&data["channel"], "path");
+    match data["channel"]["archived"]["purgeAt"].as_str() {
+        Some(at) => out.push_str(&format!("Archived {path} ({counts}). It reads only, and is removed for good at {at} unless restored.\n")),
+        None => out.push_str(&format!("Restored {path} ({counts}).\n")),
+    }
+    let restored = data["channel"]["archived"].is_null();
+    let atoms = names(&data["unfollowed"], "name");
+    if !atoms.is_empty() {
+        let (lead, tail) = if restored { ("Not following it since it was archived", " Follow again from the Atoms page.") } else { ("No longer following it", "") };
+        out.push_str(&format!("{lead}: {}.{tail}\n", atoms.join(", ")));
+    }
+    let mut paused = names(&data["pausedAutomations"], "name");
+    paused.extend(data["pausedRoutines"].as_array().into_iter().flatten().map(|r| format!("{} ({})", str_of(r, "name"), str_of(r, "atomName"))));
+    if !paused.is_empty() {
+        let (lead, tail) = if restored { ("Still paused since it was archived", " Resume them from the Automations page, or an Atom's routine from its panel.") } else { ("Paused", "") };
+        out.push_str(&format!("{lead}: {}.{tail}\n", paused.join(", ")));
+    }
+    if data["reconcile"]["state"] == "failed" {
+        out.push_str(&format!("Couldn't stop everything that uses it yet: {}. Carbon keeps trying.\n", str_of(&data["reconcile"], "detail")));
+    }
+    out
 }
 
 fn str_of<'a>(row: &'a Value, key: &str) -> &'a str {

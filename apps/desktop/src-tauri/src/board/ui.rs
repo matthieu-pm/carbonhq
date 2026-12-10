@@ -158,6 +158,9 @@ struct Channel<'a> {
     readers: Vec<String>,
     unread: usize,
     followers: Vec<&'a str>,
+    /// In Archived: since when, and when it is removed for good.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived: Option<Value>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -364,7 +367,12 @@ impl<'a> View<'a> {
             .filter(|message| !message.deleted)
     }
 
+    /// Thread roots outside Archived, which every list but the channel's own leaves out.
     fn roots(&self) -> impl Iterator<Item = &'a Message> + '_ {
+        self.all_roots().filter(|message| !self.state.archived(&message.channel))
+    }
+
+    fn all_roots(&self) -> impl Iterator<Item = &'a Message> + '_ {
         self.state.messages.values().filter(|message| {
             message.re.is_none() && (!message.deleted || self.replies(message.id).next().is_some())
         })
@@ -509,7 +517,9 @@ impl<'a> View<'a> {
         readers.sort();
         readers.dedup();
         let atoms = &self.metadata.atoms;
+        let archived = self.state.channels.get(path).and_then(|c| c.archived.as_ref());
         Channel {
+            archived: archived.map(|a| json!({ "at": a.at, "purgeAt": a.purge_at })),
             path,
             atom_id: atoms
                 .iter()
@@ -548,7 +558,7 @@ impl<'a> View<'a> {
             .state
             .messages
             .values()
-            .filter(|message| !message.deleted)
+            .filter(|message| !message.deleted && !self.state.archived(&message.channel))
         {
             if self.unread(message) {
                 *unread.entry(&message.channel).or_default() += 1;
@@ -586,7 +596,7 @@ impl<'a> View<'a> {
         let edge = before.map(cursor).transpose()?.unwrap_or(u64::MAX);
         let limit = page_size(limit);
         let mut roots: Vec<_> = self
-            .roots()
+            .all_roots()
             .filter(|root| root.channel == channel && root.id < edge)
             .collect();
         roots.sort_unstable_by_key(|root| std::cmp::Reverse(root.id));
@@ -677,7 +687,7 @@ impl<'a> View<'a> {
             .state
             .messages
             .values()
-            .filter(|message| self.mentioned(message))
+            .filter(|message| self.mentioned(message) && !self.state.archived(&message.channel))
             .collect();
         messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.id));
         json!(messages
@@ -692,7 +702,11 @@ impl<'a> View<'a> {
             .messages
             .values()
             .filter(|message| {
-                message.task.is_some() && channel.is_none_or(|path| path == message.channel)
+                message.task.is_some()
+                    && match channel {
+                        Some(path) => path == message.channel,
+                        None => !self.state.archived(&message.channel),
+                    }
             })
             .collect();
         messages.sort_unstable_by_key(|message| std::cmp::Reverse(message.id));
@@ -1113,6 +1127,38 @@ pub(crate) async fn board_create_channel(path: String) -> Result<Value, Fail> {
             .count();
         Ok(json!(view.channel(&path, unread, &view.guests())))
     })?)
+}
+
+/// What deleting a channel would take with it, and who uses it, for the confirm
+/// and for a restored channel's Follow again and Resume notes.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_channel_impact(path: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(super::archive::impact(&engine, &owner, &path).await.map_err(anyhow::Error::from)?)
+}
+
+/// Delete in the channel menu: archives the channel for 30 days.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_archive_channel(path: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(super::archive::archive(&engine, &owner, &path).await.map_err(anyhow::Error::from)?)
+}
+
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_restore_channel(path: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(super::archive::restore(&engine, &owner, &path).await.map_err(anyhow::Error::from)?)
+}
+
+/// Delete now in Archived: removes the channel for good.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_delete_channel(path: String) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    Ok(super::archive::delete(&engine, &owner, &path).await.map_err(anyhow::Error::from)?)
 }
 
 /// Attaches files from this machine's disk as the owner, ready to name in a post. Each

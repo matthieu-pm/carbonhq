@@ -185,9 +185,21 @@ struct Automation {
     next_run: Option<Instant>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     board: Option<BoardState>,
+    /// The Board channel whose archiving paused it. Cleared by resuming or editing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_for: Option<ChannelPause>,
     /// The listener's word on this automation, filled in for the page alone.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     live: Option<serde_json::Value>,
+}
+
+/// Why an automation or routine stopped: its trigger's Board channel was archived.
+/// Kept after a restore, so the page can offer Resume instead of resuming by itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelPause {
+    pub channel: String,
+    pub at: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -352,6 +364,7 @@ impl State {
             enabled: true,
             next_run,
             board,
+            paused_for: None,
             live: None,
         });
         Ok(id)
@@ -361,6 +374,9 @@ impl State {
         let a = self.automation(id)?;
         let resuming = enabled && !a.enabled;
         a.enabled = enabled;
+        if enabled {
+            a.paused_for = None;
+        }
         if resuming && a.spec.board.is_some() {
             // A pause means what was posted meanwhile is not this automation's.
             a.board.get_or_insert_default().cursor = None;
@@ -1021,17 +1037,36 @@ pub(crate) async fn save(id: Option<String>, spec: Spec) -> Result<String, Fail>
     if let Some(trigger) = &spec.board {
         crate::board::prepare(trigger).await?;
     }
-    let id = service()?
-        .update(|state| state.save(id, spec, Utc::now()))
-        .await?;
+    let id = save_in(service()?, &crate::board::archive::refuse_archived, id, spec).await?;
     crate::board::reconcile();
     Ok(id)
+}
+
+/// The store write of [`save`]. The archived check runs under the store's lock: one
+/// run before `prepare`'s await let a save queued behind an archive land after the
+/// archive's pass found nothing to pause.
+async fn save_in(service: &Service, refuse: &(dyn Fn(&str) -> Result<()> + Send + Sync), id: Option<String>, spec: Spec) -> Result<String> {
+    service
+        .update(|state| {
+            if let Some(trigger) = &spec.board {
+                refuse(trigger.channel.trim().trim_end_matches('/'))?;
+            }
+            state.save(id, spec, Utc::now())
+        })
+        .await
 }
 
 /// Resuming a recurring schedule starts at its next future occurrence.
 pub(crate) async fn enable(id: String, enabled: bool) -> Result<(), Fail> {
     service()?
-        .update(|s| s.enable(&id, enabled, Utc::now()))
+        .update(|s| {
+            if enabled {
+                if let Some(channel) = s.automation(&id)?.spec.board.as_ref().map(|t| t.channel.clone()) {
+                    crate::board::archive::refuse_archived(&channel)?;
+                }
+            }
+            s.enable(&id, enabled, Utc::now())
+        })
         .await?;
     crate::board::reconcile();
     Ok(())
@@ -1060,6 +1095,78 @@ pub(crate) async fn run_now(id: String, sink: Sink) -> Result<(), Fail> {
         launch(job, sink);
     }
     Ok(())
+}
+
+/// An automation whose Board trigger names a channel: what the delete confirm lists.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelUser {
+    pub id: String,
+    pub name: String,
+    pub channel: String,
+    pub enabled: bool,
+    pub paused_for: Option<ChannelPause>,
+}
+
+/// Every automation with a Board trigger, enabled or not.
+pub(crate) async fn board_triggered() -> Vec<ChannelUser> {
+    let Some(service) = SERVICE.get() else { return vec![] };
+    let state = service.state.lock().await;
+    state
+        .automations
+        .iter()
+        .filter_map(|a| {
+            Some(ChannelUser {
+                id: a.id.clone(),
+                name: a.spec.name.clone(),
+                channel: a.spec.board.as_ref()?.channel.clone(),
+                enabled: a.enabled,
+                paused_for: a.paused_for.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Pauses every enabled automation triggered by `channel`, noting why. Answers
+/// the ones it paused.
+/// `still` is asked under the store's lock, right before anything changes: an archive
+/// that a Restore overtook pauses nothing.
+pub(crate) async fn pause_for_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<Vec<ChannelUser>> {
+    let service = loaded()?;
+    if !uses_channel(channel).await? {
+        return Ok(vec![]);
+    }
+    let now = Utc::now();
+    let paused = service
+        .update(|s| {
+            let mut paused = vec![];
+            if !still() {
+                return Ok(paused);
+            }
+            for a in s.automations.iter_mut().filter(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+                a.enabled = false;
+                a.paused_for = Some(ChannelPause { channel: channel.to_owned(), at: now });
+                paused.push(ChannelUser { id: a.id.clone(), name: a.spec.name.clone(), channel: channel.to_owned(), enabled: false, paused_for: a.paused_for.clone() });
+            }
+            Ok(paused)
+        })
+        .await?;
+    if !paused.is_empty() {
+        crate::board::reconcile();
+    }
+    Ok(paused)
+}
+
+/// Whether an enabled automation runs on `channel`.
+/// Whether an enabled automation runs on `channel`. An error, never `false`, while the
+/// automations store hasn't loaded, for the reason `atoms::uses_channel` gives.
+pub(crate) async fn uses_channel(channel: &str) -> Result<bool> {
+    let service = loaded()?;
+    Ok(service.state.lock().await.automations.iter().any(|a| a.enabled && a.spec.board.as_ref().is_some_and(|t| t.channel == channel)))
+}
+
+fn loaded() -> Result<&'static Service> {
+    SERVICE.get().context("Automations haven't loaded yet, or couldn't start")
 }
 
 /// A Board trigger as the listener needs it.
@@ -1446,6 +1553,7 @@ impl State {
             "id": a.id,
             "name": a.spec.name,
             "enabled": a.enabled,
+            "pausedFor": a.paused_for,
             "schedule": describe(&a.spec.schedule),
             "timezone": a.spec.schedule.timezone,
             "nextRun": a.next_run,
@@ -2094,6 +2202,40 @@ mod tests {
         assert!(s.runs.iter().any(|r| r.id == held), "the held run keeps its Retry");
         assert!(s.runs.iter().any(|r| r.id == owing), "the unsettled run still owes Board an answer");
         assert_eq!(s.runs.iter().filter(|r| !r.kept()).count(), KEPT_RUNS);
+    }
+
+    /// A trigger save queued on the store while its channel is archived and the archive's
+    /// pass reads the store and finds nothing to pause: the save must refuse when it
+    /// gets the lock, or the archived channel keeps an automation nothing will pause.
+    #[tokio::test]
+    async fn a_trigger_save_queued_behind_an_archive_is_refused_under_the_store_lock() {
+        let b = crate::board::scratch::open();
+        b.say("dev", "hi");
+        let engine = b.engine.clone();
+        let refuse: &'static (dyn Fn(&str) -> Result<()> + Send + Sync) =
+            Box::leak(Box::new(move |c: &str| crate::board::archive::refuse_archived_in(Some(&engine), c)));
+        let root = std::env::temp_dir().join(Uuid::now_v7().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let service: &'static Service = Box::leak(Box::new(Service {
+            path: root.join("automations.json"),
+            state: Mutex::new(State::default()),
+            completions: mpsc::unbounded_channel().0,
+            sink: Sink::new(|_, _| {}),
+        }));
+
+        let held = service.state.lock().await;
+        let save = tokio::spawn(save_in(service, refuse, None, board_spec("dev")));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        b.engine.archive_channel(&b.user(), "dev").unwrap();
+        assert!(held.automations.is_empty(), "the pass finds nothing to pause");
+        drop(held);
+        assert!(save.await.unwrap().unwrap_err().to_string().contains("archived on Board"));
+        assert!(service.state.lock().await.automations.is_empty(), "nothing slipped in behind it");
+
+        b.engine.restore_channel(&b.user(), "dev").unwrap();
+        save_in(service, refuse, None, board_spec("dev")).await.unwrap();
     }
 
     fn board_spec(channel: &str) -> Spec {

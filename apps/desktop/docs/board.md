@@ -84,6 +84,112 @@ Everything lives in `<home>/board/` (mode 0700).
   only what it wrote, and changes only the tasks it made; the owner as no profile
   changes all of them.
 
+## Deleting a channel
+
+**Delete archives first** ([archive.rs](../src-tauri/src/board/archive.rs),
+#382). The channel menu's Delete and the details popover's "Delete channel…"
+open a confirm that says what the channel holds (threads, open tasks, files)
+and what uses it: Atoms following it, automations and routines it triggers.
+
+- **Archived is read-only and out of sight.** `require` refuses anything but
+  `read`, and `task_root` answers `409 channel_archived`. The channel leaves
+  `channels()`, every search and follow, `claim_ready`, refs, inbox,
+  mentions, tasks and overview counts. Only a read of its own history finds
+  it: a filter naming exactly that channel and searching nothing
+  (`Matcher::history`). Its tasks are frozen, so a prerequisite completing
+  elsewhere readies none of them; Restore readies, in its own write, each one
+  whose needs completed meanwhile. Removing a channel drops its tasks from the
+  needs of tasks elsewhere (`task.needs_changed`), readying any left with
+  nothing outstanding. On the page its thread pane reads only: no reactions,
+  no settle, no reply box. It is listed only in
+  Settings → Board under Archived channels, with the day it goes, Open
+  (This Mac's server alone, since the Board page reads only that one),
+  Restore and Delete now; the Board sidebar lists channels in use. Creating a channel at that
+  path is refused until it is restored or gone.
+- **Archiving releases open claims** in the same write (`task.released`,
+  reason "channel archived"), unfollows it from every Atom and pauses every
+  automation and routine it triggers. Each keeps a note: `AtomBoard.unfollowed`
+  (channel, the mode it had, when) and `paused_for` on the trigger. Restore
+  re-adds none of them; the Board page and the Atoms page offer Follow again
+  (with the saved mode) and Resume. Following, resuming or saving a trigger on
+  an archived channel is refused with "Restore it first", and so is a new
+  Atom's initial follow, since New Atom's channel list can be stale. Each
+  checks inside its store's update, under the store's lock: checked before it,
+  a save queued behind an archive landed after the archive's pass had found
+  nothing to stop.
+- **Stopping dependents is redone until it holds.** It runs after the
+  archive lands, so a crash or a failed store write could leave an Atom
+  following or an automation running. The log is the record of what to do:
+  the sweep (every 5s, and so after every restart) redoes it for any archived
+  channel something still uses (`archive::sweep`). Each pass is for one
+  archiving, the index of its `channel.archived`, and every store write asks,
+  under its own lock, whether the channel still sits in that archiving; archive,
+  restore, delete and the sweep also take one lifecycle lock in turn. So a pass
+  a Restore overtook changes nothing. The archived bar and `carbon board
+  archive` say when work is pending or failed, with the reason.
+- **Nothing ends an archiving with that work still owed** (`settle`). Restore,
+  Delete now and expiry each drop the archiving the retries are keyed on, so
+  each first finishes stopping what uses the channel, and refuses with
+  `409 cleanup_pending` and the reason while a store write still fails.
+  Expiry waits past the 30 days. A restored channel so always comes back with
+  its follows and triggers stopped, offered back as Follow again and Resume.
+  A store not loaded is never an empty one: Board starts before Atoms, and
+  `atoms::uses_channel` and `automations::uses_channel` answer an error until
+  their store has loaded, or forever if it couldn't. Until then nothing ends an
+  archiving.
+- **Removed for good after 30 days**, or at once with Delete now, which wants
+  an archived channel (`409 channel_not_archived`) and a second confirm. The
+  sweep runs every 5s: it retries any removal that failed and expires what is
+  due once nothing uses it. Debug builds read
+  `CARBON_BOARD_DAYS_AHEAD` to move that clock forward, for testing expiry.
+- **Removal rewrites the log in place.** A message id is its event index, so
+  every record of the channel becomes a `record.removed` stub at the same index
+  (keeping `last`), written to a temp file and renamed over `log.jsonl`. The
+  `channel.deleted` event is appended first, then files go, then the rewrite:
+  startup and the sweep finish a deletion cut short (`finish_deletions`).
+  A file that will not go stops it short of the rewrite, so the records still
+  name what is left and nothing reports done with bytes behind; a part already
+  gone counts as gone. Until then, nothing the channel held reads back. Only messages
+  older than that event count as the channel's, so a channel made again at the
+  same path keeps its own. An attachment another channel's post still carries
+  survives.
+- **Owner only, acting directly.** The unprofiled owner: the app, the
+  server's token, or `carbon board` from a terminal or an ordinary session,
+  which `atoms/board.rs` sends as the owner. A guest and any profile, Atoms
+  included, get 403 before anything is looked up. So does an owner token
+  narrowed by `x-board-can` without `manage` on that channel (`read` for the
+  impact read): the scope binds the owner too. An Atom's own channel (`atoms/<name>`) answers `409 atom_channel`
+  and the page offers no Delete for it: deleting the Atom archives it. The
+  removal from the roster and that archive share one lifecycle turn
+  (`archive::retire_atom_channel`), and the channel is read from the row
+  actually removed, so provisioning can neither move it first nor hand it to a
+  new Atom in between. The roster file is rewritten after, and its failure
+  can't skip the archive. The removal also saves the channel in
+  `atoms.json`'s `retiring`, in the same write, and the archive clears it. A
+  Board not yet running, a failed append or a stop between the two leaves it
+  there, and the sweep retries it once Atoms have loaded. An archive that
+  landed with its clearing failed is still pending, so Restore, Delete now and
+  expiry each clear it first, while the archive still stands, and answer
+  `409 cleanup_pending` while they can't: left behind, it would archive the
+  restored channel, or whatever later takes the path, on the next sweep. Meanwhile
+  `assign_channel` refuses it and provisioning skips it as taken. Delete now and expiry check again and leave a live
+  Atom's channel archived for the owner to restore. All three answer
+  `503 owner_unknown` while the Atoms store hasn't loaded
+  (`atoms::board::owner_of`), since an unread roster is not an empty one.
+  Provisioning makes an Atom's channel, then records it as the Atom's: that
+  record goes through `archive::assign_channel`, which shares the archive's
+  lifecycle turn and refuses a path that is gone or archived, and the archive
+  checks the owner inside the same turn. So neither order leaves a live Atom
+  on its own archived channel; refused, provisioning tries the next name.
+- Every step is an event: `channel.archived` (with `purgeAt` and the counts),
+  `channel.restored`, `channel.deleted` (`reason`: `deleted` or `expired`).
+
+The API: `POST /api/board/channels/{archive,restore,delete}` with `{channel}`,
+`GET /api/board/channels?archived=true`, and `GET
+/api/board/channels/impact?channel=` for what the confirm lists. The CLI:
+`carbon board channels [--archived]`, `archive`, `restore`, `delete`
+(protocol v36).
+
 ## Reaching it from elsewhere
 
 The API is served on the server's own listener at `/api/board`, so it is
@@ -376,6 +482,9 @@ restart, a torn last line, a settlement cut at every byte (inside a character to
 between writes; a finished run whose claim ended publishing nothing; a stale
 Retry leaving a newer hold; and the renewal heartbeat ending on a canceled
 claim.
+`board::archive::tests` covers archiving (read-only, out of every list,
+claims released), restore, owner-only, Delete now, a file another channel
+carries, 30-day expiry, and a deletion cut short finished on the next open.
 `automations::tests` covers the queue and overflow, Stop against a crashed
 agent before and after a restart, a lost claim, and history keeping held
 runs.

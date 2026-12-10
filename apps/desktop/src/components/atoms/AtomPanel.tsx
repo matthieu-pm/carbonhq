@@ -7,7 +7,7 @@ import { HeaderIconButton } from "@/components/layout/IssueTabs";
 import AtomProfile, { type AtomProfileProps } from "./AtomProfile";
 import ConversationLibrary, { type LibrarySession } from "./ConversationLibrary";
 import { ScheduleFields } from "@/components/automations/AutomationEditor";
-import { BOARD_MESSAGE_OPTIONS, blankBoardTrigger, boardCadence, cadence, stamp, type BoardTrigger, type Schedule } from "@/components/automations/types";
+import { BOARD_MESSAGE_OPTIONS, blankBoardTrigger, boardCadence, cadence, pausedNote, stamp, type BoardTrigger, type Schedule } from "@/components/automations/types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -148,7 +148,7 @@ const lastRun = (last: NonNullable<Routine["last"]>) =>
 const cadenceLine = (r: Routine) =>
   r.board ? boardCadence(r.board) : cadence(r.schedule) + (r.check ? " · when the check changes" : "");
 const nextRunLine = (r: Routine) =>
-  !r.enabled ? "Paused" : r.board ? "On each matching message" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
+  !r.enabled ? r.pausedFor ? pausedNote(r.pausedFor.channel) : "Paused" : r.board ? "On each matching message" : r.nextRun ? stamp(r.nextRun, r.schedule.timezone) : "Finished";
 
 /** The Atom's channel, with who can read it as the board answers now, never assumed. */
 function ChannelLine({ channel, access }: { channel: string; access: ChannelAccess }) {
@@ -238,6 +238,15 @@ function Board({ atom, board, act }: { atom: Atom; board: NonNullable<Atom["boar
                   className="col-span-2 w-fit max-w-full gap-2.5 text-ui"
                 />
               )}
+            </div>
+          ))}
+          {board.unfollowed?.map(({ channel }) => (
+            <div key={`unfollowed:${channel}`} role="status" className="grid min-w-0 gap-1 text-ui text-muted-foreground">
+              <p className="min-w-0 @max-[18rem]:truncate" title={channel}>Stopped following {channel} when Board archived it.</p>
+              <div className="flex flex-wrap gap-1">
+                <Button variant="outline" size="xs" onClick={() => void run("atom_board_follow", { channel, follow: true })}>Follow again</Button>
+                <Button variant="ghost" size="xs" onClick={() => void run("atom_board_follow", { channel, follow: false })}>Dismiss</Button>
+              </div>
             </div>
           ))}
           <form

@@ -97,6 +97,19 @@ pub(crate) struct AtomBoard {
     /// and take everything.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     follow_from: BTreeMap<String, FollowFrom>,
+    /// Follows Board took away when it archived their channel. Each stays as a note
+    /// offering Follow again, until the user follows or unfollows that channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unfollowed: Vec<Unfollowed>,
+}
+
+/// A follow dropped because its channel was archived, with the mode to restore.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Unfollowed {
+    channel: String,
+    mode: BoardFollowMode,
+    at: Instant,
 }
 
 /// A point on Carbon Board's log: messages after `after` are new to a follow.
@@ -124,7 +137,7 @@ fn yes() -> bool {
 
 impl Default for AtomBoard {
     fn default() -> Self {
-        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_from: BTreeMap::new() }
+        Self { enabled: true, channel: None, on: None, follows: Vec::new(), follow_modes: BTreeMap::new(), follow_from: BTreeMap::new(), unfollowed: Vec::new() }
     }
 }
 
@@ -135,16 +148,29 @@ impl AtomBoard {
 
     fn set_follow(&mut self, channel: String, follow: bool) -> Result<()> {
         ensure!(self.channel.as_deref() != Some(channel.as_str()), "That is this Atom's own channel.");
+        // Either answer settles a follow archiving took away, so its note goes.
+        let dropped = self.unfollowed.iter().position(|u| u.channel == channel).map(|i| self.unfollowed.remove(i));
         if !follow {
             self.follows.retain(|c| c != &channel);
             self.follow_modes.remove(&channel);
             self.follow_from.remove(&channel);
         } else if self.follow_mode(&channel).is_none() {
             ensure!(self.follows.len() < 20, "An Atom follows 20 channels at most.");
-            self.follow_modes.insert(channel.clone(), BoardFollowMode::All);
+            self.follow_modes.insert(channel.clone(), dropped.map_or(BoardFollowMode::All, |u| u.mode));
             self.follows.push(channel);
         }
         Ok(())
+    }
+
+    /// Drops the follow of an archived `channel`, keeping a note to follow it again.
+    fn drop_archived(&mut self, channel: &str, at: Instant) -> bool {
+        let Some(mode) = self.follow_mode(channel) else { return false };
+        self.follows.retain(|c| c != channel);
+        self.follow_modes.remove(channel);
+        self.follow_from.remove(channel);
+        self.unfollowed.retain(|u| u.channel != channel);
+        self.unfollowed.push(Unfollowed { channel: channel.to_owned(), mode, at });
+        true
     }
 
     /// Marks where on the log the follow of `channel` began. Called as it is
@@ -174,11 +200,13 @@ impl AtomBoard {
     }
 
     /// A new Atom's Board side with the follows picked as it was made, each
-    /// saved through the panel's own follow and mode steps.
-    fn with_follows(follows: &[NewFollow]) -> Result<Self> {
+    /// saved through the panel's own follow and mode steps. `refuse` is the
+    /// panel's archived check: the picker's channel list can be stale.
+    fn with_follows(follows: &[NewFollow], refuse: impl Fn(&str) -> Result<()>) -> Result<Self> {
         let mut board = Self::default();
         for f in follows {
             let channel = board::normalize_channel(&f.channel)?;
+            refuse(&channel)?;
             board.set_follow(channel.clone(), true)?;
             board.follow_modes.insert(channel, f.mode);
         }
@@ -224,6 +252,9 @@ struct Routine {
     check_hash: Option<String>,
     #[serde(default)]
     last: Option<RoutineRun>,
+    /// The Board channel whose archiving paused it. Cleared by resuming or editing it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_for: Option<crate::automations::ChannelPause>,
 }
 
 /// Builds before the SHA-256 saved a number here. Anything but a string reads
@@ -259,6 +290,11 @@ enum Outcome {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct State {
     atoms: Vec<Atom>,
+    /// Own channels of deleted Atoms not yet archived, saved with the removal itself so
+    /// a stop, a Board not running or a failed write can't leave one live for good. The
+    /// Board sweep retries each, and no Atom is given one meanwhile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retiring: Vec<String>,
 }
 
 /// What the page draws per Atom: the record joined with what its folder says.
@@ -606,7 +642,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
     let name = name.trim();
     ensure!(!name.is_empty() && !name.chars().any(char::is_control), "Enter a name on one line.");
     validate_look(&look)?;
-    let board = AtomBoard::with_follows(follows)?;
+    let board = AtomBoard::with_follows(follows, crate::board::archive::refuse_archived)?;
     ensure!(
         crate::binpath::agent_available(harness).await,
         "{} isn't installed on this machine.",
@@ -625,6 +661,9 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         board,
     };
     service.update(|s| {
+        for channel in &atom.board.follows {
+            crate::board::archive::refuse_archived(channel)?;
+        }
         atom.name = unique_name(&s.atoms, name);
         let from = board::follow_point();
         for channel in atom.board.follows.clone() {
@@ -1099,25 +1138,171 @@ pub(crate) async fn set_look(id: String, look: String) -> Result<(), Fail> {
         .await?)
 }
 
-/// Deletes the Atom, its chat and its folder. Sessions it started stay.
+/// Deletes the Atom, its chat and its folder, and archives its Board channel,
+/// which then goes after 30 days like any other. Sessions it started stay.
 pub(crate) async fn delete(id: String) -> Result<(), Fail> {
     let service = service()?;
     let atom = service.atom(&id).await?;
     // First, or the delete takes every hidden session it started with it.
     store::detach_children(&atom.session_id).await?;
     session::manager().delete(&atom.session_id).await?;
-    service
-        .update(|s| {
-            s.atoms.retain(|a| a.id != id);
-            Ok(())
-        })
-        .await?;
-    let folder = service.folder(&atom.id);
+    remove_atom(service, crate::board::engine().as_deref(), &id).await?;
+    Ok(())
+}
+
+/// Takes the Atom off the roster and archives the channel its removed row held, in one
+/// lifecycle turn: a copy read earlier could name a channel provisioning has since
+/// moved, and a gap after the removal could let provisioning hand the channel to
+/// another Atom first. The folder and roster file are tidied after, so a failure there
+/// can't skip the archive.
+async fn remove_atom(service: &Service, engine: Option<&crate::board::engine::Engine>, id: &str) -> Result<()> {
+    let remove = service.update(|s| {
+        let at = s.atoms.iter().position(|a| a.id == id).context("That Atom no longer exists.")?;
+        let atom = s.atoms.remove(at);
+        let channel = board::channel_on(&subject(&atom, atom.name.clone()), board::ON).map(str::to_owned);
+        if let Some(channel) = &channel {
+            if !s.retiring.contains(channel) {
+                s.retiring.push(channel.clone());
+            }
+        }
+        Ok(channel)
+    });
+    crate::board::archive::retire_atom_channel(engine, remove).await?;
+    let folder = service.folder(id);
     if folder.starts_with(service.root()) {
         let _ = tokio::fs::remove_dir_all(folder).await;
     }
-    write_roster(service).await?;
-    Ok(())
+    write_roster(service).await
+}
+
+/// One Atom or routine named in a channel's delete confirm.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelRoutine {
+    pub atom_id: String,
+    pub atom_name: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// Who uses a Board channel: Atoms that follow it and Board-triggered routines
+/// on it, and those archiving took it from, still waiting on Follow again or Resume.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChannelUsers {
+    pub followers: Vec<board::Named>,
+    pub routines: Vec<ChannelRoutine>,
+    pub unfollowed: Vec<board::Named>,
+    pub paused_routines: Vec<ChannelRoutine>,
+}
+
+pub(crate) async fn channel_users(channel: &str) -> ChannelUsers {
+    let Ok(service) = service() else { return ChannelUsers::default() };
+    let atoms = service.state.lock().await.atoms.clone();
+    let mut out = ChannelUsers::default();
+    for atom in &atoms {
+        let (name, _) = read_identity(&service.folder(&atom.id), &atom.name).await;
+        let named = || board::Named { id: atom.id.clone(), name: name.clone() };
+        if atom.board.follow_mode(channel).is_some() {
+            out.followers.push(named());
+        }
+        if atom.board.unfollowed.iter().any(|u| u.channel == channel) {
+            out.unfollowed.push(named());
+        }
+        for r in atom.routines.iter().filter(|r| r.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+            let row = ChannelRoutine { atom_id: atom.id.clone(), atom_name: name.clone(), id: r.id.clone(), name: r.spec.name.clone() };
+            if r.enabled {
+                out.routines.push(row);
+            } else if r.paused_for.as_ref().is_some_and(|p| p.channel == channel) {
+                out.paused_routines.push(row);
+            }
+        }
+    }
+    out
+}
+
+/// Takes an archived channel out of every Atom's follows and pauses every routine
+/// it triggers, each with a note saying why. Answers what it changed.
+/// `still` is asked under the store's lock, right before anything changes: an archive
+/// that a Restore overtook changes nothing.
+pub(crate) async fn release_channel(channel: &str, still: &(dyn Fn() -> bool + Send + Sync)) -> Result<ChannelUsers> {
+    let service = loaded()?;
+    if !uses_channel(channel).await? {
+        return Ok(ChannelUsers::default());
+    }
+    let before = channel_users(channel).await;
+    let now = Utc::now();
+    let acted = service
+        .update(|s| {
+            if !still() {
+                return Ok(false);
+            }
+            for atom in &mut s.atoms {
+                atom.board.drop_archived(channel, now);
+                for r in atom.routines.iter_mut().filter(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel)) {
+                    r.enabled = false;
+                    r.paused_for = Some(crate::automations::ChannelPause { channel: channel.to_owned(), at: now });
+                }
+            }
+            Ok(true)
+        })
+        .await?;
+    if !acted {
+        return Ok(ChannelUsers::default());
+    }
+    board::reconcile();
+    Ok(ChannelUsers { unfollowed: before.followers, paused_routines: before.routines, ..Default::default() })
+}
+
+/// Whether any Atom follows `channel` or runs a routine on it, from memory alone.
+/// Whether an Atom follows `channel` or a routine runs on it. An error, never `false`,
+/// while the Atoms store hasn't loaded: archived channels wait on this answer before
+/// they may go, and an unread `atoms.json` can still hold follows of one.
+pub(crate) async fn uses_channel(channel: &str) -> Result<bool> {
+    let service = loaded()?;
+    Ok(service.state.lock().await.atoms.iter().any(|a| {
+        a.board.follow_mode(channel).is_some() || a.routines.iter().any(|r| r.enabled && r.spec.board.as_ref().is_some_and(|t| t.channel == channel))
+    }))
+}
+
+fn loaded() -> Result<&'static Service> {
+    SERVICE.get().context("Atoms haven't loaded yet, or couldn't start")
+}
+
+/// Own channels of deleted Atoms still waiting to be archived. An error while the store
+/// hasn't loaded, since an unread list may hold some.
+pub(crate) async fn retiring_channels() -> Result<Vec<String>> {
+    Ok(loaded()?.state.lock().await.retiring.clone())
+}
+
+/// Drops `channel` from the retirements once it is archived or gone.
+pub(crate) async fn retired(channel: &str) -> Result<()> {
+    let service = loaded()?;
+    if !service.state.lock().await.retiring.iter().any(|c| c == channel) {
+        return Ok(());
+    }
+    service
+        .update(|s| {
+            s.retiring.retain(|c| c != channel);
+            Ok(())
+        })
+        .await
+}
+
+/// Drops notes about a channel removed for good: there is nothing left to follow again.
+pub(crate) async fn forget_channel(channel: &str) -> Result<()> {
+    let Ok(service) = service() else { return Ok(()) };
+    if channel_users(channel).await.unfollowed.is_empty() {
+        return Ok(());
+    }
+    service
+        .update(|s| {
+            for atom in &mut s.atoms {
+                atom.board.unfollowed.retain(|u| u.channel != channel);
+            }
+            Ok(())
+        })
+        .await
 }
 
 /// Starts a new chat for the Atom, optionally on another agent. Its folder,
@@ -1281,8 +1466,19 @@ pub(crate) async fn write_memory(
     Ok(())
 }
 
+/// The archived-channel check a store write runs under its own lock: one run before
+/// the lock lets a save queued behind an archive land after the archive's pass found
+/// nothing to stop.
+type Refuse<'a> = &'a (dyn Fn(&str) -> Result<()> + Send + Sync);
+
 /// Adds a routine, or replaces one's spec keeping its check baseline.
-pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: RoutineSpec) -> Result<String, Fail> {
+pub(crate) async fn save_routine(atom: String, id: Option<String>, spec: RoutineSpec) -> Result<String, Fail> {
+    let saved = save_routine_in(service()?, &crate::board::archive::refuse_archived, atom, id, spec).await?;
+    board::reconcile();
+    Ok(saved)
+}
+
+async fn save_routine_in(service: &Service, refuse: Refuse<'_>, atom: String, id: Option<String>, mut spec: RoutineSpec) -> Result<String, Fail> {
     if spec.name.trim().is_empty() || spec.prompt.trim().is_empty() {
         return Err(anyhow!("Enter a name and a prompt.").into());
     }
@@ -1298,8 +1494,11 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
         }
         None => Some(spec.schedule.preview(now)?),
     };
-    let saved = service()?
+    Ok(service
         .update(|s| {
+            if let Some(trigger) = &spec.board {
+                refuse(&trigger.channel)?;
+            }
             let a = atom_mut(s, &atom)?;
             if let Some(id) = id {
                 let r = a
@@ -1314,6 +1513,7 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
                     r.next_run = next;
                 }
                 r.spec = spec;
+                r.paused_for = None;
                 return Ok(id);
             }
             let id = Uuid::now_v7().to_string();
@@ -1324,12 +1524,11 @@ pub(crate) async fn save_routine(atom: String, id: Option<String>, mut spec: Rou
                 next_run: next,
                 check_hash: None,
                 last: None,
+                paused_for: None,
             });
             Ok(id)
         })
-        .await?;
-    board::reconcile();
-    Ok(saved)
+        .await?)
 }
 
 pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> Result<(), Fail> {
@@ -1339,6 +1538,12 @@ pub(crate) async fn enable_routine(atom: String, id: String, enabled: bool) -> R
             let r = routine_mut(s, &atom, &id)?;
             if enabled && !r.enabled && r.spec.board.is_none() {
                 r.next_run = r.spec.schedule.next(now)?;
+            }
+            if enabled {
+                if let Some(trigger) = &r.spec.board {
+                    crate::board::archive::refuse_archived(&trigger.channel)?;
+                }
+                r.paused_for = None;
             }
             r.enabled = enabled;
             Ok(())
@@ -1377,9 +1582,18 @@ pub(crate) async fn board_enable(id: String, enabled: bool) -> Result<(), Fail> 
 
 /// Adds or removes a channel whose messages can wake the Atom.
 pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> Result<(), Fail> {
+    follow_in(service()?, &crate::board::archive::refuse_archived, id, channel, follow).await?;
+    board::reconcile();
+    Ok(())
+}
+
+async fn follow_in(service: &Service, refuse: Refuse<'_>, id: String, channel: String, follow: bool) -> Result<(), Fail> {
     let channel = board::normalize_channel(&channel)?;
-    service()?
+    service
         .update(|s| {
+            if follow {
+                refuse(&channel)?;
+            }
             let atom = &mut atom_mut(s, &id)?.board;
             let new = follow && atom.follow_mode(&channel).is_none();
             atom.set_follow(channel.clone(), follow)?;
@@ -1389,7 +1603,6 @@ pub(crate) async fn board_follow(id: String, channel: String, follow: bool) -> R
             Ok(())
         })
         .await?;
-    board::reconcile();
     Ok(())
 }
 
@@ -1503,6 +1716,7 @@ mod tests {
                     .unwrap()
                 })
                 .collect(),
+            retiring: Vec::new(),
         }
     }
 
@@ -1538,7 +1752,7 @@ mod tests {
             { "channel": "ops", "mode": "all" },
         ]))
         .unwrap();
-        let board = AtomBoard::with_follows(&picked).unwrap();
+        let board = AtomBoard::with_follows(&picked, open).unwrap();
         let mut by_panel = AtomBoard::default();
         for (channel, mode) in [("dev", BoardFollowMode::Mentions), ("deploys", BoardFollowMode::Thread), ("ops", BoardFollowMode::All)] {
             by_panel.set_follow(channel.into(), true).unwrap();
@@ -1547,15 +1761,104 @@ mod tests {
         assert_eq!(serde_json::to_value(&board).unwrap(), serde_json::to_value(&by_panel).unwrap());
         assert!(board.enabled, "a new Atom still wakes on Board");
         assert_eq!(board.channel, None, "its own channel is made by reconcile, never picked");
-        assert_eq!(AtomBoard::with_follows(&[]).unwrap().follows, Vec::<String>::new());
+        assert_eq!(AtomBoard::with_follows(&[], open).unwrap().follows, Vec::<String>::new());
         let doubled: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
             { "channel": "dev", "mode": "all" }, { "channel": "dev", "mode": "thread" },
         ]))
         .unwrap();
-        let board = AtomBoard::with_follows(&doubled).unwrap();
+        let board = AtomBoard::with_follows(&doubled, open).unwrap();
         assert_eq!((board.follows.len(), board.follow_mode("dev")), (1, Some(BoardFollowMode::Thread)));
         let bad: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "", "mode": "all" }])).unwrap();
-        assert!(AtomBoard::with_follows(&bad).is_err());
+        assert!(AtomBoard::with_follows(&bad, open).is_err());
+    }
+
+    fn open(_: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// The archived check against a scratch board, for the store writes below.
+    fn refusing(engine: std::sync::Arc<crate::board::engine::Engine>) -> Refuse<'static> {
+        Box::leak(Box::new(move |c: &str| crate::board::archive::refuse_archived_in(Some(&engine), c)))
+    }
+
+    fn store(state: State) -> &'static Service {
+        let home = std::env::temp_dir().join(format!("carbon-atoms-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&home).unwrap();
+        Box::leak(Box::new(Service { home, state: Mutex::new(state), sink: Sink::new(|_, _| {}), running: Default::default() }))
+    }
+
+    #[tokio::test]
+    async fn a_roster_file_that_wont_write_after_a_removal_still_leaves_the_channel_archived() {
+        let b = crate::board::scratch::open();
+        b.say("atoms/nova", "hi");
+        let mut state = roster(&[("nova", false)]);
+        state.atoms[0].board.channel = Some("atoms/nova".into());
+        state.atoms[0].board.on = Some(board::ON.into());
+        let service = store(state);
+        // A directory where roster.md goes, so its write fails.
+        std::fs::create_dir_all(service.root().join("roster.md")).unwrap();
+        assert!(remove_atom(service, Some(&b.engine), "nova").await.is_err(), "the refresh still reports its failure");
+        let state = service.state.lock().await.clone();
+        assert!(state.atoms.is_empty());
+        assert_eq!(state.retiring, ["atoms/nova"], "saved with the removal itself");
+        assert!(crate::board::archive::refuse_archived_in(Some(&b.engine), "atoms/nova").is_err(), "the removal had landed, and its channel with it");
+    }
+
+    /// A follow and a routine save queued on the store while the channel is archived and
+    /// the archive's pass reads the store and finds nothing to stop. Checked before the
+    /// lock, both landed after it and left an archived channel with dependents nothing
+    /// would ever stop.
+    #[tokio::test]
+    async fn saves_queued_behind_an_archive_are_refused_under_the_store_lock() {
+        let b = crate::board::scratch::open();
+        b.say("dev", "hi");
+        let refuse = refusing(b.engine.clone());
+        let service = store(roster(&[("nova", false)]));
+        let routine = || -> RoutineSpec {
+            serde_json::from_value(serde_json::json!({
+                "name": "Triage", "prompt": "Look at it",
+                "schedule": { "frequency": "interval", "timezone": "UTC", "time": "00:00:00", "date": null, "weekday": null, "every": 5 },
+                "board": { "channel": "dev" },
+            }))
+            .unwrap()
+        };
+
+        let held = service.state.lock().await;
+        let follow = tokio::spawn(follow_in(service, refuse, "nova".into(), "dev".into(), true));
+        let save = tokio::spawn(save_routine_in(service, refuse, "nova".into(), None, routine()));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        b.engine.archive_channel(&b.user(), "dev").unwrap();
+        assert!(held.atoms[0].board.follow_mode("dev").is_none() && held.atoms[0].routines.is_empty(), "the pass finds nothing to stop");
+        drop(held);
+        assert!(format!("{:?}", follow.await.unwrap().unwrap_err()).contains("archived on Board"));
+        assert!(format!("{:?}", save.await.unwrap().unwrap_err()).contains("archived on Board"));
+        let state = service.state.lock().await.clone();
+        assert!(state.atoms[0].board.follow_mode("dev").is_none() && state.atoms[0].routines.is_empty(), "nothing slipped in behind it");
+
+        b.engine.restore_channel(&b.user(), "dev").unwrap();
+        follow_in(service, refuse, "nova".into(), "dev".into(), true).await.unwrap();
+        save_routine_in(service, refuse, "nova".into(), None, routine()).await.unwrap();
+    }
+
+    #[test]
+    fn a_new_atom_cannot_follow_a_channel_archived_after_the_picker_listed_it() {
+        let b = crate::board::scratch::open();
+        b.say("old", "Release notes");
+        b.say("live", "Still here");
+        b.engine.archive_channel(&b.user(), "old").unwrap();
+        let refuse = |c: &str| crate::board::archive::refuse_archived_in(Some(&b.engine), c);
+        let picked: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
+            { "channel": "live", "mode": "all" }, { "channel": "old/", "mode": "mentions" },
+        ]))
+        .unwrap();
+        let refused = AtomBoard::with_follows(&picked, refuse).unwrap_err().to_string();
+        assert_eq!(refused, "old is archived on Board. Restore it first.");
+        let live: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "live", "mode": "all" }])).unwrap();
+        assert_eq!(AtomBoard::with_follows(&live, refuse).unwrap().follows, ["live"]);
+        b.engine.restore_channel(&b.user(), "old").unwrap();
+        assert_eq!(AtomBoard::with_follows(&picked, refuse).unwrap().follows, ["live", "old"], "restored, it can be followed again");
     }
 
     #[test]
@@ -1564,7 +1867,7 @@ mod tests {
             { "channel": "atoms/buildie", "mode": "all" }, { "channel": "dev", "mode": "all" },
         ]))
         .unwrap();
-        let mut board = AtomBoard::with_follows(&picked).unwrap();
+        let mut board = AtomBoard::with_follows(&picked, open).unwrap();
         board.take_channel("atoms/buildie", "carbon-board");
         assert_eq!(board.follows, vec!["dev".to_owned()]);
         assert_eq!(board.follow_mode("atoms/buildie"), None);

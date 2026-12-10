@@ -23,6 +23,7 @@ import AutomationEditor from "./AutomationEditor";
 import {
   boardCadence,
   cadence,
+  pausedNote,
   QUEUE_CAP,
   stamp,
   stances,
@@ -63,7 +64,7 @@ function boardNow(a: Automation) {
   const live = a.live;
   const queued = a.board?.queue.length ?? 0;
   const waiting = queued ? ` · ${queued} waiting` : "";
-  if (!a.enabled) return "Paused";
+  if (!a.enabled) return a.pausedFor ? pausedNote(a.pausedFor.channel) : "Paused";
   switch (live?.state) {
     case "following":
       return `Listening on ${board.channel}${waiting}`;

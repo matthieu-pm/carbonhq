@@ -4,10 +4,11 @@ import { X } from "lucide-react";
 import type { Atom } from "@/components/atoms/types";
 import type { ChannelReaders } from "@/components/automations/BoardFields";
 import { HeaderIconButton } from "@/components/layout/IssueTabs";
-import { useBoardFeed, useBoardThread } from "@/hooks/useBoard";
+import { useBoardChannelImpact, useBoardFeed, useBoardThread } from "@/hooks/useBoard";
 import type { BoardChannel as Channel, BoardFeed, BoardPost } from "@/lib/board/types";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import type { AgentEvent } from "@/types/events";
+import { ArchivedBar, DeleteChannelDialog, DeleteNowDialog, RestoredNotes } from "./BoardChannelDelete";
 import { BoardChannelView } from "./BoardChannelView";
 import type { BoardMention } from "./BoardComposer";
 import { BoardPostingNotice } from "./BoardPostingNotice";
@@ -15,8 +16,10 @@ import type { BoardLink } from "./BoardPostRow";
 import { BoardThreadPane } from "./BoardThreadPane";
 import { BoardState } from "./BoardState";
 
-export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRefreshOverview, onTask }: {
+export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRefreshOverview, onTask, onGone }: {
   channel: Channel;
+  /** After Delete now, when there is no channel left to show. */
+  onGone: () => void;
   threadId?: string;
   onThread: (id?: string) => void;
   atoms: readonly Atom[];
@@ -62,6 +65,16 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
   }, [sessions]);
   const feed = useBoardFeed(path);
   const thread = useBoardThread(threadId);
+  const impact = useBoardChannelImpact(path);
+  const reconcile = impact.data?.reconcile;
+  // The server's sweep retries every 5s; read its progress at the same pace until it is done.
+  useEffect(() => {
+    if (!reconcile) return;
+    const timer = setInterval(() => impact.refresh(), 5000);
+    return () => clearInterval(timer);
+  }, [reconcile?.state, impact.refresh]);
+  const [deleting, setDeleting] = useState<"archive" | "now">();
+  const archived = channel.archived;
 
   useEffect(() => {
     if (!threadId || !channel.shared) return;
@@ -146,6 +159,7 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
       }} />
     : undefined;
   const threadPane = threadId && (thread.data ? <BoardThreadPane thread={thread.data} mentions={mentions} onClose={closeThread}
+    disabled={Boolean(channel.archived)} archived={Boolean(channel.archived)}
     postingNotice={postingNotice}
     onLink={onLink} onReact={onReact} error={thread.error} onRetry={thread.refresh} mentionRequest={mentionRequest?.postId === threadId ? mentionRequest : undefined} onReply={async (text, alsoPost, attachments) => {
       await invoke<BoardPost>("board_reply", { id: threadId, text, alsoPost, attachments }, LOCAL);
@@ -157,7 +171,32 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
       {thread.error ? <BoardState kind="error" detail={thread.error} onRetry={thread.refresh} /> : <BoardState kind="loading" title="Thread" />}
     </section>);
 
+  const lifecycle = async (command: string) => {
+    await invoke(command, { path }, LOCAL);
+    onRefreshOverview();
+    impact.refresh();
+  };
+  const dialog = deleting === "archive" ? <DeleteChannelDialog path={path} impact={impact.data} error={impact.error}
+      onClose={() => setDeleting(undefined)} onConfirm={async () => {
+        await lifecycle("board_archive_channel");
+        setDeleting(undefined);
+      }} />
+    : deleting === "now" ? <DeleteNowDialog path={path} impact={impact.data} onClose={() => setDeleting(undefined)}
+      onConfirm={async () => {
+        await invoke("board_delete_channel", { path }, LOCAL);
+        setDeleting(undefined);
+        onRefreshOverview();
+        onGone();
+      }} />
+    : null;
+  const notes = !archived && impact.data && <RestoredNotes impact={impact.data} act={async (command, args) => {
+    await invoke(command, args, LOCAL);
+    impact.refresh();
+    onRefreshOverview();
+  }} />;
+
   return <>
+    {dialog}
     {(readError || feed.error) && <div role="alert" className="flex items-center justify-between gap-2 px-4 py-1 text-xs text-destructive">
       {readError || feed.error}
       <button type="button" className="underline" onClick={() => {
@@ -168,6 +207,10 @@ export function BoardChannel({ channel, atoms, threadId, onThread, onLink, onRef
       }}>Retry</button>
     </div>}
     <BoardChannelView channel={channel} posts={posts} mentions={mentions} firstUnread={unread?.first}
+      disabled={Boolean(archived)} notes={notes || undefined}
+      onDelete={channel.atomId || archived ? undefined : () => setDeleting("archive")}
+      footer={archived && <ArchivedBar purgeAt={archived.purgeAt} reconcile={reconcile} onRestore={() => lifecycle("board_restore_channel")}
+        onDeleteNow={() => setDeleting("now")} />}
       thread={threadPane} threadId={threadId} wakes={wakes} onOpenThread={(id) => { setMentionRequest(undefined); onThread(id); }}
       onWake={(id) => { setMentionRequest({ postId: id }); onThread(id); }} onLoadOlder={loadOlder}
       onPost={async (text, labels, attachments) => {

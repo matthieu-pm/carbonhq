@@ -24,7 +24,12 @@ export type Routine = RoutineSpec & {
   enabled: boolean;
   nextRun: string | null;
   last: RoutineRun | null;
+  /** The Board channel whose archiving paused it, until it is resumed or edited. */
+  pausedFor?: ChannelPause | null;
 };
+
+/** Why an automation or routine stopped: its Board channel was archived. */
+export type ChannelPause = { channel: string; at: string };
 
 export type Atom = {
   id: string;
@@ -53,6 +58,8 @@ export type AtomBoard = {
   others?: string[] | null;
   follows: string[];
   followModes?: Partial<Record<string, BoardFollowMode>>;
+  /** Follows Board dropped when it archived their channel, each offering Follow again. */
+  unfollowed?: { channel: string; mode: BoardFollowMode; at: string }[];
   /** What it posts as. */
   profile: string;
   /** How to mention it: `@<user>/<profile>`. */
