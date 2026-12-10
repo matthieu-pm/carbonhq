@@ -18,10 +18,11 @@ pub(super) struct Order {
 }
 
 impl Order {
-    pub(super) fn load(engine: &Engine) -> Answer<Self> {
+    /// The saved order, or `None` when nothing was ever moved.
+    pub(super) fn load(engine: &Engine) -> Answer<Option<Self>> {
         match std::fs::read(engine.dir.join("order.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(BoardError::io),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(BoardError::io),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(BoardError::io(error)),
         }
     }
@@ -40,18 +41,20 @@ impl Order {
 }
 
 /// The sidebar's order: Atom channels last, and among the rest the placed ones in their
-/// saved order, then the others. Before anything is placed the others keep path order;
-/// after, they are channels made or restored since, so they go oldest first and a new
-/// one lands last. Archived channels are listed apart, keep no place and sort by path.
+/// saved order, then the others. With no saved order the others keep path order, a
+/// restored one after them. Once an order is saved, every other channel was made or
+/// restored since, even where none of its places is left, so they go oldest first and a
+/// new one lands last. Archived channels are listed apart, keep no place and sort by path.
 pub(super) struct Sidebar<'a> {
     state: &'a State,
+    saved: bool,
     ranks: HashMap<&'a str, usize>,
 }
 
 impl<'a> Sidebar<'a> {
-    pub(super) fn new(state: &'a State, order: &'a Order) -> Self {
-        let ranks = order.placed(state).enumerate().map(|(rank, path)| (path.as_str(), rank)).collect();
-        Self { state, ranks }
+    pub(super) fn new(state: &'a State, order: Option<&'a Order>) -> Self {
+        let ranks = order.into_iter().flat_map(|o| o.placed(state)).enumerate().map(|(rank, path)| (path.as_str(), rank)).collect();
+        Self { state, saved: order.is_some(), ranks }
     }
 
     pub(super) fn key<'p>(&self, path: &'p str, atom: bool) -> (bool, usize, u64, &'p str) {
@@ -60,8 +63,8 @@ impl<'a> Sidebar<'a> {
             return (atom, usize::MAX, 0, path);
         }
         let rank = self.ranks.get(path).copied().unwrap_or(usize::MAX);
-        let since = if self.ranks.is_empty() { 0 } else { channel.map_or(0, |c| c.since) };
-        (false, rank, since, path)
+        let after = channel.map_or(0, |c| if self.saved { c.since } else { c.restored });
+        (false, rank, after, path)
     }
 
     fn placed(&self, path: &str) -> bool {
@@ -88,7 +91,7 @@ impl Engine {
         }
         let movable = |p: &str| state.channels.get(p).is_some_and(|c| c.archived.is_none()) && !atom_channels.contains(p);
         let saved = Order::load(self)?;
-        let sidebar = Sidebar::new(&state, &saved);
+        let sidebar = Sidebar::new(&state, saved.as_ref());
         // Every channel is placed from now on, so the list never again depends on path order.
         let mut unplaced: Vec<&str> = state
             .channels
@@ -97,7 +100,7 @@ impl Engine {
             .filter(|p| movable(p) && !sidebar.placed(p))
             .collect();
         unplaced.sort_by_key(|p| sidebar.key(p, false));
-        let mut channels: Vec<String> = saved.placed(&state).filter(|p| movable(p)).cloned().chain(unplaced.into_iter().map(str::to_owned)).collect();
+        let mut channels: Vec<String> = saved.iter().flat_map(|o| o.placed(&state)).filter(|p| movable(p)).cloned().chain(unplaced.into_iter().map(str::to_owned)).collect();
         channels.retain(|p| p != path);
         let at = before
             .filter(|b| movable(b))
@@ -124,7 +127,7 @@ mod tests {
     fn listed(engine: &Engine, atoms: &HashSet<&str>) -> Vec<String> {
         let state = engine.lock();
         let saved = Order::load(engine).unwrap();
-        let sidebar = Sidebar::new(&state, &saved);
+        let sidebar = Sidebar::new(&state, saved.as_ref());
         let mut paths: Vec<&str> = state.channels.keys().map(String::as_str).filter(|p| !state.archived(p)).collect();
         paths.sort_by_key(|p| sidebar.key(p, atoms.contains(p)));
         paths.into_iter().map(str::to_owned).collect()
@@ -228,7 +231,24 @@ mod tests {
         assert_eq!(saved(&board), ["delta", "bravo", "alpha", "charlie"]);
     }
 
+    #[test]
+    fn a_restore_lands_last_with_every_saved_place_gone_or_none_saved() {
+        let board = board_with(&["alpha", "bravo"]);
+        moved(&board, "alpha", None);
+        board.engine.archive_channel(&board.user(), "alpha").unwrap();
+        board.engine.archive_channel(&board.user(), "bravo").unwrap();
+        board.say("zulu", "new");
+        board.engine.restore_channel(&board.user(), "alpha").unwrap();
+        assert_eq!(order(&board.engine), ["zulu", "alpha"], "a saved order with no place left still puts the restore last");
+
+        let fresh = board_with(&["alpha", "bravo", "charlie"]);
+        fresh.engine.archive_channel(&fresh.user(), "alpha").unwrap();
+        fresh.engine.restore_channel(&fresh.user(), "alpha").unwrap();
+        fresh.say("zulu", "new");
+        assert_eq!(order(&fresh.engine), ["bravo", "charlie", "zulu", "alpha"], "never moved: path order, the restore after it");
+    }
+
     fn saved(board: &scratch::Scratch) -> Vec<String> {
-        Order::load(&board.engine).unwrap().channels
+        Order::load(&board.engine).unwrap().unwrap().channels
     }
 }

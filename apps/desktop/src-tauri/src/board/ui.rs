@@ -210,7 +210,7 @@ struct View<'a> {
     engine: &'a Engine,
     state: &'a State,
     read: Read,
-    order: super::order::Order,
+    order: Option<super::order::Order>,
     metadata: &'a Metadata,
     runs: HashMap<u64, Vec<&'a BoardRun>>,
     dependents: HashMap<u64, Vec<u64>>,
@@ -592,7 +592,7 @@ impl<'a> View<'a> {
                 )
             })
             .collect();
-        let sidebar = super::order::Sidebar::new(self.state, &self.order);
+        let sidebar = super::order::Sidebar::new(self.state, self.order.as_ref());
         channels.sort_by_key(|channel| sidebar.key(channel.path, channel.atom_id.is_some()));
         let mut inbox = 0;
         let mut threads = 0;

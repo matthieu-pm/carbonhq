@@ -229,6 +229,9 @@ pub struct Channel {
     /// The index of the event that last made, archived or restored it. A sidebar order saved
     /// before then no longer places it, so it lands last (`order.rs`).
     pub since: u64,
+    /// The index of its last restore, or 0. Before any saved order, a restored channel
+    /// still lands last.
+    pub restored: u64,
     pub last_index: u64,
     pub messages: u64,
     pub threads: u64,
@@ -422,6 +425,7 @@ impl State {
                 if let Some(c) = self.channels.get_mut(p["channel"].as_str().unwrap_or_default()) {
                     c.archived = None;
                     c.since = index;
+                    c.restored = index;
                 }
             }
             "channel.deleted" => {

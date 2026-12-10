@@ -349,8 +349,9 @@ channel paths, written under the board's lock by `board_channel_move { path,
 before }`, which answers the new overview. A move names its place by a
 neighbour, as an Atom's does, so two clients' moves both land; an anchor that is
 gone, archived or an Atom's channel means last. A move saves every channel in
-the sidebar, so one made later is unplaced and lands last, oldest first. Before
-any move, the list keeps path order. Atom channels stay after the rest and never
+the sidebar, so one made later is unplaced and lands last, oldest first, even
+once archiving has emptied the saved order. Before any move, the list keeps path
+order, with restored channels after it. Atom channels stay after the rest and never
 move; an Atom profile is refused with 403.
 
 - **Archived channels keep no place.** Archiving drops a channel from the order,
