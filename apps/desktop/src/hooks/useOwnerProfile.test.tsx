@@ -192,3 +192,32 @@ it("fails a save only when an old server leaves a full cache as the one copy", a
     full.mockRestore();
   }
 });
+
+/** A server whose adopt fails with `refusal`, and whose read answers "Actual server". */
+function refusingAdopt(refusal: string) {
+  vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+    if (cmd === "board_owner_profile_adopt") throw new Error(refusal);
+    if (cmd === "board_owner_profile") return profile("Actual server");
+    throw new Error(cmd);
+  }) as never);
+  localStorage.setItem("carbon.user-profile", JSON.stringify({ name: "Old local", avatar: "data:image/png;base64,iVBORw0KGgo=" }));
+}
+const offers = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "board_owner_profile_adopt");
+
+it("shows the server's profile when it refuses this device's offer, and never offers it again", async () => {
+  refusingAdopt("avatar: not a PNG image");
+  await act(async () => root.render(<Probe />));
+  expect(container.textContent).toBe("Actual server");
+  expect(readUserProfile().name).toBe("Actual server");
+  await profileChanged();
+  expect(offers()).toHaveLength(1);
+});
+
+it("shows the server's profile when it cannot take an offer yet, keeping the offer for later", async () => {
+  refusingAdopt("unknown command: board_owner_profile_adopt");
+  await act(async () => root.render(<Probe />));
+  expect(container.textContent).toBe("Actual server");
+  expect(readUserProfile().name).toBe("Old local");
+  await profileChanged();
+  expect(offers()).toHaveLength(2);
+});

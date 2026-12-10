@@ -59,14 +59,26 @@ export async function adoptOwnerProfile(profile: UserProfile): Promise<boolean> 
   return reply?.adopted === true;
 }
 
+/// The server refused the profile itself: every such refusal names the field.
+const refusedProfile = (reason: unknown) => /\b(name|avatar): /.test(String(reason));
+
 /// A first read of the server's profile. A device holding a profile offers it
 /// first through adopt, so a migration can never overwrite a newer save from
-/// another client or bring back a profile cleared there. The answer is then
-/// read back raw: adopt's `owner` is the overview's, whose name falls back to
-/// the login and would be cached as a name nobody chose. Writes no cache: the
-/// caller decides whether the answer is still current.
-export async function syncOwnerProfile(): Promise<UserProfile> {
+/// another client or bring back a profile cleared there. The answer is always
+/// read back raw, offer or not: adopt's `owner` is the overview's, whose name
+/// falls back to the login, and a failed offer must not hide the server's
+/// profile. `offered` is false only where offering again could still work, so
+/// a profile the server refused as invalid is never offered twice. Writes no
+/// cache: the caller decides whether the answer is still current.
+export async function syncOwnerProfile(): Promise<{ profile: UserProfile; offered: boolean }> {
   const cached = readUserProfile();
-  if (!isEmptyProfile(cached)) await adoptOwnerProfile(cached);
-  return fetchOwnerProfile();
+  let offered = true;
+  if (!isEmptyProfile(cached)) {
+    try {
+      await adoptOwnerProfile(cached);
+    } catch (reason) {
+      offered = refusedProfile(reason);
+    }
+  }
+  return { profile: await fetchOwnerProfile(), offered };
 }

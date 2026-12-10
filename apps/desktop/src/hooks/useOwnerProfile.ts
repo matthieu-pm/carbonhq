@@ -23,9 +23,11 @@ export function useOwnerProfile() {
   const refresh = useRef<() => void>(() => {});
 
   // The cache and what is on screen move together, or a discarded answer
-  // leaves the next launch drawing a profile the rail never showed.
-  const accept = useCallback((next: UserProfile) => {
-    saveUserProfile(next);
+  // leaves the next launch drawing a profile the rail never showed. The one
+  // exception is a profile the server could not take yet: the cache keeps it
+  // so the next load can offer it again.
+  const accept = useCallback((next: UserProfile, cache = true) => {
+    if (cache) saveUserProfile(next);
     setProfile((shown) => sameProfile(shown, next) ? shown : next);
   }, []);
 
@@ -38,10 +40,13 @@ export function useOwnerProfile() {
       }
       const read = ++latestRead.current;
       const epoch = saveEpoch.current;
-      (synced.current ? fetchOwnerProfile() : syncOwnerProfile()).then((server) => {
-        synced.current = true;
+      const answer = synced.current
+        ? fetchOwnerProfile().then((profile) => ({ profile, offered: true }))
+        : syncOwnerProfile();
+      answer.then(({ profile: server, offered }) => {
+        synced.current = offered;
         if (!active || read !== latestRead.current) return;
-        if (epoch === saveEpoch.current) accept(server);
+        if (epoch === saveEpoch.current) accept(server, offered);
         else load();
       }, () => {});
     };
