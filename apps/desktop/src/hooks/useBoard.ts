@@ -144,33 +144,40 @@ export function useBoardOverview() {
   // The last overview the server answered, and the moves sent since, oldest
   // first. What draws is always the one replayed over the other, so a refused
   // move drops out of the replay rather than being undone against neighbours
-  // another pending move has already shifted.
-  const confirmed = useRef<BoardOverview | undefined>(undefined);
-  const pending = useRef<{ move: ChannelMove }[]>([]);
+  // another pending move has already shifted. Moves are numbered as sent: the
+  // server applies them in that order, so an answer is newer than the
+  // confirmed one only if its move was sent later, and it already holds every
+  // move sent before it.
+  const confirmed = useRef<{ overview: BoardOverview; seq: number } | undefined>(undefined);
+  const pending = useRef<{ move: ChannelMove; seq: number }[]>([]);
+  const sent = useRef(0);
 
   /// Draws the move at once, then sends it. A refusal leaves the moves still
   /// in flight drawn over the last confirmed order, and rejects with the
   /// server's reason.
   const move = useCallback(async (next: ChannelMove) => {
     const redraw = () => {
-      const base = confirmed.current;
+      const base = confirmed.current?.overview;
       if (!base) return;
       const channels = pending.current.reduce((list, { move: m }) => [...applyChannelMove(list, m)], base.channels);
       const drawn = { ...base, channels };
       shown.current = drawn;
       replace(() => drawn);
     };
+    const seq = ++sent.current;
     // With nothing pending, what shows is what the server last said.
-    if (!pending.current.length) confirmed.current = shown.current;
-    const entry = { move: next };
-    pending.current.push(entry);
+    if (!pending.current.length && shown.current) confirmed.current = { overview: shown.current, seq: seq - 1 };
+    pending.current.push({ move: next, seq });
     const release = hold();
     redraw();
-    const settle = () => { pending.current = pending.current.filter((e) => e !== entry); };
+    const settle = () => { pending.current = pending.current.filter((e) => e.seq !== seq); };
     try {
       const overview = await boardChannelMove(next);
       settle();
-      confirmed.current = overview;
+      if (seq > (confirmed.current?.seq ?? 0)) {
+        confirmed.current = { overview, seq };
+        pending.current = pending.current.filter((e) => e.seq > seq);
+      }
       redraw();
       release();
       return overview;

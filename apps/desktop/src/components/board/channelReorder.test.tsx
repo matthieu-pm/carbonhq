@@ -250,11 +250,21 @@ describe("a drag's end", () => {
 
   it("clears the gesture when the sidebar unmounts mid-drag", async () => {
     await carry();
-    await act(async () => root.render(<div />));
+    expect(document.body.classList.contains("session-drag")).toBe(true);
+    const frames = vi.spyOn(window, "requestAnimationFrame");
+    await act(async () => root.render(null));
     expect(document.querySelector(".board-drag-ghost")).toBeNull();
+    expect(document.body.classList.contains("session-drag")).toBe(false);
+    // Nothing is left listening or scrolling: the edge-scroll loop stops and a
+    // later pointer event neither restarts the drag nor drops.
+    frames.mockClear();
+    await act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+    expect(frames).not.toHaveBeenCalled();
+    await pointer("pointermove", 50, 80);
     expect(document.body.classList.contains("session-drag")).toBe(false);
     await pointer("pointerup", 50, 70);
     expect(moves).toEqual([]);
+    frames.mockRestore();
   });
 });
 
@@ -312,6 +322,28 @@ describe("overlapping moves", () => {
     await answer({ path: "b", before: "a" });
     await settle();
     expect(shown()).toBe("c d b a");
+  });
+
+  it("never lets an older move's late answer replace a newer one", async () => {
+    // The server applies each move as it arrives; only the answers come back late.
+    const replies: (() => void)[] = [];
+    vi.mocked(invoke).mockImplementation((async (command: string, args?: unknown) => {
+      if (command === "board_overview") return overviewOf(server);
+      if (command === "board_channel_move") {
+        server = [...applyChannelMove(server, args as ChannelMove)];
+        const answered = overviewOf(server);
+        return new Promise((done) => { replies.push(() => done(answered)); });
+      }
+      return null;
+    }) as never);
+    await send({ path: "a", before: null });
+    await send({ path: "b", before: null });
+    expect(shown()).toBe("c d a b");
+    await act(async () => replies[1]());
+    expect(shown()).toBe("c d a b");
+    await act(async () => replies[0]());
+    await settle();
+    expect(shown()).toBe("c d a b");
   });
 
   it("puts the confirmed order back when every pending move is refused", async () => {

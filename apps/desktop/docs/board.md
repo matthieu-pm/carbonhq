@@ -302,8 +302,11 @@ starts no read while it is out, and takes the overview the server answers.
 **What draws is the last confirmed overview with every pending move replayed
 over it, oldest first.** A refused move drops out of that replay. Undoing it
 against its old neighbour was the first shape, and it put the channel in the
-wrong place once another pending move had moved that neighbour. The reason
-shows under the section.
+wrong place once another pending move had moved that neighbour. Moves are
+numbered as sent, and an answer replaces the confirmed overview only if its
+move was sent after the one that overview answered. The server applies moves
+in order, so a late answer to an older move would draw a stale order. The
+reason for a refusal shows under the section.
 
 **A link in a message opens in that Browser, never the system browser**
 (#366). Markdown links, `http(s)` URLs and bare hosts are all links, since the
