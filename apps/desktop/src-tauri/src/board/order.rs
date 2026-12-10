@@ -18,13 +18,25 @@ pub(super) struct Order {
 }
 
 impl Order {
-    /// The saved order, or `None` when nothing was ever moved.
-    pub(super) fn load(engine: &Engine) -> Answer<Option<Self>> {
+    /// The saved order, or `None` when nothing was ever moved. A file that no longer parses
+    /// counts as none, so the next move replaces it; one that can't be read is an error,
+    /// so a move never overwrites an order it merely failed to read.
+    fn load(engine: &Engine) -> Answer<Option<Self>> {
         match std::fs::read(engine.dir.join("order.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(BoardError::io),
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)
+                .inspect_err(|e| eprintln!("[board] order.json doesn't parse, so channels list by path: {e}"))
+                .ok()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(BoardError::io(error)),
         }
+    }
+
+    /// The saved order for the overview, which lists by path rather than fail on it.
+    pub(super) fn read(engine: &Engine) -> Option<Self> {
+        Self::load(engine)
+            .inspect_err(|e| eprintln!("[board] reading order.json: {}", e.message))
+            .ok()
+            .flatten()
     }
 
     fn save(&self, engine: &Engine) -> Answer<()> {

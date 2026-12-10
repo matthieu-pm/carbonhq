@@ -362,6 +362,9 @@ move; an Atom profile is refused with 403.
   (`Channel::since`). An entry for a channel moved on since is ignored, so no
   crash between an archive and a write here can leave a stale place. The next
   move writes the file without it.
+- **Only the overview reads the file**, and lists by path if it can't, so a bad
+  order file never blocks a feed, thread or task read. A move replaces a file that
+  no longer parses, but refuses one it can't read, and reports a failed write.
 - No order existed before this one, in the app or on the server, so there was
   nothing to adopt.
 
