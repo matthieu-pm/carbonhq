@@ -1479,9 +1479,10 @@ pub(crate) async fn link_canvas(
 }
 
 /// Keep the same document linked across library moves, archiving and restoration.
-pub(crate) async fn relocate_linked_canvas(
-    old: &crate::session_canvases::CanvasLink,
-    new: &crate::session_canvases::CanvasLink,
+pub(crate) async fn relocate_linked_canvases(
+    relocate: impl Fn(
+        &crate::session_canvases::CanvasLink,
+    ) -> Option<crate::session_canvases::CanvasLink>,
 ) -> Result<Vec<SessionIndexItem>> {
     let _guard = INDEX_LOCK.lock().await;
     let mut sessions = read_index().await?;
@@ -1490,10 +1491,16 @@ pub(crate) async fn relocate_linked_canvas(
         let Some(links) = &mut item.canvases else {
             continue;
         };
-        let Some(link) = links.iter_mut().find(|file| *file == old) else {
+        let mut changed = false;
+        for link in links.iter_mut() {
+            if let Some(destination) = relocate(link) {
+                *link = destination;
+                changed = true;
+            }
+        }
+        if !changed {
             continue;
-        };
-        link.clone_from(new);
+        }
         let mut seen = std::collections::HashSet::new();
         links.retain(|f| seen.insert(f.clone()));
         updated.push(item.clone());
