@@ -29,7 +29,7 @@ export type PaneChat = Pick<
   | "onOpenPlan"
   | "onRespondPermission"
   | "onAnswerQuestions"
-  | "onSendNow"
+  | "onSteer"
   | "onStopTask"
 >;
 
@@ -47,9 +47,6 @@ type SplitViewProps = {
   onDrop: (target: DropTarget, dropped: string) => void;
   /// Whether the view is on screen, for the focused pane's own chords.
   active: boolean;
-  /// `onSendNow` interrupts the selected session, which is the focused pane —
-  /// `Chat` gates it on `active`, so only that pane draws the control and binds
-  /// its chord.
   chat: PaneChat;
 };
 

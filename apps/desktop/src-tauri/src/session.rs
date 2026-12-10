@@ -61,8 +61,23 @@ pub struct SessionStatusEvent {
     pub modified: Option<String>,
 }
 
-/// A prompt typed while a turn was running, held here until the turn reaches a
-/// point where handing it to the CLI costs nothing.
+/// How a prompt sent while a turn runs should land (#402). Absent on the wire
+/// means each harness's old default: steer where the agent takes a prompt
+/// without being stopped, queue on fx and ACP agents, so a relayed `carbon
+/// session send` never interrupts one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum PromptDelivery {
+    /// Into the running turn now. fx and ACP agents take one prompt per turn,
+    /// so there it stops the turn and opens the next with this prompt.
+    Steer,
+    /// Held until the turn ends, then sent as a turn of its own.
+    Queue,
+}
+
+/// A prompt typed while a turn was running, held here until that turn ends.
+/// Each one then opens a turn of its own, oldest first.
 ///
 /// It is *not* persisted while it waits, and that is what makes cancelling it
 /// clean: the log is append-only, so a queued message written on arrival could
@@ -102,6 +117,11 @@ pub struct QueuedMessage {
     /// stores them.
     #[serde(default)]
     pub annotations: Vec<AnnotationInput>,
+    /// A steer waiting on the stop it asked for, on a harness that takes one
+    /// prompt per turn. Held at the front, and every leading steer goes out
+    /// together as the turn after the stop.
+    #[serde(default)]
+    pub steer: bool,
 }
 
 /// Held prompts, oldest first. Shared with the stdout task, which is where the
@@ -117,6 +137,17 @@ pub type QueuedMessages = Arc<Mutex<Vec<QueuedMessage>>>;
 pub struct QueueChangedEvent {
     pub session_id: String,
     pub queued: Vec<QueuedMessage>,
+}
+
+/// Adds one prompt to the held queue: a steer behind the steers already at the
+/// front, anything else at the back.
+fn hold(queue: &mut Vec<QueuedMessage>, message: QueuedMessage) {
+    let at = if message.steer {
+        queue.iter().take_while(|m| m.steer).count()
+    } else {
+        queue.len()
+    };
+    queue.insert(at, message);
 }
 
 /// Tells every client what a session still holds. `send_msg` answers only the
@@ -361,13 +392,9 @@ impl StatusTracker {
         }
     }
 
-    /// Whether a main-thread tool call is running right now.
-    ///
-    /// This is what decides that a prompt goes out immediately instead of being
-    /// held: the CLI injects a buffered prompt at the next tool *result*, and
-    /// while a tool runs that result is still ahead — so writing now catches it,
-    /// where waiting for the boundary this app can see would miss it by the few
-    /// milliseconds between the result line and the model call that follows it.
+    /// Whether a main-thread tool call is running right now. Nothing gates on
+    /// it since a steer writes through whatever runs (#402); kept for the
+    /// counting it pins in tests.
     pub fn tool_in_flight(&self) -> bool {
         self.open_tool_calls > 0
     }
@@ -504,7 +531,7 @@ async fn close_unanswered_stop(
 
     // Checked and closed under one lock. Released between the two, the read
     // loop could end this turn and open the next, which this would then close.
-    let (closed, next) = {
+    let (closed, next, reserved) = {
         let mut tracker = status.lock().await;
         if !tracker.turn_in_flight() || tracker.epoch() != epoch {
             return;
@@ -518,8 +545,14 @@ async fn close_unanswered_stop(
             closing_turn("aborted", None),
         );
         tracker.note_main_event(&closed.payload);
-        let next = tracker.on_event(&closed.payload);
-        (closed, next)
+        let mut next = tracker.on_event(&closed.payload);
+        // Reserved under the same lock, as `ingest_event` does at any turn's
+        // end, or a prompt queued behind this turn waits for one never coming.
+        let reserved = !s.queued.lock().await.is_empty();
+        if reserved {
+            next = tracker.on_send().or(next);
+        }
+        (closed, next, reserved)
     };
     if let Some(next) = next {
         publish_status(session_id, next, app).await;
@@ -534,7 +567,7 @@ async fn close_unanswered_stop(
         flush_seq: &s.seq,
         flush_transport: &s.stdin,
     };
-    ingest_event(&ctx, closed, app, false).await;
+    ingest_event(&ctx, closed, app, Tracking::Caller { reserved }).await;
 }
 
 /// What a child that exited leaves behind: its background tasks, which died
@@ -824,13 +857,16 @@ impl SessionManager {
         // holds while it drops the schedule, so whichever goes first wins and
         // a prompt of theirs is never followed by a stale `continue`.
         claim_continue: Option<&str>,
+        // How a prompt arriving mid-turn lands. Only the composer names one;
+        // `None` keeps each harness's default — see [`PromptDelivery`].
+        delivery: Option<PromptDelivery>,
         app: &Sink,
     ) -> Result<SendOutcome> {
         self.send_msg_inner(
             session_id, prompt, canvas_target, annotations, attachment_paths, issue_ids, harness, model, effort,
             permission_mode, fast, cwd, branch, use_worktree, worktree_name, base_ref,
             if is_new_session { PromptTarget::New } else { PromptTarget::Existing },
-            parent_session_id, hidden, title, from, claim_continue, app, None, None,
+            parent_session_id, hidden, title, from, claim_continue, delivery, app, None, None,
         ).await
     }
 
@@ -842,7 +878,7 @@ impl SessionManager {
         self.send_msg_inner(
             id, prompt, None, &[], &[], &[], harness, model, None,
             stance, false, project, None, false, None, None,
-            PromptTarget::Automation, None, false, Some(title), None, None, sink, None, None,
+            PromptTarget::Automation, None, false, Some(title), None, None, None, sink, None, None,
         ).await
     }
 
@@ -871,6 +907,7 @@ impl SessionManager {
         title: Option<&str>,
         from: Option<MessageSender>,
         claim_continue: Option<&str>,
+        delivery: Option<PromptDelivery>,
         app: &Sink,
         locked: Option<tokio::sync::OwnedMutexGuard<Option<Session>>>,
         mut dispatch: Option<&mut crate::orchestration::inbox::Dispatch>,
@@ -1266,22 +1303,21 @@ impl SessionManager {
         // Decided here rather than by the caller: the frontend's own `busy` is
         // optimistic, and this is the only reading taken on the same lock the
         // write goes out under.
-        // Three readings, not one, because the questions below differ: whether
+        // Two readings, not one, because the questions below differ: whether
         // anything is working at all decides that the child must not be
         // replaced, while only an open model call means this prompt has a turn
         // to be folded into.
-        let (busy, turn_in_flight, tool_in_flight, auth_failed) =
+        let (busy, turn_in_flight, auth_failed) =
             match slot_guard.as_ref() {
                 Some(s) => {
                     let tracker = s.status.lock().await;
                     (
                         tracker.has_outstanding_work(),
                         tracker.turn_in_flight(),
-                        tracker.tool_in_flight(),
                         tracker.auth_failed(),
                     )
                 }
-                None => (false, false, false, false),
+                None => (false, false, false),
             };
 
         // A notification can open a turn during preparation.
@@ -1416,32 +1452,28 @@ impl SessionManager {
                     .await?;
             }
 
-            // A model call is open, so this prompt is held rather than sent. The
-            // live controls above have already gone out where the harness takes
-            // them mid-turn; elsewhere the index has the pick for the next idle
-            // send.
+            // A model call is open, so this prompt either steers the turn or
+            // waits for its end (#402). The live controls above have already
+            // gone out where the harness takes them mid-turn; elsewhere the index
+            // has the pick for the next idle send.
             //
             // Gated on the turn, not on `busy`: a session holding a background
             // task reads busy with its main thread idle, and queueing there left
             // the prompt waiting on a boundary that task would never produce.
             if turn_in_flight {
-                // A tool is running, so the CLI's next injection point — that
-                // tool's result — is still ahead, and writing now is what lands
-                // the prompt on it. Holding for the `tool_call_completed` this
-                // app can see would miss it: the CLI dispatches the next model
-                // call within a few milliseconds of emitting the result line, so
-                // the prompt would sit in its buffer through another whole tool
-                // call before being read. Measured, and the reason this branch
-                // exists rather than one uniform hold.
-                //
-                // The cost is that there is no window to cancel in — which the
-                // UI states by itself, since a prompt written straight through
-                // draws no pending row and so offers no Esc.
-                // pi and grok each hold a steering queue of their own and
-                // drain it at the next boundary inside the run, so there is
-                // nothing for Carbon's queue to do here and no boundary for it to
-                // race for — whether or not a tool happens to be running now.
-                if matches!(s.stdin, Transport::Pi(_) | Transport::Grok(_)) {
+                let one_per_turn = s.stdin.one_prompt_per_turn();
+                let steer = match delivery {
+                    Some(PromptDelivery::Steer) => true,
+                    Some(PromptDelivery::Queue) => false,
+                    None => !one_per_turn,
+                };
+
+                // Written through now. Claude Code buffers it and injects it at
+                // the next tool result, or starts the next turn with it; Codex
+                // folds a `turn/start` into the running turn; pi and grok take
+                // it at their next gap inside the turn. Nothing is held, so
+                // there is no window to cancel in.
+                if steer && !one_per_turn {
                     s.steer(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await?;
                     return Ok(SendOutcome {
                         issues: linked,
@@ -1449,63 +1481,52 @@ impl SessionManager {
                     });
                 }
 
-                // fx has no injection point at all: `session/prompt` blocks for
-                // the turn and a second one written meanwhile takes over the one
-                // id the read loop settles the turn on, so the first is never
-                // closed. It queues to the turn's end, whatever is running — and
-                // the decision is atomic with the turn-end reservation, so a
-                // completion cannot slip between the check and the enqueue.
-                // `None` means the turn ended under this read: fall through and
-                // start a new one.
-                if s.stdin.one_prompt_per_turn() {
-                    // Deferred before the enqueue, so the flush that drains this
-                    // prompt finds it under the same locks. The whole pick rather
-                    // than what differs from the `Session`: a flush still out
-                    // can move the child after this comparison, and a repeat is a
-                    // request fx answers without complaint.
-                    if let (false, Transport::Fx(fx)) = (applied, &s.stdin) {
-                        fx.defer_controls(DeferredControls {
-                            model: model_spec.clone(),
-                            effort,
-                            mode: permission_mode,
-                            fast,
-                        });
-                    }
-                    if let Some(queued) = s
-                        .queue_if_in_flight(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from.clone(), app)
-                        .await
-                    {
-                        return Ok(SendOutcome {
-                            snapshot: None,
-                            queued: Some(queued),
-                            issues: linked,
-                        });
-                    }
-                    // The turn ended under the read, so this send opens the next
-                    // one itself and can apply its settings the ordinary way.
-                    if !applied {
-                        if let Transport::Fx(fx) = &s.stdin {
-                            fx.take_deferred();
+                // Held, either to the turn's end or, on fx and ACP, at the front
+                // for the turn the stop below ends early. Atomic with the
+                // turn-end reservation in `ingest`, so a completion cannot slip
+                // between the check and the enqueue. `None` means the turn ended
+                // under this read: fall through and start a new one.
+                //
+                // fx's pick is deferred before the enqueue, so the flush that
+                // drains this prompt finds it under the same locks. The whole
+                // pick rather than what differs from the `Session`: a flush still
+                // out can move the child after this comparison, and a repeat is a
+                // request fx answers without complaint.
+                if let (false, Transport::Fx(fx)) = (applied, &s.stdin) {
+                    fx.defer_controls(DeferredControls {
+                        model: model_spec.clone(),
+                        effort,
+                        mode: permission_mode,
+                        fast,
+                    });
+                }
+                if let Some(queued) = s
+                    .queue_if_in_flight(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from.clone(), steer, app)
+                    .await
+                {
+                    // fx and ACP refuse a second prompt mid-turn, so a steer
+                    // there is a stop; the turn it ends hands this prompt over.
+                    // A failed stop is logged, not returned: the prompt is held
+                    // and drawn already, and goes out at the turn's end anyway.
+                    if steer {
+                        if let Err(err) = s.interrupt().await {
+                            eprintln!("[steer stop err] {err:#}");
                         }
-                        apply_live_controls(s, session_id, &model, model_spec.as_ref(), effort, permission_mode, fast, false, app)
-                            .await?;
                     }
-                } else {
-                    if tool_in_flight {
-                        s.queue_and_flush(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app)
-                            .await;
-                        return Ok(SendOutcome {
-                            issues: linked,
-                            ..Default::default()
-                        });
-                    }
-
-                    let queued = s.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await;
                     return Ok(SendOutcome {
                         snapshot: None,
                         queued: Some(queued),
                         issues: linked,
                     });
+                }
+                // The turn ended under the read, so this send opens the next one
+                // itself and can apply its settings the ordinary way.
+                if !applied {
+                    if let Transport::Fx(fx) = &s.stdin {
+                        fx.take_deferred();
+                    }
+                    apply_live_controls(s, session_id, &model, model_spec.as_ref(), effort, permission_mode, fast, false, app)
+                        .await?;
                 }
             }
 
@@ -1709,7 +1730,7 @@ impl SessionManager {
         self.send_msg_inner(
             &id, &prompt, None, &[], &[], &[], target.harness, target.model, target.effort,
             target.permission_mode, target.fast, &target.cwd, None, false, None, None,
-            PromptTarget::Existing, None, false, None, from, None, app, Some(locked), Some(dispatch),
+            PromptTarget::Existing, None, false, None, from, None, None, app, Some(locked), Some(dispatch),
         ).await?;
         Ok(true)
     }
@@ -2192,6 +2213,17 @@ impl SessionManager {
         guard.as_ref()?.cancel_queued(app).await
     }
 
+    /// Moves a held prompt into the running turn — see [`Session::steer_queued`].
+    /// `false` with no live child, no turn, or the prompt already gone.
+    pub async fn steer_queued(&self, session_id: &str, message_id: &str, app: &Sink) -> Result<bool> {
+        let Some(slot) = self.existing(session_id).await else { return Ok(false) };
+        let mut guard = slot.lock().await;
+        match guard.as_mut() {
+            Some(session) => session.steer_queued(message_id, app).await,
+            None => Ok(false),
+        }
+    }
+
     /// Answers a permission request. Errors when the session has no live child:
     /// the request died with the process, and the CLI will re-ask on resume.
     pub async fn respond_permission(
@@ -2503,11 +2535,10 @@ impl Transport {
     /// and is not here, because it has a way in beside it: `_x.ai/interject` —
     /// see [`Session::steer`].
     ///
-    /// So a prompt typed mid-turn is *held* rather than written through, and
-    /// released at the turn's end as one joined prompt — see
-    /// [`flush_one_per_turn`]. Every other transport has a tool boundary to hand
-    /// a batch over at, seconds away, which is why this is a question about the
-    /// transport rather than a flag on the session.
+    /// So a steer there is a stop, and the prompt is held at the front of the
+    /// queue for the turn after it — see [`flush_queued`]. Every other
+    /// transport takes a prompt into the running turn, which is why this is a
+    /// question about the transport rather than a flag on the session.
     pub fn one_prompt_per_turn(&self) -> bool {
         // A generic ACP agent has no steering extension Carbon knows of, so it
         // takes fx's hold-and-join for the same reason.
@@ -2573,7 +2604,7 @@ pub struct Session {
     pub status: Arc<Mutex<StatusTracker>>,
     /// Permission requests the mapper has registered and nobody has answered.
     pub pending_permissions: PendingPermissions,
-    /// Prompts typed during a running turn, waiting for the next boundary.
+    /// Prompts typed during a running turn, waiting for its end.
     /// Shared with the stdout task, which is what flushes them.
     pub queued: QueuedMessages,
 }
@@ -2865,9 +2896,12 @@ impl Session {
     }
 
     /// Holds a prompt typed during a running turn. Nothing is written or
-    /// persisted here — [`flush_queued`] does both once the turn reaches a
-    /// boundary, which is what leaves a cancel possible until then.
-    pub async fn queue_msg(
+    /// persisted here — [`flush_queued`] does both once the turn ends, which is
+    /// what leaves a cancel possible until then.
+    ///
+    /// A steer goes behind the steers already held and ahead of everything
+    /// else, since the stop it asked for hands over the front of the queue.
+    async fn queue_msg(
         &self,
         prompt: &str,
         attachment_paths: &[String],
@@ -2876,6 +2910,7 @@ impl Session {
         canvas_target: Option<&str>,
         annotations: &[AnnotationInput],
         from: Option<MessageSender>,
+        steer: bool,
         app: &Sink,
     ) -> QueuedMessage {
         let message = QueuedMessage {
@@ -2888,17 +2923,17 @@ impl Session {
             from,
             issues: issues.to_vec(),
             mcp_servers: mcp_servers.to_vec(),
+            steer,
         };
-        self.queued.lock().await.push(message.clone());
+        hold(&mut *self.queued.lock().await, message.clone());
         publish_queue(&self.id, &self.queued, app).await;
         message
     }
 
-    /// fx alone, and the whole of what keeps its two-prompt race shut. Decides,
-    /// **under the status lock**, whether this prompt joins the running turn —
-    /// queued for the turn-end flush — or finds the turn already over and must
-    /// start a fresh one. `Some` was queued; `None` means the turn ended and
-    /// the caller delivers now.
+    /// Decides, **under the status lock**, whether this prompt is held for the
+    /// running turn's end or finds the turn already over and must start a fresh
+    /// one. `Some` was held; `None` means the turn ended and the caller delivers
+    /// now.
     ///
     /// Holding the status lock across the `turn_in_flight` read *and* the
     /// enqueue is the point: it makes this exclusive with [`ingest`]'s
@@ -2907,9 +2942,6 @@ impl Session {
     /// two separate lock holds — as reading it up in `send_msg` and queueing
     /// later would — and a completion can slip between, marking the turn done
     /// with a prompt queued behind it and no reservation, which is the race.
-    ///
-    /// fx has no injection point, so a prompt for a live turn only ever waits
-    /// here for its end; there is no write-through path to take.
     async fn queue_if_in_flight(
         &self,
         prompt: &str,
@@ -2919,13 +2951,72 @@ impl Session {
         canvas_target: Option<&str>,
         annotations: &[AnnotationInput],
         from: Option<MessageSender>,
+        steer: bool,
         app: &Sink,
     ) -> Option<QueuedMessage> {
         let _turn = self.status.lock().await;
         if !_turn.turn_in_flight() {
             return None;
         }
-        Some(self.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await)
+        Some(self.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, steer, app).await)
+    }
+
+    /// Moves one held prompt into the running turn, the Steer button on a
+    /// queued row. `false` where there is no turn to steer or the prompt has
+    /// already left the queue — the turn-end flush has it either way.
+    ///
+    /// Taken out under the status lock, like an enqueue, so the turn-end
+    /// reservation either ran first (no turn: left for the flush) or sees the
+    /// queue without it.
+    pub async fn steer_queued(&mut self, message_id: &str, app: &Sink) -> Result<bool> {
+        let one_per_turn = self.stdin.one_prompt_per_turn();
+        let taken = {
+            let tracker = self.status.lock().await;
+            if !tracker.turn_in_flight() {
+                return Ok(false);
+            }
+            let mut held = self.queued.lock().await;
+            let Some(at) = held.iter().position(|m| m.id == message_id) else {
+                return Ok(false);
+            };
+            let mut message = held.remove(at);
+            if one_per_turn {
+                // Re-held at the front for the turn the stop ends early.
+                message.steer = true;
+                hold(&mut held, message);
+                None
+            } else {
+                Some((at, message))
+            }
+        };
+        publish_queue(&self.id, &self.queued, app).await;
+
+        match taken {
+            // Logged, for `send_msg`'s reason: the steer is held and drawn, and
+            // the turn's end hands it over whether or not the stop landed.
+            None => {
+                if let Err(err) = self.interrupt().await {
+                    eprintln!("[steer stop err] {err:#}");
+                }
+            }
+            Some((at, m)) => {
+                let sent = self
+                    .steer(&m.text, &m.attachment_paths, &m.issues, &m.mcp_servers, m.canvas_target.as_deref(), &m.annotations, m.from.clone(), app)
+                    .await;
+                // `steer` errs only where nothing was logged yet — an
+                // attachment or a skill that could not be prepared — so the
+                // prompt goes back where it was rather than vanishing.
+                if let Err(err) = sent {
+                    let mut held = self.queued.lock().await;
+                    let at = at.min(held.len());
+                    held.insert(at, m);
+                    drop(held);
+                    publish_queue(&self.id, &self.queued, app).await;
+                    return Err(err);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Takes back the newest held prompt, newest-first because that is the one
@@ -2942,25 +3033,21 @@ impl Session {
         cancelled
     }
 
-    /// Sends a prompt *into* the turn already running, for a harness that takes
-    /// one.
+    /// Sends a prompt *into* the turn already running, on every harness that
+    /// takes one — all but fx and ACP agents.
     ///
-    /// pi and grok do, and they are the reason this is not a queue. grok's
-    /// is `_x.ai/interject`, read at the next tool or model gap; see
-    /// [`interject`](crate::harness::grok::interject).
+    /// - Claude Code buffers a stdin line and injects it at the next tool
+    ///   result; with none left in the turn it opens the next turn with it.
+    /// - Codex folds a `turn/start` sent mid-turn into the running turn.
+    /// - grok's is `_x.ai/interject`, read at the next tool or model gap; see
+    ///   [`interject`](crate::harness::grok::interject).
+    /// - pi's `streamingBehavior: "steer"` puts the prompt on pi's own steering
+    ///   queue, drained at the next tool-call boundary inside the run.
     ///
-    /// pi's `streamingBehavior: "steer"` puts the prompt on pi's own steering
-    /// queue, which it drains at the next tool-call boundary inside the run —
-    /// before the model call after it, verified live. So the boundary is pi's
-    /// to find and the prompt is pi's to hold, where Carbon's queue exists
-    /// precisely because Claude Code offers neither.
-    ///
-    /// Written through rather than held, which trades the same thing
-    /// [`queue_and_flush`](Self::queue_and_flush) trades and buys more for it:
-    /// there is no window to cancel in, and in exchange the prompt lands at a
-    /// boundary pi guarantees rather than one this side raced for. The UI
-    /// states the trade by itself — a prompt written straight through draws no
-    /// pending row, so it offers no Esc.
+    /// Written through rather than held: there is no window to cancel in, and
+    /// in exchange the prompt lands at a boundary the agent finds itself. The
+    /// UI states the trade by itself — a prompt written straight through draws
+    /// no pending row, so it offers no Esc.
     pub async fn steer(
         &mut self,
         prompt: &str,
@@ -3002,7 +3089,7 @@ impl Session {
                 retire_interruption(&self.id, interruption_id.as_deref(), app).await;
                 Ok(())
             }
-            // Drawn beside the bubble, for `deliver_batch`'s reason: returned to
+            // Drawn beside the bubble, for `flush_queued`'s reason: returned to
             // the composer, it leaves a message nothing answers, and a retry
             // draws it twice.
             Err(err) if err.is::<Undelivered>() => {
@@ -3014,35 +3101,6 @@ impl Session {
             // composer keeps the draft and says why.
             other => other.map(|_| ()),
         }
-    }
-
-    /// Holds a prompt and immediately hands it over, for the case where a tool
-    /// call is already running.
-    ///
-    /// Through the queue rather than written directly, so a prompt already
-    /// waiting goes out ahead of this one instead of being overtaken.
-    pub async fn queue_and_flush(
-        &self,
-        prompt: &str,
-        attachment_paths: &[String],
-        issues: &[IssueRef],
-        mcp_servers: &[String],
-        canvas_target: Option<&str>,
-        annotations: &[AnnotationInput],
-        from: Option<MessageSender>,
-        app: &Sink,
-    ) {
-        self.queue_msg(prompt, attachment_paths, issues, mcp_servers, canvas_target, annotations, from, app).await;
-        flush_queued(
-            &self.id,
-            self.harness,
-            &self.queued,
-            &self.seq,
-            &self.stdin,
-            &self.status,
-            app,
-        )
-        .await;
     }
 
     /// Switches the model of a running child. Verified against the CLI: the
@@ -3633,8 +3691,8 @@ pub async fn write_line(stdin: &Arc<Mutex<ChildStdin>>, value: &impl Serialize) 
 }
 
 /// A prompt already drawn and logged whose send then failed, so a caller can
-/// tell it from a failure that left nothing on screen. Marked on the two sends
-/// [`Session::steer`] reaches, pi's and grok's.
+/// tell it from a failure that left nothing on screen. Marked on every send
+/// [`Session::steer`] reaches.
 #[derive(Debug)]
 struct Undelivered;
 
@@ -3673,8 +3731,8 @@ async fn deliver_prompt(
     // running. Ignored by every other transport, which has one way in.
     delivery: crate::harness::pi::Delivery,
     // `false` logs the prompt and hands its prepared text back without sending
-    // it — [`flush_fx`] alone, which logs every held message as its own bubble
-    // and then opens **one** turn with the lot, fx taking one prompt per turn.
+    // it — [`flush_queued`] on fx and ACP alone, which logs every held steer as
+    // its own bubble and then opens **one** turn with the lot.
     // No other transport is written to answer it, and none passes it.
     send: bool,
     from: Option<MessageSender>,
@@ -3846,7 +3904,14 @@ async fn deliver_prompt(
         write_line(stdin, &line).await?;
         Ok(true)
     }.await;
-    let runs = submitted?;
+    // A steer's bubble is already drawn, so a failed write is reported beside it
+    // rather than handed back to a composer that would send it twice.
+    let runs = match submitted {
+        Err(err) if delivery == crate::harness::pi::Delivery::Steer && !err.is::<Undelivered>() => {
+            return Err(err.context(Undelivered));
+        }
+        other => other?,
+    };
     Ok((sent, runs, interruption_id))
 }
 
@@ -3918,13 +3983,21 @@ async fn follow_branch(ctx: &Ingest<'_>, app: &Sink) {
 /// drift, and the drift would be silent — a second harness whose deltas were
 /// persisted looks exactly like one whose logs are simply larger.
 pub async fn ingest(ctx: &Ingest<'_>, agent_event: AgentEvent, app: &Sink) {
-    ingest_event(ctx, agent_event, app, true).await
+    ingest_event(ctx, agent_event, app, Tracking::Here).await
 }
 
-/// [`ingest`], with `tracked` false for an event whose status change the
-/// caller already made under its own lock — Stop's close, which has to check
-/// and close the turn in one step.
-async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink, tracked: bool) {
+/// Who moves the status tracker for an event [`ingest_event`] is handed.
+enum Tracking {
+    /// `ingest_event`, and it reserves the next turn itself.
+    Here,
+    /// The caller, under its own lock — Stop's close, which has to check and
+    /// close the turn in one step. `reserved` says it reserved the next turn
+    /// for a held prompt there too, which the flush then hands over.
+    Caller { reserved: bool },
+}
+
+/// [`ingest`], for a caller that may already have moved the tracker itself.
+async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink, tracking: Tracking) {
     // Filled here rather than in the mapper because only the session layer
     // knows the cwd. Freezing the tree id onto the closing event is what
     // stops an idle session's diff from absorbing everything that later
@@ -3947,29 +4020,10 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     crate::surfaces::stamp(ctx.session_id, &mut agent_event);
     crate::reply_start::stamp(ctx.session_id, &mut agent_event);
 
-    // Read before the event is moved into the log below. These three are
-    // the turn's boundaries in the sense that matters here: each is a point
-    // where handing the CLI a held prompt costs nothing. A tool starting or
-    // finishing means the next tool result — where the CLI injects a
-    // buffered prompt — is still ahead, and a turn ending means there is no
-    // result left to absorb one, so the prompt opens the next turn instead.
-    //
-    // A subagent's call counts here and deliberately does not in
-    // `note_main_event` below, because the two ask different questions.
-    // That one asks whether a main-thread result is close enough ahead to
-    // write straight through; this asks only whether handing over now is
-    // safe, and it is at any point inside a turn — a prompt written early
-    // waits in the CLI's own buffer for the same main-thread result it
-    // would have waited here for.
-    let at_boundary = match agent_event.payload {
-        AgentEventPayload::TurnCompleted { .. } => true,
-        // A tool boundary is a place to hand over only where the child has a
-        // buffer to absorb the prompt into; fx's next prompt is its next turn.
-        AgentEventPayload::ToolCallStarted { .. } | AgentEventPayload::ToolCallCompleted { .. } => {
-            !ctx.flush_transport.one_prompt_per_turn()
-        }
-        _ => false,
-    };
+    // Read before the event is moved into the log below. A turn's end is the
+    // one point a held prompt is handed over (#402): a steer never waits here,
+    // so what the queue holds is meant for after the turn.
+    let at_boundary = matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. });
 
     if let Err(err) = app.emit("agent_event", &agent_event) {
         eprintln!("[emit err] {err}");
@@ -3992,14 +4046,14 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     // tool call runs on its own thread, and its result is not a point where
     // the CLI injects a queued prompt.
     //
-    // fx reserves its next turn here, atomically with the completion, and the
-    // queue is inspected **under the status lock** — the crux. fx has a single
-    // prompt id and no injection point, so a turn ending with a prompt queued
-    // must hand straight to it, and between this completion and the flush below
-    // sit two awaits (publish, append). A send racing that gap would read no
-    // turn in flight and start a second fx prompt over the one id.
+    // The next turn is reserved here, atomically with the completion, and the
+    // queue is inspected **under the status lock** — the crux. A turn ending
+    // with a prompt queued must hand straight to it, and between this
+    // completion and the flush below sit two awaits (publish, append). A send
+    // racing that gap would read no turn in flight and go out ahead of the
+    // queue — and on fx, start a second prompt over the one id.
     //
-    // A send decides queue-vs-deliver in `fx_queue_if_in_flight`, which takes
+    // A send decides queue-vs-deliver in `queue_if_in_flight`, which takes
     // this same status lock across its `turn_in_flight` read *and* its enqueue.
     // So this section and that one cannot interleave: whichever holds the lock
     // runs whole. Either the send queues first and this sees the message and
@@ -4013,8 +4067,8 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     let (next_status, reserved, limit_reset, canvas_use) = {
         let mut tracker = ctx.status.lock().await;
         let canvas_use = tracker.canvases.observe(&agent_event);
-        if !tracked {
-            (None, false, None, canvas_use)
+        if let Tracking::Caller { reserved } = tracking {
+            (None, reserved, None, canvas_use)
         } else {
             let before = tracker.status();
             if agent_event.subagent.is_none() {
@@ -4024,9 +4078,7 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
             let limit_reset = matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
                 .then(|| tracker.take_limit_reset())
                 .flatten();
-            let reserve = ctx.flush_transport.one_prompt_per_turn()
-                && matches!(agent_event.payload, AgentEventPayload::TurnCompleted { .. })
-                && !ctx.queued.lock().await.is_empty();
+            let reserve = at_boundary && !ctx.queued.lock().await.is_empty();
             if reserve {
                 tracker.on_send();
             }
@@ -4129,11 +4181,11 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
         return;
     }
 
-    // A one-prompt-per-turn transport hands over only a turn reserved above.
-    // With nothing reserved there is nothing to hand over, and a flush run
-    // anyway would release a turn a direct send may already have started —
-    // publishing `Completed` over a running prompt.
-    if ctx.flush_transport.one_prompt_per_turn() && !reserved {
+    // Only a turn reserved above is handed over. With nothing reserved there
+    // is nothing to hand over, and a flush run anyway would release a turn a
+    // direct send may already have started — publishing `Completed` over a
+    // running prompt.
+    if !reserved {
         return;
     }
 
@@ -4142,14 +4194,16 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     // Delivering a prompt there means `turn/start`, which waits for a response
     // that only the read loop can deliver — so awaiting it here is the reader
     // waiting on itself, and the session stops dead. Reachable, not theoretical:
-    // type while Codex is working and the next tool boundary hangs the session.
+    // a queued prompt flushed here would hang the session at the turn's end.
     //
     // Spawned rather than made fire-and-forget so the send still reports its own
     // failure. Ordering is unaffected — the queue was drained under one lock, and
     // `flush_queued` already logs rather than propagates.
-    // fx for the same reason: its deferred settings are requests too, applied
-    // at the flush before the queued prompt opens.
-    if matches!(ctx.flush_transport, Transport::Rpc(_) | Transport::Fx(_)) {
+    // fx, ACP, grok and pi for the same reason: each opens a turn with a
+    // request, and fx's deferred settings are requests too. Claude Code's is a
+    // stdin write, kept inline so the prompt lands in the log straight behind
+    // the boundary.
+    if !matches!(ctx.flush_transport, Transport::Lines(_)) {
         let session_id = ctx.session_id.to_string();
         let harness = ctx.harness;
         let queued = ctx.queued.clone();
@@ -4340,21 +4394,32 @@ async fn apply_deferred(
     fx.record_applied(landed);
 }
 
-/// Hands every held prompt to the child, oldest first.
+/// Hands the next held prompt to the child as a turn of its own, the release
+/// symmetric to the reservation `ingest` makes at a turn's end (#402).
 ///
-/// Called from the stdout loop on a tool call starting or finishing, or on the
-/// turn ending. Those are the points where writing costs nothing: the CLI
-/// buffers a mid-turn prompt and injects it at its *next* tool result, so a
-/// prompt written while a tool runs lands on that tool's result rather than
-/// waiting for the one after — and a turn that never calls a tool would not
-/// have absorbed it at all, so flushing at the end just starts the new turn the
-/// CLI would have started anyway.
+/// One prompt per turn, oldest first: a queued prompt is one the reader asked
+/// to run after the turn, so two of them run as two turns. The exception is a
+/// run of steers at the front, held on fx and ACP for the turn a stop ends
+/// early — those go out together, every one its own bubble and log line,
+/// since the reader asked for each of them now.
 ///
-/// Verified against the CLI: nothing is written back to say a prompt was
-/// absorbed, so the boundary is the app's only handle on when to let go of one.
+/// The empty-check and the release of the reservation are done **while holding
+/// both status and queued** — the crux, symmetric to `queue_if_in_flight` on
+/// the send side. Release the queue lock before marking the turn Completed and
+/// a send can enqueue in the gap, leaving a prompt with no turn to flush it.
+/// Holding both, a send either lands its message before the take (taken here,
+/// or left for the next turn) or reads the released Completed after and
+/// delivers directly.
 ///
-/// Failures are logged, not propagated — the stdout loop must survive anything,
-/// and a prompt that cannot be written is one the user can retype.
+/// A prompt that fails to reach the child starts no turn and so no flush to
+/// reach the next, hence the loop: keep taking until something is delivered or
+/// the queue is empty under both locks. Locks are dropped across each attempt,
+/// so a cancel or a send can move the queue between them — which the next round
+/// re-reads.
+///
+/// Order is status -> queued, as everywhere; nothing holds queued while
+/// awaiting status, so no deadlock. Failures are drawn, not propagated — the
+/// read loop must survive anything.
 pub async fn flush_queued(
     session_id: &str,
     harness: Harness,
@@ -4364,94 +4429,17 @@ pub async fn flush_queued(
     status: &Arc<Mutex<StatusTracker>>,
     app: &Sink,
 ) {
-    // fx drains one prompt per turn and reserves the next in `ingest`, so its
-    // release is a two-lock affair the batch model has no answer to. Its own
-    // path.
-    if transport.one_prompt_per_turn() {
-        flush_one_per_turn(session_id, harness, queued, seq, transport, status, app).await;
-        return;
-    }
-
-    // Every other transport takes the whole batch at a boundary. Drained under
-    // one lock so a cancel arriving mid-flush either takes a message back before
-    // any of this or finds nothing — never races a half-written batch.
-    let batch: Vec<QueuedMessage> = std::mem::take(&mut *queued.lock().await);
-    if batch.is_empty() {
-        return;
-    }
-
-    let mut delivered = 0;
-    let mut interruptions = vec![];
-    deliver_batch(
-        batch, session_id, harness, seq, transport, app, &mut delivered, &mut interruptions,
-    )
-    .await;
-    // After delivery, so the pending row goes as its bubble lands.
-    publish_queue(session_id, queued, app).await;
-
-    // A delivered batch at `turn_completed` opens a turn the CLI has not
-    // announced yet, so without this the composer reads idle for the second or
-    // so until `init` arrives — offering to send into a session that is already
-    // working. Redundant at a tool boundary, where the session is in-progress
-    // and `on_send` reports no change.
-    //
-    // Only where something actually reached the child. A batch that all failed
-    // starts no turn, and reporting one would leave the session running forever
-    // on a prompt the agent never received.
-    if delivered == 0 {
-        return;
-    }
-    if let Some(next) = status.lock().await.on_send() {
-        publish_status(session_id, next, app).await;
-    }
-    for id in interruptions { retire_interruption(session_id, Some(&id), app).await; }
-
-}
-
-/// The fx flush: the **whole** queue as one turn, and the release symmetric to
-/// the reservation `ingest` makes.
-///
-/// fx takes one prompt per turn — `session/prompt` blocks for the turn and a
-/// second one written meanwhile takes over the id the read loop settles on — so
-/// draining one message per boundary made a reader's second sentence wait out a
-/// whole turn answering their first. Every held message is still its own bubble
-/// and its own line in the log; what they share is the turn they open.
-///
-/// The empty-check and the release of the reservation are done **while holding
-/// both status and queued** — the crux, symmetric to `fx_queue_if_in_flight`
-/// on the send side. Release the queue lock before marking the turn Completed
-/// and a send can enqueue in the gap, leaving a prompt with no turn to flush
-/// it. Holding both, a send either lands its message before the take (drained
-/// here, or reserved for the next turn) or reads the released Completed after
-/// and delivers directly.
-///
-/// A batch that fails to reach the child starts no turn and so no flush to
-/// reach the next, hence the loop: keep taking until something is delivered or
-/// the queue is empty under both locks. Locks are dropped across each attempt,
-/// so a cancel or a send can move the queue between them — which the next round
-/// re-reads.
-///
-/// Order is status -> queued, as everywhere; nothing holds queued while
-/// awaiting status, so no deadlock.
-async fn flush_one_per_turn(
-    session_id: &str,
-    harness: Harness,
-    queued: &QueuedMessages,
-    seq: &Arc<AtomicU64>,
-    transport: &Transport,
-    status: &Arc<Mutex<StatusTracker>>,
-    app: &Sink,
-) {
+    let one_per_turn = transport.one_prompt_per_turn();
     loop {
         let (batch, deferred) = {
             let mut tracker = status.lock().await;
             let mut held = queued.lock().await;
-            let batch = std::mem::take(&mut *held);
-            // Nothing to hand over: the whole queue failed to send, or a cancel
-            // emptied it. Give the reserved turn back under both locks, or the
-            // session hangs `InProgress` on a prompt no child holds — and a send
-            // racing this either queued before the take (so it is in the batch)
-            // or reads Completed after and delivers.
+            let steers = held.iter().take_while(|m| m.steer).count();
+            let take = steers.max(1).min(held.len());
+            let batch: Vec<QueuedMessage> = held.drain(..take).collect();
+            // Nothing to hand over: every send failed, or a cancel emptied the
+            // queue. Give the reserved turn back under both locks, or the
+            // session hangs `InProgress` on a prompt no child holds.
             if batch.is_empty() {
                 let released = tracker.release_reserved_turn();
                 drop(held);
@@ -4470,19 +4458,21 @@ async fn flush_one_per_turn(
             (batch, deferred)
         };
 
-        // Off the read loop: `ingest` spawns every fx flush.
+        // Off the read loop: `ingest` spawns every flush but Claude Code's.
         if let (Some(controls), Transport::Fx(fx)) = (deferred, transport) {
             apply_deferred(fx, controls, session_id, harness, seq, app).await;
         }
 
-        // Logged outside the locks — attachment prep and the log write both
-        // await. Each message mints its own `user_message`, so the transcript
-        // draws what the reader typed, separately, in the order they typed it.
-        // The text comes back prepared — a non-image attachment is an `@path` on
-        // it by now — which is what may be joined.
         let interruption_id = get_session_index_item(session_id).await.ok().flatten()
             .and_then(|item| item.interruption).filter(|i| i.resumed_at.is_none()).map(|i| i.id);
+
+        // Logged outside the locks — attachment prep and the log write both
+        // await. Where the child takes one prompt per turn each message is
+        // logged here and the turn opened once below with the joined text,
+        // which comes back prepared — a non-image attachment is an `@path` on
+        // it by now.
         let mut texts = Vec::new();
+        let mut delivered = false;
         for message in batch {
             match deliver_prompt(
                 session_id,
@@ -4493,11 +4483,13 @@ async fn flush_one_per_turn(
                 &message.mcp_servers,
                 message.canvas_target.as_deref(),
                 &message.annotations,
-                // No baseline, for `deliver_batch`'s reason.
+                // No baseline: the changes panel pairs the newest baseline with
+                // the newest head after it, and `None` makes `changeRange` walk
+                // past this prompt to the one that opened the reader's work.
                 None,
                 true,
                 crate::harness::pi::Delivery::WhenIdle,
-                false,
+                !one_per_turn,
                 message.from,
                 seq,
                 transport,
@@ -4506,96 +4498,51 @@ async fn flush_one_per_turn(
             )
             .await
             {
-                Ok((text, _, _)) => texts.push(text),
+                Ok((text, _, _)) if one_per_turn => texts.push(text),
+                Ok(_) => delivered = true,
                 Err(err) => {
                     eprintln!("[queued flush err] {err}");
-                    report_send_failure(session_id, harness, &err.to_string(), seq, app)
-                        .await;
+                    // Drawn, not only logged: the prompt is already on screen and
+                    // in the log, so silence leaves a message nothing answers.
+                    report_send_failure(session_id, harness, &err.to_string(), seq, app).await;
                 }
             }
         }
+        // After delivery, so the pending row goes as its bubble lands.
         publish_queue(session_id, queued, app).await;
 
-        // One prompt, blank-line separated, because one is all fx takes. On
-        // success the reservation stands as `InProgress` and the turn is this
-        // batch's; on failure every message is already on screen and in the log,
-        // so the sentence saying why is the only thing still owing.
-        if let (false, Some(sent)) = (
-            texts.is_empty(),
-            transport.open_turn(&texts.join("\n\n"), &[]).await,
-        ) {
-            match sent {
-                Ok(()) => {
-                    retire_interruption(session_id, interruption_id.as_deref(), app).await;
-                    return;
-                },
-                Err(err) => {
-                    eprintln!("[queued flush err] {err}");
-                    report_send_failure(session_id, harness, &err.to_string(), seq, app)
-                        .await;
+        if !texts.is_empty() {
+            match transport.open_turn(&texts.join("\n\n"), &[]).await {
+                Some(Ok(())) => {
+                    delivered = true;
+                    // A steer sent while this flush was preparing found the
+                    // reserved turn in flight and stopped nothing, since no
+                    // prompt was open yet. The turn it meant is this one.
+                    if queued.lock().await.first().is_some_and(|m| m.steer) {
+                        let stopped = match transport {
+                            Transport::Fx(fx) => crate::harness::fx::cancel(fx),
+                            Transport::Acp(acp) => crate::harness::agents::cancel(acp),
+                            _ => Ok(()),
+                        };
+                        if let Err(err) = stopped {
+                            eprintln!("[steer stop err] {err:#}");
+                        }
+                    }
                 }
+                Some(Err(err)) => {
+                    eprintln!("[queued flush err] {err}");
+                    report_send_failure(session_id, harness, &err.to_string(), seq, app).await;
+                }
+                None => {}
             }
         }
 
-        // Nothing reached the child, so nothing will flush whatever queued
-        // behind this. Round again: the reservation is only given back where the
-        // queue is empty under both locks.
-    }
-}
-
-/// Hands one drained batch to the child, oldest first, counting what landed.
-async fn deliver_batch(
-    batch: Vec<QueuedMessage>,
-    session_id: &str,
-    harness: Harness,
-    seq: &Arc<AtomicU64>,
-    transport: &Transport,
-    app: &Sink,
-    delivered: &mut usize,
-    interruptions: &mut Vec<String>,
-) {
-    for message in batch {
-        // No baseline, and this is the load-bearing half of the queued case:
-        // the changes panel pairs the newest baseline with the newest head
-        // after it, so a snapshot taken here would cut the running turn's
-        // range in two and credit it with only the work that came after this
-        // prompt. `None` makes `changeRange` walk past it to the real prompt.
-        match deliver_prompt(
-            session_id,
-            harness,
-            &message.text,
-            &message.attachment_paths,
-            &message.issues,
-            &message.mcp_servers,
-            message.canvas_target.as_deref(),
-                &message.annotations,
-            None,
-            true,
-            // A flush runs at a boundary, so there is no turn to steer into.
-            crate::harness::pi::Delivery::WhenIdle,
-            true,
-            message.from,
-            seq,
-            transport,
-            None,
-            app,
-        )
-        .await
-        {
-            Ok((_, _, interruption_id)) => {
-                *delivered += 1;
-                if let Some(id) = interruption_id { interruptions.push(id); }
-            },
-            Err(err) => {
-                eprintln!("[queued flush err] {err}");
-                // Drawn, not only logged. The prompt is already on screen and in
-                // the log — `deliver_prompt` writes the user's own event before
-                // the send — so silence here leaves a message sitting above a
-                // session that will never answer it, with nothing saying why.
-                // It is out of the queue for good: retrying would mean a second
-                // copy of an event already persisted.
-                report_send_failure(session_id, harness, &err.to_string(), seq, app).await;
-            }
+        // On success the reservation stands as `InProgress` and the turn is this
+        // prompt's. Otherwise nothing reached the child, so nothing will flush
+        // whatever queued behind this: round again.
+        if delivered {
+            retire_interruption(session_id, interruption_id.as_deref(), app).await;
+            return;
         }
     }
 }
@@ -4828,6 +4775,33 @@ mod tests {
         }
 
         assert!(!tracker.tool_in_flight());
+    }
+
+    /// A steer held for a stop goes ahead of every queued prompt but behind the
+    /// steers before it, so the turn after the stop carries them in the order
+    /// they were typed and the queue's follow-ups keep theirs.
+    #[test]
+    fn a_held_steer_goes_behind_earlier_steers_and_ahead_of_the_queue() {
+        let message = |id: &str, steer: bool| QueuedMessage {
+            id: id.into(),
+            session_id: "s".into(),
+            text: id.into(),
+            canvas_target: None,
+            attachment_paths: vec![],
+            from: None,
+            issues: vec![],
+            mcp_servers: vec![],
+            annotations: vec![],
+            steer,
+        };
+        let mut queue = vec![];
+        hold(&mut queue, message("later 1", false));
+        hold(&mut queue, message("steer 1", true));
+        hold(&mut queue, message("later 2", false));
+        hold(&mut queue, message("steer 2", true));
+
+        let order: Vec<&str> = queue.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(order, ["steer 1", "steer 2", "later 1", "later 2"]);
     }
 
     /// fx reserves its next turn the instant one ends with a prompt queued, so

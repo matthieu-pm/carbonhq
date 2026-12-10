@@ -49,7 +49,7 @@ import { activeSpace, allowedInSpace, moveSpace, orderProjects, PROJECT_ORDER_KE
 import { FIRST_MOUNT } from "@/lib/turnWindow";
 import { forget, stopWaiting, upload, waitFor } from "@/lib/uploads";
 import type { Draft } from "./useDrafts";
-import { AgentEvent, Annotation, ApprovalPolicy, Attachment, BackgroundTask, BranchList, Effort, Harness, ImageRef, IssueRef, IssuesChangedEvent, Model, ModelId, Project, QueueChangedEvent, QueuedMessage, SendOutcome, SessionIndexItem, SessionPage, SessionSnapshot, SessionStatus, SessionStatusEvent, SessionTitleEvent } from "../types/events";
+import { AgentEvent, Annotation, ApprovalPolicy, Attachment, BackgroundTask, BranchList, Effort, Harness, ImageRef, IssueRef, IssuesChangedEvent, Model, ModelId, Project, PromptDelivery, QueueChangedEvent, QueuedMessage, SendOutcome, SessionIndexItem, SessionPage, SessionSnapshot, SessionStatus, SessionStatusEvent, SessionTitleEvent } from "../types/events";
 
 type AskRef = { requestId: string; replyAsMessage?: boolean };
 type SessionAsks = Record<string, AskRef[]>;
@@ -930,6 +930,9 @@ const handleSendMsg = async (
   // What Ask marked, sent as the message's pill.
   annotations: PendingAnnotation[] = [],
   canvas = target?.canvas,
+  // Steer or queue, for a prompt sent while a turn runs (#402). Absent leaves
+  // the choice to the backend's per-harness default.
+  delivery?: PromptDelivery,
 ): Promise<boolean> => {
   const { harness, modelId, effort, fast, permissionMode, projectPath, branch, useWorktree } = target?.pick ?? composerPick;
   const attachmentPaths = attachments.map((a) => a.path);
@@ -1145,6 +1148,7 @@ const handleSendMsg = async (
       worktreeName: null,
       baseRef: isNewSession && useWorktree ? baseRef : null,
       isNewSession,
+      delivery: delivery ?? null,
     });
 
     if (isNewSession && isAcp(harness)) rememberAgentOptions(server, harness);
@@ -1192,14 +1196,21 @@ const handleSendMsg = async (
       // The prompt is held, and the queue draws its own pending row — so the
       // provisional would be that sentence on screen twice.
       dropProvisional(sessionId, provisional);
-      setQueuedBySession((prev) => ({
-        ...prev,
-        // By id: the server's `queue_changed` usually lands before this reply.
-        [sessionId]: [
-          ...(prev[sessionId] ?? []).filter((q) => q.message.id !== queued.id),
-          { message: queued, attachments, annotations },
-        ],
-      }));
+      setQueuedBySession((prev) => {
+        // The server's `queue_changed` usually lands before this reply and
+        // already has the row in the server's order, so it is filled in place.
+        // Otherwise it goes where the server's `hold` puts it: a steer behind
+        // the steers at the front, anything else at the back.
+        const rows = [...(prev[sessionId] ?? [])];
+        const at = rows.findIndex((q) => q.message.id === queued.id);
+        if (at >= 0) rows[at] = { ...rows[at], attachments, annotations };
+        else {
+          const firstQueued = rows.findIndex((q) => !q.message.steer);
+          const to = queued.steer && firstQueued >= 0 ? firstQueued : rows.length;
+          rows.splice(to, 0, { message: queued, attachments, annotations });
+        }
+        return { ...prev, [sessionId]: rows };
+      });
       applySentIssues();
       return true;
     }
@@ -1292,6 +1303,7 @@ const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null, overri
 const sendCanvasMessage = async (
   file: CanvasFile, id: string, draft: boolean, message: string, attachments: Attachment[],
   replaceDeleted?: () => string, annotations: PendingAnnotation[] = [], override: CanvasPick = {},
+  delivery?: PromptDelivery,
 ) => {
   const project = file.project;
   const server = serverOfPath(project);
@@ -1309,8 +1321,19 @@ const sendCanvasMessage = async (
     harness, modelId, effort, permissionMode, fast,
     projectPath: project, useWorktree: !item && prefs.useWorktree, branch: item?.branch ?? null,
   };
-  if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations)) {
+  if (!await handleSendMsg(message, attachments, null, { id, isNew: !item, pick, canvas: file }, annotations, file, delivery)) {
     throw Error("Could not send the canvas message.");
+  }
+};
+
+// Moves one held prompt into the running turn. The server's `queue_changed`
+// redraws the rows, and the prompt's own `user_message` draws its bubble.
+const handleSteerQueued = async (sessionId: string, messageId: string) => {
+  const fail = failUnlessLeft();
+  try {
+    await invoke<boolean>("steer_queued", { sessionId, messageId });
+  } catch (e) {
+    fail(e);
   }
 };
 
@@ -2322,7 +2345,7 @@ useEffect(() => {
 
             // A prompt going out is the other start of a blank stretch, and
             // the only one on fx: it mints `model_request_started` with the
-            // *first update it gets back*, so a queue flushed by Send now
+            // *first update it gets back*, so a queue flushed by a steer's stop
             // leaves the turn open and the screen dead until the model speaks.
             // `handleSendMsg` writes the wait optimistically for a prompt the
             // reader sent from the composer; this covers one the backend hands
@@ -3539,6 +3562,6 @@ const fastNote = fastNotice(selectedSession?.events ?? []);
 
 const contextUsage = contextUsageOf(selectedSession?.events ?? []);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, working, backgroundTasks, liveTaskIds, tasksBySession, compacting, apiRetry, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

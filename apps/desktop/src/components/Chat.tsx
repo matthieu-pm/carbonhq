@@ -87,7 +87,8 @@ type ChatProps = {
   /// yet. Rendered here rather than built from the log, because a held prompt is
   /// deliberately unpersisted until it is delivered.
   queuedMessages?: QueuedPrompt[];
-  onSendNow?: () => void;
+  /// Moves one held prompt into the running turn.
+  onSteer?: (sessionId: string, messageId: string) => void;
   /// Both side panes are open, so the pane is at its narrowest and the rail sits
   /// close to the text. Passed in rather than measured here: the shell owns those
   /// two toggles, and the rail overlays the transcript at every width anyway — so
@@ -313,7 +314,7 @@ function ChatImpl({
   compacting = false,
   apiRetry = null,
   queuedMessages = [],
-  onSendNow,
+  onSteer,
   crowded = false,
   rail = true,
   active = true,
@@ -930,19 +931,11 @@ function ChatImpl({
               />
             ))}
 
-            {/* fx alone: it takes one prompt per turn, so a held message waits
-                out the whole turn on screen. Every other harness hands its queue
-                over at the next tool boundary, seconds away, where stopping the
-                turn to save that wait costs more than the wait.
-
-                Gated on `active` as well, which in a split is the focused pane
-                and on screen. `onSendNow` interrupts the *selected* session, so
-                an unfocused pane's button would stop somebody else's turn — and
-                the chord rides the same prop, so four mounted transcripts would
-                otherwise bind it four times. */}
+            {/* Named by this pane's own session, so a split's unfocused pane
+                steers its own turn and nobody else's. */}
             <QueuedMessages
               messages={queuedMessages}
-              onSendNow={session.harness === "fx" && active ? onSendNow : undefined}
+              onSteer={onSteer && ((id) => onSteer(session.sessionId, id))}
             />
 
             {shownTaskCount > 0 && (

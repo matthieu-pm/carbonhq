@@ -116,7 +116,7 @@ export const SHORTCUTS = [
   { id: "harness.next", label: "Next agent", group: "Composer", chord: k("a", { shift: true }) },
   { id: "worktree.toggle", label: "Toggle worktree", group: "Composer", chord: k("t", { shift: true }) },
   { id: "project.next", label: "Next project in picker", group: "Composer", chord: k("p", { alt: true }) },
-  { id: "queue.send", label: "Send queued prompts now", group: "Composer", chord: k("Enter") },
+  { id: "queue.send", label: "Queue the prompt for after the turn", group: "Composer", chord: k("Enter") },
   { id: "composer.draft", label: "Save as draft", group: "Composer", chord: k("s") },
   { id: "agent.update", label: "Update the agent's CLI", group: "Composer", chord: k("u") },
 
