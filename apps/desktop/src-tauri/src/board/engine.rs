@@ -357,8 +357,8 @@ pub struct Engine {
     head: watch::Sender<u64>,
     pub(super) sink: OnceLock<crate::sink::Sink>,
     pub owner: Principal,
-    /// The owner's name and photo, saved beside the log (see `profile.rs`); `None` while never set.
-    pub(super) profile: Mutex<Option<super::profile::Profile>>,
+    /// The owner's name and photo, saved beside the log (see `profile.rs`).
+    pub(super) profile: Mutex<super::profile::Stored>,
     /// The last pass that failed to stop what uses an archived channel, by channel, with
     /// the archiving it was for. Derived: the sweep redoes whatever still uses an
     /// archived channel, so nothing here needs to survive a restart.
@@ -970,7 +970,7 @@ impl Engine {
             state: Mutex::new(state),
             head,
             owner,
-            profile: Mutex::new(super::profile::Profile::load(dir)),
+            profile: Mutex::new(super::profile::Stored::load(dir)),
             sink: OnceLock::new(),
             reconcile_failures: std::sync::Mutex::default(),
             #[cfg(test)]

@@ -58,22 +58,41 @@ impl Profile {
         });
         Ok(Profile { name: name.to_owned(), avatar: avatar.transpose()? })
     }
+}
 
-    /// Reads the saved profile, `None` while none was ever saved: the file is written
-    /// by every save, a clear included, and never removed. An unreadable file reads
-    /// as an empty profile that was set, so adopting can't write over it unseen, and
-    /// is never a board that cannot open.
-    pub(super) fn load(dir: &Path) -> Option<Self> {
+/// What `profile.json` holds, as last read or written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// Never written: the one state adopting may fill.
+    Unset,
+    Set(Profile),
+    /// There but unreadable. Reads as empty, and adopting is refused; a save
+    /// still writes, since its content is unknown and may come back.
+    Unreadable,
+}
+
+impl Stored {
+    /// Reads the saved profile. The file is written by every save, a clear
+    /// included, and never removed, so only its absence means none was set. An
+    /// unreadable file never stops the board opening.
+    pub(super) fn load(dir: &Path) -> Self {
         match std::fs::read(dir.join(FILE)) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Stored::Set).unwrap_or_else(|error| {
                 eprintln!("[board] reading the owner's profile: {error}");
-                Self::default()
-            })),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Stored::Unreadable
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::Unset,
             Err(error) => {
                 eprintln!("[board] reading the owner's profile: {error}");
-                Some(Self::default())
+                Stored::Unreadable
             }
+        }
+    }
+
+    fn profile(&self) -> Profile {
+        match self {
+            Stored::Set(profile) => profile.clone(),
+            Stored::Unset | Stored::Unreadable => Profile::default(),
         }
     }
 }
@@ -134,7 +153,7 @@ fn too_large() -> BoardError {
 impl Engine {
     /// The owner's saved profile, as Settings edits it: empty while none was set.
     pub fn owner_profile(&self) -> Profile {
-        self.profile.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+        self.profile.lock().unwrap_or_else(|e| e.into_inner()).profile()
     }
 
     /// Who the owner is on this board, as every client draws them: the handle
@@ -171,19 +190,19 @@ impl Engine {
         let profile = Profile::checked(name, avatar)?;
         // Held across the write, so two saves can't both find the profile unset.
         let mut saved = self.profile.lock().unwrap_or_else(|e| e.into_inner());
-        if only_if_unset {
-            if let Some(current) = saved.as_ref() {
-                return Ok((false, current.clone()));
-            }
+        if only_if_unset && *saved != Stored::Unset {
+            return Ok((false, saved.profile()));
         }
-        if saved.as_ref() == Some(&profile) {
+        // Only a profile known to be on disk is skipped: an unreadable file must be
+        // replaced, or a clear would leave its old content to come back.
+        if *saved == Stored::Set(profile.clone()) {
             return Ok((true, profile));
         }
-        let before = saved.clone().unwrap_or_default();
+        let before = saved.profile();
         let bytes = serde_json::to_vec(&profile).map_err(|e| BoardError::new(500, "io", e.to_string()))?;
         crate::store::write_private_atomic(&self.dir.join(FILE), &bytes)
             .map_err(|e| BoardError::new(500, "io", format!("couldn't save the owner's profile: {e}")))?;
-        *saved = Some(profile.clone());
+        *saved = Stored::Set(profile.clone());
         drop(saved);
         if before != profile {
             self.changed([]);
@@ -354,6 +373,45 @@ pub(crate) mod tests {
         assert_eq!(board.engine.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
         let reopened = Engine::open(&board.dir, scratch::owner()).unwrap();
         assert_eq!(reopened.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clear_over_an_unreadable_file_writes_and_stays_cleared_once_readable() {
+        use std::os::unix::fs::PermissionsExt;
+        let board = scratch::open();
+        let owner = board.user();
+        let path = board.dir.join(FILE);
+        board.engine.set_owner_profile(&owner, &json!({ "name": "Ada Byron", "avatar": png(16, 16) })).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&path).is_ok() {
+            return; // Root reads through any mode, so there is nothing to test.
+        }
+
+        let reopened = Engine::open(&board.dir, scratch::owner()).unwrap();
+        assert_eq!(reopened.owner_profile(), Profile::default());
+        let device = json!({ "name": "Stale", "avatar": null });
+        assert_eq!(reopened.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+
+        // Equal to what the unreadable file reads as, and written all the same.
+        assert_eq!(reopened.set_owner_profile(&owner, &json!({ "name": "", "avatar": null })).unwrap(), Profile::default());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let restarted = Engine::open(&board.dir, scratch::owner()).unwrap();
+        assert_eq!(restarted.owner_profile(), Profile::default());
+        assert_eq!(restarted.adopt_owner_profile(&owner, &device).unwrap(), (false, Profile::default()));
+    }
+
+    #[test]
+    fn a_corrupt_file_refuses_adopting_and_takes_a_save() {
+        let board = scratch::open();
+        let owner = board.user();
+        std::fs::create_dir_all(&board.dir).unwrap();
+        std::fs::write(board.dir.join(FILE), b"{ not json").unwrap();
+        let reopened = Engine::open(&board.dir, scratch::owner()).unwrap();
+        assert_eq!(reopened.owner_profile(), Profile::default());
+        assert!(!reopened.adopt_owner_profile(&owner, &json!({ "name": "Stale", "avatar": null })).unwrap().0);
+        reopened.set_owner_profile(&owner, &json!({ "name": "", "avatar": null })).unwrap();
+        assert_eq!(Stored::load(&board.dir), Stored::Set(Profile::default()));
     }
 
     #[test]

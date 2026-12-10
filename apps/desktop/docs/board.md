@@ -366,8 +366,10 @@ holds `{ name, avatar }`, where `avatar` is a `data:image/png;base64,…` URL.
   a set, so of two devices racing exactly one lands. "Never had one" is
   `profile.json` being absent: every save writes it, a clear included, and
   nothing removes it, so a stale device can't bring back a profile the user
-  cleared. An unreadable file counts as set. Same caller rule and checks as a
-  set.
+  cleared. An unreadable file reads as empty and refuses adopting too, but a
+  set always rewrites it, even one equal to that empty read: skipped, a
+  clear would leave the old content to come back once the file reads again.
+  Same caller rule and checks as a set.
 - **Checked on the server, not trusted from the app.** The name is trimmed,
   at most 80 UTF-16 units (what the app field's `maxLength` counts), with no
   control characters. The avatar must be at most 512 KB and decode whole as a
