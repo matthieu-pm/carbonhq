@@ -298,6 +298,11 @@ pub(crate) async fn delete_target(session_id: &str) -> Result<()> {
     persist(&deleted_path(&root, session_id)?, b"deleted".to_vec(), lock).await
 }
 
+/// Whether `session_id` was deleted here, as opposed to never living here.
+pub(crate) async fn target_deleted(session_id: &str) -> Result<bool> {
+    Ok(tokio::fs::try_exists(deleted_path(&root().await?, session_id)?).await?)
+}
+
 /// Skip unreadable records during scans without replacing their durable retry fences.
 async fn scan_record(path: &Path) -> Option<Record> {
     let result: Result<Record> = async {

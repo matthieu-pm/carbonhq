@@ -44,6 +44,11 @@ struct Record {
     suppress_delivery: bool,
     stop_pending: bool,
     clear_pending: bool,
+    /// The parent's server refused the completion for good, so neither push
+    /// nor pull offers it again. Kept apart from `delivery_error`, which an
+    /// older build also wrote for a parent it merely could not reach.
+    #[serde(default)]
+    delivery_refused: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -283,6 +288,7 @@ pub(super) async fn register(
             suppress_delivery: false,
             stop_pending: false,
             clear_pending: false,
+            delivery_refused: false,
         },
     );
     locked.save().await?;
@@ -1019,6 +1025,7 @@ fn owed(registry: &Registry, record: &Record) -> bool {
     record.summary.result.is_some()
         && !record.suppress_delivery
         && !record.clear_pending
+        && !record.delivery_refused
         && record.summary.completion_delivery.is_none()
         && !pending_descendants(registry, &record.summary.task_id)
 }
@@ -1117,8 +1124,9 @@ async fn deliver_one(record: Record, app: Sink) -> Result<()> {
         .unwrap();
     let before = serde_json::to_vec(task)?;
     match result {
-        // A pull may have landed while this push was out; it named the same message.
-        _ if task.summary.completion_delivery.is_some() => {}
+        // A pull may have landed while this push was out; it named the same
+        // message, or the parent refused it for good.
+        _ if task.summary.completion_delivery.is_some() || task.delivery_refused => {}
         Ok(delivery) => {
             task.summary.completion_delivery = Some(delivery);
             task.summary.delivery_error = None;
@@ -1126,10 +1134,9 @@ async fn deliver_one(record: Record, app: Sink) -> Result<()> {
         }
         Err(_) if !local => {
             PUSH_HELD.lock().unwrap().insert(task.summary.task_id.clone(), tokio::time::Instant::now() + PUSH_RETRY);
-            // A refusal the parent's server sent back through a pull stands.
-            if task.summary.delivery_error.is_none() {
-                task.summary.completion_pending = Some(PENDING_PULL.into());
-            }
+            // Also moves an unreachable-parent error an older build filed back to pending.
+            task.summary.delivery_error = None;
+            task.summary.completion_pending = Some(PENDING_PULL.into());
         }
         Err(error) => {
             task.summary.delivery_error = Some(format!("{error:#}"));
@@ -1145,7 +1152,8 @@ async fn deliver_one(record: Record, app: Sink) -> Result<()> {
 /// server does not hold, as the forward a push would send, for the parent's
 /// server to answer itself. `open` is which of `asked` still owe one, so the
 /// asker can stop watching the rest. A result the parent's server refused is
-/// left out, since its receipt there replays that refusal forever.
+/// left out, since its receipt there replays that refusal forever; any other
+/// `delivery_error` is an older build's word for unreachable, and is offered.
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value> {
     let (owed_here, open) = {
@@ -1154,7 +1162,7 @@ pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value>
         let owed_here = registry
             .tasks
             .values()
-            .filter(|r| owed(registry, r) && r.summary.delivery_error.is_none())
+            .filter(|r| owed(registry, r))
             .cloned()
             .collect::<Vec<_>>();
         let open = asked
@@ -1162,7 +1170,7 @@ pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value>
             .filter(|id| {
                 registry.tasks.get(id).is_some_and(|r| {
                     r.summary.completion_delivery.is_none()
-                        && r.summary.delivery_error.is_none()
+                        && !r.delivery_refused
                         && !r.suppress_delivery
                 })
             })
@@ -1213,6 +1221,7 @@ pub(crate) async fn collected(
         (None, Some(error)) => {
             record.summary.delivery_error =
                 Some(format!("the parent's server refused the completion: {error}"));
+            record.delivery_refused = true;
         }
         (None, None) => bail!("a collected completion needs a delivery or an error"),
     }
@@ -1273,6 +1282,7 @@ mod tests {
             suppress_delivery: false,
             stop_pending: false,
             clear_pending: false,
+            delivery_refused: false,
         }
     }
 

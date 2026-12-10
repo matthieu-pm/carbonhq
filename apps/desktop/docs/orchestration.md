@@ -168,7 +168,11 @@ receipt and one inbox message. Only a task's own completion shape is taken:
 durable, untracked, keyed on that task. `task_completion_delivered` then marks
 it delivered on the child's server, only after the parent's inbox accepted it;
 a lost reply means one more pull, which replays the receipt. A refusal the
-parent records is sent back as `deliveryError` and is not pulled again.
+parent records, or a parent session deleted there, is sent back as
+`deliveryError` and marks the record `delivery_refused`, which neither push nor
+pull offers again. Any other `deliveryError` is an older build's word for an
+unreachable parent: it is still offered, and the next failed push turns it back
+into `completionPending`.
 While the parent has not collected it, `task status` shows `completionPending`,
 not `deliveryError`, and the push retries every 30s. Remote parent consumption
 is not mirrored back, and cross-server awaited edges are refused rather than

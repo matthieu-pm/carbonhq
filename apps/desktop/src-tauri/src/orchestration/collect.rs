@@ -9,7 +9,7 @@
 //! parent's inbox once. The machine marks it delivered only after this server
 //! says it was accepted.
 
-use super::{answer_forward, Forward};
+use super::{answer_forward, inbox, Forward};
 use crate::{machines, sink::Sink, store};
 use anyhow::{Context, Result};
 use carbon_proto::{DeliverySummary, Envelope, Request, Response, TaskSummary};
@@ -217,12 +217,16 @@ async fn take(
             eprintln!("[task pull {}] refused a malformed completion for task {}", machine.name, completion.task_id);
             continue;
         };
-        // Another machine's session: that machine pulls it.
-        if store::get_session_index_item(&parent).await?.is_none() {
-            continue;
-        }
         let task_id = completion.task_id.clone();
-        let (delivery, error) = outcome(Box::pin(answer_forward(completion.forward, app.clone())).await);
+        let (delivery, error) = if store::get_session_index_item(&parent).await?.is_some() {
+            outcome(Box::pin(answer_forward(completion.forward, app.clone())).await)
+        } else if inbox::target_deleted(&parent).await? {
+            // Refused for good, so the machine stops offering it.
+            (None, Some("the parent session was deleted".to_owned()))
+        } else {
+            // Another machine's session: that machine pulls it.
+            continue;
+        };
         if delivery.is_none() && error.is_none() {
             continue;
         }

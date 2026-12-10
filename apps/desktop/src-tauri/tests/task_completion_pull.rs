@@ -70,12 +70,34 @@ impl Server {
 
     /// Lists `other` as a machine this server reaches, under `name`.
     fn reaches(&self, name: &str, other: &Server) {
-        let id = format!("machine-{name}");
-        let servers = json!([{ "id": id, "name": name, "url": format!("ws://127.0.0.1:{}", other.port) }]);
-        std::fs::write(self.data().join("servers.json"), servers.to_string()).unwrap();
         let token = std::fs::read_to_string(other.data().join("serve-token")).unwrap();
-        let credentials = json!({ format!("server:{id}"): token.trim() });
-        std::fs::write(self.data().join("credentials.json"), credentials.to_string()).unwrap();
+        self.lists(&[(name, other.port, token.trim())]);
+    }
+
+    /// Writes this server's machine list whole: name, port and token each.
+    fn lists(&self, machines: &[(&str, u16, &str)]) {
+        let servers: Vec<Value> = machines
+            .iter()
+            .map(|(name, port, _)| json!({ "id": format!("machine-{name}"), "name": name, "url": format!("ws://127.0.0.1:{port}") }))
+            .collect();
+        std::fs::write(self.data().join("servers.json"), Value::from(servers).to_string()).unwrap();
+        let credentials: serde_json::Map<String, Value> = machines
+            .iter()
+            .map(|(name, _, token)| (format!("server:machine-{name}"), json!(token)))
+            .collect();
+        std::fs::write(self.data().join("credentials.json"), Value::from(credentials).to_string()).unwrap();
+    }
+
+    /// The task registry, read or rewritten whole while the server is stopped.
+    fn registry_path(&self) -> PathBuf {
+        std::fs::read_dir(self.data().join("delegated-tasks"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension().is_some_and(|e| e == "json")
+                    && std::fs::read_to_string(path).unwrap().contains("wake_operation")
+            })
+            .expect("no task registry")
     }
 
     async fn start(&mut self) {
@@ -391,6 +413,73 @@ async fn a_push_racing_a_pull_delivers_once() {
         .filter(|record| record["summary"]["requestId"] == format!("task-result-{task}"))
         .count();
     assert_eq!(messages, 1, "one inbox message for the completion");
+    parent.stop().await;
+    child.stop().await;
+}
+
+/// Holds the child's result until the parent's server is stopped, so the
+/// child is left waiting on a pull.
+async fn pending_with_parent_down(parent: &mut Server, child: &Server, key: &str) -> String {
+    let task = delegate(parent, key, "TASK_HOLD work").await;
+    parent.stop().await;
+    release(child);
+    until("the child to wait for a pull", [&*parent, child], || async {
+        child.task(&task).await["completionPending"].is_string()
+    })
+    .await;
+    task
+}
+
+#[tokio::test]
+async fn an_error_an_older_build_wrote_is_still_pulled() {
+    let (mut parent, mut child) = pair().await;
+    let task = pending_with_parent_down(&mut parent, &child, "old-error").await;
+    child.stop().await;
+    // Rewrite the record the way the build before pulling left it.
+    let path = child.registry_path();
+    let mut registry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let record = &mut registry["tasks"][&task];
+    record.as_object_mut().unwrap().remove("delivery_refused");
+    let summary = record["summary"].as_object_mut().unwrap();
+    summary.remove("completionPending");
+    summary.insert(
+        "deliveryError".into(),
+        json!("completion delivery was not accepted; the parent server must be reachable from this server"),
+    );
+    std::fs::write(&path, registry.to_string()).unwrap();
+    child.start().await;
+    let owed = child.call("task_completions", json!({"taskIds":[task]})).await;
+    let offered = owed["completions"].as_array().unwrap().iter().filter(|c| c["taskId"] == task.as_str()).count();
+    assert_eq!(offered, 1, "{owed}");
+    assert_eq!(owed["open"], json!([task]));
+    parent.start().await;
+    delivered_once(&parent, &child, &task).await;
+    parent.stop().await;
+    child.stop().await;
+}
+
+#[tokio::test]
+async fn a_deleted_parent_session_is_refused_for_good() {
+    let (mut parent, mut child) = pair().await;
+    let task = pending_with_parent_down(&mut parent, &child, "deleted-parent").await;
+    // Delete the parent session with nothing pulling meanwhile.
+    std::fs::remove_file(parent.data().join("servers.json")).unwrap();
+    parent.start().await;
+    parent.call("delete_session", json!({"sessionId":PARENT})).await;
+    parent.stop().await;
+    parent.reaches("child", &child);
+    parent.start().await;
+    until("the child to record the refusal", [&parent, &child], || async {
+        child.task(&task).await["deliveryError"].is_string()
+    })
+    .await;
+    let status = child.task(&task).await;
+    assert!(status["deliveryError"].as_str().unwrap().contains("deleted"), "{status}");
+    assert!(status.get("completionPending").is_none(), "{status}");
+    assert!(status["completionDelivery"].is_null());
+    let owed = child.call("task_completions", json!({"taskIds":[task]})).await;
+    assert_eq!(owed, json!({"completions":[],"open":[]}));
+    assert_eq!(parent.wakes(&task), 0);
     parent.stop().await;
     child.stop().await;
 }
