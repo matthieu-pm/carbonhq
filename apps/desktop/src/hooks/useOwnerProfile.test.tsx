@@ -92,3 +92,47 @@ it("still takes another client's change made after the save", async () => {
   expect(container.textContent).toBe("From another client");
   expect(readUserProfile().name).toBe("From another client");
 });
+
+it("keeps a save the server accepted when this device's storage is full", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce(profile("Initial")).mockResolvedValueOnce(profile("Saved"));
+  await act(async () => root.render(<Probe />));
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("quota", "QuotaExceededError");
+  });
+  try {
+    await act(async () => { await expect(save(profile("Saved"))).resolves.toBeUndefined(); });
+    expect(container.textContent).toBe("Saved");
+  } finally {
+    full.mockRestore();
+  }
+});
+
+it("still shows the server's profile when the cache cannot be written", async () => {
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("quota", "QuotaExceededError");
+  });
+  vi.mocked(invoke).mockResolvedValueOnce(profile("Initial")).mockResolvedValueOnce(profile("From another client"));
+  try {
+    await act(async () => root.render(<Probe />));
+    expect(container.textContent).toBe("Initial");
+    await profileChanged();
+    expect(container.textContent).toBe("From another client");
+  } finally {
+    full.mockRestore();
+  }
+});
+
+it("fails a save only when an old server leaves a full cache as the one copy", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce(profile("Initial"))
+    .mockRejectedValueOnce(new Error("unknown command: board_owner_profile_set"));
+  await act(async () => root.render(<Probe />));
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("quota", "QuotaExceededError");
+  });
+  try {
+    await act(async () => { await expect(save(profile("Saved"))).rejects.toThrow("storage is full"); });
+    expect(container.textContent).toBe("Initial");
+  } finally {
+    full.mockRestore();
+  }
+});

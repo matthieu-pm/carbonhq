@@ -21,8 +21,16 @@ export function readUserProfile(): UserProfile {
   return asProfile(readLocalStorage<unknown>(KEY, null));
 }
 
-export function saveUserProfile(profile: UserProfile): void {
-  localStorage.setItem(KEY, JSON.stringify(profile));
+/// Best effort: the server holds the profile, and a full or refused local
+/// storage must never turn a save the server accepted into a failure.
+/// Answers whether the cache took it.
+export function saveUserProfile(profile: UserProfile): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(profile));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isEmptyProfile(profile: UserProfile): boolean {

@@ -61,6 +61,8 @@ export function useOwnerProfile() {
         saved = await setOwnerProfile(next);
       } catch (reason) {
         if (!/unknown command/i.test(String(reason))) throw reason;
+        // A server too old to keep a profile leaves the cache as its only copy.
+        if (!saveUserProfile(next)) throw new Error("This device's storage is full.");
         saved = next;
       }
       accept(saved);

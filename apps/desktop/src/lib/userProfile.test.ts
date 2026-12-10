@@ -93,3 +93,16 @@ it("rejects when the server cannot answer", async () => {
   mocked.mockRejectedValue(new Error("unknown command: board_owner_profile_adopt"));
   await expect(syncOwnerProfile()).rejects.toThrow("unknown command");
 });
+
+it("hands a migrated profile back even when the cache cannot be written", async () => {
+  saveUserProfile({ name: "Ada Okafor", avatar: null });
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new DOMException("quota", "QuotaExceededError");
+  });
+  try {
+    expect(saveUserProfile({ name: "x", avatar: null })).toBe(false);
+    expect(await syncOwnerProfile()).toEqual({ name: "Ada Okafor", avatar: null });
+  } finally {
+    full.mockRestore();
+  }
+});
