@@ -10,7 +10,7 @@ import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import type { Harness, SessionStatus } from "@/types/events";
+import type { AgentEvent, Harness, SessionStatus } from "@/types/events";
 import { AtomConversation } from "@/components/atoms/AtomConversation";
 import { stripTasks } from "@/lib/atomAsks";
 import type { MessageReaction } from "@/lib/messageReactions";
@@ -25,7 +25,8 @@ import { changesOrder, favoriteMove, FAVORITES_FULL, favoritesFull, fullRefusal,
 import { useAtomDrag, ZONE_ATTR } from "./useAtomDrag";
 import AtomAvatar from "./AtomAvatar";
 import NewAtomDialog from "./NewAtomDialog";
-import { atomPresence, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
+import { atomPresence, atomPreview, type Atom, type AtomInventory, type AtomPresence, type AtomTask } from "./types";
+import { useSessionDerived } from "@/lib/sessionStore";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 import { load as loadOpenApps } from "@/lib/openWith";
 import { invoke, LOCAL } from "@/lib/transport";
@@ -233,7 +234,7 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
               </span>
               <span className="min-w-0">
                 <span className="block truncate">{item.name}</span>
-                {!pinned && <span className="block truncate text-xs text-muted-foreground">{props.preview?.(item.sessionId) || item.role || AGENT_NAMES[item.harness]}</span>}
+                {!pinned && <span className="block truncate text-xs text-muted-foreground"><AtomPreview sessionId={item.sessionId} preview={props.preview} fallback={item.role || AGENT_NAMES[item.harness]} /></span>}
               </span>
             </button>
           </ContextMenuTrigger>
@@ -418,4 +419,16 @@ function AtomView({ atom, act, childTasks: tasks, presence, visible, suspended, 
       {!visible && !suspended && props.floating?.(atom)}
     </AtomConversation>
   );
+}
+
+const storedPreview = (events: AgentEvent[], session: unknown) => (session ? atomPreview(events) : undefined);
+
+/// An Atom's newest line, read from its own transcript in the store so an event
+/// re-renders this one row. `preview` stands in where the store holds nothing —
+/// a demo's faked Atoms.
+function AtomPreview({ sessionId, preview, fallback }: {
+  sessionId: string; preview?: (sessionId: string) => string | undefined; fallback: string;
+}) {
+  const stored = useSessionDerived(sessionId, storedPreview);
+  return <>{stored || preview?.(sessionId) || fallback}</>;
 }

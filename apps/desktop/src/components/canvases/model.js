@@ -288,7 +288,9 @@ function validStroke(f) {
     !!f.color
   );
 }
-function validPath(l) {
+// `normalized` holds the paths this read already found normalized: a canvas repeats a few hundred
+// icons across thousands of vectors, and normalizing each again was a third of a large read (#400).
+function validPath(l, normalized) {
   if (l.kind !== "Vector") return !Object.hasOwn(l, "path");
   const p = l.path;
   return (
@@ -297,7 +299,7 @@ function validPath(l) {
     pixels(l.style.width) === p.width &&
     pixels(l.style.height) === p.height &&
     ["nonzero", "evenodd"].includes(p.fillRule) &&
-    normalizePath(p.d) === p.d
+    (normalized.has(p.d) || (normalizePath(p.d) === p.d && !!normalized.add(p.d)))
   );
 }
 export function readDocument(raw) {
@@ -318,6 +320,7 @@ export function readDocument(raw) {
     !Array.isArray(record) &&
     Object.values(record).every((v) => typeof v === "string");
   const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
+  const normalized = new Set();
   const validEffect = (e) =>
     e &&
     validId(e.id) &&
@@ -414,7 +417,7 @@ export function readDocument(raw) {
         (l.shape === undefined || (l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind)
           && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024)) &&
         strings(l.style) &&
-        validPath(l) &&
+        validPath(l, normalized) &&
         Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) &&
         Array.isArray(l.effects) &&
         l.effects.every(validEffect) &&

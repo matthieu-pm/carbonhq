@@ -467,14 +467,14 @@ function Board({ file }: { file: CanvasFile }) {
               ))}
               </div>
             </ControlledVideo.Provider>
-            <OverlayLayer>
-              {drawn.map((l) => l.kind === "Frame" && !l.group && <FrameName key={l.id} id={l.id} name={l.name} />)}
-              {/* Overlays measure layers after the layers' own live styles apply, which holds while
-                  they bind later; remounting them when the layer set changes keeps that order. */}
-              <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
-              <Draft />
-            </OverlayLayer>
           </World>
+          <OverlayLayer>
+            {drawn.map((l) => l.kind === "Frame" && !l.group && <FrameName key={l.id} id={l.id} name={l.name} />)}
+            {/* Overlays measure layers after the layers' own live styles apply, which holds while
+                they bind later; remounting them when the layer set changes keeps that order. */}
+            <Overlays key={doc.elements.length + page} selected={selected} handles={single} />
+            <Draft />
+          </OverlayLayer>
           <Lasso />
           <VectorTools board={board} doc={doc} page={page} tool={tool} selected={selected} editing={editing} locked={locked} api={api} />
           {currentPage && <>
@@ -687,7 +687,8 @@ export const LayerNode = memo(function LayerNode({
     ),
     [layer, doc, childMap, editing, api],
   );
-  const attach = useCallback((el: HTMLDivElement | null) => (el ? api?.attach(el, layer.id) : undefined), [api, layer.id]);
+  const sizesItself = !sized(layer, "width") || !sized(layer, "height");
+  const attach = useCallback((el: HTMLDivElement | null) => (el ? api?.attach(el, layer.id, sizesItself) : undefined), [api, layer.id, sizesItself]);
   return (
     <div ref={attach} className="cs-layer" style={style} tabIndex={-1} data-layer={layer.id} data-kind={layer.kind}>
       {children}

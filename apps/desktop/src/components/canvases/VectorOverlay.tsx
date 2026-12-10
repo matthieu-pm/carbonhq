@@ -11,7 +11,7 @@ import {
 } from "react";
 import { type Layer } from "./document";
 import type { CanvasSession } from "./useCanvasDocument";
-import type { CanvasCamera } from "./canvasCamera";
+import { initialView, type CanvasCamera } from "./canvasCamera";
 import type { ShapeTool } from "./shapeTools";
 import { pathBounds, serializePath, type Point, type Subpath } from "./vectorPath";
 import { anchor, drawnVector, length, networkLayer, rotate, snap, sub } from "./vectorEdit";
@@ -41,6 +41,8 @@ import {
 import type { EditTool, VectorEditStore } from "./vectorEditState";
 
 /** The tool names the overlay speaks; the SDK editor maps its own onto these. */
+const idleView = () => initialView;
+
 export type Tool = "Select" | "Hand" | "Pen" | "Pencil" | "Ask" | ShapeTool | "Frame" | "Rectangle" | "Text";
 
 type Event = PE<HTMLDivElement>;
@@ -145,7 +147,10 @@ export function VectorOverlay({
     hover = useRef<string | null>(null),
     active = useRef<{ s: number; end: "a" | "b" } | null>(null);
   const [, paint] = useReducer((x) => x + 1, 0);
-  const view = useSyncExternalStore(camera.subscribe, camera.get),
+  // Follows the camera only while it draws something. Followed always, each pan step re-rendered it
+  // and rewrote its SVG transform, a layout that made WebKit walk every layer on the page (#400).
+  const drawing = editing || tool === "Pen" || tool === "Pencil";
+  const view = useSyncExternalStore(camera.subscribe, drawing ? camera.get : idleView),
     z = view.zoom;
   const picks = useSyncExternalStore(edit.subscribe, edit.get);
   const net = useMemo(() => (editing && selected?.path ? networkOf(selected.path) : null), [editing, selected?.path]);
