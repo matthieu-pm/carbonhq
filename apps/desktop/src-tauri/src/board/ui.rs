@@ -590,7 +590,10 @@ impl<'a> View<'a> {
                 )
             })
             .collect();
-        channels.sort_by_key(|channel| (channel.atom_id.is_some(), channel.path));
+        // Read here alone, so a bad order file costs the sidebar its order and nothing else.
+        let order = super::order::Order::read(self.engine);
+        let sidebar = super::order::Sidebar::new(self.state, order.as_ref());
+        channels.sort_by_key(|channel| sidebar.key(channel.path, channel.atom_id.is_some()));
         let mut inbox = 0;
         let mut threads = 0;
         for root in self.roots().filter(|root| !root.settled) {
@@ -979,6 +982,19 @@ pub(crate) async fn board_overview() -> Result<Value, Fail> {
     }
 }
 
+/// Moves a channel just before `before` in the sidebar, or last, and answers the new
+/// overview. The order lives on the server, so every client draws the same list.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub(crate) async fn board_channel_move(path: String, before: Option<String>) -> Result<Value, Fail> {
+    let engine = engine()?;
+    let owner = Caller::new(engine.owner.clone(), None);
+    super::archive::move_channel(&engine, &owner, &path, before.as_deref())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let metadata = Metadata::load().await;
+    Ok(with_view(&engine, &metadata, |view| Ok(view.overview()))?)
+}
+
 /// Pages older roots into the channel stream without pulling their replies.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub(crate) async fn board_feed(
@@ -1308,6 +1324,52 @@ mod tests {
             assert_eq!(inbox["rows"][0]["latest"]["id"], reply);
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_bad_order_file_costs_the_order_alone_and_a_move_reports_it() {
+        use std::{collections::HashSet, os::unix::fs::PermissionsExt};
+        let board = scratch::open();
+        let root = board.say("news", "Launch notes");
+        board.say("alpha", "hello");
+        let metadata = Metadata::default();
+        let file = board.dir.join("order.json");
+        let reads_work = |engine: &Engine| {
+            with_view(engine, &metadata, |view| {
+                let overview = view.overview();
+                assert_eq!(overview["state"], "on");
+                assert_eq!(overview["channels"][0]["path"], "alpha", "lists by path");
+                assert_eq!(view.feed("news", None, None)?["posts"][0]["id"], root);
+                assert_eq!(view.thread(&root)?["root"]["id"], root);
+                view.inbox(None, None)?;
+                view.tasks(None);
+                Ok(())
+            })
+            .unwrap();
+        };
+        let me = board.user();
+        let none = HashSet::new();
+
+        std::fs::write(&file, b"{not json").unwrap();
+        reads_work(&board.engine);
+        board.engine.move_channel(&me, "alpha", None, &none).expect("a move replaces a file that doesn't parse");
+        with_view(&board.engine, &metadata, |view| {
+            assert_eq!(view.overview()["channels"][1]["path"], "alpha");
+            Ok(())
+        })
+        .unwrap();
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        reads_work(&board.engine);
+        assert!(board.engine.move_channel(&me, "alpha", None, &none).is_err(), "an unreadable order is never overwritten");
+        std::fs::remove_dir(&file).unwrap();
+
+        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let unwritable = board.engine.move_channel(&me, "news", None, &none);
+        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(unwritable.is_err(), "a failed write is reported");
+        reads_work(&board.engine);
     }
 
     #[test]

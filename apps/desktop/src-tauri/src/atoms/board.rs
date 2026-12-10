@@ -259,6 +259,17 @@ pub(crate) async fn owner_of(channel: &str) -> Result<Option<Named>> {
         .map(|atom| Named { id: atom.id, name: atom.name }))
 }
 
+/// Every live Atom's own channel, or why that can't be known yet: an Atoms store not
+/// loaded is never an empty roster.
+pub(crate) async fn atom_channels() -> Result<Vec<String>> {
+    let service = super::service().map_err(|_| anyhow::anyhow!("Atoms haven't loaded yet, or couldn't start"))?;
+    Ok(super::subjects(service)
+        .await
+        .iter()
+        .filter_map(|atom| channel_on(atom, ON).map(str::to_owned))
+        .collect())
+}
+
 /// Text outside code, where Board's own rule says mentions count.
 fn outside_code(text: &str) -> String {
     let mut out = String::new();
