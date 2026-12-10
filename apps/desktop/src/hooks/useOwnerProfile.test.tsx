@@ -67,19 +67,75 @@ it("lets only the newest read land, on screen and in the cache alike", async () 
   expect(readUserProfile().name).toBe("New");
 });
 
-it("never lets a read taken during a save undo the saved profile", async () => {
-  const accepted = later();
-  const stale = later();
-  vi.mocked(invoke).mockResolvedValueOnce(profile("Initial"))
-    .mockReturnValueOnce(accepted.promise).mockReturnValueOnce(stale.promise);
+/** A server whose profile reads are answered when the test chooses. */
+function heldReads(server: { current: UserProfile }) {
+  const reads: ReturnType<typeof later>[] = [];
+  vi.mocked(invoke).mockImplementation((async (cmd: string, args: UserProfile) => {
+    if (cmd === "board_owner_profile") {
+      const read = later();
+      reads.push(read);
+      return read.promise;
+    }
+    if (cmd === "board_owner_profile_set") return server.current = args;
+    throw new Error(cmd);
+  }) as never);
+  return reads;
+}
+
+it("never lets a read that a save overtook undo the saved profile", async () => {
+  const server = { current: profile("Initial") };
+  const reads = heldReads(server);
   await act(async () => root.render(<Probe />));
-  await act(async () => { void save(profile("Saved")); });
-  await profileChanged();
-  await act(async () => accepted.resolve(profile("Saved")));
+  await act(async () => save(profile("Saved")));
   expect(container.textContent).toBe("Saved");
-  await act(async () => stale.resolve(profile("Initial")));
+  // The first read was served before the save, and answers after it.
+  await act(async () => reads[0].resolve(profile("Initial")));
+  expect(container.textContent).toBe("Saved");
+  expect(reads).toHaveLength(2);
+  await act(async () => reads[1].resolve(server.current));
   expect(container.textContent).toBe("Saved");
   expect(readUserProfile().name).toBe("Saved");
+});
+
+it("defers a change notice that lands during a save, then reads fresh", async () => {
+  const reply = later();
+  let server = profile("Initial");
+  vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+    if (cmd === "board_owner_profile") return server;
+    if (cmd === "board_owner_profile_set") {
+      server = profile("Local save");
+      return reply.promise;
+    }
+    throw new Error(cmd);
+  }) as never);
+  await act(async () => root.render(<Probe />));
+  await act(async () => { void save(profile("Local save")); });
+  // Another client writes, and its notice beats this save's reply.
+  server = profile("Remote update");
+  await profileChanged();
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "board_owner_profile")).toHaveLength(1);
+  await act(async () => reply.resolve(profile("Local save")));
+  expect(container.textContent).toBe("Remote update");
+  expect(readUserProfile().name).toBe("Remote update");
+});
+
+it("reads fresh after a failed save that a change notice landed during", async () => {
+  let fail!: (reason: Error) => void;
+  const reply = new Promise<never>((_, reject) => { fail = reject; });
+  let server = profile("Initial");
+  vi.mocked(invoke).mockImplementation((async (cmd: string) => {
+    if (cmd === "board_owner_profile") return server;
+    if (cmd === "board_owner_profile_set") return reply;
+    throw new Error(cmd);
+  }) as never);
+  await act(async () => root.render(<Probe />));
+  let saving!: Promise<void>;
+  await act(async () => { saving = save(profile("Mine")); saving.catch(() => {}); });
+  server = profile("Remote update");
+  await profileChanged();
+  await act(async () => fail(new Error("offline")));
+  await expect(saving).rejects.toThrow("offline");
+  expect(container.textContent).toBe("Remote update");
 });
 
 it("still takes another client's change made after the save", async () => {

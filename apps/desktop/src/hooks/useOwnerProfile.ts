@@ -11,14 +11,16 @@ import {
 /// client changes it. A server too old to keep one leaves the cache in charge.
 export function useOwnerProfile() {
   const [profile, setProfile] = useState(readUserProfile);
-  // Only the newest read may land, and none in flight while a save started or
-  // ran: its answer may predate the save. A change another client makes after
-  // the save still lands, as a later `board_changed`, since the server answers
-  // the save and sends events in order on one socket.
+  // Only the newest read may land, and none that a save started or ran
+  // beside: its answer may predate the save. A refresh asked for during a
+  // save is deferred instead, then taken fresh once the last save settles,
+  // since the server may send another client's change before this save's reply.
   const latestRead = useRef(0);
   const saveEpoch = useRef(0);
   const saving = useRef(0);
+  const dirty = useRef(false);
   const synced = useRef(false);
+  const refresh = useRef<() => void>(() => {});
 
   // The cache and what is on screen move together, or a discarded answer
   // leaves the next launch drawing a profile the rail never showed.
@@ -30,14 +32,20 @@ export function useOwnerProfile() {
   useEffect(() => {
     let active = true;
     const load = () => {
+      if (saving.current) {
+        dirty.current = true;
+        return;
+      }
       const read = ++latestRead.current;
       const epoch = saveEpoch.current;
-      const quiet = saving.current === 0;
       (synced.current ? fetchOwnerProfile() : syncOwnerProfile()).then((server) => {
         synced.current = true;
-        if (active && quiet && read === latestRead.current && epoch === saveEpoch.current) accept(server);
+        if (!active || read !== latestRead.current) return;
+        if (epoch === saveEpoch.current) accept(server);
+        else load();
       }, () => {});
     };
+    refresh.current = load;
     load();
     // A profile change arrives as `board_changed` naming no channel.
     const changed = listen<{ channels?: string[] } | null>("board_changed", ({ server, payload }) => {
@@ -48,6 +56,7 @@ export function useOwnerProfile() {
     });
     return () => {
       active = false;
+      refresh.current = () => {};
       for (const subscription of [changed, reconnect]) void subscription.then((stop) => stop(), () => {});
     };
   }, [accept]);
@@ -69,6 +78,10 @@ export function useOwnerProfile() {
     } finally {
       saving.current--;
       saveEpoch.current++;
+      if (!saving.current && dirty.current) {
+        dirty.current = false;
+        refresh.current();
+      }
     }
   }, [accept]);
 
