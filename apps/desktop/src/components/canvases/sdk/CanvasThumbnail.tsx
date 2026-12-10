@@ -2,19 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { canvasKey, type CanvasFile } from "@/lib/canvasFile";
 import { PenNib2Outline18 } from "@/components/icons/nucleo";
 import { readCanvas } from "../canvasWire";
-import { percent, readDocument, resolve, type Document } from "../document";
+import { percent, resolve, type Document } from "../document";
+import { readFirstPage } from "./firstPage";
 import { boxOf, childrenOf } from "./doc";
 import { LayerNode } from "./parts";
 import { isHugePage } from "./primitive";
 
 const reads = new Map<string, Promise<Document>>();
 
-/** The saved document, read once per edit: a dashboard refresh keeps every card's read. */
+/** The saved document's first page, read once per edit: a dashboard refresh keeps every card's read. */
 function readStill(file: CanvasFile, archived: boolean, modified: number) {
   const key = `${archived}:${canvasKey(file)}:${modified}`;
   let read = reads.get(key);
   if (!read) {
-    read = readCanvas({ projectPath: file.project, folder: file.folder, name: file.name, archived }).then(readDocument);
+    read = readCanvas({ projectPath: file.project, folder: file.folder, name: file.name, archived }).then(readFirstPage);
     reads.set(key, read);
     read.catch(() => reads.delete(key));
     if (reads.size > 64) reads.delete(reads.keys().next().value!);

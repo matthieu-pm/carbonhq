@@ -19,6 +19,27 @@ type Snapshot = {
 };
 const open = new Map<string, CanvasSession>();
 
+/// Canvases no editor shows any more, oldest first, kept parsed with their save worker: switching
+/// back paints at once, and the read that follows compares rather than parses. Released, a 30MB
+/// canvas was read and parsed again on every switch (#400).
+const parked: CanvasSession[] = [];
+const PARKED_COUNT = 3;
+const PARKED_CHARS = 64 << 20;
+
+function trimParked() {
+  let chars = parked.reduce((n, s) => n + s.chars, 0);
+  while (parked.length > PARKED_COUNT || (parked.length && chars > PARKED_CHARS)) {
+    const oldest = parked.shift()!;
+    chars -= oldest.chars;
+    oldest.drop();
+  }
+}
+
+/// Lets every parked canvas go, worker and all.
+export function releaseParkedCanvases() {
+  while (parked.length) parked.shift()!.drop();
+}
+
 const watchedCanvases = new Map<symbol, string>();
 const updateCanvasWatch = () => watchDocs("canvas", [...new Set(watchedCanvases.values())]);
 
@@ -40,6 +61,8 @@ export class CanvasSession {
   private loading = false;
   private discardingDraft = false;
   private archived = false;
+  /** The saved file's length, what parking it costs. */
+  chars = 0;
   constructor(public file: CanvasFile) {}
   private key() {
     return (this.archived ? "archive:" : "") + canvasKey(this.file);
@@ -55,6 +78,8 @@ export class CanvasSession {
   get = () => this.snapshot;
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
+    const at = parked.indexOf(this);
+    if (at >= 0) parked.splice(at, 1);
     return () => {
       this.listeners.delete(fn);
       queueMicrotask(() => {
@@ -73,10 +98,19 @@ export class CanvasSession {
       this.snapshot.doc === this.persisted &&
       open.get(key) === this
     ) {
-      open.delete(key);
-      this.writer?.dispose();
-      this.writer = null;
+      if (!this.snapshot.doc) return this.drop();
+      const at = parked.indexOf(this);
+      if (at >= 0) parked.splice(at, 1);
+      parked.push(this);
+      trimParked();
     }
+  }
+  /** Forgets the session, so the next open reads the file again. */
+  drop() {
+    const key = this.key();
+    if (open.get(key) === this) open.delete(key);
+    this.writer?.dispose();
+    this.writer = null;
   }
   private update(change: Partial<Snapshot>) {
     this.snapshot = { ...this.snapshot, ...change };
@@ -86,6 +120,10 @@ export class CanvasSession {
     const { project: projectPath, folder, name } = this.file;
     return { projectPath, folder, name, archived: this.archived };
   }
+  /**
+   * Watches the file for saves made elsewhere. `armed` settles once the watch is in place; the
+   * caller reads after it, so no save can land unseen between its read and the watch.
+   */
   watchFile() {
     const owner = Symbol();
     const path = canvasPath(this.file);
@@ -97,22 +135,24 @@ export class CanvasSession {
       if (!active) return;
       watchedCanvases.set(owner, path);
       await updateCanvasWatch();
-      refresh();
     };
     const changed = listen<string>("doc_changed", ({ payload }) => {
       if (payload === path) refresh();
     });
+    // A reconnect may have missed saves while the server was out of reach.
     const reconnect = listen("live_state", ({ server }) => {
-      if (server === serverOfPath(path)) void arm();
+      if (server === serverOfPath(path)) void arm().then(refresh);
     });
-    // Read after arming to catch a save between the initial read and watch registration.
-    void Promise.all([changed, reconnect]).then(arm);
-    return () => {
-      active = false;
-      watchedCanvases.delete(owner);
-      void updateCanvasWatch();
-      void changed.then(off => off());
-      void reconnect.then(off => off());
+    const armed = Promise.all([changed, reconnect]).then(arm);
+    return {
+      armed,
+      stop: () => {
+        active = false;
+        watchedCanvases.delete(owner);
+        void updateCanvasWatch();
+        void changed.then(off => off());
+        void reconnect.then(off => off());
+      },
     };
   }
   async load(refresh = false): Promise<void> {
@@ -179,6 +219,7 @@ export class CanvasSession {
       this.persisted = doc;
       this.writer?.dispose();
       this.writer = new CanvasSaveClient(raw, doc);
+      this.chars = raw.length;
       this.history = [];
       this.future = [];
       this.group = null;
@@ -363,8 +404,8 @@ export function useCanvasDocument(file: CanvasFile) {
   const [session] = useState(() => openCanvasDocument(file));
   const snapshot = useSyncExternalStore(session.subscribe, session.get);
   useEffect(() => {
-    void session.load(!!session.get().doc);
-    const stopWatching = session.watchFile();
+    let live = true;
+    const watch = session.watchFile();
     const refresh = () => {
       if (document.visibilityState === "visible") void session.load(true);
       else if (session.get().saving) void session.flush();
@@ -376,11 +417,17 @@ export function useCanvasDocument(file: CanvasFile) {
     };
     const off = listen<Change>("canvas_changed", onChange);
     const offPreview = listen<Change>("canvas_preview_changed", onChange);
-    void offPreview.then(() => session.load(true));
+    // One read, once every watch is in place. Read first, each watch arming then had to read
+    // again for a save landing in between: a second full read of a 30MB canvas on every open (#400).
+    // A parked canvas is already on screen; this read only compares.
+    void Promise.all([watch.armed, off, offPreview]).then(() => {
+      if (live) void session.load(!!session.get().doc);
+    });
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
-      stopWatching();
+      live = false;
+      watch.stop();
       void off.then(remove => remove());
       void offPreview.then(remove => remove());
       window.removeEventListener("focus", refresh);

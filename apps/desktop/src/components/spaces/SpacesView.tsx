@@ -6,6 +6,7 @@ import { useSidebarResize } from "@/components/ResizeHandle";
 import { Kbd } from "@/components/ui/kbd";
 import ListTabBody from "./ListTabBody";
 import PageTabBody from "./PageTabBody";
+import { RichPageEditor } from "./PageDocument";
 import LinearImportDialog from "./LinearImportDialog";
 import { SECTIONS } from "./sections";
 import { useHotkey } from "@/hooks/useHotkey";
@@ -100,6 +101,12 @@ export default function SpacesView({ active, projects, visibleProjects, request,
   const width = Number(widthStyle.width);
   const widthVar = { "--spaces-sidebar-w": `${width}px` } as CSSProperties;
   useEffect(() => { onDockedWidth?.(docked ? width : 0); }, [docked, width, onDockedWidth]);
+  useEffect(() => {
+    if (!active) return;
+    // A timeout, since WebKit ships no requestIdleCallback; past Spaces' own first paint.
+    const timer = window.setTimeout(() => void RichPageEditor.preload(), 300);
+    return () => window.clearTimeout(timer);
+  }, [active]);
 
   // Recents read every Page, whatever any tab is searching for.
   const { pages } = usePages(active || peek, "");

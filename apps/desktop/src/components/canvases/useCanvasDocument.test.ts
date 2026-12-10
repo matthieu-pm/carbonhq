@@ -208,7 +208,8 @@ it("shows successive file edits on the open canvas without a CLI event or refocu
   });
   const session = new CanvasSession(file);
   await session.load();
-  const close = session.watchFile();
+  const watch = session.watchFile();
+  await watch.armed;
   await vi.advanceTimersByTimeAsync(0);
   const scope = vi.mocked(watchDocs).mock.calls[0][0];
   expect(watchDocs).toHaveBeenCalledWith(scope, [path]);
@@ -227,7 +228,7 @@ it("shows successive file edits on the open canvas without a CLI event or refocu
   await vi.advanceTimersByTimeAsync(0);
   expect(session.get().doc?.pages[0].background).toBe("red");
 
-  close();
+  watch.stop();
   await vi.advanceTimersByTimeAsync(0);
   expect(watchDocs).toHaveBeenLastCalledWith(scope, []);
   expect(handlers.size).toBe(0);

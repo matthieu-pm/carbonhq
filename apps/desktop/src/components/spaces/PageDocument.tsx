@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Code2, Eye, FileText, Folder, History, Loader2, Link2, ListTree, MessageSquarePlus, MoreHorizontal, PanelTop, Presentation, Paperclip, SlidersHorizontal, Star, Trash2, Undo2, type LucideIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { richMarkdownReason } from "@/lib/pageMarkdown";
 import { invoke, serverOfPath } from "@/lib/transport";
 import { serverName } from "@/lib/servers";
 import { cn } from "@/lib/utils";
+import { preloadable } from "@/lib/preloadable";
 import type { Project } from "@/types/events";
 import type { PageEditorHandle } from "./RichPageEditor";
 import PageHistory from "./PageHistory";
@@ -21,7 +22,8 @@ import { uploadSpaceAsset, usePageAssets } from "@/hooks/usePageAssets";
 import LinearSyncPanel from "./LinearSyncPanel";
 import DocumentOutline from "./DocumentOutline";
 
-const RichPageEditor = lazy(() => import("./RichPageEditor"));
+/// Spaces preloads it soon after it opens, so the first Page opened doesn't wait on it (#400).
+export const RichPageEditor = preloadable(() => import("./RichPageEditor"));
 type Mode = "rich" | "source" | "preview";
 
 /// Document state survives its view; the editor is only one way of editing that state.

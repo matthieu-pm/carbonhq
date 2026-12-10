@@ -25,7 +25,8 @@ import {
 import { ChatSessionContext } from "@/hooks/useChatSession";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useToday } from "@/hooks/useToday";
-import type { ApiRetryState, QueuedPrompt, Working } from "@/hooks/useSessions";
+import { apiRetryOf, compactingOf, type ApiRetryState, type QueuedPrompt, type Working } from "@/hooks/useSessions";
+import { usePaneSession, useWorking, type SessionShape } from "@/lib/sessionStore";
 import { useStreamingBlock, useStreamingKind, useStreamingSince } from "@/hooks/useStreamingBlock";
 import { loadBoardPlan } from "@/lib/board/asks";
 import { planAsked, savePlans } from "@/lib/plan";
@@ -40,7 +41,10 @@ import type { SessionSnapshot } from "@/types/events";
 import { OPENS_TAB } from "@/lib/newTabIntent";
 
 type ChatProps = {
-  session: SessionSnapshot | null;
+  /// The session's shape is enough: its events are read from the store, so an
+  /// event re-renders this pane and nothing around it. A full snapshot the
+  /// store does not hold is drawn as handed, which is what a demo passes.
+  session: SessionShape | SessionSnapshot | null;
   onOpenSubagent: (id: string) => void;
   /// Opens the session that relayed a prompt into this one, for the avatar a
   /// `carbon send` message draws. Selecting the session is all it does — the same
@@ -80,7 +84,8 @@ type ChatProps = {
   /// still holds stays pending after its turn ends.
   liveTaskIds?: ReadonlySet<string>;
   /// Whether a compaction is running. Sits beside the task indicator for the
-  /// same reason: it belongs to the session, not to any one turn.
+  /// same reason: it belongs to the session, not to any one turn. Read off the
+  /// events where not handed in.
   compacting?: boolean;
   apiRetry?: ApiRetryState | null;
   /// Prompts typed into the running turn that the app has not handed to the CLI
@@ -273,16 +278,24 @@ function selectInlineCode(e: React.MouseEvent) {
   selection?.addRange(range);
 }
 
-/// The transcript, skipping renders its props don't call for. App re-renders on
-/// every event from every session and hands handlers down freshly made each
-/// time, so they are swapped for stable ones that call the newest — each runs on
-/// a click or an answer, never during render — and the memo then holds for any
-/// event belonging to another session.
+/// The transcript, skipping renders its props don't call for. It reads its
+/// session's events and wait from the store, so an event re-renders this pane
+/// and not `App`; when `App` does render, it hands handlers down freshly made,
+/// so they are swapped for stable ones that call the newest — each runs on a
+/// click or an answer, never during render — and the memo holds.
 export default function Chat(props: ChatProps) {
   const latest = useRef(props);
   latest.current = props;
+  const session = usePaneSession(props.session);
+  const busy = props.busy ?? false;
+  // Gated on `busy`: this is live state, and a session that ended while it was
+  // unmounted has no event left to arrive and clear it.
+  const liveWorking = useWorking(session?.sessionId);
+  const working = props.working !== undefined ? props.working : busy ? liveWorking : null;
+  const compacting = useMemo(() => props.compacting ?? compactingOf(session, busy), [props.compacting, session, busy]);
+  const apiRetry = useMemo(() => props.apiRetry ?? apiRetryOf(session, busy), [props.apiRetry, session, busy]);
   const stable = useRef(new Map<keyof ChatProps, (...args: never[]) => unknown>());
-  const passed = { ...props } as Record<keyof ChatProps, unknown>;
+  const passed = { ...props, session, working, compacting, apiRetry } as Record<keyof ChatProps, unknown>;
   for (const key of Object.keys(props) as (keyof ChatProps)[]) {
     if (typeof props[key] !== "function") continue;
     let handler = stable.current.get(key);
@@ -292,8 +305,10 @@ export default function Chat(props: ChatProps) {
     }
     passed[key] = handler;
   }
-  return <ChatView {...(passed as ChatProps)} />;
+  return <ChatView {...(passed as ChatViewProps)} />;
 }
+
+type ChatViewProps = Omit<ChatProps, "session"> & { session: SessionSnapshot | null };
 
 const ChatView = memo(ChatImpl);
 
@@ -320,7 +335,7 @@ function ChatImpl({
   tail,
   childAsks,
   view = "work",
-}: ChatProps) {
+}: ChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   // Whether to keep pinning to the bottom. Cleared once the user scrolls up, so
@@ -857,11 +872,12 @@ function ChatImpl({
             className="chat-messages mx-auto flex max-w-3xl flex-col gap-4 px-6 pt-[calc(1.5rem+var(--snap,0px))] pb-6"
           >
             {shownTurns.map((turn, i) => (
-              // The wrapper is what the rail measures and scrolls to. It carries
-              // no styles of its own — it stands in for the block as the flex item.
+              // The wrapper is what the rail measures and scrolls to. It stands in
+              // for the block as the flex item; `chat-turn` lets one off screen skip layout.
               <div
                 key={turn.key}
                 data-turn={turn.key}
+                className="chat-turn"
                 ref={i === shownTurns.length - 1 ? lastTurnRef : undefined}
               >
                 <TurnBlock

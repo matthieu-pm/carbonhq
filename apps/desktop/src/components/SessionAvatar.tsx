@@ -7,5 +7,5 @@ export default function SessionAvatar({ sessionId, size, className }: {
   size?: number;
   className?: string;
 }) {
-  return <CrewAvatar sessionId={sessionId} size={size} className={className} />;
+  return <CrewAvatar sessionId={sessionId} size={size} className={className} lazy />;
 }

@@ -24,6 +24,7 @@ import { EmbeddedCanvas } from "@/lib/canvasWindow";
 import { isTerminalView, terminalLabel, terminalView } from "@/lib/sessionDock";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import type { AgentEvent, Project, SessionIndexItem } from "@/types/events";
+import { usePaneSession } from "@/lib/sessionStore";
 import AtomAvatar from "./AtomAvatar";
 import {
   ATOM_TOOLS, ATOM_TOOL_BUTTONS, atomChordGates, closeAtomTab, expandAtomTab, expandAtomTerminal,
@@ -113,7 +114,7 @@ export default function AtomTools({
   openFullTerminal?: () => void;
 }) {
   const sessionId = atom.sessionId;
-  const session = pane.session;
+  const session = usePaneSession(pane.session);
   const events = session?.events ?? NO_EVENTS;
   const open = visible && dock.open;
   const shownSide = (tab: AtomPaneTab) => open && dock.active === tab;

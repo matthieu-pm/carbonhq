@@ -34,11 +34,14 @@ import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 import PlanPanel from "@/components/PlanPanel";
 
 // Nothing here is on first paint, so each is its own chunk, fetched the first
-// time its view opens (`MountOnce`) rather than parsed on every launch.
+// time its view opens (`MountOnce`) rather than parsed on every launch. The
+// `preloadable` pages are also fetched once the app is idle, so a first switch
+// to one is not a beat late.
 import type { TerminalControls } from "@/components/terminal/TerminalPane";
+import { preloadable } from "@/lib/preloadable";
 const TerminalPane = lazy(() => import("@/components/terminal/TerminalPane"));
-const ChangesView = lazy(() => import("@/components/changes/ChangesView"));
-const FilesView = lazy(() => import("@/components/files/FilesView"));
+const ChangesView = preloadable(() => import("@/components/changes/ChangesView"));
+const FilesView = preloadable(() => import("@/components/files/FilesView"));
 const DocsPanel = lazy(() => import("@/components/DocsPanel"));
 const SettingsPage = lazy(() => import("@/components/SettingsPage"));
 
@@ -50,8 +53,8 @@ const TABS_PAST_SEPARATOR = 8;
 const NO_ITEMS: SessionIndexItem[] = [];
 const IssuePanel = lazy(() => import("@/components/IssuePanel"));
 const PageMentionPicker = lazy(() => import("@/components/spaces/PageMentionPicker"));
-const SpacesView = lazy(() => import("@/components/spaces/SpacesView"));
-const IssuesView = lazy(() => import("@/components/IssuesView"));
+const SpacesView = preloadable(() => import("@/components/spaces/SpacesView"));
+const IssuesView = preloadable(() => import("@/components/IssuesView"));
 const IssueTabView = lazy(() => import("@/components/IssueTabView"));
 const PrPanel = lazy(() => import("@/components/PrPanel"));
 const BrowserPane = lazy(() => import("@/components/browser/BrowserPane"));
@@ -148,7 +151,7 @@ import { expandAtomTab, showAtomLink, showAtomTool, toggleAtomDetails as atomDet
 import AtomsPage, { AtomList, atomNeedsYou } from "@/components/atoms/AtomsPage";
 import { activate as activateAtomsTab, ATOMS_INBOX, closeTab as closeAtomsTabIn, editAtomsTabs, giveBack, lendSelection, moveTab as moveAtomsTab, land as landAtomsLink, newTabDocument, openTab as openAtomsTabIn, readAtomsTabs, sessionDestination, viewKey as atomsViewKey, activeView as activeAtomsView, reorderRow, returnsToLoan, sessionTabsPlace, settle as settleAtoms, settleLoan, stepTab as stepAtomsTab, useAtomsTabs, viewOf, type AtomsClick, type AtomsDestination, type AtomsTab, type AtomsView, type SelectionLoan } from "@/lib/atomTabs";
 import { installNewTabIntent, wantsNewTab } from "@/lib/newTabIntent";
-import { atomPreview, atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
+import { atomPresence, rosterPresence, isAtomSession, type Atom, type AtomTask } from "@/components/atoms/types";
 import { useAtoms } from "@/hooks/useAtoms";
 import Rail, { RAIL_W, useSidebarPeek } from "@/components/layout/Rail";
 import IssueTabs, { HeaderIconButton } from "@/components/layout/IssueTabs";
@@ -252,6 +255,7 @@ import { draftKey, useDrafts } from "@/hooks/useDrafts";
 import { issueTag, openIssue, rememberIssueTitle, setIssueOpener } from "@/lib/issue";
 import { loadOlder } from "@/lib/olderPages";
 import { authFailedTurn } from "@/lib/auth";
+import { getSession, similar, useSessionDerived } from "@/lib/sessionStore";
 import { focusComposer, focusComposerEnd, focusComposerOnMount, revealFloatingComposer } from "@/lib/composerFocus";
 import { changeRange, lastToolResult } from "@/lib/changes";
 import { usePlan } from "@/lib/plan";
@@ -567,10 +571,7 @@ function App() {
   // been handed the cure for that one. Held by event id rather than by session:
   // a second failure mints a new id, so the notice comes back on its own
   // without anything having to clear a flag.
-  const authTurn = useMemo(
-    () => authFailedTurn(selectedSession?.events ?? []),
-    [selectedSession?.events],
-  );
+  const authTurn = useSessionDerived(selectedSession?.sessionId, authFailedTurn);
   const [loginHandled, setLoginHandled] = useState<string | null>(null);
   // `useAgentAvailability` rather than `useMissingAgent`: that one answers only
   // for a CLI that is absent, and this agent's CLI ran well enough to report
@@ -859,6 +860,12 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [atomSessionKey]);
   const shownAtom = atomsView.kind === "atom" ? atoms.inventory?.atoms.find((a) => a.id === atomsView.atomId) ?? null : null;
+  // The composers' notices, read through the store so the session's events
+  // re-render `App` only when one changes.
+  const shownAtomFastNote = useSessionDerived(shownAtom?.sessionId, fastNotice);
+  const shownAtomContext = useSessionDerived(shownAtom?.sessionId, contextUsageOf, similar);
+  const canvasFastNote = useSessionDerived(canvasTab?.id, fastNotice);
+  const canvasContext = useSessionDerived(canvasTab?.id, contextUsageOf, similar);
   const boardOwnRow = atomChatOpen && (boardShown || !shownAtom);
   useLegacyFavorites(atoms.inventory);
   // Each Atom's side pane is its own, like a session's, and opens until the
@@ -882,7 +889,7 @@ function App() {
   const atomAskKey = atomComposerKey ? atomAskSessions(atomComposerKey, atomItems, asksBySession).join("\n") : "";
   const freshChildAsks = useMemo(
     () => atomComposerKey
-      ? atomChildAsks(atomComposerKey, atomItems, asksBySession, (id) => sessions.find((s) => s.sessionId === id)?.events)
+      ? atomChildAsks(atomComposerKey, atomItems, asksBySession, (id) => getSession(id)?.events)
       : [],
     [atomComposerKey, atomItems, asksBySession, sessions],
   );
@@ -920,7 +927,10 @@ function App() {
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsWarm, setSettingsWarm] = useState(false);
   useEffect(() => {
-    const warm = () => setSettingsWarm(true);
+    const warm = () => {
+      setSettingsWarm(true);
+      for (const page of [SpacesView, IssuesView, ChangesView, FilesView]) void page.preload();
+    };
     if ("requestIdleCallback" in window) {
       const id = window.requestIdleCallback(warm);
       return () => window.cancelIdleCallback(id);
@@ -1089,11 +1099,17 @@ function App() {
 
   // The chat derives this too, but the panel and the header count need it here
   // and the memo makes the second pass free.
-  const { subagents, commandTaskIds, resultByCallId, todos: sessionTodos } = useMemo(
+  // Read through the store and compared down to the events themselves, so a
+  // session's event re-renders `App` only where one of these four moved.
+  const { subagents, commandTaskIds, resultByCallId, todos: sessionTodos } = useSessionDerived(
+    selectedSession?.sessionId,
     // Same `busy` and task set the chat passes. Left off, a subagent's
     // in-flight call would show in the panel as one that never finished.
-    () => buildTranscript(selectedSession?.events ?? [], busy, liveTaskIds),
-    [selectedSession?.events, busy, liveTaskIds],
+    (events) => {
+      const { subagents, commandTaskIds, resultByCallId, todos } = buildTranscript(events, busy, liveTaskIds);
+      return { subagents, commandTaskIds, resultByCallId, todos };
+    },
+    (a, b) => similar(a, b, 4),
   );
   const hasBackgroundTasks = backgroundTasks.some((task) => !commandTaskIds.has(task.taskId));
 
@@ -1669,7 +1685,7 @@ function App() {
   }, [hiddenParentId, loadedParent]);
   const hiddenParent =
     loadedParent ?? (fetchedParent?.sessionId === hiddenParentId ? fetchedParent : undefined);
-  const sources = useMemo(() => summarySources(selectedSession?.events ?? []), [selectedSession?.events]);
+  const sources = useSessionDerived(selectedSession?.sessionId, summarySources, similar);
   const pullRequests = usePullRequest(
     selectedSession?.cwd ?? "",
     prBranch,
@@ -1721,10 +1737,7 @@ function App() {
   const sessionPlan = usePlan(selectedSessionId);
   const hasPlanTab = sessionPlan !== null;
 
-  const sessionAttachments = useMemo(
-    () => sessionMedia(selectedSession?.events ?? []),
-    [selectedSession?.events],
-  );
+  const sessionAttachments = useSessionDerived(selectedSession?.sessionId, sessionMedia, similar);
 
   // The panel opens itself on a task list the reader has not been shown, and on
   // nothing else.
@@ -1955,13 +1968,15 @@ function App() {
     models.find((m) => m.id === modelId)?.acceptsImages ?? true;
 
   const [summaryDiff, setSummaryDiff] = useState<{ session: string; earlier: ChangeSet | null } | null>(null);
-  const latestRange = useMemo(
-    () => changeRange(selectedSession?.events ?? [], selectedSession?.tailBaseline, "latest"),
-    [selectedSession?.events, selectedSession?.tailBaseline],
+  const latestRange = useSessionDerived(
+    selectedSession?.sessionId,
+    (events, session) => changeRange(events, session?.tailBaseline, "latest"),
+    similar,
   );
-  const { baseline, head, previous } = useMemo(
-    () => changeRange(selectedSession?.events ?? [], selectedSession?.tailBaseline),
-    [selectedSession?.events, selectedSession?.tailBaseline],
+  const { baseline, head, previous } = useSessionDerived(
+    selectedSession?.sessionId,
+    (events, session) => changeRange(events, session?.tailBaseline),
+    similar,
   );
 
   // A pull request appears because something happened, and the thing that
@@ -2035,10 +2050,7 @@ function App() {
   // moves as each tool finishes, which is the only kind of event that writes.
   // Keyed on every event, a 20-tool turn cost ~200 `git` spawns per view.
   const turnRevision = String(turnsEnded);
-  const lastTool = useMemo(
-    () => lastToolResult(selectedSession?.events ?? []),
-    [selectedSession?.events],
-  );
+  const lastTool = useSessionDerived(selectedSession?.sessionId, lastToolResult);
   const writeRevision = `${lastTool}:${turnsEnded}`;
 
   // Both panel bodies are presentational, and their hooks live here for the
@@ -3409,7 +3421,6 @@ function App() {
     const item = atomItems.find((i) => i.sessionId === atom.sessionId) ?? null;
     const model = canvasModelFor(LOCAL, item, atomPicks[atom.sessionId]);
     const pane = paneState(atom.sessionId);
-    const events = pane.session?.events ?? [];
     const pick = (next: CanvasPick) =>
       setAtomPicks((prev) => ({ ...prev, [atom.sessionId]: { ...prev[atom.sessionId], ...next } }));
     const send = (text: string, attachments: Attachment[], annotations: PendingAnnotation[]) => {
@@ -3468,7 +3479,7 @@ function App() {
             {...NO_PLACE}
             server={LOCAL} projectPath={atom.folder} harness={model.harness} onHarnessChange={() => {}}
             models={model.models} modelId={model.modelId} effort={model.effort}
-            fast={model.fast} fastNote={fastNotice(events)}
+            fast={model.fast} fastNote={atom.sessionId === shownAtom?.sessionId ? shownAtomFastNote : fastNotice(getSession(atom.sessionId)?.events ?? [])}
             onFastChange={(fast) => pick({ fast })}
             onModelChange={(modelId, effort) => pick({ modelId, effort })}
             onRefreshModels={() => void loadModelsFor(LOCAL, model.harness, true)}
@@ -3476,7 +3487,7 @@ function App() {
             onSeedProvider={seedFxModels} loadingModels={false}
             permissionMode={model.permissionMode} onPermissionModeChange={(permissionMode) => pick({ permissionMode })}
             onAttach={() => void pickAttachments(attachmentKey(atom.sessionId, atom.folder))}
-            contextUsage={contextUsageOf(events)}
+            contextUsage={atom.sessionId === shownAtom?.sessionId ? shownAtomContext : contextUsageOf(getSession(atom.sessionId)?.events ?? [])}
             isNewSession={false} busy={pane.busy} sessionId={atom.sessionId}
           />
         }
@@ -3486,7 +3497,6 @@ function App() {
 
   const canvasItem = canvasItems.find(item => item.sessionId === canvasTab?.id);
   const canvasModel = canvasComposerKey && canvasFile ? canvasModelFor(serverOfPath(canvasFile.project), canvasItem, canvasChatPicks[canvasTab?.id ?? ""]) : null;
-  const canvasEvents = canvasTab ? paneState(canvasTab.id).session?.events ?? [] : [];
   const canvasComposer = canvasModel && canvasFile && canvasDock && canvasTab && (
     <CanvasComposer
       key={canvasKey(canvasFile)}
@@ -3515,8 +3525,8 @@ function App() {
       onDismissAppError={() => setError(null)}
       picker={{
         models: canvasModel.models, modelId: canvasModel.modelId, effort: canvasModel.effort,
-        fast: canvasModel.fast, fastNote: fastNotice(canvasEvents), permissionMode: canvasModel.permissionMode,
-        contextUsage: contextUsageOf(canvasEvents), loadingModels,
+        fast: canvasModel.fast, fastNote: canvasFastNote, permissionMode: canvasModel.permissionMode,
+        contextUsage: canvasContext, loadingModels,
         onPick: pick => setCanvasChatPicks(prev => ({ ...prev, [canvasTab.id]: { ...prev[canvasTab.id], ...pick } })),
         onRefreshModels: refreshModels, onReloadModels: reloadModels, onSeedProvider: seedFxModels,
       }}
@@ -4185,7 +4195,6 @@ function App() {
     boardSections: <BoardSidebar overview={boardOverview.data} route={boardShown ? boardRoute : undefined}
       onOpen={pickBoard} onCreate={() => setCreatingBoardChannel(true)} />,
     tasks: atomTasks,
-    preview: (id: string) => atomPreview(sessions.find(s => s.sessionId === id)?.events),
     status: atomStatus,
     thinking: (id: string) => atoms.activity.get(id)?.thinking ?? false,
     asking: askingSessions,
@@ -4526,7 +4535,7 @@ function App() {
             <AtomPanel atom={shownAtom} tasks={atomTasks(shownAtom)}
               open={!boardShown && !settingsOpen && (shownAtomDock.main === "atom" || (shownAtomDock.open && shownAtomDock.active === "atom"))}
               presence={atomPresence(atomStatus(shownAtom.sessionId), !!atoms.activity.get(shownAtom.sessionId)?.thinking, askingSessions.has(shownAtom.sessionId), atomTasks(shownAtom))}
-              session={sessions.find(s => s.sessionId === shownAtom.sessionId)} agents={atomAgents}
+              agents={atomAgents}
               favorite={shownAtom.favorite} onToggleFavorite={() => toggleFavorite(atoms.inventory?.atoms ?? [], shownAtom, atoms.move)}
               favoriteRefusal={favoritesFull(atoms.inventory?.atoms ?? []) ? FAVORITES_FULL : undefined}
               act={atoms.act} onOpenSession={openInAtoms} />

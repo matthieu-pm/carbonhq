@@ -823,13 +823,15 @@ export const canvasEditor = definePrimitive({
       element,
       /**
        * Registers a drawn layer: its element for every measurement, and its rendered size, for layers
-       * whose CSS hugs or fills. One observer serves every layer, and a batch of new sizes asks the
+       * whose CSS hugs or fills (`sizesItself`). One observer serves every layer, and a batch of new sizes asks the
        * overlays to measure again once: per layer, opening a page re-ran every layer's bindings n² times.
        */
-      attach(el: HTMLElement, key: string) {
+      attach(el: HTMLElement, key: string, sizesItself = true) {
         nodes.set(key, el);
         observed.set(el, key);
-        sizes.observe(el);
+        // A layer with a size in pixels is never measured. WebKit checks every observed element
+        // on every frame, which was a quarter of each pan step on a page of thousands (#400).
+        if (sizesItself) sizes.observe(el);
         const s = get();
         el.toggleAttribute("data-selected", s.selected.includes(key));
         el.toggleAttribute("data-building", s.building.includes(key));
@@ -1141,10 +1143,13 @@ export const canvasEditor = definePrimitive({
       attrs: () => ({ style: css({ position: "absolute", left: "0", top: "0" }) }),
       live: live((s: State) => ({ style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0` })),
     }),
-    // What draws at a constant screen size reads the zoom here, beside the layers rather than above them.
+    // What draws at a constant screen size reads the zoom here, beside the layers rather than above
+    // them. The overlays sit beside the world, not in it, so they take its transform themselves.
     overlays: slot({
       attrs: () => ({}),
-      live: live((s: State) => ({ style: `--canvas-zoom:${s.viewport.zoom}` })),
+      live: live((s: State) => ({
+        style: `transform:translate(${s.viewport.x}px,${s.viewport.y}px) scale(${s.viewport.zoom});transform-origin:0 0;--canvas-zoom:${s.viewport.zoom}`,
+      })),
     }),
     zoom: slot({
       attrs: () => ({}),

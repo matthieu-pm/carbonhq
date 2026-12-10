@@ -10,6 +10,7 @@ import { contextUsageOf } from "@/lib/contextUsage";
 import { summarySources } from "@/lib/pinnedSummary";
 import { sessionBranch } from "@/lib/pr";
 import { buildTranscript } from "@/lib/transcript";
+import { usePaneSession } from "@/lib/sessionStore";
 import type { AgentEvent, Harness, SessionIndexItem } from "@/types/events";
 
 type Tab = "changes" | "pr" | "more";
@@ -54,7 +55,8 @@ function LiveSummary({ sessionId, item, pane, projectName, environment, ensureLo
   onOpen: (tab: Tab) => void;
   onManageSources?: () => void;
 }) {
-  const { session, busy, liveTaskIds } = pane;
+  const { busy, liveTaskIds } = pane;
+  const session = usePaneSession(pane.session);
   const loaded = !!session;
   // Again whenever eviction takes the transcript back, which it may for a session not on screen.
   useEffect(() => {
