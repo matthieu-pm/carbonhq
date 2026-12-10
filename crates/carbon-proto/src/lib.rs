@@ -245,7 +245,7 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
         /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
@@ -253,7 +253,7 @@ pub enum BoardAction {
     Reply {
         id: String,
         text: String,
-        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
         /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
@@ -269,7 +269,7 @@ pub enum BoardAction {
         text: String,
         #[serde(default)]
         labels: Vec<String>,
-        /// Files sent with `Stage` first, by stage ID, one attachment each. Left out
+        /// Files sent with `Stage` first, by stage token, one attachment each. Left out
         /// of the line when empty, so a plain post is the shape v34 reads.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
@@ -291,18 +291,20 @@ pub enum BoardAction {
     TaskRelease { id: String },
     /// Which profile this caller writes as, and on which board.
     Whoami,
-    /// One base64 chunk of a file for a later post, at most 256 KiB, under a stage ID
-    /// the CLI mints. The CLI reads the file itself, so the server never opens a
-    /// caller's path. `complete` on the last chunk seals it.
+    /// One base64 chunk of a file for a later post, at most 256 KiB. The CLI reads the
+    /// file itself, so the server never opens a caller's path. The first chunk has no
+    /// `stage` and answers a new token, which later chunks and the post present.
+    /// `complete` on the last chunk seals it.
     Stage {
-        stage: String,
+        #[serde(default)]
+        stage: Option<String>,
         name: String,
         offset: u64,
         data: String,
         complete: bool,
     },
-    /// Drops this session's stages when a post will not go ahead, such as when a
-    /// later file is refused.
+    /// Drops stages by token when a post will not go ahead, such as when a later
+    /// file is refused.
     Unstage { stages: Vec<String> },
 }
 
@@ -1856,7 +1858,7 @@ mod tests {
         assert!(line.contains(r#""attachments":["0195aaaa-stage"]"#), "{line}");
         let back: Request = serde_json::from_str(&line).unwrap();
         assert!(matches!(back, Request::Board(BoardRequest { action: BoardAction::TaskCreate { attachments, .. }, .. }) if attachments == ["0195aaaa-stage"]));
-        let chunk = BoardAction::Stage { stage: "0195aaaa-stage".into(), name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
+        let chunk = BoardAction::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
     }
 

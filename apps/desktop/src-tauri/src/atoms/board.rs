@@ -968,8 +968,8 @@ fn secret_kind(text: &str) -> Option<&'static str> {
 /// Who a `carbon board` call writes as: the Atom whose chat it came from, else `carbon`.
 struct Writer {
     profile: String,
-    /// The session the command came from, which owns the claims it makes and the files
-    /// it stages. An Atom reset mints a new session, so its old claims go out of reach.
+    /// The session the command came from, which owns the claims it makes.
+    /// An Atom reset mints a new session, so its old claims go out of reach.
     holder: String,
     /// The Atom's private lines, for an Atom.
     private: Vec<PrivateLine>,
@@ -997,12 +997,12 @@ const STAGE_TTL: Duration = Duration::from_secs(60 * 60);
 const READ_FILE_MAX: u64 = 1024 * 1024;
 
 /// A file `carbon board --attach` streamed in. The CLI reads it under the caller's own
-/// file access, so this server never opens a path a caller names.
+/// file access, so this server never opens a path a caller names. The stage token the
+/// first chunk answers is the only way back to it: a session ID on the socket is asserted,
+/// not proven, so it grants nothing here.
 #[derive(Serialize, Deserialize)]
 struct Staged {
     name: String,
-    /// The session that staged it, the only one whose post may carry it.
-    holder: String,
     #[serde(default)]
     size: u64,
     /// Set once the last chunk landed and the guard passed.
@@ -1010,12 +1010,13 @@ struct Staged {
     sha256: Option<String>,
 }
 
-fn stage_dir(writer: &Writer, stage: &str) -> Result<PathBuf> {
-    ensure!(
-        !stage.is_empty() && stage.len() <= 64 && stage.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
-        "{stage:?} is not a stage ID."
-    );
-    Ok(writer.staging.join(stage))
+/// Where a stage token's file waits. The folder is named by the token's hash, so a
+/// listing of the staging folder shows no token.
+fn stage_dir(writer: &Writer, token: &str) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    ensure!(token.len() == 43 && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'), "That is not a stage token.");
+    let hash: String = Sha256::digest(token.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
+    Ok(writer.staging.join(hash))
 }
 
 fn read_staged(dir: &Path) -> Option<Staged> {
@@ -1054,13 +1055,13 @@ fn sha256_of(path: &Path) -> Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// One chunk of a file for a later post. The last chunk seals the stage: its size and
-/// hash are recorded, and a text file goes through the post guard. A chunk sent again
-/// after a lost answer is taken as already written.
-fn stage(writer: &Writer, stage: &str, name: &str, offset: u64, data: &str, complete: bool) -> Result<Value> {
+/// One chunk of a file for a later post. The first chunk comes with no token and answers
+/// a new one, which every later chunk and the post present. The last chunk seals the
+/// stage: its size and hash are recorded, and a text file goes through the post guard.
+/// A chunk sent again after a lost answer is taken as already written.
+fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &str, complete: bool) -> Result<Value> {
     use base64::Engine as _;
     use std::io::{Read, Seek, Write};
-    let dir = stage_dir(writer, stage)?;
     ensure!(!name.is_empty() && name.chars().count() <= 255 && !name.contains(['/', '\\', '\0']) && name != "stage.json", "{name:?} is not a file name Board takes.");
     ensure!(!name.starts_with('.'), "--attach {name}: Board takes no file whose name starts with a dot.");
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| anyhow::anyhow!("A staged chunk must be base64."))?;
@@ -1068,23 +1069,29 @@ fn stage(writer: &Writer, stage: &str, name: &str, offset: u64, data: &str, comp
     let end = offset + bytes.len() as u64;
     ensure!(end <= ATTACHMENT_MAX, "--attach {name}: it is over 100 MB; Board takes 100 MB a file.");
     sweep_stages(&writer.staging);
-    match read_staged(&dir) {
-        Some(s) => {
-            ensure!(s.holder == writer.holder && s.name == name, "Stage {stage} belongs to another upload.");
+    let (stage, dir) = match token {
+        Some(token) => {
+            let dir = stage_dir(writer, token)?;
+            let s = read_staged(&dir).context("No upload holds that stage token. Run the command again.")?;
+            ensure!(s.name == name, "That stage token holds another file.");
             if let Some(sha256) = s.sha256 {
-                ensure!(complete && end == s.size, "Stage {stage} is already sealed.");
-                return Ok(json!({ "stage": stage, "written": end, "sha256": sha256 }));
+                ensure!(complete && end == s.size, "That stage is already sealed.");
+                return Ok(json!({ "stage": token, "written": end, "sha256": sha256 }));
             }
+            (token.to_owned(), dir)
         }
         None => {
-            ensure!(offset == 0, "Stage {stage} has nothing yet, so it starts at 0.");
+            ensure!(offset == 0, "A new stage starts at 0.");
+            let token = crate::board::access::secret();
+            let dir = stage_dir(writer, &token)?;
             let mut builder = std::fs::DirBuilder::new();
             builder.recursive(true);
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
             builder.create(&dir)?;
-            write_staged(&dir, &Staged { name: name.into(), holder: writer.holder.clone(), size: 0, sha256: None })?;
+            write_staged(&dir, &Staged { name: name.into(), size: 0, sha256: None })?;
+            (token, dir)
         }
-    }
+    };
     let path = dir.join(name);
     let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(&path)?;
     let current = file.metadata()?.len();
@@ -1093,13 +1100,13 @@ fn stage(writer: &Writer, stage: &str, name: &str, offset: u64, data: &str, comp
     } else {
         let mut landed = vec![0; bytes.len()];
         let same = end == current && file.seek(std::io::SeekFrom::Start(offset)).is_ok() && file.read_exact(&mut landed).is_ok() && landed == bytes;
-        ensure!(same, "Stage {stage} has {current} bytes, so the next chunk starts there.");
+        ensure!(same, "That stage has {current} bytes, so the next chunk starts there.");
     }
     if !complete {
         return Ok(json!({ "stage": stage, "written": end }));
     }
     let size = std::fs::metadata(&path)?.len();
-    ensure!(size == end, "Stage {stage} has {size} bytes, not {end}.");
+    ensure!(size == end, "That stage has {size} bytes, not {end}.");
     if size <= READ_FILE_MAX {
         if let Ok(text) = String::from_utf8(std::fs::read(&path)?) {
             if let Err(e) = guard(writer, &text) {
@@ -1109,12 +1116,11 @@ fn stage(writer: &Writer, stage: &str, name: &str, offset: u64, data: &str, comp
         }
     }
     let sha256 = sha256_of(&path)?;
-    write_staged(&dir, &Staged { name: name.into(), holder: writer.holder.clone(), size, sha256: Some(sha256.clone()) })?;
+    write_staged(&dir, &Staged { name: name.into(), size, sha256: Some(sha256.clone()) })?;
     Ok(json!({ "stage": stage, "written": end, "sha256": sha256 }))
 }
 
-/// The sealed stages a post names, each staged by this writer. Another session's stage
-/// reads as missing, so its ID is no use to anyone else.
+/// The sealed stages a post names, by their tokens.
 fn staged(writer: &Writer, stages: &[String]) -> Result<Vec<(PathBuf, Staged)>> {
     ensure!(
         stages.len() <= ATTACHMENTS_PER_MESSAGE,
@@ -1125,20 +1131,18 @@ fn staged(writer: &Writer, stages: &[String]) -> Result<Vec<(PathBuf, Staged)>> 
         .iter()
         .map(|id| {
             let dir = stage_dir(writer, id)?;
-            let s = read_staged(&dir).filter(|s| s.holder == writer.holder).with_context(|| format!("This session staged no file {id}. Run the command again."))?;
+            let s = read_staged(&dir).context("No file is staged under that token. Run the command again.")?;
             ensure!(s.sha256.is_some(), "{} has not finished uploading.", s.name);
             Ok((dir.join(&s.name), s))
         })
         .collect()
 }
 
-/// Deletes the stages `ids` names that this writer staged, whatever became of the post.
-fn discard_stages(writer: &Writer, ids: &[String]) {
-    for id in ids {
-        if let Ok(dir) = stage_dir(writer, id) {
-            if read_staged(&dir).is_some_and(|s| s.holder == writer.holder) {
-                let _ = std::fs::remove_dir_all(dir);
-            }
+/// Deletes the stages `tokens` name, whatever became of the post.
+fn discard_stages(writer: &Writer, tokens: &[String]) {
+    for token in tokens {
+        if let Ok(dir) = stage_dir(writer, token) {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
@@ -1321,7 +1325,7 @@ async fn act_on(b: &dyn Board, writer: &Writer, action: carbon_proto::BoardActio
             json!({ "task": { "id": key.task }, "outcome": "released" })
         }
         A::Whoami => json!({ "profile": p, "board": ON }),
-        A::Stage { stage: id, name, offset, data, complete } => stage(writer, &id, &name, offset, &data, complete)?,
+        A::Stage { stage: token, name, offset, data, complete } => stage(writer, token.as_deref(), &name, offset, &data, complete)?,
         A::Unstage { stages } => {
             discard_stages(writer, &stages);
             json!({ "stages": stages.len() })
@@ -2304,17 +2308,17 @@ mod tests {
         Writer { profile: "buildie".into(), holder: holder.into(), private, staging: staging.0.clone() }
     }
 
-    /// Streams `bytes` in the way `carbon board --attach` does, answering the stage ID.
+    /// Streams `bytes` in the way `carbon board --attach` does, answering the stage token.
     fn put(w: &Writer, name: &str, bytes: &[u8]) -> Result<String> {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let id = uuid::Uuid::new_v4().to_string();
         let chunks: Vec<&[u8]> = if bytes.is_empty() { vec![&[]] } else { bytes.chunks(STAGE_CHUNK).collect() };
-        let mut offset = 0;
+        let (mut token, mut offset) = (None::<String>, 0);
         for (i, chunk) in chunks.iter().enumerate() {
-            stage(w, &id, name, offset, &STANDARD.encode(chunk), i + 1 == chunks.len())?;
+            let answer = stage(w, token.as_deref(), name, offset, &STANDARD.encode(chunk), i + 1 == chunks.len())?;
+            token = Some(answer["stage"].as_str().unwrap().to_owned());
             offset += chunk.len() as u64;
         }
-        Ok(id)
+        Ok(token.unwrap())
     }
 
     fn uploads(s: &Scratch) -> usize {
@@ -2389,9 +2393,9 @@ mod tests {
         // What a chunk names is checked before anything lands.
         refused(put(&w, ".env", b"KEY=1"), "starts with a dot");
         refused(put(&w, "../escape.png", b"png"), "not a file name");
-        refused(stage(&w, "../../atoms/b", "x.png", 0, "cG5n", true).map(|_| String::new()), "not a stage ID");
-        refused(stage(&w, "big", "huge.mp4", ATTACHMENT_MAX - 2, "cG5n", true).map(|_| String::new()), "100 MB a file");
-        refused(stage(&w, "gap", "x.png", 9, "cG5n", true).map(|_| String::new()), "starts at 0");
+        refused(stage(&w, Some("../../atoms/b"), "x.png", 0, "cG5n", true).map(|_| String::new()), "not a stage token");
+        refused(stage(&w, None, "huge.mp4", ATTACHMENT_MAX - 2, "cG5n", true).map(|_| String::new()), "100 MB a file");
+        refused(stage(&w, None, "x.png", 9, "cG5n", true).map(|_| String::new()), "starts at 0");
         // The guard reads a text file once it is whole, and drops it on a refusal.
         refused(put(&w, "memory-copy.txt", b"Note to self: lives in Lyon."), "repeats your memory");
         refused(put(&w, "token.txt", b"ghp_0123456789abcdefghij0123"), "a GitHub token");
@@ -2400,8 +2404,8 @@ mod tests {
         let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Evidence".into(), labels: vec![], attachments };
         let error = |a| async { act(b, &w, a).await.unwrap_err().to_string() };
         assert!(error(post((0..11).map(|_| good()).collect())).await.contains("holds 10 files"));
-        stage(&w, "half", "half.mp4", 0, "cG5n", false).unwrap();
-        assert!(error(post(vec![good(), "half".into()])).await.contains("has not finished uploading"));
+        let half = stage(&w, None, "half.mp4", 0, "cG5n", false).unwrap()["stage"].as_str().unwrap().to_owned();
+        assert!(error(post(vec![good(), half])).await.contains("has not finished uploading"));
         assert_eq!((uploads(&s), st.left()), (0, 0), "a refused post uploads nothing and keeps no stage");
         // A text file with nothing private goes up.
         act(b, &w, post(vec![put(&w, "notes.txt", b"All tests pass.").unwrap()])).await.unwrap();
@@ -2431,25 +2435,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_staged_file_is_only_its_own_sessions() {
+    async fn a_staged_file_answers_only_to_its_token() {
         let s = buildie_board().await;
         let b: &dyn Board = &s.board;
         let st = staging();
-        let (mine, theirs) = (as_session(&st, OWN), as_session(&st, STRANGER));
-        let id = put(&mine, "shot.png", b"png").unwrap();
-        // Another session naming my stage, or writing into it, finds nothing of its own.
-        let post = A::Post { channel: "atoms/buildie".into(), text: "Look".into(), labels: vec![], attachments: vec![id.clone()] };
-        assert!(act(b, &theirs, post.clone()).await.unwrap_err().to_string().contains("staged no file"));
-        assert!(stage(&theirs, &id, "shot.png", 0, "cG5n", true).unwrap_err().to_string().contains("belongs to another upload"));
-        assert_eq!((uploads(&s), st.left()), (0, 1), "and leaves it where it was");
-        act(b, &theirs, A::Unstage { stages: vec![id.clone()] }).await.unwrap();
-        assert_eq!(st.left(), 1, "nor can it drop it");
-        act(b, &mine, post).await.unwrap();
-        assert_eq!((uploads(&s), st.left()), (2, 0));
+        // The session ID is asserted, so it opens nothing: two writers claiming the same
+        // session hold different stages, and only a token reaches one.
+        let (mine, impostor) = (as_session(&st, OWN), as_session(&st, OWN));
+        let token = put(&mine, "shot.png", b"png").unwrap();
+        let dir = std::fs::read_dir(&st.0).unwrap().next().unwrap().unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!dir.contains(&token), "the folder name gives no token away");
+        let post = |attachments: Vec<String>| A::Post { channel: "atoms/buildie".into(), text: "Look".into(), labels: vec![], attachments };
+        let refusal = |a| async { act(b, &impostor, a).await.unwrap_err().to_string() };
+        let forged = crate::board::access::secret();
+        assert!(refusal(post(vec![forged.clone()])).await.contains("No file is staged under that token"));
+        assert!(refusal(post(vec![dir.clone()])).await.contains("not a stage token"));
+        assert!(refusal(post(vec![String::new()])).await.contains("not a stage token"));
+        assert!(stage(&impostor, Some(&forged), "shot.png", 3, "cG5n", true).unwrap_err().to_string().contains("No upload holds that stage token"));
+        // A chunk with no token starts a stage of its own and never joins mine.
+        let other = stage(&impostor, None, "shot.png", 0, "cG5n", true).unwrap()["stage"].as_str().unwrap().to_owned();
+        assert_ne!(other, token);
+        act(b, &impostor, A::Unstage { stages: vec![forged] }).await.unwrap();
+        assert_eq!((uploads(&s), st.left()), (0, 2), "mine is where it was");
+        assert_eq!(act(b, &mine, post(vec![token])).await.unwrap()["message"]["attachments"][0]["name"], "shot.png");
         // A post that will not go ahead drops its own stages at once.
-        let dropped = put(&mine, "shot.png", b"png").unwrap();
-        act(b, &mine, A::Unstage { stages: vec![dropped] }).await.unwrap();
-        assert_eq!(st.left(), 0);
+        act(b, &impostor, A::Unstage { stages: vec![other] }).await.unwrap();
+        assert_eq!((uploads(&s), st.left()), (2, 0));
     }
 
     #[tokio::test]
@@ -2466,10 +2477,11 @@ mod tests {
 
         let abandoned = put(&w, "shot.png", b"png").unwrap();
         let hour_ago = std::time::SystemTime::now() - STAGE_TTL - Duration::from_secs(60);
-        std::fs::File::open(st.0.join(&abandoned)).unwrap().set_modified(hour_ago).unwrap();
+        let abandoned = stage_dir(&w, &abandoned).unwrap();
+        std::fs::File::open(&abandoned).unwrap().set_modified(hour_ago).unwrap();
         let fresh = put(&w, "next.png", b"png").unwrap();
-        assert!(!st.0.join(abandoned).exists(), "a stage no post named for an hour is swept");
-        assert!(st.0.join(fresh).exists());
+        assert!(!abandoned.exists(), "a stage no post named for an hour is swept");
+        assert!(stage_dir(&w, &fresh).unwrap().exists());
     }
 
     #[tokio::test]

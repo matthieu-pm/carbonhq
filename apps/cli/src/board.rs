@@ -129,8 +129,7 @@ impl Files {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use std::io::Read;
         for mut f in opened {
-            let stage = uuid::Uuid::new_v4().to_string();
-            stages.push(stage.clone());
+            let mut token: Option<String> = None;
             let mut offset = 0;
             loop {
                 let count = (f.size - offset).min(CHUNK as u64) as usize;
@@ -138,9 +137,16 @@ impl Files {
                 f.file.read_exact(&mut bytes).map_err(|e| format!("{} changed while it was read: {e}", f.name))?;
                 let end = offset + count as u64;
                 let complete = end == f.size;
-                let action = BoardAction::Stage { stage: stage.clone(), name: f.name.clone(), offset, data: STANDARD.encode(&bytes), complete };
+                let action = BoardAction::Stage { stage: token.clone(), name: f.name.clone(), offset, data: STANDARD.encode(&bytes), complete };
                 match send(Request::Board(BoardRequest { session_id: session.clone(), action }))? {
-                    Response::Board { data } if data["written"].as_u64() == Some(end) => {}
+                    Response::Board { data } if data["written"].as_u64() == Some(end) => {
+                        // The token is the only way back to this file, for later chunks and the post.
+                        if token.is_none() {
+                            let minted = data["stage"].as_str().ok_or("The server answered no stage token.")?.to_owned();
+                            stages.push(minted.clone());
+                            token = Some(minted);
+                        }
+                    }
                     Response::Board { .. } => return Err(format!("The server answered an unexpected offset for {}.", f.name)),
                     Response::Error { message } => return Err(message),
                     other => return Err(unexpected(other)),
@@ -331,12 +337,15 @@ mod tests {
                 let data = STANDARD.decode(data).unwrap();
                 let written = offset + data.len() as u64;
                 chunks.push((stage, name, offset, data, complete));
-                Ok(Response::Board { data: json!({ "written": written }) })
+                Ok(Response::Board { data: json!({ "written": written, "stage": "token-1" }) })
             })
             .unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(chunks.len(), 3);
-        assert!(chunks.iter().all(|c| c.0 == stages[0] && Some(c.1.as_str()) == path.file_name().and_then(|n| n.to_str())));
+        assert_eq!(stages, ["token-1"]);
+        // The first chunk asks for a token; every later one presents it.
+        assert_eq!(chunks.iter().map(|c| c.0.as_deref()).collect::<Vec<_>>(), [None, Some("token-1"), Some("token-1")]);
+        assert!(chunks.iter().all(|c| Some(c.1.as_str()) == path.file_name().and_then(|n| n.to_str())));
         assert_eq!(chunks.iter().map(|c| (c.2, c.4)).collect::<Vec<_>>(), [(0, false), (CHUNK as u64, false), (2 * CHUNK as u64, true)]);
         assert_eq!(chunks.into_iter().flat_map(|c| c.3).collect::<Vec<_>>(), bytes);
     }
@@ -354,7 +363,7 @@ mod tests {
                 let Request::Board(BoardRequest { action, .. }) = request else { panic!("not a board request") };
                 let answer = match &action {
                     BoardAction::Stage { name, .. } if name == "token.txt" => Response::Error { message: "That looks like a GitHub token.".into() },
-                    _ => Response::Board { data: json!({ "written": 3 }) },
+                    _ => Response::Board { data: json!({ "written": 3, "stage": "token-1" }) },
                 };
                 seen.push(action);
                 Ok(answer)
@@ -362,8 +371,7 @@ mod tests {
             .unwrap_err();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(error.contains("GitHub token"));
-        let staged: Vec<&String> = seen.iter().filter_map(|a| match a { BoardAction::Stage { stage, .. } => Some(stage), _ => None }).collect();
-        assert!(matches!(seen.last(), Some(BoardAction::Unstage { stages }) if stages.iter().collect::<Vec<_>>() == staged), "{seen:?}");
+        assert!(matches!(seen.last(), Some(BoardAction::Unstage { stages }) if stages == &["token-1"]), "{seen:?}");
     }
 
     #[test]
