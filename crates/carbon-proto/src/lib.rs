@@ -228,8 +228,8 @@ pub enum Request {
     OnMachine(OnMachine),
 }
 
-/// `carbon board`, run on the server's Carbon Board as the calling session:
-/// an Atom's chat writes as that Atom's profile, anything else as `carbon`.
+/// `carbon board` uses the calling Atom's profile. An ordinary session needs
+/// to send posts and replies through an Atom. A terminal writes as `carbon`.
 /// No credential crosses this wire; the server holds the board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -291,7 +291,7 @@ pub enum BoardAction {
         result: Option<String>,
     },
     TaskRelease { id: String },
-    /// Which profile this caller writes as, and on which board.
+    /// The caller's posting profile, if any, and its board.
     Whoami,
     /// One base64 chunk of a file for a later post, at most 256 KiB. The CLI reads the
     /// file itself, so the server never opens a caller's path. The first chunk has no

@@ -659,6 +659,10 @@ function App() {
   const litAtomsTab = atomsTabs.tabs.find((t) => t.id === atomsTabs.active) ?? atomsTabs.tabs[0];
   const atomsView = viewOf(litAtomsTab);
   const boardRoute = atomsView.kind === "board" ? atomsView.route : undefined;
+  const lastBoardTab = useRef<string>(null);
+  useLayoutEffect(() => {
+    if (boardRoute) lastBoardTab.current = litAtomsTab.id;
+  }, [boardRoute, litAtomsTab.id]);
   const [boardToolView, setBoardToolView] = useState<ViewTab | null>(null);
   const [boardTerminalRequest, setBoardTerminalRequest] = useState<string>();
   const [creatingBoardChannel, setCreatingBoardChannel] = useState(false);
@@ -1564,7 +1568,7 @@ function App() {
   const openAtomsTab = () => {
     const atomId = atomOfView(atomsView);
     clearBoardSelection();
-    editAtomsTabs((s) => openAtomsTabIn(s, { kind: "new", ...(atomId ? { atomId } : {}) }));
+    editAtomsTabs((s) => openAtomsTabIn(s, { kind: "new", ...(atomId ? { atomId } : {}) }, false, undefined, s.tabs.at(-1)?.id));
   };
   // A page chord: the Atoms page suspends the shell's.
   useHotkey("browser.newTab", openAtomsTab, { enabled: atomsOpen && !settingsOpen, page: true });
@@ -4210,11 +4214,8 @@ function App() {
   const sessionTabs = sessionTabsPlace(atomsOpen, boardShown ? ATOMS_INBOX : atomsView);
   const presenceOf = (atom: Atom) =>
     atomPresence(atomStatus(atom.sessionId), !!atoms.activity.get(atom.sessionId)?.thinking, askingSessions.has(atom.sessionId), atomTasks(atom));
-  // One row for the Atoms page: the lit tab leads its own views — an Atom's
-  // expanded tools, a task's Diff and Browser, the Board's tools — and every
-  // other tab sits around it as a sibling, so the chords and drag run across
-  // the whole row. Labels are read live, so a renamed Atom or task never
-  // leaves a stale tab.
+  // Group a conversation's tools beside its tab so shortcuts and drag work
+  // across the whole row. Read labels live so renames reach open tabs.
   const atomsTabLook = (view: AtomsView): { label: string; icon: ReactNode } => {
     if (view.kind === "board") {
       const route = view.route;
@@ -4243,21 +4244,31 @@ function App() {
   const atomsSibling = (tab: AtomsTab): SiblingTab => ({
     key: tab.id,
     ...atomsTabLook(viewOf(tab)),
+    active: tab.id === litAtomsTab.id,
     pick: () => switchAtomsTab(tab.id),
     close: atomsTabs.tabs.length > 1 ? () => closeAtomsTab(tab.id) : undefined,
   });
-  const litAtomsAt = Math.max(0, atomsTabs.tabs.findIndex((t) => t.id === atomsTabs.active));
-  const atomsBefore = atomsTabs.tabs.slice(0, litAtomsAt);
-  const atomsAfter = atomsTabs.tabs.slice(litAtomsAt + 1);
-  const atomsRow: RowSiblings = {
-    before: atomsBefore.map(atomsSibling),
-    after: atomsAfter.map(atomsSibling),
-    move: (key, to) => {
-      const order = reorderRow(atomsBefore.map((t) => t.id), atomsTabs.active, atomsAfter.map((t) => t.id), key, to);
+  const atomsRowFor = (lead: AtomsTab): RowSiblings => {
+    const at = atomsTabs.tabs.indexOf(lead);
+    const before = atomsTabs.tabs.slice(0, at).map(atomsSibling);
+    const after = atomsTabs.tabs.slice(at + 1).map(atomsSibling);
+    const move = (key: string, to: number) => {
+      const order = reorderRow(before.map((t) => t.key), lead.id, after.map((t) => t.key), key, to);
       editAtomsTabs((st) => moveAtomsTab(st, key, order.indexOf(key)));
-    },
+    };
+    return {
+      before,
+      after,
+      move,
+      moveLead: lead.id !== litAtomsTab.id ? (to) => move(lead.id, to) : undefined,
+    };
   };
-  const boardLead = { title: atomsTabLook(atomsView).label, icon: atomsTabLook(atomsView).icon, close: closeLitAtomsTab };
+  const atomsRow = atomsRowFor(litAtomsTab);
+  // Keep the Board's tools beside the same Board tab while a New tab is lit.
+  const boardTabs = newTabShown ? atomsTabs.tabs.filter((t) => viewOf(t).kind === "board") : [];
+  const boardAnchor = boardTabs.find((t) => t.id === lastBoardTab.current) ?? boardTabs[0];
+  const boardLeadTab = boardAnchor ?? litAtomsTab;
+  const boardLead = atomsSibling(boardLeadTab);
 
   const sessionViewTabs: Omit<ComponentProps<typeof ViewTabs>, "active"> = {
     sessionId: browserSessionId,
@@ -4491,8 +4502,11 @@ function App() {
       terminal={<>
         <MountOnce when={boardOwnRow}>
           <BoardTools active={boardOwnRow && !settingsOpen} showTitleTools={!shownAtom && !newTabShown} viewsHost={atomViewsHost} mainHost={atomMainHost} alignX={tabsStart}
-            siblings={atomsRow} lead={boardLead} bare={newTabShown} onNewTab={openAtomsTab} projects={projects} pages={pagesEnabled}
-            view={boardToolView} setView={setBoardToolView} onOpenTerminal={openBoardTerminal}
+            siblings={boardAnchor ? atomsRowFor(boardAnchor) : atomsRow} lead={boardLead} bare={newTabShown && !boardAnchor} onNewTab={openAtomsTab} projects={projects} pages={pagesEnabled}
+            view={boardToolView} setView={(view) => {
+              if (boardAnchor) switchAtomsTab(boardAnchor.id);
+              setBoardToolView(view);
+            }} onOpenTerminal={openBoardTerminal}
             onAttach={(onPicked) => setCanvasAttach({ onPicked })} />
         </MountOnce>
         {atomsOpen && shownAtom && shownAtomDock ? (

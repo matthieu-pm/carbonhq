@@ -375,7 +375,7 @@ export type TranscriptView = "work" | "messages";
 export type MessageItem =
   /// The turn's own prompt, when the user typed it.
   | { kind: "prompt"; key: string; event: AgentEvent }
-  | { kind: "text"; key: string; text: string }
+  | { kind: "text"; key: string; messageId: string; text: string }
   /// A queued prompt, an error, a notice or the red failure row, drawn by
   /// `EventRow` as a task's turn draws it.
   | { kind: "event"; key: string; event: AgentEvent }
@@ -439,7 +439,7 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
     const { payload } = event;
     const stop = recordStopId(event);
     if (payload.type === "assistant_text") {
-      items.push({ kind: "text", key: event.id, text: payload.text });
+      items.push({ kind: "text", key: event.id, messageId: event.id, text: payload.text });
     } else if (MESSAGE_EVENTS.has(payload.type) && !isMcpStartup(event) && !isRelayed(event)) {
       items.push({ kind: "event", key: event.id, event });
     } else if (payload.type === "tool_call_completed") {
@@ -462,8 +462,8 @@ export function messageView(turn: Turn, resultByCallId: Map<string, ToolResult>)
 
   // A turn that ended without its last words in the log still ends on them.
   const final = turn.finalText;
-  if (final !== null && !events.some(({ payload }) => payload.type === "assistant_text" && payload.text === final)) {
-    items.push({ kind: "text", key: `${turn.key}-final`, text: final });
+  if (final !== null && turn.completed && !events.some(({ payload }) => payload.type === "assistant_text" && payload.text === final)) {
+    items.push({ kind: "text", key: `${turn.key}-final`, messageId: turn.completed.id, text: final });
   }
   if (turn.completed?.payload.type === "turn_completed" && drawsFailure(turn.completed.payload)) {
     items.push({ kind: "event", key: turn.completed.id, event: turn.completed });

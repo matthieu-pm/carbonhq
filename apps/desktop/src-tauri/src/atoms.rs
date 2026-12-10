@@ -9,7 +9,7 @@ pub(crate) mod shared;
 use crate::{
     automations::Schedule,
     board::trigger::{Mode, Trigger as BoardTrigger},
-    events::{ApprovalPolicy, MessageSender},
+    events::{AgentEvent, AgentEventPayload, ApprovalPolicy, MessageSender},
     harness::Harness,
     models::ModelId,
     orchestration, session,
@@ -21,12 +21,15 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
 };
-use tokio::sync::Mutex;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    sync::Mutex,
+};
 use uuid::Uuid;
 
 type Instant = DateTime<Utc>;
@@ -70,6 +73,21 @@ struct Atom {
     favorite: bool,
     #[serde(default)]
     board: AtomBoard,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reactions: MessageReactions,
+}
+
+type MessageReactions = BTreeMap<String, BTreeSet<MessageReaction>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MessageReaction {
+    Thumbsup,
+    Heart,
+    Tada,
+    Eyes,
+    WhiteCheckMark,
+    Rocket,
 }
 
 /// An Atom on Carbon Board. A record from before Board reads as switched on,
@@ -315,6 +333,7 @@ pub(crate) struct AtomView {
     favorite: bool,
     /// Its channel, follows, profile and the listener's word on it.
     board: serde_json::Value,
+    reactions: MessageReactions,
 }
 
 #[derive(Serialize)]
@@ -670,6 +689,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
         routines: Vec::new(),
         favorite: false,
         board,
+        reactions: BTreeMap::new(),
     };
     service.update(|s| {
         for channel in &atom.board.follows {
@@ -730,6 +750,7 @@ async fn view(service: &Service) -> Result<Inventory> {
             routines: atom.routines,
             favorite: atom.favorite,
             board,
+            reactions: atom.reactions,
         });
     }
     Ok(Inventory {
@@ -1350,6 +1371,7 @@ pub(crate) async fn reset(id: String, harness: Option<Harness>) -> Result<(), Fa
             let a = atom_mut(s, &id)?;
             a.session_id = fresh;
             a.harness = harness;
+            a.reactions.clear();
             Ok(a.clone())
         })
         .await?;
@@ -1368,6 +1390,62 @@ pub(crate) async fn reset(id: String, harness: Option<Harness>) -> Result<(), Fa
         eprintln!("[atom reset] could not delete the old chat: {e:#}");
     }
     Ok(())
+}
+
+/// Saves feedback beside the conversation so reacting never wakes the Atom.
+pub(crate) async fn react(
+    id: String,
+    session_id: String,
+    message_id: String,
+    emoji: MessageReaction,
+    on: bool,
+) -> Result<()> {
+    let service = service()?;
+    ensure!(service.atom(&id).await?.session_id == session_id, "That conversation has been reset.");
+    if on {
+        ensure!(has_reaction_target(&session_id, &message_id).await?, "That message is no longer available.");
+    }
+    service.update(|state| {
+        let atom = atom_mut(state, &id)?;
+        ensure!(atom.session_id == session_id, "That conversation has been reset.");
+        if on {
+            atom.reactions.entry(message_id).or_default().insert(emoji);
+        } else if let Some(reactions) = atom.reactions.get_mut(&message_id) {
+            reactions.remove(&emoji);
+            if reactions.is_empty() {
+                atom.reactions.remove(&message_id);
+            }
+        }
+        Ok(())
+    }).await
+}
+
+async fn has_reaction_target(session_id: &str, message_id: &str) -> Result<bool> {
+    if Uuid::parse_str(message_id).is_err() {
+        return Ok(false);
+    }
+    let path = store::get_session_path(session_id).await?;
+    let file = match tokio::fs::File::open(path).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut lines = BufReader::new(file).lines();
+    while let Some(line) = lines.next_line().await? {
+        if !line.contains(message_id) {
+            continue;
+        }
+        let Ok(event) = serde_json::from_str::<AgentEvent>(&line) else { continue };
+        if event.id == message_id && event.subagent.is_none() {
+            return Ok(match event.payload {
+                AgentEventPayload::UserMessage { from, .. } => from.is_none(),
+                AgentEventPayload::AssistantText { text, .. }
+                | AgentEventPayload::TurnCompleted { final_text: Some(text), .. } => !text.trim().is_empty(),
+                _ => false,
+            });
+        }
+    }
+    Ok(false)
 }
 
 fn safe_relative(path: &str) -> Result<PathBuf> {
