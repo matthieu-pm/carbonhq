@@ -108,10 +108,11 @@ Edits this server's machine list. On a Mac with the app, changes show in Setting
 | Command | What it does |
 |---|---|
 | `add <name> <address>` | Adds a server. It connects first, and is saved only if that works. |
-| `ls` | Lists the servers: name, address, and `connected`, `connecting`, `disconnected` or `off`, with the last error if it failed. `--json` for scripts. |
+| `ls` | Lists the servers: name, address, and `connected`, `connecting`, `disconnected`, `waking` or `off`, with the last error if it failed, and the wake command if it has one. `--json` for scripts. |
 | `rename <name> <new-name>` | Renames a server. An empty name, `""`, puts back its host. |
 | `connect <name>` | Connects now, or tries again on one that failed. Waits and says how it went. |
 | `disconnect <name>` | Stops connecting. It stays on the list with its token, and its agents keep running. |
+| `wake <name> [<command>]` | Sets the command that wakes a stopped server. `--clear` removes it; with neither, prints it. |
 | `rm <name>` | Takes a server off the list, with its token. Its agents keep running there. |
 
 Each name belongs to one server; `add` and `rename` refuse a name another server has.
@@ -134,6 +135,30 @@ For SSH, everything after the name is the login, so it needs no quotes. Carbon u
 A `ws://` or `wss://` address needs the server's token, from `~/.carbon/serve-token` on the server or its Remote access settings. Pass it with `--token-file`, which must come before the name, or on standard input. There is no flag that takes the token itself, so it never lands in your shell history.
 
 If the connection fails, `add` saves nothing and says why: an unknown host key, a login that wants a password, no Carbon on the server.
+
+`--wake "<command>"`, before the name, saves a wake command with the server. See below.
+
+### Wake a stopped server
+
+Some servers stop themselves when idle to save money, such as a cloud sandbox. While stopped, their Carbon server does not answer. Give one a wake command, and Carbon starts it again when you need it:
+
+```bash
+carbon machine wake boat "boat resume bx_1a2b3c4d"
+carbon machine wake boat
+carbon machine wake boat --clear
+```
+
+When a session starts on that server, in the app or with `carbon --machine boat session new`, and the server does not answer, Carbon:
+
+1. Runs the command once on this machine, as `$SHELL -lc "<command>"`, so CLIs on your `PATH` work.
+2. Marks the server `waking`.
+3. Waits up to 180 seconds for its Carbon server to answer, then starts the session.
+
+Sessions started on the same server meanwhile share that one wake. If the command exits with an error, the session fails with its exit code and the last lines it printed to stderr. If the server still does not answer after 180 seconds, the error names the server and the command.
+
+The command is stored with the server on this machine and relies on the provider CLI's own login. Put no token or password in it.
+
+A server with no wake command behaves as before: a session started on it while it is down fails.
 
 ## Work on another machine
 
@@ -162,3 +187,4 @@ Connections work in one direction. Adding `vps` here lets this machine reach it;
 - On a Mac, the background server runs only while you are logged in.
 - `carbon machine` and `carbon server` change this machine only. Neither takes `--machine`.
 - Remote commands need a local server and a working connection to the target. They do not install or update an older target server for you.
+- Only starting a session wakes a server. Sending to a session on a stopped server fails until it is woken.

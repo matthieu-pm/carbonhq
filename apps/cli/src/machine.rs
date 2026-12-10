@@ -2,7 +2,7 @@ use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use carbon_proto::{AddServer, RenameServer, Request, Response, ServerRef, ServerSummary, SetServerOn};
+use carbon_proto::{AddServer, RenameServer, Request, Response, ServerRef, ServerSummary, SetServerOn, SetServerWake};
 
 use super::{send, unexpected};
 
@@ -14,7 +14,8 @@ pub enum MachineCommand {
 carbon machine add vps ssh -p 2222 root@203.0.113.7
 carbon machine add vps my-ssh-alias
 cat serve-token | carbon machine add vps ws://127.0.0.1:7317
-carbon machine add --token-file token mac wss://….opentunnel.xyz")]
+carbon machine add --token-file token mac wss://….opentunnel.xyz
+carbon machine add --wake \"boat resume bx_…\" --token-file token boat wss://….opentunnel.xyz")]
     Add(Add),
     /// List the machines this one reaches and whether each answers.
     Ls(ServerLs),
@@ -29,6 +30,26 @@ carbon machine add --token-file token mac wss://….opentunnel.xyz")]
     /// Stop connecting to a machine. It stays on the list with its token, and
     /// its agents keep running there.
     Disconnect(Named),
+    /// Set the command that wakes a stopped machine, or show it. When a
+    /// session starts on a machine that does not answer, this machine runs it
+    /// with your login shell and waits up to 180 s for the machine's server.
+    #[command(after_help = "carbon machine wake boat \"boat resume bx_1a2b3c4d\"
+carbon machine wake boat
+carbon machine wake boat --clear")]
+    Wake(Wake),
+}
+
+#[derive(Args)]
+pub struct Wake {
+    /// The machine's name.
+    name: String,
+    /// Remove the command.
+    #[arg(long, conflicts_with = "command")]
+    clear: bool,
+    /// One command line, run as `$SHELL -lc "<command>"`. It relies on the
+    /// provider CLI's own login: put no secret in it.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    command: Vec<String>,
 }
 
 #[derive(Args)]
@@ -45,6 +66,10 @@ pub struct Add {
     /// one typed there lands in shell history and in `ps`.
     #[arg(long)]
     token_file: Option<PathBuf>,
+    /// A command that wakes the machine when it is stopped, as
+    /// `carbon machine wake` sets it.
+    #[arg(long)]
+    wake: Option<String>,
     /// What to call it, as `--machine` names it.
     name: String,
     /// The line you log in with (`user@host`, `ssh -p 2222 user@host`, an
@@ -83,10 +108,14 @@ pub fn run(command: MachineCommand) -> Result<(), String> {
             };
             // A login can take most of a minute; say why nothing is happening.
             eprintln!("Connecting to {address}…");
-            let request = Request::AddServer(AddServer { name: args.name, address, token });
+            let wake = args.wake.filter(|w| !w.trim().is_empty());
+            let request = Request::AddServer(AddServer { name: args.name, address, token, wake });
             match send(request)? {
                 Response::Server { server } => {
                     eprintln!("Added {} ({}).", server.name, server.address);
+                    if let Some(wake) = &server.wake {
+                        eprintln!("It wakes with: {wake}");
+                    }
                     Ok(())
                 }
                 Response::Error { message } => Err(message),
@@ -131,7 +160,40 @@ pub fn run(command: MachineCommand) -> Result<(), String> {
             eprintln!("{} is disconnected. `carbon machine connect {}` connects it again.", server.name, server.name);
             Ok(())
         }
+        MachineCommand::Wake(args) => {
+            let command = args.command.join(" ");
+            if !args.clear && command.trim().is_empty() {
+                return show_wake(&args.name);
+            }
+            let wake = (!args.clear).then_some(command);
+            let server = acted_on(Request::SetServerWake(SetServerWake { server: ServerRef { name: args.name }, wake }))?;
+            match &server.wake {
+                Some(wake) => eprintln!("{} wakes with: {wake}", server.name),
+                None => eprintln!("{} has no wake command.", server.name),
+            }
+            Ok(())
+        }
     }
+}
+
+/// `carbon machine wake <name>` with nothing to set: the command on stdout,
+/// so a script can read it.
+fn show_wake(name: &str) -> Result<(), String> {
+    let servers = match send(Request::ListServers)? {
+        Response::Servers { servers } => servers,
+        Response::Error { message } => return Err(message),
+        other => return Err(unexpected(other)),
+    };
+    let server = servers
+        .iter()
+        .find(|s| s.id == name)
+        .or_else(|| servers.iter().find(|s| s.name == name))
+        .ok_or_else(|| format!("no machine named {name} — `carbon machine ls` lists them"))?;
+    match &server.wake {
+        Some(wake) => println!("{wake}"),
+        None => eprintln!("{} has no wake command. `carbon machine wake {} \"<command>\"` sets one.", server.name, server.name),
+    }
+    Ok(())
 }
 
 fn acted_on(request: Request) -> Result<ServerSummary, String> {
@@ -157,6 +219,9 @@ fn line(server: &ServerSummary) -> String {
     let mut line = format!("{}  {}  {}", server.name, server.address, server.status);
     if let Some(error) = server.error.as_deref().filter(|_| server.status != "connected") {
         line.push_str(&format!("  — {error}"));
+    }
+    if let Some(wake) = &server.wake {
+        line.push_str(&format!("  wake: {wake}"));
     }
     line
 }
@@ -197,5 +262,35 @@ mod tests {
         assert_eq!((rename.name.as_str(), rename.new_name.as_str()), ("vps", ""));
         assert!(matches!(machine(&["connect", "vps"]), MachineCommand::Connect(Named { name }) if name == "vps"));
         assert!(matches!(machine(&["disconnect", "vps"]), MachineCommand::Disconnect(_)));
+    }
+
+    #[test]
+    fn wake_sets_shows_and_clears() {
+        let MachineCommand::Wake(wake) = machine(&["wake", "boat", "boat resume bx_1"]) else { panic!() };
+        assert_eq!((wake.name.as_str(), wake.command.join(" "), wake.clear), ("boat", "boat resume bx_1".into(), false));
+        // Unquoted, flags and all, like `add`'s SSH line.
+        let MachineCommand::Wake(wake) = machine(&["wake", "boat", "aws", "ec2", "start-instances", "--instance-ids", "i-1"]) else { panic!() };
+        assert_eq!(wake.command.join(" "), "aws ec2 start-instances --instance-ids i-1");
+        let MachineCommand::Wake(wake) = machine(&["wake", "boat", "--clear"]) else { panic!() };
+        assert!(wake.clear && wake.command.is_empty());
+        let MachineCommand::Wake(wake) = machine(&["wake", "boat"]) else { panic!() };
+        assert!(!wake.clear && wake.command.is_empty(), "shows it");
+        assert!(Cli::try_parse_from(["carbon", "machine", "wake", "boat", "--clear", "x"]).is_err(), "clear takes no command");
+
+        let MachineCommand::Add(add) = machine(&["add", "--wake", "boat resume bx_1", "boat", "wss://b.example"]) else { panic!() };
+        assert_eq!((add.wake.as_deref(), add.name.as_str()), (Some("boat resume bx_1"), "boat"));
+    }
+
+    #[test]
+    fn ls_shows_the_wake_command_and_waking() {
+        let server = ServerSummary {
+            id: "a1".into(),
+            name: "boat".into(),
+            address: "wss://b.example".into(),
+            status: "waking".into(),
+            error: None,
+            wake: Some("boat resume bx_1".into()),
+        };
+        assert_eq!(line(&server), "boat  wss://b.example  waking  wake: boat resume bx_1");
     }
 }

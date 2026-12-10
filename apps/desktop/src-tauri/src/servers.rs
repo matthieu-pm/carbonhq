@@ -47,6 +47,8 @@ pub enum ServerStatus {
     Connecting,
     Connected,
     Disconnected,
+    /// Down, and its wake command is running or the server is coming up.
+    Waking,
 }
 
 /// A remote server as the frontend sees it. No token: that stays here.
@@ -79,6 +81,8 @@ pub struct ServerInfo {
     pub latest: Option<String>,
     /// An update landed on the server and it restarts onto it once idle.
     pub restarting: bool,
+    /// The command that wakes it when stopped, run on this Mac.
+    pub wake: Option<String>,
 }
 
 type Reply = Result<Value, Value>;
@@ -174,7 +178,11 @@ fn info(conn: &Conn) -> ServerInfo {
         url: conn.saved.url.clone(),
         ssh: conn.saved.ssh.as_ref().map(ssh::Target::line),
         on: !conn.saved.off,
-        status: conn.status,
+        status: match conn.status {
+            ServerStatus::Connected => ServerStatus::Connected,
+            _ if crate::wake::is_waking(&conn.saved.id) => ServerStatus::Waking,
+            status => status,
+        },
         stage: conn.stage,
         error: conn.error.clone(),
         fix: conn.fix.clone(),
@@ -182,6 +190,7 @@ fn info(conn: &Conn) -> ServerInfo {
         beta: conn.saved.beta,
         latest: latest(conn),
         restarting: conn.met.as_ref().is_some_and(|w| w.stale),
+        wake: conn.saved.wake.clone(),
     }
 }
 
@@ -292,7 +301,7 @@ fn snapshot() -> Vec<ServerInfo> {
 
 /// Every change — status, add, remove — goes out as the whole list, so the
 /// frontend replaces rather than reconciles. This Mac rides its own event.
-fn announce() {
+pub(crate) fn announce() {
     if let Some(sink) = SINK.get() {
         let _ = sink.emit("servers_changed", snapshot());
         let _ = sink.emit("local_server_changed", local_server());
@@ -369,6 +378,7 @@ pub async fn start(sink: Sink) {
             off: false,
             beta: false,
             ignored: None,
+            wake: None,
             unknown: Default::default(),
         };
         list.push(Conn::new(this_mac));
@@ -697,7 +707,7 @@ pub fn list_servers() -> Vec<ServerInfo> {
 /// list is updated in place, which is how a reader reconnects after rotating
 /// the server's token.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn add_server(url: String, token: String, name: Option<String>) -> Result<ServerInfo, String> {
+pub async fn add_server(url: String, token: String, name: Option<String>, wake: Option<String>) -> Result<ServerInfo, String> {
     let url = normalize(&url)?;
     let token = token.trim().to_string();
     if token.is_empty() {
@@ -724,11 +734,14 @@ pub async fn add_server(url: String, token: String, name: Option<String>) -> Res
             false => refuse_taken(&list, &name, Some(&id)),
         };
         free.map(|()| {
+            // Re-adding without a wake command keeps the one it had.
+            let wake = crate::wake::command(wake.as_deref());
             if let Some(conn) = list.iter_mut().find(|c| c.saved.id == id) {
                 conn.saved.name = name;
+                conn.saved.wake = wake.or(conn.saved.wake.take());
                 conn.restart();
             } else {
-                list.push(Conn::new(Saved { id: id.clone(), name, url, ssh: None, off: false, beta: false, ignored: None, unknown: Default::default() }));
+                list.push(Conn::new(Saved { id: id.clone(), name, url, ssh: None, off: false, beta: false, ignored: None, wake, unknown: Default::default() }));
             }
         })
     };
@@ -806,7 +819,7 @@ pub async fn remove_server(id: String) -> Result<(), String> {
 /// server that admitted us is saved, the token form's own rule. Each step goes
 /// out as `server_adding` so the dialog can say where it is.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn add_ssh_server(line: String, name: Option<String>) -> Result<ServerInfo, ssh::Failure> {
+pub async fn add_ssh_server(line: String, name: Option<String>, wake: Option<String>) -> Result<ServerInfo, ssh::Failure> {
     let failed = |message: String| ssh::Failure { message, fix: None, permanent: true };
     let target = ssh::parse(&line).map_err(failed)?;
     let name = name
@@ -833,14 +846,16 @@ pub async fn add_ssh_server(line: String, name: Option<String>) -> Result<Server
         // Again under the lock, for the token form's reason.
         let existing = list.iter().find(|c| c.saved.ssh.as_ref() == Some(&target)).map(|c| c.saved.id.clone());
         refuse_taken(&list, &name, existing.as_deref()).map_err(failed)?;
+        let wake = crate::wake::command(wake.as_deref());
         if let Some(conn) = list.iter_mut().find(|c| c.saved.ssh.as_ref() == Some(&target)) {
             conn.saved.name = name;
             conn.saved.off = false;
+            conn.saved.wake = wake.or(conn.saved.wake.take());
             conn.restart();
             conn.saved.id.clone()
         } else {
             let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-            list.push(Conn::new(Saved { id: id.clone(), name, url: String::new(), ssh: Some(target), off: false, beta: false, ignored: None, unknown: Default::default() }));
+            list.push(Conn::new(Saved { id: id.clone(), name, url: String::new(), ssh: Some(target), off: false, beta: false, ignored: None, wake, unknown: Default::default() }));
             id
         }
     };
@@ -902,6 +917,69 @@ pub async fn set_server_on(id: String, on: bool) -> Result<(), String> {
     // The row moves now; the file can follow.
     announce();
     save().await
+}
+
+/// Sets the command that wakes a stopped server, or clears it with `None` or
+/// a blank. It runs on this Mac when a session starts there and the server
+/// does not answer ([`crate::wake`]).
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn set_server_wake(id: String, wake: Option<String>) -> Result<(), String> {
+    {
+        let mut list = conns();
+        let conn = list.iter_mut().find(|c| c.saved.id == id && id != LOCAL).ok_or("no such server")?;
+        conn.saved.wake = crate::wake::command(wake.as_deref());
+    }
+    announce();
+    save().await
+}
+
+/// A session starting on a server this app cannot reach: one with a wake
+/// command is woken, and this waits for the app's own connection to it.
+/// One with none is left to fail as it would have.
+async fn wake_if_asleep(id: &str) -> Result<(), String> {
+    let saved = {
+        let list = conns();
+        let Some(conn) = list.iter().find(|c| c.saved.id == id) else { return Ok(()) };
+        if conn.outgoing.is_some() || conn.saved.off {
+            return Ok(());
+        }
+        conn.saved.clone()
+    };
+    let Some(command) = crate::wake::command(saved.wake.as_deref()) else {
+        return Ok(());
+    };
+    // Asked directly rather than of the connection, which may be sleeping out
+    // a backoff with the server already up.
+    if !crate::machines::answers(&saved).await {
+        let probe = saved.clone();
+        crate::wake::wake(id, &saved.name, &command, move || {
+            let saved = probe.clone();
+            async move { crate::machines::answers(&saved).await }
+        })
+        .await?;
+    }
+    let deadline = tokio::time::Instant::now() + ADMIT * 4;
+    loop {
+        let error = {
+            let mut list = conns();
+            let Some(conn) = list.iter_mut().find(|c| c.saved.id == id) else {
+                return Err("the server was removed meanwhile".into());
+            };
+            if conn.outgoing.is_some() {
+                return Ok(());
+            }
+            // Up now, so a connection waiting out its backoff goes again.
+            if conn.status == ServerStatus::Disconnected {
+                conn.restart();
+            }
+            conn.error.clone()
+        };
+        if tokio::time::Instant::now() > deadline {
+            let why = error.map(|e| format!(": {e}")).unwrap_or_default();
+            return Err(format!("{} woke, but Carbon could not connect to it{why}", saved.name));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// The reader said yes to `fingerprint` in the host-key dialog. `line` is the
@@ -997,6 +1075,9 @@ pub async fn server_invoke(server: String, cmd: String, args: Value) -> Result<V
         {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+    if server != LOCAL && cmd == "send_msg" && args["isNewSession"] == true {
+        wake_if_asleep(&server).await.map_err(|e| json!(e))?;
     }
     let mut args = args;
     if cmd.starts_with("terminal_") && cmd != "terminal_close_owner" {
@@ -1576,7 +1657,7 @@ mod tests {
     /// or a re-add after rotating a token. This Mac's row is no name to route to.
     #[test]
     fn a_name_belongs_to_one_server() {
-        let saved = |id: &str, name: &str| Saved { id: id.into(), name: name.into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, unknown: Default::default() };
+        let saved = |id: &str, name: &str| Saved { id: id.into(), name: name.into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, wake: None, unknown: Default::default() };
         let list = vec![Conn::new(saved("a", "vps")), Conn::new(saved(LOCAL, "This Mac"))];
         assert!(refuse_taken(&list, "vps", None).is_err());
         assert!(refuse_taken(&list, "vps", Some("b")).is_err());
@@ -1588,7 +1669,7 @@ mod tests {
     /// loop is left to drain them, so they would wait for ever.
     #[test]
     fn turning_off_answers_calls_in_flight() {
-        let saved = Saved { id: "s".into(), name: "box".into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, unknown: Default::default() };
+        let saved = Saved { id: "s".into(), name: "box".into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, wake: None, unknown: Default::default() };
         let mut conn = Conn::new(saved);
         let (reply, mut answer) = oneshot::channel();
         conn.pending.insert(1, reply);
@@ -1616,7 +1697,7 @@ mod tests {
     }
 
     async fn served_for(id: &str, answers: bool) -> Option<()> {
-        let saved = Saved { id: id.into(), name: id.into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, unknown: Default::default() };
+        let saved = Saved { id: id.into(), name: id.into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, wake: None, unknown: Default::default() };
         conns().push(Conn::new(saved));
         let (ws, _) = admit(&fake_server(answers).await, "t").await.unwrap();
         let served = tokio::time::timeout(SILENCE * 3, serve(id, ws)).await.ok();
@@ -1670,11 +1751,11 @@ mod tests {
         }))
         .await;
 
-        let refused = add_server(url.clone(), "wrong".into(), None).await.unwrap_err();
+        let refused = add_server(url.clone(), "wrong".into(), None, None).await.unwrap_err();
         assert!(refused.contains("wrong token"), "{refused}");
         assert!(list_servers().is_empty(), "a refused token is not saved");
 
-        let added = add_server(url, token.clone(), Some("vps".into())).await.unwrap();
+        let added = add_server(url, token.clone(), Some("vps".into()), None).await.unwrap();
         next_event(&mut rx, |e, p| e == "servers_changed" && p[0]["status"] == "connected").await;
         // Every connect opens with `live_state`, and it arrives tagged.
         let live = next_event(&mut rx, |e, p| e == "server_event" && p["event"] == "live_state").await;
@@ -1737,7 +1818,7 @@ mod tests {
         assert!(first.ends_with(".opentunnel.xyz"), "is the tunnel on? {first}");
 
         // By address alone, as another Mac with no SSH would add it.
-        let added = add_server(first.clone(), token.clone(), Some("tunnel".into())).await.unwrap();
+        let added = add_server(first.clone(), token.clone(), Some("tunnel".into()), None).await.unwrap();
         connected("by address");
         assert!(server_invoke(added.id.clone(), "list_projects".into(), json!({})).await.is_ok());
 
@@ -1762,7 +1843,7 @@ mod tests {
         remove_server(added.id).await.unwrap();
 
         // Over SSH: the address rides the login.
-        let added = add_ssh_server(line, Some("vps".into())).await.map_err(|f| f.message).unwrap();
+        let added = add_ssh_server(line, Some("vps".into()), None).await.map_err(|f| f.message).unwrap();
         connected("by SSH");
         assert_eq!(list_servers()[0].url, first.replacen("https://", "wss://", 1));
         assert!(!std::fs::read_to_string(home.join("servers.json")).unwrap().contains(&token));
@@ -1796,7 +1877,7 @@ mod tests {
         }))
         .await;
 
-        let added = add_ssh_server(line, Some("vps".into())).await.map_err(|f| f.message).unwrap();
+        let added = add_ssh_server(line, Some("vps".into()), None).await.map_err(|f| f.message).unwrap();
         next_event(&mut rx, |e, p| e == "servers_changed" && p[0]["status"] == "connected").await;
         let saved = std::fs::read_to_string(home.join("servers.json")).unwrap();
         assert!(saved.contains("\"dest\""), "{saved}");

@@ -167,6 +167,7 @@ export const APP_COMMANDS = new Set([
   "forward_port",
   "add_ssh_server",
   "set_server_on",
+  "set_server_wake",
   "rename_server",
   "set_server_address",
   "trust_host_key",

@@ -342,6 +342,7 @@ fn this_machine_only(request: &Request) -> bool {
             | Request::RemoveServer(_)
             | Request::RenameServer(_)
             | Request::SetServerOn(_)
+            | Request::SetServerWake(_)
             | Request::SetRemoteAccess(_)
     )
 }
@@ -359,6 +360,10 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
     }
     let key = request_id(&request).map(str::to_owned);
     let result = async {
+        // Before the receipt probe, which needs the machine answering too.
+        if matches!(request, Request::CreateSession(_) | Request::StartDraft(_)) {
+            crate::machines::wake_if_asleep(machine).await.map_err(anyhow::Error::msg)?;
+        }
         if key.is_some() {
             let mut probe = elsewhere::identity(&request).await?;
             probe.line = encode_line(&Envelope::new(Request::LookupReceipt(carbon_proto::ReceiptLookup {
@@ -957,6 +962,11 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
             crate::servers::reload().await;
             Ok(serde_json::Value::Null)
         }
+        "server_waking" => {
+            let id = args["id"].as_str().ok_or("server_waking wants an id")?;
+            crate::wake::mirror(id, args["waking"] == true);
+            Ok(serde_json::Value::Null)
+        }
         "show_session" => {
             let id = args["sessionId"]
                 .as_str()
@@ -1015,6 +1025,7 @@ async fn machine_list(request: Request) -> Result<Response> {
         name: row.saved.name,
         status: row.status.into(),
         error: row.error,
+        wake: row.saved.wake,
     };
     let row = match request {
         Request::ListServers => {
@@ -1022,10 +1033,11 @@ async fn machine_list(request: Request) -> Result<Response> {
                 servers: machines::list().await.into_iter().map(summarize).collect(),
             });
         }
-        Request::AddServer(add) => machines::add(add.name, add.address, add.token).await,
+        Request::AddServer(add) => machines::add(add.name, add.address, add.token, add.wake).await,
         Request::RemoveServer(server) => machines::remove(&server.name).await,
         Request::RenameServer(rename) => machines::rename(&rename.name, &rename.new_name).await,
         Request::SetServerOn(set) => machines::set_on(&set.name, set.on).await,
+        Request::SetServerWake(set) => machines::set_wake(&set.server.name, set.wake).await,
         other => bail!("{other:?} is not answered here"),
     };
     Ok(Response::Server {
@@ -1051,6 +1063,7 @@ mod server_list {
             Request::RemoveServer(server) => remove(&server.name).await,
             Request::RenameServer(rename) => self::rename(rename).await,
             Request::SetServerOn(set) => set_on(set).await,
+            Request::SetServerWake(set) => set_wake(set).await,
             other => bail!("{other:?} is not answered here"),
         }
     }
@@ -1058,7 +1071,7 @@ mod server_list {
     async fn add(add: AddServer) -> Result<Response> {
         let name = Some(add.name);
         let added = match add.token {
-            Some(token) => servers::add_server(add.address, token, name)
+            Some(token) => servers::add_server(add.address, token, name, add.wake)
                 .await
                 .map_err(anyhow::Error::msg)?,
             None => {
@@ -1067,7 +1080,7 @@ mod server_list {
                 let login = crate::ssh::parse(&add.address)
                     .map(|t| t.line())
                     .unwrap_or_else(|_| add.address.clone());
-                servers::add_ssh_server(add.address, name)
+                servers::add_ssh_server(add.address, name, add.wake)
                     .await
                     .map_err(|f| anyhow::anyhow!(crate::machines::explain(f, &login)))?
             }
@@ -1147,6 +1160,16 @@ mod server_list {
         })
     }
 
+    async fn set_wake(set: carbon_proto::SetServerWake) -> Result<Response> {
+        let id = find(&set.server.name)?.id;
+        servers::set_server_wake(id.clone(), set.wake)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok(Response::Server {
+            server: summarize(current(&id)?),
+        })
+    }
+
     fn summarize(server: ServerInfo) -> ServerSummary {
         let status = match server.on {
             true => serde_json::to_value(server.status)
@@ -1161,6 +1184,7 @@ mod server_list {
             address: server.ssh.unwrap_or(server.url),
             status,
             error: server.error,
+            wake: server.wake,
         }
     }
 }

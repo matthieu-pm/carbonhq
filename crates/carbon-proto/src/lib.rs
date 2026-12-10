@@ -72,7 +72,10 @@ use std::path::PathBuf;
 /// post the words alone and answer success, so only staging and a post carrying files
 /// require v35.
 /// v36 adds channel archive, restore and delete to `carbon board`, and lists channels.
-pub const PROTOCOL_VERSION: u32 = 36;
+/// v37 adds a machine's wake command: `set_server_wake`, and `wake` on `add_server`.
+/// A v36 app would save the machine without it and answer success, so only an
+/// add carrying one requires v37.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 pub mod canvas;
 
@@ -152,6 +155,8 @@ impl Request {
             | Request::RemoveDraft(_)
             | Request::StartDraft(_) => 7,
             Request::Share(_) => 8,
+            Request::AddServer(add) if add.wake.is_some() => 37,
+            Request::SetServerWake(_) => 37,
             Request::AddServer(_)
             | Request::ListServers
             | Request::RemoveServer(_)
@@ -213,6 +218,7 @@ pub enum Request {
     RemoveServer(ServerRef),
     RenameServer(RenameServer),
     SetServerOn(SetServerOn),
+    SetServerWake(SetServerWake),
     RenameSession(RenameSession),
     StopSession(SessionRef),
     SettleSession(SettleSession),
@@ -543,6 +549,21 @@ pub struct AddServer {
     pub address: String,
     #[serde(default)]
     pub token: Option<String>,
+    /// See [`SetServerWake`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<String>,
+}
+
+/// The command that wakes a stopped machine, run on the machine holding the
+/// list with the reader's login shell. `None` or blank clears it. It relies on
+/// the provider CLI's own login, so it holds no secret.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetServerWake {
+    #[serde(flatten)]
+    pub server: ServerRef,
+    #[serde(default)]
+    pub wake: Option<String>,
 }
 
 /// A server by its name, or by its id where two share a name.
@@ -560,11 +581,14 @@ pub struct ServerSummary {
     pub name: String,
     /// `ssh user@host` or the URL.
     pub address: String,
-    /// `connected`, `connecting`, `disconnected` or `off`.
+    /// `connected`, `connecting`, `disconnected`, `waking` or `off`.
     pub status: String,
     /// Why the last connect failed.
     #[serde(default)]
     pub error: Option<String>,
+    /// The command that wakes it when stopped.
+    #[serde(default)]
+    pub wake: Option<String>,
 }
 
 /// A public link to one of a session's dev servers, made where the server
@@ -1852,6 +1876,7 @@ mod tests {
                 action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["0195aaaa-stage".into()] },
             })])
             .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::ArchiveChannel { channel: "old".into() } })])
+            .chain([&Request::SetServerWake(Default::default())])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
@@ -1882,6 +1907,32 @@ mod tests {
         let chunk = BoardAction::Stage { stage: None, name: "shot.png".into(), offset: 0, data: "iVBO".into(), complete: true };
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: chunk }).version(), 35);
         assert_eq!(Request::Board(BoardRequest { session_id: None, action: BoardAction::Scope }).version(), 35);
+    }
+
+    /// An old app would save the machine and drop the command, answering
+    /// success; only an add carrying one says 37.
+    #[test]
+    fn a_wake_command_needs_v37() {
+        assert_eq!(Request::AddServer(Default::default()).version(), 9);
+        let add = Request::AddServer(AddServer { name: "boat".into(), address: "wss://b".into(), wake: Some("boat resume bx".into()), ..Default::default() });
+        assert_eq!(add.version(), 37);
+        let clear = Request::SetServerWake(SetServerWake { server: ServerRef { name: "boat".into() }, wake: None });
+        assert_eq!(clear.version(), 37);
+        let forwarded = Request::OnMachine(OnMachine { machine: "vps".into(), request: Box::new(clear.clone()) });
+        assert_eq!(forwarded.version(), 37);
+
+        // Flat, like `remove_server`: the name beside the command.
+        let line = serde_json::to_value(&clear).unwrap();
+        assert_eq!(line, serde_json::json!({ "cmd": "set_server_wake", "name": "boat", "wake": null }));
+        let set: Request = serde_json::from_str(r#"{"cmd":"set_server_wake","name":"boat","wake":"boat resume bx"}"#).unwrap();
+        assert!(matches!(set, Request::SetServerWake(SetServerWake { server, wake: Some(w) }) if server.name == "boat" && w == "boat resume bx"));
+        let bare: Request = serde_json::from_str(r#"{"cmd":"set_server_wake","name":"boat"}"#).unwrap();
+        assert!(matches!(bare, Request::SetServerWake(SetServerWake { wake: None, .. })));
+
+        // A v36 add carries no key at all, and a summary from an older app parses.
+        assert!(!serde_json::to_string(&Request::AddServer(Default::default())).unwrap().contains("wake"));
+        let old: ServerSummary = serde_json::from_str(r#"{"id":"a","name":"b","address":"c","status":"connected"}"#).unwrap();
+        assert_eq!(old.wake, None);
     }
 
     #[test]
