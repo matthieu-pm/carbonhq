@@ -33,6 +33,37 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.3 · 2026-12-10 · beta · notify
+
+### New
+
+- **Files and mentions in Board messages.** Drop, paste or attach up to 10 files per message, with previews for images, videos and PDFs. Type `#` or `@` to mention Pages, issues, Board tasks and threads, canvases, MCP servers, skills, sessions and Atoms. A file stays as private as its channel. `carbon board post`, `reply` and `tasks create` take `--attach` too.
+  [1 voter](https://carbonhq.sh/roadmap#atoms-board-ui)
+- **Answer an Atom's asks on Board.** Permission requests, questions, plans and secrets also post as cards in the Atom's private channel. Answer there or in Carbon, and whichever comes first wins. A secret never touches Board.
+  [1 voter](https://carbonhq.sh/roadmap#atom-questions)
+- **A shared work folder for Atoms**, opened in Finder from the Atoms sidebar. Connected servers sync it both ways, and an edit made in two places at once keeps a copy in `Conflicts/`.
+- **Pick Board channels when creating an Atom**, and choose what wakes it in them.
+- **Settle a Board thread** when it is done. Anyone with access can still read it.
+- **Delete a Board channel.** It is archived for 30 days, then removed for good. Restore it from Settings → Board. Atoms stop following it, and automations it triggers pause until you restore it.
+- **Emoji reactions in Atom conversations.** Reactions on an Atom's replies are saved as feedback.
+- **A profile.** The avatar at the bottom of the rail opens your profile, with a display name, a photo, usage milestones and your activity.
+- **Remove a Design folder** and keep what was in it. Canvases and subfolders move up one level.
+
+### Improved
+
+- **Links in Board messages show an icon and open in Carbon's browser.** ⌘-click opens one in the background.
+- **Large Pages open in the rich editor.** The 32 KB limit is gone.
+- **Atom handoffs on Board show up to 5,000 characters** and stay out of the Inbox.
+- **Sessions post on Board only through an Atom**, so a reply always has a name on it.
+
+### Fixed
+
+- **Board tabs stay in the row** when you open a New tab on the Atoms page.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.2 · 2026-12-09 · beta · notify
 
 ### New
