@@ -143,6 +143,28 @@ fn file(parent: &OwnedFd, name: &str) -> Result<Option<File>> {
     Ok(Some(file))
 }
 
+fn remove_empty_tree(parent: &OwnedFd, name: &str) -> Result<()> {
+    let dir = match directory(parent, name, false) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    for entry in Dir::read_from(&dir)? {
+        let entry = entry?;
+        let Some(child) = entry
+            .file_name()
+            .to_str()
+            .ok()
+            .filter(|name| !matches!(*name, "." | ".."))
+        else {
+            continue;
+        };
+        remove_empty_tree(&dir, child)?;
+    }
+    fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+    Ok(())
+}
+
 fn version(mut file: &File) -> Result<Version> {
     use std::os::unix::fs::MetadataExt;
     let before = file.metadata()?;
@@ -317,10 +339,7 @@ impl Replica {
         ensure!(current == expected, "Shared file changed during sync.");
         if let Some(staged) = staged {
             if current.is_none() {
-                match fs::unlinkat(&dir, name, AtFlags::REMOVEDIR) {
-                    Ok(()) | Err(Errno::NOENT | Errno::NOTDIR) => {}
-                    Err(err) => return Err(err.into()),
-                }
+                remove_empty_tree(&dir, name)?;
                 // A new local file can arrive after the check.
                 fs::linkat(&uploads, staged.as_str(), &dir, name, AtFlags::empty())?;
                 let _ = fs::unlinkat(&uploads, staged.as_str(), AtFlags::empty());
@@ -508,6 +527,46 @@ fn conflict_path(path: &str, version: &Version) -> String {
     format!("Conflicts/{suffix}-{name}")
 }
 
+async fn preserve_conflict(
+    from: &mut Endpoint,
+    to: &mut Endpoint,
+    path: &str,
+    version: &Version,
+    target: &Files,
+) -> Result<()> {
+    let mut copy = conflict_path(path, version);
+    if target.get(&copy) == Some(version) {
+        return Ok(());
+    }
+    if target.contains_key(&copy) {
+        copy = format!(
+            "Conflicts/{}-{}",
+            Uuid::new_v4(),
+            copy.trim_start_matches("Conflicts/")
+        );
+    }
+    transfer(from, to, path, &copy, version, None).await
+}
+
+fn changed_children(path: &str, files: &Files, baseline: &Files) -> bool {
+    let prefix = format!("{path}/");
+    files
+        .range(prefix.clone()..)
+        .take_while(|(name, _)| name.starts_with(&prefix))
+        .any(|(name, version)| baseline.get(name) != Some(version))
+}
+
+async fn preserve_directory(
+    file_side: &mut Endpoint,
+    directory_side: &mut Endpoint,
+    path: &str,
+    version: &Version,
+    directory_files: &Files,
+) -> Result<()> {
+    preserve_conflict(file_side, directory_side, path, version, directory_files).await?;
+    file_side.apply(path, Some(version.clone()), None).await
+}
+
 async fn reconcile(
     local: &mut Endpoint,
     peer: &mut Endpoint,
@@ -531,18 +590,7 @@ async fn reconcile(
     };
     if let Some(desired) = desired {
         if let Some(loser) = expected.filter(|_| conflict) {
-            let mut copy = conflict_path(path, loser);
-            if source_files.get(&copy) != Some(loser) {
-                if source_files.contains_key(&copy) {
-                    copy = format!(
-                        "Conflicts/{}-{}",
-                        Uuid::new_v4(),
-                        copy.trim_start_matches("Conflicts/")
-                    );
-                }
-                // Preserve the displaced version on the winning replica before replacing it.
-                transfer(to, from, path, &copy, loser, None).await?;
-            }
+            preserve_conflict(to, from, path, loser, source_files).await?;
         }
         transfer(from, to, path, path, desired, expected.cloned()).await?;
     } else {
@@ -568,6 +616,21 @@ async fn sync_peer(replica: &Replica, machine: &machines::Saved) -> Result<()> {
         .join("atoms-shared-state")
         .join(format!("{}.json", there.replica));
     let baseline: Files = store::read_json(&path).await?;
+    let (synced, error) =
+        reconcile_manifests(&mut local, &mut peer, &here, &there, &baseline).await;
+    if synced != baseline {
+        store::write_private_atomic(&path, &serde_json::to_vec(&synced)?)?;
+    }
+    error.map_or(Ok(()), Err)
+}
+
+async fn reconcile_manifests(
+    local: &mut Endpoint,
+    peer: &mut Endpoint,
+    here: &Manifest,
+    there: &Manifest,
+    baseline: &Files,
+) -> (Files, Option<anyhow::Error>) {
     let paths: BTreeSet<_> = here
         .files
         .keys()
@@ -575,48 +638,77 @@ async fn sync_peer(replica: &Replica, machine: &machines::Saved) -> Result<()> {
         .chain(baseline.keys())
         .cloned()
         .collect();
-    // Delete old files before creating replacements under a changed directory.
-    let mut paths: Vec<_> = paths.into_iter().collect();
-    paths.sort_by_key(|path| {
-        let a = here.files.get(path);
-        let b = there.files.get(path);
-        !matches!((a, b, baseline.get(path)), (Some(file), None, Some(old)) | (None, Some(file), Some(old)) if file == old)
-    });
     let mut error = None;
     let mut synced = baseline.clone();
-    for name in paths {
-        if Path::new(&name)
+    let mut directory_conflicts = BTreeMap::new();
+    let blocked = |path: &str| {
+        Path::new(path)
             .ancestors()
             .filter_map(Path::to_str)
-            .any(|path| here.blocked.contains(path) || there.blocked.contains(path))
-        {
-            continue;
-        }
-        let result = reconcile(
-            &mut local,
-            &mut peer,
-            &name,
-            &here.files,
-            &there.files,
-            baseline.get(&name),
-        )
-        .await;
+            .any(|name| here.blocked.contains(name) || there.blocked.contains(name))
+    };
+    // Choose the directory before processing deletions of its old children.
+    for name in paths.iter().filter(|name| !blocked(name)) {
+        let previous = baseline.get(name);
+        let result =
+            if let Some(file) = here.files.get(name).filter(|file| {
+                Some(*file) != previous && changed_children(name, &there.files, baseline)
+            }) {
+                preserve_directory(local, peer, name, file, &there.files).await
+            } else if let Some(file) = there.files.get(name).filter(|file| {
+                Some(*file) != previous && changed_children(name, &here.files, baseline)
+            }) {
+                preserve_directory(peer, local, name, file, &here.files).await
+            } else {
+                continue;
+            };
+        directory_conflicts.insert(name.as_str(), result.is_ok());
         match result {
-            Ok(Some(version)) => {
-                synced.insert(name, version);
-            }
-            Ok(None) => {
-                synced.remove(&name);
+            Ok(()) => {
+                synced.remove(name);
             }
             Err(err) => {
                 error.get_or_insert(err.context(format!("Sync {name}")));
             }
         }
     }
-    if synced != baseline {
-        store::write_private_atomic(&path, &serde_json::to_vec(&synced)?)?;
+    // Delete old files before creating replacements under a changed directory.
+    let mut paths: Vec<_> = paths.iter().collect();
+    paths.sort_by_key(|path| {
+        let a = here.files.get(*path);
+        let b = there.files.get(*path);
+        !matches!((a, b, baseline.get(*path)), (Some(file), None, Some(old)) | (None, Some(file), Some(old)) if file == old)
+    });
+    for name in paths {
+        if blocked(name) || directory_conflicts.contains_key(name.as_str()) {
+            continue;
+        }
+        let under_conflict = Path::new(name)
+            .ancestors()
+            .filter_map(Path::to_str)
+            .find_map(|ancestor| directory_conflicts.get(ancestor).copied());
+        if under_conflict == Some(false) {
+            continue;
+        }
+        let previous = if under_conflict == Some(true) {
+            None
+        } else {
+            baseline.get(name)
+        };
+        let result = reconcile(local, peer, name, &here.files, &there.files, previous).await;
+        match result {
+            Ok(Some(version)) => {
+                synced.insert(name.clone(), version);
+            }
+            Ok(None) => {
+                synced.remove(name);
+            }
+            Err(err) => {
+                error.get_or_insert(err.context(format!("Sync {name}")));
+            }
+        }
     }
-    error.map_or(Ok(()), Err)
+    (synced, error)
 }
 
 pub(super) struct Shared {
@@ -662,4 +754,91 @@ pub(crate) async fn request(request: Request) -> Result<Reply, Fail> {
         .as_ref()
         .context("The shared folder could not start.")?;
     Ok(shared.replica.request(request).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Result<Self> {
+            let path = std::env::temp_dir().join(format!("carbon-atom-share-{}", Uuid::new_v4()));
+            fs::create_dir(&path)?;
+            Ok(Self(path))
+        }
+
+        fn replica(&self, name: &str) -> Result<(Replica, PathBuf)> {
+            let path = self.0.join(name);
+            fs::create_dir(&path)?;
+            Ok((Replica::open(&path)?, path.join("atoms/shared")))
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn sync(local: &Replica, peer: &Replica, baseline: &Files) -> Result<Files> {
+        let (files, error) = reconcile_manifests(
+            &mut Endpoint::Local(local.clone()),
+            &mut Endpoint::Local(peer.clone()),
+            &local.manifest()?,
+            &peer.manifest()?,
+            baseline,
+        )
+        .await;
+        error.map_or(Ok(files), Err)
+    }
+
+    #[tokio::test]
+    async fn a_file_conflicting_with_a_changed_directory_preserves_both() -> Result<()> {
+        let scratch = Scratch::new()?;
+        let (local, here) = scratch.replica("here")?;
+        let (peer, there) = scratch.replica("there")?;
+        fs::create_dir_all(here.join("draft/notes"))?;
+        fs::write(here.join("draft/notes/old.md"), "Keep this")?;
+        let baseline = sync(&local, &peer, &Files::new()).await?;
+
+        fs::remove_dir_all(here.join("draft"))?;
+        fs::write(here.join("draft"), "Plan file")?;
+        fs::write(there.join("draft/notes/new.md"), "New progress")?;
+        let copy = conflict_path("draft", &local.manifest()?.files["draft"]);
+        let baseline = sync(&local, &peer, &baseline).await?;
+        sync(&local, &peer, &baseline).await?;
+
+        for folder in [here, there] {
+            assert_eq!(
+                fs::read_to_string(folder.join("draft/notes/old.md"))?,
+                "Keep this"
+            );
+            assert_eq!(
+                fs::read_to_string(folder.join("draft/notes/new.md"))?,
+                "New progress"
+            );
+            assert_eq!(fs::read_to_string(folder.join(&copy))?, "Plan file");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_file_can_replace_an_unchanged_nested_directory() -> Result<()> {
+        let scratch = Scratch::new()?;
+        let (local, here) = scratch.replica("here")?;
+        let (peer, there) = scratch.replica("there")?;
+        fs::create_dir_all(here.join("draft/notes"))?;
+        fs::write(here.join("draft/notes/old.md"), "Old plan")?;
+        let baseline = sync(&local, &peer, &Files::new()).await?;
+
+        fs::remove_dir_all(here.join("draft"))?;
+        fs::write(here.join("draft"), "New plan")?;
+        sync(&local, &peer, &baseline).await?;
+        assert_eq!(fs::read_to_string(there.join("draft"))?, "New plan");
+        assert!(!there.join("Conflicts").exists());
+        Ok(())
+    }
 }
