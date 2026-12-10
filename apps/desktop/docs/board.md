@@ -164,6 +164,11 @@ and what uses it: Atoms following it, automations and routines it triggers.
   Atom's channel archived for the owner to restore. All three answer
   `503 owner_unknown` while the Atoms store hasn't loaded
   (`atoms::board::owner_of`), since an unread roster is not an empty one.
+  Provisioning makes an Atom's channel, then records it as the Atom's: that
+  record goes through `archive::assign_channel`, which shares the archive's
+  lifecycle turn and refuses a path that is gone or archived, and the archive
+  checks the owner inside the same turn. So neither order leaves a live Atom
+  on its own archived channel; refused, provisioning tries the next name.
 - Every step is an event: `channel.archived` (with `purgeAt` and the counts),
   `channel.restored`, `channel.deleted` (`reason`: `deleted` or `expired`).
 

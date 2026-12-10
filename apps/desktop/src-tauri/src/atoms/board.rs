@@ -555,7 +555,9 @@ async fn supervise(service: &'static Service) {
 
     for (id, result) in ensure_channels(backend.as_ref(), &mut subjects, &on).await {
         let saved = match result {
-            Ok(channel) => super::record_channel(service, &id, &channel, &on).await.map_err(|e| format!("Could not save {channel}: {e:#}")),
+            Ok(channel) => crate::board::archive::assign_channel(&channel, super::record_channel(service, &id, &channel, &on))
+                .await
+                .map_err(|e| format!("Could not save {channel}: {e:#}")),
             Err(e) => Err(e),
         };
         if let Err(e) = saved {
@@ -705,7 +707,8 @@ pub(super) async fn own_channel_for(subjects: &[Subject], name: &str) -> Result<
 /// safe. `false` when Board refuses it as not private, or anyone else reads it.
 async fn private_channel(backend: &dyn Board, channel: &str) -> Result<bool> {
     if let Err(e) = backend.create_private_channel(channel).await {
-        if crate::board::backend::reason(&e) == Some("channel_not_private") {
+        // An archived path is taken until it is restored or gone, so the next name is tried.
+        if matches!(crate::board::backend::reason(&e), Some("channel_not_private" | "channel_archived")) {
             return Ok(false);
         }
         return Err(e);

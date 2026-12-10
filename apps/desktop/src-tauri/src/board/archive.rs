@@ -581,8 +581,32 @@ pub(crate) async fn archive(engine: &Engine, caller: &Caller, path: &str) -> Ans
 
 async fn archive_public_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     engine.authorize_lifecycle(caller, "archive", "manage", path)?;
+    // The owner check and the archive share one turn with `assign_channel`, so an Atom
+    // can't take the channel between them.
+    let _turn = LIFECYCLE.lock().await;
     refuse_atom_channel(deps, path, false).await?;
-    archive_with(engine, deps, caller, path).await
+    archive_in_turn(engine, deps, caller, path).await
+}
+
+/// Publishes an Atom's ownership of `path` through `record`, in a lifecycle turn that
+/// first checks the channel is still there and not archived. Provisioning makes the
+/// channel and records it in two steps, and an archive landing between them would
+/// otherwise leave a live Atom on its own archived channel.
+pub(crate) async fn assign_channel<T>(path: &str, record: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    match super::engine() {
+        Some(engine) => assign_with(&engine, path, record).await,
+        None => record.await,
+    }
+}
+
+async fn assign_with<T>(engine: &Engine, path: &str, record: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    let _turn = LIFECYCLE.lock().await;
+    match engine.lock().channels.get(path) {
+        None => anyhow::bail!("{path} is gone from Board"),
+        Some(channel) if channel.archived.is_some() => anyhow::bail!("{path} is archived on Board"),
+        Some(_) => {}
+    }
+    record.await
 }
 
 /// Archives an Atom's channel as its Atom is deleted.
@@ -593,6 +617,11 @@ pub(crate) async fn archive_as_owner(path: &str) -> Answer<Value> {
 
 async fn archive_with(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     let _turn = LIFECYCLE.lock().await;
+    archive_in_turn(engine, deps, caller, path).await
+}
+
+/// The archive and its first pass, for a caller already holding [`LIFECYCLE`].
+async fn archive_in_turn(engine: &Engine, deps: &dyn Dependents, caller: &Caller, path: &str) -> Answer<Value> {
     let mut out = engine.archive_channel(caller, path)?;
     let generation = engine.lock().archive_generation(path).ok_or_else(|| missing(path))?;
     let stopped = reconcile(engine, deps, path, generation).await;
@@ -1029,6 +1058,8 @@ mod tests {
         unloaded: std::sync::atomic::AtomicBool,
         /// Live Atoms by their own channel.
         owners: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+        /// Pauses the next owner check: it says when it has read, then waits to be let go.
+        owner_gate: std::sync::Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
         /// Runs after the stores are read and before the guarded write, as a Restore
         /// from elsewhere could.
         midway: std::sync::Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -1072,7 +1103,13 @@ mod tests {
             if self.unloaded.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err("Atoms haven't loaded yet, or couldn't start".into());
             }
-            Ok(self.owners.lock().unwrap().get(path).map(|name| crate::atoms::board::Named { id: name.to_lowercase(), name: name.clone() }))
+            let owner = self.owners.lock().unwrap().get(path).map(|name| crate::atoms::board::Named { id: name.to_lowercase(), name: name.clone() });
+            let gate = self.owner_gate.lock().unwrap().take();
+            if let Some((read, go)) = gate {
+                read.send(()).unwrap();
+                go.await.unwrap();
+            }
+            Ok(owner)
         }
     }
 
@@ -1283,6 +1320,76 @@ mod tests {
         assert!(b.engine.lock().archived("atoms/lyra"));
         let due = Utc::now() + chrono::Duration::days(ARCHIVE_DAYS + 1);
         assert_eq!(block_on(sweep_with(&b.engine, &fake, due)), ["atoms/lyra"]);
+    }
+
+    /// Records `name` as the owner of `path` in the stand-in roster, as provisioning does.
+    async fn own(fake: &Fake, path: &str, name: &str) -> anyhow::Result<()> {
+        fake.owners.lock().unwrap().insert(path.into(), name.into());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_atom_assigned_its_channel_while_an_archive_runs_finds_it_archived() {
+        let b = scratch::open();
+        b.say("atoms/nova", "hi");
+        let fake = std::sync::Arc::new(Fake::default());
+        let (read_tx, read) = tokio::sync::oneshot::channel();
+        let (go, go_rx) = tokio::sync::oneshot::channel();
+        *fake.owner_gate.lock().unwrap() = Some((read_tx, go_rx));
+        let archiving = tokio::spawn({
+            let (engine, fake, me) = (b.engine.clone(), fake.clone(), b.user());
+            async move { archive_public_with(&engine, fake.as_ref(), &me, "atoms/nova").await }
+        });
+        read.await.unwrap();
+        // The archive has read the path as nobody's. Provisioning now records Nova on it.
+        let assigning = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move { assign_with(&engine, "atoms/nova", own(&fake, "atoms/nova", "Nova")).await }
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(fake.owners.lock().unwrap().is_empty(), "ownership waits for the archive's turn");
+        go.send(()).unwrap();
+        archiving.await.unwrap().unwrap();
+        let refused = assigning.await.unwrap().unwrap_err();
+        assert!(refused.to_string().contains("archived on Board"), "{refused}");
+        assert!(fake.owners.lock().unwrap().is_empty(), "no live Atom on an archived channel");
+        assert!(assign_with(&b.engine, "atoms/gone", own(&fake, "atoms/gone", "Gone")).await.is_err(), "nor on one that isn't there");
+    }
+
+    #[tokio::test]
+    async fn an_archive_queued_behind_an_assignment_finds_the_channel_owned() {
+        let b = scratch::open();
+        b.say("atoms/vega", "hi");
+        let fake = std::sync::Arc::new(Fake::default());
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finish_rx) = tokio::sync::oneshot::channel::<()>();
+        let assigning = tokio::spawn({
+            let (engine, fake) = (b.engine.clone(), fake.clone());
+            async move {
+                assign_with(&engine, "atoms/vega", async {
+                    started_tx.send(()).unwrap();
+                    finish_rx.await.unwrap();
+                    own(&fake, "atoms/vega", "Vega").await
+                })
+                .await
+            }
+        });
+        started.await.unwrap();
+        // Provisioning checked the path and is saving Vega on it. The archive comes now.
+        let archiving = tokio::spawn({
+            let (engine, fake, me) = (b.engine.clone(), fake.clone(), b.user());
+            async move { archive_public_with(&engine, fake.as_ref(), &me, "atoms/vega").await }
+        });
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!b.engine.lock().archived("atoms/vega"), "the archive waits for the assignment's turn");
+        finish.send(()).unwrap();
+        assigning.await.unwrap().unwrap();
+        assert_eq!(archiving.await.unwrap().unwrap_err().code, "atom_channel");
+        assert!(!b.engine.lock().archived("atoms/vega"));
     }
 
     #[test]
