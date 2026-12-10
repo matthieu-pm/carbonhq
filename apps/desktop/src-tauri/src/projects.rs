@@ -309,7 +309,11 @@ pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
 /// [`extra_folders_in`] over the projects file. An unreadable file is no extra
 /// folders, never a refused spawn.
 pub async fn extra_folders(cwd: &str) -> Vec<String> {
-    list_projects().await.map(|projects| extra_folders_in(&projects, cwd)).unwrap_or_default()
+    let mut folders = list_projects().await.map(|projects| extra_folders_in(&projects, cwd)).unwrap_or_default();
+    if let Some(shared) = crate::atoms::shared_folder_for(cwd).await.filter(|path| !folders.contains(path)) {
+        folders.push(shared);
+    }
+    folders
 }
 
 /// Stamps a project as the most recently selected, which is what launch

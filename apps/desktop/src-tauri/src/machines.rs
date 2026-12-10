@@ -4,8 +4,8 @@
 //! `credentials.json` under `server:<id>`. Trust is per token: a machine
 //! reaches whatever it was handed a token for, in either direction.
 //!
-//! A link is made per call — one socket, one request, closed — so nothing here
-//! reconnects or pings. An SSH machine's login is the slow part and is kept
+//! A link is opened for a call or a batch of file transfers. An SSH machine's
+//! login is the slow part and is kept
 //! while `ssh` lives. The Mac app holds live connections of its own over the
 //! same file for its screens ([`crate::servers`]); on a Mac the file has one
 //! writer at a time, the app while it is open.
@@ -303,30 +303,50 @@ async fn connect(saved: &Saved) -> Result<Socket, String> {
 
 /// Runs serve command `cmd` on `saved`: connect, ask, close.
 pub async fn call(saved: &Saved, cmd: &str, args: Value) -> Result<Value, String> {
-    let mut ws = connect(saved).await.map_err(|e| format!("{}: {e}", saved.name))?;
-    ws.send(Message::text(json!({ "id": 1, "cmd": cmd, "args": args }).to_string()))
-        .await
-        .map_err(|e| e.to_string())?;
-    // Events and the opening `live_state` frame come first and are not ours.
-    let answer = async {
-        while let Some(message) = ws.next().await {
-            let Some(text) = crate::serve::frame_in(message.map_err(|e| e.to_string())?) else { continue };
-            let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
-            if frame.get("id") != Some(&json!(1)) {
-                continue;
+    let mut connection = Connection::open(saved).await?;
+    let answer = connection.call(cmd, args).await;
+    connection.socket.close(None).await.ok();
+    answer
+}
+
+pub(crate) struct Connection {
+    socket: Socket,
+    name: String,
+    id: u64,
+}
+
+impl Connection {
+    /// Reuses one authenticated socket for a batch of sequential requests.
+    pub(crate) async fn open(saved: &Saved) -> Result<Self, String> {
+        let socket = connect(saved).await.map_err(|e| format!("{}: {e}", saved.name))?;
+        Ok(Self { socket, name: saved.name.clone(), id: 0 })
+    }
+
+    /// Request ids stay distinct even if a timed-out reply arrives on the next call.
+    pub(crate) async fn call(&mut self, cmd: &str, args: Value) -> Result<Value, String> {
+        self.id += 1;
+        let id = json!(self.id);
+        let answer = async {
+            self.socket.send(Message::text(json!({ "id": id, "cmd": cmd, "args": args }).to_string()))
+                .await
+                .map_err(|e| e.to_string())?;
+            while let Some(message) = self.socket.next().await {
+                let Some(text) = crate::serve::frame_in(message.map_err(|e| e.to_string())?) else { continue };
+                let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
+                if frame.get("id") != Some(&id) {
+                    continue;
+                }
+                return match frame.get("err") {
+                    Some(err) => Err(err.as_str().map(str::to_string).unwrap_or_else(|| err.to_string())),
+                    None => Ok(frame.get("ok").cloned().unwrap_or(Value::Null)),
+                };
             }
-            return match frame.get("err") {
-                Some(err) => Err(err.as_str().map(str::to_string).unwrap_or_else(|| err.to_string())),
-                None => Ok(frame.get("ok").cloned().unwrap_or(Value::Null)),
-            };
-        }
-        Err(format!("{} closed the connection before it answered", saved.name))
-    };
-    let answered = tokio::time::timeout(CALL, answer)
-        .await
-        .unwrap_or_else(|_| Err(format!("{} did not answer in time", saved.name)));
-    ws.close(None).await.ok();
-    answered
+            Err(format!("{} closed the connection before it answered", self.name))
+        };
+        tokio::time::timeout(CALL, answer)
+            .await
+            .unwrap_or_else(|_| Err(format!("{} did not answer in time", self.name)))
+    }
 }
 
 /// By name, or by id where two machines share one. An id wins outright, or a

@@ -77,7 +77,7 @@ export function channelAccess(board: Pick<AtomBoard, "others">): ChannelAccess {
   return board.others.length === 0 ? { state: "private" } : { state: "shared", others: board.others };
 }
 
-export type AtomInventory = { root: string; atoms: Atom[]; board?: boolean };
+export type AtomInventory = { root: string; sharedFolder?: string; atoms: Atom[]; board?: boolean };
 
 export type MemoryFile = { path: string; text: string | null; modified: string | null };
 

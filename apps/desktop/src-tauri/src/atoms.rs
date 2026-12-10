@@ -4,6 +4,7 @@
 //! with the window closed. See docs/atoms.md.
 pub(crate) mod asks;
 pub(crate) mod board;
+pub(crate) mod shared;
 
 use crate::{
     automations::Schedule,
@@ -341,6 +342,8 @@ pub(crate) struct Inventory {
     /// Every Atom's folder sits under this, which is how the frontend keeps
     /// their sessions out of the Tasks sidebar, reset ones included.
     root: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_folder: Option<String>,
     atoms: Vec<AtomView>,
     /// Carbon Board is up on this server.
     board: bool,
@@ -385,6 +388,7 @@ struct Service {
     home: PathBuf,
     state: Mutex<State>,
     sink: Sink,
+    shared: Option<shared::Shared>,
     /// Routine ids with a run in flight, so Run now beside a scheduled run
     /// can't send the same prompt twice.
     running: std::sync::Mutex<HashSet<String>>,
@@ -430,6 +434,10 @@ impl Service {
 
     fn folder(&self, id: &str) -> PathBuf {
         self.root().join(id)
+    }
+
+    fn shared_folder(&self) -> PathBuf {
+        self.root().join("shared")
     }
 
     /// Failure leaves the in-memory state as it was.
@@ -527,6 +535,9 @@ async fn write_roster(service: &Service) -> Result<()> {
     let mut out = String::from(
         "# Atoms\n\nHand a request to another Atom with `carbon session send <session id> \"…\"`.\n\n",
     );
+    if service.shared.is_some() {
+        out.push_str("Use `../shared/` from your Atom folder for files other Atoms can use. Share paths relative to that folder in handoffs.\n\n");
+    }
     for atom in &atoms {
         let (name, role) = read_identity(&service.folder(&atom.id), &atom.name).await;
         // The chat's title is what `carbon session send` signs a handoff with,
@@ -744,6 +755,7 @@ async fn view(service: &Service) -> Result<Inventory> {
     }
     Ok(Inventory {
         root: service.root().to_string_lossy().into_owned(),
+        shared_folder: service.shared.as_ref().map(|_| service.shared_folder().to_string_lossy().into_owned()),
         atoms: views,
         board: identity.is_some(),
     })
@@ -829,15 +841,22 @@ async fn private_files(service: &Service, id: &str) -> board::PrivateFiles {
 /// Loads the saved Atoms and starts their routine clock.
 pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     let state: State = store::read_json(&home.join("atoms.json")).await?;
+    let shared = shared::Shared::open(home).map_err(|error| {
+        eprintln!("[atoms shared] {error:#}");
+    }).ok();
     SERVICE
         .set(Service {
             home: home.to_owned(),
             state: Mutex::new(state),
             sink,
+            shared,
             running: Default::default(),
         })
         .map_err(|_| anyhow!("Atoms already started"))?;
     let service = service()?;
+    if let Some(shared) = &service.shared {
+        tokio::spawn(shared.run());
+    }
     // Rewritten so an update's guide reaches Atoms made before it.
     for atom in service.state.lock().await.atoms.clone() {
         let folder = service.folder(&atom.id);
@@ -869,11 +888,22 @@ pub(crate) async fn start(home: &Path, sink: Sink) -> Result<()> {
     Ok(())
 }
 
+/// Grants an Atom access to the shared folder while keeping its session in its own folder.
+pub(crate) async fn shared_folder_for(cwd: &str) -> Option<String> {
+    let service = service().ok()?;
+    service.shared.as_ref()?;
+    let root = service.root();
+    let id = Path::new(cwd).strip_prefix(root).ok()?.to_str()?;
+    service.atom(id).await.ok()?;
+    Some(service.shared_folder().to_string_lossy().into_owned())
+}
+
 /// Starts a chat for every Atom whose session is missing. Create and reset
 /// record the new id before its first turn makes the session, so a server
 /// stopped between the two leaves an Atom routines and handoffs can't reach.
 async fn restore_chats(service: &'static Service) {
-    for atom in service.state.lock().await.atoms.clone() {
+    let atoms = service.state.lock().await.atoms.clone();
+    for atom in atoms {
         if matches!(store::get_session_index_item(&atom.session_id).await, Ok(None)) {
             eprintln!("[atoms] restoring the missing chat of {}", atom.id);
             if let Err(e) = bootstrap(service, &atom, RESET_PROMPT).await {
@@ -1862,7 +1892,7 @@ mod tests {
     fn store(state: State) -> &'static Service {
         let home = std::env::temp_dir().join(format!("carbon-atoms-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&home).unwrap();
-        Box::leak(Box::new(Service { home, state: Mutex::new(state), sink: Sink::new(|_, _| {}), running: Default::default() }))
+        Box::leak(Box::new(Service { home, state: Mutex::new(state), sink: Sink::new(|_, _| {}), shared: None, running: Default::default() }))
     }
 
     #[tokio::test]
