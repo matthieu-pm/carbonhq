@@ -164,7 +164,12 @@ export type SiblingTab = Pick<Item, "icon" | "label" | "pick" | "close"> & { key
 /// The conversations sharing the row: those drawn before this one's tabs and
 /// those after, and where a dragged one lands, as an index into
 /// `[...before, this, ...after]`.
-export type RowSiblings = { before: SiblingTab[]; after: SiblingTab[]; move: (key: string, to: number) => void };
+export type RowSiblings = {
+  before: SiblingTab[];
+  after: SiblingTab[];
+  move: (key: string, to: number) => void;
+  moveLead?: (to: number) => void;
+};
 
 /// The titlebar as a browser's tab strip.
 ///
@@ -437,7 +442,12 @@ export default function ViewTabs({
     (item) => item.key,
     (item, _, to) => {
       if (item.sibling) return siblings?.move(item.key.slice("conv:".length), conversationAt(row, item.key, to));
-      const at = Math.max(0, Math.min(items.length - 1, to - before.length));
+      const ownIndex = to - before.length;
+      if (item.key === "chat" && siblings?.moveLead) {
+        if (ownIndex < 0) return siblings.moveLead(to);
+        if (ownIndex >= items.length) return siblings.moveLead(to - items.length + 1);
+      }
+      const at = Math.max(0, Math.min(items.length - 1, ownIndex));
       orders.set(sessionId, moveKey(orders.get(sessionId) ?? order, item.key, at));
       bump();
     },

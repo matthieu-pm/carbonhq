@@ -4252,13 +4252,15 @@ function App() {
     const at = atomsTabs.tabs.indexOf(lead);
     const before = atomsTabs.tabs.slice(0, at).map(atomsSibling);
     const after = atomsTabs.tabs.slice(at + 1).map(atomsSibling);
+    const move = (key: string, to: number) => {
+      const order = reorderRow(before.map((t) => t.key), lead.id, after.map((t) => t.key), key, to);
+      editAtomsTabs((st) => moveAtomsTab(st, key, order.indexOf(key)));
+    };
     return {
       before,
       after,
-      move: (key, to) => {
-        const order = reorderRow(before.map((t) => t.key), lead.id, after.map((t) => t.key), key, to);
-        editAtomsTabs((st) => moveAtomsTab(st, key, order.indexOf(key)));
-      },
+      move,
+      moveLead: lead.id !== litAtomsTab.id ? (to) => move(lead.id, to) : undefined,
     };
   };
   const atomsRow = atomsRowFor(litAtomsTab);
