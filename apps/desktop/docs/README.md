@@ -52,7 +52,7 @@ Rust test, run bare `cargo test` before checking the frontend. Do not repair the
 generated file by hand. Ignored tests often require real signed-in CLIs,
 servers or provider fixtures; inspect their setup before opting in.
 
-Use [kept demo pages](../demo) for isolated UI checks, then verify the real
+Use [kept demo pages](../demo) ([catalog](demos.md)) for isolated UI checks, then verify the real
 flow where it depends on native APIs or server state. Plain Vite has neither
 unless connected to a server. Start `pnpm tauri dev` in the background when
 needed; do not block waiting for a cold native build.
