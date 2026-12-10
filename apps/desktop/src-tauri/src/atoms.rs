@@ -200,11 +200,13 @@ impl AtomBoard {
     }
 
     /// A new Atom's Board side with the follows picked as it was made, each
-    /// saved through the panel's own follow and mode steps.
-    fn with_follows(follows: &[NewFollow]) -> Result<Self> {
+    /// saved through the panel's own follow and mode steps. `refuse` is the
+    /// panel's archived check: the picker's channel list can be stale.
+    fn with_follows(follows: &[NewFollow], refuse: impl Fn(&str) -> Result<()>) -> Result<Self> {
         let mut board = Self::default();
         for f in follows {
             let channel = board::normalize_channel(&f.channel)?;
+            refuse(&channel)?;
             board.set_follow(channel.clone(), true)?;
             board.follow_modes.insert(channel, f.mode);
         }
@@ -635,7 +637,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
     let name = name.trim();
     ensure!(!name.is_empty() && !name.chars().any(char::is_control), "Enter a name on one line.");
     validate_look(&look)?;
-    let board = AtomBoard::with_follows(follows)?;
+    let board = AtomBoard::with_follows(follows, crate::board::archive::refuse_archived)?;
     ensure!(
         crate::binpath::agent_available(harness).await,
         "{} isn't installed on this machine.",
@@ -1689,7 +1691,7 @@ mod tests {
             { "channel": "ops", "mode": "all" },
         ]))
         .unwrap();
-        let board = AtomBoard::with_follows(&picked).unwrap();
+        let board = AtomBoard::with_follows(&picked, open).unwrap();
         let mut by_panel = AtomBoard::default();
         for (channel, mode) in [("dev", BoardFollowMode::Mentions), ("deploys", BoardFollowMode::Thread), ("ops", BoardFollowMode::All)] {
             by_panel.set_follow(channel.into(), true).unwrap();
@@ -1698,15 +1700,38 @@ mod tests {
         assert_eq!(serde_json::to_value(&board).unwrap(), serde_json::to_value(&by_panel).unwrap());
         assert!(board.enabled, "a new Atom still wakes on Board");
         assert_eq!(board.channel, None, "its own channel is made by reconcile, never picked");
-        assert_eq!(AtomBoard::with_follows(&[]).unwrap().follows, Vec::<String>::new());
+        assert_eq!(AtomBoard::with_follows(&[], open).unwrap().follows, Vec::<String>::new());
         let doubled: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
             { "channel": "dev", "mode": "all" }, { "channel": "dev", "mode": "thread" },
         ]))
         .unwrap();
-        let board = AtomBoard::with_follows(&doubled).unwrap();
+        let board = AtomBoard::with_follows(&doubled, open).unwrap();
         assert_eq!((board.follows.len(), board.follow_mode("dev")), (1, Some(BoardFollowMode::Thread)));
         let bad: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "", "mode": "all" }])).unwrap();
-        assert!(AtomBoard::with_follows(&bad).is_err());
+        assert!(AtomBoard::with_follows(&bad, open).is_err());
+    }
+
+    fn open(_: &str) -> Result<()> {
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_atom_cannot_follow_a_channel_archived_after_the_picker_listed_it() {
+        let b = crate::board::scratch::open();
+        b.say("old", "Release notes");
+        b.say("live", "Still here");
+        b.engine.archive_channel(&b.user(), "old").unwrap();
+        let refuse = |c: &str| crate::board::archive::refuse_archived_in(Some(&b.engine), c);
+        let picked: Vec<NewFollow> = serde_json::from_value(serde_json::json!([
+            { "channel": "live", "mode": "all" }, { "channel": "old/", "mode": "mentions" },
+        ]))
+        .unwrap();
+        let refused = AtomBoard::with_follows(&picked, refuse).unwrap_err().to_string();
+        assert_eq!(refused, "old is archived on Board. Restore it first.");
+        let live: Vec<NewFollow> = serde_json::from_value(serde_json::json!([{ "channel": "live", "mode": "all" }])).unwrap();
+        assert_eq!(AtomBoard::with_follows(&live, refuse).unwrap().follows, ["live"]);
+        b.engine.restore_channel(&b.user(), "old").unwrap();
+        assert_eq!(AtomBoard::with_follows(&picked, refuse).unwrap().follows, ["live", "old"], "restored, it can be followed again");
     }
 
     #[test]
@@ -1715,7 +1740,7 @@ mod tests {
             { "channel": "atoms/buildie", "mode": "all" }, { "channel": "dev", "mode": "all" },
         ]))
         .unwrap();
-        let mut board = AtomBoard::with_follows(&picked).unwrap();
+        let mut board = AtomBoard::with_follows(&picked, open).unwrap();
         board.take_channel("atoms/buildie", "carbon-board");
         assert_eq!(board.follows, vec!["dev".to_owned()]);
         assert_eq!(board.follow_mode("atoms/buildie"), None);

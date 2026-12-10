@@ -336,9 +336,14 @@ fn plain_name(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\'])
 }
 
-/// Refuses to resume anything on a channel that sits in Archived.
+/// Refuses to follow or resume anything on a channel that sits in Archived.
 pub(crate) fn refuse_archived(channel: &str) -> anyhow::Result<()> {
-    if super::engine().is_some_and(|engine| engine.lock().archived(channel)) {
+    refuse_archived_in(super::engine().as_deref(), channel)
+}
+
+/// [`refuse_archived`] against a given board, so a test can hand it a scratch one.
+pub(crate) fn refuse_archived_in(engine: Option<&Engine>, channel: &str) -> anyhow::Result<()> {
+    if engine.is_some_and(|engine| engine.lock().archived(channel)) {
         anyhow::bail!("{channel} is archived on Board. Restore it first.");
     }
     Ok(())
