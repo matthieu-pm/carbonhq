@@ -89,3 +89,30 @@ it("keeps Beta's unsaved edit when Alpha's earlier save finishes", async () => {
   expect(field()?.value).toBe("printf beta");
   expect(field()!.readOnly).toBe(false);
 });
+
+const cancel = () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+
+it("keeps Alpha's reopened editor when its dismissed save finishes", async () => {
+  await startAlphaSave();
+  expect(cancel().disabled).toBe(false);
+  await act(async () => field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(field()).toBeNull();
+  // Alpha's Edit comes first again.
+  await act(async () => edits()[0].click());
+  await act(async () => type(field()!, "printf again"));
+  await act(async () => finishSave());
+  expect(field()?.value).toBe("printf again");
+  expect(field()!.readOnly).toBe(false);
+});
+
+it("keeps Alpha's editor opened after Beta's when its first save finishes", async () => {
+  await startAlphaSave();
+  await act(async () => edits()[0].click());
+  expect(field()?.value).toBe("printf old");
+  // Beta's row is the field now, so the one Edit left is Alpha's.
+  await act(async () => edits()[0].click());
+  await act(async () => type(field()!, "printf alpha again"));
+  await act(async () => finishSave());
+  expect(field()?.value).toBe("printf alpha again");
+  expect(field()!.readOnly).toBe(false);
+});

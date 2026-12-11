@@ -58,7 +58,10 @@ export default function ServersSettings() {
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [wakeEditing, setWakeEditing] = useState<string | null>(null);
+  // One wake editor at a time, stamped per opening: a save closes only the
+  // opening it came from, never a later one on the same row.
+  const [wakeEditing, setWakeEditing] = useState<{ id: string; opening: number } | null>(null);
+  const openings = useRef(0);
   const [updates, setUpdates] = useState<Record<string, UpdateState>>({});
   const patchUpdate = (id: string, next: UpdateState) =>
     setUpdates((all) => ({ ...all, [id]: { ...all[id], ...next } }));
@@ -80,10 +83,10 @@ export default function ServersSettings() {
     name: string;
     connect: () => Promise<string>;
   } | null>(null);
-  const saveWake = (id: string) => async (wake: string | null) => {
+  const openWake = (id: string) => setWakeEditing((open) => (open?.id === id ? open : { id, opening: ++openings.current }));
+  const saveWake = (id: string, opening: number) => async (wake: string | null) => {
     await invoke("set_server_wake", { id, wake }, LOCAL);
-    // Only this row's editor: another may have opened while the save ran.
-    setWakeEditing((open) => (open === id ? null : open));
+    setWakeEditing((open) => (open?.opening === opening ? null : open));
   };
 
   return (
@@ -150,7 +153,7 @@ export default function ServersSettings() {
             }}
             onWake={() => {
               setConfirming(null);
-              setWakeEditing(server.id);
+              openWake(server.id);
             }}
             hasWake={!!server.wake}
             beta={server.beta}
@@ -164,14 +167,14 @@ export default function ServersSettings() {
             }}
             onCheckUpdate={server.status === "connected" ? () => checkUpdate(server.id) : undefined}
           >
-            {wakeEditing === server.id ? (
+            {wakeEditing?.id === server.id ? (
               <WakeField
                 initial={server.wake}
-                onSave={saveWake(server.id)}
+                onSave={saveWake(server.id, wakeEditing.opening)}
                 onCancel={() => setWakeEditing(null)}
               />
             ) : (
-              server.wake && <WakeLine wake={server.wake} onEdit={() => setWakeEditing(server.id)} />
+              server.wake && <WakeLine wake={server.wake} onEdit={() => openWake(server.id)} />
             )}
             {showsUpdate(server, updates[server.id] ?? {}) && (
               <UpdateLine server={server} state={updates[server.id] ?? {}} onChange={(next) => patchUpdate(server.id, next)} />
@@ -685,7 +688,8 @@ function WakeField({
           autoCapitalize="off"
           autoCorrect="off"
         />
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
+        {/* Open while a save runs: the save goes on, and closes no later editor. */}
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
         {initial && (
