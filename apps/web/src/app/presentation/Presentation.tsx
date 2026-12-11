@@ -49,6 +49,8 @@ const chapters = [
     description: "35,000 years of drawing, from charcoal to graphite. Turn the sound on.", focus: "window", showcase: true },
   { id: "product", name: "Product film", title: "Build what’s next.",
     description: "Every part of Carbon in one minute, made from the real app. Turn the sound on.", focus: "window", showcase: true },
+  { id: "atoms-launch", name: "Atoms film", title: "Carbon Atoms.",
+    description: "Atoms from first sketch to a full roster: a shape, a job, routines and handoffs. Turn the sound on.", focus: "window", showcase: true },
   { id: "game", name: "Arcade", title: "Tower Shift.",
     description: "Carbon’s arcade game, on the site. Climb the server tower, rescue your crew and bring the signal back.", focus: "window", showcase: true },
   { id: "socials", name: "Socials", title: "Follow Carbon.",
