@@ -83,10 +83,36 @@ export default function ServersSettings() {
     name: string;
     connect: () => Promise<string>;
   } | null>(null);
-  const openWake = (id: string) => setWakeEditing((open) => (open?.id === id ? open : { id, opening: ++openings.current }));
+  const editing = useRef(wakeEditing);
+  editing.current = wakeEditing;
+  // A save that failed after its editor was dismissed, kept on the row since
+  // the field that would have shown it is gone.
+  const [wakeFailed, setWakeFailed] = useState<Record<string, string>>({});
+  const forgetWakeFailure = (id: string) =>
+    setWakeFailed((failed) => {
+      const { [id]: _, ...rest } = failed;
+      return rest;
+    });
+
+  const openWake = (id: string) => {
+    forgetWakeFailure(id);
+    setWakeEditing((open) => (open?.id === id ? open : { id, opening: ++openings.current }));
+  };
+  const closeWake = (opening: number) => {
+    if (editing.current?.opening !== opening) return;
+    setWakeEditing(null);
+  };
   const saveWake = (id: string, opening: number) => async (wake: string | null) => {
-    await invoke("set_server_wake", { id, wake }, LOCAL);
-    setWakeEditing((open) => (open?.opening === opening ? null : open));
+    try {
+      await invoke("set_server_wake", { id, wake }, LOCAL);
+    } catch (err) {
+      // The field shows it while open; dismissed, the row does.
+      if (editing.current?.opening === opening) throw err;
+      setWakeFailed((failed) => ({ ...failed, [id]: `Couldn't save the wake command: ${String(err)}` }));
+      return;
+    }
+    forgetWakeFailure(id);
+    closeWake(opening);
   };
 
   return (
@@ -171,10 +197,15 @@ export default function ServersSettings() {
               <WakeField
                 initial={server.wake}
                 onSave={saveWake(server.id, wakeEditing.opening)}
-                onCancel={() => setWakeEditing(null)}
+                onCancel={() => closeWake(wakeEditing.opening)}
               />
             ) : (
               server.wake && <WakeLine wake={server.wake} onEdit={() => openWake(server.id)} />
+            )}
+            {wakeFailed[server.id] && (
+              <p role="alert" className="text-ui whitespace-pre-line text-destructive">
+                {wakeFailed[server.id]}
+              </p>
             )}
             {showsUpdate(server, updates[server.id] ?? {}) && (
               <UpdateLine server={server} state={updates[server.id] ?? {}} onChange={(next) => patchUpdate(server.id, next)} />

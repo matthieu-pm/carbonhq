@@ -25,7 +25,7 @@ const { saved, setWake } = vi.hoisted(() => ({
     beta: false,
     latest: null,
     restarting: false,
-    wake: "printf old",
+    wake: "printf old" as string | null,
   })),
   setWake: vi.fn(),
 }));
@@ -46,12 +46,19 @@ const type = (input: HTMLInputElement, text: string) => {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let finishSave: () => void;
+let failSave: (why: string) => void;
 const edits = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Edit");
 const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Wake command"]');
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  setWake.mockReset().mockImplementation(() => new Promise<void>((done) => (finishSave = done)));
+  setWake.mockReset().mockImplementation(
+    () =>
+      new Promise<void>((done, fail) => {
+        finishSave = done;
+        failSave = fail;
+      }),
+  );
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -115,4 +122,27 @@ it("keeps Alpha's editor opened after Beta's when its first save finishes", asyn
   await act(async () => finishSave());
   expect(field()?.value).toBe("printf alpha again");
   expect(field()!.readOnly).toBe(false);
+});
+
+const escape = () => field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+const alerts = () => [...host.querySelectorAll('[role="alert"]')].map((el) => el.textContent).filter(Boolean);
+const FAILED = "Couldn't save the wake command: Alpha is not connected";
+
+it("keeps a dismissed save's failure on its row", async () => {
+  await startAlphaSave();
+  await act(async () => escape());
+  await act(async () => failSave("Alpha is not connected"));
+  expect(field()).toBeNull();
+  expect(alerts()).toEqual([FAILED]);
+  // Opening the editor again is the retry, so the old failure goes.
+  await act(async () => edits()[0].click());
+  expect(alerts()).toEqual([]);
+});
+
+it("shows Alpha's failed save on its row while Beta's editor is open", async () => {
+  await startAlphaSave();
+  await act(async () => edits()[0].click());
+  await act(async () => failSave("Alpha is not connected"));
+  expect(alerts()).toEqual([FAILED]);
+  expect(field()?.value).toBe("printf old");
 });
