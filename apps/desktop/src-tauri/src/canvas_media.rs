@@ -1,9 +1,9 @@
 use anyhow::{ensure, Context, Result};
 #[cfg(unix)]
 use rustix::fs::{mkdirat, open, openat, unlinkat, AtFlags, Mode, OFlags};
-use std::{fs::File, io::Write, path::Path};
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
+use std::{fs::File, io::Write, path::Path};
 
 const MAX_BYTES: usize = 16 << 20;
 
@@ -74,6 +74,7 @@ pub(crate) fn write_png(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     write_validated(root, bytes)
 }
 
+/// Descriptor-relative creation keeps a directory rename from changing the write target.
 #[cfg(unix)]
 fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -108,6 +109,7 @@ fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     })
 }
 
+/// Pinned directories and a rollback handle keep path races from changing the write target.
 #[cfg(windows)]
 fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     use crate::store::windows_files::{create_media, delete_open, pin_directory};
@@ -120,7 +122,9 @@ fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error.into()),
         }
-        directories.push(pin_directory(&path).context("Canvas media directory must be a real directory inside the attached project")?);
+        directories.push(pin_directory(&path).context(
+            "Canvas media directory must be a real directory inside the attached project",
+        )?);
     }
     let name = format!("{}.png", uuid::Uuid::new_v4());
     let mut file = create_media(&path.join(&name))?;
@@ -129,7 +133,10 @@ fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
         return Err(error.into());
     }
     Ok(PendingMedia {
-        path: format!(".carbon/canvas-media/{name}"), file, _directories: directories, retained: false,
+        path: format!(".carbon/canvas-media/{name}"),
+        file,
+        _directories: directories,
+        retained: false,
     })
 }
 
@@ -140,16 +147,24 @@ mod tests {
 
     fn link_directory(target: &Path, link: impl AsRef<Path>) -> std::io::Result<()> {
         #[cfg(unix)]
-        { std::os::unix::fs::symlink(target, link) }
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
         #[cfg(windows)]
-        { crate::store::windows_files::junction(link.as_ref(), target) }
+        {
+            crate::store::windows_files::junction(link.as_ref(), target)
+        }
     }
 
     fn unlink_directory(link: impl AsRef<Path>) -> std::io::Result<()> {
         #[cfg(unix)]
-        { fs::remove_file(link) }
+        {
+            fs::remove_file(link)
+        }
         #[cfg(windows)]
-        { fs::remove_dir(link) }
+        {
+            fs::remove_dir(link)
+        }
     }
 
     #[test]

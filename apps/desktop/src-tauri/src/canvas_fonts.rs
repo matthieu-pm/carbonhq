@@ -93,8 +93,8 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
 
 #[cfg(windows)]
 async fn installed(families: &[String]) -> Result<Vec<Value>> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
     use anyhow::Context;
+    use base64::{engine::general_purpose::STANDARD, Engine};
     let script = r#"
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -116,13 +116,42 @@ $faces = foreach ($family in [System.Windows.Media.Fonts]::SystemFontFamilies) {
 }
 ConvertTo-Json -InputObject @($faces) -Compress
 "#;
-    let encoded = STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
-    let output = Command::new("powershell.exe")
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
-        .output().await.context("Could not enumerate Windows fonts")?;
-    ensure!(output.status.success(), "Windows font enumeration failed: {}", String::from_utf8_lossy(&output.stderr));
-    let faces: Vec<Value> = serde_json::from_slice(&output.stdout).context("Invalid Windows font inventory")?;
-    Ok(faces.into_iter().filter(|face| face["family"].as_str().is_some_and(|name| families.iter().any(|family| family.eq_ignore_ascii_case(name)))).collect())
+    let encoded = STANDARD.encode(
+        script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let mut command = Command::new("powershell.exe");
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let output = command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            &encoded,
+        ])
+        .output()
+        .await
+        .context("Could not enumerate Windows fonts")?;
+    ensure!(
+        output.status.success(),
+        "Windows font enumeration failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let faces: Vec<Value> =
+        serde_json::from_slice(&output.stdout).context("Invalid Windows font inventory")?;
+    Ok(faces
+        .into_iter()
+        .filter(|face| {
+            face["family"].as_str().is_some_and(|name| {
+                families
+                    .iter()
+                    .any(|family| family.eq_ignore_ascii_case(name))
+            })
+        })
+        .collect())
 }
 
 fn report(family: &str, inventory: Option<&[Value]>) -> Value {

@@ -7,6 +7,8 @@ pub(crate) mod board;
 pub(crate) mod shared;
 #[cfg(windows)]
 pub(crate) mod windows_fs;
+#[cfg(windows)]
+mod check_windows;
 
 use crate::{
     automations::Schedule,
@@ -582,12 +584,13 @@ async fn write_roster(service: &Service) -> Result<()> {
     }
     let _one_writer = ROSTER.lock().await;
     let path = service.root().join("roster.md");
-    if tokio::fs::read_to_string(&path).await.ok().as_deref() == Some(out.as_str()) {
+    if read_private(&path, u64::MAX).await.ok().as_deref() == Some(out.as_str()) {
         return Ok(());
     }
+    #[cfg(not(windows))]
     tokio::fs::create_dir_all(service.root()).await?;
     // Atomic, since Atoms read it while another write may be landing.
-    store::write_private_atomic(&path, out.as_bytes())?;
+    write_private(&path, out.as_bytes())?;
     Ok(())
 }
 
@@ -851,12 +854,17 @@ async fn routine_ran(service: &Service, atom: &str, routine: &str, error: Option
 /// `AGENTS.md` and every memory file, which nothing the Atom posts on Board may repeat.
 async fn private_files(service: &Service, id: &str) -> board::PrivateFiles {
     let folder = service.folder(id);
-    let mut out = board::PrivateFiles { agents: tokio::fs::read_to_string(folder.join("AGENTS.md")).await.ok(), memory: vec![] };
+    let mut out = board::PrivateFiles { agents: read_private(&folder.join("AGENTS.md"), u64::MAX).await.ok(), memory: vec![] };
+    #[cfg(windows)]
+    let _memory = match windows_fs::Directory::open(&folder.join("memory"), false) {
+        Ok(guard) => guard,
+        Err(_) => return out,
+    };
     if let Ok(mut dir) = tokio::fs::read_dir(folder.join("memory")).await {
         while let Ok(Some(entry)) = dir.next_entry().await {
-            let plain = entry.file_type().await.is_ok_and(|t| t.is_file());
+            let plain = tokio::fs::symlink_metadata(entry.path()).await.is_ok_and(|m| m.is_file() && !is_link(&m));
             if plain && entry.metadata().await.is_ok_and(|m| m.len() <= MEMORY_FILE_MAX) {
-                if let Ok(text) = tokio::fs::read_to_string(entry.path()).await {
+                if let Ok(text) = read_private(&entry.path(), MEMORY_FILE_MAX).await {
                     out.memory.push(text);
                 }
             }
@@ -1025,10 +1033,15 @@ async fn read_capped(mut pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Re
 
 async fn run_check(folder: &Path, command: &str) -> Result<String> {
     use std::process::Stdio;
+    #[cfg(windows)]
+    let mut command_line = check_windows::command(command)?;
+    #[cfg(not(windows))]
     let mut command_line = tokio::process::Command::new("/bin/sh");
+    #[cfg(not(windows))]
     command_line
         .arg("-c")
-        .arg(command)
+        .arg(command);
+    command_line
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1040,7 +1053,11 @@ async fn run_check(folder: &Path, command: &str) -> Result<String> {
     // Its own group, so a timeout kills what the shell started too, not the shell alone.
     #[cfg(unix)]
     command_line.process_group(0);
+    #[cfg(windows)]
+    let (mut child, _job) = check_windows::spawn(&mut command_line)?;
+    #[cfg(not(windows))]
     let mut child = command_line.spawn()?;
+    #[cfg(unix)]
     let group = child.id();
     let stdout = child.stdout.take().context("No stdout")?;
     let stderr = child.stderr.take().context("No stderr")?;
@@ -1161,7 +1178,11 @@ pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
     // First, so an id naming no Atom (or a path) never reaches the disk.
     service.atom(&id).await?;
     let path = service.folder(&id).join("AGENTS.md");
-    let text = read_private(&path, u64::MAX).await.unwrap_or_default();
+    let text = match read_private(&path, u64::MAX).await {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(anyhow::Error::from(error).into()),
+    };
     let mut replaced = false;
     let lines: Vec<String> = text
         .lines()
@@ -1584,7 +1605,7 @@ pub(crate) async fn write_memory(
     let full = folder.join(&rel);
     let _one_writer = MEMORY_WRITE.lock().await;
     #[cfg(windows)]
-    let _parent = windows_fs::Directory::private(full.parent().context("No parent folder")?)?;
+    let _parent = windows_fs::Directory::private(full.parent().context("No parent folder")?).map_err(anyhow::Error::from)?;
     plain_file(&folder, &rel).await?;
     if expected.is_some() && modified(&full).await != expected {
         return Err(anyhow!(

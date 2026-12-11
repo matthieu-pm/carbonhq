@@ -1153,6 +1153,12 @@ pub fn run() {
             #[cfg(windows)]
             island_windows::island_panel,
             #[cfg(windows)]
+            island_windows::island_dictation,
+            #[cfg(windows)]
+            island_windows::island_ink_snapshot,
+            #[cfg(windows)]
+            island_windows::island_ink_save,
+            #[cfg(windows)]
             island_windows::island_capture_start,
             #[cfg(windows)]
             island_windows::island_capture_image,

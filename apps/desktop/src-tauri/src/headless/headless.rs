@@ -6,7 +6,8 @@
 //! **The pipe, never a debugging port.** A port on localhost is open to every
 //! account on the machine and a VPS is often shared, while DevTools reads
 //! files and cookies and drives the page. `--remote-debugging-pipe` is fd 3
-//! in and fd 4 out, NUL-delimited JSON, and only this process holds the ends.
+//! in and fd 4 out on Unix, and an inherited HANDLE pair on Windows. The
+//! messages are NUL-delimited JSON, and only this process holds the ends.
 //!
 //! **Every tab arrives through `Target.attachedToTarget`.** Auto-attach is on
 //! at the browser level with `flatten`, so one pipe carries every page under

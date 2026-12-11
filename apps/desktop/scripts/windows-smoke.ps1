@@ -21,7 +21,10 @@ function Wait-CarbonServer {
             $sessions = & $cli session ls --json 2>$null
             if ($LASTEXITCODE -eq 0) {
                 $null = $sessions | ConvertFrom-Json
-                return [int](Get-Content $receipt)[2]
+                $serverId = [int]((Get-Content $receipt)[2])
+                if ($serverId -gt 0 -and (Get-Process -Id $serverId -ErrorAction SilentlyContinue)) {
+                    return $serverId
+                }
             }
         }
         Start-Sleep -Seconds 1
@@ -31,7 +34,7 @@ function Wait-CarbonServer {
 
 Invoke-InstalledProgram $installer[0].FullName "/S /D=$install"
 try {
-    foreach ($file in @('libcef.dll', 'carbon-helper.exe', 'locales/en-US.pak', 'CarbonDesktop.exe', 'bin/carbon.exe')) {
+    foreach ($file in @('carbon-helper.exe', 'CarbonDesktop.exe', 'bin/carbon.exe', 'bin/carbon-serve.exe')) {
         if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
     }
     & $cli --version
@@ -40,9 +43,38 @@ try {
     $server = Wait-CarbonServer
     Invoke-InstalledProgram $gui '--background'
     if ((Wait-CarbonServer) -ne $server) { throw 'A second launch replaced the server' }
+    $window = Start-Process -FilePath $gui -PassThru
+    try {
+        for ($i = 0; $i -lt 60; $i++) {
+            $window.Refresh()
+            if ($window.HasExited) { throw 'Carbon exited during desktop startup' }
+            if ($window.MainWindowHandle -ne 0 -and $window.Responding) { break }
+            Start-Sleep -Seconds 1
+        }
+        if ($window.MainWindowHandle -eq 0 -or !$window.Responding) { throw 'Carbon did not show a responsive window' }
+        $runtime = Join-Path $env:USERPROFILE '.carbon/cef/*/runtime'
+        for ($i = 0; $i -lt 240; $i++) {
+            if ($window.HasExited) { throw 'Carbon exited while setting up Chromium' }
+            if (Test-Path "$runtime/libcef.dll") { break }
+            Start-Sleep -Seconds 1
+        }
+        foreach ($file in @('libcef.dll', 'icudtl.dat', 'resources.pak', 'locales/en-US.pak')) {
+            if (!(Test-Path "$runtime/$file")) { throw "Chromium setup failed to install $file" }
+        }
+        if ((Wait-CarbonServer) -ne $server) { throw 'The desktop replaced the running server' }
+    } finally {
+        if (!$window.HasExited) {
+            $null = $window.CloseMainWindow()
+            if (!$window.WaitForExit(3000)) {
+                $null = $window.CloseMainWindow()
+                if (!$window.WaitForExit(15000)) { throw 'The desktop failed to close' }
+            }
+        }
+    }
+    if ((Wait-CarbonServer) -ne $server) { throw 'Closing the window interrupted the server' }
     Invoke-InstalledProgram $gui '--prepare-update'
     if (!$supervisor.WaitForExit(15000)) { throw 'Idle shutdown failed' }
-    Remove-Item $receipt
+    if (Test-Path $receipt) { Remove-Item $receipt }
     $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
     $null = Wait-CarbonServer
     Invoke-InstalledProgram $gui '--stop-server'
@@ -52,4 +84,5 @@ try {
     if (Test-Path $log) { Get-Content $log -Tail 30 }
     Invoke-InstalledProgram (Join-Path $install 'uninstall.exe') '/S'
 }
+for ($i = 0; $i -lt 30 -and (Test-Path $gui); $i++) { Start-Sleep -Seconds 1 }
 if (Test-Path $gui) { throw 'Uninstall left Carbon installed' }

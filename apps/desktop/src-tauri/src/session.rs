@@ -773,10 +773,15 @@ impl SessionManager {
         let slots: Vec<Slot> = self.sessions.lock().await.values().cloned().collect();
         futures_util::future::join_all(slots.into_iter().map(|slot| async move {
             if let Some(session) = slot.lock().await.take() {
+                #[cfg(windows)]
+                let _ = session.kill_tree().await;
+                #[cfg(not(windows))]
                 let _ = session.kill().await;
             }
         }))
         .await;
+        #[cfg(windows)]
+        PROCESS_TREES.lock().unwrap().clear();
     }
 
     /// Whether any session has a turn running, which is what a server restart
@@ -2365,6 +2370,8 @@ impl SessionManager {
             Some(session) => session.kill_tree().await,
             None => Ok(()),
         };
+        #[cfg(windows)]
+        PROCESS_TREES.lock().unwrap().remove(session_id);
         #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         if !crate::is_server() {
             crate::cef::close_session(session_id);
@@ -2580,11 +2587,19 @@ impl Transport {
     }
 }
 
+// Retain earlier agent generations across respawns until the whole session is settled.
+#[cfg(windows)]
+static PROCESS_TREES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, Vec<Arc<crate::local_servers::ProcessTree>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
 #[derive(Debug)]
 pub struct Session {
     pub mcp: Option<crate::mcp::proxy::SessionProxy>,
     pub id: String,
     pub child: Child,
+    #[cfg(windows)]
+    pub(crate) process_tree: Option<Arc<crate::local_servers::ProcessTree>>,
     /// Shared with the stdout task, which has to write back on its own: an
     /// unanswerable `control_request` must be refused from where it is read,
     /// since the CLI blocks its turn until something replies.
@@ -2806,6 +2821,11 @@ impl Session {
         }?;
         mcp.attach(session_id, harness, session.seq.clone(), app.clone());
         session.mcp = Some(mcp);
+        #[cfg(windows)]
+        if let Some(tree) = session.process_tree.as_ref() {
+            PROCESS_TREES.lock().unwrap().entry(session_id.to_string())
+                .or_default().push(tree.clone());
+        }
         Ok(session)
     }
 
@@ -3635,10 +3655,15 @@ impl Session {
     /// parent lives, a pid the walk just found is still its child. Cost:
     /// anything spawned during a pi or fx graceful exit is missed.
     pub async fn kill_tree(self) -> Result<()> {
+        #[cfg(windows)]
+        let session_id = self.id.clone();
         if let Some(root) = self.child.id() {
             crate::local_servers::kill_descendants(root).await;
         }
-        self.kill().await
+        let result = self.kill().await;
+        #[cfg(windows)]
+        PROCESS_TREES.lock().unwrap().remove(&session_id);
+        result
     }
 }
 

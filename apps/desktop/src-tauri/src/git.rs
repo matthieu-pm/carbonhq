@@ -13,6 +13,18 @@ use uuid::Uuid;
 
 use crate::Fail;
 
+/// Background Git work must not create a console window beside the desktop app.
+pub(crate) fn command() -> Command {
+    let command = Command::new("git");
+    #[cfg(windows)]
+    let command = {
+        let mut command = command;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        command
+    };
+    command
+}
+
 /// What the composer's branch picker needs to render and guard itself.
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[ts(export, export_to = "events.ts")]
@@ -132,7 +144,7 @@ pub async fn fetch_branches(cwd: &str) -> Result<BranchList, Fail> {
     };
 
     if due && git_line(cwd, &["remote", "get-url", "origin"]).await.is_some() {
-        let mut cmd = Command::new("git");
+        let mut cmd = command();
         cmd.args(["fetch", "--prune", "--no-tags", "--quiet", "origin"])
             .current_dir(cwd)
             // A credential prompt has nobody to answer it and would hang the fetch.
@@ -370,7 +382,7 @@ async fn run(cwd: &str, args: &[&str]) -> Result<()> {
 /// One git invocation: stdout on success, git's own stderr as the error.
 /// Every spawn but `cat-file`'s streamed one goes through here.
 async fn exec(cwd: &str, envs: &[(&str, &str)], args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = command();
     cmd.args(args).current_dir(cwd);
     for (key, value) in envs {
         cmd.env(key, value);
@@ -980,7 +992,7 @@ async fn read_batch(cwd: &str, revs: &[String]) -> Vec<Side> {
 
 /// Feeds NUL-delimited revs to one `git cat-file` and returns its raw stdout.
 async fn batch(cwd: &str, mode: &str, revs: &[String]) -> Option<Vec<u8>> {
-    let mut child = Command::new("git")
+    let mut child = command()
         .args(["cat-file", mode, "-z"])
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
@@ -1449,13 +1461,19 @@ fn pid_is_alive(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        use windows_sys::Win32::{Foundation::{CloseHandle, ERROR_ACCESS_DENIED}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, ERROR_ACCESS_DENIED, WAIT_TIMEOUT},
+            System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+        };
         let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         if process.is_null() {
-            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+            return std::io::Error::last_os_error().raw_os_error()
+                == Some(ERROR_ACCESS_DENIED as i32);
         }
-        let running = unsafe { WaitForSingleObject(process, 0) } == 258;
-        unsafe { CloseHandle(process); }
+        let running = unsafe { WaitForSingleObject(process, 0) } == WAIT_TIMEOUT;
+        unsafe {
+            CloseHandle(process);
+        }
         running
     }
 }
@@ -1494,21 +1512,29 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
 /// Existing Windows aliases compare by file identity; missing ones normalize the native spelling.
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
-    if let (Ok(a), Ok(b)) = (crate::store::windows_files::identity(a), crate::store::windows_files::identity(b)) {
+    if let (Ok(a), Ok(b)) = (
+        crate::store::windows_files::identity(a),
+        crate::store::windows_files::identity(b),
+    ) {
         return a == b;
     }
     #[cfg(windows)]
     {
         let key = |path: &Path| {
             let path = resolved(path).to_string_lossy().replace('\\', "/");
-            let path = if let Some(unc) = path.strip_prefix("//?/UNC/") { format!("//{unc}") }
-                else { path.strip_prefix("//?/").unwrap_or(&path).to_owned() };
+            let path = if let Some(unc) = path.strip_prefix("//?/UNC/") {
+                format!("//{unc}")
+            } else {
+                path.strip_prefix("//?/").unwrap_or(&path).to_owned()
+            };
             path.trim_end_matches('/').to_ascii_lowercase()
         };
         key(a) == key(b)
     }
     #[cfg(not(windows))]
-    { resolved(a) == resolved(b) }
+    {
+        resolved(a) == resolved(b)
+    }
 }
 
 /// Whether this path is a worktree **Carbon created**, which is the only kind it
@@ -1524,15 +1550,24 @@ fn is_managed_worktree(project_path: &Path, worktree_path: &Path) -> bool {
         return false;
     }
 
-    let Some(parent) = worktree_path.parent() else { return false };
+    let Some(parent) = worktree_path.parent() else {
+        return false;
+    };
     let expected = worktrees_dir(project_path);
     #[cfg(windows)]
     {
         if let Ok(meta) = worktree_path.symlink_metadata() {
-            if crate::store::is_link(&meta) { return false; }
+            if crate::store::is_link(&meta) {
+                return false;
+            }
         }
         for path in [project_path.join(".claude"), expected.clone()] {
-            if path.symlink_metadata().is_ok_and(|meta| crate::store::is_link(&meta)) { return false; }
+            if path
+                .symlink_metadata()
+                .is_ok_and(|meta| crate::store::is_link(&meta))
+            {
+                return false;
+            }
         }
     }
     #[cfg(windows)]

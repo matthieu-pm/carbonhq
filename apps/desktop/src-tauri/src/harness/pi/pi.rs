@@ -171,6 +171,11 @@ pub async fn init(
         .spawn()
         .context("couldn't start pi")?;
 
+    #[cfg(windows)]
+    let process_tree = Arc::new(crate::local_servers::ProcessTree::new(
+        child.id().context("the agent has already exited")?,
+    ).context("couldn't own the agent process tree")?);
+
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
     let stderr = child.stderr.take().context("failed to take stderr")?;
@@ -305,6 +310,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(process_tree),
         stdin: Transport::Pi(client),
         harness: Pi,
         // The unset sentinel where pi chose for itself, which is what
@@ -487,10 +494,15 @@ pub async fn shutdown(child: &mut Child, client: &PiClient) {
     }
 }
 
+#[cfg(windows)]
+type ProbeTree = crate::local_servers::ProcessTree;
+#[cfg(not(windows))]
+type ProbeTree = ();
+
 /// Spawns a throwaway pi for a picker to ask one question of, in `cwd` where
 /// the answer depends on the directory. `what` names the question for the
 /// spawn error.
-pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient)> {
+pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient, ProbeTree)> {
     let bin = crate::binpath::pi().await;
     let mut command = crate::binpath::command(&bin);
     command
@@ -513,6 +525,13 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
         .spawn()
         .with_context(|| format!("couldn't start pi to ask for its {what}"))?;
 
+    #[cfg(windows)]
+    let process_tree = crate::local_servers::ProcessTree::new(
+        child.id().context("the probe has already exited")?,
+    ).context("couldn't own the pi probe process tree")?;
+    #[cfg(not(windows))]
+    let process_tree = ();
+
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
     let client = PiClient::new(stdin);
@@ -529,7 +548,7 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
         }
     });
 
-    Ok((child, client))
+    Ok((child, client, process_tree))
 }
 
 /// Stops the running agent and drops whatever pi itself queued behind it.

@@ -36,6 +36,7 @@ export default function Capture() {
     };
     const attached = listen("island-capture", () => { void load(); });
     const cleared = listen("island-capture-clear", () => { setShot(null); strokes.current = []; });
+    void Promise.all([attached, cleared]).then(() => invoke("island_panel", { action: "capture_ready" })).catch(err => setError(String(err)));
     return () => { disposed = true; void attached.then(off => off()); void cleared.then(off => off()); };
   }, []);
 

@@ -164,13 +164,29 @@ fn version(mut file: &File) -> Result<Version> {
         hash.update(&bytes[..n]);
         size += n as u64;
     }
+    let digest: [u8; 32] = hash.finalize().into();
+    #[cfg(windows)]
+    {
+        // An open Windows writer can change bytes before its timestamps are published.
+        file.seek(SeekFrom::Start(0))?;
+        let mut verification = Sha256::new();
+        let mut verified_size = 0;
+        loop {
+            let n = file.read(&mut bytes)?;
+            if n == 0 { break; }
+            verification.update(&bytes[..n]);
+            verified_size += n as u64;
+        }
+        let verified: [u8; 32] = verification.finalize().into();
+        ensure!(verified_size == size && verified == digest, "Shared file changed while reading.");
+    }
     let after = disk::stamp(file)?;
     ensure!(
         size == after.0 && before == after,
         "Shared file changed while reading."
     );
     Ok(Version {
-        hash: hash.finalize().into(),
+        hash: digest,
         size,
     })
 }
@@ -222,7 +238,7 @@ impl Replica {
         directory(&atoms, "shared", true)?;
         let state = directory(&home_fd, "atoms-shared-state", true)?;
         let identity = home.join("atoms-shared-state/replica");
-        let id = match file(&state, "replica")? {
+        let id = match disk::state_file(&state, "replica")? {
             Some(mut file) => {
                 let mut text = String::new();
                 file.read_to_string(&mut text)?;
@@ -298,7 +314,7 @@ impl Replica {
 
     fn changes(&self) -> Result<Changes> {
         let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
-        match file(&state, "changes.json")? {
+        match disk::state_file(&state, "changes.json")? {
             Some(mut file) => {
                 let mut bytes = vec![];
                 file.read_to_end(&mut bytes)?;
@@ -547,7 +563,8 @@ impl Replica {
                 continue;
             };
             let stamp = disk::stamp(&file)?;
-            if known.get(name) != Some(&stamp) {
+            // Windows can defer write timestamps until the last writer closes its handle.
+            if cfg!(windows) || known.get(name) != Some(&stamp) {
                 let Ok(observed) = version(&file) else {
                     continue;
                 };
@@ -955,6 +972,20 @@ mod tests {
         Ok(fs::read_dir(folder.join("Conflicts"))?
             .map(|entry| entry.map(|entry| entry.path()))
             .collect::<std::io::Result<_>>()?)
+    }
+
+    #[test]
+    fn unreadable_state_never_becomes_an_empty_change_history() -> Result<()> {
+        let scratch = Scratch::new()?;
+        let (replica, folder) = scratch.replica("state")?;
+        fs::write(folder.join("plan.md"), "Preserve the revision")?;
+        replica.manifest()?;
+        let path = replica.changes_path();
+        fs::remove_file(&path)?;
+        fs::create_dir(&path)?;
+        assert!(replica.manifest().is_err());
+        assert_eq!(fs::read_to_string(folder.join("plan.md"))?, "Preserve the revision");
+        Ok(())
     }
 
     #[tokio::test]

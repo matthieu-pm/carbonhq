@@ -28,6 +28,7 @@ pub enum Action {
     Tap,
     Capture,
     CaptureUnavailable(bool),
+    Shift(bool),
 }
 
 struct HookState {
@@ -60,6 +61,12 @@ impl Hotkeys {
                 let _ = ready.send(Err(format!("could not register the Island shortcut: {}", std::io::Error::last_os_error())));
                 return;
             }
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), GetModuleHandleW(null()), 0);
+            if mouse.is_null() {
+                UnhookWindowsHookEx(hook);
+                let _ = ready.send(Err(format!("could not register the Island mouse listener: {}", std::io::Error::last_os_error())));
+                return;
+            }
             let _ = ready.send(Ok(GetCurrentThreadId()));
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
                 if msg.message == CONFIGURE {
@@ -84,6 +91,7 @@ impl Hotkeys {
             }
             UnregisterHotKey(null_mut(), CAPTURE);
             UnhookWindowsHookEx(hook);
+            UnhookWindowsHookEx(mouse);
         }).map_err(|e| e.to_string())?;
         let thread = wait.recv().map_err(|e| e.to_string())??;
         Ok(Self { thread, config })
@@ -109,20 +117,34 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 HOOK.with(|state| {
                     let mut state = state.borrow_mut();
                     let Some(state) = state.as_mut() else { return };
+                    if matches!(event.vkCode, 0x10 | 0xa0 | 0xa1) { (state.callback)(Action::Shift(down)); }
                     let config = state.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_SHIFT].iter().any(|key| GetAsyncKeyState(*key as i32) < 0) {
+                    let other_modifier = [VK_SHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN].iter()
+                        .any(|key| !config.modifier.is_some_and(|modifier| modifier.matches(*key as u32)) && GetAsyncKeyState(*key as i32) < 0);
+                    if other_modifier || [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| GetAsyncKeyState(*key as i32) < 0) {
                         state.tap.cancel();
                         return;
                     }
-                    if state.tap.key(config.modifier, event.vkCode, down, config.double, Instant::now()) {
+                    let now = Instant::now();
+                    swallow = up && state.tap.clean_release(event.vkCode, now)
+                        && matches!(config.modifier, Some(Modifier::Windows | Modifier::Alt));
+                    if state.tap.key(config.modifier, event.vkCode, down, config.double, now) {
                         (state.callback)(Action::Tap);
-                        swallow = matches!(config.modifier, Some(Modifier::Windows | Modifier::Alt));
                     }
                 });
             }
         }
     }
     if swallow { 1 } else { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && matches!(wparam as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        HOOK.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() { state.tap.cancel(); }
+        });
+    }
+    CallNextHookEx(null_mut(), code, wparam, lparam)
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +172,19 @@ pub fn work_area() -> Result<Bounds, String> {
 pub struct Capture {
     pub bounds: Bounds,
     pub rgba: Vec<u8>,
+}
+
+pub fn desktop_bounds() -> Bounds {
+    unsafe {
+        Bounds { x: GetSystemMetrics(SM_XVIRTUALSCREEN), y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            width: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(0) as u32, height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(0) as u32 }
+    }
+}
+
+pub fn show_without_activation(window: usize) {
+    unsafe {
+        SetWindowPos(window as *mut std::ffi::c_void, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
 }
 
 /// Take every display before opening the selection overlay; CAPTUREBLT includes layered application windows.

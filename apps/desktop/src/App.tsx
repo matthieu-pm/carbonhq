@@ -4346,7 +4346,7 @@ function App() {
       page={<>
         {atomsOpen && <AtomsPage {...atomPageProps} active={atomChatOpen} fullView={atomFullView} mainHost={setAtomMainHost} boardActive={boardShown || newTabShown} boardBody={newTabShown ? atomsNewTab : boardBody} />}
         {automationsOpen && <AutomationsPage key={activeServer} server={activeServer} projects={spaceProjects}
-          agents={enabledAgents} scoped={!!space} onSession={openAutomationSession} />}
+          scoped={!!space} onSession={openAutomationSession} />}
         <MountOnce when={canvasHome || preview === "design"}>
           <div className={cn("min-w-0 flex-1", canvasHome ? "flex" : "hidden")}>
             <CanvasCommentTarget.Provider value={canvasComposerKey ? {

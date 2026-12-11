@@ -24,6 +24,10 @@ pub struct Tap {
 }
 
 impl Tap {
+    pub fn clean_release(&self, vk: u32, now: Instant) -> bool {
+        self.down.is_some_and(|(pressed, at)| pressed == vk && now.duration_since(at) <= Duration::from_millis(450))
+    }
+
     /// A chord, repeat or long hold must never become an Island tap on release.
     pub fn key(&mut self, modifier: Option<Modifier>, vk: u32, down: bool, double: bool, now: Instant) -> bool {
         if !modifier.is_some_and(|m| m.matches(vk)) {

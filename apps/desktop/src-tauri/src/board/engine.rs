@@ -1575,10 +1575,9 @@ pub(super) fn open_file(path: &Path, options: &mut std::fs::OpenOptions) -> std:
 pub(super) fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
-        let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
-        let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        let from = crate::atoms::windows_fs::wide_path(from)?;
+        let to = crate::atoms::windows_fs::wide_path(to)?;
         if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
             return Err(std::io::Error::last_os_error());
         }

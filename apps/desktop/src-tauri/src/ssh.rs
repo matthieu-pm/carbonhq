@@ -14,8 +14,10 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
 };
+#[cfg(test)]
+use tokio::process::Command;
 use ts_rs::TS;
 
 #[cfg(unix)]
@@ -228,8 +230,11 @@ $ErrorActionPreference = 'Stop'
 Write-Output 'CARBON-SSH hello'
 if (-not (Get-Command carbon -ErrorAction SilentlyContinue)) { Write-Output 'CARBON-SSH missing'; exit 0 }
 Write-Output 'CARBON-SSH starting'
+$ErrorActionPreference = 'Continue'
 $started = & carbon service start 2>&1
-if ($LASTEXITCODE -ne 0) { Write-Output 'CARBON-SSH failed'; Write-Output $started; exit 0 }
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($code -ne 0) { Write-Output 'CARBON-SSH failed'; Write-Output $started; exit 0 }
 $homeDir = if ($env:CARBON_HOME) { $env:CARBON_HOME } else { Join-Path $env:USERPROFILE '.carbon' }
 $token = Join-Path $homeDir 'serve-token'
 if (-not (Test-Path -LiteralPath $token)) { Write-Output 'CARBON-SSH notoken'; exit 0 }
@@ -529,8 +534,8 @@ async fn resolve(target: &Target) -> Result<Resolved, String> {
     };
     let home = std::env::home_dir().ok_or("no home directory")?;
     let known_hosts = field("userknownhostsfile")
-        .and_then(|v| v.split_whitespace().next().map(str::to_string))
-        .map(|p| match p.strip_prefix("~/") {
+        .map(|v| first_known_hosts_path(&v).to_string())
+        .map(|p| match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
             Some(rest) => home.join(rest),
             None => PathBuf::from(p),
         })
@@ -543,6 +548,21 @@ async fn resolve(target: &Target) -> Result<Resolved, String> {
         algorithms: field("hostkeyalgorithms").map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default(),
         proxied: field("proxyjump").is_some() || field("proxycommand").is_some(),
     })
+}
+
+/// ssh -G drops quotes, so splitting at every space truncates Windows user profiles.
+fn first_known_hosts_path(value: &str) -> &str {
+    let value = value.trim();
+    if let Some(quote @ ('\'' | '"')) = value.chars().next() {
+        return value[1..].split(quote).next().unwrap_or_default();
+    }
+    let rooted = |s: &str| s.starts_with(['/', '~', '\\'])
+        || s.as_bytes().get(1) == Some(&b':') && s.as_bytes().get(2).is_some_and(|c| matches!(c, b'/' | b'\\'));
+    if !rooted(value) { return value.split_whitespace().next().unwrap_or_default(); }
+    for (at, c) in value.char_indices() {
+        if c.is_whitespace() && rooted(value[at..].trim_start()) { return value[..at].trim_end(); }
+    }
+    value
 }
 
 struct ScannedKey {
@@ -701,10 +721,10 @@ fn setup_tools() -> Vec<(&'static str, &'static str, &'static str)> {
 /// Looks at a server with no Carbon on it: which tools it has, its package
 /// manager, and whether this login can install git.
 pub async fn survey(target: &Target) -> Result<Survey, Failure> {
-    let tools = setup_tools();
+    let windows = windows_host(target).await?;
+    let tools: Vec<_> = setup_tools().into_iter().filter(|tool| !windows || tool.0 != "fx").collect();
     let bins: Vec<_> = tools.iter().map(|t| t.2).collect();
     let managers: Vec<_> = carbon_proto::GIT_INSTALLS.iter().map(|g| g.0).collect();
-    let windows = windows_host(target).await?;
     let script = if windows {
         format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; Write-Output 'os Windows_NT'; foreach ($b in @({})) {{ if (Get-Command $b -ErrorAction SilentlyContinue) {{ Write-Output (\"found \" + $b) }} }}; if (Get-Command winget -ErrorAction SilentlyContinue) {{ Write-Output 'pm winget' }}", bins.iter().map(|bin| format!("'{bin}'")).collect::<Vec<_>>().join(","))
     } else { format!(
@@ -739,15 +759,31 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
 /// to ask in, and `carbon setup --install` with the answers instead. Each line of
 /// output goes to `line`.
 pub async fn install(target: &Target, picks: &[String], line: impl FnMut(&str)) -> Result<(), Failure> {
-    let tools = setup_tools();
+    let windows = windows_host(target).await?;
+    let tools: Vec<_> = setup_tools().into_iter().filter(|tool| !windows || tool.0 != "fx").collect();
     // These reach a shell.
     if let Some(bad) = picks.iter().find(|p| !tools.iter().any(|t| t.0 == p.as_str())) {
         return Err(Failure::new(format!("{bad} is not something Carbon installs"), None, true));
     }
-    let windows = windows_host(target).await?;
     let install = if picks.is_empty() { String::new() } else { format!(" --install {}", picks.join(",")) };
     let script = if windows {
-        format!(r#"{WINDOWS_PATH}$ErrorActionPreference = 'Stop'; Write-Output 'CARBON-SSH hello'; $env:CARBON_UPDATING = '1'; $s = Invoke-WebRequest -UseBasicParsing 'https://carbonhq.sh/install.ps1'; Invoke-Expression $s.Content; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; & carbon setup{install}; exit $LASTEXITCODE"#)
+        format!(r#"{WINDOWS_PATH}
+$ErrorActionPreference = 'Stop'
+Write-Output 'CARBON-SSH hello'
+$env:CARBON_UPDATING = '1'
+$s = Invoke-WebRequest -UseBasicParsing 'https://carbonhq.sh/install.ps1'
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($s.Content))
+$ErrorActionPreference = 'Continue'
+& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1 | ForEach-Object {{ Write-Output $_ }}
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($code -ne 0) {{ exit $code }}
+{WINDOWS_PATH}
+$carbon = (Get-Command carbon -ErrorAction Stop).Source
+$ErrorActionPreference = 'Continue'
+& $carbon setup{install} 2>&1 | ForEach-Object {{ Write-Output $_ }}
+exit $LASTEXITCODE
+"#)
     } else { format!(
         "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; exec 2>&1; \
          s=$(curl -fsSL {INSTALLER} 2>/dev/null || wget -qO- {INSTALLER} 2>/dev/null) \
@@ -954,6 +990,13 @@ mod tests {
         assert_eq!(pick_key(&algs("ecdsa-sha2-nistp256"), &keys), Some(("ecdsa-sha2-nistp256", "E")));
         assert_eq!(pick_key(&algs("rsa-sha2-256"), &keys), Some(("ssh-rsa", "R")));
         assert_eq!(pick_key(&algs("sk-ssh-ed25519@openssh.com"), &keys), None);
+    }
+
+    #[test]
+    fn known_hosts_paths_keep_spaces_in_user_profiles() {
+        assert_eq!(first_known_hosts_path(r"C:\Users\André Test\.ssh\known_hosts C:\Users\André Test\.ssh\known_hosts2"), r"C:\Users\André Test\.ssh\known_hosts");
+        assert_eq!(first_known_hosts_path("/Users/André Test/.ssh/known_hosts /Users/André Test/.ssh/known_hosts2"), "/Users/André Test/.ssh/known_hosts");
+        assert_eq!(first_known_hosts_path("~/.ssh/known_hosts ~/.ssh/known_hosts2"), "~/.ssh/known_hosts");
     }
 
     #[test]

@@ -11,7 +11,18 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 
+#[cfg(windows)]
+#[path = "../cef/windows_loader.rs"]
+mod windows_loader;
+
 fn main() {
+    #[cfg(windows)]
+    {
+        let directory = std::env::args_os().find_map(|arg| {
+            arg.to_str().and_then(|arg| arg.strip_prefix("--carbon-cef-dir=")).map(std::path::PathBuf::from)
+        }).expect("CEF helper has no runtime directory");
+        windows_loader::load(&directory).expect("could not load Chromium");
+    }
     let args = cef::args::Args::new();
     #[cfg(target_os = "macos")]
     load_framework();

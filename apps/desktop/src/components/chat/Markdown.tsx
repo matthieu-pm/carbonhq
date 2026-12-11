@@ -1,5 +1,5 @@
 import { isWindowsPath } from "@/lib/paths";
-import { fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
+import { displayPath, fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components, type ThemeInput } from "streamdown";
 

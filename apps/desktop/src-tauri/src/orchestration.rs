@@ -218,6 +218,11 @@ async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
         .await
         .context("could not read the request")?;
 
+    #[cfg(all(windows, any(feature = "serve", feature = "desktop")))]
+    if line == carbon_proto::windows::STOP_SERVER {
+        crate::serve::shut_down(0).await;
+    }
+
     let response = match refusal(&line) {
         Some(error) => Response::error(error),
         None => match serde_json::from_str::<Envelope>(&line) {

@@ -23,6 +23,13 @@ describe("projectOf", () => {
   it("reads a project from a server too old to send folders", () => {
     expect(projectOf([project("/a")], "/a/b")?.path).toBe("/a");
   });
+
+  it("groups Windows sessions into their project across native separators", () => {
+    const projects = [project(String.raw`C:\work\carbon`), project(String.raw`\\nas\share\app`)];
+    expect(projectOf(projects, "c:/work/carbon/.claude/worktrees/task")).toBe(projects[0]);
+    expect(projectOf(projects, String.raw`\\NAS\share\app\src`)).toBe(projects[1]);
+    expect(projectOf(projects, String.raw`C:\work\carbon2`)).toBeUndefined();
+  });
 });
 
 describe("shortFolder", () => {

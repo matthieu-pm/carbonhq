@@ -22,6 +22,19 @@ fn ev(kind: &str, payload: Value) -> (String, Value, Option<String>) {
     (kind.to_owned(), payload, None)
 }
 
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_attachment_is_not_published_or_left_as_a_partial() {
+        let board = crate::board::scratch::open();
+        let result = board.engine.store_attachment(&board.user(), 20, Some("file.bin"), None, |file| std::io::Write::write_all(file, b"short"));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_dir(board.dir.join("attachments")).unwrap().count(), 0);
+    }
+}
+
 fn note(value: &Value, what: &str, required: bool) -> Answer<Option<String>> {
     match value.as_str() {
         None if required => Err(BoardError::bad(format!("{what}: say why"))),
@@ -1186,7 +1199,11 @@ impl Engine {
     /// Attaches a file from this machine's disk, copied rather than read in, so a 100 MB
     /// video never sits in memory. The app's composer attaches this way.
     pub fn upload_file(&self, caller: &Caller, source: &std::path::Path, name: Option<&str>, kind: Option<&str>) -> Answer {
-        let mut source_file = std::fs::File::open(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+        let mut source_file = options.open(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
         let meta = source_file.metadata().map_err(BoardError::io)?;
         if !meta.is_file() {
             return Err(BoardError::bad(format!("{} is not a file", source.display())));

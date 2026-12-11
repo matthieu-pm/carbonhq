@@ -31,6 +31,9 @@ mod platform;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(windows)]
+#[path = "windows_loader.rs"]
+mod windows_loader;
 use platform::{apply_layout, browser_holds_focus, child_window_info, dev_framework, paths, reveal, start};
 
 #[path = "../browser/automation.rs"]
@@ -364,6 +367,15 @@ wrap_browser_process_handler! {
     struct CarbonBrowserProcessHandler;
 
     impl BrowserProcessHandler {
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            #[cfg(windows)]
+            if let (Some(line), Some(paths)) = (command_line, paths()) {
+                line.append_switch_with_value(Some(&CefString::from("carbon-cef-dir")), Some(&path_str(&paths.framework)));
+            }
+            #[cfg(not(windows))]
+            let _ = command_line;
+        }
+
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             if let Some(tx) = PUMP.get() {
                 let _ = tx.send(delay_ms);

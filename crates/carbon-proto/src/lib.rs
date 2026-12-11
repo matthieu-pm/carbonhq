@@ -2168,14 +2168,23 @@ mod tests {
     fn endpoint_prefers_the_environment() {
         // Serialized against the other env-reading test by running in one
         // process; `set_var` is process-wide.
+        let saved_endpoint = std::env::var_os("CARBON_ENDPOINT");
+        let saved_home = std::env::var_os("CARBON_HOME");
         std::env::set_var("CARBON_ENDPOINT", "/tmp/custom.sock");
         assert_eq!(endpoint().as_deref(), Some("/tmp/custom.sock"));
 
         // Empty reads as unset rather than as an address, so an exported-but-
         // blank var falls back instead of failing to connect to "".
         std::env::set_var("CARBON_ENDPOINT", "");
-        assert!(endpoint().unwrap().ends_with("carbon.sock"));
+        let home = std::env::temp_dir();
+        std::env::set_var("CARBON_HOME", &home);
+        assert_eq!(endpoint(), endpoint_in(&home, SOCKET_NAME).map(|p| p.to_string_lossy().into_owned()));
+
+        std::env::remove_var("CARBON_HOME");
+        assert_eq!(endpoint(), socket_path(false).map(|p| p.to_string_lossy().into_owned()));
 
         std::env::remove_var("CARBON_ENDPOINT");
+        if let Some(value) = saved_endpoint { std::env::set_var("CARBON_ENDPOINT", value); }
+        if let Some(value) = saved_home { std::env::set_var("CARBON_HOME", value); }
     }
 }

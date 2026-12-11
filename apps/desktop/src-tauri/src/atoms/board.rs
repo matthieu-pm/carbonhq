@@ -1314,6 +1314,9 @@ fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &s
         let bytes = std::fs::read(&path)?;
         if let Ok(text) = String::from_utf8(bytes) {
             if let Err(e) = guard(writer, &text) {
+                drop(file);
+                #[cfg(windows)]
+                drop(parent);
                 let _ = std::fs::remove_dir_all(&dir);
                 bail!("--attach {name}: {e}");
             }

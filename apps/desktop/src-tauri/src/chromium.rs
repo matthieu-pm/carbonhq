@@ -1,4 +1,4 @@
-//! Getting Chromium onto disk after install, and knowing when it is there.
+//! Getting the matching Chromium runtime onto disk after install.
 //!
 //! The in-app browser is CEF, and the framework it loads is ~330MB unpacked.
 //! Shipped in the bundle it would ride every download and every update, so the
@@ -19,14 +19,24 @@ use tauri::{AppHandle, Emitter};
 use tokio::{fs, sync::Notify};
 use ts_rs::TS;
 
+#[cfg(windows)]
+#[path = "cef/windows_archive.rs"]
+mod windows_archive;
+
 /// The CEF version the `cef` crate in Cargo.toml binds. Framework and
 /// bindings have to agree, so bumping the crate means re-pinning [`ARM64`]
 /// and [`X64`] below from `cef-builds.spotifycdn.com/index.json` as well.
 pub const VERSION: &str = "154.0.34";
 const BUILD: &str = "154.0.34+g14c5a08+chromium-154.0.8037.98";
 const CDN: &str = "https://cef-builds.spotifycdn.com";
+#[cfg(target_os = "macos")]
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+#[cfg(target_os = "macos")]
 const LIBRARY: &str = "Chromium Embedded Framework";
+#[cfg(windows)]
+pub const FRAMEWORK: &str = "runtime";
+#[cfg(windows)]
+const LIBRARY: &str = "libcef.dll";
 
 /// One minimal tarball per architecture. Size and hash are of the file as
 /// downloaded and checked by hand; the CDN publishes only a sha1.
@@ -48,8 +58,15 @@ const X64: Tarball = Tarball {
     sha256: "ebcb691252c9ccde63488a913e2381bce4e275acbbb96ce4763b318b7f0b781a",
 };
 
+const WINDOWS_X64: Tarball = Tarball {
+    platform: "windows64",
+    size: 172_752_666,
+    sha256: "c81c34d048d87276f4a18f0b000206710a1709bb67dd658948b87100e1a538da",
+};
+
 fn tarball() -> Option<&'static Tarball> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some(&WINDOWS_X64),
         ("macos", "aarch64") => Some(&ARM64),
         ("macos", "x86_64") => Some(&X64),
         _ => None,
@@ -118,18 +135,9 @@ fn version_dir() -> PathBuf {
 
 /// The downloaded framework, if its library is there. The directory only
 /// ever holds one that unpacked whole, since it lands by rename.
-#[cfg(target_os = "macos")]
 pub fn installed_framework() -> Option<PathBuf> {
     let framework = version_dir().join(FRAMEWORK);
     framework.join(LIBRARY).is_file().then_some(framework)
-}
-
-/// Windows imports libcef.dll before main, so its runtime travels with the installer.
-#[cfg(target_os = "windows")]
-pub fn installed_framework() -> Option<PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    ["libcef.dll", "icudtl.dat", "resources.pak", "carbon-helper.exe"]
-        .iter().all(|name| dir.join(name).is_file()).then_some(dir)
 }
 
 /// Why a tab cannot open right now, worded for the pane and `carbon browser`.
@@ -172,16 +180,6 @@ pub fn start(app: AppHandle, present: Option<PathBuf>) {
 /// Download with backoff. Each failure is reported as it happens, so the
 /// settings row reads "failed" with Retry through the wait, and Retry cuts
 /// the wait short rather than starting a second loop.
-#[cfg(target_os = "windows")]
-async fn run(app: AppHandle) {
-    let status = match installed_framework() {
-        Some(dir) => ready(&dir).await,
-        None => ChromiumStatus::Failed { message: "The bundled Chromium runtime is incomplete. Reinstall Carbon to repair it.".into() },
-    };
-    set(&app, status);
-}
-
-#[cfg(target_os = "macos")]
 async fn run(app: AppHandle) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         // `notify_one`, not `notify_waiters`: Failed is published before the
@@ -241,22 +239,9 @@ async fn download(app: &AppHandle) -> Result<()> {
     let stage = dir.join(format!("{VERSION}.part"));
     let _ = fs::remove_dir_all(&stage).await;
     fs::create_dir_all(&stage).await?;
-    // bsdtar, which every Mac has, reads bzip2 itself. Only the framework is
-    // taken: the rest of the archive is the SDK the build already used.
-    let out = tokio::process::Command::new("/usr/bin/tar")
-        .arg("-xjf")
-        .arg(&part)
-        .arg("-C")
-        .arg(&stage)
-        .arg("--strip-components=2")
-        .arg(format!("{}/Release/{FRAMEWORK}", tarball.root()))
-        .output()
-        .await
-        .context("could not run tar")?;
+    let unpacked = unpack_runtime(&part, &stage, tarball).await;
     let _ = fs::remove_file(&part).await;
-    if !out.status.success() {
-        bail!("could not unpack the archive: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
+    unpacked?;
     let framework = stage.join(FRAMEWORK);
     if !framework.join(LIBRARY).is_file() {
         bail!("the archive did not contain the framework");
@@ -270,6 +255,24 @@ async fn download(app: &AppHandle) -> Result<()> {
 
     set(app, ready(&version_dir().join(FRAMEWORK)).await);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn unpack_runtime(part: &Path, stage: &Path, tarball: &Tarball) -> Result<()> {
+    let out = tokio::process::Command::new("/usr/bin/tar")
+        .arg("-xjf").arg(part).arg("-C").arg(stage).arg("--strip-components=2")
+        .arg(format!("{}/Release/{FRAMEWORK}", tarball.root())).output().await.context("could not run tar")?;
+    if !out.status.success() {
+        bail!("could not unpack the archive: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn unpack_runtime(part: &Path, stage: &Path, tarball: &Tarball) -> Result<()> {
+    let (part, runtime, root) = (part.to_path_buf(), stage.join(FRAMEWORK), tarball.root());
+    tokio::task::spawn_blocking(move || windows_archive::unpack(&part, &runtime, &root))
+        .await.context("unpack task failed")?
 }
 
 /// Everything in `~/.carbon/cef` but the current version: older frameworks,
@@ -328,7 +331,6 @@ pub fn load_guard() -> std::sync::MutexGuard<'static, bool> {
 /// browser process would carry on, but Chromium spawns fresh renderer and
 /// GPU helpers for the life of a tab, and each of those loads the framework
 /// from disk anew.
-#[cfg(target_os = "macos")]
 pub async fn remove(app: &AppHandle) -> Result<()> {
     if RUNNING.load(Ordering::SeqCst) {
         bail!("Chromium is still downloading");
@@ -350,12 +352,6 @@ pub async fn remove(app: &AppHandle) -> Result<()> {
     .context("remove task failed")??;
     set(app, ChromiumStatus::Absent);
     Ok(())
-}
-
-/// Bundled DLLs are maintained by the Windows installer and must stay beside the executable.
-#[cfg(target_os = "windows")]
-pub async fn remove(_app: &AppHandle) -> Result<()> {
-    bail!("Chromium is included with Carbon on Windows. Remove Carbon through Windows Settings to remove it.")
 }
 
 #[tauri::command]
@@ -390,6 +386,8 @@ mod tests {
             X64.name(),
             "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_macosx64_minimal.tar.bz2"
         );
+        assert_eq!(WINDOWS_X64.name(),
+            "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal.tar.bz2");
         assert!(ARM64.url().starts_with("https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2B"));
         assert!(!ARM64.url().contains('+'));
     }
@@ -404,7 +402,7 @@ mod tests {
 
     #[test]
     fn hashes_are_sha256_hex() {
-        for t in [&ARM64, &X64] {
+        for t in [&ARM64, &X64, &WINDOWS_X64] {
             assert_eq!(t.sha256.len(), 64);
             assert!(t.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }

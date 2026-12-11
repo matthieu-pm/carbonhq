@@ -5,7 +5,9 @@ mod peer;
 
 mod session {
     pub struct Manager;
-    pub fn manager() -> &'static Manager { &Manager }
+    pub fn manager() -> &'static Manager {
+        &Manager
+    }
     impl Manager {
         pub async fn child_pid(&self, id: &str) -> Option<u32> {
             (id == "ours").then_some(std::process::id())
@@ -15,7 +17,10 @@ mod session {
 
 #[test]
 fn forwarded_requests_have_no_local_identity() {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     assert_eq!(runtime.block_on(peer::verified_session(Some("ours"))), None);
 }
 
@@ -23,7 +28,10 @@ fn forwarded_requests_have_no_local_identity() {
 #[test]
 fn another_server_cannot_replace_the_first_pipe_instance() {
     let listener = support::Listener::new();
-    assert_eq!(listener.duplicate_bind().unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        listener.duplicate_bind().unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
 }
 
 #[cfg(windows)]
@@ -37,22 +45,52 @@ fn native_cli_identity_is_kernel_reported_and_session_claims_are_checked() {
         let process = stream.client_process().unwrap();
         let pid = process.id();
         assert_ne!(pid, std::process::id());
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert_eq!(
+            peer::verified(
+                Some("other-agent"),
+                Some(std::process::id()),
+                Some(pid),
+                peer::parent_pid
+            ),
+            None
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         runtime.block_on(peer::with_process(process, async {
             assert_eq!(peer::caller_pid(), Some(pid));
-            assert_eq!(peer::verified_session(Some("ours")).await.as_deref(), Some("ours"));
+            assert_eq!(
+                peer::verified_session(Some("ours")).await.as_deref(),
+                Some("ours")
+            );
             assert_eq!(peer::verified_session(Some("someone-else")).await, None);
         }));
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).unwrap();
         let envelope: carbon_proto::Envelope = serde_json::from_str(&line).unwrap();
-        assert!(matches!(envelope.request, carbon_proto::Request::ListSessions(_)));
-        writeln!(stream, "{}", serde_json::json!({"status":"listed","sessions":[]})).unwrap();
+        assert!(matches!(
+            envelope.request,
+            carbon_proto::Request::ListSessions(_)
+        ));
+        writeln!(
+            stream,
+            "{}",
+            serde_json::json!({"status":"listed","sessions":[]})
+        )
+        .unwrap();
     });
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_carbon"))
-        .args(["session", "ls", "--json"]).env("CARBON_ENDPOINT", endpoint)
-        .env_remove("CARBON_HOME").output().unwrap();
+        .args(["session", "ls", "--json"])
+        .env("CARBON_ENDPOINT", endpoint)
+        .env_remove("CARBON_HOME")
+        .output()
+        .unwrap();
     server.join().unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "[]");
 }

@@ -1511,6 +1511,9 @@ pub(crate) fn describe(schedule: &Schedule) -> String {
 /// The server's own IANA zone, for a schedule given none. macOS and most Linux
 /// point `/etc/localtime` into the zoneinfo tree, which names it.
 pub(crate) fn local_timezone() -> String {
+    #[cfg(windows)]
+    let named = std::env::var("TZ").ok().filter(|zone| zone.parse::<Tz>().is_ok()).or_else(|| iana_time_zone::get_timezone().ok());
+    #[cfg(not(windows))]
     let named = std::fs::read_link("/etc/localtime")
         .ok()
         .and_then(|p| {

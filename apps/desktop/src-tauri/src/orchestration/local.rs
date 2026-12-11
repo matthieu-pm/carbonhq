@@ -22,11 +22,22 @@ impl Listener {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the socket has no parent directory"))?;
+            let dir = path.parent().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the socket has no parent directory",
+                )
+            })?;
             let mode = tokio::fs::metadata(dir).await?.permissions().mode() & 0o777;
             if mode & 0o077 != 0 {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    format!("{} is mode {mode:04o}; run `chmod 700 {}` and restart", dir.display(), dir.display())));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{} is mode {mode:04o}; run `chmod 700 {}` and restart",
+                        dir.display(),
+                        dir.display()
+                    ),
+                ));
             }
             let _ = tokio::fs::remove_file(path).await;
             let inner = tokio::net::UnixListener::bind(path)?;
@@ -34,16 +45,26 @@ impl Listener {
             Ok(Self { inner })
         }
         #[cfg(windows)]
-        { Ok(Self { next: create_pipe(path, true)?, path: path.to_owned() }) }
+        {
+            Ok(Self {
+                next: create_pipe(path, true)?,
+                path: path.to_owned(),
+            })
+        }
     }
 
     /// Keeps a listening Windows instance alive while a connected instance is handled.
     pub(super) async fn accept(&mut self) -> io::Result<Stream> {
         #[cfg(unix)]
-        { self.inner.accept().await.map(|(stream, _)| stream) }
+        {
+            self.inner.accept().await.map(|(stream, _)| stream)
+        }
         #[cfg(windows)]
         {
-            self.next.connect().await?;
+            if let Err(error) = self.next.connect().await {
+                self.next = create_pipe(&self.path, false)?;
+                return Err(error);
+            }
             let next = create_pipe(&self.path, false)?;
             Ok(std::mem::replace(&mut self.next, next))
         }

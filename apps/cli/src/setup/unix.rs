@@ -156,6 +156,7 @@ fn find(bin: &str) -> Option<PathBuf> {
         .find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
+/// Installs selected native tools and starts this machine's server.
 pub fn setup(args: Install) -> Result<(), String> {
     let all = tools();
     if let Some(bad) = args.tools.iter().find(|n| !all.iter().any(|t| t.id == *n)) {
@@ -388,6 +389,7 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// Replaces the CLI with the server so its console and signals stay intact.
 pub fn serve(args: Run) -> Result<(), String> {
     may_serve()?;
     let bin = beside("carbon-serve")?;
@@ -409,6 +411,7 @@ fn beside(name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// Uses the platform's user service manager for background server commands.
 pub fn service(command: ServiceCommand) -> Result<(), String> {
     if MAC {
         return agent_service(command);

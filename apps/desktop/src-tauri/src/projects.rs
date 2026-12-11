@@ -642,7 +642,10 @@ fn repo_name(slug: &str) -> Option<&str> {
 /// gh and git said, the sentence the reader would have seen in a terminal.
 async fn clone(slug: &str, dir: &Path, sink: &Sink) -> Result<(), String> {
     let bin = binpath::gh().await.ok_or(github::NO_CLI)?;
-    let mut child = Command::new(bin)
+    let mut command = Command::new(bin);
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut child = command
         .args(["repo", "clone", slug])
         .arg(dir)
         // git writes progress to a terminal alone unless asked.

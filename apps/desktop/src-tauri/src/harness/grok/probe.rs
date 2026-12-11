@@ -84,6 +84,11 @@ pub async fn initialize(cwd: Option<&str>) -> Result<Value> {
 
     // Taken before the ask, so nothing it does borrows the child and the kill
     // below has one exit path to sit on.
+    #[cfg(windows)]
+    let _process_tree = crate::local_servers::ProcessTree::new(
+        child.id().context("the probe has already exited")?,
+    ).context("couldn't own the probe process tree")?;
+
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
 

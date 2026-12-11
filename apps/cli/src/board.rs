@@ -478,7 +478,11 @@ mod tests {
         };
         assert!(refused(vec![at("shot.png"); 11]).contains("holds 10 files"));
         assert_eq!(refused(vec![at("shot.png"), at("missing.png")]), format!("No file at {}.", at("missing.png")));
-        assert!(refused(vec![at("shot.png"), at("locked.png")]).starts_with(&format!("Can't read {}", at("locked.png"))));
+        let denied = refused(vec![at("shot.png"), at("locked.png")]);
+        #[cfg(unix)]
+        assert!(denied.starts_with(&format!("Can't read {}", at("locked.png"))));
+        #[cfg(windows)]
+        assert!(denied.starts_with(&format!("Can't read {}", at("locked.png"))) || denied == format!("No file at {}.", at("locked.png")));
         assert!(refused(vec![at(".env")]).contains("starts with a dot"));
         assert!(refused(vec![dir.to_string_lossy().into_owned()]).contains("a folder"));
         std::fs::File::create(at("huge.mp4")).unwrap().set_len(FILE_MAX + 1).unwrap();
@@ -506,9 +510,19 @@ mod tests {
             write(home.join(format!("browser/shots/{}-1.png", &s[..8])));
         }
         #[cfg(unix)]
-        let linked = std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).is_ok();
+        let linked = {
+            std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).unwrap();
+            true
+        };
         #[cfg(windows)]
-        let linked = std::os::windows::fs::symlink_file(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).is_ok();
+        let linked = match std::os::windows::fs::symlink_file(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")) {
+            Ok(()) => true,
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                eprintln!("Symlink fixture requires Windows Developer Mode or the create-symlink privilege.");
+                false
+            }
+            Err(error) => panic!("could not create the symlink fixture: {error}"),
+        };
         // What the server answers for Atom a's chat, session OWN.
         let scope = Scope::read(&json!({
             "carbon": [home],

@@ -2,7 +2,7 @@ import type { AgentEvent, SessionIndexItem } from "@/types/events";
 
 export type Row = SessionIndexItem & { server: string };
 export type Ask = { server: string; event: AgentEvent };
-export type Live = { asks: AgentEvent[]; tasks?: AgentEvent[] };
+export type Live = { asks: AgentEvent[]; tasks?: AgentEvent[]; secrets?: { sessionId: string; state: string }[] };
 
 export const rowKey = (server: string, id: string) => `${server}/${id}`;
 export const askKey = ({ server, event }: Ask) => `${rowKey(server, event.sessionId)}/${"requestId" in event.payload ? event.payload.requestId : event.id}`;

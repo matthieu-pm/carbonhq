@@ -3,8 +3,8 @@ import { invoke, listen, noteSession } from "@/lib/transport";
 import type { AgentEvent, SessionIndexItem, SessionSnapshot, SessionStatusEvent, SessionTitleEvent } from "@/types/events";
 import { mergeEvents, replaceLive, rowKey, updateAsks, type Ask, type Live, type Row } from "./state";
 
-type State = { rows: Row[]; asks: Ask[]; events: AgentEvent[]; preview: string; olderBefore: number | null; error: string };
-let state: State = { rows: [], asks: [], events: [], preview: "", olderBefore: null, error: "" };
+type State = { rows: Row[]; asks: Ask[]; secrets: string[]; events: AgentEvent[]; preview: string; olderBefore: number | null; error: string };
+let state: State = { rows: [], asks: [], secrets: [], events: [], preview: "", olderBefore: null, error: "" };
 let viewing: string | null = null;
 let started: Promise<unknown> | null = null;
 const listeners = new Set<() => void>();
@@ -12,11 +12,17 @@ const revisions = new Map<string, number>();
 const buffers = new Map<string, AgentEvent[]>();
 const previews = new Map<string, string>();
 const tasks = new Map<string, number>();
+const secrets = new Map<string, string[]>();
 let frame = 0;
 
 function publish(next: Partial<State>) {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
+}
+
+function replaceSecrets(server: string, live: Live) {
+  secrets.set(server, [...new Set((live.secrets ?? []).filter(request => request.state === "pending" || request.state === "running").map(request => request.sessionId))]);
+  publish({ secrets: [...secrets.values()].flat() });
 }
 
 function agent(server: string, event: AgentEvent) {
@@ -68,7 +74,13 @@ async function start() {
       }
       publish({ rows: state.rows.map(row => rowKey(row.server, row.sessionId) === key ? { ...row, status: payload.status } : row) });
     }),
+    listen<{ sessionId: string; requests: { state: string }[] }>("secret_requests_changed", ({ server, payload }) => {
+      const current = secrets.get(server) ?? [];
+      secrets.set(server, [...current.filter(id => id !== payload.sessionId), ...(payload.requests.some(request => request.state === "pending" || request.state === "running") ? [payload.sessionId] : [])]);
+      publish({ secrets: [...secrets.values()].flat() });
+    }),
     listen<Live>("live_state", ({ server, payload }) => {
+      replaceSecrets(server, payload);
       for (const [key] of tasks) if (key.startsWith(`${server}/`)) tasks.delete(key);
       for (const event of payload.tasks ?? []) {
         if (event.payload.type === "background_tasks_changed") tasks.set(rowKey(server, event.sessionId), event.payload.tasks.length);
@@ -97,6 +109,7 @@ export async function refresh(server: string) {
       invoke<Live>("live_state", {}, server),
     ]);
     for (const row of rows) noteSession(row.sessionId, server);
+    replaceSecrets(server, live);
     let asks = replaceLive(state.asks, server, live);
     for (const event of buffered) asks = updateAsks(asks, server, event);
     // Keep rows changed during the read; the next refresh will pick up removals.

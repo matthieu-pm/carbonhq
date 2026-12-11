@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAbsolutePath, pathBasename } from "./paths";
+import { isAbsolutePath, pathBasename, relativePath } from "./paths";
 
 describe("machine paths", () => {
   it.each([String.raw`C:\work\été.ts`, "D:/work/été.ts", String.raw`\\nas\share\été.ts`, "/work/été.ts"])
@@ -10,8 +10,19 @@ describe("machine paths", () => {
 
   it("reads the basename of a remote Windows key", () => {
     const path = String.raw`C:\work\été.ts`;
-    expect(pathBasename(`carbon://pc/${encodeURIComponent(path)}`)).toBe("été.ts");
+    expect(pathBasename(`carbon-windows://pc/${encodeURIComponent(path)}`)).toBe("été.ts");
     expect(isAbsolutePath("C:relative.ts")).toBe(false);
     expect(isAbsolutePath("https://example.com/file.ts")).toBe(false);
+  });
+
+  it("compares Windows folder boundaries and case without merging machines", () => {
+    expect(relativePath(String.raw`c:\Work\src\a.ts`, "C:/work")).toBe("src/a.ts");
+    expect(relativePath(String.raw`C:\work2\a.ts`, String.raw`C:\work`)).toBeNull();
+    expect(relativePath(String.raw`\\nas\share\src\a.ts`, String.raw`\\NAS\share`)).toBe("src/a.ts");
+    const cwd = `carbon-windows://win/${encodeURIComponent(String.raw`C:\work`)}`;
+    const child = `carbon-windows://win/${encodeURIComponent(String.raw`C:\work\src\a.ts`)}`;
+    expect(relativePath(child, cwd)).toBe("src/a.ts");
+    expect(relativePath(child.replace("//win/", "//other/"), cwd)).toBeNull();
+    expect(relativePath("/Work/a.ts", "/work")).toBeNull();
   });
 });

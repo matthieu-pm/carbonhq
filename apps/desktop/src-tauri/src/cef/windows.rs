@@ -3,32 +3,39 @@
 use super::*;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
-    SetWindowRgn, RGN_DIFF, RGN_OR,
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_OR,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, IsChild, IsWindowVisible, SetWindowPos, ShowWindow,
-    HWND_TOP, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, WS_VISIBLE,
+    DestroyWindow, GetClientRect, IsChild, IsWindowVisible, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE,
+    SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_VISIBLE,
 };
 
 pub(super) fn paths() -> Option<Paths> {
     let bundle = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    if !bundle.join("libcef.dll").is_file() || !bundle.join("carbon-helper.exe").is_file() {
+    if !bundle.join("carbon-helper.exe").is_file() {
         return None;
     }
-    Some(Paths { framework: bundle.clone(), helpers: bundle.clone(), bundle })
+    Some(Paths {
+        framework: crate::chromium::installed_framework()?,
+        helpers: bundle.clone(),
+        bundle,
+    })
 }
 
 pub(super) fn dev_framework() -> Option<PathBuf> {
-    paths().map(|p| p.framework)
+    None
 }
 
-/// The Windows import library loads CEF before main; the installer supplies its matching runtime.
+/// Delay-loaded imports let the app open and repair Chromium before mapping the DLL.
 pub(super) fn start() -> Option<bool> {
     let app = APP.get()?;
     let paths = paths()?;
     let mut loaded = crate::chromium::load_guard();
+    if let Err(error) = super::windows_loader::load(&paths.framework) {
+        eprintln!("cef: could not load {}: {error}", paths.framework.display());
+        return Some(false);
+    }
     *loaded = true;
     drop(loaded);
     let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
@@ -44,22 +51,33 @@ pub(super) fn start() -> Option<bool> {
         ..Default::default()
     };
     let mut cef_app = CarbonApp::new();
-    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut cef_app), std::ptr::null_mut()) != 1 {
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut cef_app),
+        std::ptr::null_mut(),
+    ) != 1
+    {
         eprintln!("cef: initialize failed");
         return Some(false);
     }
     start_pump(app.clone());
     let sweeper = app.clone();
-    std::thread::Builder::new().name("cef-sweep".into()).spawn(move || loop {
-        std::thread::sleep(SWEEP_EVERY);
-        let _ = sweeper.run_on_main_thread(sweep);
-    }).expect("cef sweep thread");
+    std::thread::Builder::new()
+        .name("cef-sweep".into())
+        .spawn(move || loop {
+            std::thread::sleep(SWEEP_EVERY);
+            let _ = sweeper.run_on_main_thread(sweep);
+        })
+        .expect("cef sweep thread");
     Some(true)
 }
 
 fn scale() -> f64 {
-    APP.get().and_then(|app| app.get_webview_window("main"))
-        .and_then(|window| window.scale_factor().ok()).unwrap_or(1.0)
+    APP.get()
+        .and_then(|app| app.get_webview_window("main"))
+        .and_then(|window| window.scale_factor().ok())
+        .unwrap_or(1.0)
 }
 
 fn pixel(value: f64, scale: f64) -> i32 {
@@ -71,10 +89,22 @@ pub(super) fn child_window_info() -> Result<WindowInfo, String> {
     let window = app.get_webview_window("main").ok_or("no main window")?;
     let parent = window.hwnd().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let bounds = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| Rect {
-        x: pixel(l.x, scale), y: pixel(l.y, scale),
-        width: pixel(l.width, scale).max(1), height: pixel(l.height, scale).max(1),
-    }).unwrap_or(Rect { x: 0, y: 0, width: 800, height: 600 });
+    let bounds = LAYOUT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(_, l)| Rect {
+            x: pixel(l.x, scale),
+            y: pixel(l.y, scale),
+            width: pixel(l.width, scale).max(1),
+            height: pixel(l.height, scale).max(1),
+        })
+        .unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        });
     let mut info = WindowInfo::default().set_as_child(sys::HWND(parent.0.cast()), &bounds);
     info.style &= !WS_VISIBLE;
     info.runtime_style = RuntimeStyle::ALLOY;
@@ -91,7 +121,9 @@ fn holds_focus(view: HWND) -> bool {
 }
 
 fn refocus_webview(view: HWND) {
-    if !holds_focus(view) { return; }
+    if !holds_focus(view) {
+        return;
+    }
     if let Some(window) = APP.get().and_then(|app| app.get_webview_window("main")) {
         let webview: &tauri::Webview = window.as_ref();
         let _ = webview.set_focus();
@@ -99,17 +131,30 @@ fn refocus_webview(view: HWND) {
 }
 
 pub(super) fn browser_holds_focus(session: &str) -> bool {
-    let views: Vec<usize> = TABS.lock().unwrap().iter()
-        .filter(|t| t.session == session && t.view != 0).map(|t| t.view).collect();
+    let views: Vec<usize> = TABS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.session == session && t.view != 0)
+        .map(|t| t.view)
+        .collect();
     views.into_iter().any(|view| holds_focus(view as HWND))
 }
 
 pub(super) fn apply_layout() {
     let shown = shown_tab();
-    if let Some(id) = shown { touch(id); wake(id); }
+    if let Some(id) = shown {
+        touch(id);
+        wake(id);
+    }
     let layout = LAYOUT.lock().unwrap().as_ref().map(|(_, l)| l.clone());
-    let views: Vec<(i32, usize, Browser)> = TABS.lock().unwrap().iter()
-        .filter(|t| t.view != 0).filter_map(|t| Some((t.id, t.view, t.browser.clone()?))).collect();
+    let views: Vec<(i32, usize, Browser)> = TABS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.view != 0)
+        .filter_map(|t| Some((t.id, t.view, t.browser.clone()?)))
+        .collect();
     let warm: Vec<i32> = {
         let mut warm = WARM.lock().unwrap();
         warm.retain(|w| views.iter().any(|(id, ..)| id == w));
@@ -127,29 +172,46 @@ pub(super) fn apply_layout() {
         if show {
             if let Some(layout) = layout.as_ref() {
                 unsafe {
-                    SetWindowPos(view, HWND_TOP, pixel(layout.x, scale), pixel(layout.y, scale),
-                        pixel(layout.width, scale).max(1), pixel(layout.height, scale).max(1), SWP_NOACTIVATE);
+                    SetWindowPos(
+                        view,
+                        HWND_TOP,
+                        pixel(layout.x, scale),
+                        pixel(layout.y, scale),
+                        pixel(layout.width, scale).max(1),
+                        pixel(layout.height, scale).max(1),
+                        SWP_NOACTIVATE,
+                    );
                 }
                 cut_hole(view, layout, scale);
             }
-            unsafe { ShowWindow(view, SW_SHOWNOACTIVATE); }
+            unsafe {
+                ShowWindow(view, SW_SHOWNOACTIVATE);
+            }
         } else {
             refocus_webview(view);
             let parked = automation::parked(id);
             if parked.is_some() || warm.contains(&id) {
                 let mut rect = RECT::default();
-                unsafe { GetClientRect(view, &mut rect); SetWindowRgn(view, std::ptr::null_mut(), 0); }
-                let (w, h) = parked.map(|(w,h)| (pixel(w as f64, scale), pixel(h as f64, scale)))
+                unsafe {
+                    GetClientRect(view, &mut rect);
+                    SetWindowRgn(view, std::ptr::null_mut(), 0);
+                }
+                let (w, h) = parked
+                    .map(|(w, h)| (pixel(w as f64, scale), pixel(h as f64, scale)))
                     .unwrap_or(((rect.right - rect.left).max(1), (rect.bottom - rect.top).max(1)));
                 unsafe {
                     SetWindowPos(view, HWND_TOP, -20000, 0, w.max(1), h.max(1), SWP_NOACTIVATE);
                     ShowWindow(view, SW_SHOWNOACTIVATE);
                 }
             } else {
-                unsafe { ShowWindow(view, SW_HIDE); }
+                unsafe {
+                    ShowWindow(view, SW_HIDE);
+                }
             }
         }
-        if let Some(host) = browser.host() { host.notify_move_or_resize_started(); }
+        if let Some(host) = browser.host() {
+            host.notify_move_or_resize_started();
+        }
     }
 }
 
@@ -160,29 +222,54 @@ fn cut_hole(view: HWND, layout: &Layout, scale: f64) {
     let radius = pixel(8.0, scale).max(1);
     unsafe {
         let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
-        if region.is_null() { return; }
+        if region.is_null() {
+            return;
+        }
         let top = CreateRectRgn(0, 0, width, radius);
-        if !top.is_null() { CombineRgn(region, region, top, RGN_OR); DeleteObject(top); }
+        if !top.is_null() {
+            CombineRgn(region, region, top, RGN_OR);
+            DeleteObject(top);
+        }
         let subtract = |x: f64, y: f64, w: f64, h: f64, r: f64, ellipse: bool| {
             let (x, y) = (pixel(x - layout.x, scale), pixel(y - layout.y, scale));
             let (right, bottom) = (x.saturating_add(pixel(w, scale)), y.saturating_add(pixel(h, scale)));
             let radius = pixel(r, scale).max(0).saturating_mul(2);
-            let shape = if ellipse { CreateEllipticRgn(x, y, right, bottom) }
-                else { CreateRoundRectRgn(x, y, right, bottom, radius, radius) };
-            if !shape.is_null() { CombineRgn(region, region, shape, RGN_DIFF); DeleteObject(shape); }
+            let shape = if ellipse {
+                CreateEllipticRgn(x, y, right, bottom)
+            } else {
+                CreateRoundRectRgn(x, y, right, bottom, radius, radius)
+            };
+            if !shape.is_null() {
+                CombineRgn(region, region, shape, RGN_DIFF);
+                DeleteObject(shape);
+            }
         };
         if let Some(hole) = layout.hole {
             subtract(hole.x, hole.y, hole.width, hole.height, hole.radius, false);
-            if let Some(orb) = hole.orb { subtract(orb.x, orb.y, orb.diameter, orb.diameter, 0.0, true); }
+            if let Some(orb) = hole.orb {
+                subtract(orb.x, orb.y, orb.diameter, orb.diameter, 0.0, true);
+            }
         }
-        for cut in &layout.cuts { subtract(cut.x, cut.y, cut.width, cut.height, cut.radius, false); }
-        if SetWindowRgn(view, region, 1) == 0 { DeleteObject(region); }
+        for cut in &layout.cuts {
+            subtract(cut.x, cut.y, cut.width, cut.height, cut.radius, false);
+        }
+        if SetWindowRgn(view, region, 1) == 0 {
+            DeleteObject(region);
+        }
     }
 }
 
 pub(super) fn reveal(id: i32) {
-    let view = TABS.lock().unwrap().iter().find(|t| t.id == id).map(|t| t.view).unwrap_or(0) as HWND;
-    if view.is_null() || unsafe { IsWindowVisible(view) != 0 } { return; }
+    let view = TABS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|t| t.id == id)
+        .map(|t| t.view)
+        .unwrap_or(0) as HWND;
+    if view.is_null() || unsafe { IsWindowVisible(view) != 0 } {
+        return;
+    }
     unsafe {
         SetWindowPos(view, HWND_TOP, -20000, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE);
         SetWindowRgn(view, std::ptr::null_mut(), 0);
@@ -196,7 +283,9 @@ pub(super) fn close_view(tab: i32, browser: Option<&mut Browser>) -> i32 {
         downloads::close_after_downloads(tab, move || {
             let view = view as HWND;
             refocus_webview(view);
-            unsafe { DestroyWindow(view); }
+            unsafe {
+                DestroyWindow(view);
+            }
         });
     }
     1

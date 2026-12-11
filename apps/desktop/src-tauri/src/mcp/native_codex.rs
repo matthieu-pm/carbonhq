@@ -773,21 +773,32 @@ impl Drop for Logout {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    async fn write_fixture(root: &Path, source: &str) -> std::path::PathBuf {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let executable = root.join("codex-fixture");
+            tokio::fs::write(&executable, source).await.unwrap();
+            tokio::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+            executable
+        }
+        #[cfg(windows)]
+        {
+            tokio::fs::write(root.join("codex-fixture.py"), source).await.unwrap();
+            let executable = root.join("codex-fixture.cmd");
+            tokio::fs::write(&executable, b"@python.exe \"%~dp0codex-fixture.py\" %*\r\n").await.unwrap();
+            executable
+        }
+    }
+
     async fn fixture() -> (Arc<Connection>, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("carbon-native-mcp-{}", uuid::Uuid::new_v4()));
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let executable = root.join("codex-fixture");
-        tokio::fs::write(&executable, include_str!("fixtures/codex.py"))
-            .await
-            .unwrap();
-        tokio::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-            .await
-            .unwrap();
+        let executable = write_fixture(&root, include_str!("fixtures/codex.py")).await;
         let definition = super::super::tests::stdio();
         let mut definition = definition;
         definition.server.url = Some(format!(
@@ -1023,8 +1034,7 @@ mod tests {
         let (first, root) = fixture().await;
         let marker = root.join("starting");
         let source=include_str!("fixtures/codex.py").replace("if method == \"initialize\":", &format!("if method == \"initialize\":\n        import pathlib, time\n        pathlib.Path({:?}).touch()\n        time.sleep(0.3)",marker.to_str().unwrap()));
-        let executable = root.join("codex-fixture");
-        tokio::fs::write(&executable, source).await.unwrap();
+        let executable = write_fixture(&root, &source).await;
         let mut definition = super::super::tests::stdio();
         definition.server.url = Some(first.resource.clone());
         let cwd = root.to_str().unwrap().to_string();

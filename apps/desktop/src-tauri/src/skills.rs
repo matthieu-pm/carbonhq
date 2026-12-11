@@ -218,17 +218,19 @@ fn partner(root: &Path) -> Option<PathBuf> {
 /// leaves them. Worked out between the *resolved* folders, since a link's
 /// target is read from where the link physically sits: with `.agents/skills`
 /// itself a link into a dotfiles repo, `../../.claude/skills/x` dangles.
-#[cfg(unix)]
 fn link_target(folder: &Path, dir: &Path) -> Result<PathBuf> {
     let from = std::fs::canonicalize(folder)
         .with_context(|| format!("couldn't resolve {}", folder.display()))?;
-    let to =
-        std::fs::canonicalize(dir).with_context(|| format!("couldn't resolve {}", dir.display()))?;
+    let to = std::fs::canonicalize(dir)
+        .with_context(|| format!("couldn't resolve {}", dir.display()))?;
     let common = from
         .components()
         .zip(to.components())
         .take_while(|(a, b)| a == b)
         .count();
+    if common == 0 {
+        return Ok(to);
+    }
     let mut rel: PathBuf = from.components().skip(common).map(|_| "..").collect();
     rel.extend(to.components().skip(common));
     Ok(rel)
@@ -241,9 +243,14 @@ fn make_link(link: &Path, dir: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow!("{} has no folder", link.display()))?;
     #[cfg(unix)]
-    let linked = link_target(folder, dir).and_then(|target| Ok(std::os::unix::fs::symlink(&target, link)?));
+    let linked =
+        link_target(folder, dir).and_then(|target| Ok(std::os::unix::fs::symlink(&target, link)?));
     #[cfg(windows)]
-    let linked = crate::store::windows_files::junction(link, dir).map_err(anyhow::Error::from);
+    let linked = link_target(folder, dir).and_then(|target| {
+        std::os::windows::fs::symlink_dir(target, link)
+            .or_else(|_| crate::store::windows_files::junction(link, dir))
+            .map_err(anyhow::Error::from)
+    });
     linked.with_context(|| format!("couldn't link the skill into {}", folder.display()))?;
     if std::fs::canonicalize(link).ok() != std::fs::canonicalize(dir).ok() {
         let _ = remove_link(link);
@@ -252,6 +259,11 @@ fn make_link(link: &Path, dir: &Path) -> Result<()> {
             link.display(),
             dir.display()
         );
+    }
+    #[cfg(windows)]
+    if let Err(error) = record_link(link, Some(dir)) {
+        let _ = remove_link(link);
+        return Err(error);
     }
     Ok(())
 }
@@ -267,16 +279,25 @@ fn relink(at: &Path, dir: &Path) -> Result<()> {
     let result = (|| {
         let backup = at.with_file_name(format!(".{name}.carbon-old-{}", uuid::Uuid::now_v7()));
         let had_old = match std::fs::symlink_metadata(at) {
-            Ok(meta) if crate::store::is_link(&meta) => { std::fs::rename(at, &backup)?; true }
+            Ok(meta) if crate::store::is_link(&meta) => {
+                std::fs::rename(at, &backup)?;
+                true
+            }
             Ok(_) => return Err(std::io::Error::other("Only a skill link may be replaced")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
             Err(e) => return Err(e),
         };
         if let Err(error) = std::fs::rename(&staged, at) {
-            if had_old { std::fs::rename(&backup, at)?; }
+            if had_old {
+                std::fs::rename(&backup, at)?;
+            }
             return Err(error);
         }
-        if had_old { remove_link(&backup)?; }
+        if had_old {
+            remove_link(&backup)?;
+        }
+        record_link(at, Some(dir)).map_err(std::io::Error::other)?;
+        record_link(&staged, None).map_err(std::io::Error::other)?;
         Ok(())
     })();
     result.map_err(|err| {
@@ -290,44 +311,117 @@ fn remove_link(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if path.symlink_metadata()?.file_attributes() & 0x10 != 0 { return std::fs::remove_dir(path); }
+        let meta = path.symlink_metadata()?;
+        if meta.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY
+            != 0
+        {
+            std::fs::remove_dir(path)?;
+        } else {
+            std::fs::remove_file(path)?;
+        }
+        record_link(path, None).map_err(std::io::Error::other)?;
+        Ok(())
     }
-    std::fs::remove_file(path)
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(path)
+    }
 }
 
-/// A moved checkout leaves absolute junction targets behind; repair only links into its paired folder.
 #[cfg(windows)]
-fn repair_shared_links(root: &Path) -> Result<()> {
-    let Some(other) = partner(root) else { return Ok(()) };
-    let Some(suffix) = EVERYONE.iter().find(|suffix| other.ends_with(suffix)) else { return Ok(()) };
-    let entries = match std::fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+const LINK_RECORDS: &str = ".carbon-shared-skills.json";
+
+/// Keep relative targets beside Windows junctions so moving or copying a checkout cannot edit the old one.
+#[cfg(windows)]
+fn record_link(link: &Path, target: Option<&Path>) -> Result<()> {
+    let Some(folder) = link.parent().filter(|folder| partner(folder).is_some()) else {
+        return Ok(());
+    };
+    let name = link
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("Invalid shared skill name")?;
+    let path = folder.join(LINK_RECORDS);
+    let mut records: std::collections::BTreeMap<String, PathBuf> = match std::fs::read(&path) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).context("Could not read shared skill link records")?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(error) => return Err(error.into()),
     };
-    for entry in entries {
-        let path = entry?.path();
-        if path.exists() || !path.symlink_metadata().is_ok_and(|meta| crate::store::is_link(&meta)) { continue; }
-        let target = std::fs::read_link(&path)?;
-        if !target.parent().is_some_and(|parent| parent.ends_with(suffix)) { continue; }
-        let Some(name) = target.file_name() else { continue };
-        let candidate = other.join(name);
-        if candidate.join("SKILL.md").is_file() && candidate.symlink_metadata().is_ok_and(|meta| !crate::store::is_link(&meta)) {
+    let changed = match target {
+        Some(target) => {
+            let target = link_target(folder, target)?;
+            if records.get(name) == Some(&target) {
+                false
+            } else {
+                records.insert(name.to_owned(), target);
+                true
+            }
+        }
+        None => records.remove(name).is_some(),
+    };
+    if changed {
+        if records.is_empty() {
+            std::fs::remove_file(path)?;
+        } else {
+            crate::store::write_private_atomic(&path, &serde_json::to_vec(&records)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// Repair Carbon-owned junctions before an agent can follow a copied checkout back to its source.
+#[cfg(windows)]
+fn repair_shared_links(root: &Path) -> Result<()> {
+    let records: std::collections::BTreeMap<String, PathBuf> =
+        match std::fs::read(root.join(LINK_RECORDS)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .context("Could not read shared skill link records")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+    let physical = std::fs::canonicalize(root)?;
+    for (name, target) in records {
+        if name.is_empty()
+            || name.starts_with('.')
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
+            continue;
+        }
+        let path = root.join(name);
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|meta| crate::store::is_link(&meta))
+        {
+            continue;
+        }
+        let candidate = physical.join(target);
+        if candidate.join("SKILL.md").is_file()
+            && std::fs::canonicalize(&path).ok() != std::fs::canonicalize(&candidate).ok()
+        {
             relink(&path, &candidate)?;
         }
     }
     Ok(())
 }
 
+/// Serialize rediscovery with skill writers so it cannot race a rename.
 #[cfg(windows)]
 async fn repair_roots(roots: Vec<PathBuf>) -> Result<()> {
     let _guard = WRITE_LOCK.lock().await;
-    let _across = crate::store::lock_across_processes("agent-skills").await
+    let _across = crate::store::lock_across_processes("agent-skills")
+        .await
         .context("Could not lock shared skill links for repair")?;
     tokio::task::spawn_blocking(move || {
-        for root in roots { repair_shared_links(&root)?; }
+        for root in roots {
+            repair_shared_links(&root)?;
+        }
         Ok::<_, anyhow::Error>(())
-    }).await??;
+    })
+    .await??;
     Ok(())
 }
 
@@ -1616,6 +1710,26 @@ mod tests {
         std::fs::remove_dir_all(moved).unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn copied_junctions_retarget_without_touching_the_original_project() {
+        let base = test_dir();
+        let original = skill_in(&base, ".claude/skills", "review");
+        let original_link = link_into_partner(&original).unwrap();
+        let copied = base.with_file_name(format!("copied-{}", uuid::Uuid::now_v7()));
+        let target = skill_in(&copied, ".claude/skills", "review");
+        let folder = copied.join(".agents/skills");
+        std::fs::create_dir_all(&folder).unwrap();
+        let link = folder.join("review");
+        crate::store::windows_files::junction(&link, &original).unwrap();
+        std::fs::copy(base.join(".agents/skills").join(LINK_RECORDS), folder.join(LINK_RECORDS)).unwrap();
+        repair_shared_links(&folder).unwrap();
+        assert_eq!(std::fs::canonicalize(&link).unwrap(), std::fs::canonicalize(&target).unwrap());
+        assert_eq!(std::fs::canonicalize(&original_link).unwrap(), std::fs::canonicalize(&original).unwrap());
+        std::fs::remove_dir_all(copied).unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
     fn assert_link_target(link: &Path, relative: &Path) {
         #[cfg(unix)]
         assert_eq!(std::fs::read_link(link).unwrap(), relative);
@@ -1699,6 +1813,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with('.'))
             .collect();
         names.sort();
         names

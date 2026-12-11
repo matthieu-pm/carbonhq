@@ -413,7 +413,7 @@ fn restart_now() {
 /// whatever is left is killed off the process table, walked *before* the
 /// agents went, so their reparented children are still named — and never off
 /// the session map alone, whose locks a stuck send can hold forever.
-async fn shut_down(code: i32) -> ! {
+pub(crate) async fn shut_down(code: i32) -> ! {
     crate::session::hold_sends();
     #[cfg(feature = "desktop")]
     crate::remote_access::stop_on_exit();

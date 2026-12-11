@@ -10,8 +10,9 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::Command,
 };
+#[cfg(test)]
+use tokio::process::Command;
 use zeroize::Zeroize;
 
 const TTL: i64 = 10 * 60 * 1000;

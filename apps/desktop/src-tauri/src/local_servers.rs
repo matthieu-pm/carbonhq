@@ -131,12 +131,15 @@ pub(crate) fn kill_pid(pid: u32) {
         return;
     }
     #[cfg(unix)]
-    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL); }
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    }
     #[cfg(windows)]
     windows::kill_pid(pid);
 }
 
 /// Keeps a command's descendants owned even after its original process exits.
+#[derive(Debug)]
 pub(crate) struct ProcessTree {
     pid: Option<u32>,
     #[cfg(windows)]
@@ -169,7 +172,9 @@ impl Drop for ProcessTree {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL); }
+            unsafe {
+                libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+            }
         }
     }
 }
@@ -243,7 +248,9 @@ fn listening() -> Vec<(u32, String, u16)> {
 
 #[cfg(windows)]
 fn cwd_of(pids: Vec<u32>) -> HashMap<u32, PathBuf> {
-    pids.into_iter().filter_map(|pid| Some((pid, windows::cwd(pid)?))).collect()
+    pids.into_iter()
+        .filter_map(|pid| Some((pid, windows::cwd(pid)?)))
+        .collect()
 }
 
 /// Windows includes PowerShell even on a machine without developer tools.
@@ -260,7 +267,13 @@ pub(crate) fn powershell(script: &str) -> tokio::process::Command {
     let script = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); {script}");
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut command = crate::binpath::command(windows_shell());
-    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+    command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+        ])
         .arg(base64::engine::general_purpose::STANDARD.encode(bytes));
     command
 }
@@ -274,15 +287,39 @@ pub(crate) fn descendants(root: u32) -> HashSet<u32> {
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use std::{ffi::c_void, io, mem::{size_of, zeroed}, os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle}};
+    use std::{
+        ffi::c_void,
+        io,
+        mem::{size_of, zeroed},
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    };
     use windows_sys::Win32::{
-        Foundation::{FILETIME, HANDLE, INVALID_HANDLE_VALUE, ERROR_INSUFFICIENT_BUFFER},
-        NetworkManagement::IpHelper::{GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCP6ROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER},
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE, INVALID_HANDLE_VALUE},
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+            TCP_TABLE_OWNER_PID_LISTENER,
+        },
         Networking::WinSock::{AF_INET, AF_INET6},
         System::{
-            Diagnostics::{Debug::ReadProcessMemory, ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS}},
-            JobObjects::{AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE},
-            Threading::{GetProcessTimes, GetExitCodeProcess, IsProcessInJob, OpenProcess, TerminateProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE, PROCESS_VM_READ},
+            Diagnostics::{
+                Debug::ReadProcessMemory,
+                ToolHelp::{
+                    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                    TH32CS_SNAPPROCESS,
+                },
+            },
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+                JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+                QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            },
+            Threading::{
+                GetExitCodeProcess, GetProcessTimes, OpenProcess, TerminateProcess,
+                PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+                PROCESS_TERMINATE, PROCESS_VM_READ,
+            },
         },
     };
 
@@ -296,21 +333,32 @@ mod windows {
     }
 
     fn processes() -> Vec<(u32, u32, String)> {
-        let Ok(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
+        let Ok(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+            return Vec::new();
+        };
         let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
         let mut rows = Vec::new();
         let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
         while more != 0 {
-            let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-            rows.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(&entry.szExeFile[..end])));
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            rows.push((
+                entry.th32ProcessID,
+                entry.th32ParentProcessID,
+                String::from_utf16_lossy(&entry.szExeFile[..end]),
+            ));
             more = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
         }
         rows
     }
 
     fn created(pid: u32) -> Option<u64> {
-        let process = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }).ok()?;
+        let process =
+            owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }).ok()?;
         let mut times: [FILETIME; 4] = unsafe { zeroed() };
         let [start, exit, kernel, user] = &mut times;
         if unsafe { GetProcessTimes(process.as_raw_handle(), start, exit, kernel, user) } == 0 {
@@ -322,7 +370,9 @@ mod windows {
     pub(super) fn descendants(root: u32) -> HashSet<u32> {
         let rows = processes();
         let mut found = HashSet::from([root]);
-        let Some(started) = created(root) else { return found };
+        let Some(started) = created(root) else {
+            return found;
+        };
         let mut stack = vec![(root, started)];
         while let Some((parent, since)) = stack.pop() {
             for &(pid, ppid, _) in &rows {
@@ -339,22 +389,34 @@ mod windows {
 
     #[cfg(test)]
     pub(super) fn running(pid: u32) -> bool {
-        let Ok(process) = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) else { return false };
+        let Ok(process) = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
+        else {
+            return false;
+        };
         let mut exit = 0;
         unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit) != 0 && exit == 259 }
     }
 
     pub(super) fn kill_pid(pid: u32) {
         if let Ok(process) = owned(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) }) {
-            unsafe { TerminateProcess(process.as_raw_handle(), 1); }
+            unsafe {
+                TerminateProcess(process.as_raw_handle(), 1);
+            }
         }
     }
 
-    pub(super) struct Job(OwnedHandle);
+    #[derive(Debug)]
+    pub(super) struct Job {
+        handle: OwnedHandle,
+        armed: bool,
+    }
 
     impl Job {
         pub(super) fn new(pid: u32) -> io::Result<Self> {
-            let job = Self(owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?);
+            let job = Self {
+                handle: owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?,
+                armed: true,
+            };
             job.limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
             // Include children already started between spawn and job assignment.
             // New children inherit the job once the root has been assigned.
@@ -366,17 +428,40 @@ mod windows {
         }
 
         fn assign(&self, pid: u32) -> io::Result<()> {
-            let process = match owned(unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) {
+            let process = match owned(unsafe {
+                OpenProcess(
+                    PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    pid,
+                )
+            }) {
                 Ok(process) => process,
                 Err(error) if error.raw_os_error() == Some(87) => return Ok(()),
                 Err(error) => return Err(error),
             };
             let mut in_job = 0;
-            if unsafe { IsProcessInJob(process.as_raw_handle(), self.0.as_raw_handle(), &mut in_job) } != 0 && in_job != 0 { return Ok(()); }
-            if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process.as_raw_handle()) } == 0 {
+            if unsafe {
+                IsProcessInJob(
+                    process.as_raw_handle(),
+                    self.handle.as_raw_handle(),
+                    &mut in_job,
+                )
+            } != 0
+                && in_job != 0
+            {
+                return Ok(());
+            }
+            if unsafe {
+                AssignProcessToJobObject(self.handle.as_raw_handle(), process.as_raw_handle())
+            } == 0
+            {
                 let error = io::Error::last_os_error();
                 let mut exit = 259;
-                if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit) } != 0 && exit != 259 { return Ok(()); }
+                if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit) } != 0
+                    && exit != 259
+                {
+                    return Ok(());
+                }
                 return Err(error);
             }
             Ok(())
@@ -385,82 +470,226 @@ mod windows {
         fn limits(&self, flags: u32) -> io::Result<()> {
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
             limits.BasicLimitInformation.LimitFlags = flags;
-            if unsafe { SetInformationJobObject(self.0.as_raw_handle(), JobObjectExtendedLimitInformation, &limits as *const _ as *const c_void, size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) } == 0 {
+            if unsafe {
+                SetInformationJobObject(
+                    self.handle.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    &limits as *const _ as *const c_void,
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            } == 0
+            {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
         }
 
-        pub(super) fn disarm(&self) -> io::Result<()> {
-            self.limits(0)
+        pub(super) fn disarm(&mut self) -> io::Result<()> {
+            self.limits(0)?;
+            self.armed = false;
+            Ok(())
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            unsafe {
+                TerminateJobObject(self.handle.as_raw_handle(), 1);
+            }
+            // File handles must be closed before a temporary secret can be removed.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { zeroed() };
+                if unsafe {
+                    QueryInformationJobObject(
+                        self.handle.as_raw_handle(),
+                        JobObjectBasicAccountingInformation,
+                        (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                        size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                        std::ptr::null_mut(),
+                    )
+                } == 0
+                    || accounting.ActiveProcesses == 0
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         }
     }
 
     fn tcp_rows<T: Copy>(family: u16) -> Vec<T> {
         let mut bytes = 0;
-        unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut bytes, 0, u32::from(family), TCP_TABLE_OWNER_PID_LISTENER, 0); }
+        unsafe {
+            GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut bytes,
+                0,
+                u32::from(family),
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+        }
         for _ in 0..3 {
             // DWORD storage supplies the alignment of both TCP row layouts.
             let mut buffer = vec![0u32; (bytes as usize).div_ceil(size_of::<u32>())];
-            let status = unsafe { GetExtendedTcpTable(buffer.as_mut_ptr().cast(), &mut bytes, 0, u32::from(family), TCP_TABLE_OWNER_PID_LISTENER, 0) };
-            if status == ERROR_INSUFFICIENT_BUFFER { continue; }
-            if status != 0 || bytes < 4 { return Vec::new(); }
+            let status = unsafe {
+                GetExtendedTcpTable(
+                    buffer.as_mut_ptr().cast(),
+                    &mut bytes,
+                    0,
+                    u32::from(family),
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if status != 0 || bytes < 4 {
+                return Vec::new();
+            }
             let count = buffer[0] as usize;
-            if count > (bytes as usize - 4) / size_of::<T>() { return Vec::new(); }
-            return (0..count).map(|i| unsafe { std::ptr::read_unaligned(buffer.as_ptr().cast::<u8>().add(4 + i * size_of::<T>()).cast::<T>()) }).collect();
+            if count > (bytes as usize - 4) / size_of::<T>() {
+                return Vec::new();
+            }
+            return (0..count)
+                .map(|i| unsafe {
+                    std::ptr::read_unaligned(
+                        buffer
+                            .as_ptr()
+                            .cast::<u8>()
+                            .add(4 + i * size_of::<T>())
+                            .cast::<T>(),
+                    )
+                })
+                .collect();
         }
         Vec::new()
     }
 
     pub(super) fn listening() -> Vec<(u32, String, u16)> {
-        let names: HashMap<_, _> = processes().into_iter().map(|(pid, _, name)| (pid, name)).collect();
-        let v4 = tcp_rows::<MIB_TCPROW_OWNER_PID>(AF_INET).into_iter().filter_map(|row| {
-            let ip = std::net::Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes());
-            (row.dwState == 2 && (ip.is_loopback() || ip.is_unspecified())).then_some((row.dwOwningPid, row.dwLocalPort))
-        });
-        let v6 = tcp_rows::<MIB_TCP6ROW_OWNER_PID>(AF_INET6).into_iter().filter_map(|row| {
-            let ip = std::net::Ipv6Addr::from(row.ucLocalAddr);
-            let local = ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback());
-            (row.dwState == 2 && local).then_some((row.dwOwningPid, row.dwLocalPort))
-        });
-        v4.chain(v6).filter_map(|(pid, port)| Some((pid, names.get(&pid)?.clone(), u16::from_be(port as u16)))).collect()
+        let names: HashMap<_, _> = processes()
+            .into_iter()
+            .map(|(pid, _, name)| (pid, name))
+            .collect();
+        let v4 = tcp_rows::<MIB_TCPROW_OWNER_PID>(AF_INET)
+            .into_iter()
+            .filter_map(|row| {
+                let ip = std::net::Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes());
+                (row.dwState == 2 && (ip.is_loopback() || ip.is_unspecified()))
+                    .then_some((row.dwOwningPid, row.dwLocalPort))
+            });
+        let v6 = tcp_rows::<MIB_TCP6ROW_OWNER_PID>(AF_INET6)
+            .into_iter()
+            .filter_map(|row| {
+                let ip = std::net::Ipv6Addr::from(row.ucLocalAddr);
+                let local = ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback());
+                (row.dwState == 2 && local).then_some((row.dwOwningPid, row.dwLocalPort))
+            });
+        v4.chain(v6)
+            .filter_map(|(pid, port)| {
+                Some((pid, names.get(&pid)?.clone(), u16::from_be(port as u16)))
+            })
+            .collect()
     }
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
-        fn NtQueryInformationProcess(process: HANDLE, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
+        fn NtQueryInformationProcess(
+            process: HANDLE,
+            class: u32,
+            info: *mut c_void,
+            size: u32,
+            returned: *mut u32,
+        ) -> i32;
     }
 
     fn read<T: Copy>(process: HANDLE, address: usize) -> Option<T> {
         let mut value = std::mem::MaybeUninit::<T>::uninit();
         let mut count = 0;
-        (unsafe { ReadProcessMemory(process, address as *const c_void, value.as_mut_ptr().cast(), size_of::<T>(), &mut count) } != 0 && count == size_of::<T>())
-            .then(|| unsafe { value.assume_init() })
+        (unsafe {
+            ReadProcessMemory(
+                process,
+                address as *const c_void,
+                value.as_mut_ptr().cast(),
+                size_of::<T>(),
+                &mut count,
+            )
+        } != 0
+            && count == size_of::<T>())
+        .then(|| unsafe { value.assume_init() })
     }
 
     pub(super) fn cwd(pid: u32) -> Option<PathBuf> {
         use std::{ffi::OsString, os::windows::ffi::OsStringExt};
-        let process = owned(unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) }).ok()?;
+        let process =
+            owned(unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) })
+                .ok()?;
         let handle = process.as_raw_handle();
         let mut basic = [0usize; 6];
-        if unsafe { NtQueryInformationProcess(handle, 0, basic.as_mut_ptr().cast(), size_of_val(&basic) as u32, std::ptr::null_mut()) } < 0 { return None; }
+        if unsafe {
+            NtQueryInformationProcess(
+                handle,
+                0,
+                basic.as_mut_ptr().cast(),
+                size_of_val(&basic) as u32,
+                std::ptr::null_mut(),
+            )
+        } < 0
+        {
+            return None;
+        }
         let mut wow64 = 0usize;
-        if unsafe { NtQueryInformationProcess(handle, 26, (&mut wow64 as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut()) } < 0 { return None; }
+        if unsafe {
+            NtQueryInformationProcess(
+                handle,
+                26,
+                (&mut wow64 as *mut usize).cast(),
+                size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        } < 0
+        {
+            return None;
+        }
         // Win11 x64's PEB and RTL_USER_PROCESS_PARAMETERS, including WOW64.
         // Read failures (protected processes, exit races) omit the cwd match.
         let (length, buffer) = if wow64 != 0 {
             let params: u32 = read(handle, wow64.checked_add(0x10)?)?;
             let at = (params as usize).checked_add(0x24)?;
-            (read::<u16>(handle, at)?, read::<u32>(handle, at + 4)? as usize)
+            (
+                read::<u16>(handle, at)?,
+                read::<u32>(handle, at + 4)? as usize,
+            )
         } else {
             let params: usize = read(handle, basic[1].checked_add(0x20)?)?;
             let at = params.checked_add(0x38)?;
             (read::<u16>(handle, at)?, read::<usize>(handle, at + 8)?)
         };
-        if length == 0 || length % 2 != 0 || buffer == 0 { return None; }
+        if length == 0 || length % 2 != 0 || buffer == 0 {
+            return None;
+        }
         let mut text = vec![0u16; length as usize / 2];
         let mut count = 0;
-        if unsafe { ReadProcessMemory(handle, buffer as *const c_void, text.as_mut_ptr().cast(), length as usize, &mut count) } == 0 || count != length as usize { return None; }
+        if unsafe {
+            ReadProcessMemory(
+                handle,
+                buffer as *const c_void,
+                text.as_mut_ptr().cast(),
+                length as usize,
+                &mut count,
+            )
+        } == 0
+            || count != length as usize
+        {
+            return None;
+        }
         Some(PathBuf::from(OsString::from_wide(&text)))
     }
 }
@@ -576,10 +805,31 @@ mod tests {
         assert!(descendants(parent.id().unwrap()).contains(&child));
         drop(tree);
         tokio::time::timeout(std::time::Duration::from_secs(5), parent.wait()).await.unwrap().unwrap();
-        assert!(!windows::running(child));
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while windows::running(child) { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        }).await.unwrap();
         assert!(unrelated.try_wait().unwrap().is_none());
         unrelated.kill().await.unwrap();
         unrelated.wait().await.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_job_keeps_ownership_after_the_launcher_exits_and_can_release_a_server() {
+        use tokio::io::AsyncBufReadExt;
+        let shell = windows_shell().to_string_lossy().replace('\'', "''");
+        let script = format!("$p = Start-Process -FilePath '{shell}' -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 60') -PassThru; [Console]::WriteLine($p.Id)");
+        let mut parent = powershell(&script).stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let tree = ProcessTree::new(parent.id().unwrap()).unwrap();
+        let mut line = String::new();
+        let mut output = tokio::io::BufReader::new(parent.stdout.take().unwrap());
+        tokio::time::timeout(std::time::Duration::from_secs(10), output.read_line(&mut line)).await.unwrap().unwrap();
+        let child: u32 = line.trim().parse().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), parent.wait()).await.unwrap().unwrap();
+        assert!(windows::running(child));
+        tree.disarm().unwrap();
+        assert!(windows::running(child));
+        kill_pid(child);
     }
 
     #[test]

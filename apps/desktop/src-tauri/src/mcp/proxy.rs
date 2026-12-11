@@ -996,7 +996,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tests::{initialize, post, state, stdio};
+    use crate::mcp::tests::{initialize, post, stdio};
+    #[cfg(unix)]
+    use crate::mcp::tests::state;
 
     fn runtime() -> &'static tokio::runtime::Runtime {
         static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
@@ -1032,8 +1034,8 @@ mod tests {
             let mut definition = stdio();
             definition.server.transport = McpTransport::Sse;
             definition.server.url = Some(url);
-            let first = SessionProxy::from_definitions(vec![definition.clone()], "/tmp").await.unwrap();
-            let second = SessionProxy::from_definitions(vec![definition], "/tmp").await.unwrap();
+            let first = SessionProxy::from_definitions(vec![definition.clone()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
+            let second = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap()).await.unwrap();
             let a = &first.servers["fixture"];
             let b = &second.servers["fixture"];
             let (one,two) = tokio::join!(post(a,initialize()), post(b,initialize()));
@@ -1050,12 +1052,14 @@ mod tests {
     fn stdio_preserves_an_explicit_path() {
         runtime().block_on(async {
             let mut definition = stdio();
-            let path = format!("/carbon-mcp-custom-bin:{}", std::env::var("PATH").unwrap());
+            let mut paths = vec![std::env::temp_dir().join("carbon-mcp-custom-bin")];
+            paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+            let path = std::env::join_paths(paths).unwrap().to_string_lossy().into_owned();
             definition.server.env.push(crate::mcp_servers::KeyValue {
                 name: "PATH".into(),
                 value: path.clone(),
             });
-            let proxy = SessionProxy::from_definitions(vec![definition], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let response = post(
@@ -1074,7 +1078,7 @@ mod tests {
             let expected = std::env::var(name).unwrap();
             let mut definition = stdio();
             definition.inherit_env = vec![name.into()];
-            let proxy = SessionProxy::from_definitions(vec![definition], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let response = post(
@@ -1091,7 +1095,7 @@ mod tests {
     #[cfg(unix)]
     fn dropping_a_chat_stops_its_upstream_during_a_pending_call() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = proxy.servers["fixture"].clone();
@@ -1133,10 +1137,10 @@ mod tests {
     #[cfg(unix)]
     fn chats_keep_separate_processes_and_reuse_them_between_calls() {
         runtime().block_on(async {
-            let first = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let first = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
-            let second = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let second = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let a = &first.servers["fixture"];
@@ -1186,7 +1190,7 @@ mod tests {
     #[test]
     fn stdio_notifications_reach_the_http_client() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = &proxy.servers["fixture"];
@@ -1224,7 +1228,7 @@ mod tests {
     #[test]
     fn a_dead_upstream_reports_a_notice_and_fails_the_call() {
         runtime().block_on(async {
-        let mut proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp").await.unwrap();
+        let mut proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
         let url = &proxy.servers["fixture"];
         post(url, initialize()).await;
         let response = tokio::time::timeout(Duration::from_secs(3), crate::http().post(url).json(&json!({
@@ -1240,7 +1244,7 @@ mod tests {
     #[test]
     fn routes_reject_browser_origins_and_other_chats_secrets() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = &proxy.servers["fixture"];
@@ -1289,7 +1293,7 @@ mod tests {
         definition.server.transport = McpTransport::Http;
         definition.server.url = Some(format!("http://{address}/upstream"));
         definition.server.headers = vec![crate::mcp_servers::KeyValue { name:"Authorization".into(), value:"Bearer upstream-secret".into() }];
-        let proxy = SessionProxy::from_definitions(vec![definition], "/tmp").await.unwrap();
+        let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap()).await.unwrap();
         let url = &proxy.servers["fixture"];
         let response = crate::http().post(url).json(&initialize()).send().await.unwrap();
         assert_eq!(response.headers()["mcp-session-id"], "upstream-session");
@@ -1314,8 +1318,8 @@ mod tests {
             let home = std::env::temp_dir().join(format!("carbon-proxy-codex-{}", uuid::Uuid::new_v4()));
             tokio::fs::create_dir_all(&home).await.unwrap();
             tokio::fs::write(home.join("config.toml"), "[mcp_servers.fixture]\nurl='http://127.0.0.1:1/native'\nbearer_token_env_var='CARBON_REVIEW_UNSET_BEARER'\nenabled_tools=['state','blocked']\ndisabled_tools=['blocked']\n").await.unwrap();
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp").await.unwrap();
-            let mut config = proxy.codex_config("/tmp").await.unwrap();
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
+            let mut config = proxy.codex_config(std::env::temp_dir().to_str().unwrap()).await.unwrap();
             config["mcp_servers"].as_object_mut().unwrap().retain(|name, _| name == "fixture");
             let bin = crate::binpath::codex().await;
             let mut child = tokio::process::Command::new(&bin)
@@ -1336,7 +1340,7 @@ mod tests {
             });
             client.request("initialize", json!({"clientInfo":{"name":"carbon-proxy-test","version":"1"},"capabilities":{}})).await.unwrap();
             client.notify("initialized", json!({})).unwrap();
-            let thread = client.request("thread/start", json!({"cwd":"/tmp","ephemeral":true,"config":config})).await.unwrap()["thread"]["id"].clone();
+            let thread = client.request("thread/start", json!({"cwd":std::env::temp_dir().to_str().unwrap(),"ephemeral":true,"config":config})).await.unwrap()["thread"]["id"].clone();
             let row = tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     let status = client.request("mcpServerStatus/list", json!({"threadId":thread,"serverName":"fixture","detail":"full"})).await.unwrap();

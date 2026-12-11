@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { IS_WINDOWS } from "./platform";
 
 const calls: { cmd: string; args: unknown }[] = [];
 vi.mock("@tauri-apps/api/core", () => ({
@@ -32,7 +33,8 @@ describe("paths", () => {
   });
 
   it("keeps a token out of a remote file's URL", () => {
-    expect(fileSrc("carbon://vps1/x/a.png")).toBe("carbonserver://localhost/?server=vps1&path=%2Fx%2Fa.png");
+    const base = IS_WINDOWS ? "http://carbonserver.localhost/" : "carbonserver://localhost/";
+    expect(fileSrc("carbon://vps1/x/a.png")).toBe(`${base}?server=vps1&path=%2Fx%2Fa.png`);
   });
 
   it.each([
@@ -56,7 +58,7 @@ describe("paths", () => {
   });
 
   it("keeps POSIX percent names and drive-like directories verbatim", () => {
-    for (const path of ["/C:/work/a.ts", "/tmp/a%20b#1.ts"]) {
+    for (const path of ["/C:/work/a.ts", "/tmp/a%20b#1.ts", "/C%3A%5Cwork", "/%5C%5Cnas"]) {
       expect(splitPath(qualify(path, "mac"))).toEqual({ server: "mac", path });
     }
     expect(qualify("C:relative", "windows")).toBe("C:relative");

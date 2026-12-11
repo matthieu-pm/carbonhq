@@ -1,5 +1,5 @@
 //! Getting Chrome for Testing's `chrome-headless-shell` onto a server, the
-//! first time an agent asks for a browser. The Mac's `chromium.rs` reading
+//! first time an agent asks for a browser. The desktop's `chromium.rs` reading
 //! without the app: zip to `.part`, size and sha256 checked, unpacked into a
 //! `.part` directory, renamed into place, older versions swept. Nothing
 //! reports progress but the sentence `carbon browser` answers meanwhile.
@@ -255,6 +255,12 @@ mod tests {
             LINUX_ARM64.url(),
             "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/linux-arm64/chrome-headless-shell-linux-arm64.zip"
         );
+        assert_eq!(
+            WINDOWS_X64.url(),
+            "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/win64/chrome-headless-shell-win64.zip"
+        );
+        assert_eq!(binary_in(Path::new("runtime"), &WINDOWS_X64),
+            Path::new("runtime").join("chrome-headless-shell-win64/chrome-headless-shell.exe"));
         for z in [&LINUX_X64, &LINUX_ARM64, &MAC_ARM64, &MAC_X64, &WINDOWS_X64] {
             assert_eq!(z.sha256.len(), 64);
             assert!(z.sha256.bytes().all(|b| b.is_ascii_hexdigit()));

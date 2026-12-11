@@ -7,14 +7,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, InitializeProcThreadAttributeList,
-    ResumeThread, TerminateProcess, UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, InitializeProcThreadAttributeList, ResumeThread,
+    TerminateProcess, UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 pub(super) struct Child {
@@ -29,15 +28,32 @@ struct Attributes {
 impl Attributes {
     fn new(handles: &[HANDLE]) -> io::Result<Self> {
         let mut bytes = 0;
-        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut bytes); }
-        if bytes == 0 { return Err(io::Error::last_os_error()); }
-        let mut attributes = Self { storage: vec![0; bytes.div_ceil(std::mem::size_of::<usize>())], initialized: false };
+        unsafe {
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut bytes);
+        }
+        if bytes == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut attributes = Self {
+            storage: vec![0; bytes.div_ceil(std::mem::size_of::<usize>())],
+            initialized: false,
+        };
         if unsafe { InitializeProcThreadAttributeList(attributes.pointer(), 1, 0, &mut bytes) } == 0 {
             return Err(io::Error::last_os_error());
         }
         attributes.initialized = true;
-        if unsafe { UpdateProcThreadAttribute(attributes.pointer(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-            handles.as_ptr().cast(), std::mem::size_of_val(handles), std::ptr::null_mut(), std::ptr::null()) } == 0 {
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attributes.pointer(),
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                std::mem::size_of_val(handles),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(attributes)
@@ -50,7 +66,11 @@ impl Attributes {
 
 impl Drop for Attributes {
     fn drop(&mut self) {
-        if self.initialized { unsafe { DeleteProcThreadAttributeList(self.pointer()); } }
+        if self.initialized {
+            unsafe {
+                DeleteProcThreadAttributeList(self.pointer());
+            }
+        }
     }
 }
 
@@ -65,12 +85,21 @@ fn inherited(handle: HANDLE) -> io::Result<OwnedHandle> {
 
 fn job() -> io::Result<OwnedHandle> {
     let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if handle.is_null() { return Err(io::Error::last_os_error()); }
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if unsafe { SetInformationJobObject(handle.as_raw_handle(), JobObjectExtendedLimitInformation,
-        (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of_val(&limits) as u32) } == 0 {
+    if unsafe {
+        SetInformationJobObject(
+            handle.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     Ok(handle)
@@ -81,7 +110,10 @@ fn quote(arg: &std::ffi::OsStr) -> Vec<u16> {
     let mut out = vec![b'"' as u16];
     let mut slashes = 0;
     for unit in arg.encode_wide() {
-        if unit == b'\\' as u16 { slashes += 1; continue; }
+        if unit == b'\\' as u16 {
+            slashes += 1;
+            continue;
+        }
         if unit == b'"' as u16 {
             out.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2 + 1));
         } else {
@@ -95,7 +127,11 @@ fn quote(arg: &std::ffi::OsStr) -> Vec<u16> {
     out
 }
 
-pub(super) fn spawn_chromium(exe: &Path, profile: &Path, sandboxed: bool) -> Result<(Child, File, File, Arc<Mutex<String>>), String> {
+pub(super) fn spawn_chromium(
+    exe: &Path,
+    profile: &Path,
+    sandboxed: bool,
+) -> Result<(Child, File, File, Arc<Mutex<String>>), String> {
     spawn(exe, profile, sandboxed).map_err(|e| format!("could not start Chromium: {e}"))
 }
 
@@ -108,20 +144,39 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
     let err = inherited(stderr_write.as_raw_handle())?;
     let null = std::fs::OpenOptions::new().read(true).write(true).open("NUL")?;
     let null = inherited(null.as_raw_handle())?;
-    let handles = [read.as_raw_handle(), write.as_raw_handle(), err.as_raw_handle(), null.as_raw_handle()];
+    let handles = [
+        read.as_raw_handle(),
+        write.as_raw_handle(),
+        err.as_raw_handle(),
+        null.as_raw_handle(),
+    ];
     let mut attributes = Attributes::new(&handles)?;
     let job = job()?;
     let mut user_data = std::ffi::OsString::from("--user-data-dir=");
     user_data.push(profile);
     let mut args: Vec<std::ffi::OsString> = vec![
-        exe.as_os_str().into(), "--remote-debugging-pipe".into(),
-        format!("--remote-debugging-io-pipes={},{}", read.as_raw_handle() as usize, write.as_raw_handle() as usize).into(),
-        user_data, WINDOW.into(), "--no-first-run".into(), "--no-default-browser-check".into(), "--mute-audio".into(),
+        exe.as_os_str().into(),
+        "--remote-debugging-pipe".into(),
+        format!(
+            "--remote-debugging-io-pipes={},{}",
+            read.as_raw_handle() as usize as u32,
+            write.as_raw_handle() as usize as u32
+        )
+        .into(),
+        user_data,
+        WINDOW.into(),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--mute-audio".into(),
     ];
-    if !sandboxed { args.push("--no-sandbox".into()); }
+    if !sandboxed {
+        args.push("--no-sandbox".into());
+    }
     let mut command = Vec::new();
     for (i, arg) in args.iter().enumerate() {
-        if i > 0 { command.push(b' ' as u16); }
+        if i > 0 {
+            command.push(b' ' as u16);
+        }
         command.extend(quote(arg));
     }
     command.push(0);
@@ -134,9 +189,21 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
     startup.StartupInfo.hStdError = err.as_raw_handle();
     startup.lpAttributeList = attributes.pointer();
     let mut process = PROCESS_INFORMATION::default();
-    if unsafe { CreateProcessW(application.as_ptr(), command.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 1,
-        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, std::ptr::null(), std::ptr::null(),
-        &startup.StartupInfo, &mut process) } == 0 {
+    if unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            command.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup.StartupInfo,
+            &mut process,
+        )
+    } == 0
+    {
         return Err(io::Error::last_os_error());
     }
     let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
@@ -144,7 +211,9 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
     // Assign before resume, or a renderer spawned in the gap could outlive its session.
     if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process_handle.as_raw_handle()) } == 0 {
         let error = io::Error::last_os_error();
-        unsafe { TerminateProcess(process_handle.as_raw_handle(), 1); }
+        unsafe {
+            TerminateProcess(process_handle.as_raw_handle(), 1);
+        }
         return Err(error);
     }
     if unsafe { ResumeThread(thread_handle.as_raw_handle()) } == u32::MAX {
@@ -160,12 +229,19 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
             let mut said = said.lock().unwrap();
             said.push_str(&String::from_utf8_lossy(&chunk[..n]));
             if said.len() > 16384 {
-                let cut = (said.len()-8192..said.len()).find(|&i| said.is_char_boundary(i)).unwrap_or(0);
+                let cut = (said.len() - 8192..said.len())
+                    .find(|&i| said.is_char_boundary(i))
+                    .unwrap_or(0);
                 said.drain(..cut);
             }
         }
     });
-    Ok((Child { _job: job }, File::from(OwnedHandle::from(to_chrome)), File::from(OwnedHandle::from(from_chrome)), stderr))
+    Ok((
+        Child { _job: job },
+        File::from(OwnedHandle::from(to_chrome)),
+        File::from(OwnedHandle::from(from_chrome)),
+        stderr,
+    ))
 }
 
 #[cfg(test)]

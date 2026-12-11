@@ -34,10 +34,7 @@ use std::{
 };
 #[cfg(feature = "desktop")]
 use tauri::Manager;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use ts_rs::TS;
 
 use crate::attachments::{image_mime, MAX_IMAGE_BYTES};
@@ -338,7 +335,7 @@ async fn mark_ignored(cwd: &str, entries: &mut [DirEntry]) {
         input.push('\0');
     }
 
-    let Ok(mut child) = Command::new("git")
+    let Ok(mut child) = crate::git::command()
         .args(["check-ignore", "--stdin", "-z"])
         .current_dir(cwd)
         // A listing shouldn't contend with a background index refresh.

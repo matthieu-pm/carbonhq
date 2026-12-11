@@ -147,6 +147,11 @@ pub async fn init(
         .spawn()
         .with_context(|| format!("couldn't start {}", harness.label()))?;
 
+    #[cfg(windows)]
+    let process_tree = Arc::new(crate::local_servers::ProcessTree::new(
+        child.id().context("the agent has already exited")?,
+    ).context("couldn't own the agent process tree")?);
+
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
     let stderr = child.stderr.take().context("failed to take stderr")?;
@@ -308,6 +313,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(process_tree),
         stdin: Transport::Acp(session),
         harness,
         model: acknowledged_model.map(ModelId::new).unwrap_or_default(),

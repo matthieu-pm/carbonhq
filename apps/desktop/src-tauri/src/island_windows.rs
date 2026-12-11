@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::{atomic::{AtomicBool, Ordering}, Mutex, On
 use base64::Engine;
 use image::ImageEncoder;
 use serde::Serialize;
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static HOTKEYS: OnceLock<Result<native::Hotkeys, String>> = OnceLock::new();
@@ -16,6 +16,14 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
 static CAPTURE_BUSY: AtomicBool = AtomicBool::new(false);
 static CAPTURE_TAKEN: AtomicBool = AtomicBool::new(false);
+static CAPTURE_READY: AtomicBool = AtomicBool::new(false);
+static INK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static INK_ARMED: AtomicBool = AtomicBool::new(false);
+static INK_DRAWING: AtomicBool = AtomicBool::new(false);
+static INK_READY: AtomicBool = AtomicBool::new(false);
+static INK_FLUSHED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static INK_SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static PREFS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static PREF_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static IMAGE: Mutex<Option<CaptureImage>> = Mutex::new(None);
@@ -43,6 +51,7 @@ fn preference(name: &str, fallback: &str) -> String {
 
 /// Keep preferences in the shared configuration home, without invoking Mac's defaults utility.
 pub async fn prefs() -> HashMap<String, String> {
+    let _guard = PREF_WRITE.lock().await;
     let path = crate::store::config_dir().await.ok().map(|dir| dir.join("island-windows.json"));
     let mut prefs: HashMap<String, String> = match path {
         Some(path) => crate::store::read_json(&path).await.unwrap_or_default(),
@@ -89,9 +98,11 @@ fn configure_hotkeys() -> Result<(), String> {
 
 /// Windows keeps a native companion window alive when Carbon's main window is closed.
 pub async fn configure(key: String) -> Result<(), String> {
+    let _guard = CONFIGURE.lock().await;
     save_pref("island.key", &key).await?;
     ENABLED.store(key != "off", Ordering::Release);
     if key == "off" {
+        park_ink()?;
         configure_hotkeys()?;
         if let Some(window) = app()?.get_webview_window("island") {
             let _ = window.emit("island-disabled", ());
@@ -109,6 +120,9 @@ pub async fn configure(key: String) -> Result<(), String> {
 
 /// Apply picks to the existing window and its global shortcut without respawning an agent.
 pub async fn set_pref(name: String, value: String) -> Result<(), String> {
+    if name == "island.captureKey" && value != "none" && shortcut::capture_chord(&value).is_none() {
+        return Err("Choose a capture shortcut with Ctrl, Alt or Windows and a supported key".into());
+    }
     save_pref(&name, &value).await?;
     configure_hotkeys()?;
     if let Some(window) = app()?.get_webview_window("island") {
@@ -158,12 +172,21 @@ fn ensure_windows() -> Result<(), String> {
             }
         });
     }
+    if app.get_webview_window("island-ink").is_none() {
+        let window = WebviewWindowBuilder::new(app, "island-ink", WebviewUrl::App("island-windows.html?ink".into()))
+            .title("Carbon live annotation").decorations(false).always_on_top(true).skip_taskbar(true)
+            .visible(false).focused(false).focusable(false).transparent(true).resizable(false).shadow(false)
+            .build().map_err(|e| e.to_string())?;
+        window.set_ignore_cursor_events(true).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
 fn show(focus: bool) -> Result<(), String> {
     if !ENABLED.load(Ordering::Acquire) { return Ok(()) }
     let window = app()?.get_webview_window("island").ok_or("Carbon Island is not loaded")?;
+    let compact = preference("island.mode", "expanded") == "compact";
+    window.set_size(LogicalSize::new(460.0, if compact { 440.0 } else { 680.0 })).map_err(|e| e.to_string())?;
     let area = native::work_area()?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
     let margin = (16.0 * window.scale_factor().unwrap_or(1.0)) as i32;
@@ -171,13 +194,24 @@ fn show(focus: bool) -> Result<(), String> {
     let y = if preference("island.placement", "bottom") == "notch" { area.y + margin }
         else { area.y + (area.height as i32 - size.height as i32 - margin).max(0) };
     window.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
-    window.show().map_err(|e| e.to_string())?;
-    if focus { window.set_focus().map_err(|e| e.to_string())?; }
+    if focus {
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+    } else { native::show_without_activation(window.hwnd().map_err(|e| e.to_string())?.0 as usize); }
     let _ = window.emit("island-opened", focus);
     Ok(())
 }
 
 fn hotkey(action: native::Action) {
+    if let native::Action::Shift(armed) = action {
+        INK_ARMED.store(armed, Ordering::Release);
+        if INK_ACTIVE.load(Ordering::Acquire) {
+            if let Some(window) = APP.get().and_then(|app| app.get_webview_window("island-ink")) {
+                let _ = window.set_ignore_cursor_events(!armed && !INK_DRAWING.load(Ordering::Acquire));
+            }
+        }
+        return;
+    }
     if let native::Action::CaptureUnavailable(taken) = action {
         CAPTURE_TAKEN.store(taken, Ordering::Relaxed);
         if let Some(app) = APP.get() { let _ = app.emit("island-prefs", ()); }
@@ -193,7 +227,7 @@ fn hotkey(action: native::Action) {
                 if visible { app.emit_to("island", "island-dictate", ()).map_err(|e| e.to_string()) }
                 else { native::remember_foreground(); show(true) }
             }
-            native::Action::Capture => island_capture_start().await,
+            native::Action::Capture => app.emit_to("island", "island-capture-request", ()).map_err(|e| e.to_string()),
             _ => Ok(()),
         };
         if let Err(error) = result { let _ = app.emit_to("island", "island-error", error); }
@@ -205,6 +239,16 @@ fn hotkey(action: native::Action) {
 pub async fn island_panel(action: String) -> Result<(), String> {
     match action.as_str() {
         "ready" => { READY.store(true, Ordering::Release); Ok(()) }
+        "capture_ready" => { CAPTURE_READY.store(true, Ordering::Release); Ok(()) }
+        "ink_drawing" => { INK_DRAWING.store(true, Ordering::Release); Ok(()) }
+        "ink_idle" => {
+            INK_DRAWING.store(false, Ordering::Release);
+            if let Some(window) = app()?.get_webview_window("island-ink") { let _ = window.set_ignore_cursor_events(!INK_ARMED.load(Ordering::Acquire)); }
+            Ok(())
+        }
+        "ink_flushed" => { INK_FLUSHED.notify_one(); Ok(()) }
+        "ink_ready" => { INK_READY.store(true, Ordering::Release); Ok(()) }
+        "ink_failed" => app()?.emit_to("island", "island-error", "The annotation could not be saved. Stop dictation again to retry.").map_err(|e| e.to_string()),
         "show" => { native::remember_foreground(); show(true) }
         "notify" => {
             if preference("island.notificationSound", "on") != "off" { native::chime(); }
@@ -222,11 +266,84 @@ pub async fn island_panel(action: String) -> Result<(), String> {
 /// Island owns its recording separately, so a press cannot stop dictation in Carbon's main window.
 #[tauri::command]
 pub async fn island_dictation(cmd: String, path: Option<String>) -> Result<serde_json::Value, String> {
-    if !matches!(cmd.as_str(), "start_transcription" | "stop_transcription" | "cancel_transcription" | "retry_transcription" | "transcription_level") {
+    if !matches!(cmd.as_str(), "start_transcription" | "stop_transcription" | "cancel_transcription" | "retry_transcription" | "cut_transcription" | "transcription_level") {
         return Err("unknown Island dictation command".into());
     }
-    crate::transcription::answer_host(&cmd, &serde_json::json!({ "via": "island", "path": path }))
-        .await.ok_or("dictation is unavailable")?
+    if cmd == "stop_transcription" && INK_ACTIVE.load(Ordering::Acquire) {
+        app()?.emit_to("island-ink", "island-ink-flush", ()).map_err(|e| e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(30), INK_FLUSHED.notified()).await
+            .map_err(|_| "The annotation has not finished saving. Try stopping dictation again.")?;
+    }
+    let result = crate::transcription::answer_host(&cmd, &serde_json::json!({ "via": "island", "path": path }))
+        .await.ok_or("dictation is unavailable")?;
+    if cmd == "start_transcription" && matches!(&result, Ok(value) if value.is_null()) {
+        if let Err(error) = show_ink() {
+            let _ = crate::transcription::answer_host("cancel_transcription", &serde_json::json!({})).await;
+            return Err(error);
+        }
+    }
+    if cmd == "cut_transcription" {
+        match &result {
+            Ok(value) => { let _ = app()?.emit_to("island", "island-dictation-text", value); }
+            Err(error) => { let _ = app()?.emit_to("island", "island-error", error); }
+        }
+    }
+    if matches!(cmd.as_str(), "stop_transcription" | "cancel_transcription") && result.is_ok() { park_ink()?; }
+    result
+}
+
+fn show_ink() -> Result<(), String> {
+    if !INK_READY.load(Ordering::Acquire) { return Err("The annotation window is still loading. Try dictation again in a moment.".into()) }
+    let window = app()?.get_webview_window("island-ink").ok_or("live annotation is not loaded")?;
+    let bounds = native::desktop_bounds();
+    window.set_position(PhysicalPosition::new(bounds.x, bounds.y)).map_err(|e| e.to_string())?;
+    window.set_size(PhysicalSize::new(bounds.width, bounds.height)).map_err(|e| e.to_string())?;
+    window.emit("island-ink-start", serde_json::json!({ "width": bounds.width, "height": bounds.height })).map_err(|e| e.to_string())?;
+    window.set_ignore_cursor_events(!INK_ARMED.load(Ordering::Acquire)).map_err(|e| e.to_string())?;
+    INK_ACTIVE.store(true, Ordering::Release);
+    native::show_without_activation(window.hwnd().map_err(|e| e.to_string())?.0 as usize);
+    Ok(())
+}
+
+fn park_ink() -> Result<(), String> {
+    INK_ACTIVE.store(false, Ordering::Release);
+    INK_DRAWING.store(false, Ordering::Release);
+    if let Some(window) = app()?.get_webview_window("island-ink") {
+        let _ = window.set_ignore_cursor_events(true);
+        let _ = window.hide();
+        let _ = window.emit("island-ink-clear", ());
+    }
+    Ok(())
+}
+
+/// Leave the transparent pen out of the screenshot, then restore it without stealing keyboard focus.
+#[tauri::command]
+pub async fn island_ink_snapshot() -> Result<CaptureImage, String> {
+    let _guard = INK_SNAPSHOT.lock().await;
+    if !INK_ACTIVE.load(Ordering::Acquire) { return Err("Live annotation is not open".into()) }
+    let window = app()?.get_webview_window("island-ink").ok_or("live annotation is not loaded")?;
+    let panel = app()?.get_webview_window("island");
+    let panel_visible = panel.as_ref().is_some_and(|window| window.is_visible().unwrap_or(false));
+    if panel_visible { if let Some(window) = &panel { let _ = window.hide(); } }
+    window.hide().map_err(|e| e.to_string())?;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let result = tokio::task::spawn_blocking(capture_image).await.map_err(|e| e.to_string())?;
+    if INK_ACTIVE.load(Ordering::Acquire) { native::show_without_activation(window.hwnd().map_err(|e| e.to_string())?.0 as usize); }
+    if panel_visible { if let Some(window) = &panel { native::show_without_activation(window.hwnd().map_err(|e| e.to_string())?.0 as usize); } }
+    result.map(|(_, image)| image)
+}
+
+/// A live annotation uses the normal attachment inbox while dictation keeps recording.
+#[tauri::command]
+pub async fn island_ink_save(png: String) -> Result<String, String> {
+    save_png(png).await
+}
+
+fn capture_image() -> Result<(native::Bounds, CaptureImage), String> {
+    let capture = native::capture()?;
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png).write_image(&capture.rgba, capture.bounds.width, capture.bounds.height, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
+    Ok((capture.bounds, CaptureImage { data: base64::engine::general_purpose::STANDARD.encode(png), width: capture.bounds.width, height: capture.bounds.height }))
 }
 
 /// Hide Carbon's companion before capturing, then cover the virtual desktop with a native selection window.
@@ -235,15 +352,14 @@ pub async fn island_capture_start() -> Result<(), String> {
     if !running() { return Err("Turn on Carbon Island first".into()) }
     if CAPTURE_BUSY.swap(true, Ordering::AcqRel) { return Err("A capture is already open".into()) }
     let result = async {
-        native::remember_foreground();
-        if let Some(window) = app()?.get_webview_window("island") { window.hide().map_err(|e| e.to_string())?; }
+        if !CAPTURE_READY.load(Ordering::Acquire) { return Err("The capture window is still loading. Try again in a moment.".into()) }
+        if let Some(window) = app()?.get_webview_window("island") {
+            if !window.is_visible().unwrap_or(false) { native::remember_foreground(); }
+            window.hide().map_err(|e| e.to_string())?;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(160)).await;
-        let (bounds, image) = tokio::task::spawn_blocking(|| {
-            let capture = native::capture()?;
-            let mut png = Vec::new();
-            image::codecs::png::PngEncoder::new(&mut png).write_image(&capture.rgba, capture.bounds.width, capture.bounds.height, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
-            Ok::<_, String>((capture.bounds, CaptureImage { data: base64::engine::general_purpose::STANDARD.encode(png), width: capture.bounds.width, height: capture.bounds.height }))
-        }).await.map_err(|e| e.to_string())??;
+        let (bounds, image) = tokio::task::spawn_blocking(capture_image).await.map_err(|e| e.to_string())??;
+        if !CAPTURE_BUSY.load(Ordering::Acquire) || !ENABLED.load(Ordering::Acquire) { return Ok(()) }
         *IMAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(image);
         let window = app()?.get_webview_window("island-capture").ok_or("capture window is not loaded")?;
         window.set_position(PhysicalPosition::new(bounds.x, bounds.y)).map_err(|e| e.to_string())?;
@@ -266,6 +382,12 @@ pub fn island_capture_image() -> Result<CaptureImage, String> {
 #[tauri::command]
 pub async fn island_capture_save(png: String) -> Result<String, String> {
     if !CAPTURE_BUSY.load(Ordering::Acquire) { return Err("No capture is open".into()) }
+    let path = save_png(png).await?;
+    cancel_capture()?;
+    Ok(path)
+}
+
+async fn save_png(png: String) -> Result<String, String> {
     if png.len() > 48 * 1024 * 1024 { return Err("The capture is too large to attach".into()) }
     let bytes = base64::engine::general_purpose::STANDARD.decode(png).map_err(|e| e.to_string())?;
     let size = tokio::task::spawn_blocking(move || {
@@ -282,7 +404,6 @@ pub async fn island_capture_save(png: String) -> Result<String, String> {
     tokio::fs::write(&path, size).await.map_err(|e| e.to_string())?;
     let path = path.to_string_lossy().into_owned();
     app()?.emit_to("island", "island-attachment", &path).map_err(|e| e.to_string())?;
-    cancel_capture()?;
     Ok(path)
 }
 

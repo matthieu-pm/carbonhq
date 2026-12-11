@@ -11,14 +11,7 @@ use crate::harness::Harness;
 use crate::Fail;
 
 /// Reaps a probe's descendants even when they ignore closed pipes.
-pub(crate) struct ProbeGroup(crate::local_servers::ProcessTree);
-
-impl ProbeGroup {
-    /// A probe owns every process it starts, including after its launcher exits.
-    pub(crate) fn new(pid: u32) -> std::io::Result<Self> {
-        crate::local_servers::ProcessTree::new(pid).map(Self)
-    }
-}
+pub(crate) type ProbeGroup = crate::local_servers::ProcessTree;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "events.ts")]

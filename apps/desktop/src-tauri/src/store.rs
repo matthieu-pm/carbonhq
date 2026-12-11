@@ -478,6 +478,7 @@ struct IndexStamp {
 }
 
 impl IndexStamp {
+    /// Read identity and metadata from the same open object on Windows.
     async fn of(path: &Path) -> Option<Self> {
         #[cfg(unix)]
         let (meta, (dev, ino)) = {
@@ -491,7 +492,12 @@ impl IndexStamp {
             let identity = file_identity(&file).ok()?;
             (file.metadata().ok()?, identity)
         };
-        Some(Self { dev, ino, mtime: meta.modified().ok()?, len: meta.len() })
+        Some(Self {
+            dev,
+            ino,
+            mtime: meta.modified().ok()?,
+            len: meta.len(),
+        })
     }
 }
 
@@ -572,37 +578,48 @@ pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
+        meta.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
     }
     #[cfg(not(windows))]
-    { meta.file_type().is_symlink() }
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 #[cfg(unix)]
 fn metadata_identity(meta: &std::fs::Metadata) -> (u64, u64) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    }
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
 }
 
 /// Identity comes from the open handle, so appends stay cached and replacements invalidate it.
 pub(crate) fn file_identity(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
     #[cfg(unix)]
-    { Ok(metadata_identity(&file.metadata()?)) }
+    {
+        Ok(metadata_identity(&file.metadata()?))
+    }
     #[cfg(windows)]
-    { windows_files::file_identity(file).map(|(volume, id)| (u64::from(volume), id)) }
+    {
+        windows_files::file_identity(file).map(|(volume, id)| (u64::from(volume), id))
+    }
 }
 
 /// A new file starts private, before any credential bytes reach disk.
 pub(crate) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(windows)]
-    { windows_files::create_private(path) }
+    {
+        windows_files::create_private(path)
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
     }
 }
 
@@ -613,8 +630,10 @@ pub(crate) fn open_regular_nofollow(path: &Path) -> std::io::Result<std::fs::Fil
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?
     };
     let meta = file.metadata()?;
     if !meta.is_file() || is_link(&meta) {
@@ -630,7 +649,9 @@ pub(crate) fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {
@@ -648,62 +669,161 @@ pub(crate) fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 #[cfg(windows)]
 pub(crate) mod windows_files {
-    use std::{fs::File, io, mem::size_of, os::windows::{ffi::OsStrExt, io::{AsRawHandle, FromRawHandle, OwnedHandle}}, path::Path, ptr};
+    use std::{
+        fs::File,
+        io,
+        mem::size_of,
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        },
+        path::Path,
+        ptr,
+    };
     use windows_sys::Win32::{
         Foundation::{LocalFree, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE},
-        Security::{Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW}, GetTokenInformation, SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser},
+        Security::{
+            Authorization::{
+                ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            },
+            GetTokenInformation, SetFileSecurityW, TokenUser, DACL_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        },
         Storage::FileSystem::*,
-        System::{IO::DeviceIoControl, Threading::{GetCurrentProcess, OpenProcessToken}},
+        System::{
+            Threading::{GetCurrentProcess, OpenProcessToken},
+            IO::DeviceIoControl,
+        },
     };
 
+    /// Expand DOS and UNC paths before native calls so long paths keep their UTF-16 spelling.
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
         let path = std::path::absolute(path)?;
-        let native: Vec<u16> = path.as_os_str().encode_wide().map(|unit| if unit == b'/' as u16 { b'\\' as u16 } else { unit }).collect();
-        let mut wide: Vec<u16> = if native.starts_with(&[92, 92, 63, 92]) { native }
-            else if native.starts_with(&[92, 92]) { r"\\?\UNC\".encode_utf16().chain(native.into_iter().skip(2)).collect() }
-            else { r"\\?\".encode_utf16().chain(native).collect() };
-        if wide.contains(&0) { return Err(io::Error::other("Path contains NUL")); }
+        let native: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .map(|unit| {
+                if unit == b'/' as u16 {
+                    b'\\' as u16
+                } else {
+                    unit
+                }
+            })
+            .collect();
+        let mut wide: Vec<u16> = if native.starts_with(&[92, 92, 63, 92]) {
+            native
+        } else if native.starts_with(&[92, 92]) {
+            r"\\?\UNC\"
+                .encode_utf16()
+                .chain(native.into_iter().skip(2))
+                .collect()
+        } else {
+            r"\\?\".encode_utf16().chain(native).collect()
+        };
+        if wide.contains(&0) {
+            return Err(io::Error::other("Path contains NUL"));
+        }
         wide.push(0);
         Ok(wide)
     }
 
     struct Descriptor(*mut core::ffi::c_void);
     impl Drop for Descriptor {
-        fn drop(&mut self) { unsafe { LocalFree(self.0); } }
+        fn drop(&mut self) {
+            unsafe {
+                LocalFree(self.0);
+            }
+        }
     }
     impl Descriptor {
+        /// The token's default owner can be Administrators; grant the process user alone.
         fn new() -> io::Result<Self> {
             unsafe {
                 let mut token = ptr::null_mut();
-                if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 { return Err(io::Error::last_os_error()); }
+                if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 let token = OwnedHandle::from_raw_handle(token);
                 let mut size = 0;
-                GetTokenInformation(token.as_raw_handle(), TokenUser, ptr::null_mut(), 0, &mut size);
+                GetTokenInformation(
+                    token.as_raw_handle(),
+                    TokenUser,
+                    ptr::null_mut(),
+                    0,
+                    &mut size,
+                );
                 let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
-                if GetTokenInformation(token.as_raw_handle(), TokenUser, buffer.as_mut_ptr().cast(), size, &mut size) == 0 { return Err(io::Error::last_os_error()); }
+                if GetTokenInformation(
+                    token.as_raw_handle(),
+                    TokenUser,
+                    buffer.as_mut_ptr().cast(),
+                    size,
+                    &mut size,
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
                 let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
                 let mut sid = ptr::null_mut();
-                if ConvertSidToStringSidW(user.User.Sid, &mut sid) == 0 { return Err(io::Error::last_os_error()); }
+                if ConvertSidToStringSidW(user.User.Sid, &mut sid) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 let sid_alloc = Descriptor(sid.cast());
                 let mut len = 0;
-                while *sid.add(len) != 0 { len += 1; }
+                while *sid.add(len) != 0 {
+                    len += 1;
+                }
                 let sid = String::from_utf16_lossy(std::slice::from_raw_parts(sid, len));
                 drop(sid_alloc);
-                let sddl: Vec<u16> = format!("D:P(A;OICI;FA;;;{sid})").encode_utf16().chain(Some(0)).collect();
+                let sddl: Vec<u16> = format!("D:P(A;OICI;FA;;;{sid})")
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect();
                 let mut descriptor = ptr::null_mut();
-                if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, ptr::null_mut()) == 0 { return Err(io::Error::last_os_error()); }
+                if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    ptr::null_mut(),
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
                 Ok(Self(descriptor))
             }
         }
     }
 
-    fn open(path: &Path, access: u32, share: u32, disposition: u32, flags: u32, private: bool) -> io::Result<File> {
+    /// Attach security at creation and let File own the resulting handle.
+    fn open(
+        path: &Path,
+        access: u32,
+        share: u32,
+        disposition: u32,
+        flags: u32,
+        private: bool,
+    ) -> io::Result<File> {
         let path = wide(path)?;
         let descriptor = private.then(Descriptor::new).transpose()?;
-        let attrs = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.as_ref().map_or(ptr::null_mut(), |d| d.0), bInheritHandle: 0 };
-        let handle = unsafe { CreateFileW(path.as_ptr(), access, share, if private { &attrs } else { ptr::null() }, disposition, flags, ptr::null_mut()) };
-        if handle == INVALID_HANDLE_VALUE { return Err(io::Error::last_os_error()); }
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.as_ref().map_or(ptr::null_mut(), |d| d.0),
+            bInheritHandle: 0,
+        };
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                access,
+                share,
+                if private { &attrs } else { ptr::null() },
+                disposition,
+                flags,
+                ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
@@ -711,7 +831,14 @@ pub(crate) mod windows_files {
     pub(crate) fn restrict(path: &Path) -> io::Result<()> {
         let descriptor = Descriptor::new()?;
         let path = wide(path)?;
-        if unsafe { SetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor.0) } == 0 {
+        if unsafe {
+            SetFileSecurityW(
+                path.as_ptr(),
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                descriptor.0,
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -719,31 +846,71 @@ pub(crate) mod windows_files {
 
     /// CREATE_NEW refuses existing files, including links, before applying the private DACL.
     pub(crate) fn create_private(path: &Path) -> io::Result<File> {
-        open(path, GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, true)
+        open(
+            path,
+            GENERIC_WRITE,
+            FILE_SHARE_READ,
+            CREATE_NEW,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            true,
+        )
     }
 
     /// Read attributes from the opened reparse point instead of following its target.
     pub(crate) fn open_read(path: &Path) -> io::Result<File> {
-        open(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, false)
+        open(
+            path,
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            false,
+        )
     }
 
     /// Denying write and delete sharing pins a directory against rename and reparse retargeting.
     pub(crate) fn pin_directory(path: &Path) -> io::Result<File> {
-        let file = open(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, false)?;
+        let file = open(
+            path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            false,
+        )?;
         let meta = file.metadata()?;
-        if !meta.is_dir() || super::is_link(&meta) { return Err(io::Error::other("Expected a real directory, not a junction or symlink")); }
+        if !meta.is_dir() || super::is_link(&meta) {
+            return Err(io::Error::other(
+                "Expected a real directory, not a junction or symlink",
+            ));
+        }
         Ok(file)
     }
 
     /// Keep a rollback handle so cleanup deletes this file even if somebody changes its name.
     pub(crate) fn create_media(path: &Path) -> io::Result<File> {
-        open(path, GENERIC_WRITE | DELETE, FILE_SHARE_READ, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, true)
+        open(
+            path,
+            GENERIC_WRITE | DELETE,
+            FILE_SHARE_READ,
+            CREATE_NEW,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            true,
+        )
     }
 
     /// Mark the opened file for deletion; never resolve its name a second time.
     pub(crate) fn delete_open(file: &File) -> io::Result<()> {
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-        if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&info as *const FILE_DISPOSITION_INFO).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) } == 0 {
+        if unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&info as *const FILE_DISPOSITION_INFO).cast(),
+                size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -751,38 +918,75 @@ pub(crate) mod windows_files {
 
     /// File IDs distinguish aliases without treating two different case-sensitive files as equal.
     pub(crate) fn identity(path: &Path) -> io::Result<(u32, u64)> {
-        let file = open(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, false)?;
+        let file = open(
+            path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            false,
+        )?;
         file_identity(&file)
     }
 
     /// Read the ID from the same handle that supplies the file bytes.
     pub(crate) fn file_identity(file: &File) -> io::Result<(u32, u64)> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 { return Err(io::Error::last_os_error()); }
-        Ok((info.dwVolumeSerialNumber, (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            info.dwVolumeSerialNumber,
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ))
     }
 
     #[cfg(test)]
     #[test]
     fn private_file_dacl_is_protected_and_has_one_user_entry() {
-        use windows_sys::Win32::Security::{GetFileSecurityW, GetSecurityDescriptorControl, GetSecurityDescriptorDacl, SE_DACL_PROTECTED};
-        let path = std::env::temp_dir().join(format!("carbon-private-acl-{}", uuid::Uuid::now_v7()));
+        use windows_sys::Win32::Security::{
+            GetFileSecurityW, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+            SE_DACL_PROTECTED,
+        };
+        let path =
+            std::env::temp_dir().join(format!("carbon-private-acl-{}", uuid::Uuid::now_v7()));
         drop(create_private(&path).unwrap());
         let native = wide(&path).unwrap();
         unsafe {
             let mut size = 0;
-            GetFileSecurityW(native.as_ptr(), DACL_SECURITY_INFORMATION, ptr::null_mut(), 0, &mut size);
+            GetFileSecurityW(
+                native.as_ptr(),
+                DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                0,
+                &mut size,
+            );
             let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
             let descriptor = buffer.as_mut_ptr().cast();
-            assert_ne!(GetFileSecurityW(native.as_ptr(), DACL_SECURITY_INFORMATION, descriptor, size, &mut size), 0);
+            assert_ne!(
+                GetFileSecurityW(
+                    native.as_ptr(),
+                    DACL_SECURITY_INFORMATION,
+                    descriptor,
+                    size,
+                    &mut size
+                ),
+                0
+            );
             let mut control = 0;
             let mut revision = 0;
-            assert_ne!(GetSecurityDescriptorControl(descriptor, &mut control, &mut revision), 0);
+            assert_ne!(
+                GetSecurityDescriptorControl(descriptor, &mut control, &mut revision),
+                0
+            );
             assert_ne!(control & SE_DACL_PROTECTED, 0);
             let mut present = 0;
             let mut defaulted = 0;
             let mut acl = ptr::null_mut();
-            assert_ne!(GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted), 0);
+            assert_ne!(
+                GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted),
+                0
+            );
             assert_ne!(present, 0);
             assert!(!acl.is_null());
             assert_eq!((*acl).AceCount, 1);
@@ -794,7 +998,9 @@ pub(crate) mod windows_files {
     pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
         let from = wide(from)?;
         let to = wide(to)?;
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 { return Err(io::Error::last_os_error()); }
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
         Ok(())
     }
 
@@ -802,24 +1008,75 @@ pub(crate) mod windows_files {
     pub(crate) fn junction(link: &Path, target: &Path) -> io::Result<()> {
         let target = std::fs::canonicalize(target)?;
         let native = wide(&target)?;
-        let print = native[4..native.len() - 1].to_vec();
-        let substitute: Vec<u16> = r"\??\".encode_utf16().chain(print.iter().copied()).collect();
+        let target = &native[4..native.len() - 1];
+        let substitute: Vec<u16> = r"\??\"
+            .encode_utf16()
+            .chain(target.iter().copied())
+            .collect();
+        let print: Vec<u16> = if target.starts_with(&[85, 78, 67, 92]) {
+            [92, 92]
+                .into_iter()
+                .chain(target.iter().skip(4).copied())
+                .collect()
+        } else {
+            target.to_vec()
+        };
         let data_len = 8 + (substitute.len() + print.len() + 2) * 2;
-        if data_len > 16 * 1024 - 8 { return Err(io::Error::other("Junction target is too long")); }
+        if data_len > 16 * 1024 - 8 {
+            return Err(io::Error::other("Junction target is too long"));
+        }
         let mut buffer = Vec::with_capacity(data_len + 8);
         buffer.extend_from_slice(&0xa0000003u32.to_le_bytes());
         buffer.extend_from_slice(&(data_len as u16).to_le_bytes());
         buffer.extend_from_slice(&0u16.to_le_bytes());
-        for value in [0, substitute.len() * 2, (substitute.len() + 1) * 2, print.len() * 2] { buffer.extend_from_slice(&(value as u16).to_le_bytes()); }
-        for unit in substitute.into_iter().chain(Some(0)).chain(print).chain(Some(0)) { buffer.extend_from_slice(&unit.to_le_bytes()); }
+        for value in [
+            0,
+            substitute.len() * 2,
+            (substitute.len() + 1) * 2,
+            print.len() * 2,
+        ] {
+            buffer.extend_from_slice(&(value as u16).to_le_bytes());
+        }
+        for unit in substitute
+            .into_iter()
+            .chain(Some(0))
+            .chain(print)
+            .chain(Some(0))
+        {
+            buffer.extend_from_slice(&unit.to_le_bytes());
+        }
         std::fs::create_dir(link)?;
         let result = (|| {
-            let file = open(link, GENERIC_WRITE, 0, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, false)?;
+            const FSCTL_SET_REPARSE_POINT: u32 = 0x900a4;
+            let file = open(
+                link,
+                GENERIC_WRITE,
+                0,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                false,
+            )?;
             let mut returned = 0;
-            if unsafe { DeviceIoControl(file.as_raw_handle(), 0x900a4, buffer.as_ptr().cast(), buffer.len() as u32, ptr::null_mut(), 0, &mut returned, ptr::null_mut()) } == 0 { return Err(io::Error::last_os_error()); }
+            if unsafe {
+                DeviceIoControl(
+                    file.as_raw_handle(),
+                    FSCTL_SET_REPARSE_POINT,
+                    buffer.as_ptr().cast(),
+                    buffer.len() as u32,
+                    ptr::null_mut(),
+                    0,
+                    &mut returned,
+                    ptr::null_mut(),
+                )
+            } == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
             Ok(())
         })();
-        if result.is_err() { let _ = std::fs::remove_dir(link); }
+        if result.is_err() {
+            let _ = std::fs::remove_dir(link);
+        }
         result
     }
 }
@@ -834,7 +1091,10 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()>
 }
 
 /// Streams a file into the same private temp-and-rename operation used for in-memory data.
-pub(crate) fn write_private_atomic_from(path: &Path, mut source: impl std::io::Read) -> std::io::Result<()> {
+pub(crate) fn write_private_atomic_from(
+    path: &Path,
+    mut source: impl std::io::Read,
+) -> std::io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".carbon-{}", uuid::Uuid::now_v7()));
     let tmp = path.with_file_name(name);
