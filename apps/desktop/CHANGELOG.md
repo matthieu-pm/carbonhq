@@ -33,6 +33,31 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.4 · 2026-12-11 · beta · notify
+
+### New
+
+- **Steer a running turn on every agent.** Enter sends your message into the turn that is running. ⌘⏎ queues it for after the turn instead, and each queued prompt has a Steer button.
+- **Wake a stopped machine.** Give a saved server a wake command in Settings → Servers. Starting a session on it while it is down runs the command and waits up to 3 minutes for it. A waking machine says **Waking…** in Settings, the project picker, the sidebar and the composer.
+- **Reorder Board channels** in the Atoms sidebar by dragging, from the row's menu, or with ⌥↑ and ⌥↓. The order is saved on the server.
+  [2 voters](https://carbonhq.sh/roadmap#atoms-board-ui)
+- **Your profile on Board.** Board shows your photo and display name wherever you appear. The profile is saved on the Carbon server, so every client shows the same one. With no photo, the avatar is your initials on a colour taken from your name.
+
+### Improved
+
+- **Busy sessions, large Pages and large canvases are faster.** An agent's events redraw only the transcript showing them. Large Pages open at once. Large canvases open 3 times faster, and pan and zoom smoothly with thousands of layers.
+- **A remote task's result reaches its parent** even when the remote machine cannot connect back. The parent's server collects it.
+- **The activity card and profile count every token** your agents spent on this Mac, including cache reads, Codex subagents and runs outside Carbon.
+- **Atoms in the sidebar have no status dots.** The rail's Atoms dot stays.
+
+### Fixed
+
+- **An Atom open in a tab no longer gets a second tab** when a New tab opens a tool for it. Browser in an Atom's New tab opens a new browser tab.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.3 · 2026-12-10 · beta · notify
 
 ### New
