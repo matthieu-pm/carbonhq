@@ -177,7 +177,10 @@ registry holds only tasks it runs. So such a watch is dropped unread, and the
 session that delegated runs `carbon --machine <name> task adopt <task-id>
 [--request-id <id>]`. The parent's server asks that machine for the task
 (`TaskRequest::Adopt`, v37, answered on this machine alone and refused when
-forwarded) and binds it only where the machine's record names the calling
+forwarded). The caller must be verified as the session it names
+(`peer::verified_session`: the kernel shows it running under that session's
+agent), so a `CARBON_SESSION_ID` set by hand or claimed from inside another
+session is refused. It binds only where the machine's record names the calling
 session as the parent and, where it keeps one, the same request id
 (`TaskSummary.requestId`, kept since this change; the CLI printed it as
 `Request <id>: …` at delegation). One session can therefore never adopt another

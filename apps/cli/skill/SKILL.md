@@ -521,8 +521,9 @@ parent's server pulls it otherwise. `completionPending` in task status means the
 result waits for that pull; it is not an error. A task delegated before this
 machine's server was updated is not pulled until the session that delegated it
 runs `carbon --machine <owner> task adopt <task-id>`, with `--request-id` when
-that machine keeps one (the `Request <id>` printed at delegation). It refuses a
-task delegated from any other session. Use `--machine <owner>` for task
+that machine keeps one (the `Request <id>` printed at delegation). It must run from
+inside that session, which the server checks, and it refuses a task delegated
+from any other session. Use `--machine <owner>` for task
 reads and cancellation. A remote parent's turn acknowledgment is not inferred
 from submission and is not currently mirrored back to the task owner.
 

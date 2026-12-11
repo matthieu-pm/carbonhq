@@ -214,8 +214,16 @@ fn learn(watch: &mut Watch, machine: &str, bound: Option<&Bound>, task: &TaskSum
 /// for a delegation sent before this server bound them itself. Nothing on
 /// this side recorded it, so the machine's own record is checked instead: it
 /// must name `session` as the parent, and the request that started it where
-/// it keeps one. A session can therefore adopt only a task delegated from it.
-pub(super) async fn adopt(task_id: &str, machine: &str, session: &str, request_id: Option<&str>) -> Result<Response> {
+/// it keeps one. A session can therefore adopt only a task delegated from it,
+/// and only from inside it: the kernel must show the caller running under that
+/// session's agent, whatever `CARBON_SESSION_ID` it claims.
+pub(super) async fn adopt(task_id: &str, machine: &str, claimed: &str, request_id: Option<&str>) -> Result<Response> {
+    let Some(session) = crate::peer::verified_session(Some(claimed)).await else {
+        anyhow::bail!(
+            "this caller is not verified as session {claimed}: run `carbon task adopt` from inside the session that delegated the task"
+        );
+    };
+    let session = session.as_str();
     if store::get_session_index_item(session).await?.is_none() {
         anyhow::bail!("no session {session} on this machine: run `carbon task adopt` from the session that delegated the task");
     }

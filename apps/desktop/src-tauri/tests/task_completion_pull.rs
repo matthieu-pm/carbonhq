@@ -549,12 +549,24 @@ async fn a_parent_session_missing_without_a_deletion_record_stays_pending() {
     child.stop().await;
 }
 
-/// What `carbon task adopt` sends from `session`.
+/// What `carbon task adopt` sends, claiming `claimed`, from inside `caller`:
+/// that session's own agent sends it, so the server can verify who asks.
+async fn adopt_as(parent: &Server, caller: &str, claimed: &str, task: &str, request: Option<&str>) -> Value {
+    let adopt = json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
+        "sessionId":claimed,"requestId":request});
+    let answers = parent.data().join(format!("asked-{caller}.jsonl"));
+    let count = || std::fs::read_to_string(&answers).unwrap_or_default().lines().count();
+    let before = count();
+    let sent = parent.ask(json!({"v":19,"cmd":"send_message","sessionId":caller,"prompt":format!("TASK_ASK {adopt}")})).await;
+    assert_ne!(sent["status"], "error", "{sent}");
+    until("the session's agent to ask", [parent, parent], || async { count() > before }).await;
+    let text = std::fs::read_to_string(&answers).unwrap();
+    serde_json::from_str(text.lines().nth(before).unwrap()).unwrap()
+}
+
+/// [`adopt_as`] from inside the session it names.
 async fn adopt(parent: &Server, task: &str, session: &str, request: Option<&str>) -> Value {
-    parent
-        .ask(json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
-            "sessionId":session,"requestId":request}))
-        .await
+    adopt_as(parent, session, session, task, request).await
 }
 
 fn refused(answer: &Value, why: &str) {
@@ -768,6 +780,25 @@ async fn a_push_a_reachable_parent_refuses_stays_pending_and_stops() {
     delivered_once(&parent, &child, &task).await;
     parent.stop().await;
     child.stop().await;
+}
+
+#[tokio::test]
+async fn an_adoption_from_an_unverified_or_spoofed_caller_is_refused() {
+    let (mut parent, mut child, task) = delegated_before_binding(false, false).await;
+    // Straight from a process no session's agent started, as `carbon` run in
+    // a terminal with CARBON_SESSION_ID set by hand would.
+    let unverified = parent
+        .ask(json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
+            "sessionId":PARENT,"requestId":"before-binding"}))
+        .await;
+    refused(&unverified, "not verified as session");
+    // From inside another session, claiming the delegating one.
+    refused(&adopt_as(&parent, OTHER, PARENT, &task, Some("before-binding")).await, "not verified as session");
+    assert!(parent.bindings().is_empty(), "{:?}", parent.bindings());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(parent.wakes(&task), 0);
+    // The delegating session itself still can.
+    adopted_once(&mut parent, &mut child, &task, Some("before-binding")).await;
 }
 
 /// A machine that admits a connection and then never answers a command.
