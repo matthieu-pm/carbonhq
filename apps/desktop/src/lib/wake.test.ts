@@ -193,6 +193,8 @@ describe("wake failures", () => {
   it("leaves other errors alone", () => {
     expect(isWakeFailure("boat is not connected")).toBe(false);
     expect(isWakeFailure("could not reach ws://127.0.0.1:7418: Connection refused")).toBe(false);
+    // A server that answers and refuses is not woken (#422), so this is a plain error.
+    expect(isWakeFailure("boat: the server refused: wrong token")).toBe(false);
   });
 
   it("is read off the row while the machine is down", () => {
