@@ -818,6 +818,25 @@ mod tests {
         assert!(!mirror.event("m", true, None, (1, 6)));
     }
 
+    /// A snapshot read before the last event, landing after a drop, is stale:
+    /// the drop folds the event's stamp into the floor, so the reconnect
+    /// refuses it and waits for one that carries the event.
+    #[test]
+    fn a_reconnect_refuses_a_snapshot_older_than_the_last_event() {
+        let mut mirror = Mirror { live: true, ..Default::default() };
+        assert!(mirror.event("m", true, None, (1, 6)));
+        assert!(mirror.event("f", false, Some(failed("exit 4", 1)), (1, 7)));
+        mirror.disconnected();
+        mirror.live = true;
+        let stale = serde_json::json!({ "waking": ["f"], "failed": { "m": failed("exit 3", 1) }, "boot": 1, "rev": 5 });
+        assert!(!mirror.snapshot(&stale), "a snapshot older than the last event");
+        assert!(!mirror.waking.contains("f") && !mirror.failed.contains_key("m"));
+        let unchanged = serde_json::json!({ "waking": ["m"], "failed": { "f": failed("exit 4", 1) }, "boot": 1, "rev": 7 });
+        assert!(mirror.snapshot(&unchanged), "the server unchanged since the event");
+        assert!(mirror.waking.contains("m"));
+        assert_eq!(mirror.failed.get("f").map(|f| f.error.as_str()), Some("exit 4"));
+    }
+
     fn failed(error: &str, at: u64) -> Failure {
         Failure { error: error.into(), command: "boat resume bx".into(), at }
     }
