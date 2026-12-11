@@ -1,10 +1,11 @@
+mod support;
+
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::process::{Command, Output};
 
 fn cli(args: &[&str], reply: serde_json::Value) -> (Output, serde_json::Value) {
-    let path = std::path::PathBuf::from("/tmp").join(format!("cp-{}.sock", uuid::Uuid::new_v4()));
-    let listener = UnixListener::bind(&path).unwrap();
+    let listener = support::Listener::new();
+    let path = listener.path().to_owned();
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -30,7 +31,7 @@ fn cli(args: &[&str], reply: serde_json::Value) -> (Output, serde_json::Value) {
         .output()
         .unwrap();
     let request = server.join().unwrap();
-    std::fs::remove_file(path).unwrap();
+    let _ = std::fs::remove_file(path);
     (output, request)
 }
 

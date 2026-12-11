@@ -157,8 +157,7 @@ fn write_component_tree(
     files: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), String> {
     use std::fs::{self, File, OpenOptions};
-    use std::io::{self, Write};
-    use std::os::unix::fs::MetadataExt;
+    use std::io::{self, Read, Write};
 
     let parent = output.parent().unwrap_or(std::path::Path::new("."));
     let mut created = Vec::new();
@@ -171,7 +170,6 @@ fn write_component_tree(
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => OpenOptions::new().write(true).open(output)?,
             Err(e) => return Err(e),
         };
-        let target = main.metadata()?;
         let mut companions = Vec::new();
         for (name, content) in files {
             let valid = name.split_once('.').is_some_and(|(stem, ext)| {
@@ -189,11 +187,13 @@ fn write_component_tree(
                     companions.push((file, source));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    let existing = fs::metadata(&path)?;
-                    if existing.dev() == target.dev() && existing.ino() == target.ino() {
+                    let mut existing = File::open(&path)?;
+                    if same_file(&existing, &main)? {
                         return Err(io::Error::other("Output collides with a component filename"));
                     }
-                    if fs::read(&path)? != source.as_bytes() {
+                    let mut bytes = Vec::new();
+                    existing.read_to_end(&mut bytes)?;
+                    if bytes != source.as_bytes() {
                         return Err(io::Error::other(format!("Component already exists: {}", path.display())));
                     }
                 }
@@ -213,6 +213,18 @@ fn write_component_tree(
         return Err(error.to_string());
     }
     Ok(())
+}
+
+/// Open handles identify aliases without relying on path spelling.
+fn same_file(left: &std::fs::File, right: &std::fs::File) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (left, right) = (left.metadata()?, right.metadata()?);
+        Ok(left.dev() == right.dev() && left.ino() == right.ino())
+    }
+    #[cfg(windows)]
+    { carbon_proto::windows::same_file(left, right) }
 }
 
 /// Keep the base64 payload within the orchestration protocol's 11 MiB frame.

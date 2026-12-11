@@ -1279,9 +1279,23 @@ pub(crate) async fn attach_file(engine: &std::sync::Arc<Engine>, caller: &Caller
     Ok(json!(file_view(engine, meta)))
 }
 
-/// Draws a PDF's first page beside it with macOS's `sips`. Anywhere else, or when `sips`
-/// fails, the PDF shows as a file chip instead, so this never fails the attach.
+/// Keeps preview failure separate from attaching the original PDF.
 async fn pdf_preview(file: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let input = file.to_owned();
+        let run = tokio::task::spawn_blocking(move || super::pdf_windows::render(&input));
+        if let Ok(Ok(Ok(bytes))) = tokio::time::timeout(std::time::Duration::from_secs(15), run).await {
+            let _ = crate::store::write_private_atomic(&preview_path(file), &bytes);
+        }
+        return;
+    }
+    #[cfg(not(windows))]
+    pdf_preview_unix(file).await;
+}
+
+#[cfg(not(windows))]
+async fn pdf_preview_unix(file: &std::path::Path) {
     if !cfg!(target_os = "macos") {
         return;
     }
@@ -1370,7 +1384,7 @@ mod tests {
 
     #[test]
     fn a_bad_order_file_costs_the_order_alone_and_a_move_reports_it() {
-        use std::{collections::HashSet, os::unix::fs::PermissionsExt};
+        use std::collections::HashSet;
         let board = scratch::open();
         let root = board.say("news", "Launch notes");
         board.say("alpha", "hello");
@@ -1407,10 +1421,14 @@ mod tests {
         assert!(board.engine.move_channel(&me, "alpha", None, &none).is_err(), "an unreadable order is never overwritten");
         std::fs::remove_dir(&file).unwrap();
 
-        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let unwritable = board.engine.move_channel(&me, "news", None, &none);
-        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(unwritable.is_err(), "a failed write is reported");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let unwritable = board.engine.move_channel(&me, "news", None, &none);
+            std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(unwritable.is_err(), "a failed write is reported");
+        }
         reads_work(&board.engine);
     }
 

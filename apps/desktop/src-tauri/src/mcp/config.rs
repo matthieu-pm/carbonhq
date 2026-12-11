@@ -432,7 +432,7 @@ async fn trusted(file: McpFile, home: &Path, project: &Path) -> bool {
             let bin = crate::binpath::grok().await;
             let output = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                tokio::process::Command::new(&bin)
+                crate::binpath::command(&bin)
                     .args(["inspect", "--json"])
                     .env("GROK_DISABLE_AUTOUPDATER", "1")
                     .env("PATH", crate::harness::agent_path(&bin))
@@ -761,10 +761,22 @@ pub async fn env(name: &str) -> Result<String> {
     if let Ok(value) = std::env::var(name) {
         return Ok(value);
     }
+    #[cfg(windows)]
+    {
+        let script = format!("$v = [Environment]::GetEnvironmentVariable('{name}', 'User'); if ($null -eq $v) {{ $v = [Environment]::GetEnvironmentVariable('{name}', 'Machine') }}; if ($null -eq $v) {{ exit 1 }}; [Console]::Write($v)");
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::local_servers::powershell(&script).kill_on_drop(true).output(),
+        ).await??;
+        if !output.status.success() { bail!("environment variable {name} is not set"); }
+        return String::from_utf8(output.stdout).map_err(Into::into);
+    }
+    #[cfg(unix)]
+    {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::process::Command::new(shell)
+        crate::binpath::command(shell)
             .args(["-l", "-c", &format!("printenv {name}")])
             .kill_on_drop(true)
             .output(),
@@ -778,6 +790,7 @@ pub async fn env(name: &str) -> Result<String> {
         .last()
         .map(str::to_string)
         .ok_or_else(|| anyhow!("environment variable {name} is empty"))
+    }
 }
 
 /// Expands the config syntax without handing user values to a shell.

@@ -130,7 +130,7 @@ fn directory(parent: &Path, name: &str, create: bool) -> Result<PathBuf> {
         }
     }
     ensure!(
-        path.symlink_metadata()?.is_dir(),
+        path.symlink_metadata().is_ok_and(|meta| meta.is_dir() && !crate::store::is_link(&meta)),
         "{} is not a canvas directory",
         path.display()
     );
@@ -160,6 +160,7 @@ fn scan(root: &Path, archived: bool, library: &mut Library) -> Result<()> {
                 continue;
             }
             let kind = entry.file_type()?;
+            if crate::store::is_link(&entry.path().symlink_metadata()?) { continue; }
             if kind.is_dir() {
                 let child = if folder.is_empty() {
                     filename
@@ -198,7 +199,6 @@ fn inventory(project: &Path) -> Result<Library> {
         return Ok(library);
     }
     let root = directory(project, "canvases", false)?;
-    #[cfg(unix)]
     let _checkout = lock_library(&root)?;
     scan(&root, false, &mut library)?;
     if root.join(ARCHIVE).try_exists()? {
@@ -214,7 +214,9 @@ fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
         use rustix::fs::{renameat_with, RenameFlags, CWD};
         renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    { crate::store::windows_files::rename_exclusive(from, to) }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         match to.symlink_metadata() {
             Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
@@ -276,9 +278,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-#[cfg(not(unix))]
-fn same_file(_: &Path, _: &Path) -> bool {
-    false
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (crate::store::windows_files::identity(a), crate::store::windows_files::identity(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// The directory inode survives a document replacement and is shared by servers editing this checkout.
@@ -287,6 +292,11 @@ fn lock_library(root: &Path) -> Result<File> {
     let file = File::open(root)?;
     file.lock()?;
     Ok(file)
+}
+
+#[cfg(windows)]
+fn lock_library(root: &Path) -> Result<File> {
+    Ok(crate::store::lock_file(&root.join(".carbon-library.lock"))?)
 }
 
 fn move_with_suffix(source: &Path, destination: &Path, name: &OsStr) -> Result<OsString> {
@@ -323,7 +333,6 @@ fn move_with_suffix(source: &Path, destination: &Path, name: &OsStr) -> Result<O
 fn lift_folder(project: &Path, folder: &str) -> Result<FolderRemoval> {
     ensure!(!folder.is_empty(), "Choose a canvas folder to remove");
     let root = directory(project, "canvases", false)?;
-    #[cfg(unix)]
     let _checkout = lock_library(&root)?;
     let (parent, name) = folder.rsplit_once('/').unwrap_or(("", folder));
     check_name(name)?;
@@ -444,7 +453,6 @@ fn lift_folder(project: &Path, folder: &str) -> Result<FolderRemoval> {
 
 fn apply(project: &Path, action: Action) -> Result<String> {
     let root = directory(project, "canvases", true)?;
-    #[cfg(unix)]
     let _checkout = lock_library(&root)?;
     match action {
         Action::Create { folder } => {
@@ -510,12 +518,17 @@ pub(crate) async fn attached(path: String) -> Result<PathBuf> {
         crate::projects::list_projects()
             .await?
             .iter()
-            .any(|p| p.path == path),
+            .any(|p| {
+                #[cfg(windows)]
+                { crate::git::same_path(Path::new(&p.path), Path::new(&path)) }
+                #[cfg(not(windows))]
+                { p.path == path }
+            }),
         "Attach this project to open its canvases"
     );
     let path = PathBuf::from(path);
     ensure!(
-        path.symlink_metadata()?.is_dir(),
+        path.symlink_metadata().is_ok_and(|meta| meta.is_dir() && !crate::store::is_link(&meta)),
         "Project directory is unavailable"
     );
     Ok(path)
@@ -523,8 +536,8 @@ pub(crate) async fn attached(path: String) -> Result<PathBuf> {
 
 /// A conversation can edit a board in its managed checkout as well as in the attached root.
 pub(crate) async fn document_root(path: String) -> Result<PathBuf> {
-    if let Some((root, name)) = path.rsplit_once("/.claude/worktrees/") {
-        if !name.contains('/') && check_name(name).is_ok() {
+    if let Some((root, name)) = crate::store::worktree_parts(&path, true) {
+        if !name.contains(['/', '\\']) && check_name(name).is_ok() {
             if let Ok(project) = attached(root.to_owned()).await {
                 let claude = directory(&project, ".claude", false)?;
                 return directory(&directory(&claude, "worktrees", false)?, name, false);
@@ -688,7 +701,6 @@ fn save_checked(
     content: &str,
     archived: bool,
 ) -> Result<()> {
-    #[cfg(unix)]
     let _checkout = lock_library(&directory(project, "canvases", false)?)?;
     let path = document_path(project, folder, name, archived)?;
     ensure!(

@@ -3,6 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 import type { ExternalApp } from "@/types/events";
+import { isWindowsPath, pathBasename } from "@/lib/paths";
 
 /// Which app the reader last opened a session's *working directory* with, by
 /// bundle path.
@@ -214,6 +215,11 @@ export async function openFile(path: string, line?: number): Promise<void> {
 /// opens the file and lands wherever it lands, which is what every click did
 /// before. Finder never reaches this — a reveal can only select the file.
 const LINE_URLS: Record<string, (path: string, line: number) => string> = {
+  "Code.exe": (p, l) => `vscode://file${p}:${l}`,
+  "Code - Insiders.exe": (p, l) => `vscode-insiders://file${p}:${l}`,
+  "Cursor.exe": (p, l) => `cursor://file${p}:${l}`,
+  "Windsurf.exe": (p, l) => `windsurf://file${p}:${l}`,
+  "zed.exe": (p, l) => `zed://file${p}:${l}`,
   "Visual Studio Code.app": (p, l) => `vscode://file${p}:${l}`,
   "Visual Studio Code - Insiders.app": (p, l) => `vscode-insiders://file${p}:${l}`,
   "Cursor.app": (p, l) => `cursor://file${p}:${l}`,
@@ -228,9 +234,14 @@ const LINE_URLS: Record<string, (path: string, line: number) => string> = {
 /// line to ask for or no known way to ask this app.
 export function lineUrl(app: ExternalApp, path: string, line?: number): string | null {
   if (!line) return null;
-  const build = LINE_URLS[app.path.split("/").at(-1) ?? ""];
+  const build = LINE_URLS[pathBasename(app.path)];
   if (!build) return null;
   // Per segment, so a space or a `#` in a directory name survives the trip and
   // the slashes do not.
+  if (isWindowsPath(path)) {
+    const normalized = path.replaceAll("\\", "/");
+    const encoded = normalized.split("/").map((part, i) => i === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join("/");
+    return build(normalized.startsWith("//") ? encoded : `/${encoded}`, line);
+  }
   return build(path.split("/").map(encodeURIComponent).join("/"), line);
 }

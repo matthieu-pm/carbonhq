@@ -6,6 +6,7 @@
 // It also picks the dev server's port, because Vite and Tauri have to agree on
 // one and only this side can choose it before either starts.
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 
 /// A port nothing holds, from the OS: `listen(0)` hands out one no socket on
@@ -37,11 +38,16 @@ if (args[0] === "dev" && !args.some((a) => a === "-c" || a === "--config")) {
   env.CARBON_DEV_PORT = String(port);
   console.log(`  Info dev server on port ${port}`);
   // Merged in order, so the port lands over whatever the dev flavour says.
-  args.push("--config", "src-tauri/tauri.dev.conf.json");
+  if (process.platform === "win32") {
+    args.push("--config", JSON.stringify({ productName: "Carbon-dev" }));
+  } else {
+    args.push("--config", "src-tauri/tauri.dev.conf.json");
+  }
   args.push("--config", JSON.stringify({ build: { devUrl: `http://localhost:${port}` } }));
 }
 
-const child = spawn("tauri", args, { stdio: "inherit", env });
+const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
+const child = spawn(process.execPath, [cli, ...args], { stdio: "inherit", env });
 child.on("exit", (code, signal) => {
   if (signal) process.kill(process.pid, signal);
   process.exit(code ?? 1);

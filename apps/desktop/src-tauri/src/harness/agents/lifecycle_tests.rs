@@ -1,5 +1,5 @@
 use super::*;
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
 struct FakeAgent {
@@ -10,7 +10,7 @@ struct FakeAgent {
 
 impl FakeAgent {
     async fn start(scenario: &str) -> Self {
-        let mut child = Command::new("python3")
+        let mut child = Command::new(if cfg!(windows) { "python" } else { "python3" })
             .args(["-u", "-c", include_str!("fixtures/fake_agent.py"), scenario])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -57,7 +57,7 @@ impl Drop for FakeAgent {
 
 #[tokio::test]
 async fn startup_options_survive_before_the_session_attaches_without_another_line() {
-    let mut child = Command::new("python3")
+    let mut child = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .args([
             "-u",
             "-c",

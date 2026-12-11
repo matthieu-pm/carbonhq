@@ -5,6 +5,8 @@
 pub(crate) mod asks;
 pub(crate) mod board;
 pub(crate) mod shared;
+#[cfg(windows)]
+pub(crate) mod windows_fs;
 
 use crate::{
     automations::Schedule,
@@ -510,14 +512,38 @@ fn atom_md(name: &str, folder: &Path) -> String {
 }
 
 async fn write_guides(folder: &Path, name: &str) -> Result<()> {
+    #[cfg(windows)]
+    let _memory = windows_fs::Directory::private(&folder.join("memory"))?;
+    #[cfg(not(windows))]
     tokio::fs::create_dir_all(folder.join("memory")).await?;
-    tokio::fs::write(folder.join("ATOM.md"), atom_md(name, folder)).await?;
-    tokio::fs::write(folder.join("CLAUDE.md"), "@ATOM.md\n@AGENTS.md\n").await?;
+    write_private(&folder.join("ATOM.md"), atom_md(name, folder).as_bytes())?;
+    write_private(&folder.join("CLAUDE.md"), b"@ATOM.md\n@AGENTS.md\n")?;
     Ok(())
 }
 
+/// Holds Windows ancestors still until the atomic write has landed.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let _parent = windows_fs::Directory::private(path.parent().ok_or_else(|| std::io::Error::other("Missing parent directory."))?)?;
+    store::write_private_atomic(path, bytes)
+}
+
+async fn read_private(path: &Path, limit: u64) -> std::io::Result<String> {
+    #[cfg(windows)]
+    {
+        let path = path.to_owned();
+        let bytes = tokio::task::spawn_blocking(move || windows_fs::read(&path, limit)).await??;
+        String::from_utf8(bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = limit;
+        tokio::fs::read_to_string(path).await
+    }
+}
+
 async fn read_identity(folder: &Path, fallback: &str) -> (String, String) {
-    let text = tokio::fs::read_to_string(folder.join("AGENTS.md"))
+    let text = read_private(&folder.join("AGENTS.md"), u64::MAX)
         .await
         .unwrap_or_default();
     let (name, role) = identity(&text);
@@ -707,7 +733,7 @@ async fn create_atom(service: &Service, name: String, look: String, harness: Har
     let folder = service.folder(&atom.id);
     let written = async {
         write_guides(&folder, &atom.name).await?;
-        tokio::fs::write(folder.join("AGENTS.md"), agents_md(&atom.name)).await?;
+        write_private(&folder.join("AGENTS.md"), agents_md(&atom.name).as_bytes())?;
         anyhow::Ok(())
     }
     .await;
@@ -1135,7 +1161,7 @@ pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
     // First, so an id naming no Atom (or a path) never reaches the disk.
     service.atom(&id).await?;
     let path = service.folder(&id).join("AGENTS.md");
-    let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+    let text = read_private(&path, u64::MAX).await.unwrap_or_default();
     let mut replaced = false;
     let lines: Vec<String> = text
         .lines()
@@ -1153,7 +1179,7 @@ pub(crate) async fn rename(id: String, name: String) -> Result<(), Fail> {
         out = format!("# {name}\n\n{out}");
     }
     out.push('\n');
-    tokio::fs::write(&path, out).await.map_err(anyhow::Error::from)?;
+    write_private(&path, out.as_bytes()).map_err(anyhow::Error::from)?;
     let saved = name.clone();
     service
         .update(move |s| {
@@ -1472,7 +1498,7 @@ async fn plain_file(folder: &Path, rel: &Path) -> Result<()> {
     for part in rel.components() {
         at.push(part);
         match tokio::fs::symlink_metadata(&at).await {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if is_link(&meta) => {
                 bail!("{} is a link. Edit it in the folder instead.", rel.display())
             }
             Ok(_) => {}
@@ -1483,6 +1509,16 @@ async fn plain_file(folder: &Path, rel: &Path) -> Result<()> {
     let meta = tokio::fs::symlink_metadata(&at).await?;
     ensure!(meta.is_file(), "{} isn't a plain file.", rel.display());
     Ok(())
+}
+
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
 }
 
 /// `AGENTS.md` first, then memory newest first. Links are left out, see [`plain_file`].
@@ -1496,7 +1532,7 @@ pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
         let meta = tokio::fs::metadata(&path).await.ok();
         let modified = modified(&path).await;
         let text = match meta {
-            Some(m) if plain && m.len() <= MEMORY_FILE_MAX => tokio::fs::read_to_string(&path).await.ok(),
+            Some(m) if plain && m.len() <= MEMORY_FILE_MAX => read_private(&path, MEMORY_FILE_MAX).await.ok(),
             _ => None,
         };
         MemoryFile {
@@ -1510,12 +1546,12 @@ pub(crate) async fn memory(id: String) -> Result<Vec<MemoryFile>, Fail> {
     // A real folder only: `symlink_metadata` reports a link as a link, never a folder.
     let listable = tokio::fs::symlink_metadata(folder.join("memory"))
         .await
-        .is_ok_and(|m| m.is_dir());
+        .is_ok_and(|m| m.is_dir() && !is_link(&m));
     let dir = if listable { tokio::fs::read_dir(folder.join("memory")).await.ok() } else { None };
     if let Some(mut dir) = dir {
         while let Ok(Some(entry)) = dir.next_entry().await {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let link = entry.file_type().await.map_or(true, |t| t.is_symlink());
+            let link = tokio::fs::symlink_metadata(entry.path()).await.map_or(true, |m| is_link(&m));
             if name.ends_with(".md") && !link {
                 facts.push(read(folder.clone(), format!("memory/{name}")).await);
             }
@@ -1547,6 +1583,8 @@ pub(crate) async fn write_memory(
     let folder = service.folder(&id);
     let full = folder.join(&rel);
     let _one_writer = MEMORY_WRITE.lock().await;
+    #[cfg(windows)]
+    let _parent = windows_fs::Directory::private(full.parent().context("No parent folder")?)?;
     plain_file(&folder, &rel).await?;
     if expected.is_some() && modified(&full).await != expected {
         return Err(anyhow!(

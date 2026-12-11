@@ -27,7 +27,7 @@ import { moveKey, reconcile, type TabKey } from "@/lib/tabOrder";
 import { TerminalOutline18 } from "@/components/icons/nucleo/TerminalOutline18";
 import { useResizable, useViewportWidth } from "@/components/ResizeHandle";
 import { chordFor } from "@/hooks/useShortcuts";
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { invoke } from "@/lib/transport";
 
 export type TerminalControls = {
@@ -62,7 +62,13 @@ function toggleKey(e: globalThis.KeyboardEvent) {
 }
 
 function routeKey(e: KeyboardEvent) {
-  if (!toggleKey(e.nativeEvent) && !e.metaKey) e.stopPropagation();
+  if (!appKey(e.nativeEvent) && !e.metaKey) e.stopPropagation();
+}
+
+/// Keep shell control keys and terminal copy/paste while letting Windows app chords escape.
+function appKey(e: globalThis.KeyboardEvent): boolean {
+  return !!toggleKey(e) || (IS_WINDOWS && e.ctrlKey && e.shiftKey && !e.altKey &&
+    !e.metaKey && !["c", "v"].includes(e.key.toLowerCase()));
 }
 
 function Shell({ sessionId, id, outlet }: { sessionId: string; id: string; outlet: HTMLElement | null }) {
@@ -91,7 +97,7 @@ function Shell({ sessionId, id, outlet }: { sessionId: string; id: string; outle
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    term.attachCustomKeyEventHandler((e) => !toggleKey(e));
+    term.attachCustomKeyEventHandler((e) => !appKey(e));
     let live = true;
     let ready = false;
     let sentSize = "";

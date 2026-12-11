@@ -43,7 +43,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdout, Command},
+    process::ChildStdout,
     sync::Mutex,
 };
 use ts_rs::TS;
@@ -118,11 +118,18 @@ pub async fn init(
 
     let launch = catalog::launch(id).await?;
     // A custom agent's own PATH leads, so tool dirs its owner named still win.
-    let path = match launch.env.get("PATH").filter(|p| !p.is_empty()) {
-        Some(own) => format!("{own}:{}", crate::harness::agent_path(&launch.program)),
+    let path = match catalog::env_path(&launch.env).filter(|p| !p.is_empty()) {
+        Some(own) => {
+            let inherited = crate::harness::agent_path(&launch.program);
+            let dirs = std::env::split_paths(own).chain(std::env::split_paths(&inherited));
+            std::env::join_paths(dirs)
+                .context("invalid custom agent PATH")?
+                .to_string_lossy()
+                .into_owned()
+        }
         None => crate::harness::agent_path(&launch.program),
     };
-    let mut command = Command::new(&launch.program);
+    let mut command = crate::binpath::command(&launch.program);
     command
         .args(&launch.args)
         .envs(&launch.env)

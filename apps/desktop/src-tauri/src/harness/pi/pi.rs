@@ -39,7 +39,7 @@ use crate::sink::Sink;
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdout},
     sync::Mutex,
 };
 
@@ -149,7 +149,7 @@ pub async fn init(
     args.push(APPEND_SYSTEM_PROMPT.to_string());
 
     let bin = crate::binpath::pi().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     // The proxy extension supplies the allowed tools, including only the checklist in plan mode.
     command.arg("--no-mcp");
     if let Some(extension) = mcp_extension { command.arg("--extension").arg(extension); }
@@ -492,7 +492,7 @@ pub async fn shutdown(child: &mut Child, client: &PiClient) {
 /// spawn error.
 pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient)> {
     let bin = crate::binpath::pi().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     command
         .args([
             "--mode",

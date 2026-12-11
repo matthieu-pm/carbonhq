@@ -79,7 +79,7 @@ import ShortcutsSettings from "@/components/settings/ShortcutsSettings";
 import SpacesSettings from "@/components/settings/SpacesSettings";
 import TranscriptionSettings from "@/components/settings/TranscriptionSettings";
 import { useTranscriptionSettings } from "@/hooks/useTranscription";
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS, FILE_MANAGER, LOCAL_MACHINE } from "@/lib/platform";
 import { applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
 import { captureCaps, captureFrom, decodeCapture, DEFAULT_CAPTURE, encodeCapture } from "@/lib/islandCapture";
 import { useWindowFocused } from "@/lib/focus";
@@ -407,10 +407,10 @@ function OpenFilesRow() {
   const pick = pickFileOpener(apps ?? [], stored);
   const editors = choices.filter((app) => app.kind === "editor");
 
-  const unavailable = !IS_MAC
+  const unavailable = !IS_MAC && !IS_WINDOWS
     ? "Opening a file in another app is macOS-only for now."
     : apps !== null && editors.length === 0
-      ? "No editor Carbon knows about is installed, so filenames open in Finder."
+      ? `No editor Carbon knows about is installed, so filenames open in ${FILE_MANAGER}.`
       : null;
 
   return (
@@ -419,7 +419,7 @@ function OpenFilesRow() {
       label="Open files with"
       description={
         unavailable ??
-        "Where a filename in the chat opens. Markdown opens in the panel instead, and Finder selects a file rather than opening it."
+        `Where a filename in the chat opens. Markdown opens in the panel instead, and ${FILE_MANAGER} selects a file rather than opening it.`
       }
     >
       {/* Opening the menu re-reads the list — see `refresh`. */}
@@ -1307,8 +1307,8 @@ const SETTINGS_TABS = ALL_TABS.filter((t) => IS_MAC || t.id !== "island");
 const TAB_SUBTITLES: Partial<Record<SettingsTab, string>> = {
   accounts: "Manage each harness's sign-in. Switch one off to hide it from the model picker.",
   agents: "Choose ACP agents for the agent picker, or add your own command.",
-  mcp: "MCP servers on This Mac, read from each agent’s config. New sessions pick up changes.",
-  skills: "Skills on This Mac, read from each agent’s resources. New sessions pick up changes.",
+  mcp: `MCP servers on ${LOCAL_MACHINE}, read from each agent’s config. New sessions pick up changes.`,
+  skills: `Skills on ${LOCAL_MACHINE}, read from each agent’s resources. New sessions pick up changes.`,
   composer:
     "The buttons that rise out of the composer's top edge on hover. Each sends its prompt as if you had typed it.",
   // Nothing on the island says it has a menu.

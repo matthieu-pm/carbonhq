@@ -96,10 +96,6 @@ rubato = { version = "5", optional = true }
 # Voice activity detection, pure Rust with its weights compiled in: dictation
 # cuts the pauses out before the model reads the audio.
 earshot = { version = "1.2", optional = true }
-# macOS hands a *silent* stream to a process without microphone permission
-# rather than refusing it, so nothing downstream can tell "denied" from "quiet
-# room". This is what actually raises the system prompt. See transcription/.
-tauri-plugin-macos-permissions = { version = "2.3", optional = true }
 futures-util = "0.3"
 # Verifies a downloaded model against the catalog's hash. A partial file left by
 # a killed process is otherwise indistinguishable from a whole one.
@@ -133,15 +129,58 @@ serde_yaml_ng = "0.10"
 pulldown-cmark = { version = "0.13", default-features = false }
 portable-pty = "0.9.0"
 
-[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Data_Pdf",
+  "Data_Xml_Dom",
+  "Foundation",
+  "Storage_Streams",
+  "UI_Notifications",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_System_WinRT",
+  "Win32_UI_Shell",
+] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry = "0.6"
+
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 # Metal on macOS, CPU everywhere else — the backend is chosen at *build* time,
 # so it cannot be switched per model or per machine. Split across two tables
 # rather than one entry, since the `metal` feature does not compile elsewhere.
 [target.'cfg(target_os = "macos")'.dependencies]
-tempfile = { version = "3", optional = true }
+# macOS hands a *silent* stream to a process without microphone permission
+# rather than refusing it, so nothing downstream can tell "denied" from "quiet
+# room". This is what actually raises the system prompt. See transcription/.
+tauri-plugin-macos-permissions = { version = "2.3", optional = true }
 transcribe-cpp = { version = "0.4", default-features = false, features = [
   "metal",
 ], optional = true }
@@ -149,7 +188,7 @@ transcribe-cpp = { version = "0.4", default-features = false, features = [
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 transcribe-cpp = { version = "0.4", default-features = false, optional = true }
 
-# Embedded Chromium for the in-app browser, macOS only for now. Behind a
+# Embedded Chromium for the in-app browser. Behind a
 # feature so a build without the CEF binaries on disk still compiles: the
 # `cef-dll-sys` build script downloads ~130MB and runs CMake, which is not
 # something `cargo check` should need. See cef/cef.rs.
@@ -197,7 +236,10 @@ serve = [
   "dep:flate2",
 ]
 
-[target.'cfg(target_os = "macos")'.dependencies.cef]
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tempfile = { version = "3", optional = true }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies.cef]
 version = "154.5.0"
 optional = true
 default-features = false

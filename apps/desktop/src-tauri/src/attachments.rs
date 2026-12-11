@@ -146,8 +146,7 @@ pub async fn read_attachments(paths: Vec<String>) -> Vec<Attachment> {
 
 /// What the clipboard holds, as far as the composer's paste is concerned.
 #[derive(Debug, PartialEq)]
-// Built from the macOS pasteboard alone; elsewhere a paste reads as nothing.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 enum Pasted {
     Files(Vec<String>),
     Image(Vec<u8>),
@@ -243,9 +242,140 @@ fn read_from(pb: &objc2_app_kit::NSPasteboard) -> Pasted {
     converted.map_or(Pasted::Text, |data| Pasted::Image(data.to_vec()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn read_pasteboard() -> Pasted {
     Pasted::Text
+}
+
+/// Windows synthesizes CF_BITMAP for DIB clipboard formats, including Snipping Tool captures.
+#[cfg(target_os = "windows")]
+fn read_pasteboard() -> Pasted {
+    use windows_sys::Win32::{
+        Graphics::Gdi::*, System::DataExchange::*, System::Memory::*, UI::Shell::DragQueryFileW,
+    };
+
+    struct Clipboard;
+    impl Drop for Clipboard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Pasted::Text;
+        }
+        let _clipboard = Clipboard;
+        let drop = GetClipboardData(15); // CF_HDROP
+        if !drop.is_null() {
+            let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+            let mut files = Vec::new();
+            for i in 0..count {
+                let size = DragQueryFileW(drop, i, std::ptr::null_mut(), 0);
+                let mut path = vec![0u16; size as usize + 1];
+                let copied = DragQueryFileW(drop, i, path.as_mut_ptr(), path.len() as u32);
+                if copied != 0 {
+                    files.push(String::from_utf16_lossy(&path[..copied as usize]));
+                }
+            }
+            if !files.is_empty() {
+                return Pasted::Files(files);
+            }
+        }
+        if IsClipboardFormatAvailable(13) != 0 || IsClipboardFormatAvailable(1) != 0 {
+            return Pasted::Text;
+        }
+        let format = RegisterClipboardFormatW(windows_sys::core::w!("PNG"));
+        if format != 0 {
+            let data = GetClipboardData(format);
+            if !data.is_null() {
+                let size = GlobalSize(data);
+                if size > 0 && size <= MAX_UPLOAD_BYTES as usize {
+                    let ptr = GlobalLock(data);
+                    if !ptr.is_null() {
+                        let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), size).to_vec();
+                        GlobalUnlock(data);
+                        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                            return Pasted::Image(bytes);
+                        }
+                    }
+                }
+            }
+        }
+        let bitmap = GetClipboardData(2); // CF_BITMAP is borrowed from the clipboard.
+        if bitmap.is_null() {
+            return Pasted::Text;
+        }
+        let mut object = BITMAP::default();
+        if GetObjectW(
+            bitmap,
+            std::mem::size_of::<BITMAP>() as i32,
+            (&mut object as *mut BITMAP).cast(),
+        ) == 0
+        {
+            return Pasted::Text;
+        }
+        let width = object.bmWidth;
+        let height = object.bmHeight.unsigned_abs();
+        let Some(size) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            return Pasted::Text;
+        };
+        if width <= 0 || height == 0 || size > MAX_UPLOAD_BYTES as usize {
+            return Pasted::Text;
+        }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -(height as i32);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let dc = GetDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return Pasted::Text;
+        }
+        let mut pixels = vec![0u8; size];
+        let rows = GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height,
+            pixels.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        ReleaseDC(std::ptr::null_mut(), dc);
+        if rows != height as i32 {
+            return Pasted::Text;
+        }
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255; // BI_RGB's fourth byte is padding, not alpha.
+        }
+        use image::ImageEncoder;
+        let mut png = Vec::new();
+        match image::codecs::png::PngEncoder::new(&mut png).write_image(
+            &pixels,
+            width as u32,
+            height,
+            image::ExtendedColorType::Rgba8,
+        ) {
+            Ok(()) => Pasted::Image(png),
+            Err(_) => Pasted::Text,
+        }
+    }
 }
 
 /// How long a pasted image or an uploaded file outlives its arrival. The send

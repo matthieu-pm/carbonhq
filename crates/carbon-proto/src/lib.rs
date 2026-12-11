@@ -12,6 +12,9 @@
 mod discovery;
 pub use discovery::*;
 
+#[cfg(windows)]
+pub mod windows;
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -1424,6 +1427,11 @@ pub fn endpoint() -> Option<String> {
         }
     }
 
+    if let Some(home) = std::env::var_os("CARBON_HOME").filter(|h| !h.is_empty()) {
+        return endpoint_in(std::path::Path::new(&home), SOCKET_NAME)
+            .map(|p| p.to_string_lossy().into_owned());
+    }
+
     Some(socket_path(false)?.to_string_lossy().into_owned())
 }
 
@@ -1436,7 +1444,15 @@ pub fn endpoint() -> Option<String> {
 /// rather than leaving them to guess which build spawned them.
 pub fn socket_path(dev: bool) -> Option<PathBuf> {
     let name = if dev { SOCKET_NAME_DEV } else { SOCKET_NAME };
-    Some(std::env::home_dir()?.join(".carbon").join(name))
+    endpoint_in(&std::env::home_dir()?.join(".carbon"), name)
+}
+
+/// The local IPC endpoint for one data directory, shared by the app and installed CLI.
+pub fn endpoint_in(home: &std::path::Path, name: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
+    { Some(home.join(name)) }
+    #[cfg(windows)]
+    { windows::pipe_path(home, name).ok() }
 }
 
 /// One request or response as it goes on the wire. Newline-delimited JSON, the

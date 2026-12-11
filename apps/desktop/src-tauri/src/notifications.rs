@@ -36,6 +36,16 @@ pub async fn notify_session(
         return Ok(());
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(error) = windows_toast(&app, &session_id, &kind, &title, &body) {
+                eprintln!("[notify err] {error}");
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "macos")]
         request_auth_once();
@@ -125,7 +135,7 @@ fn request_auth_once() {
 /// Both halves are needed and neither implies the other: the OS raises the app
 /// on its own, but nothing about being frontmost selects a session.
 /// Also the Island's way into a session, through the server's `show_session`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn activate(app: &AppHandle, session_id: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -134,5 +144,117 @@ pub fn activate(app: &AppHandle, session_id: &str) {
     }
     if let Err(e) = app.emit("notification_activated", session_id) {
         eprintln!("[notify emit err] {e}");
+    }
+}
+
+/// The toast and its handlers stay alive until a click, dismissal, failure or expiry.
+#[cfg(target_os = "windows")]
+fn windows_toast(
+    app: &AppHandle,
+    session: &str,
+    kind: &str,
+    title: &str,
+    body: &str,
+) -> windows::core::Result<()> {
+    use windows::{
+        core::HSTRING,
+        Data::Xml::Dom::XmlDocument,
+        Foundation::TypedEventHandler,
+        Win32::{
+            System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+            UI::Shell::SetCurrentProcessExplicitAppUserModelID,
+        },
+        UI::Notifications::{
+            ToastDismissalReason, ToastDismissedEventArgs, ToastNotification,
+            ToastNotificationManager,
+        },
+    };
+    struct Apartment(bool);
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() }
+            }
+        }
+    }
+    let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    if initialized.is_err() && initialized.0 != 0x80010106u32 as i32 {
+        initialized.ok()?;
+    }
+    let _apartment = Apartment(initialized.is_ok());
+    let id = HSTRING::from(&app.config().identifier);
+    unsafe {
+        SetCurrentProcessExplicitAppUserModelID(&id)?;
+    }
+    let document = XmlDocument::new()?;
+    let sound = if kind == "asking" {
+        "ms-winsoundevent:Notification.Reminder"
+    } else {
+        "ms-winsoundevent:Notification.Default"
+    };
+    document.LoadXml(&HSTRING::from(format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio src=\"{sound}\"/></toast>",
+        xml_text(title), xml_text(body)
+    )))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    let (send, receive) = std::sync::mpsc::channel();
+    let clicked = send.clone();
+    let dismissed = send.clone();
+    let activation = toast.Activated(&TypedEventHandler::new(move |_, _| {
+        let _ = clicked.send(true);
+        Ok(())
+    }))?;
+    let dismissal = toast.Dismissed(&TypedEventHandler::<
+        ToastNotification,
+        ToastDismissedEventArgs,
+    >::new(move |_, args| {
+        // A timed-out banner stays clickable in Notification Center until our sixty-second expiry.
+        if args.as_ref().and_then(|args| args.Reason().ok()) != Some(ToastDismissalReason::TimedOut)
+        {
+            let _ = dismissed.send(false);
+        }
+        Ok(())
+    }))?;
+    let failure = toast.Failed(&TypedEventHandler::new(move |_, _| {
+        let _ = send.send(false);
+        Ok(())
+    }))?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id)?;
+    notifier.Show(&toast)?;
+    if receive
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap_or(false)
+    {
+        let app = app.clone();
+        let session = session.to_owned();
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || activate(&main, &session));
+    }
+    let _ = notifier.Hide(&toast);
+    let _ = toast.RemoveActivated(activation);
+    let _ = toast.RemoveDismissed(dismissal);
+    let _ = toast.RemoveFailed(failure);
+    Ok(())
+}
+
+/// Notification copy must stay text rather than becoming part of the toast XML.
+#[cfg(any(target_os = "windows", test))]
+fn xml_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| matches!(*c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'))
+        .flat_map(|c| match c {
+            '&' => "&amp;".chars().collect::<Vec<_>>(),
+            '<' => "&lt;".chars().collect(),
+            '>' => "&gt;".chars().collect(),
+            _ => vec![c],
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn toast_text_cannot_change_xml() {
+        assert_eq!(super::xml_text("A & <B>\0\n"), "A &amp; &lt;B&gt;\n");
     }
 }

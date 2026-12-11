@@ -129,7 +129,7 @@ impl Scope {
             return Err(bad());
         }
         // Every `~/.carbon*` folder on this machine counts whatever the server named.
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::home_dir().unwrap_or_default();
         let homes = std::fs::read_dir(&home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".carbon")).map(|e| e.path());
         scope.carbon.extend(homes.chain(std::env::var_os("CARBON_HOME").map(PathBuf::from)).filter_map(|p| std::fs::canonicalize(p).ok()));
         Ok(scope)
@@ -451,6 +451,8 @@ fn render(data: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
     fn files_are_opened_here_and_refused_before_anything_is_sent() {
@@ -461,8 +463,14 @@ mod tests {
         std::fs::write(at(".env"), b"KEY=1").unwrap();
         // A file this process may not read, which the server could have.
         std::fs::write(at("locked.png"), b"png").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(at("locked.png"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(at("locked.png"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        #[cfg(windows)]
+        let _locked = std::fs::OpenOptions::new().read(true).write(true)
+            .share_mode(0).open(at("locked.png")).unwrap();
         let mut sent = 0;
         let mut refused = |paths: Vec<String>| {
             let files = Files { attachments: paths };
@@ -497,7 +505,10 @@ mod tests {
             write(home.join(format!("browser/recordings/{s}/flow.mp4")));
             write(home.join(format!("browser/shots/{}-1.png", &s[..8])));
         }
-        std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).is_ok();
         // What the server answers for Atom a's chat, session OWN.
         let scope = Scope::read(&json!({
             "carbon": [home],
@@ -525,6 +536,7 @@ mod tests {
             ("home/atoms/a/memory/lyon.md", "your memory or AGENTS.md"),
             ("home/atoms/a/AGENTS.md", "your memory or AGENTS.md"),
         ] {
+            if path == "project/innocent.md" && !linked { continue; }
             let error = try_files(vec![at("project/shot.png"), at(path)]).unwrap_err();
             assert!(error.contains(why), "{path}: {error}");
         }

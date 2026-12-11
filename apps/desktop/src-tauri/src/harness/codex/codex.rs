@@ -26,7 +26,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdout, Command},
+    process::ChildStdout,
     sync::Mutex,
 };
 
@@ -274,7 +274,7 @@ pub async fn init(
     };
 
     let bin = crate::binpath::codex().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
 
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
         command.env("CARBON_ENDPOINT", endpoint);
@@ -1030,7 +1030,16 @@ mod tests {
         let mut session = Session {
             mcp: None,
             id: handles.session_id.clone(),
-            child: Command::new("true").spawn().unwrap(),
+            child: {
+                let mut command = if cfg!(windows) {
+                    let mut command = crate::binpath::command("cmd.exe");
+                    command.args(["/d", "/c", "exit", "0"]);
+                    command
+                } else {
+                    crate::binpath::command("true")
+                };
+                command.spawn().unwrap()
+            },
             stdin: Transport::Rpc(Thread {
                 client: handles.client.clone(),
                 id: "thread-1".to_string(),
@@ -1850,7 +1859,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs codex installed and logged in"]
     async fn handshake_against_a_live_server() {
-        let mut child = Command::new(crate::binpath::codex().await)
+        let mut child = crate::binpath::command(crate::binpath::codex().await)
             .arg("app-server")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

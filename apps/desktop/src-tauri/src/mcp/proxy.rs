@@ -707,7 +707,28 @@ impl Peer {
                     .context("missing MCP command")?,
             )
             .await?;
-            let mut command = tokio::process::Command::new(expand_home(&program));
+            let working_dir = match &definition.cwd {
+                Some(cwd) => config::expand(cwd).await?,
+                None => cwd.into(),
+            };
+            let working_dir = PathBuf::from(expand_home(&working_dir));
+            let working_dir = if working_dir.is_absolute() {
+                working_dir
+            } else {
+                std::path::Path::new(cwd).join(working_dir)
+            };
+            let program = expand_home(&program);
+            #[cfg(windows)]
+            let program = {
+                let requested = std::path::Path::new(&program);
+                let requested = if requested.is_relative() && requested.components().count() > 1 { working_dir.join(requested) } else { requested.to_owned() };
+                let path = match definition.server.env.iter().find(|pair| pair.name.eq_ignore_ascii_case("PATH")) {
+                    Some(pair) => Some(config::expand(&pair.value).await?),
+                    None => None,
+                };
+                crate::binpath::resolve_acp_agent(&requested.to_string_lossy(), path.as_deref()).await.unwrap_or(requested)
+            };
+            let mut command = crate::binpath::command(&program);
             command.env_clear();
             command.env(
                 "PATH",
@@ -715,6 +736,13 @@ impl Peer {
             );
             for key in [
                 "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "HOMEDRIVE",
+                "HOMEPATH",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
                 "LOGNAME",
                 "SHELL",
                 "TERM",
@@ -741,16 +769,6 @@ impl Peer {
             for pair in &definition.server.env {
                 command.env(&pair.name, config::expand(&pair.value).await?);
             }
-            let working_dir = match &definition.cwd {
-                Some(cwd) => config::expand(cwd).await?,
-                None => cwd.into(),
-            };
-            let working_dir = PathBuf::from(expand_home(&working_dir));
-            let working_dir = if working_dir.is_absolute() {
-                working_dir
-            } else {
-                std::path::Path::new(cwd).join(working_dir)
-            };
             command
                 .current_dir(working_dir)
                 .stdin(Stdio::piped())
@@ -762,9 +780,9 @@ impl Peer {
             let mut child = command.spawn().context("couldn't start MCP command")?;
             let mut stdin = child.stdin.take().context("missing MCP stdin")?;
             let mut stdout = BufReader::new(child.stdout.take().context("missing MCP stdout")?);
-            let pid = child.id();
+            let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))?;
             tokio::spawn(async move {
-                let _tree = ProcessTree(pid);
+                let _tree = tree;
                 let read = async {
                     loop {
                         let mut line = Vec::new();
@@ -917,19 +935,6 @@ impl Drop for Peer {
     }
 }
 
-struct ProcessTree(Option<u32>);
-
-impl Drop for ProcessTree {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-            }
-        }
-    }
-}
-
 fn deliver(value: Value, pending: &Pending, events: &broadcast::Sender<Value>) {
     if value.get("method").is_none() {
         if let Some(sender) = value
@@ -944,7 +949,7 @@ fn deliver(value: Value, pending: &Pending, events: &broadcast::Sender<Value>) {
 }
 
 fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         if let Some(home) = std::env::home_dir() {
             return home.join(rest).to_string_lossy().into_owned();
         }
@@ -1083,6 +1088,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn dropping_a_chat_stops_its_upstream_during_a_pending_call() {
         runtime().block_on(async {
             let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
@@ -1124,6 +1130,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn chats_keep_separate_processes_and_reuse_them_between_calls() {
         runtime().block_on(async {
             let first = SessionProxy::from_definitions(vec![stdio()], "/tmp")

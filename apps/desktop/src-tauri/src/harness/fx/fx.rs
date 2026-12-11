@@ -33,7 +33,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdout},
     sync::Mutex,
     time::Duration,
 };
@@ -248,7 +248,7 @@ pub async fn init(
     }
 
     let bin = crate::binpath::fx().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
 
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
         command.env("CARBON_ENDPOINT", endpoint);
@@ -946,7 +946,7 @@ pub async fn fork_conversation(thread_id: &str) -> Result<String> {
     let bin = crate::binpath::fx().await;
     let output = tokio::time::timeout(
         RECOVER_TIMEOUT,
-        Command::new(&bin)
+        crate::binpath::command(&bin)
             .args(["session", "recover", thread_id, "--json"])
             .env("PATH", crate::harness::agent_path(&bin))
             .kill_on_drop(true)

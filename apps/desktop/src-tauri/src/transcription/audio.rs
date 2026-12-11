@@ -91,6 +91,7 @@ fn open_device(preferred: Option<&str>) -> Result<cpal::Device> {
 ///
 /// Module-level rather than on the `Recording`, because a recording that is
 /// dropped rather than stopped must still put the sound back.
+#[cfg(not(target_os = "windows"))]
 static PRIOR_MUTED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
 
 /// Which recording a pending mute is for. The mute lands a moment after the
@@ -113,6 +114,7 @@ pub fn arm_mute() -> u64 {
 /// Best effort throughout: a machine with no output device, or an `osascript`
 /// that refuses, records anyway. Failing the press over this would be worse
 /// than the audio it is trying to keep out.
+#[cfg(not(target_os = "windows"))]
 pub fn mute_other_audio(ticket: u64) {
     let Ok(mut prior) = PRIOR_MUTED.lock() else {
         return;
@@ -141,6 +143,7 @@ pub fn mute_other_audio(ticket: u64) {
 }
 
 /// Puts the sound back. Harmless where nothing was muted. Blocking.
+#[cfg(not(target_os = "windows"))]
 pub fn restore_other_audio() {
     let Ok(mut prior) = PRIOR_MUTED.lock() else {
         return;
@@ -207,12 +210,12 @@ fn osascript(line: &str) -> Result<String> {
 
 /// Every other target answers as though there were nothing to mute. The
 /// setting still draws, since a row that vanishes reads as one the app forgot.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn read_muted() -> Option<bool> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn set_muted(_muted: bool) -> bool {
     false
 }
@@ -808,5 +811,108 @@ mod tests {
             "48k of silence became {} samples",
             out.len()
         );
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use windows_mute::{mute_other_audio, restore_other_audio};
+
+#[cfg(target_os = "windows")]
+mod windows_mute {
+    use super::MUTE_GEN;
+    use std::sync::{atomic::Ordering::SeqCst, Mutex};
+    use windows::{
+        core::{Result, HSTRING},
+        Win32::{
+            Media::Audio::{
+                eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDevice, IMMDeviceEnumerator,
+                MMDeviceEnumerator,
+            },
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+                COINIT_MULTITHREADED,
+            },
+        },
+    };
+
+    struct Snapshot {
+        endpoint: String,
+        muted: bool,
+    }
+    static PRIOR: Mutex<Vec<Snapshot>> = Mutex::new(Vec::new());
+
+    struct Apartment(bool);
+    impl Apartment {
+        fn new() -> Result<Self> {
+            let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            if result.is_err() && result.0 != 0x80010106u32 as i32 {
+                result.ok()?;
+            }
+            Ok(Self(result.is_ok()))
+        }
+    }
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() }
+            }
+        }
+    }
+
+    fn enumerator() -> Result<IMMDeviceEnumerator> {
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+    }
+    fn volume(device: &IMMDevice) -> Result<IAudioEndpointVolume> {
+        unsafe { device.Activate(CLSCTX_ALL, None) }
+    }
+
+    /// Remembers the endpoint itself so changing the default output cannot strand it muted.
+    pub fn mute_other_audio(ticket: u64) {
+        let Ok(mut prior) = PRIOR.lock() else { return };
+        if MUTE_GEN.load(SeqCst) != ticket {
+            return;
+        }
+        let result = (|| -> Result<Snapshot> {
+            let _apartment = Apartment::new()?;
+            let device = unsafe { enumerator()?.GetDefaultAudioEndpoint(eRender, eConsole)? };
+            let endpoint = unsafe { device.GetId()? };
+            let name = unsafe { endpoint.to_string() };
+            unsafe {
+                CoTaskMemFree(Some(endpoint.0.cast()));
+            }
+            let endpoint = name?;
+            let volume = volume(&device)?;
+            let muted = unsafe { volume.GetMute()?.as_bool() };
+            unsafe {
+                volume.SetMute(true, std::ptr::null())?;
+            }
+            Ok(Snapshot { endpoint, muted })
+        })();
+        match result {
+            Ok(snapshot) => {
+                if !prior.iter().any(|old| old.endpoint == snapshot.endpoint) {
+                    prior.push(snapshot);
+                }
+            }
+            Err(error) => eprintln!("[audio mute err] {error}"),
+        }
+    }
+
+    /// Restores the original endpoint and retains the snapshot if a disconnected device refuses.
+    pub fn restore_other_audio() {
+        let Ok(mut prior) = PRIOR.lock() else { return };
+        MUTE_GEN.fetch_add(1, SeqCst);
+        prior.retain(|snapshot| {
+            let result = (|| -> Result<()> {
+                let _apartment = Apartment::new()?;
+                let device =
+                    unsafe { enumerator()?.GetDevice(&HSTRING::from(&snapshot.endpoint))? };
+                unsafe { volume(&device)?.SetMute(snapshot.muted, std::ptr::null()) }
+            })();
+            if let Err(error) = &result {
+                eprintln!("[audio restore err] {error}");
+            }
+            result.is_err()
+        });
     }
 }

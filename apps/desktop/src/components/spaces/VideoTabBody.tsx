@@ -1,3 +1,4 @@
+import { pathBasename } from "@/lib/paths";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, Download, FolderOpen, Loader2, RotateCw, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -257,7 +258,7 @@ function Exports({ video }: { video: LocatedVideo }) {
     </p> : item.path && <div key={item.jobId} className="min-w-0">
       <VideoPlayer src={fileSrc(qualify(item.path, video.server), true)} />
       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-        <span className="truncate">{item.path.split("/").pop()}</span>
+        <span className="truncate">{pathBasename(item.path)}</span>
         {video.server === LOCAL && inApp && <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Show in Finder" onClick={() => void revealItemInDir(item.path!)}><FolderOpen /></Button>}
       </div>
     </div>)}

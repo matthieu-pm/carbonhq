@@ -227,7 +227,7 @@ impl Connection {
         let executable = crate::binpath::codex().await;
         let version = tokio::time::timeout(
             Duration::from_secs(5),
-            tokio::process::Command::new(&executable)
+            crate::binpath::command(&executable)
                 .arg("--version")
                 .kill_on_drop(true)
                 .output(),
@@ -275,7 +275,7 @@ impl Connection {
             }
             resource.epoch
         };
-        let mut command = tokio::process::Command::new(executable);
+        let mut command = crate::binpath::command(executable);
         command
             .args([
                 "app-server",
@@ -318,8 +318,10 @@ impl Connection {
             cancelled: Default::default(),
             calls: Mutex::new(()),
         });
+        let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))?;
         let read = runtime.clone();
         let task = tokio::spawn(async move {
+            let _tree = tree;
             let lines = async {
                 loop {
                     let mut line = Vec::new();
@@ -744,7 +746,7 @@ async fn logout_with(
         serde_json::to_string(name)?,
         serde_json::to_string(resource)?
     );
-    let mut command = tokio::process::Command::new(executable);
+    let mut command = crate::binpath::command(executable);
     command
         .args(["-c", &url_override, "mcp", "logout", name])
         .env("PATH", crate::harness::agent_path(executable))
@@ -771,7 +773,7 @@ impl Drop for Logout {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -1173,7 +1175,7 @@ mod tests {
                 ["text"],
             "authenticated"
         );
-        let terminal_logout = tokio::process::Command::new(&executable)
+        let terminal_logout = crate::binpath::command(&executable)
             .args([
                 "-c",
                 "mcp_oauth_credentials_store=\"file\"",

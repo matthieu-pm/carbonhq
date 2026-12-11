@@ -138,7 +138,7 @@ async fn node() -> Result<Node, String> {
         MIN_NODE.0, MIN_NODE.1
     );
     let bin = crate::binpath::resolve_acp_agent("node", None).await.ok_or_else(|| missing.clone())?;
-    let out = Command::new(&bin).arg("-v").output().await.map_err(|_| missing.clone())?;
+    let out = crate::binpath::command(&bin).arg("-v").output().await.map_err(|_| missing.clone())?;
     let version = String::from_utf8_lossy(&out.stdout).trim().trim_start_matches('v').to_string();
     let mut parts = version.split('.').filter_map(|p| p.parse::<u32>().ok());
     let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
@@ -163,7 +163,7 @@ fn openmotion_env(command: &mut Command, node: &Node) {
 
 async fn run(log: &Path, dir: &Path, node: &Node, program: &Path, args: &[&str], limit: Duration) -> Result<(), String> {
     let file = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| e.to_string())?;
-    let mut command = Command::new(program);
+    let mut command = crate::binpath::command(program);
     command
         .args(args)
         .current_dir(dir)
@@ -173,7 +173,11 @@ async fn run(log: &Path, dir: &Path, node: &Node, program: &Path, args: &[&str],
         .kill_on_drop(true);
     openmotion_env(&mut command, node);
     let name = format!("{} {}", program.file_name().and_then(|n| n.to_str()).unwrap_or("?"), args.join(" "));
-    let status = tokio::time::timeout(limit, command.status())
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.spawn().map_err(|e| format!("could not run `{name}`: {e}"))?;
+    let _tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child")).map_err(|e| e.to_string())?;
+    let status = tokio::time::timeout(limit, child.wait())
         .await
         .map_err(|_| format!("`{name}` took too long"))?
         .map_err(|e| format!("could not run `{name}`: {e}"))?;
@@ -209,12 +213,12 @@ async fn install(report: &(dyn Fn(VideoEditorStatus) + Send + Sync)) -> Result<(
     run(&log, &partial, &node, &git, &["init", "-q"], minutes(1)).await?;
     run(&log, &partial, &node, &git, &["fetch", "-q", "--depth", "1", OPENMOTION_REPO, OPENMOTION_REV], minutes(10)).await?;
     run(&log, &partial, &node, &git, &["-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"], minutes(2)).await?;
-    let head = Command::new(&git).args(["rev-parse", "HEAD"]).current_dir(&partial).output().await.map_err(|e| e.to_string())?;
+    let head = crate::binpath::command(&git).args(["rev-parse", "HEAD"]).current_dir(&partial).output().await.map_err(|e| e.to_string())?;
     if String::from_utf8_lossy(&head.stdout).trim() != OPENMOTION_REV {
         return Err("The OpenMotion download is not the pinned commit.".into());
     }
 
-    let npm = node.dir.join("npm");
+    let npm = node.dir.join(if cfg!(windows) { "npm.cmd" } else { "npm" });
     step("Installing its dependencies");
     run(&log, &partial, &node, &npm, &["ci", "--no-audit", "--no-fund"], minutes(20)).await?;
     step("Building the editor");
@@ -299,8 +303,7 @@ async fn ensure_project(dir: &Path, video: &SpaceVideo, src: &Path) -> Result<Pa
         tokio::fs::copy(src.join("node_modules/gsap/dist/gsap.min.js"), project.join("assets/gsap.min.js")).await?;
         let clip = project.join(CLIP);
         tokio::fs::copy(dir.join(ORIGINAL), &clip).await?;
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o644)).await?;
+        super::make_writable_file(&clip).await?;
         let config = json!({
             "$schema": "https://hyperframes.heygen.com/schema/hyperframes.json",
             "paths": { "blocks": "compositions", "components": "compositions/components", "assets": "assets" },
@@ -431,7 +434,7 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
         }
     }
     let node = node().await?;
-    let mut command = Command::new(&node.bin);
+    let mut command = crate::binpath::command(&node.bin);
     command
         .arg("--experimental-strip-types")
         .arg(src.join(LAUNCHER))
@@ -441,7 +444,12 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     openmotion_env(&mut command, &node);
-    let out = tokio::time::timeout(Duration::from_secs(120), command.output())
+    #[cfg(unix)]
+    command.process_group(0);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = command.spawn().map_err(|e| format!("Could not start the video editor: {e}"))?;
+    let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child")).map_err(|e| e.to_string())?;
+    let out = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
         .await
         .map_err(|_| "The video editor took too long to start.".to_string())?
         .map_err(|e| format!("Could not start the video editor: {e}"))?;
@@ -449,6 +457,7 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
         let err = String::from_utf8_lossy(&out.stderr);
         format!("The video editor did not start: {}", err.lines().last().unwrap_or("no output"))
     })?;
+    tree.disarm().map_err(|e| e.to_string())?;
     // Opens the native Studio on this project before the page asks for it.
     private(&editor, "/editor-api/preview", json!({ "projectId": id }), Duration::from_secs(120)).await?;
     *slot = Some(editor.clone());

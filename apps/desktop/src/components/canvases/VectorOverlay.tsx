@@ -1,3 +1,4 @@
+import { IS_WINDOWS } from "@/lib/platform";
 import {
   useEffect,
   useImperativeHandle,
@@ -385,7 +386,7 @@ export function VectorOverlay({
       const segment = target?.dataset.vseg !== undefined ? Number(target.dataset.vseg) : null;
       const [hs, hend] = target?.dataset.vhandle?.split(":") ?? [];
       const p = local(e);
-      const kind: EditTool | "pen" = tool === "Pen" ? "pen" : e.metaKey && edit.get().tool === "move" ? "bend" : edit.get().tool;
+      const kind: EditTool | "pen" = tool === "Pen" ? "pen" : (IS_WINDOWS ? e.ctrlKey : e.metaKey) && edit.get().tool === "move" ? "bend" : edit.get().tool;
       const own = !hit || hit.id === selected.id || hit.id === selected.parent;
       const inBox = p.x >= 0 && p.y >= 0 && p.x <= selected.path.width && p.y <= selected.path.height;
       if (hs !== undefined && kind !== "cut" && kind !== "erase" && kind !== "paint") {
@@ -582,8 +583,8 @@ export function VectorOverlay({
       }
     },
     key(e) {
-      if (e.ctrlKey || e.altKey) return false;
-      if (e.metaKey) {
+      if ((IS_WINDOWS ? e.metaKey : e.ctrlKey) || e.altKey) return false;
+      if (IS_WINDOWS ? e.ctrlKey : e.metaKey) {
         if (!editing || !net || e.key.toLowerCase() !== "a") return false;
         pick(net.vertices.map((_, i) => i));
       } else if (draft.current) {

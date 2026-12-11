@@ -1,3 +1,4 @@
+import { pathBasename } from "@/lib/paths";
 /// Compact relative time for session rows — "now", "4m", "3h", "2d", then a date.
 export function relativeTime(iso: string): string {
   const then = Date.parse(iso);
@@ -144,6 +145,5 @@ export function truncate(s: string, max: number): string {
 
 /// Trailing path segment, for showing a project as its folder name.
 export function basename(path: string): string {
-  const parts = path.replace(/\/+$/, "").split("/");
-  return parts[parts.length - 1] || path;
+  return pathBasename(path);
 }

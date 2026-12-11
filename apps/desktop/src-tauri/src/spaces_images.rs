@@ -4,7 +4,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{self, BufRead, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::SystemTime,
@@ -151,7 +150,7 @@ fn tool_outputs(log: &Path, attachments: &Path) -> io::Result<Vec<ToolImage>> {
     };
     let meta = file.metadata()?;
     let stamp = meta.modified()?;
-    let inode = (meta.dev(), meta.ino());
+    let inode = crate::store::file_identity(&file)?;
     let empty = || CachedOutputs {
         inode,
         modified: stamp,
@@ -217,7 +216,7 @@ fn codex_outputs(
     archived: &Path,
     captured: &HashSet<std::ffi::OsString>,
 ) -> io::Result<Vec<PathBuf>> {
-    if let Some(source) = source.filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
+    if let Some(source) = source.filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !crate::store::is_link(&m)))
     {
         for entry in files(source)? {
             let name = entry.file_name();
@@ -339,12 +338,9 @@ pub(crate) async fn capture_codex_output(
 
 /// Check and copy from one file handle, even if the agent moves the output during capture.
 fn copy_generated_image(source: &Path, dest: &Path, mime: &str) -> io::Result<()> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    use std::io::Read;
 
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(source)?;
+    let mut file = crate::store::open_regular_nofollow(source)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("Expected a generated image file."));
     }
@@ -825,6 +821,7 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("call_poster.png"), b"poster").unwrap();
         fs::write(root.join("photo.png"), b"reference").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("photo.png"), source.join("linked.png")).unwrap();
         assert_eq!(
             codex_outputs(Some(&source), &archive, &HashSet::new()).unwrap(),

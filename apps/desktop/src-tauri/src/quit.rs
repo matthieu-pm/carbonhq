@@ -156,7 +156,7 @@ pub async fn confirm_quit<R: Runtime>(app: AppHandle<R>, stop_sessions: bool) {
         if let Err(e) = crate::terminal_client::quit_completely().await {
             eprintln!("[quit] could not stop remote terminals: {e:#}");
         }
-        if let Err(e) = crate::launchd::stop().await {
+        if let Err(e) = crate::desktop_server::stop().await {
             eprintln!("[quit] could not stop the server: {e:#}");
         }
     }

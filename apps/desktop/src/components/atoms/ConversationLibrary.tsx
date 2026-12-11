@@ -1,3 +1,4 @@
+import { isAbsolutePath } from "@/lib/paths";
 import { useEffect, useMemo, useState } from "react";
 import { FileText, Globe, Image, Video } from "lucide-react";
 import ImageLightbox, { type LightboxImage } from "@/components/chat/ImageLightbox";
@@ -51,9 +52,9 @@ export default function ConversationLibrary({ atom, session: handed, filter, alp
             <button type="button" className="atom-library-row" onClick={event => {
               if (item.kind === "link") openLink(item.target, event);
               else if (item.kind === "file") void openFile(item.target, item.line);
-              else setMedia({ src: item.target.startsWith("/") ? fileSrc(item.target) : item.target, name: item.label, video: item.kind === "video" });
+              else setMedia({ src: isAbsolutePath(item.target) ? fileSrc(item.target) : item.target, name: item.label, video: item.kind === "video" });
             }}>
-              {item.kind === "image" && item.target.startsWith("/")
+              {item.kind === "image" && isAbsolutePath(item.target)
                 ? <img alt="" loading="lazy" src={fileSrc(item.target)} className="size-5 shrink-0 rounded object-cover" />
                 : <Icon className="size-4 shrink-0 text-muted-foreground" />}
               <span className="truncate" title={item.label}>{item.label}</span></button>

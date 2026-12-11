@@ -49,9 +49,9 @@ const X64: Tarball = Tarball {
 };
 
 fn tarball() -> Option<&'static Tarball> {
-    match std::env::consts::ARCH {
-        "aarch64" => Some(&ARM64),
-        "x86_64" => Some(&X64),
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some(&ARM64),
+        ("macos", "x86_64") => Some(&X64),
         _ => None,
     }
 }
@@ -93,6 +93,7 @@ static STATUS: Mutex<Option<ChromiumStatus>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static WAKE: Notify = Notify::const_new();
 
+/// Current runtime setup state, shared by the browser pane and settings.
 pub fn status() -> ChromiumStatus {
     STATUS.lock().unwrap().clone().unwrap_or(ChromiumStatus::Absent)
 }
@@ -117,9 +118,18 @@ fn version_dir() -> PathBuf {
 
 /// The downloaded framework, if its library is there. The directory only
 /// ever holds one that unpacked whole, since it lands by rename.
+#[cfg(target_os = "macos")]
 pub fn installed_framework() -> Option<PathBuf> {
     let framework = version_dir().join(FRAMEWORK);
     framework.join(LIBRARY).is_file().then_some(framework)
+}
+
+/// Windows imports libcef.dll before main, so its runtime travels with the installer.
+#[cfg(target_os = "windows")]
+pub fn installed_framework() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    ["libcef.dll", "icudtl.dat", "resources.pak", "carbon-helper.exe"]
+        .iter().all(|name| dir.join(name).is_file()).then_some(dir)
 }
 
 /// Why a tab cannot open right now, worded for the pane and `carbon browser`.
@@ -162,6 +172,16 @@ pub fn start(app: AppHandle, present: Option<PathBuf>) {
 /// Download with backoff. Each failure is reported as it happens, so the
 /// settings row reads "failed" with Retry through the wait, and Retry cuts
 /// the wait short rather than starting a second loop.
+#[cfg(target_os = "windows")]
+async fn run(app: AppHandle) {
+    let status = match installed_framework() {
+        Some(dir) => ready(&dir).await,
+        None => ChromiumStatus::Failed { message: "The bundled Chromium runtime is incomplete. Reinstall Carbon to repair it.".into() },
+    };
+    set(&app, status);
+}
+
+#[cfg(target_os = "macos")]
 async fn run(app: AppHandle) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         // `notify_one`, not `notify_waiters`: Failed is published before the
@@ -299,6 +319,7 @@ fn dir_size(path: &Path) -> u64 {
 /// slip between the other's two halves.
 static LOADED: Mutex<bool> = Mutex::new(false);
 
+/// Excludes runtime removal while CEF maps its library.
 pub fn load_guard() -> std::sync::MutexGuard<'static, bool> {
     LOADED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -307,6 +328,7 @@ pub fn load_guard() -> std::sync::MutexGuard<'static, bool> {
 /// browser process would carry on, but Chromium spawns fresh renderer and
 /// GPU helpers for the life of a tab, and each of those loads the framework
 /// from disk anew.
+#[cfg(target_os = "macos")]
 pub async fn remove(app: &AppHandle) -> Result<()> {
     if RUNNING.load(Ordering::SeqCst) {
         bail!("Chromium is still downloading");
@@ -328,6 +350,12 @@ pub async fn remove(app: &AppHandle) -> Result<()> {
     .context("remove task failed")??;
     set(app, ChromiumStatus::Absent);
     Ok(())
+}
+
+/// Bundled DLLs are maintained by the Windows installer and must stay beside the executable.
+#[cfg(target_os = "windows")]
+pub async fn remove(_app: &AppHandle) -> Result<()> {
+    bail!("Chromium is included with Carbon on Windows. Remove Carbon through Windows Settings to remove it.")
 }
 
 #[tauri::command]

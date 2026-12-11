@@ -238,7 +238,12 @@ mod path_tests {
     /// lands on the node it was installed beside.
     #[test]
     fn the_spawned_binary_dir_leads_the_additions() {
-        let bin = std::path::Path::new("/home/u/.fnm/node-versions/v22/installation/bin/pi");
+        let path = if cfg!(windows) {
+            r"C:\Users\u\fnm\v22\pi.cmd"
+        } else {
+            "/home/u/.fnm/node-versions/v22/installation/bin/pi"
+        };
+        let bin = std::path::Path::new(path);
         let inherited: Vec<std::path::PathBuf> =
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
 
@@ -255,7 +260,7 @@ mod path_tests {
     fn a_bare_name_adds_no_empty_segment() {
         let path = super::agent_path(std::path::Path::new("pi"));
 
-        assert!(!path.split(':').any(str::is_empty), "{path}");
+        assert!(!std::env::split_paths(&path).any(|dir| dir.as_os_str().is_empty()), "{path}");
     }
 }
 
@@ -345,7 +350,7 @@ mod wire_tests {
         assert!(!Harness::Other("some_future_agent").names_a_cli());
 
         for harness in Harness::ALL {
-            assert!(harness.names_a_cli(), "{harness:?} has no CLI to spawn");
+            assert_eq!(harness.names_a_cli(), !(cfg!(windows) && harness == Harness::Fx));
         }
     }
 }
@@ -428,9 +433,16 @@ mod install_tests {
     #[test]
     fn every_agent_names_its_own_cure() {
         for harness in Harness::ALL {
+            if !harness.names_a_cli() {
+                continue;
+            }
             assert!(!harness.label().is_empty());
             assert!(
-                harness.install_command().starts_with("curl -fsSL "),
+                harness.install_command().starts_with(if cfg!(windows) {
+                    "irm https://"
+                } else {
+                    "curl -fsSL "
+                }),
                 "{:?} has no copyable install command",
                 harness
             );
@@ -637,12 +649,12 @@ impl Harness {
     /// Whether this build has a CLI to spawn for it.
     ///
     /// The one question every path from a [`Harness`] to a running child has to
-    /// ask. False for [`Harness::Other`] and nothing else: a name this build
-    /// cannot resolve must be *refused*, never fall back to Claude Code —
+    /// ask. False for an unknown harness and for local fx on Windows. A name
+    /// this build cannot resolve must be refused, never fall back to Claude Code —
     /// spawning the wrong agent into somebody's session is the failure the
     /// tolerant read is protecting against, not a milder version of it.
     pub fn names_a_cli(self) -> bool {
-        !matches!(self, Harness::Other(_))
+        !matches!(self, Harness::Other(_)) && !(cfg!(windows) && self == Harness::Fx)
     }
 }
 
@@ -913,17 +925,23 @@ impl Harness {
 
     /// The command that installs it, for a reader to copy into a terminal.
     ///
-    /// Each vendor's own installer, not npm: it is the one route that needs
-    /// nothing already on the machine (no Node, no package manager) and it is
-    /// the one every other install surface — the vendor's own docs, `carbon
-    /// update`'s pattern for itself — already points at. Both verified live
-    /// (`curl -fsSL … | sh -n`, a dry parse, not a run) before landing here.
+    /// Uses each vendor's native installer: PowerShell on Windows and the
+    /// documented shell script on Mac and Linux.
     ///
     /// Carbon never runs this. Choosing the method for somebody installs a
     /// second copy beside one they may already have, and a failure inside our
     /// installer is ours to debug where a failure on the vendor's page is
     /// theirs to follow.
     pub fn install_command(self) -> &'static str {
+        #[cfg(windows)]
+        return match self {
+            Harness::ClaudeCode => "irm https://claude.ai/install.ps1 | iex",
+            Harness::Codex => "irm https://chatgpt.com/codex/install.ps1 | iex",
+            Harness::Pi => "irm https://pi.dev/install.ps1 | iex",
+            Harness::Grok => "irm https://x.ai/cli/install.ps1 | iex",
+            Harness::Fx | Harness::Acp(_) | Harness::Other(_) => "",
+        };
+        #[cfg(not(windows))]
         match self {
             Harness::ClaudeCode => "curl -fsSL https://claude.ai/install.sh | bash",
             Harness::Codex => "curl -fsSL https://chatgpt.com/codex/install.sh | sh",

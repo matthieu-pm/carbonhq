@@ -52,3 +52,64 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: apps/desktop/src-tauri
         run: cargo check --locked --bin carbon --message-format short
+      - name: Check embedded browser
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --features cef --bins --message-format short
+
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-installer
+          workspaces: |
+            apps/cli -> ../target/cli
+            apps/desktop/src-tauri
+          cache-on-failure: true
+      - run: pnpm install --frozen-lockfile --filter carbon
+      - name: Build CLI
+        working-directory: apps/cli
+        run: cargo build --locked --release --target-dir ../target/cli
+      - name: Build standalone server
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --locked --release --no-default-features --features serve --bin carbon-serve
+      - name: Build desktop with Chromium
+        working-directory: apps/desktop
+        run: pnpm tauri build --features cef --no-bundle --ci
+      - name: Build Chromium helper
+        working-directory: apps/desktop/src-tauri
+        run: cargo build --release --locked --features cef --bin carbon-helper
+      - name: Package per-user installer
+        working-directory: apps/desktop
+        run: |
+          node --test scripts/verify-windows-bundle.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/windows-bundle.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm tauri bundle --features cef --bundles nsis --config src-tauri/target/windows-bundle.json --ci
+      - name: Install, start, reconnect and uninstall
+        working-directory: apps/desktop
+        run: ./scripts/windows-smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: carbon-windows-x64-unsigned
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -1,3 +1,4 @@
+import { pathBasename, relativePath } from "@/lib/paths";
 import type { ReactNode } from "react";
 
 import AgentIcon from "@/components/AgentIcon";
@@ -40,17 +41,19 @@ export function listNames(harnesses: Harness[]): string {
 /// nothing. Read off the path's own shape, since the frontend is never told
 /// the home directory.
 export function tildePath(path: string): string {
-  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~")
+    .replace(/^[a-z]:[\\/]Users[\\/][^\\/]+(?=[\\/]|$)/i, "~");
 }
 
 /// A path inside a project, said from the project: `carbonhq/.mcp.json`.
 export function projectPath(path: string, project: string): string {
   const name = baseName(project);
-  return path.startsWith(`${project}/`) ? `${name}/${path.slice(project.length + 1)}` : tildePath(path);
+  const relative = relativePath(path, project);
+  return relative ? `${name}/${relative}` : tildePath(path);
 }
 
 export function baseName(path: string): string {
-  return path.split("/").filter(Boolean).pop() ?? path;
+  return pathBasename(path);
 }
 
 /// Every agent that loads a file or folder, as their marks, with the sentence

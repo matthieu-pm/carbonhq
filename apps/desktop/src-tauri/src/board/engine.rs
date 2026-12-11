@@ -358,6 +358,8 @@ pub(super) struct State {
 
 /// Carbon Board, one per server.
 pub struct Engine {
+    #[cfg(windows)]
+    _storage: Vec<crate::atoms::windows_fs::Directory>,
     pub(super) dir: PathBuf,
     pub(super) state: Mutex<State>,
     head: watch::Sender<u64>,
@@ -932,12 +934,20 @@ impl Engine {
     /// Opens the board in `dir`, replaying its log. A torn last line, left by a crash
     /// mid-write, is cut off so the next append starts on a clean line.
     pub fn open(dir: &Path, owner: Principal) -> anyhow::Result<Self> {
+        #[cfg(windows)]
+        let storage = {
+            let root = crate::atoms::windows_fs::Directory::private(dir)?;
+            let attachments = root.child("attachments", true)?;
+            attachments.restrict()?;
+            vec![root, attachments]
+        };
+        #[cfg(not(windows))]
         std::fs::create_dir_all(dir.join("attachments"))?;
         restrict(dir);
         let path = dir.join("log.jsonl");
         let mut records: Vec<Record> = vec![];
         let mut lens = vec![];
-        if let Ok(file) = std::fs::File::open(&path) {
+        if let Ok(file) = open_file(&path, std::fs::OpenOptions::new().read(true)) {
             let mut reader = std::io::BufReader::new(file);
             let mut line = Vec::new();
             loop {
@@ -967,7 +977,7 @@ impl Engine {
             }
         }
         let good_len: u64 = lens.iter().sum();
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        let file = open_file(&path, std::fs::OpenOptions::new().create(true).append(true))?;
         if file.metadata()?.len() != good_len {
             file.set_len(good_len)?;
         }
@@ -975,6 +985,8 @@ impl Engine {
         let state = Self::refold(records, config, Some(file));
         let (head, _) = watch::channel(state.head());
         let engine = Engine {
+            #[cfg(windows)]
+            _storage: storage,
             dir: dir.to_owned(),
             state: Mutex::new(state),
             head,
@@ -1031,6 +1043,9 @@ impl Engine {
     /// Makes the directory entry of a renamed log durable.
     pub(super) fn sync_dir(&self) -> std::io::Result<()> {
         self.fault("dir_sync")?;
+        #[cfg(windows)]
+        return Ok(());
+        #[cfg(not(windows))]
         std::fs::File::open(&self.dir)?.sync_all()
     }
 
@@ -1535,8 +1550,42 @@ pub(super) fn archived_error(path: &str) -> BoardError {
 }
 
 pub(super) fn restrict(dir: &Path) {
+    #[cfg(unix)]
+    {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(windows)]
+    let _ = dir;
+}
+
+/// Opens stored data without following a Windows reparse point.
+pub(super) fn open_file(path: &Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        let dir = crate::atoms::windows_fs::Directory::open(path.parent().ok_or_else(|| std::io::Error::other("Missing parent directory."))?, false)?;
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| std::io::Error::other("Invalid file name."))?;
+        crate::atoms::windows_fs::open_file(&dir, name, options)
+    }
+    #[cfg(not(windows))]
+    options.open(path)
+}
+
+/// Flushes the Windows rename before acknowledging a rewritten log or attachment.
+pub(super) fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+        let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    std::fs::rename(from, to)
 }
 
 /// Labels as a write sets them: Board's key rule, no control characters, and nothing under `board.`, which is the board's own.

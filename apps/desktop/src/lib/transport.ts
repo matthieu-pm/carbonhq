@@ -9,6 +9,7 @@
 
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { emit as tauriEmit, listen as tauriListen, type Event, type UnlistenFn } from "@tauri-apps/api/event";
+import { decodeWindowsPath, isAbsolutePath, isWindowsPath } from "@/lib/paths";
 
 /// `"local"` for the in-process core, an id from `servers.json` for a remote one.
 export type ServerId = string;
@@ -30,7 +31,10 @@ export function splitPath(path: string): { server: ServerId; path: string } {
   if (!path.startsWith(SCHEME)) return { server: LOCAL, path };
   const rest = path.slice(SCHEME.length);
   const slash = rest.indexOf("/");
-  return slash < 0 ? { server: rest, path: "/" } : { server: rest.slice(0, slash), path: rest.slice(slash) };
+  if (slash < 0) return { server: rest, path: "/" };
+  const raw = rest.slice(slash + 1);
+  // Only Windows paths are encoded; POSIX paths and existing keys stay verbatim.
+  return { server: rest.slice(0, slash), path: decodeWindowsPath(raw) ?? rest.slice(slash) };
 }
 
 export const serverOfPath = (path: string): ServerId => splitPath(path).server;
@@ -41,8 +45,10 @@ export const displayPath = (path: string): string => splitPath(path).path;
 /// `path` as the frontend keys it on `server`. Relative and already-qualified
 /// paths come back untouched.
 export function qualify(path: string, server: ServerId): string {
-  if (server === LOCAL || !path.startsWith("/")) return path;
-  return `${SCHEME}${server}${path}`;
+  if (server === LOCAL || !isAbsolutePath(path)) return path;
+  return isWindowsPath(path)
+    ? `${SCHEME}${server}/${encodeURIComponent(path)}`
+    : `${SCHEME}${server}${path}`;
 }
 
 // ── sessions ──────────────────────────────────────────────────────────────────
@@ -214,6 +220,11 @@ export const APP_COMMANDS = new Set([
   "island_done",
   "island_prefs",
   "set_island_pref",
+  "island_panel",
+  "island_capture_start",
+  "island_capture_image",
+  "island_capture_save",
+  "island_capture_cancel",
   "open_login_terminal",
   "run_agent_login",
   "update_agent_in_terminal",

@@ -1,9 +1,7 @@
 //! Which apps on this machine can open a path — a session's working directory
 //! from the right panel's split button, or one file from a transcript row.
 //!
-//! Everything here is macOS-only and says so by returning an empty list
-//! elsewhere: `open(1)`, `.app` bundles and `.icns` are all one platform's,
-//! and no other build has a window to draw the button in yet.
+//! macOS uses application bundles; Windows resolves native executables.
 
 use std::{
     collections::HashMap,
@@ -35,7 +33,7 @@ pub enum ExternalAppKind {
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalApp {
-    /// The bundle's absolute path, and the app's address everywhere else here.
+    /// The bundle or executable's absolute path, used to open this exact installation.
     ///
     /// Deliberately not a bundle identifier. `open -b` hands the id to Launch
     /// Services, which picks whichever copy it has indexed — so a second
@@ -265,6 +263,7 @@ fn resolve(installed: &HashMap<String, PathBuf>, finder: &Path) -> Vec<ExternalA
     apps
 }
 
+#[cfg(not(target_os = "windows"))]
 fn detect() -> Vec<ExternalApp> {
     let mut apps = resolve(&installed(&search_dirs()), Path::new(FINDER));
     for app in &mut apps {
@@ -281,7 +280,7 @@ fn detect() -> Vec<ExternalApp> {
 /// asks, instead of needing a restart the way the slash-command cache does.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn list_open_apps() -> Vec<ExternalApp> {
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", target_os = "windows")) {
         return Vec::new();
     }
     tokio::task::spawn_blocking(detect)
@@ -298,22 +297,32 @@ pub async fn list_open_apps() -> Vec<ExternalApp> {
 /// parses as a flag, which `--` ends.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn open_in_app(app_path: String, path: String) -> Result<(), String> {
-    let out = tokio::process::Command::new("open")
-        .arg("-a")
-        .arg(&app_path)
-        .arg("--")
-        .arg(&path)
-        .output()
+    #[cfg(target_os = "windows")]
+    return tokio::task::spawn_blocking(move || windows_apps::open(&app_path, &path))
         .await
-        .map_err(|err| format!("could not run open: {err}"))?;
+        .map_err(|error| error.to_string())?;
 
-    if out.status.success() {
-        return Ok(());
+    #[cfg(not(target_os = "windows"))]
+    {
+        let out = tokio::process::Command::new("open")
+            .arg("-a")
+            .arg(&app_path)
+            .arg("--")
+            .arg(&path)
+            .output()
+            .await
+            .map_err(|err| format!("could not run open: {err}"))?;
+
+        if out.status.success() {
+            return Ok(());
+        }
+
+        // `open`'s own sentence names the cure — a moved bundle, a directory that
+        // is gone — where the exit code names nothing.
+        Err(crate::git::stderr_or(&out, || {
+            format!("could not open {path}")
+        }))
     }
-
-    // `open`'s own sentence names the cure — a moved bundle, a directory that
-    // is gone — where the exit code names nothing.
-    Err(crate::git::stderr_or(&out, || format!("could not open {path}")))
 }
 
 /// During an in-place update two processes can share the installed path. Keep the newer one.
@@ -378,6 +387,7 @@ async fn wait_for_island_handoff(still_running: impl Fn() -> bool, superseded: i
 /// update replaced restarts onto the new one. A dev build with no island built
 /// into `apps/island/out` only writes the pick.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(not(target_os = "windows"))]
 pub async fn configure_island(key: String) -> Result<(), String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::process::Command;
@@ -433,6 +443,16 @@ pub async fn configure_island(key: String) -> Result<(), String> {
     Err(crate::git::stderr_or(&out, || "could not start Carbon Island".into()))
 }
 
+/// Configure the native Windows companion without starting a Mac helper.
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[tauri::command]
+pub async fn configure_island(key: String) -> Result<(), String> {
+    if !matches!(key.as_str(), "control" | "option" | "command" | "off") {
+        return Err(format!("unknown island key {key}"));
+    }
+    crate::island_windows::configure(key).await
+}
+
 /// The session Carbon's window has open, which the island opens on when tapped
 /// over a frontmost Carbon. Held here since the island asks through the server,
 /// and the server can only ask the app's Rust side.
@@ -451,6 +471,7 @@ pub fn app_selection() -> Option<String> {
 /// Whether Carbon Island is running, asked at each permission or question so a
 /// island the reader quit never swallows the banner that would have replaced it.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(not(target_os = "windows"))]
 pub async fn island_running() -> bool {
     tokio::process::Command::new("pgrep")
         .args(["-x", "Carbon Island"])
@@ -459,12 +480,20 @@ pub async fn island_running() -> bool {
         .is_ok_and(|out| out.status.success())
 }
 
+/// Only a loaded Windows companion can replace a notification banner.
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[tauri::command]
+pub async fn island_running() -> bool {
+    crate::island_windows::running()
+}
+
 /// Hands a finished session to Carbon Island, which shows it in place of the
 /// banner. A Darwin notification carries no payload, so each session is an
 /// empty file named for it in `island_done_dir`: the island deletes only the
 /// files it read, where a shared list read and then cleared would drop one
 /// written between the two.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(not(target_os = "windows"))]
 pub async fn island_done(session_id: String) -> Result<(), String> {
     // The id names a file, so nothing that could step out of the directory.
     if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -475,6 +504,13 @@ pub async fn island_done(session_id: String) -> Result<(), String> {
     tokio::fs::write(dir.join(&session_id), b"").await.map_err(|err| format!("could not reach the island: {err}"))?;
     tokio::process::Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.done"]).output().await.ok();
     Ok(())
+}
+
+/// Send completion directly to the Windows companion, which shares the app's lifetime.
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[tauri::command]
+pub async fn island_done(session_id: String) -> Result<(), String> {
+    crate::island_windows::done(session_id)
 }
 
 /// The island's inbox for finished sessions; `Delegate.doneDir` in the island names it too.
@@ -506,6 +542,7 @@ fn island_pref_valid(name: &str, value: &str) -> bool {
 
 /// The island's stored picks, by name; an absent one is the island's default.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(not(target_os = "windows"))]
 pub async fn island_prefs() -> std::collections::HashMap<String, String> {
     let reads = ISLAND_PREFS.map(|name| async move {
         let out = tokio::process::Command::new("defaults")
@@ -519,9 +556,17 @@ pub async fn island_prefs() -> std::collections::HashMap<String, String> {
     futures_util::future::join_all(reads).await.into_iter().flatten().collect()
 }
 
+/// Read Windows picks from the shared configuration home.
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[tauri::command]
+pub async fn island_prefs() -> std::collections::HashMap<String, String> {
+    crate::island_windows::prefs().await
+}
+
 /// Writes one island pick and tells a running island to read it again, through a
 /// Darwin notification: it caches the picks, and holds its capture key.
 #[cfg_attr(feature = "desktop", tauri::command)]
+#[cfg(not(target_os = "windows"))]
 pub async fn set_island_pref(name: String, value: String) -> Result<(), String> {
     use tokio::process::Command;
     if !island_pref_valid(&name, &value) {
@@ -544,6 +589,16 @@ pub async fn set_island_pref(name: String, value: String) -> Result<(), String> 
     };
     Command::new("notifyutil").args(["-p", ping]).output().await.ok();
     Ok(())
+}
+
+/// Apply the same preference vocabulary to Windows without changing Mac storage.
+#[cfg(all(target_os = "windows", feature = "desktop"))]
+#[tauri::command]
+pub async fn set_island_pref(name: String, value: String) -> Result<(), String> {
+    if !island_pref_valid(&name, &value) {
+        return Err(format!("not an island setting: {name} = {value}"));
+    }
+    crate::island_windows::set_pref(name, value).await
 }
 
 #[cfg(test)]
@@ -620,10 +675,10 @@ const TERMINAL: &str = "/System/Applications/Utilities/Terminal.app";
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn open_login_terminal(harness: Harness, cwd: String) -> Result<(), String> {
     let binary = crate::binpath::agent_binary(harness).await;
-    let mut command = sh_quote(&binary.to_string_lossy());
+    let mut command = format!("{}{}", if cfg!(target_os = "windows") { "& " } else { "" }, sh_quote(&binary.to_string_lossy()));
     for arg in harness.login_args() {
         command.push(' ');
-        command.push_str(arg);
+        command.push_str(&sh_quote(arg));
     }
 
     run_in_terminal(&command, &cwd).await
@@ -639,32 +694,65 @@ pub async fn open_login_terminal(harness: Harness, cwd: String) -> Result<(), St
 /// script, so the safety is in where it came from and not in any escaping this
 /// could do to it.
 pub(crate) async fn run_in_terminal(command: &str, cwd: &str) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("Opening a terminal is macOS only. Copy the command instead.".to_string());
+    #[cfg(target_os = "windows")]
+    {
+        use base64::Engine;
+        use std::os::windows::process::CommandExt;
+        let enter = if cwd.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Set-Location -LiteralPath {} -ErrorAction Stop\n",
+                sh_quote(cwd)
+            )
+        };
+        let script = format!("{enter}{command}");
+        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let shell = windows_apps::powershell();
+        Command::new(shell)
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NoExit",
+                "-EncodedCommand",
+                &encoded,
+            ])
+            .creation_flags(0x00000010) // CREATE_NEW_CONSOLE keeps the interactive login visible.
+            .spawn()
+            .map_err(|error| format!("could not open PowerShell: {error}"))?;
+        return Ok(());
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if !cfg!(target_os = "macos") {
+            return Err("Opening a terminal is macOS only. Copy the command instead.".to_string());
+        }
 
-    // Terminal runs a `.command` from the reader's home, not from the script's
-    // own directory, so the `cd` is what puts the login in the session's tree.
-    // Omitted where there is no directory to name — the Accounts tab is reached
-    // with no session selected — since `cd ''` fails and would take the command
-    // with it. Self-delete last: a reader who closes the window mid-login leaks
-    // one file into a temp dir macOS reaps on its own.
-    let enter = if cwd.is_empty() {
-        String::new()
-    } else {
-        format!("cd {} || exit 1\n", sh_quote(cwd))
-    };
-    let script = format!("#!/bin/sh\n{enter}{command}\nrm -f -- \"$0\"\n");
+        // Terminal runs a `.command` from the reader's home, not from the script's
+        // own directory, so the `cd` is what puts the login in the session's tree.
+        // Omitted where there is no directory to name — the Accounts tab is reached
+        // with no session selected — since `cd ''` fails and would take the command
+        // with it. Self-delete last: a reader who closes the window mid-login leaks
+        // one file into a temp dir macOS reaps on its own.
+        let enter = if cwd.is_empty() {
+            String::new()
+        } else {
+            format!("cd {} || exit 1\n", sh_quote(cwd))
+        };
+        let script = format!("#!/bin/sh\n{enter}{command}\nrm -f -- \"$0\"\n");
 
-    let path = std::env::temp_dir().join(format!("carbon-login-{}.command", uuid::Uuid::now_v7()));
-    write_script(&path, &script)
-        .map_err(|err| format!("could not write the login script: {err}"))?;
+        let path =
+            std::env::temp_dir().join(format!("carbon-login-{}.command", uuid::Uuid::now_v7()));
+        write_script(&path, &script)
+            .map_err(|err| format!("could not write the login script: {err}"))?;
 
-    let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned()).await;
-    if opened.is_err() {
-        let _ = std::fs::remove_file(&path);
+        let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned()).await;
+        if opened.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        opened
     }
-    opened
 }
 
 /// Writes the script at `0700` on the *create*, never by a `chmod` after.
@@ -686,14 +774,27 @@ fn write_script(path: &Path, body: &str) -> std::io::Result<()> {
     options.open(path)?.write_all(body.as_bytes())
 }
 
-/// Quotes one word for `/bin/sh`.
+/// Quotes one literal for the platform's interactive shell.
 ///
 /// The cwd is a real path from the index and can hold a space, a quote or a
 /// dollar sign, and it is being written into a file that gets executed — so
 /// single quotes, with the only character they cannot carry spliced in from
 /// outside them.
 pub(crate) fn sh_quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+    #[cfg(target_os = "windows")]
+    {
+        powershell_quote(word)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// PowerShell single quotes keep dollar signs and subexpressions literal.
+#[cfg(any(target_os = "windows", test))]
+fn powershell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "''"))
 }
 
 #[cfg(test)]
@@ -702,6 +803,7 @@ mod tests {
 
     /// The quoted word is written into a file that gets executed, so a cwd
     /// holding a quote must stay one argument rather than becoming a command.
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn sh_quote_contains_a_quote() {
         assert_eq!(sh_quote("/tmp/plain"), "'/tmp/plain'");
@@ -712,6 +814,12 @@ mod tests {
             sh_quote("/tmp/a'; rm -rf /; echo '"),
             r"'/tmp/a'\''; rm -rf /; echo '\'''"
         );
+    }
+
+    #[test]
+    fn powershell_paths_stay_literal() {
+        assert_eq!(powershell_quote(r"C:\Users\O'Brien\$project"), r"'C:\Users\O''Brien\$project'");
+        assert_eq!(powershell_quote("'; $(throw 'bad'); '"), "'''; $(throw ''bad''); '''");
     }
 
     /// The table is matched on exact file names, so an extension-less entry is
@@ -803,5 +911,333 @@ mod tests {
                 app.icon.map_or("none".into(), |icon| format!("{}b", icon.len()))
             );
         }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn detect() -> Vec<ExternalApp> {
+    windows_apps::detect()
+}
+
+#[cfg(target_os = "windows")]
+mod windows_apps {
+    use super::*;
+    use windows_sys::Win32::System::Registry::*;
+
+    fn system_path(relative: &str) -> PathBuf {
+        std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+            .join(relative)
+    }
+
+    pub(super) fn powershell() -> PathBuf {
+        system_path(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+    }
+
+    fn app_path(name: &str) -> Option<PathBuf> {
+        let key: Vec<u16> = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            for view in [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY] {
+                let mut data = vec![0u16; 32768];
+                let mut size = (data.len() * 2) as u32;
+                let status = unsafe {
+                    RegGetValueW(
+                        hive,
+                        key.as_ptr(),
+                        std::ptr::null(),
+                        RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | view,
+                        std::ptr::null_mut(),
+                        data.as_mut_ptr().cast(),
+                        &mut size,
+                    )
+                };
+                if status == 0 {
+                    let len = data.iter().position(|c| *c == 0).unwrap_or(data.len());
+                    let path =
+                        PathBuf::from(String::from_utf16_lossy(&data[..len]).trim_matches('"'));
+                    if path.is_file() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Only list executables whose directory-opening arguments are known.
+    pub(super) fn detect() -> Vec<ExternalApp> {
+        let mut dirs = Vec::new();
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(root) = std::env::var_os(variable).map(PathBuf::from) {
+                dirs.push(root.clone());
+                for sub in [
+                    "Microsoft VS Code",
+                    "Microsoft VS Code Insiders",
+                    "Cursor",
+                    "Windsurf",
+                    "Zed",
+                    "Sublime Text",
+                    "Notepad++",
+                    "WezTerm",
+                    "Alacritty",
+                    "Warp",
+                    "Git/bin",
+                    "Programs/Microsoft VS Code",
+                    "Programs/Microsoft VS Code Insiders",
+                    "Programs/cursor",
+                    "Programs/Windsurf",
+                    "Programs/Zed",
+                    "Microsoft/WindowsApps",
+                ] {
+                    dirs.push(root.join(sub));
+                }
+                for sub in ["JetBrains", "Programs", "JetBrains/Toolbox/apps"] {
+                    if let Ok(entries) = std::fs::read_dir(root.join(sub)) {
+                        for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
+                            dirs.push(entry.path());
+                            dirs.push(entry.path().join("bin"));
+                        }
+                    }
+                }
+            }
+        }
+        dirs.push(system_path("System32"));
+        dirs.push(powershell().parent().unwrap().to_path_buf());
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path));
+        }
+        let known = [
+            ("Code.exe", "VS Code", ExternalAppKind::Editor),
+            (
+                "Code - Insiders.exe",
+                "VS Code Insiders",
+                ExternalAppKind::Editor,
+            ),
+            ("Cursor.exe", "Cursor", ExternalAppKind::Editor),
+            ("Windsurf.exe", "Windsurf", ExternalAppKind::Editor),
+            ("zed.exe", "Zed", ExternalAppKind::Editor),
+            ("sublime_text.exe", "Sublime Text", ExternalAppKind::Editor),
+            ("notepad++.exe", "Notepad++", ExternalAppKind::Editor),
+            ("idea64.exe", "IntelliJ IDEA", ExternalAppKind::Editor),
+            ("webstorm64.exe", "WebStorm", ExternalAppKind::Editor),
+            ("pycharm64.exe", "PyCharm", ExternalAppKind::Editor),
+            ("goland64.exe", "GoLand", ExternalAppKind::Editor),
+            ("rustrover64.exe", "RustRover", ExternalAppKind::Editor),
+            ("clion64.exe", "CLion", ExternalAppKind::Editor),
+            ("phpstorm64.exe", "PhpStorm", ExternalAppKind::Editor),
+            ("rider64.exe", "Rider", ExternalAppKind::Editor),
+            ("studio64.exe", "Android Studio", ExternalAppKind::Editor),
+            ("wt.exe", "Windows Terminal", ExternalAppKind::Terminal),
+            ("wezterm-gui.exe", "WezTerm", ExternalAppKind::Terminal),
+            ("alacritty.exe", "Alacritty", ExternalAppKind::Terminal),
+            ("warp.exe", "Warp", ExternalAppKind::Terminal),
+            ("pwsh.exe", "PowerShell", ExternalAppKind::Terminal),
+            (
+                "powershell.exe",
+                "Windows PowerShell",
+                ExternalAppKind::Terminal,
+            ),
+            ("cmd.exe", "Command Prompt", ExternalAppKind::Terminal),
+        ];
+        let mut apps = Vec::new();
+        for (exe, name, kind) in known {
+            if let Some(path) = app_path(exe).or_else(|| {
+                dirs.iter()
+                    .map(|dir| dir.join(exe))
+                    .find(|path| path.is_file())
+            }) {
+                apps.push(ExternalApp {
+                    icon: icon(&path),
+                    path: path.to_string_lossy().into_owned(),
+                    name: name.into(),
+                    kind,
+                });
+            }
+        }
+        let explorer = system_path("explorer.exe");
+        if explorer.is_file() {
+            apps.push(ExternalApp {
+                icon: icon(&explorer),
+                path: explorer.to_string_lossy().into_owned(),
+                name: "File Explorer".into(),
+                kind: ExternalAppKind::Files,
+            });
+        }
+        apps
+    }
+
+    /// Recheck the menu entry before allowing it to launch a process.
+    pub(super) fn open(app: &str, path: &str) -> Result<(), String> {
+        let destination = Path::new(path)
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let found = detect()
+            .into_iter()
+            .find(|candidate| candidate.path.eq_ignore_ascii_case(app))
+            .ok_or("Choose an installed app from the menu")?;
+        let mut command = Command::new(&found.path);
+        let exe = Path::new(&found.path)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let dir = if destination.is_dir() {
+            &destination
+        } else {
+            destination.parent().ok_or("No parent directory")?
+        };
+        // Win32 tools do not all accept the extended-length path prefix Rust's canonicalize adds.
+        let path = destination.display().to_string();
+        let path = path
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .unwrap_or_else(|| path.strip_prefix(r"\\?\").unwrap_or(&path).to_string());
+        match (found.kind, exe.as_str()) {
+            (ExternalAppKind::Files, _) if destination.is_file() => {
+                command.arg(format!("/select,{path}"));
+            }
+            (ExternalAppKind::Terminal, "wt.exe") => {
+                command.args(["-d", &path]);
+            }
+            (ExternalAppKind::Terminal, "wezterm-gui.exe") => {
+                command.args(["start", "--cwd", &path]);
+            }
+            (ExternalAppKind::Terminal, "alacritty.exe") => {
+                command.args(["--working-directory", &path]);
+            }
+            (ExternalAppKind::Terminal, "warp.exe") => {
+                command.arg(&path);
+            }
+            (ExternalAppKind::Terminal, "powershell.exe" | "pwsh.exe") => {
+                command.args([
+                    "-NoExit",
+                    "-Command",
+                    &format!("Set-Location -LiteralPath {}", sh_quote(&path)),
+                ]);
+            }
+            (ExternalAppKind::Terminal, "cmd.exe") => {
+                command.current_dir(dir);
+            }
+            _ => {
+                command.arg(&path);
+            }
+        }
+        use std::os::windows::process::CommandExt;
+        if found.kind == ExternalAppKind::Terminal {
+            command.creation_flags(0x00000010);
+        }
+        command
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("could not open {}: {error}", found.name))
+    }
+
+    fn icon(path: &Path) -> Option<String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::{
+            Graphics::Gdi::*,
+            UI::{Shell::*, WindowsAndMessaging::*},
+        };
+        if let Ok(cache) = ICONS.lock() {
+            if let Some(hit) = cache.get(path) {
+                return hit.clone();
+            }
+        }
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let icon = unsafe {
+            let mut info = SHFILEINFOW::default();
+            if SHGetFileInfoW(
+                wide.as_ptr(),
+                0,
+                &mut info,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            ) == 0
+            {
+                return None;
+            }
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let mut bitmap_info = BITMAPINFO::default();
+            bitmap_info.bmiHeader = BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 32,
+                biHeight: -32,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                dc,
+                &bitmap_info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
+            let result = if !dc.is_null() && !bitmap.is_null() && !bits.is_null() {
+                let previous = SelectObject(dc, bitmap);
+                std::ptr::write_bytes(bits, 0, 32 * 32 * 4);
+                let drawn = DrawIconEx(
+                    dc,
+                    0,
+                    0,
+                    info.hIcon,
+                    32,
+                    32,
+                    0,
+                    std::ptr::null_mut(),
+                    DI_NORMAL,
+                ) != 0;
+                GdiFlush();
+                let mut pixels =
+                    std::slice::from_raw_parts(bits.cast::<u8>(), 32 * 32 * 4).to_vec();
+                SelectObject(dc, previous);
+                if drawn {
+                    for pixel in pixels.chunks_exact_mut(4) {
+                        pixel.swap(0, 2);
+                        let alpha = u32::from(pixel[3]);
+                        if alpha > 0 && alpha < 255 {
+                            for channel in &mut pixel[..3] {
+                                *channel = (u32::from(*channel) * 255 / alpha).min(255) as u8;
+                            }
+                        }
+                    }
+                    use image::ImageEncoder;
+                    let mut png = Vec::new();
+                    image::codecs::png::PngEncoder::new(&mut png)
+                        .write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8)
+                        .ok()
+                        .map(|_| {
+                            use base64::Engine;
+                            format!(
+                                "data:image/png;base64,{}",
+                                base64::engine::general_purpose::STANDARD.encode(png)
+                            )
+                        })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            DestroyIcon(info.hIcon);
+            result
+        };
+        if let Ok(mut cache) = ICONS.lock() {
+            cache.insert(path.to_owned(), icon.clone());
+        }
+        icon
     }
 }

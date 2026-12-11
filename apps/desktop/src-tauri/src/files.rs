@@ -214,6 +214,8 @@ fn search(cwd: &str, query: &str, limit: usize) -> Result<Vec<FileMatch>> {
         .iter()
         .map(|item| {
             let path = item.relative_path(picker);
+            #[cfg(windows)]
+            let path = path.replace('\\', "/");
             // Split here rather than in the frontend: the crate already knows
             // where the last segment starts, and a path is bytes the UI should
             // not be re-parsing to draw a row.
@@ -740,9 +742,12 @@ mod tests {
         assert_eq!(read_body(zip.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
 
         // A video name on a link is not a video: the target decides.
-        let link = dir.join("secret.mp4");
-        std::os::unix::fs::symlink(&zip, &link).unwrap();
-        assert_eq!(read_body(link.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
+        #[cfg(unix)]
+        {
+            let link = dir.join("secret.mp4");
+            std::os::unix::fs::symlink(&zip, &link).unwrap();
+            assert_eq!(read_body(link.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
+        }
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -3,12 +3,25 @@
 //! framework — this binary, copied under five names. It loads the framework
 //! and hands control to CEF; nothing of Carbon's runs here.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 
 fn main() {
     let args = cef::args::Args::new();
+    #[cfg(target_os = "macos")]
+    load_framework();
+    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+    let code = cef::execute_process(Some(args.as_main_args()), None::<&mut cef::App>, std::ptr::null_mut());
+    std::process::exit(code);
+}
+
+#[cfg(target_os = "macos")]
+fn load_framework() {
     // CEF hands every child the browser's `framework_dir_path` as this
     // switch, and a release's framework lives in `~/.carbon/cef`, not beside
     // the helper. The bundle-relative path is the dev layout's.
@@ -25,7 +38,4 @@ fn main() {
         "could not load the Chromium framework at {}",
         framework.display()
     );
-    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
-    let code = cef::execute_process(Some(args.as_main_args()), None::<&mut cef::App>, std::ptr::null_mut());
-    std::process::exit(code);
 }

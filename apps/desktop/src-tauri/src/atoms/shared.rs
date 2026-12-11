@@ -1,17 +1,19 @@
 use crate::{machines, store, Fail};
 use anyhow::{bail, ensure, Context, Result};
 use base64::{prelude::BASE64_STANDARD, Engine};
-use rustix::{
-    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags},
-    io::Errno,
-};
+#[cfg(unix)]
+#[path = "shared_unix.rs"]
+mod disk;
+#[cfg(windows)]
+#[path = "shared_windows.rs"]
+mod disk;
+use disk::{directory, file, Directory, Kind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    os::fd::OwnedFd,
     path::{Component, Path, PathBuf},
     sync::Mutex,
     time::Duration,
@@ -20,15 +22,6 @@ use uuid::Uuid;
 
 const CHUNK: usize = 1 << 20;
 const INTERVAL: Duration = Duration::from_secs(15);
-const DIRECTORY: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-const READ: OFlags = OFlags::RDONLY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::NONBLOCK)
-    .union(OFlags::CLOEXEC);
-const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 const COMMAND: &str = "atom_shared_sync";
 static MUTATION: Mutex<()> = Mutex::new(());
 
@@ -119,17 +112,6 @@ struct Replica {
     id: Uuid,
 }
 
-fn directory(parent: &OwnedFd, name: &str, create: bool) -> rustix::io::Result<OwnedFd> {
-    if create {
-        match fs::mkdirat(parent, name, PRIVATE | Mode::XUSR) {
-            Ok(()) => fs::fsync(parent)?,
-            Err(Errno::EXIST) => {}
-            Err(err) => return Err(err),
-        }
-    }
-    fs::openat(parent, name, DIRECTORY, Mode::empty())
-}
-
 fn relative(path: &str) -> Result<(Vec<&str>, &str)> {
     let parts: Vec<_> = path.split('/').collect();
     ensure!(
@@ -143,60 +125,34 @@ fn relative(path: &str) -> Result<(Vec<&str>, &str)> {
     Ok((parents.to_vec(), name))
 }
 
-fn parent(root: OwnedFd, parts: &[&str], create: bool) -> Result<Option<OwnedFd>> {
+fn parent(root: Directory, parts: &[&str], create: bool) -> Result<Option<Directory>> {
     let mut current = root;
     for part in parts {
         match directory(&current, part, create) {
             Ok(dir) => current = dir,
-            Err(Errno::NOENT | Errno::NOTDIR) if !create => return Ok(None),
+            Err(err) if !create && matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
             Err(err) => return Err(err.into()),
         }
     }
     Ok(Some(current))
 }
 
-fn file(parent: &OwnedFd, name: &str) -> Result<Option<File>> {
-    let file = match fs::openat(parent, name, READ, Mode::empty()) {
-        Ok(fd) => File::from(fd),
-        Err(Errno::NOENT) => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    let metadata = file.metadata()?;
-    if metadata.is_dir() {
-        return Ok(None);
-    }
-    ensure!(
-        metadata.is_file(),
-        "Shared paths must point to regular files."
-    );
-    Ok(Some(file))
-}
-
-fn remove_empty_tree(parent: &OwnedFd, name: &str) -> Result<()> {
+fn remove_empty_tree(parent: &Directory, name: &str) -> Result<()> {
     let dir = match directory(parent, name, false) {
         Ok(dir) => dir,
-        Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(()),
+        Err(err) if disk::missing_directory(&err) => return Ok(()),
         Err(err) => return Err(err.into()),
     };
-    for entry in Dir::read_from(&dir)? {
-        let entry = entry?;
-        let Some(child) = entry
-            .file_name()
-            .to_str()
-            .ok()
-            .filter(|name| !matches!(*name, "." | ".."))
-        else {
-            continue;
-        };
-        remove_empty_tree(&dir, child)?;
+    for (child, _) in disk::entries(&dir)? {
+        remove_empty_tree(&dir, &child)?;
     }
-    fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+    drop(dir);
+    disk::remove_dir(parent, name)?;
     Ok(())
 }
 
 fn version(mut file: &File) -> Result<Version> {
-    use std::os::unix::fs::MetadataExt;
-    let before = file.metadata()?;
+    let before = disk::stamp(file)?;
     let mut hash = Sha256::new();
     let mut bytes = [0; 65536];
     let mut size = 0;
@@ -208,12 +164,9 @@ fn version(mut file: &File) -> Result<Version> {
         hash.update(&bytes[..n]);
         size += n as u64;
     }
-    let after = file.metadata()?;
+    let after = disk::stamp(file)?;
     ensure!(
-        size == after.len()
-            && before.len() == after.len()
-            && before.modified()? == after.modified()?
-            && (before.ctime(), before.ctime_nsec()) == (after.ctime(), after.ctime_nsec()),
+        size == after.0 && before == after,
         "Shared file changed while reading."
     );
     Ok(Version {
@@ -229,34 +182,26 @@ fn blocked(paths: &BTreeSet<String>, path: &str) -> bool {
         .any(|name| paths.contains(name))
 }
 
-fn scan(dir: &OwnedFd, prefix: &str, result: &mut Scan) -> Result<()> {
-    for entry in Dir::read_from(dir)? {
-        let entry = entry?;
-        let Ok(name) = entry.file_name().to_str() else {
-            continue;
-        };
-        if matches!(name, "." | ".." | ".DS_Store") {
+fn scan(dir: &Directory, prefix: &str, result: &mut Scan) -> Result<()> {
+    for (name, kind) in disk::entries(dir)? {
+        if name == ".DS_Store" {
             continue;
         }
         let path = format!("{prefix}{name}");
-        let scanned = match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => match FileType::from_raw_mode(stat.st_mode) {
-                FileType::Directory => directory(dir, name, false)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|child| scan(&child, &format!("{path}/"), result)),
-                FileType::RegularFile => file(dir, name).and_then(|file| {
-                    if let Some(file) = file {
-                        result.files.insert(path.clone(), version(&file)?);
-                    }
-                    Ok(())
-                }),
-                _ => {
-                    result.blocked.insert(path.clone());
-                    Ok(())
+        let scanned = match kind {
+            Kind::Directory => directory(dir, &name, false)
+                .map_err(anyhow::Error::from)
+                .and_then(|child| scan(&child, &format!("{path}/"), result)),
+            Kind::File => file(dir, &name).and_then(|file| {
+                if let Some(file) = file {
+                    result.files.insert(path.clone(), version(&file)?);
                 }
-            },
-            Err(Errno::NOENT) => Ok(()),
-            Err(err) => Err(err.into()),
+                Ok(())
+            }),
+            Kind::Blocked => {
+                result.blocked.insert(path.clone());
+                Ok(())
+            }
         };
         // A path we couldn't inspect gives no evidence that a file was deleted.
         if scanned.is_err() {
@@ -268,41 +213,47 @@ fn scan(dir: &OwnedFd, prefix: &str, result: &mut Scan) -> Result<()> {
 
 impl Replica {
     fn open(home: &Path) -> Result<Self> {
+        #[cfg(unix)]
         let home = home.canonicalize()?;
-        let home_fd = fs::open(&home, DIRECTORY, Mode::empty())?;
+        #[cfg(windows)]
+        let home = std::path::absolute(home)?;
+        let home_fd = disk::open(&home)?;
         let atoms = directory(&home_fd, "atoms", true)?;
         directory(&atoms, "shared", true)?;
-        directory(&home_fd, "atoms-shared-state", true)?;
+        let state = directory(&home_fd, "atoms-shared-state", true)?;
         let identity = home.join("atoms-shared-state/replica");
-        let id = match std::fs::read_to_string(&identity) {
-            Ok(text) => Uuid::parse_str(&text)?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+        let id = match file(&state, "replica")? {
+            Some(mut file) => {
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                Uuid::parse_str(&text)?
+            }
+            None => {
                 let id = Uuid::new_v4();
                 store::write_private_atomic(&identity, id.to_string().as_bytes())?;
                 id
             }
-            Err(err) => return Err(err.into()),
         };
         let replica = Self { home, id };
         replica.uploads()?;
         Ok(replica)
     }
 
-    fn home_dir(&self) -> Result<OwnedFd> {
-        Ok(fs::open(&self.home, DIRECTORY, Mode::empty())?)
+    fn home_dir(&self) -> Result<Directory> {
+        Ok(disk::open(&self.home)?)
     }
 
-    fn root(&self) -> Result<OwnedFd> {
+    fn root(&self) -> Result<Directory> {
         let atoms = directory(&self.home_dir()?, "atoms", false)?;
         Ok(directory(&atoms, "shared", true)?)
     }
 
-    fn uploads(&self) -> Result<OwnedFd> {
+    fn uploads(&self) -> Result<Directory> {
         let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
         Ok(directory(&state, "uploads", true)?)
     }
 
-    fn history(&self) -> Result<OwnedFd> {
+    fn history(&self) -> Result<Directory> {
         let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
         Ok(directory(&state, "history", true)?)
     }
@@ -346,14 +297,19 @@ impl Replica {
     }
 
     fn changes(&self) -> Result<Changes> {
-        match std::fs::read(self.changes_path()) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Changes::new()),
-            Err(err) => Err(err.into()),
+        let state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
+        match file(&state, "changes.json")? {
+            Some(mut file) => {
+                let mut bytes = vec![];
+                file.read_to_end(&mut bytes)?;
+                Ok(serde_json::from_slice(&bytes)?)
+            }
+            None => Ok(Changes::new()),
         }
     }
 
     fn save_changes(&self, changes: &Changes) -> Result<()> {
+        let _state = directory(&self.home_dir()?, "atoms-shared-state", false)?;
         Ok(store::write_private_atomic(
             &self.changes_path(),
             &serde_json::to_vec(changes)?,
@@ -380,13 +336,7 @@ impl Replica {
         let _guard = MUTATION.lock().unwrap();
         let dir = self.uploads()?;
         let name = id.to_string();
-        let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let flags = if offset == 0 {
-            flags | OFlags::CREATE | OFlags::EXCL
-        } else {
-            flags
-        };
-        let mut file = File::from(fs::openat(&dir, name.as_str(), flags, PRIVATE)?);
+        let mut file = disk::stage(&dir, &name, offset == 0)?;
         let meta = file.metadata()?;
         ensure!(
             meta.is_file() && meta.len() == offset,
@@ -456,8 +406,8 @@ impl Replica {
 
     fn keep_displaced(
         &self,
-        root: &OwnedFd,
-        uploads: &OwnedFd,
+        root: &Directory,
+        uploads: &Directory,
         held: &str,
         name: &str,
     ) -> Result<()> {
@@ -470,17 +420,17 @@ impl Replica {
             Ok(dir) => (dir, copy),
             Err(_) => (root.try_clone()?, format!("Conflict-{copy}")),
         };
-        fs::renameat_with(uploads, held, &dir, path.as_str(), RenameFlags::NOREPLACE)?;
-        fs::fsync(&dir)?;
+        disk::rename(uploads, held, &dir, &path)?;
+        disk::sync(&dir)?;
         Ok(())
     }
 
     fn replace(
         &self,
-        root: &OwnedFd,
-        dir: &OwnedFd,
+        root: &Directory,
+        dir: &Directory,
         name: &str,
-        uploads: &OwnedFd,
+        uploads: &Directory,
         previous: Option<&Version>,
         staged: Option<&str>,
         preserve: bool,
@@ -488,24 +438,23 @@ impl Replica {
         match (previous, staged) {
             (None, Some(staged)) => {
                 remove_empty_tree(dir, name)?;
-                fs::linkat(uploads, staged, dir, name, AtFlags::empty())?;
-                let _ = fs::unlinkat(uploads, staged, AtFlags::empty());
+                disk::install(uploads, staged, dir, name)?;
             }
             (Some(previous), _) => {
                 self.displace(root, dir, name, uploads, previous, staged, preserve)?;
             }
             _ => return Ok(()),
         }
-        fs::fsync(dir)?;
+        disk::sync(dir)?;
         Ok(())
     }
 
     fn displace(
         &self,
-        root: &OwnedFd,
-        dir: &OwnedFd,
+        root: &Directory,
+        dir: &Directory,
         name: &str,
-        uploads: &OwnedFd,
+        uploads: &Directory,
         expected: &Version,
         staged: Option<&str>,
         preserve: bool,
@@ -516,22 +465,9 @@ impl Replica {
             name.chars().take(40).collect::<String>()
         );
         if let Some(staged) = staged {
-            // The old entry must survive a lost reply and the sender's upload cancellation.
-            fs::renameat_with(
-                uploads,
-                staged,
-                uploads,
-                held.as_str(),
-                RenameFlags::NOREPLACE,
-            )?;
-            if let Err(error) =
-                fs::renameat_with(uploads, held.as_str(), dir, name, RenameFlags::EXCHANGE)
-            {
-                let _ = fs::unlinkat(uploads, held.as_str(), AtFlags::empty());
-                return Err(error.into());
-            }
+            disk::replace(uploads, staged, dir, name, &held)?;
         } else {
-            fs::renameat_with(dir, name, uploads, held.as_str(), RenameFlags::NOREPLACE)?;
+            disk::rename(dir, name, uploads, &held)?;
         }
         let unchanged = file(uploads, &held)
             .ok()
@@ -551,22 +487,17 @@ impl Replica {
                 hash_text(expected),
                 name.chars().take(32).collect::<String>(),
             );
-            fs::renameat_with(
-                uploads,
-                held.as_str(),
-                &history,
-                archived.as_str(),
-                RenameFlags::NOREPLACE,
-            )?;
-            fs::fsync(&history)?;
+            disk::rename(uploads, &held, &history, &archived)?;
+            disk::sync(&history)?;
         }
         Ok(())
     }
 
     fn cancel(&self, id: Uuid) -> Result<()> {
         let _guard = MUTATION.lock().unwrap();
-        match fs::unlinkat(self.uploads()?, id.to_string().as_str(), AtFlags::empty()) {
-            Ok(()) | Err(Errno::NOENT) => Ok(()),
+        match disk::remove_file(&self.uploads()?, &id.to_string()) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(err.into()),
         }
     }
@@ -574,11 +505,8 @@ impl Replica {
     fn clean_uploads(&self) -> Result<()> {
         let _guard = MUTATION.lock().unwrap();
         let dir = self.uploads()?;
-        for entry in Dir::read_from(&dir)? {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().to_str() else {
-                continue;
-            };
+        for (name, _) in disk::entries(&dir)? {
+            let name = name.as_str();
             if let Some((_, original)) = name
                 .strip_prefix("held-")
                 .and_then(|name| name.split_once("--"))
@@ -596,23 +524,19 @@ impl Replica {
                     .and_then(|modified| modified.elapsed().ok())
                     .is_some_and(|age| age > Duration::from_secs(3600))
             }) {
-                fs::unlinkat(&dir, name, AtFlags::empty())?;
+                disk::remove_file(&dir, name)?;
             }
         }
         Ok(())
     }
 
     fn recover_history(&self, known: HistoryCache) -> Result<HistoryCache> {
-        use std::os::unix::fs::MetadataExt;
         let _guard = MUTATION.lock().unwrap();
         let history = self.history()?;
         let root = self.root()?;
         let mut current = HistoryCache::new();
-        for entry in Dir::read_from(&history)? {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().to_str() else {
-                continue;
-            };
+        for (name, _) in disk::entries(&history)? {
+            let name = name.as_str();
             let Some((hash, original)) = name
                 .split_once("--")
                 .and_then(|(_, tail)| tail.split_once("--"))
@@ -622,14 +546,7 @@ impl Replica {
             let Ok(Some(file)) = file(&history, name) else {
                 continue;
             };
-            let meta = file.metadata()?;
-            let stamp = (
-                meta.len(),
-                meta.mtime(),
-                meta.mtime_nsec(),
-                meta.ctime(),
-                meta.ctime_nsec(),
-            );
+            let stamp = disk::stamp(&file)?;
             if known.get(name) != Some(&stamp) {
                 let Ok(observed) = version(&file) else {
                     continue;

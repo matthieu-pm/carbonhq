@@ -1,3 +1,4 @@
+import { supportsAgent } from "@/lib/agentPlatform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import { serverName, useServers } from "@/lib/servers";
@@ -727,7 +728,7 @@ export default function AccountsSettings({
           onDone={() => setSigningIn(null)}
         />
       ) : (
-        agents.filter((agent) => !only || agent.installed).map((agent) => {
+        agents.filter((agent) => supportsAgent(agent.harness, server) && (!only || agent.installed)).map((agent) => {
           const on = only !== undefined || enabledAgents.includes(agent.harness);
           // pi's rows are the providers it is *configured* for, and its own
           // list is a seed rather than a catalogue — a name this build never

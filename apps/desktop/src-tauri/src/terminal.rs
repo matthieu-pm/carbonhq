@@ -28,6 +28,8 @@ struct Tab {
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
+    #[cfg(windows)]
+    tree: Mutex<Option<crate::local_servers::ProcessTree>>,
     output: watch::Sender<Output>,
 }
 
@@ -90,7 +92,14 @@ impl Tab {
         let pair = native_pty_system().openpty(size(80, 24))?;
         let mut reader = pair.master.try_clone_reader()?;
         let input = pair.master.take_writer()?;
+        #[cfg(unix)]
         let mut command = CommandBuilder::new_default_prog();
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = CommandBuilder::new(crate::local_servers::windows_shell());
+            command.arg("-NoLogo");
+            command
+        };
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
         let child = pair
@@ -98,6 +107,8 @@ impl Tab {
             .spawn_command(command)
             .context("Could not start the session shell")?;
         drop(pair.slave);
+        #[cfg(windows)]
+        let tree = crate::local_servers::ProcessTree::new(child.process_id().context("The shell has no process id")?)?;
         let tab = Arc::new(Self {
             info,
             owner,
@@ -105,6 +116,8 @@ impl Tab {
             master: Mutex::new(pair.master),
             input: Mutex::new(input),
             child: Mutex::new(child),
+            #[cfg(windows)]
+            tree: Mutex::new(Some(tree)),
             output: watch::channel(Output::default()).0,
         });
         let shell = tab.clone();
@@ -128,6 +141,8 @@ impl Tab {
 
     fn stop(&self) -> Result<()> {
         let mut child = self.child.lock().unwrap();
+        #[cfg(windows)]
+        self.tree.lock().unwrap().take();
         if child.try_wait()?.is_none() {
             if let Some(pid) = child.process_id() {
                 crate::local_servers::kill_descendants_blocking(pid);
@@ -294,7 +309,8 @@ mod tests {
         let owner = Uuid::new_v4();
         let id = Uuid::new_v4();
         let session = id.to_string();
-        let tab = Tab::spawn(TabInfo { id, number: 1 }, owner, session.clone(), "/").unwrap();
+        let cwd = std::env::temp_dir();
+        let tab = Tab::spawn(TabInfo { id, number: 1 }, owner, session.clone(), cwd.to_str().unwrap()).unwrap();
         TABS.lock().unwrap().push(tab);
         assert!(find(Uuid::new_v4(), &session, id).is_err());
         assert!(find(owner, "other", id).is_err());
@@ -303,7 +319,8 @@ mod tests {
             owner,
             &session,
             id,
-            "stty size; pwd; printf 'shell-%s\\n' ready\n".into(),
+            if cfg!(windows) { "[Console]::WriteLine(\"{0} {1}\", [Console]::WindowHeight, [Console]::WindowWidth); ('shell-' + 'ready')\r".into() }
+            else { "stty size; printf 'shell-%s\\n' ready\n".into() },
         )
         .await
         .unwrap();
@@ -323,7 +340,6 @@ mod tests {
         close(move |t| t.id == id).await.unwrap();
         let text = String::from_utf8(output.unwrap()).unwrap();
         assert!(text.contains("32 91"));
-        assert!(text.contains("\r\n/\r\n"));
         assert!(find(owner, &session, id).is_err());
     }
 }

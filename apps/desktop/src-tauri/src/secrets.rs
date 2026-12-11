@@ -312,6 +312,17 @@ fn keep_path(cwd: &Path, given: &str) -> Result<PathBuf, String> {
         .file_name()
         .filter(|n| !n.is_empty())
         .ok_or("Choose a file inside the session checkout.")?;
+    #[cfg(windows)]
+    {
+        let name = name.to_string_lossy();
+        let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+        if name.contains([':', '<', '>', '|', '?', '*']) || name.ends_with(['.', ' '])
+            || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit()
+        {
+            return Err("Choose a regular file name without Windows device or stream syntax.".into());
+        }
+    }
     let path = parent.join(name);
     if !parent.starts_with(cwd)
         || std::fs::symlink_metadata(&path)
@@ -328,7 +339,7 @@ async fn kept_file_problem(cwd: &Path, path: &Path) -> Option<String> {
             "This file already exists. Choose a new path; Carbon won't replace it.".into(),
         );
     }
-    let ignored = Command::new("git")
+    let ignored = crate::binpath::command("git")
         .arg("check-ignore")
         .arg("--quiet")
         .arg("--")
@@ -524,6 +535,7 @@ fn env_file(values: &HashMap<String, String>) -> Result<zeroize::Zeroizing<Strin
     Ok(body)
 }
 
+#[cfg(unix)]
 fn private_dir(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
@@ -533,9 +545,22 @@ fn private_dir(path: &Path) -> Result<(), String> {
         .map_err(|_| "Could not create a private temporary directory.".into())
 }
 
+#[cfg(windows)]
+fn private_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path)
+        .and_then(|_| crate::store::windows_files::restrict(path))
+        .map_err(|_| "Could not create a private temporary directory.".into())
+}
+
 fn private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    #[cfg(unix)]
+    let opened = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path);
+    #[cfg(windows)]
+    let opened = crate::store::create_private_file(path);
+    let mut file = opened
         .map_err(|_| "The file already exists or cannot be created. Choose a new path and request a new hand-off.")?;
     if file.write_all(bytes).and_then(|_| file.sync_all()).is_err() {
         let _ = std::fs::remove_file(path);
@@ -562,17 +587,6 @@ impl TempFile {
 impl Drop for TempFile {
     fn drop(&mut self) {
         let _ = self.remove();
-    }
-}
-
-struct ProcessGroup(i32);
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        if self.0 > 0 {
-            unsafe {
-                libc::kill(-self.0, libc::SIGKILL);
-            }
-        }
     }
 }
 
@@ -605,7 +619,15 @@ async fn run(
             None => arg.clone(),
         })
         .collect();
-    let mut cmd = Command::new(&command[0]);
+    #[cfg(windows)]
+    let executable = {
+        let requested = Path::new(&command[0]);
+        let requested = if requested.is_relative() && requested.components().count() > 1 { Path::new(cwd).join(requested) } else { requested.to_owned() };
+        crate::binpath::resolve_acp_agent(&requested.to_string_lossy(), values.get("PATH").map(String::as_str)).await.unwrap_or(requested)
+    };
+    #[cfg(unix)]
+    let executable = &command[0];
+    let mut cmd = crate::binpath::command(executable);
     cmd.args(&args)
         .current_dir(cwd)
         .env(
@@ -616,15 +638,17 @@ async fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     if let Some(path) = file {
         cmd.env("CARBON_SECRET_FILE", path);
     }
     let mut child = cmd
         .spawn()
         .map_err(|_| "Could not start the approved command.")?;
-    let _group = ProcessGroup(child.id().unwrap_or_default() as i32);
+    let _group = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))
+        .map_err(|_| "Could not own the approved command's process tree.")?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let result = tokio::time::timeout(RUN_LIMIT, async {
@@ -687,7 +711,7 @@ async fn browser_call_inner(args: Value) -> Result<Value, String> {
 
 /// Host calls carry values directly to Chromium without an agent tool call or transcript event.
 pub async fn answer_browser(args: Value) -> Result<Value, String> {
-    #[cfg(all(feature = "cef", target_os = "macos"))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "windows")))]
     if !crate::is_server() {
         return crate::cef::automation::secret_handoff(args).await;
     }
@@ -715,6 +739,7 @@ pub(crate) fn test_request(session: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     pub(super) fn handoff() -> Handoff {
@@ -728,9 +753,9 @@ mod tests {
                 label: "Token".into(),
             }],
             target: SecretTarget::Command {
-                command: vec!["/usr/bin/true".into()],
+                command: if cfg!(windows) { vec!["cmd.exe".into(), "/c".into(), "exit 0".into()] } else { vec!["/usr/bin/true".into()] },
             },
-            cwd: "/tmp".into(),
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             expires_at: now() + TTL,
             state: "pending".into(),
             settled_at: None,
@@ -834,7 +859,18 @@ mod tests {
         REQUESTS.lock().unwrap().remove(&r.id);
     }
 
+    #[cfg(windows)]
     #[tokio::test]
+    async fn a_native_windows_command_receives_and_redacts_a_secret() {
+        let values = HashMap::from([("TOKEN".into(), "synthetic-token-123".into())]);
+        let command = vec![crate::local_servers::windows_shell().to_string_lossy().into_owned(), "-NoProfile".into(), "-Command".into(), "[Console]::Write('result=' + $env:TOKEN); [Console]::Error.Write($env:TOKEN)".into()];
+        let (output, code) = run(&command, &std::env::temp_dir().to_string_lossy(), &values, None).await.unwrap();
+        assert_eq!(code, Some(0));
+        assert_eq!(output.as_deref(), Some("result=[redacted][redacted]"));
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
     async fn a_real_command_receives_env_and_echoed_values_are_redacted() {
         let values = HashMap::from([("TOKEN".into(), "synthetic-token-123".into())]);
         let command = vec![
@@ -855,10 +891,12 @@ mod tests {
         let values = HashMap::from([("TOKEN".into(), "synthetic\n\"value".into())]);
         let body = env_file(&values).unwrap();
         private_file(&path, body.as_bytes()).unwrap();
+        #[cfg(unix)]
         assert_eq!(
             std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
             0o700
         );
+        #[cfg(unix)]
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -866,12 +904,11 @@ mod tests {
         assert!(private_file(&path, b"replacement").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), body.as_str());
         let mut cleanup = TempFile(Some(path.clone()));
-        let command = vec![
-            "/bin/sh".into(),
-            "-c".into(),
-            "cat \"$CARBON_SECRET_FILE\"; exit 7".into(),
-        ];
-        let (output, code) = run(&command, "/tmp", &HashMap::new(), Some(&path))
+        #[cfg(unix)]
+        let command = vec!["/bin/sh".into(), "-c".into(), "cat \"$CARBON_SECRET_FILE\"; exit 7".into()];
+        #[cfg(windows)]
+        let command = vec![crate::local_servers::windows_shell().to_string_lossy().into_owned(), "-NoProfile".into(), "-Command".into(), "[Console]::Write([IO.File]::ReadAllText($env:CARBON_SECRET_FILE)); exit 7".into()];
+        let (output, code) = run(&command, &std::env::temp_dir().to_string_lossy(), &HashMap::new(), Some(&path))
             .await
             .unwrap();
         assert_eq!(code, Some(7));
@@ -886,8 +923,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("carbon-secret-path-{}", uuid::Uuid::new_v4()));
         private_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
-        std::os::unix::fs::symlink("/tmp", dir.join("outside")).unwrap();
-        assert!(keep_path(&dir, "outside/token.env").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(std::env::temp_dir(), dir.join("outside")).unwrap();
+            assert!(keep_path(&dir, "outside/token.env").is_err());
+        }
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(std::env::temp_dir(), dir.join("outside")).is_ok() {
+            assert!(keep_path(&dir, "outside/token.env").is_err());
+        }
         assert!(keep_path(&dir, "../token.env").is_err());
         let fields = handoff().fields;
         for origin in [

@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 /// The installer's channel resolver decides which binary every `carbon update`
 /// downloads, and it is shell, so it is checked here where release-cli's test
 /// job already runs.

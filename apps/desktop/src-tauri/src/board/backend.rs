@@ -565,6 +565,9 @@ impl Board for Native {
         let source = self.engine.attachment_file(&self.caller, id).map_err(refused)?;
         let dest = dest.to_owned();
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            #[cfg(windows)]
+            let _guard = crate::atoms::windows_fs::Directory::private(dest.parent().ok_or_else(|| std::io::Error::other("Missing attachment directory."))?)?;
+            #[cfg(not(windows))]
             if let Some(dir) = dest.parent() {
                 let mut builder = std::fs::DirBuilder::new();
                 builder.recursive(true);
@@ -572,7 +575,7 @@ impl Board for Native {
                 std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
                 builder.create(dir)?;
             }
-            crate::store::write_private_atomic_from(&dest, std::fs::File::open(&source)?)
+            crate::store::write_private_atomic_from(&dest, super::engine::open_file(&source, std::fs::OpenOptions::new().read(true))?)
         })
         .await??;
         Ok(())

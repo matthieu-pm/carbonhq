@@ -67,6 +67,9 @@ pub async fn check_agent_updates() -> Vec<AgentCheck> {
 /// line, the only thing that names which step failed.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn update_agent(harness: Harness) -> Result<Option<AgentUpdate>, String> {
+    if cfg!(windows) && harness == Harness::Fx {
+        return Err("Local fx is not supported on Windows yet".into());
+    }
     let bin = binpath::agent_binary(harness).await;
     if !bin.is_absolute() {
         return Err(format!("{} is not installed", harness.label()));
@@ -100,13 +103,23 @@ pub async fn update_agent(harness: Harness) -> Result<Option<AgentUpdate>, Strin
 /// wants to watch it or answer something it asked.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn update_agent_in_terminal(harness: Harness) -> Result<(), String> {
+    if cfg!(windows) && harness == Harness::Fx {
+        return Err("Local fx is not supported on Windows yet".into());
+    }
     let bin = binpath::agent_binary(harness).await;
     // The enriched `PATH` rides the line: Terminal inherits launchd's when Carbon
     // was opened from the Dock, where pi's `env node` and npm are not found.
+    #[cfg(not(windows))]
     let mut line = format!(
         "PATH={} {}",
         crate::apps::sh_quote(&agent_path(&bin)),
         crate::apps::sh_quote(&bin.to_string_lossy())
+    );
+    #[cfg(windows)]
+    let mut line = format!(
+        "$env:PATH = '{}'; & '{}'",
+        agent_path(&bin).replace('\'', "''"),
+        bin.to_string_lossy().replace('\'', "''")
     );
     for arg in update_args(harness) {
         line.push(' ');
@@ -127,7 +140,7 @@ fn update_args(harness: Harness) -> &'static [&'static str] {
 }
 
 fn command(bin: &std::path::Path) -> Command {
-    let mut command = Command::new(bin);
+    let mut command = crate::binpath::command(bin);
     // `agent_path` because pi is a `node` script and its updater runs npm, and
     // a Dock-launched bundle has neither on launchd's `PATH`.
     command

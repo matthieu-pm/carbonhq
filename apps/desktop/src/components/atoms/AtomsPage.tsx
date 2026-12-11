@@ -1,3 +1,4 @@
+import { FILE_MANAGER } from "@/lib/platform";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { FolderOpen, Plus, Search, Star, X } from "lucide-react";
@@ -155,7 +156,7 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
     setFolderError("");
     try {
       const finder = (await loadOpenApps()).find(app => app.kind === "files");
-      if (!finder) throw new Error("Finder is unavailable.");
+      if (!finder) throw new Error(`${FILE_MANAGER} is unavailable.`);
       await invoke("open_in_app", { appPath: finder.path, path }, LOCAL);
     } catch (error) {
       setFolderError(`Could not open the shared folder. ${String(error)}`);

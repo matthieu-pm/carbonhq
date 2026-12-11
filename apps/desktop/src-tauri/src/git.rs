@@ -1437,17 +1437,27 @@ fn lock_owner_pid(reason: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// `kill(pid, 0)` — the signal number that checks for a process without
-/// sending anything. `EPERM` counts as alive: a process owned by another user
-/// is still a process holding that lock.
+/// Access denied counts as alive: another account's process may still hold the lock.
 fn pid_is_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    // SAFETY: signal 0 delivers nothing; it only performs the existence and
-    // permission check that gives this function its answer.
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    #[cfg(unix)]
+    {
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{Foundation::{CloseHandle, ERROR_ACCESS_DENIED}, System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE}};
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if process.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED as i32);
+        }
+        let running = unsafe { WaitForSingleObject(process, 0) } == 258;
+        unsafe { CloseHandle(process); }
+        running
+    }
 }
 
 /// The `locked` reason git records for `worktree_path`, if any.
@@ -1465,7 +1475,7 @@ fn parse_lock_reason(porcelain: &str, worktree_path: &Path) -> Option<String> {
 
     for line in porcelain.lines() {
         if let Some(path) = line.strip_prefix("worktree ") {
-            matched = resolved(Path::new(path.trim())) == target;
+            matched = same_path(Path::new(path.trim()), &target);
         } else if matched && (line == "locked" || line.starts_with("locked ")) {
             return Some(line["locked".len()..].trim().to_string());
         }
@@ -1481,6 +1491,26 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Existing Windows aliases compare by file identity; missing ones normalize the native spelling.
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    if let (Ok(a), Ok(b)) = (crate::store::windows_files::identity(a), crate::store::windows_files::identity(b)) {
+        return a == b;
+    }
+    #[cfg(windows)]
+    {
+        let key = |path: &Path| {
+            let path = resolved(path).to_string_lossy().replace('\\', "/");
+            let path = if let Some(unc) = path.strip_prefix("//?/UNC/") { format!("//{unc}") }
+                else { path.strip_prefix("//?/").unwrap_or(&path).to_owned() };
+            path.trim_end_matches('/').to_ascii_lowercase()
+        };
+        key(a) == key(b)
+    }
+    #[cfg(not(windows))]
+    { resolved(a) == resolved(b) }
+}
+
 /// Whether this path is a worktree **Carbon created**, which is the only kind it
 /// is allowed to delete.
 ///
@@ -1494,8 +1524,22 @@ fn is_managed_worktree(project_path: &Path, worktree_path: &Path) -> bool {
         return false;
     }
 
-    worktree_path.parent() == Some(&worktrees_dir(project_path))
-        && worktree_path.file_name().is_some()
+    let Some(parent) = worktree_path.parent() else { return false };
+    let expected = worktrees_dir(project_path);
+    #[cfg(windows)]
+    {
+        if let Ok(meta) = worktree_path.symlink_metadata() {
+            if crate::store::is_link(&meta) { return false; }
+        }
+        for path in [project_path.join(".claude"), expected.clone()] {
+            if path.symlink_metadata().is_ok_and(|meta| crate::store::is_link(&meta)) { return false; }
+        }
+    }
+    #[cfg(windows)]
+    let matches = same_path(parent, &expected);
+    #[cfg(not(windows))]
+    let matches = parent == expected;
+    matches && worktree_path.file_name().is_some()
 }
 
 /// Reads a worktree's state without changing anything.
@@ -1803,6 +1847,28 @@ mod tests {
     // v2.1.239 — a `-p` run never releases it, so this is the string almost
     // every removal has to get past.
     const LOCK_REASON: &str = "claude session locktest (pid 33393 start Sun Aug 23 07:44:13 2026)";
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_worktree_guards_reject_junctions_and_accept_native_aliases() {
+        let root = std::env::temp_dir().join(format!("carbon-windows-tree-{}", Uuid::now_v7()));
+        let project = root.join("project");
+        let outside = root.join("outside");
+        let tree = worktrees_dir(&project).join("one");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let canonical = std::fs::canonicalize(&project).unwrap();
+        assert!(is_managed_worktree(&canonical, &tree));
+        assert!(pid_is_alive(std::process::id()));
+        std::fs::remove_dir(&tree).unwrap();
+        crate::store::windows_files::junction(&tree, &outside).unwrap();
+        assert!(!is_managed_worktree(&project, &tree));
+        std::fs::remove_dir(&tree).unwrap();
+        std::fs::remove_dir_all(&project).unwrap();
+        assert!(is_managed_worktree(&canonical, &tree));
+        assert!(outside.is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     const WORKTREE_LIST: &str = "worktree /repo\nHEAD abc\nbranch refs/heads/main\n\nworktree /repo/.claude/worktrees/one\nHEAD def\nbranch refs/heads/worktree-one\nlocked claude session locktest (pid 33393 start Sun Aug 23 07:44:13 2026)\n\nworktree /repo/.claude/worktrees/two\nHEAD 012\nbranch refs/heads/worktree-two\n";
 

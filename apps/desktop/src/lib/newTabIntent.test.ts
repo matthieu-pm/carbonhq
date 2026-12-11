@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { installNewTabIntent, wantsNewTab } from "./newTabIntent";
+import { IS_MAC } from "./platform";
 
 describe("new-tab intent", () => {
   let uninstall: () => void;
@@ -16,7 +17,7 @@ describe("new-tab intent", () => {
   const middle = (el: Element) =>
     el.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
   const click = (el: Element, metaKey = false) =>
-    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: IS_MAC && metaKey, ctrlKey: !IS_MAC && metaKey }));
 
   beforeEach(() => { seen = []; uninstall = installNewTabIntent(); });
   afterEach(() => { uninstall(); document.body.innerHTML = ""; });

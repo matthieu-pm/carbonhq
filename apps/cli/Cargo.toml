@@ -20,6 +20,12 @@ uuid = { version = "1.16", features = ["v4"] }
 qrcode = { version = "0.14.1", default-features = false }
 tempfile = "3"
 
+[target.'cfg(windows)'.dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "macros"] }
+
 [profile.release]
 strip = true
 opt-level = "z"

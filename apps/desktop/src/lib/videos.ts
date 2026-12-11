@@ -1,5 +1,6 @@
 /// Spaces → Videos: recordings saved from chat into standalone video projects
 /// on the server that recorded them, and the OpenMotion Studio that edits them.
+import { IS_WINDOWS } from "@/lib/platform";
 import { invoke, type ServerId } from "@/lib/transport";
 import type { SavedVideo, SpaceVideo, VideoEditorStatus, VideoExport } from "@/types/events";
 
@@ -58,7 +59,9 @@ export const listExports = (target: VideoTarget) => invoke<VideoExport[]>("list_
 /// `embed=1&hostChrome=1` is OpenMotion's own host mode: inside a frame it
 /// drops its product chrome and shows the editor alone.
 export function studioUrl(target: VideoTarget): string {
-  return `carbonstudio://${target.server}--${target.id}/?embed=1&hostChrome=1#project/${target.id}`;
+  const host = `${target.server}--${target.id}`;
+  const origin = IS_WINDOWS ? `http://carbonstudio.${host}.localhost` : `carbonstudio://${host}`;
+  return `${origin}/?embed=1&hostChrome=1#project/${target.id}`;
 }
 
 export function formatDuration(ms: number): string {

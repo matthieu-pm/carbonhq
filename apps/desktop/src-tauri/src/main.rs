@@ -3,6 +3,14 @@
 
 #[tokio::main]
 async fn main() {
+    #[cfg(windows)]
+    if let Some(result) = ade_lib::desktop_server::handle_command().await {
+        if let Err(error) = result {
+            eprintln!("carbon: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--mcp-bridge") {
         let result = match std::env::args().nth(2) {
             Some(url) => ade_lib::mcp::bridge::run(&url).await,
@@ -16,7 +24,7 @@ async fn main() {
     // macOS never counts it as the app running. See MAC-SERVER-PLAN.md.
     if std::env::args().nth(1).as_deref() == Some("--serve") {
         ade_lib::analytics::install_panic_hook();
-        if let Err(e) = ade_lib::serve::run_mac().await {
+        if let Err(e) = ade_lib::serve::run_desktop().await {
             eprintln!("carbon --serve: {e:#}");
             std::process::exit(1);
         }

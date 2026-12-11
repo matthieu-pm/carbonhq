@@ -140,7 +140,7 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
               e.preventDefault();
               e.stopPropagation();
               peak.current = null;
-              if (!usableMods(next)) return setRefused("Hold ⌘, ⌃ or ⌥.");
+              if (!usableMods(next)) return setRefused(IS_MAC ? "Hold ⌘, ⌃ or ⌥." : "Hold Ctrl, Alt or Win.");
               const by = digitClash(next, slots, id);
               if (by) return setRefused(`Already used by ${by}.`);
               setMods(id, next);
@@ -315,7 +315,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
                   >
                     {recording === id ? (
                       <span className="text-ui text-muted-foreground">
-                        {chordFor(id) === null ? "Press keys…" : "Press keys, ⌫ to remove"}
+                        {chordFor(id) === null ? "Press keys…" : IS_MAC ? "Press keys, ⌫ to remove" : "Press keys, Backspace to remove"}
                       </span>
                     ) : chordFor(id) === null ? (
                       // `ShortcutKeys` draws nothing for an unbound id, which

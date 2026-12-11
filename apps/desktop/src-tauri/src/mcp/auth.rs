@@ -67,15 +67,18 @@ impl Tokens {
     async fn lock(&self) -> Result<std::fs::File> {
         let path = self.path.with_extension("lock");
         tokio::task::spawn_blocking(move || {
+            #[cfg(windows)]
+            return crate::store::lock_file(&path);
+            #[cfg(unix)]
+            {
             let mut options = std::fs::OpenOptions::new();
             options.create(true).truncate(false).write(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             let file = options.open(path)?;
-            if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
+            file.lock()?;
             Ok::<_, std::io::Error>(file)
+            }
         })
         .await?
         .map_err(Into::into)

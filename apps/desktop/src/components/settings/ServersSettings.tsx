@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE } from "@/lib/platform";
 import { GlobeOff } from "lucide-react";
 import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
 import { Children, useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
@@ -397,7 +398,7 @@ function ThisMacRow() {
 
   return (
     <Row
-      name="This Mac"
+      name={LOCAL_MACHINE}
       detail={detail}
       status={server?.status ?? "connected"}
       action={
@@ -1103,7 +1104,7 @@ function HostKeyDialog({
         <DialogHeader>
           <DialogTitle>Is this the right server?</DialogTitle>
           <DialogDescription>
-            This Mac has never connected to {fix.host}. Its {fix.keyType} key fingerprint is:
+            {LOCAL_MACHINE} has never connected to {fix.host}. Its {fix.keyType} key fingerprint is:
           </DialogDescription>
         </DialogHeader>
         <code className="rounded-md border border-border px-2 py-1.5 font-mono text-code break-all dark:border-input">

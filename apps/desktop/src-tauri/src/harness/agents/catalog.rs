@@ -139,6 +139,13 @@ pub struct AcpAgentCatalog {
     pub error: Option<String>,
 }
 
+/// Windows treats environment names as case-insensitive, including a custom agent's Path.
+pub(crate) fn env_path(env: &BTreeMap<String, String>) -> Option<&str> {
+    env.iter().rev().find(|(key, _)| {
+        if cfg!(windows) { key.eq_ignore_ascii_case("PATH") } else { key.as_str() == "PATH" }
+    }).map(|(_, value)| value.as_str())
+}
+
 /// How to start one agent.
 #[derive(Debug, Clone)]
 pub struct Launch {
@@ -309,6 +316,8 @@ fn platform() -> Option<&'static str> {
         ("macos", "x86_64") => Some("darwin-x86_64"),
         ("linux", "aarch64") => Some("linux-aarch64"),
         ("linux", "x86_64") => Some("linux-x86_64"),
+        ("windows", "x86_64") => Some("windows-x86_64"),
+        ("windows", "aarch64") => Some("windows-aarch64"),
         _ => None,
     }
 }
@@ -317,10 +326,7 @@ fn platform() -> Option<&'static str> {
 /// An installed platform binary takes precedence over a package download.
 fn recipe(agent: &RegistryAgent) -> Option<(String, Vec<String>)> {
     if let Some(target) = platform().and_then(|p| agent.distribution.binary.as_ref()?.get(p)) {
-        let name = std::path::Path::new(&target.cmd)
-            .file_name()?
-            .to_str()?
-            .to_string();
+        let name = target.cmd.rsplit(['/', '\\']).next()?.to_string();
         return Some((name, target.args.clone()));
     }
     package_recipe(agent)
@@ -418,7 +424,7 @@ async fn rows(registry: &Registry, prefs: &Prefs, only: Option<&str>) -> Vec<Acp
     let enabled = |id: &str| prefs.enabled.iter().any(|e| e == id);
     let custom = prefs.custom.iter().filter(|c| only.is_none_or(|id| c.id == id)).map(|c| async move {
         let ready =
-            crate::binpath::resolve_acp_agent(&c.command, c.env.get("PATH").map(String::as_str))
+            crate::binpath::resolve_acp_agent(&c.command, env_path(&c.env))
                 .await
                 .is_some();
         AcpAgent {
@@ -512,7 +518,7 @@ pub async fn launch(id: &str) -> Result<Launch> {
     if let Some(custom) = prefs.custom.iter().find(|c| c.id == id) {
         let program = crate::binpath::resolve_acp_agent(
             &custom.command,
-            custom.env.get("PATH").map(String::as_str),
+            env_path(&custom.env),
         )
         .await
         .unwrap_or_else(|| PathBuf::from(&custom.command));
@@ -684,6 +690,14 @@ pub async fn remove_custom_acp_agent(id: String) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_custom_path_uses_the_hosts_environment_key_rules() {
+        let env = BTreeMap::from([("Path".to_string(), "custom-bin".to_string())]);
+        assert_eq!(env_path(&env), cfg!(windows).then_some("custom-bin"));
+        let env = BTreeMap::from([("PATH".to_string(), "custom-bin".to_string())]);
+        assert_eq!(env_path(&env), Some("custom-bin"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn agent_environment_is_private_on_creation_and_replacement() {
@@ -736,11 +750,24 @@ mod tests {
             .iter()
             .find(|a| a.id == "devin")
             .expect("devin is listed");
-        if platform().is_some() {
+        if platform().is_some_and(|p| devin.distribution.binary.as_ref().is_some_and(|targets| targets.contains_key(p))) {
             assert_eq!(
                 recipe(devin),
-                Some(("devin".to_string(), vec!["acp".to_string()]))
+                Some(((if cfg!(windows) { "devin.exe" } else { "devin" }).to_string(), vec!["acp".to_string()]))
             );
+        }
+    }
+
+    #[test]
+    fn platform_binary_paths_accept_both_archive_separators() {
+        let Some(platform) = platform() else { return };
+        for command in ["./bin/native-agent.exe", r".\bin\native-agent.exe"] {
+            let agent: RegistryAgent = serde_json::from_value(serde_json::json!({
+                "id": "native-agent", "name": "Native agent", "distribution": {
+                    "binary": {(platform): {"cmd": command, "args": ["acp"]}}
+                }
+            })).unwrap();
+            assert_eq!(recipe(&agent), Some(("native-agent.exe".into(), vec!["acp".into()])));
         }
     }
 

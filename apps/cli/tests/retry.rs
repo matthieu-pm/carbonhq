@@ -1,16 +1,14 @@
+mod support;
+
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
     process::{Command, Output},
 };
 
 fn run(args: &[&str], response: Option<Value>) -> Output {
-    let path = std::path::PathBuf::from(format!(
-        "/tmp/carbon-cli-retry-{}.sock",
-        uuid::Uuid::new_v4()
-    ));
-    let listener = UnixListener::bind(&path).unwrap();
+    let listener = support::Listener::new();
+    let path = listener.path().to_owned();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
@@ -35,7 +33,7 @@ fn run(args: &[&str], response: Option<Value>) -> Output {
         .output()
         .unwrap();
     server.join().unwrap();
-    std::fs::remove_file(path).unwrap();
+    let _ = std::fs::remove_file(path);
     output
 }
 

@@ -323,13 +323,13 @@ pub fn local_server() -> Option<ServerInfo> {
 /// Where this Mac's server is listening and its token, both read again each
 /// connect since a restart may pick a new port — and whether it runs a binary
 /// older than this one's, per the stamp it wrote under the port.
-async fn local_address() -> Result<(String, String, bool), String> {
+pub(crate) async fn local_address() -> Result<(String, String, bool), String> {
     let home = store::get_home_app_dir().await.map_err(|e| e.to_string())?;
     let port_file = tokio::fs::read_to_string(home.join(crate::serve::PORT_FILE)).await.unwrap_or_default();
     let mut lines = port_file.lines();
-    let port: u16 = lines.next().and_then(|p| p.trim().parse().ok()).ok_or("The server on this Mac is starting.")?;
+    let port: u16 = lines.next().and_then(|p| p.trim().parse().ok()).ok_or("The local server is starting.")?;
     let stale = crate::serve::exe_stamp().is_some_and(|now| lines.next().map(str::trim) != Some(now.as_str()));
-    let token = tokio::fs::read_to_string(home.join("serve-token")).await.map_err(|_| "The server on this Mac is starting.")?;
+    let token = tokio::fs::read_to_string(home.join("serve-token")).await.map_err(|_| "The local server is starting.")?;
     Ok((format!("ws://127.0.0.1:{port}"), token.trim().to_string(), stale))
 }
 
@@ -378,7 +378,7 @@ pub async fn start(sink: Sink) {
         let mut list = conns();
         let this_mac = Saved {
             id: LOCAL.into(),
-            name: "This Mac".into(),
+            name: if cfg!(windows) { "This PC" } else { "This Mac" }.into(),
             url: String::new(),
             ssh: None,
             off: false,
@@ -415,7 +415,7 @@ async fn admit(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
 /// This Mac's own server, which may call back into the app: browser steps go
 /// to the app's Chromium where this build has one.
 async fn admit_as_host(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
-    let browser = cfg!(all(feature = "cef", target_os = "macos"));
+    let browser = cfg!(all(feature = "cef", any(target_os = "macos", windows)));
     admit_with(url, json!({ "v": PROTOCOL, "figmaCredentials": true, "token": token, "host": { "browser": browser } })).await
 }
 
@@ -463,7 +463,11 @@ async fn run(id: String) {
             match local_address().await {
                 Ok((url, token, stale)) => match admit_as_host(&url, &token).await {
                     Ok((mut ws, _)) => {
-                        if stale || crate::launchd::reload_pending() {
+                        #[cfg(windows)]
+                        let reload = stale;
+                        #[cfg(not(windows))]
+                        let reload = stale || crate::desktop_server::reload_pending();
+                        if reload {
                             // The reply has no waiter and is dropped.
                             let restart = json!({ "id": 0, "cmd": "restart_when_idle", "args": {} });
                             let _ = ws.send(Message::text(restart.to_string())).await;
@@ -475,8 +479,9 @@ async fn run(id: String) {
                         tokio::spawn(resync_wakes());
                         serve(&id, ws).await;
                         crate::wake::disconnected();
-                        set_status(&id, ServerStatus::Disconnected, Some("The server on this Mac restarted.".into()));
-                        if let Err(e) = crate::launchd::reload_if_pending().await {
+                        set_status(&id, ServerStatus::Disconnected, Some("The local server restarted.".into()));
+                        #[cfg(not(windows))]
+                        if let Err(e) = crate::desktop_server::reload_if_pending().await {
                             eprintln!("[launchd] could not load the new agent: {e:#}");
                         }
                     }
@@ -484,10 +489,14 @@ async fn run(id: String) {
                 },
                 Err(e) => set_status(&id, ServerStatus::Disconnected, Some(e)),
             }
-            // launchd brings it back within seconds; a dev build has to ask.
+            #[cfg(windows)]
+            if let Err(e) = crate::desktop_server::ensure().await {
+                eprintln!("[server recovery] {e:#}");
+            }
+            #[cfg(not(windows))]
             if crate::is_dev() {
-                let _ = crate::launchd::ensure().await;
-            } else if let Err(e) = crate::launchd::recover_if_stopped().await {
+                let _ = crate::desktop_server::ensure().await;
+            } else if let Err(e) = crate::desktop_server::recover_if_stopped().await {
                 eprintln!("[launchd] could not recover the stopped agent: {e:#}");
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1436,6 +1445,8 @@ pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::ht
     use tauri::http::{header, Response, StatusCode};
     let empty = |status: StatusCode| Response::builder().status(status).body(Vec::new()).unwrap_or_default();
     let host = request.uri().host().unwrap_or_default().to_string();
+    #[cfg(windows)]
+    let Some(host) = host.strip_suffix(".localhost") else { return empty(StatusCode::NOT_FOUND) };
     let Some((server, video)) = host.split_once("--") else { return empty(StatusCode::NOT_FOUND) };
     // The preview's shadow DOM samples this image for both its static and animated logo.
     let path = request.uri().path();

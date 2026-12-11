@@ -1,3 +1,4 @@
+import { isWindowsPath } from "@/lib/paths";
 import { fileSrc, invoke, qualify, serverOfSession, splitPath } from "@/lib/transport";
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Streamdown, type Components, type ThemeInput } from "streamdown";
@@ -289,12 +290,14 @@ function FilePathSpan({
         {body}
       </FileLink>
     );
-    const folder = path.slice(0, path.lastIndexOf("/"));
-    const ownRecording = !!sessionId && path.endsWith(".mp4") && ["/browser", "/browser-dev"].some(
+    const native = displayPath(path);
+    const normalized = isWindowsPath(native) ? native.replaceAll("\\", "/") : native;
+    const folder = normalized.slice(0, normalized.lastIndexOf("/"));
+    const ownRecording = !!sessionId && normalized.endsWith(".mp4") && ["/browser", "/browser-dev"].some(
       (browser) => folder.endsWith(`${browser}/recordings/${sessionId}`),
     );
     const server = serverOfSession(sessionId);
-    if (!ownRecording && !RECORDING.test(path)) {
+    if (!ownRecording && !RECORDING.test(normalized)) {
       if (!sessionId || !/\.mp4$/i.test(path)) return link;
       return (
         <>

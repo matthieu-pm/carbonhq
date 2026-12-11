@@ -22,6 +22,8 @@ mod video;
 mod recovery;
 mod machine;
 mod setup;
+#[cfg(windows)]
+mod windows;
 use carbon_proto::{
     encode_line, BrowserAction, BrowserRequest, CreateSession, Envelope, Get, Is, IssueInput,
     LinkIssues, ListSessions, Locator, OnMachine, RenameSession, Request, Response, SendMessage,
@@ -29,6 +31,7 @@ use carbon_proto::{
 };
 use draft::DraftCommand;
 use std::io::{BufRead, BufReader, ErrorKind, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -38,7 +41,10 @@ use std::process::ExitCode;
 /// than no skill, and fetching it separately is exactly how that happens.
 const SKILL: &str = include_str!("../skill/SKILL.md");
 
+#[cfg(unix)]
 const INSTALLER_URL: &str = "https://carbonhq.sh/install.sh";
+#[cfg(windows)]
+const INSTALLER_URL: &str = "https://carbonhq.sh/install.ps1";
 
 #[derive(Parser)]
 #[command(
@@ -123,6 +129,12 @@ enum Command {
     /// Print a completion script for a shell: bash, zsh, fish, elvish or
     /// powershell.
     Completion { shell: clap_complete::Shell },
+    #[cfg(windows)]
+    #[command(name = "__serve-background", hide = true)]
+    ServeBackground {
+        #[arg(long)]
+        home: PathBuf,
+    },
 
     // The spellings before `session` and `server`, kept so what already calls
     // them still runs: agents holding an older skill, and remote servers —
@@ -545,6 +557,8 @@ fn run() -> Result<(), String> {
         Command::Machine(command) => machine::run(command),
         Command::Server(command) => setup::server(command),
         Command::Update(args) => update(args),
+        #[cfg(windows)]
+        Command::ServeBackground { home } => setup::supervise(home),
         Command::Skill(SkillCommand::Install) => install_skill(),
         Command::Completion { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "carbon", &mut std::io::stdout());
@@ -1281,6 +1295,7 @@ fn print_table(sessions: &[SessionSummary]) {
 /// To a file first, not `curl | sh`: `pipefail` is not POSIX, so piped straight
 /// into a shell a failed download runs an empty script and reports success.
 /// curl or wget, the pair the installer itself accepts.
+#[cfg(unix)]
 fn update(args: Update) -> Result<(), String> {
     // The app writes the CLI it ships to ~/.local/bin on every launch, so an
     // update here would fight it: undone at the next launch, and until then
@@ -1350,7 +1365,7 @@ fn update(args: Update) -> Result<(), String> {
 /// behind. No `carbon-serve` there is no pair to keep, so this binary's tag; one
 /// too old to say is reinstalled.
 fn serve_tag_beside(dir: &std::path::Path) -> Option<String> {
-    let serve = dir.join("carbon-serve");
+    let serve = dir.join(format!("carbon-serve{}", std::env::consts::EXE_SUFFIX));
     if !serve.exists() {
         return Some(current_tag());
     }
@@ -1363,6 +1378,34 @@ fn serve_tag_beside(dir: &std::path::Path) -> Option<String> {
     let version = String::from_utf8_lossy(&out.stdout);
     let version = version.trim().strip_prefix("carbon-serve ")?;
     (out.status.success() && version != "dev").then(|| format!("cli-v{version}"))
+}
+
+/// Uses the native installer; it handles replacing locked Windows executables.
+#[cfg(windows)]
+fn update(args: Update) -> Result<(), String> {
+    if setup::app_runs_this_home() {
+        eprintln!("The Carbon app keeps this CLI up to date. Update the app to update it.");
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("the running carbon binary sits in no directory")?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $p=Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()+'.ps1'); \
+         try {{ Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile $p; & $p; if (!$?) {{ exit 1 }} }} \
+         finally {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }}",
+        windows::quote(INSTALLER_URL),
+    );
+    let mut command = windows::powershell(&script);
+    command.env("CARBON_INSTALL_DIR", dir).env("CARBON_UPDATING", "1")
+        .env("CARBON_CHANNEL", args.channel.as_deref().unwrap_or(own_channel()));
+    match serve_tag_beside(dir).filter(|_| !args.force) {
+        Some(tag) => { command.env("CARBON_CURRENT_VERSION", tag); }
+        None => { command.env_remove("CARBON_CURRENT_VERSION"); }
+    }
+    let status = command.status().map_err(|e| format!("could not run the installer: {e}"))?;
+    if !status.success() { return Err(format!("the installer failed ({status})")); }
+    if let Some(restart) = setup::installed_restart() { eprintln!("The background server runs the old version until restarted, which stops running agents: {restart}"); }
+    Ok(())
 }
 
 /// The release tag this binary was built as — the one fact the installer cannot
@@ -1518,7 +1561,10 @@ fn recorded_reply(response: Response) -> Result<Response, String> {
 
 /// [`send`] to a socket the caller names.
 fn send_to(endpoint: &str, request: Request) -> Result<Response, String> {
+    #[cfg(unix)]
     let mut stream = UnixStream::connect(&endpoint).map_err(|e| connect_failure(&e, &endpoint))?;
+    #[cfg(windows)]
+    let mut stream = carbon_proto::windows::connect(endpoint).map_err(|e| connect_failure(&e, endpoint))?;
 
     let line = encode_line(&Envelope::new(request)).map_err(|e| e.to_string())?;
     stream
@@ -1661,6 +1707,7 @@ mod tests {
     /// A wrong answer either stops the installer with the server left behind
     /// or lets leaving beta downgrade it.
     #[test]
+    #[cfg(unix)]
     fn hands_the_installer_the_servers_version() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("carbon-serve-tag-{}", std::process::id()));

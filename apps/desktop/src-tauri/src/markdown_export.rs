@@ -110,10 +110,45 @@ async fn save_binary(
 fn file_name(title: &str) -> String {
     let cleaned: String = title
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':') || c.is_control() { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
-    let trimmed = cleaned.trim().trim_start_matches('.').trim();
-    if trimmed.is_empty() { "Untitled".into() } else { trimmed.chars().take(120).collect() }
+    let trimmed = cleaned
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches([' ', '.']);
+    let name: String = trimmed.chars().take(120).collect();
+    let name = name.trim_end_matches([' ', '.']);
+    if name.is_empty() {
+        return "Untitled".into();
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if reserved {
+        format!("_{name}")
+    } else {
+        name.into()
+    }
 }
 
 /// `<stem>.md`, numbered past anything already in the folder — two Pages can
@@ -138,6 +173,10 @@ mod tests {
         assert_eq!(file_name("Plan: v2/draft"), "Plan- v2-draft");
         assert_eq!(file_name("  ..hidden "), "hidden");
         assert_eq!(file_name(""), "Untitled");
+        assert_eq!(file_name("CON.txt"), "_CON.txt");
+        assert_eq!(file_name("lpt1"), "_lpt1");
+        assert_eq!(file_name("LPT²"), "_LPT²");
+        assert_eq!(file_name("Report<>\"|?*... "), "Report------");
     }
 
     #[test]

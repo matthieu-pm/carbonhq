@@ -44,7 +44,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use crate::sink::Sink;
-use tokio::process::Command;
 
 /// How long a cached answer stands. Expires, because `fx provider` and
 /// `fx login` are things a reader does while Carbon is open, and "restart the
@@ -71,6 +70,9 @@ pub async fn list() -> Vec<Model> {
 /// spawning one probe each and what a failed probe — a signed-out grok, or
 /// fx's own `MalformedResponse` — leaves in place.
 pub async fn check_table(app: &Sink) {
+    if cfg!(windows) {
+        return;
+    }
     let key = active_provider().await.unwrap_or_default();
     if CACHE.peek(&key).is_some() {
         return;
@@ -121,6 +123,9 @@ pub async fn check_table(app: &Sink) {
 /// own empty state, and a reader with no provider logged in is in an ordinary
 /// state rather than a broken one.
 async fn all() -> Vec<Model> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let key = active_provider().await.unwrap_or_default();
 
     // A real probe already cached for this provider wins over the static table
@@ -154,6 +159,9 @@ async fn all() -> Vec<Model> {
 /// reader's manual Refresh: they want fx asked again, worth its ~2s startup,
 /// even for codex or grok.
 pub async fn refresh() {
+    if cfg!(windows) {
+        return;
+    }
     CACHE.forget();
     if let Some((provider, models)) = probe_stable().await {
         CACHE.insert(&provider, models);
@@ -236,6 +244,9 @@ pub async fn find(id: &ModelId) -> Option<Model> {
 /// to the CLI, which keeps correctness where the file shape is not what we
 /// expect.
 pub async fn set_provider(provider: &str) -> Result<()> {
+    if cfg!(windows) {
+        anyhow::bail!("Local fx is not supported on Windows yet");
+    }
     if !["gateway", "codex", "grok"].contains(&provider) {
         anyhow::bail!("fx has no provider named {provider:?}");
     }
@@ -382,7 +393,7 @@ async fn write_setting_at(
 /// the settings file cannot be edited by hand.
 async fn set_provider_via_cli(provider: &str) -> Result<()> {
     let bin = crate::binpath::fx().await;
-    let output = Command::new(&bin)
+    let output = crate::binpath::command(&bin)
         .args(["provider", provider])
         .env("PATH", crate::harness::agent_path(&bin))
         .output()
@@ -434,7 +445,7 @@ async fn probe() -> Result<(Option<String>, Vec<Model>)> {
     let bin = crate::binpath::fx().await;
     let output = tokio::time::timeout(
         PROBE_TIMEOUT,
-        Command::new(&bin)
+        crate::binpath::command(&bin)
             .args(["models", "--json"])
             .env("PATH", crate::harness::agent_path(&bin))
             // Killed if the timeout drops the future, or the hung `fx models`

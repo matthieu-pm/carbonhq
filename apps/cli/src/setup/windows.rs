@@ -1,0 +1,338 @@
+use super::{Install, OnOff, Run, ServiceCommand, Tunnel};
+use crate::windows::{powershell, quote};
+use std::{
+    fs::{File, OpenOptions},
+    io::{IsTerminal, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+fn home() -> Result<PathBuf, String> {
+    let path = std::env::var_os("CARBON_HOME").filter(|p| !p.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|p| p.join(".carbon")))
+        .ok_or("could not resolve your home directory")?;
+    std::path::absolute(path).map_err(|e| e.to_string())
+}
+
+fn app_binary() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    (bin.file_name()?.eq_ignore_ascii_case("bin"))
+        .then(|| bin.parent().map(|p| p.join("CarbonDesktop.exe"))).flatten().filter(|p| p.is_file())
+}
+
+/// An installed GUI owns its CLI binary, including when a caller selects another home.
+pub(crate) fn app_runs_this_home() -> bool { app_binary().is_some() }
+
+fn app_default_home() -> bool {
+    app_runs_this_home() && std::env::var_os("CARBON_HOME").is_none_or(|p| p.is_empty())
+}
+
+fn server_binary() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())?.parent()
+        .map(|p| p.join("carbon-serve.exe")).filter(|p| p.is_file())
+        .ok_or_else(|| "carbon-serve.exe is missing. Reinstall Carbon with its native Windows installer.".into())
+}
+
+fn server_command() -> Result<Command, String> {
+    if let Some(app) = app_binary() {
+        let mut command = Command::new(app);
+        command.arg("--serve");
+        Ok(command)
+    } else { Ok(Command::new(server_binary()?)) }
+}
+
+fn lock(home: &Path, name: &str) -> Result<Option<File>, String> {
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(home.join(name)).map_err(|e| e.to_string())?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e.to_string()),
+    }
+}
+
+fn running(home: &Path) -> Result<bool, String> {
+    if !home.is_dir() { return Ok(false); }
+    Ok(lock(home, "serve.lock")?.is_none())
+}
+
+/// Runs the server with the current console, so native Ctrl+C reaches it too.
+pub fn serve(args: Run) -> Result<(), String> {
+    let mut command = server_command()?;
+    let status = command.args(args.args).status().map_err(|e| format!("could not run the server: {e}"))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+fn startup_name(home: &Path) -> Result<String, String> {
+    carbon_proto::windows::pipe_path(home, "cli-server")
+        .map(|p| format!("CarbonServer-{}", p.to_string_lossy().rsplit('-').next().unwrap()))
+        .map_err(|e| e.to_string())
+}
+
+/// Windows command lines need doubled trailing backslashes before a closing quote.
+fn argument(value: &str) -> String {
+    let mut text = String::from("\"");
+    let mut slashes = 0;
+    for c in value.chars() {
+        if c == '\\' { slashes += 1; continue; }
+        text.extend(std::iter::repeat_n('\\', if c == '"' { slashes * 2 + 1 } else { slashes }));
+        text.push(c);
+        slashes = 0;
+    }
+    text.extend(std::iter::repeat_n('\\', slashes * 2));
+    text.push('"');
+    text
+}
+
+fn register(home: &Path, install: bool) -> Result<(), String> {
+    let name = startup_name(home)?;
+    let script = if install {
+        "$ErrorActionPreference='Stop'; $p='HKCU:/Software/Microsoft/Windows/CurrentVersion/Run'; \
+         if (!(Test-Path -LiteralPath $p)) { New-Item -Path $p -Force | Out-Null }; \
+         New-ItemProperty -Path $p -Name $env:CARBON_STARTUP_NAME -Value $env:CARBON_STARTUP_COMMAND -PropertyType String -Force | Out-Null"
+    } else {
+        "$ErrorActionPreference='Stop'; $p='HKCU:/Software/Microsoft/Windows/CurrentVersion/Run'; \
+         if (Get-ItemProperty -Path $p -Name $env:CARBON_STARTUP_NAME -ErrorAction SilentlyContinue) { Remove-ItemProperty -Path $p -Name $env:CARBON_STARTUP_NAME }"
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let line = format!("{} __serve-background --home {}", argument(&exe.to_string_lossy()), argument(&home.to_string_lossy()));
+    ps_status(powershell(script).env("CARBON_STARTUP_NAME", name).env("CARBON_STARTUP_COMMAND", line))
+}
+
+fn start() -> Result<(), String> {
+    let home = home()?;
+    if app_default_home() {
+        Command::new(app_binary().unwrap()).arg("--background").creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    } else {
+        server_command()?;
+        carbon_proto::windows::create_private_dir(&home).map_err(|e| e.to_string())?;
+        register(&home, true)?;
+        if !running(&home)? {
+            Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                .arg("__serve-background").arg("--home").arg(&home)
+                .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .spawn().map_err(|e| e.to_string())?;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !running(&home)? {
+        if Instant::now() >= deadline { return Err(format!("the server did not start. See {}", home.join("server.log").display())); }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// One per-user restart loop per home; successful shutdown leaves it stopped.
+pub(crate) fn supervise(home: PathBuf) -> Result<(), String> {
+    std::env::set_var("CARBON_HOME", &home);
+    carbon_proto::windows::create_private_dir(&home).map_err(|e| e.to_string())?;
+    let Some(_guard) = lock(&home, "cli-supervisor.lock")? else { return Ok(()); };
+    let mut failures = 0;
+    loop {
+        if running(&home)? { return Ok(()); }
+        let started = Instant::now();
+        let log = OpenOptions::new().create(true).append(true).open(home.join("server.log")).map_err(|e| e.to_string())?;
+        let status = server_command()?.creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log)
+            .status().map_err(|e| e.to_string())?;
+        if status.success() { return Ok(()); }
+        if status.code() == Some(75) || started.elapsed() > Duration::from_secs(60) { failures = 0; }
+        else { failures += 1; }
+        if failures >= 5 { return Err("the server repeatedly failed to start; see server.log".into()); }
+        std::thread::sleep(Duration::from_secs(1 << failures));
+    }
+}
+
+fn stop() -> Result<(), String> {
+    let home = home()?;
+    if app_default_home() {
+        let status = Command::new(app_binary().unwrap()).arg("--stop-server").creation_flags(CREATE_NO_WINDOW)
+            .status().map_err(|e| e.to_string())?;
+        return status.success().then_some(()).ok_or_else(|| format!("the server did not stop ({status})"));
+    }
+    register(&home, false)?;
+    if !running(&home)? { return Ok(()); }
+    let port_file = std::fs::read_to_string(home.join("serve-port")).map_err(|e| e.to_string())?;
+    let port: u16 = port_file.lines().next().ok_or("the server has no port")?.parse().map_err(|_| "invalid server port")?;
+    let token = token()?;
+    let stream = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(12))).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    let (mut socket, _) = tungstenite::client(format!("ws://127.0.0.1:{port}"), stream).map_err(|e| e.to_string())?;
+    socket.send(tungstenite::Message::text(serde_json::json!({"v":1,"token":token}).to_string())).map_err(|e| e.to_string())?;
+    let welcome = socket.read().map_err(|e| e.to_string())?;
+    let welcome: serde_json::Value = serde_json::from_slice(&welcome.into_data()).map_err(|e| e.to_string())?;
+    if let Some(error) = welcome["err"].as_str() { return Err(error.into()); }
+    socket.send(tungstenite::Message::text(serde_json::json!({"id":1,"cmd":"stop_local_server","args":{}}).to_string())).map_err(|e| e.to_string())?;
+    while let Ok(message) = socket.read() {
+        if message.is_close() { break; }
+        if let tungstenite::Message::Text(text) = message {
+            let frame: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            if frame["id"] == 1 { if let Some(error) = frame["err"].as_str() { return Err(error.into()); } }
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while running(&home)? {
+        if Instant::now() >= deadline { return Err("the server did not stop; its process was left running".into()); }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Uses the app's supervisor where installed, or the standalone CLI's login entry.
+pub fn service(command: ServiceCommand) -> Result<(), String> {
+    match command {
+        ServiceCommand::Start => { start()?; println!("The server is running in the background."); }
+        ServiceCommand::Uninstall => { stop()?; println!("Stopped the background server."); }
+        ServiceCommand::Status => {
+            if !running(&home()?)? { return Err("the server is not running".into()); }
+            println!("The server is running. Log: {}", home()?.join("server.log").display());
+            if let Some(url) = tunnel_address()? { connect_text(&url)?; }
+        }
+        ServiceCommand::Tunnel { state } => remote_access(state == OnOff::On)?,
+    }
+    Ok(())
+}
+
+/// The legacy tunnel spelling follows the same native transport.
+pub fn tunnel(_: Tunnel) -> Result<(), String> { remote_access(true) }
+
+fn remote_access(on: bool) -> Result<(), String> {
+    if on { start()?; }
+    let endpoint = std::env::var("CARBON_ENDPOINT").ok().filter(|v| !v.is_empty())
+        .or_else(|| carbon_proto::endpoint_in(&home().ok()?, carbon_proto::SOCKET_NAME).map(|p| p.to_string_lossy().into_owned()))
+        .ok_or("could not resolve the local pipe")?;
+    match crate::send_to(&endpoint, carbon_proto::Request::SetRemoteAccess(carbon_proto::SetRemoteAccess { on }))? {
+        carbon_proto::Response::RemoteAccess { .. } => {},
+        carbon_proto::Response::Error { message } => return Err(message),
+        other => return Err(format!("unexpected answer from the server: {other:?}")),
+    }
+    if !on { println!("The tunnel is down."); return Ok(()); }
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        if let Some(url) = tunnel_address()? { return connect_text(&url); }
+        if Instant::now() >= deadline { return Err("the server has no public address after 2 minutes; see carbon server status".into()); }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn token() -> Result<String, String> {
+    std::fs::read_to_string(home()?.join("serve-token")).map(|s| s.trim().to_owned()).map_err(|e| format!("could not read the server token: {e}"))
+}
+
+fn tunnel_address() -> Result<Option<String>, String> {
+    Ok(std::fs::read_to_string(home()?.join(carbon_proto::TUNNEL_URL_FILE)).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()))
+}
+
+fn connect_text(url: &str) -> Result<(), String> {
+    let url = url.replacen("https://", "wss://", 1);
+    println!("Tunnel up: {url}");
+    if std::io::stdout().is_terminal() { println!("\nIn Carbon, Add server, Use an address and token:\n\n{url} {}\n\nAnyone holding that line can use this server.", token()?); }
+    Ok(())
+}
+
+pub(super) fn pair() -> Result<(), String> {
+    use qrcode::render::unicode::Dense1x2;
+    let url = tunnel_address()?.ok_or("the server has no public address; run carbon server tunnel on")?;
+    let link = carbon_proto::pair_link(&url, &token()?, &carbon_proto::machine_name());
+    let code = qrcode::QrCode::new(link).map_err(|e| e.to_string())?;
+    println!("{}\n\nScan this with Carbon on your iPhone. Anyone holding it can use this server.", code.render::<Dense1x2>().dark_color(Dense1x2::Light).light_color(Dense1x2::Dark).build());
+    Ok(())
+}
+
+/// The explicit restart command warns that restarting also ends active agents.
+pub fn installed_restart() -> Option<String> { Some("carbon server stop; carbon server start".into()) }
+
+fn find(bin: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(home) = std::env::home_dir() {
+        dirs.extend([".local/bin", ".grok/bin", ".pi/agent/bin", ".bun/bin", ".npm-global/bin"].map(|p| home.join(p)));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") { dirs.push(PathBuf::from(appdata).join("npm")); }
+    for variable in ["ProgramFiles", "LOCALAPPDATA"] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            dirs.extend(["Git/cmd", "GitHub CLI", "nodejs", "Microsoft/WinGet/Links", "Programs/Git/cmd"].map(|p| root.join(p)));
+        }
+    }
+    dirs.into_iter().flat_map(|dir| [".exe", ".com", ".cmd", ".bat"].map(|ext| dir.join(format!("{bin}{ext}")))).find(|p| p.is_file())
+}
+
+fn ps_status(command: &mut Command) -> Result<(), String> {
+    let status = command.status().map_err(|e| e.to_string())?;
+    status.success().then_some(()).ok_or_else(|| format!("PowerShell failed ({status})"))
+}
+
+fn install(id: &str) -> Result<(), String> {
+    let url = match id {
+        "claude_code" => Some("https://claude.ai/install.ps1"),
+        "pi" => Some("https://pi.dev/install.ps1"),
+        "grok" => Some("https://x.ai/cli/install.ps1"),
+        _ => None,
+    };
+    let script = if let Some(url) = url {
+        format!("$ErrorActionPreference='Stop'; $LASTEXITCODE=0; $p=Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()+'.ps1'); \
+            try {{ Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile $p; & $p; if (!$?) {{ exit 1 }}; exit $LASTEXITCODE }} \
+            finally {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }}", quote(url))
+    } else if id == "codex" {
+        let npm = find("npm").ok_or("install Node.js from https://nodejs.org, then run carbon server install --tools codex")?;
+        format!("$ErrorActionPreference='Stop'; & {} install -g @openai/codex; exit $LASTEXITCODE", quote(&npm.to_string_lossy()))
+    } else if id == "fx" {
+        return Err("fx needs a qualified native Windows fx.exe build; its upstream installer currently ships only Mac and Linux".into());
+    } else {
+        let package = match id { "git" => "Git.Git", "gh" => "GitHub.cli", "ffmpeg" => "Gyan.FFmpeg", _ => return Err(format!("unknown tool {id}")) };
+        let winget = find("winget").ok_or("install Microsoft's App Installer to get winget")?;
+        format!("$ErrorActionPreference='Stop'; & {} install --exact --id {} --accept-source-agreements --accept-package-agreements --disable-interactivity; exit $LASTEXITCODE", quote(&winget.to_string_lossy()), quote(package))
+    };
+    ps_status(&mut powershell(&script))
+}
+
+/// Installs native tools from PowerShell, with explicit choices on a real console.
+pub fn setup(args: Install) -> Result<(), String> {
+    let mut tools = vec![("git", "git"), ("gh", "gh"), ("ffmpeg", "ffmpeg")];
+    tools.extend(carbon_proto::AGENTS.iter().map(|a| (a.id, a.bin)));
+    for id in &args.tools { if !tools.iter().any(|(known, _)| id == known) { return Err(format!("unknown tool {id}")); } }
+    let missing: Vec<_> = tools.into_iter().filter(|(_, bin)| find(bin).is_none()).collect();
+    let picked = if !args.tools.is_empty() { args.tools }
+    else if !missing.is_empty() && std::io::stdin().is_terminal() {
+        println!("Missing: {}", missing.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", "));
+        print!("Install which tools? Enter comma-separated names, or leave empty for git: ");
+        std::io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+        if line.trim().is_empty() { vec!["git".into()] } else { line.trim().split(',').map(|s| s.trim().to_owned()).collect() }
+    } else { Vec::new() };
+    let mut failures = Vec::new();
+    for id in picked {
+        if !missing.iter().any(|(missing, _)| *missing == id) { continue; }
+        println!("Installing {id}...");
+        if let Err(error) = install(&id) { failures.push(format!("{id}: {error}")); }
+    }
+    for agent in &carbon_proto::AGENTS { if find(agent.bin).is_some() { println!("Sign in if needed: {}", agent.login); } }
+    if find("gh").is_some() { println!("Sign in if needed: gh auth login"); }
+    start()?;
+    println!("The server is running. Use carbon server tunnel on to connect another machine.");
+    if !failures.is_empty() { return Err(failures.join("\n")); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_paths_preserve_spaces_quotes_and_trailing_backslashes() {
+        assert_eq!(argument(r"C:\Carbon App\carbon.exe"), r#""C:\Carbon App\carbon.exe""#);
+        assert_eq!(argument(r"C:\Carbon App\"), r#""C:\Carbon App\\""#);
+        assert_eq!(argument("a\"b"), "\"a\\\"b\"");
+        assert_eq!(quote("a'b"), "'a''b'");
+    }
+}

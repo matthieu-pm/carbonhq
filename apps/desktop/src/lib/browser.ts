@@ -1,3 +1,4 @@
+import { IS_WINDOWS } from "@/lib/platform";
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
 import { DOING } from "@/lib/browserVerbs";
 import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
@@ -103,10 +104,10 @@ function start() {
       new KeyboardEvent("keydown", {
         key: shift && key.length === 1 ? key.toUpperCase() : key,
         code,
-        metaKey: true,
+        metaKey: !IS_WINDOWS,
         shiftKey: shift,
         altKey: alt,
-        ctrlKey: ctrl,
+        ctrlKey: IS_WINDOWS || ctrl,
         bubbles: true,
         cancelable: true,
       }),

@@ -1196,7 +1196,11 @@ fn stage_dir(writer: &Writer, token: &str) -> Result<PathBuf> {
 }
 
 fn read_staged(dir: &Path) -> Option<Staged> {
-    serde_json::from_slice(&std::fs::read(dir.join("stage.json")).ok()?).ok()
+    #[cfg(windows)]
+    let bytes = super::windows_fs::read(&dir.join("stage.json"), 64 * 1024).ok()?;
+    #[cfg(not(windows))]
+    let bytes = std::fs::read(dir.join("stage.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn write_staged(dir: &Path, staged: &Staged) -> Result<()> {
@@ -1206,8 +1210,11 @@ fn write_staged(dir: &Path, staged: &Staged) -> Result<()> {
 
 /// Deletes stages untouched for [`STAGE_TTL`], which no post will name now.
 fn sweep_stages(root: &Path) {
+    #[cfg(windows)]
+    let Ok(_root) = super::windows_fs::Directory::open(root, false) else { return };
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for entry in entries.flatten() {
+        if std::fs::symlink_metadata(entry.path()).map_or(true, |meta| super::is_link(&meta)) { continue; }
         let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
         if age.is_some_and(|age| age > STAGE_TTL) {
             let _ = std::fs::remove_dir_all(entry.path());
@@ -1218,6 +1225,11 @@ fn sweep_stages(root: &Path) {
 fn sha256_of(path: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
+    #[cfg(windows)]
+    let parent = super::windows_fs::Directory::open(path.parent().context("No stage directory.")?, false)?;
+    #[cfg(windows)]
+    let mut file = super::windows_fs::open_file(&parent, path.file_name().and_then(|n| n.to_str()).context("Invalid stage filename.")?, std::fs::OpenOptions::new().read(true))?;
+    #[cfg(not(windows))]
     let mut file = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; 64 * 1024];
@@ -1239,10 +1251,12 @@ fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &s
     use base64::Engine as _;
     use std::io::{Read, Seek, Write};
     ensure!(!name.is_empty() && name.chars().count() <= 255 && !name.contains(['/', '\\', '\0']) && name != "stage.json", "{name:?} is not a file name Board takes.");
+    #[cfg(windows)]
+    ensure!(super::windows_fs::valid_name(name) && !name.eq_ignore_ascii_case("stage.json"), "{name:?} is not a Windows file name Board takes.");
     ensure!(!name.starts_with('.'), "--attach {name}: Board takes no file whose name starts with a dot.");
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| anyhow::anyhow!("A staged chunk must be base64."))?;
     ensure!(bytes.len() <= STAGE_CHUNK, "A staged chunk is at most 256 KiB.");
-    let end = offset + bytes.len() as u64;
+    let end = offset.checked_add(bytes.len() as u64).context("The staged file position overflowed.")?;
     ensure!(end <= ATTACHMENT_MAX, "--attach {name}: it is over 100 MB; Board takes 100 MB a file.");
     sweep_stages(&writer.staging);
     let (stage, dir) = match token {
@@ -1262,13 +1276,22 @@ fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &s
             let dir = stage_dir(writer, &token)?;
             let mut builder = std::fs::DirBuilder::new();
             builder.recursive(true);
+            #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            #[cfg(windows)]
+            let _guard = super::windows_fs::Directory::private(&dir)?;
+            #[cfg(not(windows))]
             builder.create(&dir)?;
             write_staged(&dir, &Staged { name: name.into(), size: 0, sha256: None })?;
             (token, dir)
         }
     };
+    #[cfg(windows)]
+    let parent = super::windows_fs::Directory::private(&dir)?;
     let path = dir.join(name);
+    #[cfg(windows)]
+    let mut file = super::windows_fs::open_file(&parent, name, std::fs::OpenOptions::new().create(true).read(true).append(true))?;
+    #[cfg(not(windows))]
     let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(&path)?;
     let current = file.metadata()?.len();
     if offset == current {
@@ -1281,10 +1304,15 @@ fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &s
     if !complete {
         return Ok(json!({ "stage": stage, "written": end }));
     }
-    let size = std::fs::metadata(&path)?.len();
+    file.sync_all()?;
+    let size = file.metadata()?.len();
     ensure!(size == end, "That stage has {size} bytes, not {end}.");
     if size <= READ_FILE_MAX {
-        if let Ok(text) = String::from_utf8(std::fs::read(&path)?) {
+        #[cfg(windows)]
+        let bytes = super::windows_fs::read(&path, READ_FILE_MAX)?;
+        #[cfg(not(windows))]
+        let bytes = std::fs::read(&path)?;
+        if let Ok(text) = String::from_utf8(bytes) {
             if let Err(e) = guard(writer, &text) {
                 let _ = std::fs::remove_dir_all(&dir);
                 bail!("--attach {name}: {e}");

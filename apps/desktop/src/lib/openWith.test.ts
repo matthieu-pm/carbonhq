@@ -49,6 +49,12 @@ describe("pickFileOpener", () => {
 });
 
 describe("lineUrl", () => {
+  it("opens a Windows editor at a drive or UNC file and line", () => {
+    const code = { ...CURSOR, path: String.raw`C:\Program Files\Microsoft VS Code\Code.exe` };
+    expect(lineUrl(code, String.raw`C:\My project\#1\a.ts`, 12)).toBe("vscode://file/C:/My%20project/%231/a.ts:12");
+    expect(lineUrl(code, String.raw`\\nas\share\a.ts`, 3)).toBe("vscode://file//nas/share/a.ts:3");
+  });
+
   it("asks a known editor through its own scheme", () => {
     expect(lineUrl(CURSOR, "/Users/me/a.ts", 12)).toBe("cursor://file/Users/me/a.ts:12");
     expect(lineUrl(ZED, "/Users/me/a.ts", 12)).toBe("zed://file/Users/me/a.ts:12");
