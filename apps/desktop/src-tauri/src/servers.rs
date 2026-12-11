@@ -958,14 +958,12 @@ async fn wake_if_asleep(id: &str) -> Result<(), String> {
     };
     // Asked directly rather than of the connection, which may be sleeping out
     // a backoff with the server already up.
-    if !crate::machines::answers(&saved).await {
-        let probe = saved.clone();
-        crate::wake::wake(id, &saved.name, &command, move || {
-            let saved = probe.clone();
-            async move { crate::machines::answers(&saved).await }
-        })
-        .await?;
-    }
+    let probe = saved.clone();
+    crate::wake::wake(id, &saved.name, &command, move || {
+        let saved = probe.clone();
+        async move { crate::machines::answer(&saved).await }
+    })
+    .await?;
     let deadline = tokio::time::Instant::now() + ADMIT * 4;
     loop {
         let error = {
