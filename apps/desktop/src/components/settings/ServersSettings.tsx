@@ -93,14 +93,28 @@ export default function ServersSettings() {
       const { [id]: _, ...rest } = failed;
       return rest;
     });
+  // The row whose editor just closed, so focus goes back to it rather than
+  // falling to the body.
+  const [refocus, setRefocus] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!refocus) return;
+    const at = (attr: string) => list.current?.querySelector<HTMLElement>(`[${attr}=${JSON.stringify(refocus)}]`);
+    // Edit is gone once the command is cleared; the row's menu is still there.
+    (at("data-wake-edit") ?? at("data-server-menu"))?.focus();
+    setRefocus(null);
+  }, [refocus]);
 
   const openWake = (id: string) => {
     forgetWakeFailure(id);
     setWakeEditing((open) => (open?.id === id ? open : { id, opening: ++openings.current }));
   };
   const closeWake = (opening: number) => {
+    // Only when this opening is still the one on screen: closing another
+    // moved focus somewhere already.
     if (editing.current?.opening !== opening) return;
     setWakeEditing(null);
+    setRefocus(editing.current.id);
   };
   const saveWake = (id: string, opening: number) => async (wake: string | null) => {
     try {
@@ -124,7 +138,7 @@ export default function ServersSettings() {
         </Button>
       </SettingsHeaderAction>
 
-      <div className="flex flex-col">
+      <div ref={list} className="flex flex-col">
         <ThisMacRow />
         {servers.map((server) => (
           // The row stays laid out under the field, hidden, so renaming moves
@@ -148,6 +162,7 @@ export default function ServersSettings() {
               </div>
             )}
             <Row
+            id={server.id}
             hidden={renaming === server.id}
             name={server.name}
             detail={serverDetail(server)}
@@ -200,7 +215,7 @@ export default function ServersSettings() {
                 onCancel={() => closeWake(wakeEditing.opening)}
               />
             ) : (
-              server.wake && <WakeLine wake={server.wake} onEdit={() => openWake(server.id)} />
+              server.wake && <WakeLine id={server.id} wake={server.wake} onEdit={() => openWake(server.id)} />
             )}
             {wakeFailed[server.id] && (
               <p role="alert" className="text-ui whitespace-pre-line text-destructive">
@@ -492,6 +507,7 @@ function PairButton() {
 }
 
 function Row({
+  id,
   hidden = false,
   name,
   detail,
@@ -516,6 +532,8 @@ function Row({
   onCancel,
   onConfirm,
 }: {
+  /// The server's id, marking its menu for focus to come back to.
+  id?: string;
   /// Kept for its height while a field is drawn over it.
   hidden?: boolean;
   name: string;
@@ -597,7 +615,7 @@ function Row({
               {onRemove && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" aria-label={`${name} options`}>
+                    <Button variant="ghost" size="sm" aria-label={`${name} options`} data-server-menu={id}>
                       <DotsOutline18 className="size-3.5" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -643,12 +661,12 @@ function Row({
 }
 
 /// A saved wake command, under its machine's row.
-function WakeLine({ wake, onEdit }: { wake: string; onEdit: () => void }) {
+function WakeLine({ id, wake, onEdit }: { id: string; wake: string; onEdit: () => void }) {
   return (
     <div className="flex min-h-7 min-w-0 items-center gap-1.5 text-ui text-muted-foreground">
       <span className="shrink-0">Wakes with</span>
       <code className="min-w-0 truncate font-mono text-code text-foreground">{wake}</code>
-      <Button variant="ghost" size="sm" className="ml-auto shrink-0" onClick={onEdit}>
+      <Button variant="ghost" size="sm" className="ml-auto shrink-0" onClick={onEdit} data-wake-edit={id}>
         Edit
       </Button>
     </div>

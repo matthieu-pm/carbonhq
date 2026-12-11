@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -145,4 +145,38 @@ it("shows Alpha's failed save on its row while Beta's editor is open", async () 
   await act(async () => failSave("Alpha is not connected"));
   expect(alerts()).toEqual([FAILED]);
   expect(field()?.value).toBe("printf old");
+});
+
+describe("focus after the editor closes", () => {
+  const editOf = (id: string) => host.querySelector(`[data-wake-edit="${id}"]`);
+
+  it("goes back to Edit after Save", async () => {
+    await startAlphaSave();
+    await act(async () => finishSave());
+    expect(document.activeElement).toBe(editOf("Alpha"));
+  });
+
+  it("goes back to Edit after Escape and Cancel", async () => {
+    await act(async () => edits()[0].click());
+    await act(async () => escape());
+    expect(document.activeElement).toBe(editOf("Alpha"));
+    await act(async () => edits()[0].click());
+    await act(async () => cancel().click());
+    expect(document.activeElement).toBe(editOf("Alpha"));
+  });
+
+  it("goes to the row's menu after Clear, since Edit is gone", async () => {
+    await act(async () => edits()[0].click());
+    const clear = [...host.querySelectorAll("button")].find((b) => b.textContent === "Clear")!;
+    await act(async () => clear.click());
+    expect(setWake).toHaveBeenCalledWith({ id: "Alpha", wake: null });
+    saved[0].wake = null;
+    try {
+      await act(async () => finishSave());
+      expect(editOf("Alpha")).toBeNull();
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Alpha options");
+    } finally {
+      saved[0].wake = "printf old";
+    }
+  });
 });
