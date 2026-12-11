@@ -19,7 +19,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -32,6 +32,12 @@ const POLL: Duration = if cfg!(test) { Duration::from_millis(20) } else { Durati
 
 /// How much of a failed command's stderr the reader is shown.
 const STDERR_LINES: usize = 5;
+
+/// How much of it is kept while it is read, a progress bar being megabytes.
+const STDERR_BYTES: usize = 64 * 1024;
+
+/// How long a failed command's stderr is read for after it exits.
+const STDERR_GRACE: Duration = Duration::from_millis(250);
 
 type Wake = Shared<BoxFuture<'static, Result<(), String>>>;
 
@@ -437,7 +443,7 @@ enum Ran {
 /// that finished is the command's business, such as a server it started.
 async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
     let shell = login_shell();
-    let child = tokio::process::Command::new(&shell)
+    let mut child = tokio::process::Command::new(&shell)
         .args(["-l", "-c", command])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -447,22 +453,50 @@ async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
         .spawn()
         .map_err(|e| Ran::Failed(format!("could not start: {shell}: {e}")))?;
     let mut group = Group(child.id().map(|pid| pid as libc::pid_t));
-    let output = match tokio::time::timeout_at(deadline, child.wait_with_output()).await {
+    // Read apart from the exit: a helper the command left in the background
+    // inherits the pipe and holds it open long after the shell is done.
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let mut reader = child.stderr.take().map(|pipe| tokio::spawn(drain(pipe, stderr.clone())));
+    let status = match tokio::time::timeout_at(deadline, child.wait()).await {
         Err(_) => return Err(Ran::Late),
-        Ok(output) => output.map_err(|e| Ran::Failed(format!("could not be read: {e}")))?,
+        Ok(status) => status.map_err(|e| Ran::Failed(format!("could not be waited on: {e}")))?,
     };
     group.0 = None;
-    if output.status.success() {
+    if status.success() {
+        // The reader is left draining, since closing the pipe under a
+        // helper still writing to it would kill the helper with SIGPIPE.
         return Ok(());
     }
-    let code = match output.status.code() {
+    if let Some(reader) = reader.as_mut() {
+        // The command's own lines were written before it exited; a helper
+        // holding the pipe gets a moment, not the deadline.
+        let _ = tokio::time::timeout(STDERR_GRACE, reader).await;
+    }
+    let code = match status.code() {
         Some(code) => format!("exited with code {code}"),
         None => "was killed by a signal".to_string(),
     };
-    match tail(&String::from_utf8_lossy(&output.stderr)) {
+    let stderr = String::from_utf8_lossy(&lock_arc(&stderr)).into_owned();
+    match tail(&stderr) {
         tail if tail.is_empty() => Err(Ran::Failed(format!("{code}."))),
         tail => Err(Ran::Failed(format!("{code}:\n{tail}"))),
     }
+}
+
+/// Reads `pipe` to its end, keeping its last [`STDERR_BYTES`] in `into`.
+async fn drain(mut pipe: tokio::process::ChildStderr, into: Arc<Mutex<Vec<u8>>>) {
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 8192];
+    while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
+        let mut kept = lock_arc(&into);
+        kept.extend_from_slice(&chunk[..n]);
+        let over = kept.len().saturating_sub(STDERR_BYTES);
+        kept.drain(..over);
+    }
+}
+
+fn lock_arc<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A wake command's process group, killed whole when dropped unfinished:
@@ -661,6 +695,35 @@ mod tests {
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         // SAFETY: signal 0 asks; SIGKILL tidies the sleep this test started.
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "still running");
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A helper the command leaves in the background holds stderr open:
+    /// success starts polling at once and the helper keeps running, and a
+    /// failure still says its own lines without waiting for the helper.
+    #[tokio::test]
+    async fn a_helper_holding_stderr_does_not_hold_the_wake() {
+        let dir = scratch("helper");
+        let pid_file = dir.join("pid");
+        let command = format!("sleep 5 & echo $! > '{}'; exit 0", pid_file.display());
+        let (asked, answers) = answers_after(1);
+        let started = Instant::now();
+        wake_in("helper", "boat", &command, within(Duration::from_secs(3)), None, answers).await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "polling began");
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 asks; SIGKILL tidies the sleep this test started.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "the helper survived");
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+
+        let command = format!("sleep 5 & echo $! > '{}'; echo not signed in >&2; exit 2", pid_file.display());
+        let (_, answers) = answers_after(1);
+        let started = Instant::now();
+        let error = wake_in("helper-fails", "boat", &command, within(Duration::from_secs(3)), None, answers).await.unwrap_err();
+        assert!(error.contains("exited with code 2") && error.contains("not signed in"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         unsafe { libc::kill(pid, libc::SIGKILL) };
         std::fs::remove_dir_all(dir).ok();
     }
