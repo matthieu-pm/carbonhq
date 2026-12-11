@@ -1,0 +1,54 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [worktree-lively-pearl-valley]
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "apps/desktop/**"
+      - "apps/cli/**"
+      - "crates/carbon-proto/**"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/cli
+            apps/desktop/src-tauri
+          cache-on-failure: true
+      - name: Check CLI
+        working-directory: apps/cli
+        run: cargo check --locked --message-format short
+      - name: Check background server
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --no-default-features --features serve --bin carbon-serve --message-format short
+      - name: Check desktop
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --bin carbon --message-format short
