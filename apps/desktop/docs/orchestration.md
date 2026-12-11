@@ -203,7 +203,18 @@ into `completionPending`. Each machine's pull runs on its own, and a machine
 still answering the last round is skipped, so a silent one never holds back
 the rest.
 While the parent has not collected it, `task status` shows `completionPending`,
-not `deliveryError`, and the push retries every 30s. Remote parent consumption
+not `deliveryError`. **The push applies the same rule as the pull**
+(`Pushed` in `tasks.rs`). It finds the server holding the parent session and
+sorts that server's answer: delivered; a refusal it recorded, which replays to
+every retry, so the push stops (`push_refused`) and the result waits for a pull,
+pending with that refusal named rather than "cannot reach"; or the deletion
+refusal (`inbox::RECIPIENT_DELETED`, which only a deletion record produces, and
+which `send_message` now gives for a deleted session whose index row is gone).
+A deleted session no longer has a holder for `locate` to find, so the push then
+asks every machine it reaches `session_deleted`, and one that says so makes the
+result undeliverable as the pull would. Anything short of a reached server's
+answer, an unrecorded or uncertain one included, is "cannot reach", retried
+every 30s. Remote parent consumption
 is not mirrored back, and cross-server awaited edges are refused rather than
 silently ignored. Task reads use their owning server, with `--machine` when
 needed. `CARBON_TASK_PULL_MS` shortens the pull interval, for tests.

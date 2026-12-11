@@ -343,6 +343,7 @@ async fn a_parent_restarted_before_the_pull_still_collects() {
     .await;
     let status = child.task(&task).await;
     assert!(status["deliveryError"].is_null(), "pending pull is not an error: {status}");
+    assert!(status["completionPending"].as_str().unwrap().contains("cannot reach"), "{status}");
     assert_eq!(parent.wakes(&task), 0);
     parent.start().await;
     delivered_once(&parent, &child, &task).await;
@@ -628,6 +629,108 @@ async fn a_task_in_a_version_one_watch_is_collected_once_adopted() {
     assert_eq!(parent.wakes(&task), 0);
     assert!(child.task(&task).await["completionPending"].is_string());
     adopted_once(&mut parent, &mut child, &task, None).await;
+}
+
+/// The child's record of `task`, read while the child is stopped.
+fn record(child: &Server, task: &str) -> Value {
+    let registry: Value = serde_json::from_slice(&std::fs::read(child.registry_path()).unwrap()).unwrap();
+    registry["tasks"][task].clone()
+}
+
+#[tokio::test]
+async fn a_push_to_a_deleted_parent_is_undeliverable_and_stops() {
+    let (mut parent, mut child) = pair().await;
+    child.stop().await;
+    child.reaches("parent", &parent);
+    child.start().await;
+    let task = delegate(&parent, "push-deleted", "TASK_HOLD work").await;
+    // No binding, as for a task delegated before them, so the parent never
+    // pulls: only the push can settle it.
+    parent.stop().await;
+    std::fs::remove_file(parent.data().join("delegated-tasks/remote.json")).unwrap();
+    parent.start().await;
+    parent.call("delete_session", json!({"sessionId":PARENT})).await;
+    release(&child);
+    until("the push to find the parent deleted", [&parent, &child], || async {
+        child.task(&task).await["deliveryError"].is_string()
+    })
+    .await;
+    let status = child.task(&task).await;
+    assert_eq!(status["deliveryError"], "undeliverable: the recipient was deleted", "{status}");
+    assert!(status.get("completionPending").is_none(), "{status}");
+    assert!(status["completionDelivery"].is_null(), "{status}");
+    assert_eq!(status["result"]["outcome"], "succeeded", "the result stays readable: {status}");
+    assert_eq!(parent.wakes(&task), 0);
+    child.stop().await;
+    assert_eq!(record(&child, &task)["delivery_refused"], true, "neither push nor pull offers it again");
+    parent.stop().await;
+}
+
+/// A parent's server that holds every session and refuses every message
+/// with a refusal its receipt keeps, counting the sends it gets.
+async fn refusing_parent() -> (u16, Arc<Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else { return };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else { return };
+                let _hello = socket.next().await;
+                let _ = socket.send(tokio_tungstenite::tungstenite::Message::text("{}")).await;
+                while let Some(Ok(frame)) = socket.next().await {
+                    let Ok(text) = frame.to_text() else { continue };
+                    let Ok(command) = serde_json::from_str::<Value>(text) else { continue };
+                    seen.lock().unwrap().push(command.clone());
+                    let ok = match command["cmd"].as_str() {
+                        Some("session_index_item") => json!({ "sessionId": command["args"]["sessionId"] }),
+                        Some("orchestrate") => json!({
+                            "status": "recorded",
+                            "receipt": { "requestId": "r", "operationId": "o", "sessionId": PARENT },
+                            "response": { "status": "error", "message": "the inbox is full" },
+                        }),
+                        _ => Value::Null,
+                    };
+                    let reply = json!({ "id": command["id"], "ok": ok });
+                    let _ = socket.send(tokio_tungstenite::tungstenite::Message::text(reply.to_string())).await;
+                }
+            });
+        }
+    });
+    (port, kept)
+}
+
+#[tokio::test]
+async fn a_push_a_reachable_parent_refuses_stays_pending_and_stops() {
+    let (mut parent, mut child) = pair().await;
+    let (port, seen) = refusing_parent().await;
+    child.stop().await;
+    child.lists(&[("parent", port, "any")]);
+    child.start().await;
+    let task = delegate(&parent, "push-refused", "TASK_HOLD work").await;
+    parent.stop().await;
+    release(&child);
+    until("the push to be refused", [&parent, &child], || async {
+        child.task(&task).await["completionPending"].as_str().is_some_and(|p| p.contains("refused the push"))
+    })
+    .await;
+    let status = child.task(&task).await;
+    let pending = status["completionPending"].as_str().unwrap();
+    assert!(pending.contains("the inbox is full") && !pending.contains("cannot reach"), "{status}");
+    assert!(status["deliveryError"].is_null(), "a refusal that proves no deletion is not final: {status}");
+    assert!(commands(&seen, "orchestrate") >= 1);
+    child.stop().await;
+    assert_eq!(record(&child, &task)["push_refused"], true, "the push is not retried");
+    assert_ne!(record(&child, &task)["delivery_refused"], true);
+    // Still owed, so the parent's own server collects it.
+    child.start().await;
+    parent.start().await;
+    delivered_once(&parent, &child, &task).await;
+    parent.stop().await;
+    child.stop().await;
 }
 
 /// A machine that admits a connection and then never answers a command.

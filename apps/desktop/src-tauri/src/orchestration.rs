@@ -392,6 +392,28 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
     })
 }
 
+/// The machine holding `session`, for a task's push to its parent.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn locate(session: &str) -> Option<String> {
+    elsewhere::locate(session).await
+}
+
+/// Whether a machine this one reaches says it deleted `session`, from its own
+/// deletion record. A machine from before `session_deleted` says nothing.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn deleted_elsewhere(session: &str) -> bool {
+    let list: Vec<_> = crate::machines::load().await.into_iter().filter(|m| !m.off).collect();
+    let asks = list.iter().map(|m| async move {
+        let answer = tokio::time::timeout(
+            crate::machines::SWEEP,
+            crate::machines::call(m, "session_deleted", serde_json::json!({ "sessionId": session })),
+        )
+        .await;
+        matches!(answer, Ok(Ok(serde_json::Value::Bool(true))))
+    });
+    futures_util::future::join_all(asks).await.into_iter().any(|deleted| deleted)
+}
+
 #[cfg(any(feature = "serve", feature = "desktop"))]
 async fn adopt(task_id: &str, machine: &str, session: &str, request_id: Option<&str>) -> Result<Response> {
     collect::adopt(task_id, machine, session, request_id).await
@@ -567,7 +589,7 @@ mod elsewhere {
             .collect();
         let asks = list.iter().map(|m| async move {
             let row = tokio::time::timeout(
-                machines::SWEEP,
+                crate::machines::SWEEP,
                 machines::call(m, "session_index_item", json!({ "sessionId": id })),
             )
             .await;
@@ -2021,9 +2043,12 @@ async fn send_message(
         bail!("a message needs some text");
     }
 
-    let target = store::get_session_index_item(&send.session_id)
-        .await?
-        .with_context(|| format!("no session {}", send.session_id))?;
+    let Some(target) = store::get_session_index_item(&send.session_id).await? else {
+        if inbox::target_deleted(&send.session_id).await? {
+            bail!(inbox::RECIPIENT_DELETED);
+        }
+        bail!("no session {}", send.session_id);
+    };
 
     if target.session_id == send.from_session_id.clone().unwrap_or_default() {
         bail!("a session cannot send a message to itself");
