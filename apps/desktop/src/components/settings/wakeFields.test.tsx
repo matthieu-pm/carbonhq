@@ -9,8 +9,8 @@ import { SettingsHeaderSlot } from "./headerAction";
 import ServersSettings from "./ServersSettings";
 
 // Both wake fields, through the real Settings page: the row's editor and the
-// one in Add server. Each ties its hint or its error to the input and
-// announces the error.
+// one in Add server. Each refuses a paste of several lines, and each ties its
+// hint or its error to the input and announces the error.
 const { saved, calls, answers } = vi.hoisted(() => ({
   saved: [
     {
@@ -44,9 +44,18 @@ vi.mock("@/lib/transport", async (original) => ({
   },
 }));
 
+const TWO_LINES = "boat resume bx_1\nboat ssh bx_1";
+
 const type = (input: HTMLInputElement, text: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+/// A paste as the browser fires it; answers whether the input may take the text.
+const paste = (input: HTMLInputElement, text: string) => {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+  return input.dispatchEvent(event);
 };
 
 /// The text an input's `aria-describedby` points at.
@@ -105,6 +114,23 @@ describe("the row's wake editor", () => {
     expect(description(field)).toContain("provider CLI's own login");
   });
 
+  it("refuses a paste of several lines and says why", async () => {
+    const field = await open();
+    let taken = true;
+    await act(async () => void (taken = paste(field, TWO_LINES)));
+    expect(taken).toBe(false);
+    expect(field.value).toBe("printf old");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(description(field)).toBe("Use one command line. Join steps with &&.");
+    expect(alerts()).toEqual(["Use one command line. Join steps with &&."]);
+    expect(calls.some((c) => c.cmd === "set_server_wake")).toBe(false);
+  });
+
+  it("lets a one-line paste through", async () => {
+    const field = await open();
+    expect(paste(field, "boat resume bx_1")).toBe(true);
+  });
+
   it("announces a save the server refused", async () => {
     answers.set("set_server_wake", () => Promise.reject("Alpha is not connected"));
     const field = await open();
@@ -127,6 +153,16 @@ describe("Add server's wake field", () => {
   it("is optional, and says so in its description", async () => {
     const { field } = await open();
     expect(description(field)).toMatch(/^Optional\. Runs on this Mac/);
+  });
+
+  it("refuses a paste of several lines and says why", async () => {
+    const { field } = await open();
+    let taken = true;
+    await act(async () => void (taken = paste(field, TWO_LINES)));
+    expect(taken).toBe(false);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(description(field)).toBe("Use one command line. Join steps with &&.");
+    expect(alerts()).toEqual(["Use one command line. Join steps with &&."]);
   });
 
   it("ties a refused command to the field and adds nothing", async () => {

@@ -6,6 +6,7 @@ import {
   looksSecret,
   offlineNotice,
   offlineOf,
+  pasteProblem,
   pickerNote,
   serverDetail,
   wakeFailureOf,
@@ -129,6 +130,18 @@ describe("starting a session", () => {
 
   it("refuses a machine it does not know", () => {
     expect(canStartOn(undefined)).toBe(false);
+  });
+});
+
+describe("pasteProblem", () => {
+  it("refuses a paste of several lines", () => {
+    expect(pasteProblem("boat resume bx_1\nboat ssh bx_1")).toBe("Use one command line. Join steps with &&.");
+    expect(pasteProblem("a\r\nb")).not.toBeNull();
+  });
+
+  it("takes one line, trailing newline and all", () => {
+    expect(pasteProblem("boat resume bx_1")).toBeNull();
+    expect(pasteProblem("boat resume bx_1\n")).toBeNull();
   });
 });
 

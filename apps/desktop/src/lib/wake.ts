@@ -30,12 +30,20 @@ export function looksSecret(command: string): boolean {
   return SECRET_SHAPES.some((shape) => shape.test(command));
 }
 
+const ONE_LINE = "Use one command line. Join steps with &&.";
+
+/// Why pasted text cannot go into a wake field, or `null`. A single-line input
+/// drops a paste's line breaks, so two lines would be saved run together.
+export function pasteProblem(pasted: string): string | null {
+  return /[\r\n]/.test(pasted.trim()) ? ONE_LINE : null;
+}
+
 /// What a wake field's text saves as: a trimmed line, `null` to clear, or why
 /// it cannot be saved.
 export function wakeToSave(text: string): { wake: string | null } | { problem: string } {
   const wake = text.trim();
   if (!wake) return { wake: null };
-  if (/[\r\n]/.test(wake)) return { problem: "Use one command line. Join steps with &&." };
+  if (/[\r\n]/.test(wake)) return { problem: ONE_LINE };
   if (looksSecret(wake)) {
     return { problem: "This looks like it holds a secret. Log in with the provider's CLI instead and leave the secret out." };
   }

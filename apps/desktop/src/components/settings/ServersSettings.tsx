@@ -1,6 +1,6 @@
 import { GlobeOff } from "lucide-react";
 import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
-import { Children, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Children, useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
 
 import CommandChip from "@/components/settings/CommandChip";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
@@ -28,7 +28,7 @@ import { useCopied } from "@/hooks/useCopied";
 import { useLocalServer, useServers } from "@/lib/servers";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { serverDetail, STAGE_LABELS, wakeFailureOf, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
+import { pasteProblem, serverDetail, STAGE_LABELS, wakeFailureOf, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
 import type { Failure, Fix, RemoteAccess, ServerInfo, ServerStatus, Stage } from "@/types/events";
 
 type TrustHost = Extract<Fix, { kind: "trust_host" }>;
@@ -676,6 +676,7 @@ function WakeField({
           aria-label="Wake command"
           aria-invalid={!!problem}
           aria-describedby={wakeDescribedBy(noteId, problem)}
+          onPaste={refuseLines(setProblem)}
           // Locked while its save runs, so nothing typed meanwhile is lost to it.
           readOnly={busy}
           autoFocus
@@ -720,6 +721,15 @@ function WakeNote({ id, problem, optional = false }: { id: string; problem: stri
 }
 
 const wakeDescribedBy = (id: string, problem: string | null) => (problem ? `${id}-problem` : `${id}-hint`);
+
+/// A wake field's paste handler: text of several lines is refused before it
+/// lands, since a single-line input would run the lines together.
+const refuseLines = (onProblem: (problem: string) => void) => (e: ClipboardEvent<HTMLInputElement>) => {
+  const problem = pasteProblem(e.clipboardData.getData("text"));
+  if (!problem) return;
+  e.preventDefault();
+  onProblem(problem);
+};
 
 /// `carbon tunnel` prints the address and the token as one line, so a paste of
 /// it fills both fields. Anything else is an address alone.
@@ -933,6 +943,7 @@ function AddServerDialog({
                   setWake(e.target.value);
                   setWakeProblem(null);
                 }}
+                onPaste={refuseLines(setWakeProblem)}
                 placeholder={WAKE_PLACEHOLDER}
                 aria-invalid={!!wakeProblem}
                 aria-describedby={wakeDescribedBy(wakeNoteId, wakeProblem)}
