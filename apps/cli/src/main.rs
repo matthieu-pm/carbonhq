@@ -1461,19 +1461,30 @@ fn on_machine(session: &SessionSummary) -> String {
 /// One request, one response, connection closed. With `--machine` the request
 /// rides inside `on_machine`, and this machine's server carries it there.
 fn send(request: Request) -> Result<Response, String> {
-    let endpoint =
-        carbon_proto::endpoint().ok_or("could not work out where Carbon is listening")?;
-    let retry_key = match &request {
-        Request::CreateSession(create) => create.request_id.clone(),
-        Request::SendMessage(send) => send.request_id.clone(),
-        _ => None,
-    };
     let request = match MACHINE.get() {
         Some(machine) => Request::OnMachine(OnMachine {
             machine: machine.clone(),
             request: Box::new(request),
         }),
         None => request,
+    };
+    send_here(request)
+}
+
+/// [`send`] to this machine's server alone, for a request that names the
+/// other machine itself rather than running there.
+fn send_here(request: Request) -> Result<Response, String> {
+    let endpoint =
+        carbon_proto::endpoint().ok_or("could not work out where Carbon is listening")?;
+    let retry_key = match &request {
+        Request::CreateSession(create) => create.request_id.clone(),
+        Request::SendMessage(send) => send.request_id.clone(),
+        Request::OnMachine(on) => match on.request.as_ref() {
+            Request::CreateSession(create) => create.request_id.clone(),
+            Request::SendMessage(send) => send.request_id.clone(),
+            _ => None,
+        },
+        _ => None,
     };
     let response = send_to(&endpoint, request).map_err(|error| retry_guidance(error, retry_key.as_deref()))?;
     recorded_reply(response)
@@ -1985,6 +1996,15 @@ mod tests {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert_eq!(cli.machine.as_deref(), Some("vps"), "{argv:?}");
         }
+    }
+
+    #[test]
+    fn task_adopt_names_the_machine_and_the_request() {
+        let cli = Cli::try_parse_from(["carbon", "task", "adopt", "t1", "--machine", "boat", "--request-id", "r1"]).unwrap();
+        assert_eq!(cli.machine.as_deref(), Some("boat"));
+        assert!(matches!(cli.command, Command::Task(task::TaskCommand::Adopt { task_id, request_id: Some(r) }) if task_id == "t1" && r == "r1"));
+        let cli = Cli::try_parse_from(["carbon", "--machine", "boat", "task", "adopt", "t1"]).unwrap();
+        assert!(matches!(cli.command, Command::Task(task::TaskCommand::Adopt { request_id: None, .. })));
     }
 
     #[test]

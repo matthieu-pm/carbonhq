@@ -50,11 +50,6 @@ struct Record {
     /// which an older build also wrote for a parent it merely could not reach.
     #[serde(default)]
     delivery_refused: bool,
-    /// The parent's request that started this task, which its server bound
-    /// the delegation to; a pull is matched on it when the task id never
-    /// reached that server.
-    #[serde(default)]
-    request_id: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -246,6 +241,7 @@ pub(super) async fn register(
         delivery_error: None,
         completion_pending: None,
         completion_acknowledged: false,
+        request_id: Some(receipt.request_id.clone()),
     };
     if options.awaited {
         let parent = locked
@@ -295,7 +291,6 @@ pub(super) async fn register(
             stop_pending: false,
             clear_pending: false,
             delivery_refused: false,
-            request_id: Some(receipt.request_id.clone()),
         },
     );
     locked.save().await?;
@@ -1192,7 +1187,7 @@ pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value>
         let forward = super::prepare_forward(Request::SendMessage(completion_request(&record)?)).await?;
         completions.push(serde_json::json!({
             "taskId": record.summary.task_id,
-            "requestId": record.request_id,
+            "requestId": record.summary.request_id,
             "forward": forward,
         }));
     }
@@ -1272,6 +1267,7 @@ mod tests {
                 delivery_error: None,
                 completion_pending: None,
                 completion_acknowledged: false,
+                request_id: None,
             },
             create: false,
             opening_event: None,
@@ -1294,7 +1290,6 @@ mod tests {
             stop_pending: false,
             clear_pending: false,
             delivery_refused: false,
-            request_id: None,
         }
     }
 

@@ -544,6 +544,92 @@ async fn a_parent_session_missing_without_a_deletion_record_stays_pending() {
     child.stop().await;
 }
 
+/// What `carbon task adopt` sends from `session`.
+async fn adopt(parent: &Server, task: &str, session: &str, request: Option<&str>) -> Value {
+    parent
+        .ask(json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
+            "sessionId":session,"requestId":request}))
+        .await
+}
+
+fn refused(answer: &Value, why: &str) {
+    assert_eq!(answer["status"], "error", "{answer}");
+    assert!(answer["message"].as_str().unwrap().contains(why), "{answer}");
+}
+
+/// A task the parent's server delegated before it bound delegations, left
+/// with the parent's watch as that build had it, `v1` or no file at all.
+/// `older_child` also strips the child's record of the request id, as a child
+/// from before this change keeps none.
+async fn delegated_before_binding(v1: bool, older_child: bool) -> (Server, Server, String) {
+    let mut parent = Server::new("parent", PARENT);
+    parent.add_session(OTHER);
+    let mut child = Server::new("child", CHILD);
+    child.start().await;
+    parent.reaches("child", &child);
+    parent.start().await;
+    let task = pending_with_parent_down(&mut parent, &child, "before-binding").await;
+    let watch = parent.data().join("delegated-tasks/remote.json");
+    match v1 {
+        true => std::fs::write(&watch, json!({"version":1,"tasks":{&task:{"machine":"machine-child"}}}).to_string()).unwrap(),
+        false => std::fs::remove_file(&watch).unwrap(),
+    }
+    if older_child {
+        child.stop().await;
+        let path = child.registry_path();
+        let mut registry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        registry["tasks"][&task]["summary"].as_object_mut().unwrap().remove("requestId");
+        std::fs::write(&path, registry.to_string()).unwrap();
+        child.start().await;
+    }
+    parent.start().await;
+    // Upgraded, the parent holds no binding, so it asks nobody for the task.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(parent.wakes(&task), 0);
+    assert!(child.task(&task).await["completionPending"].is_string());
+    assert!(parent.bindings().is_empty(), "{:?}", parent.bindings());
+    (parent, child, task)
+}
+
+/// Adopting from the delegating session collects the old task once, and
+/// adopting again afterwards binds nothing.
+async fn adopted_once(parent: &mut Server, child: &mut Server, task: &str, request: Option<&str>) {
+    let adopted = adopt(parent, task, PARENT, request).await;
+    assert_eq!(adopted["status"], "task", "{adopted}");
+    assert!(parent.bound(task), "{:?}", parent.bindings());
+    delivered_once(parent, child, task).await;
+    let again = adopt(parent, task, PARENT, request).await;
+    assert_eq!(again["status"], "task", "{again}");
+    assert!(parent.bindings().is_empty(), "{:?}", parent.bindings());
+    parent.stop().await;
+    child.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_delegated_with_no_watch_file_is_collected_once_adopted() {
+    let (mut parent, mut child, task) = delegated_before_binding(false, false).await;
+    // Another session here cannot claim it, and the delegating one must
+    // name the request the child keeps.
+    refused(&adopt(&parent, &task, OTHER, Some("before-binding")).await, "another session");
+    refused(&adopt(&parent, &task, PARENT, None).await, "--request-id");
+    refused(&adopt(&parent, &task, PARENT, Some("not-the-request")).await, "another request");
+    assert!(parent.bindings().is_empty(), "{:?}", parent.bindings());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(parent.wakes(&task), 0);
+    adopted_once(&mut parent, &mut child, &task, Some("before-binding")).await;
+}
+
+#[tokio::test]
+async fn a_task_in_a_version_one_watch_is_collected_once_adopted() {
+    let (mut parent, mut child, task) = delegated_before_binding(true, true).await;
+    refused(&adopt(&parent, &task, OTHER, None).await, "another session");
+    assert!(parent.bindings().is_empty(), "{:?}", parent.bindings());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(parent.wakes(&task), 0);
+    assert!(child.task(&task).await["completionPending"].is_string());
+    adopted_once(&mut parent, &mut child, &task, None).await;
+}
+
 /// A machine that admits a connection and then never answers a command.
 async fn silent_machine() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

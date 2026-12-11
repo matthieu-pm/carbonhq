@@ -336,8 +336,9 @@ fn session_named(request: &Request) -> Option<&str> {
     }
 }
 
-/// Requests about the machine they run on — its server list, its listener —
-/// which no other machine may make for it.
+/// Requests about the machine they run on — its server list, its listener,
+/// which of its sessions a task reports to — which no other machine may make
+/// for it.
 fn this_machine_only(request: &Request) -> bool {
     matches!(
         request,
@@ -348,6 +349,7 @@ fn this_machine_only(request: &Request) -> bool {
             | Request::RenameServer(_)
             | Request::SetServerOn(_)
             | Request::SetRemoteAccess(_)
+            | Request::Task(carbon_proto::TaskRequest::Adopt { .. })
     )
 }
 
@@ -388,6 +390,16 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
             None => error,
         }
     })
+}
+
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn adopt(task_id: &str, machine: &str, session: &str, request_id: Option<&str>) -> Result<Response> {
+    collect::adopt(task_id, machine, session, request_id).await
+}
+
+#[cfg(not(any(feature = "serve", feature = "desktop")))]
+async fn adopt(_task_id: &str, _machine: &str, _session: &str, _request_id: Option<&str>) -> Result<Response> {
+    bail!("this build reaches no other machines")
 }
 
 /// A build with no serve wire has no client half to reach one with.
@@ -850,6 +862,9 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
                 RecoveryRequest::Retry { session_id, id } => crate::recovery::recover_work(session_id, id, crate::recovery::RecoveryAction::Retry, app.clone()).await?,
             };
             Ok(Response::Recovery { value })
+        }
+        Request::Task(carbon_proto::TaskRequest::Adopt { task_id, machine, session_id, request_id }) => {
+            adopt(&task_id, &machine, &session_id, request_id.as_deref()).await
         }
         Request::Task(request) => tasks::request(request).await,
         Request::DeliveryStatus(reference) => inbox::status(reference, false).await,

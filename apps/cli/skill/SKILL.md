@@ -496,6 +496,7 @@ carbon task status <task-id>
 carbon task result <task-id>
 carbon task wait <task-id> --timeout 30
 carbon task cancel <task-id>
+carbon --machine <name> task adopt <task-id> [--request-id <id>]
 ```
 
 With `--task`, stdout is the **task ID**. The child session ID is on stderr and
@@ -518,8 +519,10 @@ active caller task on the same server. A remote task's result reaches the
 parent either way: its server pushes where it can reach the parent's, and the
 parent's server pulls it otherwise. `completionPending` in task status means the
 result waits for that pull; it is not an error. A task delegated before this
-machine's server was updated is not pulled; read its result with
-`carbon --machine <owner> task status`. Use `--machine <owner>` for task
+machine's server was updated is not pulled until the session that delegated it
+runs `carbon --machine <owner> task adopt <task-id>`, with `--request-id` when
+that machine keeps one (the `Request <id>` printed at delegation). It refuses a
+task delegated from any other session. Use `--machine <owner>` for task
 reads and cancellation. A remote parent's turn acknowledgment is not inferred
 from submission and is not currently mirrored back to the task owner.
 

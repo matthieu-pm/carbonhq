@@ -55,7 +55,9 @@ struct Watch {
 struct Binding {
     machine: String,
     parent: String,
-    request_id: String,
+    /// Absent only for a task adopted from a machine whose record keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
     /// Filled in once the machine answers, or a pull first claims it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_id: Option<String>,
@@ -140,7 +142,7 @@ pub(super) async fn bind(machine: &str, request: &Request) -> Result<Option<Boun
     let binding = Binding {
         machine: saved.id.clone(),
         parent: parent.to_owned(),
-        request_id: request_id.to_owned(),
+        request_id: Some(request_id.to_owned()),
         task_id: None,
         bound_at: now(),
     };
@@ -174,7 +176,9 @@ pub(super) async fn note(machine: &str, bound: Option<&Bound>, response: &Respon
         (Response::Error { .. }, Some(bound)) if recorded => edit_watch(|watch| {
             let before = watch.bindings.len();
             watch.bindings.retain(|b| {
-                !(b.machine == bound.machine && b.request_id == bound.request_id && b.task_id.is_none())
+                !(b.machine == bound.machine
+                    && b.request_id.as_deref() == Some(bound.request_id.as_str())
+                    && b.task_id.is_none())
             });
             (watch.bindings.len() != before, ())
         })
@@ -192,7 +196,7 @@ fn learn(watch: &mut Watch, machine: &str, bound: Option<&Bound>, task: &TaskSum
     let id = &task.task_id;
     let mut changed = false;
     for binding in watch.bindings.iter_mut().filter(|b| b.machine == machine && b.parent == task.parent_session_id) {
-        let named = bound.is_some_and(|bound| bound.request_id == binding.request_id);
+        let named = bound.is_some_and(|bound| binding.request_id.as_deref() == Some(bound.request_id.as_str()));
         if binding.task_id.is_none() && named {
             binding.task_id = Some(id.clone());
             changed = true;
@@ -204,6 +208,64 @@ fn learn(watch: &mut Watch, machine: &str, bound: Option<&Bound>, task: &TaskSum
         changed |= watch.bindings.len() != before;
     }
     changed
+}
+
+/// The `task adopt` request: binds a task `machine` runs to `session` here,
+/// for a delegation sent before this server bound them itself. Nothing on
+/// this side recorded it, so the machine's own record is checked instead: it
+/// must name `session` as the parent, and the request that started it where
+/// it keeps one. A session can therefore adopt only a task delegated from it.
+pub(super) async fn adopt(task_id: &str, machine: &str, session: &str, request_id: Option<&str>) -> Result<Response> {
+    if store::get_session_index_item(session).await?.is_none() {
+        anyhow::bail!("no session {session} on this machine: run `carbon task adopt` from the session that delegated the task");
+    }
+    let saved = machines::on(machine).await.map_err(anyhow::Error::msg)?;
+    let status = Request::Task(carbon_proto::TaskRequest::Status { task_id: task_id.to_owned() });
+    let task = match Box::pin(super::on_machine(&saved.id, status)).await? {
+        Response::Task { task } => task,
+        Response::Error { message } => anyhow::bail!("{}: {message}", saved.name),
+        _ => anyhow::bail!("{} did not answer with the task", saved.name),
+    };
+    adoptable(&task, task_id, session, request_id).map_err(|why| anyhow::anyhow!("{} refused the adoption: {why}", saved.name))?;
+    if task.completion_delivery.is_some() {
+        // Already delivered: nothing is left to collect.
+        return Ok(Response::Task { task });
+    }
+    let binding = Binding {
+        machine: saved.id.clone(),
+        parent: session.to_owned(),
+        request_id: task.request_id.clone(),
+        task_id: Some(task_id.to_owned()),
+        bound_at: now(),
+    };
+    edit_watch(|watch| {
+        let known = watch.bindings.iter().any(|b| b.machine == binding.machine && b.task_id == binding.task_id);
+        if !known {
+            watch.bindings.push(binding);
+        }
+        (!known, ())
+    })
+    .await?;
+    Ok(Response::Task { task })
+}
+
+/// Whether the machine's record of `task` lets `session` adopt it.
+fn adoptable(task: &TaskSummary, task_id: &str, session: &str, request_id: Option<&str>) -> Result<(), String> {
+    if task.task_id != task_id {
+        return Err(format!("it answered for task {}", task.task_id));
+    }
+    if task.parent_session_id != session {
+        return Err(format!("task {task_id} reports to another session; only the session that delegated it can adopt it"));
+    }
+    match (task.request_id.as_deref(), request_id) {
+        (Some(kept), Some(given)) if kept == given => Ok(()),
+        (Some(_), Some(_)) => Err(format!("task {task_id} was started by another request")),
+        (Some(_), None) => Err(format!(
+            "it keeps the request that started task {task_id}: pass that id as --request-id (the CLI printed it as `Request <id>: …` when the task was delegated)"
+        )),
+        (None, Some(_)) => Err(format!("it keeps no request id for task {task_id} to check against; adopt it without --request-id")),
+        (None, None) => Ok(()),
+    }
 }
 
 /// Runs for the life of the server, asking every machine that holds one of
@@ -291,7 +353,7 @@ fn claim(watch: &mut Watch, machine: &str, parent: &str, task_id: &str, request_
     let Some(request_id) = request_id else {
         return (false, false);
     };
-    match watch.bindings.iter_mut().find(|b| mine(b) && b.task_id.is_none() && b.request_id == request_id) {
+    match watch.bindings.iter_mut().find(|b| mine(b) && b.task_id.is_none() && b.request_id.as_deref() == Some(request_id)) {
         Some(binding) => {
             binding.task_id = Some(task_id.to_owned());
             (true, true)
@@ -434,7 +496,7 @@ mod tests {
         Binding {
             machine: machine.into(),
             parent: "parent".into(),
-            request_id: request.into(),
+            request_id: Some(request.into()),
             task_id: task.map(str::to_owned),
             bound_at: 1_000,
         }
@@ -513,6 +575,27 @@ mod tests {
         })).unwrap());
         assert!(learn(&mut current, "a", None, &task));
         assert_eq!(current.bindings, [binding("a", "r2", None)]);
+    }
+
+    #[test]
+    fn only_the_delegating_session_may_adopt() {
+        let task = |request: Option<&str>| -> TaskSummary {
+            serde_json::from_value(json!({
+                "taskId": "t1", "operationId": "op", "parentSessionId": "parent",
+                "childSessionId": "child", "awaitedTaskIds": [], "state": "succeeded",
+                "questions": [], "completionAcknowledged": false, "requestId": request,
+            }))
+            .unwrap()
+        };
+        assert!(adoptable(&task(None), "t1", "parent", None).is_ok());
+        assert!(adoptable(&task(Some("r1")), "t1", "parent", Some("r1")).is_ok());
+        // Another session here, a request it never sent, or a swapped task.
+        assert!(adoptable(&task(None), "t1", "other", None).unwrap_err().contains("another session"));
+        assert!(adoptable(&task(Some("r1")), "t1", "other", Some("r1")).is_err());
+        assert!(adoptable(&task(Some("r1")), "t1", "parent", Some("r2")).is_err());
+        assert!(adoptable(&task(Some("r1")), "t1", "parent", None).unwrap_err().contains("--request-id"));
+        assert!(adoptable(&task(None), "t1", "parent", Some("r1")).is_err());
+        assert!(adoptable(&task(None), "t2", "parent", None).is_err());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

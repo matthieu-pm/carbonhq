@@ -72,7 +72,8 @@ use std::path::PathBuf;
 /// post the words alone and answer success, so only staging and a post carrying files
 /// require v35.
 /// v36 adds channel archive, restore and delete to `carbon board`, and lists channels.
-pub const PROTOCOL_VERSION: u32 = 36;
+/// v37 adds `carbon task adopt`, which an older app cannot parse.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 pub mod canvas;
 
@@ -132,6 +133,7 @@ impl Request {
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
             Request::Recovery(_) => 21,
+            Request::Task(TaskRequest::Adopt { .. }) => 37,
             Request::Task(_) => 19,
             Request::CreateSession(create) if create.task.is_some() => 19,
             Request::SendMessage(send) if send.task.is_some() => 19,
@@ -1140,13 +1142,24 @@ pub enum TaskRequest {
     Result { task_id: String },
     Wait { task_id: String, timeout_secs: u64 },
     Cancel { task_id: String },
+    /// Binds a task another machine runs to the calling session, so this
+    /// server collects its result: for a delegation made before it bound them
+    /// itself. Answered here, never forwarded.
+    Adopt {
+        task_id: String,
+        machine: String,
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
 }
 
 impl TaskRequest {
     pub fn id(&self) -> &str {
         match self {
             Self::Status { task_id } | Self::Result { task_id }
-            | Self::Wait { task_id, .. } | Self::Cancel { task_id } => task_id,
+            | Self::Wait { task_id, .. } | Self::Cancel { task_id }
+            | Self::Adopt { task_id, .. } => task_id,
         }
     }
 }
@@ -1191,6 +1204,9 @@ pub struct TaskSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_pending: Option<String>,
     pub completion_acknowledged: bool,
+    /// The delegating request's id, which an adoption must name to bind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 /// Tagged rather than an `ok` boolean beside a bag of optional payloads: the
@@ -1856,10 +1872,33 @@ mod tests {
                 action: BoardAction::Reply { id: "1".into(), text: "Done".into(), attachments: vec!["0195aaaa-stage".into()] },
             })])
             .chain([&Request::Board(BoardRequest { session_id: None, action: BoardAction::ArchiveChannel { channel: "old".into() } })])
+            .chain([&Request::Task(TaskRequest::Adopt {
+                task_id: "task".into(),
+                machine: "boat".into(),
+                session_id: "parent".into(),
+                request_id: None,
+            })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn a_task_adoption_goes_out_as_v37_with_its_session_and_request() {
+        let adopt = Request::Task(TaskRequest::Adopt {
+            task_id: "t1".into(),
+            machine: "boat".into(),
+            session_id: "parent".into(),
+            request_id: Some("r1".into()),
+        });
+        let line: serde_json::Value = serde_json::from_str(&encode_line(&Envelope::new(adopt)).unwrap()).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({"v": 37, "cmd": "task", "action": "adopt", "taskId": "t1",
+                "machine": "boat", "sessionId": "parent", "requestId": "r1"})
+        );
+        assert_eq!(Request::Task(TaskRequest::Status { task_id: "t1".into() }).version(), 19);
     }
 
     #[test]
