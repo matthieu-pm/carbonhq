@@ -41,8 +41,16 @@ static WAKES: LazyLock<Mutex<HashMap<String, Wake>>> = LazyLock::new(Default::de
 /// Machines this process is waking.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-/// Machines the Mac's server says it is waking, so the app draws them too.
-static MIRRORED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// What the Mac's server says it is waking and why its wakes failed, so the
+/// app draws them too. Replaced whole from the server on every connect, since
+/// a mark sent while the app was away is lost.
+static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Default::default);
+
+#[derive(Default)]
+struct Mirror {
+    waking: HashSet<String>,
+    failed: HashMap<String, String>,
+}
 
 /// Why the last wake of a machine failed, kept until it connects or the next
 /// wake starts, so the row says it rather than a bare "could not reach".
@@ -59,31 +67,57 @@ pub fn command(wake: Option<&str>) -> Option<String> {
 
 /// Whether machine `id` is being woken, here or by the Mac's server.
 pub fn is_waking(id: &str) -> bool {
-    lock(&WAKING).contains(id) || lock(&MIRRORED).contains(id)
+    lock(&WAKING).contains(id) || lock(&MIRROR).waking.contains(id)
 }
 
 /// Why the last wake of `id` failed, while that still stands.
 pub fn failure(id: &str) -> Option<String> {
-    lock(&FAILED).get(id).cloned()
+    let own = lock(&FAILED).get(id).cloned();
+    own.or_else(|| lock(&MIRROR).failed.get(id).cloned())
 }
 
 /// `id` answered, or its command changed: an old failure says nothing now.
 pub fn clear_failure(id: &str) {
     lock(&FAILED).remove(id);
+    lock(&MIRROR).failed.remove(id);
 }
 
 /// The Mac's server started or finished waking `id`, with why it failed.
 #[cfg(feature = "desktop")]
 pub fn mirror(id: &str, waking: bool, error: Option<String>) {
-    match waking {
-        true => lock(&MIRRORED).insert(id.to_string()),
-        false => lock(&MIRRORED).remove(id),
-    };
-    match error {
-        Some(error) => lock(&FAILED).insert(id.to_string(), error),
-        None => lock(&FAILED).remove(id),
-    };
+    {
+        let mut mirror = lock(&MIRROR);
+        match waking {
+            true => mirror.waking.insert(id.to_string()),
+            false => mirror.waking.remove(id),
+        };
+        match error {
+            Some(error) => mirror.failed.insert(id.to_string(), error),
+            None => mirror.failed.remove(id),
+        };
+    }
     crate::servers::announce();
+}
+
+/// This process's own wakes and failures, which the serve command `wake_state`
+/// answers the app with when it connects.
+pub fn snapshot() -> serde_json::Value {
+    let waking: Vec<String> = lock(&WAKING).iter().cloned().collect();
+    serde_json::json!({ "waking": waking, "failed": *lock(&FAILED) })
+}
+
+/// Replaces what the app holds of the server's wakes with `state`, a
+/// [`snapshot`] read on connect; `None` while the server cannot be asked,
+/// since a mark nobody can confirm would read as waking forever.
+pub fn reconcile(state: Option<&serde_json::Value>) {
+    let mut mirror = Mirror::default();
+    if let Some(state) = state {
+        let ids = state["waking"].as_array().into_iter().flatten().filter_map(|v| v.as_str());
+        mirror.waking = ids.map(str::to_string).collect();
+        let failed = state["failed"].as_object().into_iter().flatten();
+        mirror.failed = failed.filter_map(|(id, why)| Some((id.clone(), why.as_str()?.to_string()))).collect();
+    }
+    *lock(&MIRROR) = mirror;
 }
 
 fn mark(id: &str, waking: bool) {
@@ -211,16 +245,17 @@ where
         Some(Ok(())) => {}
         None => {
             if _held.is_some() {
-                match answers().await {
+                // Inside the budget: the lock may have taken most of it.
+                match tokio::time::timeout_at(deadline, answers()).await.map_err(|_| late())? {
                     Answer::Up => return Ok(()),
                     Answer::Refused(why) => return Err(why),
                     Answer::Down => {}
                 }
             }
-            let ran = match tokio::time::timeout_at(deadline, exec(command)).await {
-                Err(_) => Err(format!("The wake command for {name}, `{command}`, was still running after {seconds} s.")),
-                Ok(Err(why)) => Err(format!("The wake command for {name}, `{command}`, {why}")),
-                Ok(Ok(())) => Ok(()),
+            let ran = match exec(command, deadline).await {
+                Err(Ran::Late) => Err(format!("The wake command for {name}, `{command}`, was still running after {seconds} s.")),
+                Err(Ran::Failed(why)) => Err(format!("The wake command for {name}, `{command}`, {why}")),
+                Ok(()) => Ok(()),
             };
             if let (Some(path), Err(error)) = (&record, &ran) {
                 write_record(path, Some(error));
@@ -279,19 +314,35 @@ async fn hold(path: PathBuf) -> Option<std::fs::File> {
     .flatten()
 }
 
-/// `$SHELL -lc command`, answering why it failed. `-l` so a `PATH` exported
-/// from `.zprofile`, where installers write it, is there.
-async fn exec(command: &str) -> Result<(), String> {
+/// Why the command did not succeed.
+enum Ran {
+    Failed(String),
+    /// Still running at the deadline, and stopped.
+    Late,
+}
+
+/// `$SHELL -lc command` in a process group of its own, answering why it
+/// failed. `-l` so a `PATH` exported from `.zprofile`, where installers write
+/// it, is there. Past `deadline` the whole group is killed, so a child the
+/// command started cannot run on into a retry; one left behind by a command
+/// that finished is the command's business, such as a server it started.
+async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
     let shell = login_shell();
-    let output = tokio::process::Command::new(&shell)
+    let child = tokio::process::Command::new(&shell)
         .args(["-l", "-c", command])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        .process_group(0)
         .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| format!("could not start: {shell}: {e}"))?;
+        .spawn()
+        .map_err(|e| Ran::Failed(format!("could not start: {shell}: {e}")))?;
+    let mut group = Group(child.id().map(|pid| pid as libc::pid_t));
+    let output = match tokio::time::timeout_at(deadline, child.wait_with_output()).await {
+        Err(_) => return Err(Ran::Late),
+        Ok(output) => output.map_err(|e| Ran::Failed(format!("could not be read: {e}")))?,
+    };
+    group.0 = None;
     if output.status.success() {
         return Ok(());
     }
@@ -300,8 +351,21 @@ async fn exec(command: &str) -> Result<(), String> {
         None => "was killed by a signal".to_string(),
     };
     match tail(&String::from_utf8_lossy(&output.stderr)) {
-        tail if tail.is_empty() => Err(format!("{code}.")),
-        tail => Err(format!("{code}:\n{tail}")),
+        tail if tail.is_empty() => Err(Ran::Failed(format!("{code}."))),
+        tail => Err(Ran::Failed(format!("{code}:\n{tail}"))),
+    }
+}
+
+/// A wake command's process group, killed whole when dropped unfinished:
+/// past the deadline, or with the wake itself.
+struct Group(Option<libc::pid_t>);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0.take() {
+            // SAFETY: a plain signal to a group this process created.
+            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        }
     }
 }
 
@@ -447,6 +511,98 @@ mod tests {
         let (_, answers) = answers_after(0);
         let error = wake_within("hung", "boat", "sleep 30", Duration::from_millis(300), None, answers).await.unwrap_err();
         assert!(error.contains("still running"), "{error}");
+    }
+
+    /// The shell's children go with it, or a retry overlaps the first wake.
+    #[tokio::test]
+    async fn the_deadline_stops_what_the_command_started() {
+        let dir = scratch("group");
+        let pid_file = dir.join("pid");
+        let command = format!("sleep 60 & echo $! > '{}'; wait", pid_file.display());
+        let (_, answers) = answers_after(0);
+        let error = wake_within("group", "boat", &command, Duration::from_millis(1500), None, answers).await.unwrap_err();
+        assert!(error.contains("still running"), "{error}");
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let mut gone = false;
+        for _ in 0..100 {
+            // SAFETY: signal 0 only asks whether the process exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone, "the command's own child {pid} was killed");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A finished command keeps what it started in the background: a wake
+    /// command may well start the server itself.
+    #[tokio::test]
+    async fn a_finished_command_keeps_its_background_children() {
+        let dir = scratch("kept");
+        let pid_file = dir.join("pid");
+        let command = format!("nohup sleep 5 > /dev/null 2>&1 & echo $! > '{}'", pid_file.display());
+        let (_, answers) = answers_after(0);
+        wake_within("kept", "boat", &command, Duration::from_secs(10), None, answers).await.unwrap();
+        let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        // SAFETY: signal 0 asks; SIGKILL tidies the sleep this test started.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "still running");
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A lock taken at the very end leaves no budget for the probe.
+    #[tokio::test]
+    async fn the_probe_after_the_lock_keeps_to_the_budget() {
+        let dir = scratch("budget");
+        let held = hold(dir.join("wake-budget.lock")).await.unwrap();
+        let slow = || async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Answer::Up
+        };
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            drop(held);
+        });
+        let started = Instant::now();
+        let error = wake_within("budget", "boat", "true", Duration::from_millis(400), Some(dir.clone()), slow).await.unwrap_err();
+        assert!(error.contains("did not answer within"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        release.await.unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The finish mark is lost while the app is away from its server; the
+    /// connect after puts the row right from the server's own list.
+    #[test]
+    fn a_reconnect_replaces_marks_the_app_missed() {
+        reconcile(Some(&serde_json::json!({ "waking": ["m1"], "failed": {} })));
+        assert!(is_waking("m1"));
+        // Disconnected: nothing to confirm the mark by.
+        reconcile(None);
+        assert!(!is_waking("m1"));
+        assert_eq!(failure("m1"), None);
+        // Reconnected while the server still wakes it, then after it failed.
+        reconcile(Some(&serde_json::json!({ "waking": ["m1"], "failed": {} })));
+        assert!(is_waking("m1"));
+        reconcile(Some(&serde_json::json!({ "waking": [], "failed": { "m1": "boat did not answer within 180 s" } })));
+        assert!(!is_waking("m1"));
+        assert_eq!(failure("m1").as_deref(), Some("boat did not answer within 180 s"));
+        // An older server answers nothing usable, which clears rather than guesses.
+        reconcile(Some(&serde_json::json!("unknown command")));
+        assert!(!is_waking("m1") && failure("m1").is_none());
+    }
+
+    #[test]
+    fn a_snapshot_is_what_reconcile_reads() {
+        lock(&WAKING).insert("snap".into());
+        lock(&FAILED).insert("snap-failed".into(), "exited with code 4".into());
+        let state = snapshot();
+        lock(&WAKING).remove("snap");
+        lock(&FAILED).remove("snap-failed");
+        assert!(state["waking"].as_array().unwrap().iter().any(|v| v == "snap"));
+        assert_eq!(state["failed"]["snap-failed"], "exited with code 4");
     }
 
     /// A stale token on a running server is not a stopped server.
