@@ -1579,6 +1579,9 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         // not yet listening when it connected — `carbon-serve` included, which
         // an app installed after it meets as This Mac.
         live_state() => ok(HUB.live.lock().unwrap_or_else(|e| e.into_inner()).payload(figma_credentials));
+        // The app's view of the wakes this server runs for `carbon --machine`,
+        // read again on every connect since a mark sent meanwhile is lost.
+        wake_state() => ok(crate::wake::snapshot());
         list_secret_requests(session_id: String) => ok(crate::secrets::for_session(&session_id, figma_credentials));
         answer_secret_request(session_id: String, id: String, values: HashMap<String, String>, keep_file: bool) =>
             crate::secrets::answer(&session_id, &id, values, keep_file, figma_credentials, &sink).await;

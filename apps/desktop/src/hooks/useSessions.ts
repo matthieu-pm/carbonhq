@@ -1079,6 +1079,9 @@ const handleSendMsg = async (
     // so the send names the copy uploaded when it was pinned — its bubble
     // dimmed here until any still on its way lands.
     const server = serverOfPath(cwd);
+    // A stopped machine with a wake command is woken before the uploads and
+    // agent options below ask anything of it, or they fail first (#417).
+    if (isNewSession && server !== LOCAL) await invoke("wake_server", { server }, LOCAL);
     // A crop goes over like an attachment does: it is a file on this Mac.
     const crops = annotations.flatMap((a) => (a.crop ? [a.crop] : []));
     const files = [...attachments, ...crops];

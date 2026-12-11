@@ -153,6 +153,7 @@ const serverInfo = (over: Partial<ServerInfo> & Pick<ServerInfo, "id" | "name">)
   beta: false,
   latest: null,
   restarting: false,
+  wake: null,
   ...over,
 });
 

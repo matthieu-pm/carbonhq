@@ -2007,9 +2007,13 @@ latest: string | null,
 /**
  * An update landed on the server and it restarts onto it once idle.
  */
-restarting: boolean, };
+restarting: boolean, 
+/**
+ * The command that wakes it when stopped, run on this Mac.
+ */
+wake: string | null, };
 
-export type ServerStatus = "connecting" | "connected" | "disconnected";
+export type ServerStatus = "connecting" | "connected" | "disconnected" | "waking";
 
 export type SessionIndexItem = { sessionId: string, harness: Harness, 
 /**

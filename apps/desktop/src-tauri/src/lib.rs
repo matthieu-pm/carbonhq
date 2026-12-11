@@ -106,6 +106,8 @@ pub mod remote_access;
 // Every server reaches other machines on its own (#760).
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub mod machines;
+#[cfg(any(feature = "serve", feature = "desktop"))]
+pub mod wake;
 #[cfg(feature = "desktop")]
 pub mod servers;
 pub mod session;
@@ -1067,6 +1069,8 @@ pub fn run() {
             servers::forward_port,
             servers::add_ssh_server,
             servers::set_server_on,
+            servers::set_server_wake,
+            servers::wake_server,
             servers::rename_server,
             servers::set_server_address,
             servers::trust_host_key,
