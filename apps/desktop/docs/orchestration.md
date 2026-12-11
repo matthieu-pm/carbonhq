@@ -157,15 +157,25 @@ Remote completion travels in either direction (#418). Where the child's server
 reaches the parent's, it pushes: a keyed relay of one `SendMessage` with
 `requestId` `task-result-<task id>`. Where it cannot, which is a sandbox behind a
 tunnel, the parent's server pulls ([`collect.rs`](../src-tauri/src/orchestration/collect.rs)).
-It notes every task a forwarded request answers for in
-`<home>/delegated-tasks/remote.json`, asks the machines holding one every 10s,
-and asks every machine reached by address at start and every 5 minutes, for a
-task it lost track of. An SSH machine is asked only while it holds a noted task,
-so nothing logs in to it for no reason. The serve command
-`task_completions` answers with the exact forward the push would send, and the
-parent answers it through `answer_forward`, so push and pull meet on one
-receipt and one inbox message. Only a task's own completion shape is taken:
-durable, untracked, keyed on that task. `task_completion_delivered` then marks
+A machine pulled from holds no token for the parent's server, so a pull may
+never deliver more than a push would need one for. **Every task delegation to
+another machine is bound before it is sent**: `on_machine` writes the machine,
+the parent session and the request id to `<home>/delegated-tasks/remote.json`,
+and refuses to send one it could not record. The machine's answer fills in the
+task id; a reply lost on the way back leaves the request id, which the child's
+record also keeps and hands back beside each completion. A pulled completion is
+taken only where a binding names that machine, that parent session, and either
+that task id or, while no task id is known, that request id, which then claims
+it so no second task can. Anything else is refused and logged, never delivered
+and never acknowledged. Only machines holding a binding are asked, every 10s; a
+binding goes once its task is settled, when its machine leaves the list, or
+after a week with no task id. A delegation an older build sent has no binding
+and is not pulled. The serve command `task_completions` answers with the exact
+forward the push would send, and the parent answers it through
+`answer_forward`, so push and pull meet on one receipt and one inbox message. Only a task's own completion shape is taken:
+durable, untracked, keyed on that task. The push needs no binding: a machine
+that can push holds a token for the parent's full `orchestrate`, which already
+lets it message any session there. `task_completion_delivered` then marks
 it delivered on the child's server, only after the parent's inbox accepted it;
 a lost reply means one more pull, which replays the receipt. A refusal the
 parent records, or a parent session deleted there, is sent back as

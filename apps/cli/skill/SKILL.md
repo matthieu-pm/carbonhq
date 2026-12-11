@@ -517,7 +517,9 @@ background jobs and dev servers do not hold the task open. `--await` requires an
 active caller task on the same server. A remote task's result reaches the
 parent either way: its server pushes where it can reach the parent's, and the
 parent's server pulls it otherwise. `completionPending` in task status means the
-result waits for that pull; it is not an error. Use `--machine <owner>` for task
+result waits for that pull; it is not an error. A task delegated before this
+machine's server was updated is not pulled; read its result with
+`carbon --machine <owner> task status`. Use `--machine <owner>` for task
 reads and cancellation. A remote parent's turn acknowledgment is not inferred
 from submission and is not currently mirrored back to the task owner.
 

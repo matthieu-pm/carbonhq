@@ -363,6 +363,9 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
         return elsewhere::list_everywhere(list).await;
     }
     let key = request_id(&request).map(str::to_owned);
+    // Before anything leaves, so a reply lost on the way back still leaves
+    // the delegation for its result to be pulled by.
+    let bound = collect::bind(machine, &request).await?;
     let result = async {
         if key.is_some() {
             let mut probe = elsewhere::identity(&request).await?;
@@ -376,6 +379,9 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
         }
         elsewhere::forward(machine, &elsewhere::prepare(request).await?).await
     }.await;
+    if let Ok(response) = &result {
+        collect::note(machine, bound.as_ref(), response).await;
+    }
     result.map_err(|error: anyhow::Error| {
         match key {
             Some(key) => anyhow::anyhow!("{error:#}. No receipt was received for request {key:?}; retry only with the same --request-id and unchanged arguments. Inspect the target before using a new ID."),
@@ -577,7 +583,6 @@ mod elsewhere {
             })?;
         let mut response: Response = serde_json::from_value(answer)?;
         mark_machine(&mut response, &saved.name);
-        super::collect::note(&saved.id, &response).await;
         Ok(response)
     }
 

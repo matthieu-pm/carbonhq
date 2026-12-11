@@ -8,6 +8,12 @@
 //! the two lands first and replays it to the other, so a result enters the
 //! parent's inbox once. The machine marks it delivered only after this server
 //! says it was accepted.
+//!
+//! A machine reached this way holds no token for this server, so a pull must
+//! not hand it more than a push would need one for. Only a result for a
+//! delegation this server sent that machine is taken, into the session that
+//! sent it: each is bound here before the request leaves, so a reply lost on
+//! the way back still leaves the binding to collect by.
 
 use super::{answer_forward, inbox, Forward};
 use crate::{machines, sink::Sink, store};
@@ -16,33 +22,50 @@ use carbon_proto::{DeliverySummary, Envelope, Request, Response, TaskSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    time::Duration,
+    collections::{HashMap, HashSet},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// How often a machine holding one of this server's tasks is asked.
+/// How often a machine holding one of this server's delegations is asked.
 const POLL: Duration = Duration::from_secs(10);
-
-/// How often every machine is asked, for a task this server lost track of —
-/// one started by an older build, or whose creation reply never came back.
-/// An SSH machine is left out: that would log in to it forever for nothing.
-const SWEEP_ALL: Duration = Duration::from_secs(300);
 
 /// One machine's pull, so a hung one cannot hold the others' next round.
 const PULL_LIMIT: Duration = Duration::from_secs(60);
 
-/// Tasks this server's sessions delegated to other machines and has not
-/// collected a result for, by task id. Durable, so a restart still asks.
+/// How long a delegation whose task id never came back is kept. Its task may
+/// still be running, so this is long; past it the delegation is taken as
+/// never having started there.
+const UNANSWERED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Delegations this server's sessions sent other machines and has not
+/// collected a result for. Durable, so a restart still asks.
 #[derive(Default, Serialize, Deserialize)]
 struct Watch {
     version: u32,
-    tasks: BTreeMap<String, Watched>,
+    // A version 1 file's `tasks` named no delegation, so it is dropped unread.
+    #[serde(default)]
+    bindings: Vec<Binding>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+/// One delegation: the request that started it, which machine it went to and
+/// which session here it reports to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Watched {
+struct Binding {
     machine: String,
+    parent: String,
+    request_id: String,
+    /// Filled in once the machine answers, or a pull first claims it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    /// Unix seconds.
+    bound_at: u64,
+}
+
+/// What [`bind`] recorded, for [`note`] to match the machine's answer to.
+pub(super) struct Bound {
+    machine: String,
+    request_id: String,
 }
 
 /// One writer per home, so a process lock is enough.
@@ -59,58 +82,116 @@ async fn read_watch() -> Result<Watch> {
     Ok(watch)
 }
 
-async fn edit_watch(change: impl FnOnce(&mut Watch) -> bool) -> Result<()> {
+async fn edit_watch<T>(change: impl FnOnce(&mut Watch) -> (bool, T)) -> Result<T> {
     let _guard = WATCH.lock().await;
     let path = watch_path().await?;
     let mut watch: Watch = store::read_json(&path).await?;
-    if !change(&mut watch) {
-        return Ok(());
+    let (changed, answer) = change(&mut watch);
+    if changed {
+        watch.version = 2;
+        let bytes = serde_json::to_vec(&watch)?;
+        tokio::task::spawn_blocking(move || store::write_private_atomic(&path, &bytes)).await??;
     }
-    watch.version = 1;
-    let bytes = serde_json::to_vec(&watch)?;
-    tokio::task::spawn_blocking(move || store::write_private_atomic(&path, &bytes)).await??;
-    Ok(())
+    Ok(answer)
 }
 
-/// Notes a task another machine answered for, while its result is still owed
-/// to a session here; forgets it once that machine says it was delivered.
-pub(super) async fn note(machine: &str, response: &Response) {
-    let task = match response {
-        Response::Recorded { response, .. } => match response.as_ref() {
-            Response::Task { task } => task,
-            _ => return,
-        },
-        Response::Task { task } => task,
-        _ => return,
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Records a task delegation to `machine` before it is sent, when the session
+/// it reports to is here. Fails rather than sending one it could not record,
+/// since its result could then never be pulled.
+pub(super) async fn bind(machine: &str, request: &Request) -> Result<Option<Bound>> {
+    let (parent, request_id) = match request {
+        Request::CreateSession(create) if create.task.is_some() => {
+            (create.parent_session_id.as_deref(), create.request_id.as_deref())
+        }
+        Request::SendMessage(send) if send.task.is_some() => {
+            (send.from_session_id.as_deref(), send.request_id.as_deref())
+        }
+        _ => return Ok(None),
     };
-    if let Err(error) = note_task(machine, task).await {
+    let (Some(parent), Some(request_id)) = (parent, request_id) else {
+        return Ok(None);
+    };
+    if store::get_session_index_item(parent).await?.is_none() {
+        return Ok(None);
+    }
+    let saved = machines::on(machine).await.map_err(anyhow::Error::msg)?;
+    let binding = Binding {
+        machine: saved.id.clone(),
+        parent: parent.to_owned(),
+        request_id: request_id.to_owned(),
+        task_id: None,
+        bound_at: now(),
+    };
+    edit_watch(|watch| {
+        let known = watch.bindings.iter().any(|b| {
+            b.machine == binding.machine && b.request_id == binding.request_id && b.parent == binding.parent
+        });
+        if !known {
+            watch.bindings.push(binding);
+        }
+        (!known, ())
+    })
+    .await
+    .context("could not record the delegation, so it was not sent")?;
+    Ok(Some(Bound { machine: saved.id, request_id: request_id.to_owned() }))
+}
+
+/// Reads a machine's answer about a task: the task id joins the delegation
+/// that started it, and a delivered task's delegation is done.
+pub(super) async fn note(machine: &str, bound: Option<&Bound>, response: &Response) {
+    let (response, recorded) = match response {
+        Response::Recorded { response, .. } => (response.as_ref(), true),
+        other => (other, false),
+    };
+    let result = match (response, bound) {
+        (Response::Task { task }, _) => match machines::on(machine).await {
+            Ok(saved) => edit_watch(|watch| (learn(watch, &saved.id, bound, task), ())).await,
+            Err(_) => Ok(()),
+        },
+        // A recorded refusal replays forever, so nothing was started there.
+        (Response::Error { .. }, Some(bound)) if recorded => edit_watch(|watch| {
+            let before = watch.bindings.len();
+            watch.bindings.retain(|b| {
+                !(b.machine == bound.machine && b.request_id == bound.request_id && b.task_id.is_none())
+            });
+            (watch.bindings.len() != before, ())
+        })
+        .await,
+        _ => Ok(()),
+    };
+    if let Err(error) = result {
         eprintln!("[task pull watch err] {error:#}");
     }
 }
 
-async fn note_task(machine: &str, task: &TaskSummary) -> Result<()> {
+/// Fills in the task id on the delegation it answers, and drops the
+/// delegation once its result was delivered.
+fn learn(watch: &mut Watch, machine: &str, bound: Option<&Bound>, task: &TaskSummary) -> bool {
+    let id = &task.task_id;
+    let mut changed = false;
+    for binding in watch.bindings.iter_mut().filter(|b| b.machine == machine && b.parent == task.parent_session_id) {
+        let named = bound.is_some_and(|bound| bound.request_id == binding.request_id);
+        if binding.task_id.is_none() && named {
+            binding.task_id = Some(id.clone());
+            changed = true;
+        }
+    }
     if task.completion_delivery.is_some() {
-        let id = task.task_id.clone();
-        return edit_watch(|watch| watch.tasks.remove(&id).is_some()).await;
+        let before = watch.bindings.len();
+        watch.bindings.retain(|b| !(b.machine == machine && b.task_id.as_ref() == Some(id)));
+        changed |= watch.bindings.len() != before;
     }
-    if store::get_session_index_item(&task.parent_session_id).await?.is_none() {
-        return Ok(());
-    }
-    let (id, machine) = (task.task_id.clone(), machine.to_owned());
-    edit_watch(|watch| {
-        let entry = Watched { machine };
-        let changed = watch.tasks.get(&id).is_none_or(|w| w.machine != entry.machine);
-        watch.tasks.insert(id, entry);
-        changed
-    })
-    .await
+    changed
 }
 
-/// Runs for the life of the server: the ones holding a watched task every
-/// [`POLL`], and every machine reached by address on start and each
-/// [`SWEEP_ALL`]. A machine down now is simply asked again next round, and
-/// one still answering the last round is skipped, so a slow machine never
-/// holds back the others' next round.
+/// Runs for the life of the server, asking every machine that holds one of
+/// this server's delegations each [`POLL`]. A machine down now is simply
+/// asked again next round, and one still answering the last round is
+/// skipped, so a slow machine never holds back the others' next round.
 pub(super) fn start(app: Sink) {
     let poll = std::env::var("CARBON_TASK_PULL_MS")
         .ok()
@@ -118,14 +199,9 @@ pub(super) fn start(app: Sink) {
         .map(Duration::from_millis)
         .unwrap_or(POLL);
     tokio::spawn(async move {
-        let mut swept: Option<tokio::time::Instant> = None;
         let mut in_flight = HashMap::new();
         loop {
-            let all = swept.is_none_or(|at| at.elapsed() >= SWEEP_ALL);
-            if all {
-                swept = Some(tokio::time::Instant::now());
-            }
-            if let Err(error) = round(&app, all, &mut in_flight).await {
+            if let Err(error) = round(&app, &mut in_flight).await {
                 eprintln!("[task pull err] {error:#}");
             }
             tokio::time::sleep(poll).await;
@@ -133,23 +209,17 @@ pub(super) fn start(app: Sink) {
     });
 }
 
-/// Starts a pull on each machine due one and not already in one.
-async fn round(
-    app: &Sink,
-    all: bool,
-    in_flight: &mut HashMap<String, tokio::task::JoinHandle<()>>,
-) -> Result<()> {
+/// Starts a pull on each machine holding a delegation and not already in one.
+async fn round(app: &Sink, in_flight: &mut HashMap<String, tokio::task::JoinHandle<()>>) -> Result<()> {
     let watch = read_watch().await?;
     let saved = machines::load().await;
     let mut asked: HashMap<String, Vec<String>> = HashMap::new();
-    for (task, watched) in &watch.tasks {
-        asked.entry(watched.machine.clone()).or_default().push(task.clone());
+    for binding in &watch.bindings {
+        let tasks = asked.entry(binding.machine.clone()).or_default();
+        tasks.extend(binding.task_id.clone());
     }
     in_flight.retain(|_, pull| !pull.is_finished());
-    let due = saved
-        .iter()
-        .filter(|m| !m.off && ((all && m.ssh.is_none()) || asked.contains_key(&m.id)));
-    for machine in due {
+    for machine in saved.iter().filter(|m| !m.off && asked.contains_key(&m.id)) {
         if in_flight.contains_key(&machine.id) {
             continue;
         }
@@ -165,33 +235,51 @@ async fn round(
         }));
     }
     let known: HashSet<_> = saved.iter().map(|m| m.id.clone()).collect();
-    edit_watch(|current| prune_removed(current, &watch, &known)).await
+    edit_watch(|current| (prune(current, &watch, &known, now()), ())).await
 }
 
-/// Forgets tasks on a machine removed from the list, which can never be asked
-/// again. Only entries this round read before loading the list go: one noted
+/// Drops delegations to a machine removed from the list, which can never be
+/// asked again, and ones never answered for [`UNANSWERED_FOR`]. Only entries
+/// this round read before loading the list go, and only unchanged: one bound
 /// since may name a machine added since, which `known` cannot hold.
-fn prune_removed(current: &mut Watch, read: &Watch, known: &HashSet<String>) -> bool {
-    let gone: Vec<String> = read
-        .tasks
-        .iter()
-        .filter(|(_, w)| !known.contains(&w.machine))
-        .map(|(id, _)| id.clone())
-        .collect();
-    forget(current, gone.iter().filter_map(|id| Some((id, read.tasks.get(id)?.machine.as_str()))))
+fn prune(current: &mut Watch, read: &Watch, known: &HashSet<String>, now: u64) -> bool {
+    let stale = |b: &Binding| {
+        !known.contains(&b.machine)
+            || (b.task_id.is_none() && now.saturating_sub(b.bound_at) > UNANSWERED_FOR.as_secs())
+    };
+    let gone: Vec<&Binding> = read.bindings.iter().filter(|b| stale(b)).collect();
+    let before = current.bindings.len();
+    current.bindings.retain(|b| !gone.contains(&b));
+    current.bindings.len() != before
 }
 
-/// Drops each task still noted under the machine given for it; one noted
-/// again under another machine meanwhile is a different watch, and stays.
-fn forget<'a>(current: &mut Watch, tasks: impl IntoIterator<Item = (&'a String, &'a str)>) -> bool {
-    let mut changed = false;
-    for (id, machine) in tasks {
-        if current.tasks.get(id).is_some_and(|w| w.machine == machine) {
-            current.tasks.remove(id);
-            changed = true;
-        }
+/// Drops each delegation on `machine` whose task is settled there.
+fn forget(current: &mut Watch, machine: &str, settled: &HashSet<String>) -> bool {
+    let before = current.bindings.len();
+    current
+        .bindings
+        .retain(|b| !(b.machine == machine && b.task_id.as_ref().is_some_and(|t| settled.contains(t))));
+    current.bindings.len() != before
+}
+
+/// Whether a pulled completion answers a delegation this server sent that
+/// machine for that session, claiming the delegation for its task the first
+/// time so no second task can answer it too.
+fn claim(watch: &mut Watch, machine: &str, parent: &str, task_id: &str, request_id: Option<&str>) -> (bool, bool) {
+    let mine = |b: &Binding| b.machine == machine && b.parent == parent;
+    if watch.bindings.iter().any(|b| mine(b) && b.task_id.as_deref() == Some(task_id)) {
+        return (false, true);
     }
-    changed
+    let Some(request_id) = request_id else {
+        return (false, false);
+    };
+    match watch.bindings.iter_mut().find(|b| mine(b) && b.task_id.is_none() && b.request_id == request_id) {
+        Some(binding) => {
+            binding.task_id = Some(task_id.to_owned());
+            (true, true)
+        }
+        None => (false, false),
+    }
 }
 
 #[derive(Deserialize)]
@@ -207,6 +295,10 @@ struct Owed {
 #[serde(rename_all = "camelCase")]
 struct Completion {
     task_id: String,
+    /// The request that started the task, which a build from before binding
+    /// leaves out; only a delegation whose task id came back matches then.
+    #[serde(default)]
+    request_id: Option<String>,
     forward: Forward,
 }
 
@@ -218,8 +310,7 @@ async fn pull(machine: &machines::Saved, asked: Vec<String>, app: &Sink) -> Resu
     let taken = take(&mut link, machine, &asked, app, &mut settled).await;
     link.close().await;
     if !settled.is_empty() {
-        let id = machine.id.as_str();
-        edit_watch(|current| forget(current, settled.iter().map(|task| (task, id)))).await?;
+        edit_watch(|current| (forget(current, &machine.id, &settled), ())).await?;
     }
     taken
 }
@@ -247,13 +338,25 @@ async fn take(
             continue;
         };
         let task_id = completion.task_id.clone();
+        let request_id = completion.request_id.clone();
+        let bound = edit_watch(|watch| claim(watch, &machine.id, &parent, &task_id, request_id.as_deref())).await?;
+        if !bound {
+            // Most often another server's delegation to this machine, whose
+            // result that server pulls; never one to deliver here.
+            if store::get_session_index_item(&parent).await?.is_some() {
+                eprintln!(
+                    "[task pull {}] refused task {task_id}'s completion: no delegation from this server to that machine for session {parent}",
+                    machine.name
+                );
+            }
+            continue;
+        }
         let (delivery, error) = if store::get_session_index_item(&parent).await?.is_some() {
             outcome(Box::pin(answer_forward(completion.forward, app.clone())).await)
         } else if inbox::target_deleted(&parent).await? {
             // Refused for good, so the machine stops offering it.
             (None, Some("the parent session was deleted".to_owned()))
         } else {
-            // Another machine's session: that machine pulls it.
             continue;
         };
         if delivery.is_none() && error.is_none() {
@@ -311,38 +414,101 @@ fn outcome(response: Response) -> (Option<DeliverySummary>, Option<String>) {
 mod tests {
     use super::*;
 
-    fn watch(entries: &[(&str, &str)]) -> Watch {
-        Watch {
-            version: 1,
-            tasks: entries.iter().map(|(task, machine)| (task.to_string(), Watched { machine: machine.to_string() })).collect(),
+    fn binding(machine: &str, request: &str, task: Option<&str>) -> Binding {
+        Binding {
+            machine: machine.into(),
+            parent: "parent".into(),
+            request_id: request.into(),
+            task_id: task.map(str::to_owned),
+            bound_at: 1_000,
         }
     }
 
+    fn watch(bindings: Vec<Binding>) -> Watch {
+        Watch { version: 2, bindings }
+    }
+
     #[test]
-    fn a_watch_noted_during_a_round_survives_its_prune() {
+    fn a_delegation_bound_during_a_round_survives_its_prune() {
         // The round reads the watch and loads the list: `old` was removed.
-        let read = watch(&[("stale", "old"), ("kept", "child"), ("moved", "old")]);
+        let read = watch(vec![binding("old", "r1", Some("stale")), binding("child", "r2", Some("kept"))]);
         let known = HashSet::from(["child".to_string()]);
-        // Meanwhile a delegation adds an SSH machine and notes a task on it,
-        // and `moved` is noted again under that new machine.
-        let mut current = watch(&[("stale", "old"), ("kept", "child"), ("moved", "new-ssh"), ("fresh", "new-ssh")]);
-        assert!(prune_removed(&mut current, &read, &known));
-        let left: Vec<_> = current.tasks.iter().map(|(t, w)| (t.as_str(), w.machine.as_str())).collect();
-        assert_eq!(left, [("fresh", "new-ssh"), ("kept", "child"), ("moved", "new-ssh")]);
-        assert!(!prune_removed(&mut current, &read, &known));
+        // Meanwhile a delegation adds an SSH machine and binds a task to it.
+        let fresh = binding("new-ssh", "r3", None);
+        let mut current = watch(vec![read.bindings[0].clone(), read.bindings[1].clone(), fresh.clone()]);
+        assert!(prune(&mut current, &read, &known, 1_000));
+        assert_eq!(current.bindings, [read.bindings[1].clone(), fresh]);
+        assert!(!prune(&mut current, &read, &known, 1_000));
+    }
+
+    #[test]
+    fn a_delegation_never_answered_is_dropped_after_a_week() {
+        let read = watch(vec![binding("child", "lost", None), binding("child", "long", Some("t1"))]);
+        let known = HashSet::from(["child".to_string()]);
+        let mut current = watch(read.bindings.clone());
+        let day = 24 * 3600;
+        assert!(!prune(&mut current, &read, &known, 1_000 + 6 * day));
+        assert!(prune(&mut current, &read, &known, 1_000 + 8 * day));
+        assert_eq!(current.bindings, [binding("child", "long", Some("t1"))]);
     }
 
     #[test]
     fn a_pull_forgets_only_its_own_machines_tasks() {
-        let mut current = watch(&[("done", "child"), ("renoted", "other")]);
-        let settled = ["done".to_string(), "renoted".to_string()];
-        assert!(forget(&mut current, settled.iter().map(|t| (t, "child"))));
-        assert_eq!(current.tasks.keys().collect::<Vec<_>>(), ["renoted"]);
+        let mut current = watch(vec![binding("child", "r1", Some("done")), binding("other", "r2", Some("done"))]);
+        assert!(forget(&mut current, "child", &HashSet::from(["done".to_string()])));
+        assert_eq!(current.bindings, [binding("other", "r2", Some("done"))]);
+    }
+
+    #[test]
+    fn only_a_bound_delegation_is_claimed() {
+        let mut current = watch(vec![binding("a", "r1", Some("t1")), binding("a", "r2", None)]);
+        // Its own task, on its own machine, for its own session.
+        assert_eq!(claim(&mut current, "a", "parent", "t1", None), (false, true));
+        // Another machine, another session, or a task nobody delegated.
+        assert_eq!(claim(&mut current, "b", "parent", "t1", Some("r1")), (false, false));
+        assert_eq!(claim(&mut current, "a", "other-session", "t1", Some("r1")), (false, false));
+        assert_eq!(claim(&mut current, "a", "parent", "t9", Some("r9")), (false, false));
+        assert_eq!(claim(&mut current, "a", "parent", "t9", None), (false, false));
+        // A bound delegation whose task id never came back: claimed once by
+        // its request, after which a second task naming it is refused.
+        assert_eq!(claim(&mut current, "a", "parent", "t2", Some("r2")), (true, true));
+        assert_eq!(current.bindings[1].task_id.as_deref(), Some("t2"));
+        assert_eq!(claim(&mut current, "a", "parent", "t3", Some("r2")), (false, false));
+        assert_eq!(claim(&mut current, "a", "parent", "t1", Some("r2")), (false, true));
+    }
+
+    #[test]
+    fn an_answer_joins_its_delegation_and_a_delivery_ends_it() {
+        let mut current = watch(vec![binding("a", "r1", None), binding("a", "r2", None)]);
+        let mut task: TaskSummary = serde_json::from_value(json!({
+            "taskId": "t1", "operationId": "op", "parentSessionId": "parent",
+            "childSessionId": "child", "awaitedTaskIds": [], "state": "queued",
+            "questions": [], "completionAcknowledged": false,
+        }))
+        .unwrap();
+        let bound = Bound { machine: "a".into(), request_id: "r1".into() };
+        assert!(learn(&mut current, "a", Some(&bound), &task));
+        assert_eq!(current.bindings[0].task_id.as_deref(), Some("t1"));
+        assert_eq!(current.bindings[1].task_id, None);
+        // A status read later, with no request behind it, ends it on delivery.
+        task.completion_delivery = Some(serde_json::from_value(json!({
+            "messageId": "m", "requestId": "task-result-t1", "sessionId": "parent",
+            "fromSessionId": "child", "state": "accepted", "acceptedAt": "now",
+        })).unwrap());
+        assert!(learn(&mut current, "a", None, &task));
+        assert_eq!(current.bindings, [binding("a", "r2", None)]);
+    }
+
+    #[test]
+    fn a_version_one_watch_reads_as_empty() {
+        let old: Watch = serde_json::from_value(json!({ "version": 1, "tasks": { "t1": { "machine": "a" } } })).unwrap();
+        assert!(old.bindings.is_empty());
     }
 
     fn completion(line: serde_json::Value, sender: Option<&str>) -> Completion {
         serde_json::from_value(json!({
             "taskId": "t1",
+            "requestId": "r1",
             "forward": {
                 "line": line.to_string(),
                 "sender": sender.map(|s| json!({ "sessionId": s, "title": "Task t1" })),
