@@ -165,7 +165,7 @@ export function Showcase({ chapter, onOpen }: { chapter: ShowcaseId; onOpen: (ch
         : chapter === "community" ? <CommunityScene onOpen={onOpen} />
         : chapter === "coming" ? <ComingScene />
         : chapter === "designers" || chapter === "developers" ? <CarouselScene id={chapter} />
-        : chapter === "atoms" || chapter === "film" ? <ReelScene id={chapter} />
+        : chapter === "atoms" || chapter === "film" || chapter === "product" ? <ReelScene id={chapter} />
         : <BrowserScene page={chapter} />}
     </div>
   );
