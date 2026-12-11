@@ -288,7 +288,11 @@ where
 
 /// Lets the child's held turn finish, as `task-claude.py` waits for.
 fn release(child: &Server) {
-    std::fs::write(child.data().join(format!("finish-{CHILD}")), "").unwrap();
+    release_session(child, CHILD);
+}
+
+fn release_session(server: &Server, session: &str) {
+    std::fs::write(server.data().join(format!("finish-{session}")), "").unwrap();
 }
 
 /// Waits for the child's result, then for the pull to land it, and checks
@@ -629,6 +633,39 @@ async fn a_task_in_a_version_one_watch_is_collected_once_adopted() {
     assert_eq!(parent.wakes(&task), 0);
     assert!(child.task(&task).await["completionPending"].is_string());
     adopted_once(&mut parent, &mut child, &task, None).await;
+}
+
+#[tokio::test]
+async fn a_local_parent_deleted_before_its_task_ends_is_undeliverable_at_once() {
+    // One server holding both sessions, which lists a machine that records
+    // whatever it is asked.
+    let mut server = Server::new("local", PARENT);
+    server.add_session(CHILD);
+    let (port, seen) = forging_machine(json!({ "completions": [], "open": [] })).await;
+    server.lists(&[("elsewhere", port, "any")]);
+    server.start().await;
+    let answer = server
+        .ask(json!({"v":19,"cmd":"send_message","sessionId":CHILD,"fromSessionId":PARENT,
+            "prompt":"TASK_HOLD work","durable":true,"requestId":"local-deleted","task":{"awaited":false}}))
+        .await;
+    assert_eq!(answer["status"], "recorded", "{answer}\n{}", server.log());
+    let task = answer["response"]["task"]["taskId"].as_str().unwrap().to_owned();
+    server.call("delete_session", json!({"sessionId":PARENT})).await;
+    release_session(&server, CHILD);
+    until("the result to settle", [&server, &server], || async {
+        server.task(&task).await["deliveryError"].is_string()
+    })
+    .await;
+    let status = server.task(&task).await;
+    assert_eq!(status["deliveryError"], "undeliverable: the recipient was deleted", "{status}");
+    assert!(status.get("completionPending").is_none(), "{status}");
+    assert_eq!(status["result"]["outcome"], "succeeded", "the result stays readable: {status}");
+    // Several push rounds' worth: none goes out, since the answer was here.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(commands(&seen, "session_deleted"), 0, "{:?}", seen.lock().unwrap());
+    assert_eq!(commands(&seen, "session_index_item"), 0, "{:?}", seen.lock().unwrap());
+    server.stop().await;
+    assert_eq!(record(&server, &task)["delivery_refused"], true, "never pushed again");
 }
 
 /// The child's record of `task`, read while the child is stopped.

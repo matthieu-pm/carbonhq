@@ -204,7 +204,9 @@ still answering the last round is skipped, so a silent one never holds back
 the rest.
 While the parent has not collected it, `task status` shows `completionPending`,
 not `deliveryError`. **The push applies the same rule as the pull**
-(`Pushed` in `tasks.rs`). It finds the server holding the parent session and
+(`Pushed` in `tasks.rs`). A parent this server itself deleted is answered by its
+own deletion record first, with nothing pushed or asked. Otherwise the push
+finds the server holding the parent session and
 sorts that server's answer: delivered; a refusal it recorded, which replays to
 every retry, so the push stops (`push_refused`) and the result waits for a pull,
 pending with that refusal named rather than "cannot reach"; or the deletion

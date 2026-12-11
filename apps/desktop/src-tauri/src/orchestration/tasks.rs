@@ -1115,6 +1115,8 @@ async fn deliver_one(record: Record) -> Result<()> {
     let parent = record.summary.parent_session_id.clone();
     let pushed = match inbox::find(&record.wake_operation).await? {
         Some(existing) => Pushed::Delivered(existing),
+        // This server's own deletion record: final, and nobody else to ask.
+        None if inbox::target_deleted(&parent).await? => Pushed::Deleted,
         None if store::get_session_index_item(&parent).await?.is_some() => {
             let sender = crate::events::MessageSender { session_id: record.summary.child_session_id.clone(), title: format!("Task {}", record.summary.task_id), machine: None };
             let receipt = OperationReceipt { request_id: record.wake_operation.clone(), operation_id: record.wake_operation.clone(), session_id: parent.clone(), worktree_name: None };
