@@ -159,29 +159,11 @@ where
     Fut: Future<Output = Answer> + Send + 'static,
 {
     let shared = crate::store::config_dir().await.ok();
-    unless_up(id, name, command, BUDGET, shared, answers).await
+    wake_in(id, name, command, BUDGET, shared, answers).await
 }
 
-async fn unless_up<F, Fut>(id: &str, name: &str, command: &str, budget: Duration, shared: Option<PathBuf>, answers: F) -> Result<(), String>
-where
-    F: Fn() -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Answer> + Send + 'static,
-{
-    match answers().await {
-        Answer::Up => Ok(()),
-        Answer::Refused(why) => Err(why),
-        Answer::Down => wake_within(id, name, command, budget, shared, answers).await,
-    }
-}
-
-async fn wake_within<F, Fut>(
-    id: &str,
-    name: &str,
-    command: &str,
-    budget: Duration,
-    shared: Option<PathBuf>,
-    answers: F,
-) -> Result<(), String>
+/// [`wake`], with its lock and record kept in `shared`.
+async fn wake_in<F, Fut>(id: &str, name: &str, command: &str, budget: Duration, shared: Option<PathBuf>, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
@@ -191,9 +173,13 @@ where
         match wakes.get(id) {
             Some(wake) => wake.clone(),
             None => {
+                // Registered, and its start taken, before the machine is
+                // asked anything: another process's wake that ends while
+                // that first answer is awaited is this one's answer too.
+                let started = now_ms();
                 // Spawned, so a caller giving up never stops it halfway with
                 // the machine marked waking and the command killed.
-                let job = tokio::spawn(run(id.to_string(), name.to_string(), command.to_string(), budget, shared, answers));
+                let job = tokio::spawn(run(id.to_string(), name.to_string(), command.to_string(), budget, started, shared, answers));
                 let wake = async move { job.await.unwrap_or_else(|e| Err(format!("the wake stopped: {e}"))) }.boxed().shared();
                 wakes.insert(id.to_string(), wake.clone());
                 wake
@@ -203,34 +189,55 @@ where
     wake.await
 }
 
-async fn run<F, Fut>(id: String, name: String, command: String, budget: Duration, shared: Option<PathBuf>, answers: F) -> Result<(), String>
+async fn run<F, Fut>(id: String, name: String, command: String, budget: Duration, started: u128, shared: Option<PathBuf>, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
 {
-    clear_failure(&id);
-    mark(&id, true);
-    let outcome = attempt(&id, &name, &command, budget, shared, answers).await;
+    let deadline = Instant::now() + budget;
+    let outcome = match tokio::time::timeout_at(deadline, answers()).await {
+        Err(_) => Err(format!("{name} did not answer within {} s.", budget.as_secs())),
+        Ok(Answer::Up) => {
+            clear_failure(&id);
+            Ok(())
+        }
+        Ok(Answer::Refused(why)) => Err(why),
+        Ok(Answer::Down) => {
+            clear_failure(&id);
+            mark(&id, true);
+            let outcome = attempt(&id, &name, &command, budget, deadline, started, shared, &answers).await;
+            if let Err(error) = &outcome {
+                lock(&FAILED).insert(id.clone(), error.clone());
+            }
+            mark(&id, false);
+            outcome
+        }
+    };
     lock(&WAKES).remove(&id);
-    if let Err(error) = &outcome {
-        lock(&FAILED).insert(id.clone(), error.clone());
-    }
-    mark(&id, false);
     outcome
 }
 
-/// One wake, under `shared`'s lock where given. Another process's wake that
-/// ended while this one waited for the lock is this one's answer too, failure
-/// included, so a machine is never woken twice for one start.
-async fn attempt<F, Fut>(id: &str, name: &str, command: &str, budget: Duration, shared: Option<PathBuf>, answers: F) -> Result<(), String>
+/// One wake of a machine found down, under `shared`'s lock where given.
+/// Another process's wake that ended after this one `started` is this one's
+/// answer too, failure included, so a machine is never woken twice for one
+/// start.
+#[allow(clippy::too_many_arguments)]
+async fn attempt<F, Fut>(
+    id: &str,
+    name: &str,
+    command: &str,
+    budget: Duration,
+    deadline: Instant,
+    started: u128,
+    shared: Option<PathBuf>,
+    answers: &F,
+) -> Result<(), String>
 where
     F: Fn() -> Fut + Sync,
     Fut: Future<Output = Answer>,
 {
-    let deadline = Instant::now() + budget;
     let seconds = budget.as_secs();
     let late = || format!("{name} did not answer within {seconds} s of running its wake command `{command}`.");
-    let asked_at = now_ms();
     let (_held, record) = match &shared {
         Some(dir) => {
             let held = tokio::time::timeout_at(deadline, hold(dir.join(format!("wake-{id}.lock")))).await.map_err(|_| late())?;
@@ -238,7 +245,7 @@ where
         }
         None => (None, None),
     };
-    let since = record.as_deref().and_then(|path| ended_since(path, asked_at));
+    let since = record.as_deref().and_then(|path| ended_since(path, started));
     match since {
         Some(Err(error)) => return Err(error),
         // Woken by the other process; what is left is the wait.
@@ -284,11 +291,11 @@ fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default()
 }
 
-/// The outcome another process wrote at `path`, where it ended at or after `asked_at`.
-fn ended_since(path: &Path, asked_at: u128) -> Option<Result<(), String>> {
+/// The outcome another process wrote at `path`, where it ended at or after `started`.
+fn ended_since(path: &Path, started: u128) -> Option<Result<(), String>> {
     let record: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let at = record["at"].as_u64()? as u128;
-    (at >= asked_at).then(|| match record["error"].as_str() {
+    (at >= started).then(|| match record["error"].as_str() {
         Some(error) => Err(error.to_string()),
         None => Ok(()),
     })
@@ -436,7 +443,7 @@ mod tests {
         let ran = dir.join("ran");
         let (asked, answers) = answers_after(3);
         let command = format!("echo woke >> '{}'", ran.display());
-        let woke = wake_within("ok", "boat", &command, Duration::from_secs(10), None, answers).await;
+        let woke = wake_in("ok", "boat", &command, Duration::from_secs(10), None, answers).await;
         assert_eq!(woke, Ok(()));
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "woke\n");
         assert_eq!(asked.load(Ordering::SeqCst), 4);
@@ -451,14 +458,14 @@ mod tests {
         let ran = dir.join("ran");
         let command = format!("echo woke >> '{}'; sleep 0.3", ran.display());
         let (_, answers) = answers_after(2);
-        let first = wake_within("shared", "boat", &command, Duration::from_secs(10), None, answers);
+        let first = wake_in("shared", "boat", &command, Duration::from_secs(10), None, answers);
         let joiners = (0..4).map(|_| {
             let command = command.clone();
             async move {
                 // Started once the first is already running.
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 assert!(is_waking("shared"));
-                wake_within("shared", "boat", &command, Duration::from_secs(10), None, || async {
+                wake_in("shared", "boat", &command, Duration::from_secs(10), None, || async {
                     if true {
                         panic!("only the first wake asks");
                     }
@@ -475,29 +482,29 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_command_says_its_code_and_stderr() {
-        let (asked, answers) = answers_after(0);
+        let (asked, answers) = answers_after(1);
         // Stdout spelled so the command's own text does not contain it.
         let command = "printf 'sec%s' ret; for i in 1 2 3 4 5 6 7; do echo line $i >&2; done; exit 3";
-        let error = wake_within("fails", "boat", command, Duration::from_secs(10), None, answers).await.unwrap_err();
+        let error = wake_in("fails", "boat", command, Duration::from_secs(10), None, answers).await.unwrap_err();
         assert!(error.contains("exited with code 3"), "{error}");
         assert!(error.contains("boat") && error.contains(command), "{error}");
         assert!(error.contains("line 7") && error.contains("line 3") && !error.contains("line 2"), "the last five lines: {error}");
         assert!(!error.contains("secret"), "stdout is never shown: {error}");
         assert_eq!(failure("fails"), Some(error), "kept for the row");
-        assert_eq!(asked.load(Ordering::SeqCst), 0, "a failed wake does not wait");
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "a failed wake does not wait");
         assert!(!is_waking("fails"));
     }
 
     #[tokio::test]
     async fn a_server_that_never_answers_times_out() {
         let (_, answers) = answers_after(usize::MAX);
-        let error = wake_within("late", "boat", "true", Duration::from_millis(300), None, answers).await.unwrap_err();
+        let error = wake_in("late", "boat", "true", Duration::from_millis(300), None, answers).await.unwrap_err();
         assert!(error.contains("boat did not answer within") && error.contains("`true`"), "{error}");
         assert!(!is_waking("late"));
         assert_eq!(failure("late"), Some(error.clone()));
         // The next start begins clean, and a connect clears it too.
-        let (_, answers) = answers_after(0);
-        wake_within("late", "boat", "true", Duration::from_secs(5), None, answers).await.unwrap();
+        let (_, answers) = answers_after(1);
+        wake_in("late", "boat", "true", Duration::from_secs(5), None, answers).await.unwrap();
         assert_eq!(failure("late"), None);
         lock(&FAILED).insert("late".into(), "old".into());
         clear_failure("late");
@@ -508,8 +515,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_still_running_at_the_deadline_is_stopped() {
-        let (_, answers) = answers_after(0);
-        let error = wake_within("hung", "boat", "sleep 30", Duration::from_millis(300), None, answers).await.unwrap_err();
+        let (_, answers) = answers_after(usize::MAX);
+        let error = wake_in("hung", "boat", "sleep 30", Duration::from_millis(300), None, answers).await.unwrap_err();
         assert!(error.contains("still running"), "{error}");
     }
 
@@ -519,8 +526,8 @@ mod tests {
         let dir = scratch("group");
         let pid_file = dir.join("pid");
         let command = format!("sleep 60 & echo $! > '{}'; wait", pid_file.display());
-        let (_, answers) = answers_after(0);
-        let error = wake_within("group", "boat", &command, Duration::from_millis(1500), None, answers).await.unwrap_err();
+        let (_, answers) = answers_after(usize::MAX);
+        let error = wake_in("group", "boat", &command, Duration::from_millis(1500), None, answers).await.unwrap_err();
         assert!(error.contains("still running"), "{error}");
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         let mut gone = false;
@@ -543,8 +550,8 @@ mod tests {
         let dir = scratch("kept");
         let pid_file = dir.join("pid");
         let command = format!("nohup sleep 5 > /dev/null 2>&1 & echo $! > '{}'", pid_file.display());
-        let (_, answers) = answers_after(0);
-        wake_within("kept", "boat", &command, Duration::from_secs(10), None, answers).await.unwrap();
+        let (_, answers) = answers_after(1);
+        wake_in("kept", "boat", &command, Duration::from_secs(10), None, answers).await.unwrap();
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         // SAFETY: signal 0 asks; SIGKILL tidies the sleep this test started.
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "still running");
@@ -557,16 +564,23 @@ mod tests {
     async fn the_probe_after_the_lock_keeps_to_the_budget() {
         let dir = scratch("budget");
         let held = hold(dir.join("wake-budget.lock")).await.unwrap();
-        let slow = || async {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            Answer::Up
+        // Down at once, so the wake goes on to the lock; slow after it.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let slow = move || {
+            let n = asked.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if n > 0 {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                Answer::Down
+            }
         };
         let release = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
             drop(held);
         });
         let started = Instant::now();
-        let error = wake_within("budget", "boat", "true", Duration::from_millis(400), Some(dir.clone()), slow).await.unwrap_err();
+        let error = wake_in("budget", "boat", "true", Duration::from_millis(400), Some(dir.clone()), slow).await.unwrap_err();
         assert!(error.contains("did not answer within"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         release.await.unwrap();
@@ -612,10 +626,11 @@ mod tests {
         let ran = dir.join("ran");
         let command = format!("echo ran >> '{}'", ran.display());
         let refused = || async { Answer::Refused("boat: the server refused: wrong token".into()) };
-        let error = unless_up("refused", "boat", &command, Duration::from_secs(10), None, refused).await.unwrap_err();
+        let error = wake_in("refused", "boat", &command, Duration::from_secs(10), None, refused).await.unwrap_err();
         assert_eq!(error, "boat: the server refused: wrong token");
         assert!(!ran.exists(), "the command never ran");
         assert!(!is_waking("refused"));
+        assert_eq!(failure("refused"), None, "no wake ran to fail");
 
         // Up front is the common case; one that turns to a refusal once woken
         // ends the wait at once rather than at the deadline.
@@ -626,14 +641,14 @@ mod tests {
             async move { if n == 0 { Answer::Down } else { Answer::Refused("boat: the server refused: wrong token".into()) } }
         };
         let started = Instant::now();
-        let error = unless_up("refused-late", "boat", "true", Duration::from_secs(30), None, then_refused).await.unwrap_err();
+        let error = wake_in("refused-late", "boat", "true", Duration::from_secs(30), None, then_refused).await.unwrap_err();
         assert!(error.contains("wrong token") && started.elapsed() < Duration::from_secs(5), "{error}");
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn up_runs_nothing() {
-        let woke = unless_up("up", "boat", "exit 9", Duration::from_secs(5), None, || async { Answer::Up }).await;
+        let woke = wake_in("up", "boat", "exit 9", Duration::from_secs(5), None, || async { Answer::Up }).await;
         assert_eq!(woke, Ok(()));
     }
 
@@ -646,22 +661,20 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
+        let id = std::env::var("CARBON_WAKE_TEST_ID").unwrap_or_default();
         std::fs::write(dir.join("ready"), "").unwrap();
-        let outcome = wake_within("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
+        let outcome = wake_in(&id, "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
         std::fs::write(dir.join("child"), outcome.unwrap_err()).unwrap();
     }
 
-    /// The app and the Mac's server starting on one stopped machine at once:
-    /// the command runs once, and its failure is both answers.
-    #[tokio::test]
-    async fn a_failed_wake_is_shared_across_processes() {
-        let dir = scratch("two");
-        let ran = dir.join("ran");
-        let command = format!("echo ran >> '{}'; sleep 2; echo not signed in >&2; exit 4", ran.display());
+    /// Starts [`wake_from_a_second_process`] waking `id` with `command`, and
+    /// waits until it is about to.
+    async fn second_process(dir: &Path, id: &str, command: &str) -> tokio::process::Child {
         let child = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "wake::tests::wake_from_a_second_process", "--ignored", "--test-threads=1"])
-            .env("CARBON_WAKE_TEST_DIR", &dir)
-            .env("CARBON_WAKE_TEST_COMMAND", &command)
+            .env("CARBON_WAKE_TEST_DIR", dir)
+            .env("CARBON_WAKE_TEST_ID", id)
+            .env("CARBON_WAKE_TEST_COMMAND", command)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)
@@ -674,7 +687,47 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(dir.join("ready").exists(), "the second process started");
-        let here = wake_within("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await.unwrap_err();
+        child
+    }
+
+    /// The app's first answer comes back only once the server's wake has
+    /// failed: that failure was ended after the app's start, so it is the
+    /// app's answer too, and the command never runs a second time.
+    #[tokio::test]
+    async fn a_wake_ending_during_the_first_answer_is_shared() {
+        let dir = scratch("first");
+        let ran = dir.join("ran");
+        let command = format!("echo ran >> '{}'; sleep 0.5; echo not signed in >&2; exit 4", ran.display());
+        let child = second_process(&dir, "first", &command).await;
+        let record = dir.join("wake-first.result");
+        let slow_down = move || {
+            let record = record.clone();
+            async move {
+                while !record.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                // Well after the record, as a slow tunnel would answer.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Answer::Down
+            }
+        };
+        let here = wake_in("first", "boat", &command, Duration::from_secs(30), Some(dir.clone()), slow_down).await.unwrap_err();
+        assert!(child.wait_with_output().await.unwrap().status.success());
+        let there = std::fs::read_to_string(dir.join("child")).unwrap();
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n", "the command ran once");
+        assert_eq!(here, there, "one failure, both answers");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The app and the Mac's server starting on one stopped machine at once:
+    /// the command runs once, and its failure is both answers.
+    #[tokio::test]
+    async fn a_failed_wake_is_shared_across_processes() {
+        let dir = scratch("two");
+        let ran = dir.join("ran");
+        let command = format!("echo ran >> '{}'; sleep 2; echo not signed in >&2; exit 4", ran.display());
+        let child = second_process(&dir, "two", &command).await;
+        let here = wake_in("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await.unwrap_err();
         assert!(child.wait_with_output().await.unwrap().status.success());
         let there = std::fs::read_to_string(dir.join("child")).unwrap();
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n", "the command ran once");
@@ -682,7 +735,7 @@ mod tests {
         assert_eq!(here, there, "one failure, both answers");
 
         // A start after that one ended is a new wake and runs it again.
-        let _ = wake_within("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
+        let _ = wake_in("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\nran\n");
         std::fs::remove_dir_all(dir).ok();
     }
