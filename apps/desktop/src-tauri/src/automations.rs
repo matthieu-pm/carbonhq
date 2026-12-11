@@ -724,6 +724,7 @@ impl Service {
 
 fn persist(path: &Path, state: &State) -> Result<()> {
     store::write_private_atomic(path, &serde_json::to_vec(state)?)?;
+    #[cfg(unix)]
     std::fs::File::open(path.parent().context("Missing automations directory")?)?.sync_all()?;
     Ok(())
 }

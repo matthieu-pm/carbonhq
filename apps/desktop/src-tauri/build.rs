@@ -5,9 +5,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=POSTHOG_KEY");
     println!("cargo:rerun-if-env-changed=POSTHOG_HOST");
 
-    // Both binaries must start before the verified browser runtime is on disk.
-    #[cfg(feature = "cef")]
     if std::env::var("TARGET").is_ok_and(|t| t.ends_with("-windows-msvc")) {
+        // The server's top-level future also runs on the main thread.
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        // Both binaries must start before the verified browser runtime is on disk.
+        #[cfg(feature = "cef")]
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:libcef.dll");
     }
 

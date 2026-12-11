@@ -996,9 +996,19 @@ pub(crate) mod windows_files {
 
     /// The kernel refuses an occupied destination without a check-then-rename race.
     pub(crate) fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+        move_file(from, to, 0)
+    }
+
+    /// Keep a private file's replacement durable without opening its directory as a file.
+    pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+        move_file(from, to, MOVEFILE_REPLACE_EXISTING)
+    }
+
+    fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
         let from = wide(from)?;
         let to = wide(to)?;
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        let flags = flags | MOVEFILE_WRITE_THROUGH;
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -1090,6 +1100,14 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()>
     write_private_atomic_from(path, contents)
 }
 
+/// Windows needs write-through on the move itself in place of a directory fsync.
+pub(crate) fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return windows_files::replace(from, to);
+    #[cfg(not(windows))]
+    std::fs::rename(from, to)
+}
+
 /// Streams a file into the same private temp-and-rename operation used for in-memory data.
 pub(crate) fn write_private_atomic_from(
     path: &Path,
@@ -1104,7 +1122,7 @@ pub(crate) fn write_private_atomic_from(
             std::io::copy(&mut source, &mut file)?;
             file.sync_all()
         })
-        .and_then(|()| std::fs::rename(&tmp, path));
+        .and_then(|()| replace_file(&tmp, path));
 
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);

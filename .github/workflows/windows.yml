@@ -10,6 +10,9 @@ on:
       - "apps/desktop/src-tauri/windows/**"
       - "apps/desktop/scripts/windows-smoke.ps1"
       - "apps/cli/build.rs"
+      - "apps/cli/tests/**"
+      - "apps/desktop/src-tauri/src/orchestration/receipts.rs"
+      - "apps/desktop/src-tauri/src/store.rs"
   pull_request:
     paths:
       - ".github/workflows/windows.yml"

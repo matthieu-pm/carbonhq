@@ -245,6 +245,7 @@ async fn save(path: &Path, record: &Record, lock: std::sync::Arc<std::fs::File>)
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _lock = lock;
         crate::store::write_private_atomic(&path, &bytes)?;
+        #[cfg(unix)]
         std::fs::File::open(path.parent().context("receipt has no parent directory")?)?
             .sync_all()?;
         Ok(())

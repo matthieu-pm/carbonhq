@@ -1576,21 +1576,7 @@ pub(super) fn open_file(path: &Path, options: &mut std::fs::OpenOptions) -> std:
     options.open(path)
 }
 
-/// Flushes the Windows rename before acknowledging a rewritten log or attachment.
-pub(super) fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
-        let from = crate::atoms::windows_fs::wide_path(from)?;
-        let to = crate::atoms::windows_fs::wide_path(to)?;
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    std::fs::rename(from, to)
-}
+pub(super) use crate::store::replace_file;
 
 /// Labels as a write sets them: Board's key rule, no control characters, and nothing under `board.`, which is the board's own.
 pub(super) fn new_labels(value: &Value) -> Answer<BTreeMap<String, String>> {
