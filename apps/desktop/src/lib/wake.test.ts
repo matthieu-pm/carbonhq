@@ -266,3 +266,22 @@ describe("refusals", () => {
     expect(refusalOf({ ...refused, status: "connected" })).toBeNull();
   });
 });
+
+describe("Reconnect after a failed wake", () => {
+  const failed = boat({ status: "disconnected", wake: "boat resume bx_1", error: EXITED });
+
+  it("reads as checking while the attempt runs", () => {
+    expect(offlineNotice(failed, "checking")).toEqual({
+      title: "Checking boat…",
+      reason: null,
+      busy: true,
+      action: null,
+      failure: null,
+      retry: null,
+    });
+  });
+
+  it("says the machine still does not answer once it settles", () => {
+    expect(offlineNotice(failed, "checked")).toMatchObject({ reason: "still not answering", action: "Reconnect", failure: EXITED });
+  });
+});

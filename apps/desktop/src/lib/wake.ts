@@ -140,16 +140,26 @@ export type OfflineNotice = {
   retry: string | null;
 };
 
+/// Where a Reconnect pressed after a failed wake has got. The server keeps
+/// that failure on the row while it reconnects, so the row cannot say.
+export type Check = "checking" | "checked" | null;
+
+/// How long Reconnect is shown as checking before the row is believed again.
+export const CHECK_MS = 15_000;
+
 /// The line over the composer while the open session's server cannot answer.
-export function offlineNotice(server: ServerInfo): OfflineNotice {
+export function offlineNotice(server: ServerInfo, check: Check = null): OfflineNotice {
   if (server.on && server.status === "waking") {
     return { title: `Waking ${server.name}…`, reason: server.wake, busy: true, action: null, failure: null, retry: null };
   }
   const failure = wakeFailureOf(server);
+  if (server.on && failure && check === "checking") {
+    return { title: `Checking ${server.name}…`, reason: null, busy: true, action: null, failure: null, retry: null };
+  }
   if (server.on && failure) {
     return {
       title: `${server.name} is offline`,
-      reason: "wake failed",
+      reason: check === "checked" ? "still not answering" : "wake failed",
       busy: false,
       action: "Reconnect",
       failure,

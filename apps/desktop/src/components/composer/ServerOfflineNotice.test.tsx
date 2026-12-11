@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { ServerInfo } from "@/types/events";
 
+import { CHECK_MS } from "@/lib/wake";
+
 import ServerOfflineNotice from "./ServerOfflineNotice";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(async () => undefined) }));
@@ -74,4 +76,28 @@ it("keeps Try again for a dropped connection", async () => {
 it("offers Turn on for a machine turned off", async () => {
   await show(boat({ on: false }));
   expect(button()!.textContent).toBe("Turn on");
+});
+
+it("shows Reconnect checking until the attempt settles", async () => {
+  vi.useFakeTimers();
+  try {
+    await show(boat({ error: FAILED }));
+    await act(async () => button()!.click());
+    expect(invoke).toHaveBeenCalledWith("set_server_on", { id: "s1", on: true }, expect.anything());
+    // The server keeps the failure on the row while it reconnects.
+    await show(boat({ error: FAILED }));
+    expect(host.textContent).toContain("Checking boat…");
+    expect(button()).toBeNull();
+    await act(async () => vi.advanceTimersByTime(CHECK_MS));
+    expect(host.textContent).toContain("boat is offline · still not answering");
+    expect(button()!.textContent).toBe("Reconnect");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not check after Try again on a plain connection error", async () => {
+  await show(boat({ error: "Connection refused" }));
+  await act(async () => button()!.click());
+  expect(host.textContent).not.toContain("Checking");
 });
