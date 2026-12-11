@@ -94,7 +94,8 @@ export function useDragReorder<T>(
     const edges = box.getBoundingClientRect();
     let pointer = origin;
     let frame = 0;
-    el.setPointerCapture(e.pointerId);
+    const { pointerId } = e;
+    el.setPointerCapture(pointerId);
 
     const tick = () => {
       const v = pointer < edges[lo] + EDGE ? -SPEED : pointer > edges[hi] - EDGE ? SPEED : 0;
@@ -106,6 +107,7 @@ export function useDragReorder<T>(
     };
 
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
       pointer = at(ev);
       if (!moved && Math.abs(pointer - origin) < DEAD_ZONE) return;
       if (!moved) {
@@ -125,12 +127,18 @@ export function useDragReorder<T>(
       const lead = rects[from][lo] + d;
       const trail = rects[from][hi] + d;
       to = from;
-      while (to < mids.length - 1 && trail > mids[to + 1]) to++;
-      while (to > 0 && lead < mids[to - 1]) to--;
+      // The trailing edge of a tall row can still be inside its old slot.
+      if (d > 0) {
+        while (to < mids.length - 1 && trail > mids[to + 1]) to++;
+      } else {
+        while (to > 0 && lead < mids[to - 1]) to--;
+      }
       setDrag({ from, to, d, step });
     };
 
     const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      document.removeEventListener("lostpointercapture", end, true);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", end);
       el.removeEventListener("pointercancel", end);
@@ -150,6 +158,8 @@ export function useDragReorder<T>(
       commit(from, to);
     };
 
+    // If the row disappears, the document receives the capture loss.
+    document.addEventListener("lostpointercapture", end, true);
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", end);
     el.addEventListener("pointercancel", end);
