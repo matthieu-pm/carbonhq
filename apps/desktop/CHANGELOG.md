@@ -33,6 +33,16 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.5 · 2026-12-11 · beta
+
+### Improved
+
+- **Carbon is signed and notarized by Apple.** macOS opens a fresh download without a warning and without the right-click → Open step. macOS may ask once more for the permissions Carbon already had, because the app now carries a new signature.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.4 · 2026-12-11 · beta · notify
 
 ### New
