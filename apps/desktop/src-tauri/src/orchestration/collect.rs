@@ -164,14 +164,34 @@ async fn round(
             }
         }));
     }
-    // A machine removed from the list can never be asked again.
     let known: HashSet<_> = saved.iter().map(|m| m.id.clone()).collect();
-    edit_watch(|watch| {
-        let before = watch.tasks.len();
-        watch.tasks.retain(|_, w| known.contains(&w.machine));
-        watch.tasks.len() != before
-    })
-    .await
+    edit_watch(|current| prune_removed(current, &watch, &known)).await
+}
+
+/// Forgets tasks on a machine removed from the list, which can never be asked
+/// again. Only entries this round read before loading the list go: one noted
+/// since may name a machine added since, which `known` cannot hold.
+fn prune_removed(current: &mut Watch, read: &Watch, known: &HashSet<String>) -> bool {
+    let gone: Vec<String> = read
+        .tasks
+        .iter()
+        .filter(|(_, w)| !known.contains(&w.machine))
+        .map(|(id, _)| id.clone())
+        .collect();
+    forget(current, gone.iter().filter_map(|id| Some((id, read.tasks.get(id)?.machine.as_str()))))
+}
+
+/// Drops each task still noted under the machine given for it; one noted
+/// again under another machine meanwhile is a different watch, and stays.
+fn forget<'a>(current: &mut Watch, tasks: impl IntoIterator<Item = (&'a String, &'a str)>) -> bool {
+    let mut changed = false;
+    for (id, machine) in tasks {
+        if current.tasks.get(id).is_some_and(|w| w.machine == machine) {
+            current.tasks.remove(id);
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[derive(Deserialize)]
@@ -198,12 +218,8 @@ async fn pull(machine: &machines::Saved, asked: Vec<String>, app: &Sink) -> Resu
     let taken = take(&mut link, machine, &asked, app, &mut settled).await;
     link.close().await;
     if !settled.is_empty() {
-        edit_watch(|watch| {
-            let before = watch.tasks.len();
-            watch.tasks.retain(|id, _| !settled.contains(id));
-            watch.tasks.len() != before
-        })
-        .await?;
+        let id = machine.id.as_str();
+        edit_watch(|current| forget(current, settled.iter().map(|task| (task, id)))).await?;
     }
     taken
 }
@@ -294,6 +310,35 @@ fn outcome(response: Response) -> (Option<DeliverySummary>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn watch(entries: &[(&str, &str)]) -> Watch {
+        Watch {
+            version: 1,
+            tasks: entries.iter().map(|(task, machine)| (task.to_string(), Watched { machine: machine.to_string() })).collect(),
+        }
+    }
+
+    #[test]
+    fn a_watch_noted_during_a_round_survives_its_prune() {
+        // The round reads the watch and loads the list: `old` was removed.
+        let read = watch(&[("stale", "old"), ("kept", "child"), ("moved", "old")]);
+        let known = HashSet::from(["child".to_string()]);
+        // Meanwhile a delegation adds an SSH machine and notes a task on it,
+        // and `moved` is noted again under that new machine.
+        let mut current = watch(&[("stale", "old"), ("kept", "child"), ("moved", "new-ssh"), ("fresh", "new-ssh")]);
+        assert!(prune_removed(&mut current, &read, &known));
+        let left: Vec<_> = current.tasks.iter().map(|(t, w)| (t.as_str(), w.machine.as_str())).collect();
+        assert_eq!(left, [("fresh", "new-ssh"), ("kept", "child"), ("moved", "new-ssh")]);
+        assert!(!prune_removed(&mut current, &read, &known));
+    }
+
+    #[test]
+    fn a_pull_forgets_only_its_own_machines_tasks() {
+        let mut current = watch(&[("done", "child"), ("renoted", "other")]);
+        let settled = ["done".to_string(), "renoted".to_string()];
+        assert!(forget(&mut current, settled.iter().map(|t| (t, "child"))));
+        assert_eq!(current.tasks.keys().collect::<Vec<_>>(), ["renoted"]);
+    }
 
     fn completion(line: serde_json::Value, sender: Option<&str>) -> Completion {
         serde_json::from_value(json!({
