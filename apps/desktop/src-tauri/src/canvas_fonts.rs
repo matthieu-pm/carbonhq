@@ -2,11 +2,10 @@
 use anyhow::Context;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 #[cfg(target_os = "macos")]
 async fn installed(families: &[String]) -> Result<Vec<Value>> {
-    let output = Command::new("/usr/bin/osascript")
+    let output = crate::binpath::command("/usr/bin/osascript")
         .args([
             "-l",
             "JavaScript",
@@ -27,7 +26,7 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
 
 #[cfg(target_os = "linux")]
 async fn installed(families: &[String]) -> Result<Vec<Value>> {
-    let output = Command::new("fc-list")
+    let output = crate::binpath::command("fc-list")
         .args(["--format", "%{family}\t%{weight}\t%{slant}\t%{file}\n"])
         .output()
         .await
@@ -122,8 +121,7 @@ ConvertTo-Json -InputObject @($faces) -Compress
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>(),
     );
-    let mut command = Command::new("powershell.exe");
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut command = crate::binpath::command("powershell.exe");
     let output = command
         .args([
             "-NoLogo",

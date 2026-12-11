@@ -1,3 +1,4 @@
+import { IS_WINDOWS } from "@/lib/platform";
 import { modCaps, type Mods } from "@/lib/digitChords";
 
 /// The island's screenshot chord, as it rides `island.captureKey`: a Carbon key
@@ -7,7 +8,7 @@ export type CaptureKey = { code: string; mods: Mods } | null;
 
 export const DEFAULT_CAPTURE: CaptureKey = {
   code: "Digit2",
-  mods: { meta: true, ctrl: false, alt: false, shift: true },
+  mods: { meta: !IS_WINDOWS, ctrl: IS_WINDOWS, alt: false, shift: true },
 };
 
 /// `KeyboardEvent.code` to Carbon's `kVK_*` and the cap it draws. Read off the
@@ -57,9 +58,9 @@ export function captureFrom(e: { code: string; metaKey: boolean; ctrlKey: boolea
   | { key: NonNullable<CaptureKey> }
   | { refused: string } {
   if (!KEYS[e.code]) return { refused: "That key can't be a shortcut." };
-  if (!e.metaKey && !e.ctrlKey && !e.altKey) return { refused: "Hold ⌘, ⌃ or ⌥." };
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) return { refused: IS_WINDOWS ? "Hold Ctrl, Alt or Win." : "Hold ⌘, ⌃ or ⌥." };
   const mods = { meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
-  if (mods.meta && mods.shift && !mods.ctrl && !mods.alt && ["Digit3", "Digit4", "Digit5"].includes(e.code)) {
+  if (!IS_WINDOWS && mods.meta && mods.shift && !mods.ctrl && !mods.alt && ["Digit3", "Digit4", "Digit5"].includes(e.code)) {
     return { refused: "macOS keeps ⌘ Shift 3, 4 and 5 for screenshots." };
   }
   return { key: { code: e.code, mods } };

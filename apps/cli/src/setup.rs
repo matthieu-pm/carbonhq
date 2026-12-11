@@ -20,8 +20,8 @@ pub(crate) use platform::supervise;
 #[derive(Args)]
 pub struct Install {
     /// Install these without asking, which is how a run with no terminal
-    /// installs anything: git, gh, claude_code, codex, pi, fx, grok, and on
-    /// Linux browser and ffmpeg.
+    /// installs anything: git, gh, claude_code, codex, pi, fx and grok. Windows
+    /// and Linux also offer ffmpeg; Linux offers browser system libraries.
     #[arg(long, alias = "install", value_delimiter = ',', value_name = "TOOL")]
     tools: Vec<String>,
 }
@@ -32,7 +32,7 @@ pub enum ServerCommand {
     /// Install what this machine is missing to run Carbon, then start the
     /// server in the background.
     Install(Install),
-    /// Run the server in the background, surviving logout and reboot. On a
+    /// Run the server in the background. On a
     /// Mac, only where the Carbon app is not installed.
     Start,
     /// Run the server in this terminal. On a Mac, only where the Carbon app is
@@ -67,7 +67,7 @@ pub fn server(command: ServerCommand) -> Result<(), String> {
 
 #[derive(Subcommand)]
 pub enum ServiceCommand {
-    /// Run the server in the background, surviving logout and reboot.
+    /// Run the server in the background.
     Start,
     /// Show whether the server is running, and its tunnel address.
     Status,

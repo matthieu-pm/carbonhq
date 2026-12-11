@@ -80,7 +80,7 @@ import SpacesSettings from "@/components/settings/SpacesSettings";
 import TranscriptionSettings from "@/components/settings/TranscriptionSettings";
 import { useTranscriptionSettings } from "@/hooks/useTranscription";
 import { IS_MAC, IS_WINDOWS, FILE_MANAGER, LOCAL_MACHINE } from "@/lib/platform";
-import { applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
+import { HAS_ISLAND, applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
 import { captureCaps, captureFrom, decodeCapture, DEFAULT_CAPTURE, encodeCapture } from "@/lib/islandCapture";
 import { useWindowFocused } from "@/lib/focus";
 import { invoke } from "@/lib/transport";
@@ -682,7 +682,7 @@ function SoundsRow() {
       id={id}
       label="Sounds"
       description={
-        IS_MAC
+        HAS_ISLAND
           ? "Notifications, dictation tones and the sidebar swipe in this window, plus Carbon Island notification chimes."
           : "Notifications, dictation tones and the sidebar swipe in this window."
       }
@@ -1045,7 +1045,7 @@ function IslandSettings() {
         <SettingRow id={placeId} asGroup stacked label="Position">
           <PictureRadio
             options={ISLAND_PLACEMENTS}
-            value={prefs["island.placement"] === "bottom" ? "bottom" : "notch"}
+            value={(prefs["island.placement"] ?? (IS_WINDOWS ? "bottom" : "notch")) === "bottom" ? "bottom" : "notch"}
             onPick={(v) => save("island.placement", v)}
             labelledBy={placeId}
           />
@@ -1061,7 +1061,7 @@ function IslandSettings() {
         <SettingRow
           id={messagesId}
           label="Messages"
-          description="Pinch on the island to hide them, spread two fingers to bring them back."
+          description={IS_WINDOWS ? "Use Transcript in Island to show or hide messages." : "Pinch on the island to hide them, spread two fingers to bring them back."}
         >
           <Switch
             id={messagesId}
@@ -1172,12 +1172,12 @@ function PositionPicture({ bottom }: { bottom: boolean }) {
 }
 
 const ISLAND_PLACEMENTS = [
-  { id: "notch", label: "Notch", hint: "Hanging from the notch.", picture: <PositionPicture bottom={false} /> },
-  { id: "bottom", label: "Bottom", hint: "Above the Dock.", picture: <PositionPicture bottom /> },
+  { id: "notch", label: IS_WINDOWS ? "Top" : "Notch", hint: IS_WINDOWS ? "At the top of the screen." : "Hanging from the notch.", picture: <PositionPicture bottom={false} /> },
+  { id: "bottom", label: "Bottom", hint: IS_WINDOWS ? "Above the taskbar." : "Above the Dock.", picture: <PositionPicture bottom /> },
 ] as const;
 const ISLAND_LAYOUTS = [
-  { id: "compact", label: "Compact", hint: "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },
-  { id: "expanded", label: "Expanded", hint: "The orb alone, the input under it.", picture: <LayoutPicture expanded /> },
+  { id: "compact", label: "Compact", hint: IS_WINDOWS ? "A shorter window." : "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },
+  { id: "expanded", label: "Expanded", hint: IS_WINDOWS ? "More room for the transcript." : "The orb alone, the input under it.", picture: <LayoutPicture expanded /> },
 ] as const;
 
 /// A global chord, since a screenshot is taken from whatever app is in front.
@@ -1247,7 +1247,7 @@ function CaptureKeyRow({
             }}
           >
             {recording ? (
-              <span className="text-ui text-muted-foreground">Press a shortcut, ⌫ for none…</span>
+              <span className="text-ui text-muted-foreground">Press a shortcut, {IS_WINDOWS ? "Backspace" : "⌫"} for none…</span>
             ) : capture ? (
               <KbdGroup>
                 {captureCaps(capture).map((cap) => (
@@ -1299,7 +1299,7 @@ const ALL_TABS = [
 export type SettingsTab = (typeof ALL_TABS)[number]["id"];
 
 /// Carbon Island is a Mac app, so elsewhere its tab would be a page of controls for nothing.
-const SETTINGS_TABS = ALL_TABS.filter((t) => IS_MAC || t.id !== "island");
+const SETTINGS_TABS = ALL_TABS.filter((t) => HAS_ISLAND || t.id !== "island");
 
 /// A line under a tab's title saying what the tab is for. Accounts has one
 /// because its harness switches change what the composer's picker offers,

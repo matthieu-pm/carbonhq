@@ -15,14 +15,7 @@ use crate::Fail;
 
 /// Background Git work must not create a console window beside the desktop app.
 pub(crate) fn command() -> Command {
-    let command = Command::new("git");
-    #[cfg(windows)]
-    let command = {
-        let mut command = command;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        command
-    };
-    command
+    crate::binpath::command("git")
 }
 
 /// What the composer's branch picker needs to render and guard itself.

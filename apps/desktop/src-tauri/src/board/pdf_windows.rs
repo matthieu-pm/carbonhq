@@ -7,7 +7,9 @@ use windows::{
     Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream},
     Win32::System::{
         Com::{STGM_READ, STGM_SHARE_DENY_NONE},
-        WinRT::{CreateRandomAccessStreamOnFile, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        WinRT::{
+            CreateRandomAccessStreamOnFile, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+        },
     },
 };
 
@@ -40,7 +42,9 @@ pub(super) fn render(path: &Path) -> Result<Vec<u8>> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
     let _apartment = Apartment;
     let path = crate::atoms::windows_fs::wide_path(path)?;
-    let input: IRandomAccessStream = unsafe { CreateRandomAccessStreamOnFile(PCWSTR(path.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0) }?;
+    let input: IRandomAccessStream = unsafe {
+        CreateRandomAccessStreamOnFile(PCWSTR(path.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0)
+    }?;
     let document = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
     ensure!(document.PageCount()? > 0, "The PDF has no pages.");
     let page = document.GetPage(0)?;

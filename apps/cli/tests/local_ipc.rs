@@ -86,11 +86,12 @@ fn native_cli_identity_is_kernel_reported_and_session_claims_are_checked() {
         .env_remove("CARBON_HOME")
         .output()
         .unwrap();
-    server.join().unwrap();
+    let served = server.join();
     assert!(
         result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+        "CLI exited with {}. stderr: {}",
+        result.status, String::from_utf8_lossy(&result.stderr)
     );
+    served.unwrap();
     assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "[]");
 }

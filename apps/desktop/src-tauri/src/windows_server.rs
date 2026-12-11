@@ -114,17 +114,25 @@ async fn request_stop(updating: bool) -> Result<()> {
     if !running(&home)? {
         return Ok(());
     }
+    if !updating {
+        let endpoint =
+            crate::orchestration::socket_path().context("No Carbon pipe for this home")?;
+        tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            let mut pipe = carbon_proto::windows::connect(&endpoint.to_string_lossy())?;
+            pipe.write_all(carbon_proto::windows::STOP_SERVER.as_bytes())
+        })
+        .await??;
+        return wait_for_exit(&home).await;
+    }
     let (url, token, _) = servers::local_address().await.map_err(anyhow::Error::msg)?;
     let (mut socket, _) = machines::admit_with(&url, json!({"v":serve::PROTOCOL,"token":token}))
         .await
         .map_err(anyhow::Error::msg)?;
-    let cmd = if updating {
-        "stop_for_update"
-    } else {
-        "stop_local_server"
-    };
     socket
-        .send(Message::text(json!({"id":1,"cmd":cmd}).to_string()))
+        .send(Message::text(
+            json!({"id":1,"cmd":"stop_for_update"}).to_string(),
+        ))
         .await?;
     while let Some(Ok(message)) = socket.next().await {
         match message {
@@ -140,7 +148,11 @@ async fn request_stop(updating: bool) -> Result<()> {
             _ => {}
         }
     }
-    while running(&home)? {
+    wait_for_exit(&home).await
+}
+
+async fn wait_for_exit(home: &Path) -> Result<()> {
+    while running(home)? {
         sleep(Duration::from_millis(100)).await;
     }
     Ok(())

@@ -296,14 +296,15 @@ pub async fn list_open_apps() -> Vec<ExternalApp> {
 /// shell, so injection is not the risk — but a path whose name opens with `-`
 /// parses as a flag, which `--` ends.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn open_in_app(app_path: String, path: String) -> Result<(), String> {
+pub async fn open_in_app(app_path: String, path: String, line: Option<u32>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    return tokio::task::spawn_blocking(move || windows_apps::open(&app_path, &path))
+    return tokio::task::spawn_blocking(move || windows_apps::open(&app_path, &path, line))
         .await
         .map_err(|error| error.to_string())?;
 
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = line;
         let out = tokio::process::Command::new("open")
             .arg("-a")
             .arg(&app_path)
@@ -747,7 +748,7 @@ pub(crate) async fn run_in_terminal(command: &str, cwd: &str) -> Result<(), Stri
         write_script(&path, &script)
             .map_err(|err| format!("could not write the login script: {err}"))?;
 
-        let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned()).await;
+        let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned(), None).await;
         if opened.is_err() {
             let _ = std::fs::remove_file(&path);
         }
@@ -1071,7 +1072,7 @@ mod windows_apps {
     }
 
     /// Recheck the menu entry before allowing it to launch a process.
-    pub(super) fn open(app: &str, path: &str) -> Result<(), String> {
+    pub(super) fn open(app: &str, path: &str, line: Option<u32>) -> Result<(), String> {
         let destination = Path::new(path)
             .canonicalize()
             .map_err(|error| error.to_string())?;
@@ -1097,6 +1098,16 @@ mod windows_apps {
             .map(|rest| format!(r"\\{rest}"))
             .unwrap_or_else(|| path.strip_prefix(r"\\?\").unwrap_or(&path).to_string());
         match (found.kind, exe.as_str()) {
+            (ExternalAppKind::Editor, "code.exe" | "code - insiders.exe" | "cursor.exe" | "windsurf.exe" | "zed.exe") => {
+                if let Some(line) = line.filter(|&n| n > 0 && destination.is_file()) {
+                    if exe != "zed.exe" {
+                        command.arg("--goto");
+                    }
+                    command.arg(format!("{path}:{line}"));
+                } else {
+                    command.arg(&path);
+                }
+            }
             (ExternalAppKind::Files, _) if destination.is_file() => {
                 command.arg(format!("/select,{path}"));
             }

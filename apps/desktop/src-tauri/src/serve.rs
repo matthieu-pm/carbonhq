@@ -1318,8 +1318,8 @@ async fn connection(
             }
         };
         #[cfg(all(feature = "desktop", windows))]
-        if hosts && matches!(call.cmd.as_str(), "stop_local_server" | "stop_for_update") {
-            if call.cmd == "stop_for_update" && !crate::session::manager().close_if_idle().await {
+        if hosts && call.cmd == "stop_for_update" {
+            if !crate::session::manager().close_if_idle().await {
                 replies.reply(call.id.clone(), json!({"id": call.id, "err": "Finish active turns and close terminals before updating Carbon."}));
                 continue;
             }

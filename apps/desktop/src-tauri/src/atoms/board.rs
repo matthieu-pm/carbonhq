@@ -1168,6 +1168,7 @@ fn own_sessions(session: &str, index: &[(String, Option<String>)]) -> Vec<String
 const STAGE_CHUNK: usize = 256 * 1024;
 /// A stage no post named in this long was abandoned, and is swept.
 const STAGE_TTL: Duration = Duration::from_secs(60 * 60);
+static STAGE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// A text file this size or under is read through the post guard, so a copy of memory or
 /// a key cannot leave as a file when it could not as words.
 const READ_FILE_MAX: u64 = 1024 * 1024;
@@ -1250,6 +1251,7 @@ fn sha256_of(path: &Path) -> Result<String> {
 fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &str, complete: bool) -> Result<Value> {
     use base64::Engine as _;
     use std::io::{Read, Seek, Write};
+    let _one_writer = STAGE_WRITE.lock().unwrap_or_else(|error| error.into_inner());
     ensure!(!name.is_empty() && name.chars().count() <= 255 && !name.contains(['/', '\\', '\0']) && name != "stage.json", "{name:?} is not a file name Board takes.");
     #[cfg(windows)]
     ensure!(super::windows_fs::valid_name(name) && !name.eq_ignore_ascii_case("stage.json"), "{name:?} is not a Windows file name Board takes.");
@@ -1274,14 +1276,16 @@ fn stage(writer: &Writer, token: Option<&str>, name: &str, offset: u64, data: &s
             ensure!(offset == 0, "A new stage starts at 0.");
             let token = crate::board::access::secret();
             let dir = stage_dir(writer, &token)?;
-            let mut builder = std::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
             #[cfg(windows)]
             let _guard = super::windows_fs::Directory::private(&dir)?;
             #[cfg(not(windows))]
-            builder.create(&dir)?;
+            {
+                let mut builder = std::fs::DirBuilder::new();
+                builder.recursive(true);
+                #[cfg(unix)]
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder.create(&dir)?;
+            }
             write_staged(&dir, &Staged { name: name.into(), size: 0, sha256: None })?;
             (token, dir)
         }
@@ -2599,6 +2603,24 @@ mod tests {
     fn as_session(staging: &Staging, holder: &str) -> Writer {
         let private = private_lines(&PrivateFiles { agents: None, memory: vec!["Lives in Lyon.".into()] });
         Writer { holder: holder.into(), private, staging: staging.0.clone(), ..writer("buildie") }
+    }
+
+    #[test]
+    fn concurrent_chunk_retries_append_once() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let st = staging();
+        let writer = as_session(&st, "session");
+        let answer = stage(&writer, None, "notes.txt", 0, &STANDARD.encode(b"First"), false).unwrap();
+        let token = answer["stage"].as_str().unwrap();
+        std::thread::scope(|scope| {
+            let retry = || stage(&writer, Some(token), "notes.txt", 5, &STANDARD.encode(b" next"), false).unwrap();
+            let first = scope.spawn(retry);
+            let second = scope.spawn(retry);
+            assert_eq!(first.join().unwrap()["written"], 10);
+            assert_eq!(second.join().unwrap()["written"], 10);
+        });
+        stage(&writer, Some(token), "notes.txt", 10, "", true).unwrap();
+        assert_eq!(std::fs::read(stage_dir(&writer, token).unwrap().join("notes.txt")).unwrap(), b"First next");
     }
 
     /// Streams `bytes` in the way `carbon board --attach` does, answering the stage token.

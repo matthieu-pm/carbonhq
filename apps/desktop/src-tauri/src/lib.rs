@@ -26,6 +26,8 @@ pub mod analytics;
 pub mod apps;
 #[cfg(all(feature = "desktop", windows))]
 mod island_windows;
+#[cfg(all(feature = "desktop", windows))]
+mod windows_window;
 pub mod attachments;
 pub mod auto_continue;
 #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -947,6 +949,10 @@ pub fn run() {
     // Before the builder, so a panic while the app is still coming up — the
     // window nobody could report from — is covered like any other.
     analytics::install_panic_hook();
+    #[cfg(windows)]
+    let Some(activation) = windows_window::claim().expect("could not identify this Carbon window") else {
+        return;
+    };
     let context = tauri::generate_context!();
     #[cfg(not(windows))]
     if let Err(error) = desktop_server::check_install_location() {
@@ -954,6 +960,11 @@ pub fn run() {
         return;
     }
 
+    let state = tauri_plugin_window_state::Builder::new();
+    #[cfg(windows)]
+    let state = state
+        .with_denylist(&["island", "island-capture", "island-ink"])
+        .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_macos_permissions::init());
@@ -963,7 +974,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Saves on `RunEvent::Exit`, which plugins see before the callback
         // below ends the process with `_exit`.
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(state.build())
         .manage(updater::PendingUpdate::default())
         .manage(quit::PendingQuit::default())
         .manage(transcription::TranscriptionState::default())
@@ -988,9 +999,12 @@ pub fn run() {
                 quit::request(window.app_handle());
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(windows)]
-            island_windows::init(app.handle().clone());
+            {
+                windows_window::install(app.handle(), activation)?;
+                island_windows::init(app.handle().clone());
+            }
             // Chromium first: it patches NSApp and starts its pump, and every
             // window already exists here for it to parent a view into.
             #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]

@@ -947,7 +947,12 @@ impl Engine {
         let path = dir.join("log.jsonl");
         let mut records: Vec<Record> = vec![];
         let mut lens = vec![];
-        if let Ok(file) = open_file(&path, std::fs::OpenOptions::new().read(true)) {
+        let existing = match open_file(&path, std::fs::OpenOptions::new().read(true)) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(file) = existing {
             let mut reader = std::io::BufReader::new(file);
             let mut line = Vec::new();
             loop {

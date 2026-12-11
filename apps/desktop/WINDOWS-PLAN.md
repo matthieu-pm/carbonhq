@@ -1,14 +1,45 @@
 # Carbon for Windows
 
-The Windows build runs local agents without WSL. Skip local fx for now.
-Keep fx available on remote hosts that support it. All other Carbon workflows
-remain in scope, including the browser and Island.
+Target Windows 11 x64 as a standard user with WSL disabled. Local projects,
+agents and terminals run natively. Local fx is the agreed exception. Remote
+servers can still offer fx. Qualify ARM64 and older versions separately.
 
-This assessment covers Carbon 0.33.5 at `4e2f4f0e`. Start qualification on
-Windows 11 x64, as a standard user with WSL disabled. This is a proposed first
-test target. Qualify ARM64 and any other Windows versions separately before
-advertising them. Match what people can do on Mac, including when the window
-is closed. Use Windows controls and shortcuts for those actions.
+## Building the test installer
+
+The [Windows workflow](../../.github/workflows/windows.yml) builds an unsigned
+per-user NSIS installer on Windows Server 2022. It never publishes a release.
+The installer job uploads its test artifact only after the installed app passes
+[the smoke test](scripts/windows-smoke.ps1). Check the separate compiler and
+CLI test job on the same commit before trusting the artifact.
+
+To reproduce the build on a Windows x64 development machine, use MSVC with
+the Windows SDK, CMake, Rust stable, Node 22 and the workspace version of pnpm.
+Run the commands below from the repository root in a Developer PowerShell.
+Stop at the first failure.
+
+```powershell
+pnpm install --frozen-lockfile --filter carbon
+Set-Location apps/cli
+cargo build --locked --release --target-dir ../target/cli
+Set-Location ../desktop/src-tauri
+cargo build --locked --release --no-default-features --features serve --bin carbon-serve
+Set-Location ..
+pnpm tauri build --features cef --no-bundle --ci
+Set-Location src-tauri
+cargo build --locked --release --features cef --bin carbon-helper
+Set-Location ..
+pnpm tauri bundle --features cef --bundles nsis --config src-tauri/windows/bundle.json --ci
+```
+
+Find the installer under `apps/desktop/src-tauri/target/release/bundle/nsis`.
+Run the smoke script only on a disposable account. It installs and uninstalls
+Carbon, edits that user's PATH and login entry, and opens a desktop window.
+The browser downloads a versioned, hash-checked runtime on first launch.
+Install FFmpeg for recordings with `carbon setup --tools ffmpeg`.
+
+The original assessment used Carbon 0.33.5 at `4e2f4f0e`. Treat the checks
+below as release criteria. An implementation or a successful build alone
+does not establish parity.
 
 ## What to prove first
 
@@ -54,17 +85,12 @@ the desktop app and the CLI. Keep the existing Mac and Linux checks running.
 
 ### 1. Get native build feedback
 
-Add a Windows MSVC job for the CLI, desktop, browser helper and server. Check
-the release features, frontend build and native dependencies including speech,
-Git, search, QuickJS and compression. Separate the Mac permissions plugin and
-the Mac helper scripts. Verify the [Tauri launcher](scripts/tauri.mjs) can
-start from a Windows pnpm installation. Give Windows its own window config.
-
-The locked dependency trees resolve for Windows x64, but [Cargo.toml](src-tauri/Cargo.toml)
-excludes CEF on Windows even with `--features cef`. It also limits `png` and
-`rustix` to macOS and Linux. [Canvas media](src-tauri/src/canvas_media.rs)
-uses both directly. Make PNG available and replace the Unix filesystem
-operations with equivalent Windows implementations.
+The MSVC workflow checks the CLI, background server, desktop, browser and
+helper. [Cargo.toml](src-tauri/Cargo.toml) enables CEF on Windows, shares
+PNG support and scopes Unix and Mac dependencies to their targets.
+[Windows configuration](src-tauri/tauri.windows.conf.json) uses native
+window controls. [Hide to tray](src-tauri/src/windows_window.rs) keeps
+Island open. Quit exits the UI and leaves the server running.
 
 ### 2. Run the server, CLI and local tools
 
@@ -138,6 +164,6 @@ row. Require an actual Windows run for every promised behavior. For in-scope fea
 control, a silent fallback or a skipped check leaves that
 row open. Recheck vendor availability before each release decision.
 
-**Evidence so far** — source review and locked Cargo dependency resolution on
-macOS for `x86_64-pc-windows-msvc`, compared with `aarch64-apple-darwin` for the
-desktop. No Windows compilation, installer or runtime test has been performed.
+Record the tested commit and the Windows CI run with each manual test.
+A hosted runner cannot verify physical microphones, trackpad gestures,
+mixed-DPI screens, third-party account logins or the signed upgrade path.

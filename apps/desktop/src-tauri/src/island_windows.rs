@@ -14,9 +14,7 @@ use std::{
 use base64::Engine;
 use image::ImageEncoder;
 use serde::Serialize;
-use tauri::{
-    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
-};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static HOTKEYS: OnceLock<Result<native::Hotkeys, String>> = OnceLock::new();
@@ -78,7 +76,7 @@ pub async fn prefs() -> HashMap<String, String> {
     if CAPTURE_TAKEN.load(Ordering::Relaxed) {
         prefs.insert(
             "island.captureTaken".into(),
-            preference("island.captureKey", "19 4608"),
+            "1".into(),
         );
     }
     prefs
@@ -267,12 +265,29 @@ fn show(focus: bool) -> Result<(), String> {
         .get_webview_window("island")
         .ok_or("Carbon Island is not loaded")?;
     let compact = preference("island.mode", "expanded") == "compact";
-    window
-        .set_size(LogicalSize::new(460.0, if compact { 440.0 } else { 680.0 }))
-        .map_err(|e| e.to_string())?;
     let area = native::work_area()?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    let margin = (16.0 * window.scale_factor().unwrap_or(1.0)) as i32;
+    let scale = window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            area.x >= position.x
+                && area.x < position.x + size.width as i32
+                && area.y >= position.y
+                && area.y < position.y + size.height as i32
+        })
+        .map_or_else(
+            || window.scale_factor().unwrap_or(1.0),
+            |monitor| monitor.scale_factor(),
+        );
+    let margin = (16.0 * scale) as i32;
+    let size = PhysicalSize::new(
+        (460.0 * scale) as u32,
+        (((if compact { 440.0 } else { 680.0 }) * scale) as u32)
+            .min(area.height.saturating_sub((margin * 2) as u32)),
+    );
     let x = area.x + (area.width as i32 - size.width as i32).max(0) / 2;
     let y = if preference("island.placement", "bottom") == "notch" {
         area.y + margin
@@ -282,6 +297,7 @@ fn show(focus: bool) -> Result<(), String> {
     window
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
+    window.set_size(size).map_err(|e| e.to_string())?;
     if focus {
         window.show().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
@@ -332,10 +348,11 @@ fn hotkey(action: native::Action) {
                         .get_webview_window("main")
                         .and_then(|window| window.hwnd().ok())
                         .is_some_and(|window| window.0 as usize == native::foreground_window());
+                    let selection = over_carbon.then(crate::apps::app_selection).flatten();
                     native::remember_foreground();
                     let result = show(true);
-                    if over_carbon {
-                        let _ = app.emit_to("island", "island-adopt", ());
+                    if let Some(selection) = selection {
+                        let _ = app.emit_to("island", "island-adopt", selection);
                     }
                     result
                 }
@@ -431,7 +448,7 @@ pub async fn island_dictation(
         app()?
             .emit_to("island-ink", "island-ink-flush", ())
             .map_err(|e| e.to_string())?;
-        tokio::time::timeout(std::time::Duration::from_secs(30), INK_FLUSHED.notified())
+        tokio::time::timeout(std::time::Duration::from_secs(180), INK_FLUSHED.notified())
             .await
             .map_err(|_| "The annotation has not finished saving. Try stopping dictation again.")?;
     }

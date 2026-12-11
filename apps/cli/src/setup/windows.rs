@@ -24,6 +24,10 @@ fn home() -> Result<PathBuf, String> {
 
 fn app_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    app_beside_cli(&exe)
+}
+
+fn app_beside_cli(exe: &Path) -> Option<PathBuf> {
     let bin = exe.parent()?;
     (bin.file_name()?.eq_ignore_ascii_case("bin"))
         .then(|| bin.parent().map(|p| p.join("CarbonDesktop.exe")))
@@ -50,16 +54,6 @@ fn server_binary() -> Result<PathBuf, String> {
             "carbon-serve.exe is missing. Reinstall Carbon with its native Windows installer."
                 .into()
         })
-}
-
-fn server_command() -> Result<Command, String> {
-    if let Some(app) = app_binary() {
-        let mut command = Command::new(app);
-        command.arg("--serve");
-        Ok(command)
-    } else {
-        Ok(Command::new(server_binary()?))
-    }
 }
 
 fn lock(home: &Path, name: &str) -> Result<Option<File>, String> {
@@ -89,7 +83,7 @@ fn supervising(home: &Path) -> Result<bool, String> {
 
 /// Runs the server with the current console, so native Ctrl+C reaches it too.
 pub fn serve(args: Run) -> Result<(), String> {
-    let mut command = server_command()?;
+    let mut command = Command::new(server_binary()?);
     let status = command
         .args(args.args)
         .status()
@@ -164,7 +158,7 @@ fn start() -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     } else {
-        server_command()?;
+        server_binary()?;
         carbon_proto::windows::create_private_dir(&home).map_err(|e| e.to_string())?;
         match std::fs::remove_file(home.join("cli-server-stopped")) {
             Ok(()) => {}
@@ -223,7 +217,7 @@ pub(crate) fn supervise(home: PathBuf) -> Result<(), String> {
             .append(true)
             .open(home.join("server.log"))
             .map_err(|e| e.to_string())?;
-        let status = server_command()?
+        let status = Command::new(server_binary()?)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
@@ -580,6 +574,24 @@ pub fn setup(args: Install) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_cli_finds_the_desktop_executable_above_bin() {
+        let directory = tempfile::tempdir().unwrap();
+        let install = directory.path().join("Carbon App é");
+        let bin = install.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let desktop = install.join("CarbonDesktop.exe");
+        std::fs::write(&desktop, []).unwrap();
+        assert_eq!(
+            app_beside_cli(&bin.join("carbon.exe")),
+            Some(desktop.clone())
+        );
+        assert_eq!(app_beside_cli(&install.join("carbon.exe")), None);
+        std::fs::remove_file(desktop).unwrap();
+        std::fs::write(install.join("carbon.exe"), []).unwrap();
+        assert_eq!(app_beside_cli(&bin.join("carbon.exe")), None);
+    }
 
     #[test]
     fn startup_paths_preserve_spaces_quotes_and_trailing_backslashes() {

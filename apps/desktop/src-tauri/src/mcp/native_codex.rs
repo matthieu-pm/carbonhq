@@ -777,6 +777,7 @@ impl Drop for Logout {
 mod tests {
     use super::*;
 
+    /// The same protocol fixture runs through each platform's native launcher.
     async fn write_fixture(root: &Path, source: &str) -> std::path::PathBuf {
         #[cfg(unix)]
         {

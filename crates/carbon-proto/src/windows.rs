@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         CreateDirectoryW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        FILE_ATTRIBUTE_REPARSE_POINT, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        FILE_ATTRIBUTE_REPARSE_POINT, SECURITY_IDENTIFICATION,
     },
     System::{
         Diagnostics::ToolHelp::{
@@ -87,8 +87,12 @@ fn token_sid(process: HANDLE) -> io::Result<String> {
         return Err(io::Error::last_os_error());
     }
     let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+    sid_string(user.User.Sid)
+}
+
+fn sid_string(value: windows_sys::Win32::Security::PSID) -> io::Result<String> {
     let mut sid = std::ptr::null_mut();
-    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid) } == 0 {
+    if unsafe { ConvertSidToStringSidW(value, &mut sid) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut len = 0;
@@ -380,7 +384,7 @@ pub fn connect(endpoint: &str) -> io::Result<File> {
         match OpenOptions::new()
             .read(true)
             .write(true)
-            .custom_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
+            .security_qos_flags(SECURITY_IDENTIFICATION)
             .open(endpoint)
         {
             Ok(file) => break file,
@@ -494,5 +498,14 @@ mod tests {
         assert_ne!(present, 0);
         assert!(!acl.is_null());
         assert_eq!(unsafe { (*acl).AceCount }, 1);
+        let mut ace = std::ptr::null_mut();
+        assert_ne!(
+            unsafe { windows_sys::Win32::Security::GetAce(acl, 0, &mut ace) },
+            0
+        );
+        let ace = ace.cast::<windows_sys::Win32::Security::ACCESS_ALLOWED_ACE>();
+        assert_eq!(unsafe { (*ace).Header.AceType }, 0);
+        let sid = unsafe { std::ptr::addr_of_mut!((*ace).SidStart).cast() };
+        assert_eq!(sid_string(sid).unwrap(), current_user_sid().unwrap());
     }
 }

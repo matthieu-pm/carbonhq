@@ -93,7 +93,9 @@ impl Target {
         #[cfg(windows)]
         {
             let args = self.args().iter().map(|arg| local_quote(arg)).collect::<Vec<_>>().join(" ");
-            return format!(r#"Get-Content "$env:USERPROFILE/.ssh/id_ed25519.pub" | ssh {args} "umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys""#);
+            let windows = powershell_remote(r#"$dir = Join-Path $env:USERPROFILE '.ssh'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $key = [Console]::In.ReadToEnd(); [IO.File]::AppendAllText((Join-Path $dir 'authorized_keys'), [Environment]::NewLine + $key, [Text.UTF8Encoding]::new($false))"#);
+            let remote = local_quote(&format!("sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' || {windows}"));
+            return format!(r#"$key = Get-ChildItem "$env:USERPROFILE/.ssh/*.pub" | Select-Object -First 1; if (-not $key) {{ throw 'Create a key with ssh-keygen first.' }}; Get-Content $key.FullName | ssh {args} {remote}"#);
         }
         #[cfg(unix)]
         match self.port {
@@ -244,6 +246,7 @@ Write-Output ('CARBON-SSH token ' + [IO.File]::ReadAllText($token).Trim())
 while ($null -ne [Console]::ReadLine()) {}
 "#;
 
+/// One encoded argument survives both Unix login shells and Windows OpenSSH's cmd.exe.
 fn powershell_remote(script: &str) -> String {
     use base64::Engine;
     let script = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); {script}");
@@ -876,6 +879,7 @@ fn plain(line: &str) -> String {
     out
 }
 
+/// Copied commands run in the client's own shell, separately from the remote script.
 fn local_quote(value: &str) -> String {
     #[cfg(unix)]
     { crate::apps::sh_quote(value) }

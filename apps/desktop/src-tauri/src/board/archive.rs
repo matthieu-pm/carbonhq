@@ -991,7 +991,7 @@ mod tests {
         b.engine.faults.lock().unwrap().clear();
         b.engine.finish_deletions(&mut b.engine.lock()).unwrap();
         assert!(!log(&b).contains("secret plans") && log(&b).contains("written while it was pending"), "{step}");
-        assert!(!b.dir.join("log.jsonl.rewrite").exists(), "{step}");
+        assert!(std::fs::read_dir(&b.dir).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with("log.jsonl.rewrite")), "{step}");
         let reopened = Engine::open(&b.dir, owner()).unwrap();
         assert_eq!(reopened.lock().messages[&after.parse::<u64>().unwrap()].text, "written while it was pending");
     }

@@ -530,6 +530,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     store::write_private_atomic(path, bytes)
 }
 
+/// Keeps reads on the Windows handle whose reparse attributes were checked.
 async fn read_private(path: &Path, limit: u64) -> std::io::Result<String> {
     #[cfg(windows)]
     {

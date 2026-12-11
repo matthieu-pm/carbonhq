@@ -8,9 +8,7 @@ use std::{
     sync::{LazyLock, Mutex},
     time::Duration,
 };
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-};
+use tokio::io::{AsyncRead, AsyncReadExt};
 #[cfg(test)]
 use tokio::process::Command;
 use zeroize::Zeroize;

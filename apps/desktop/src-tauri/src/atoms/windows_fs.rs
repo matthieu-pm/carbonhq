@@ -74,17 +74,24 @@ pub(crate) fn valid_name(name: &str) -> bool {
     {
         return false;
     }
-    let base = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_uppercase();
-    let serial = base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT"));
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_uppercase();
+    let serial = base
+        .strip_prefix("COM")
+        .or_else(|| base.strip_prefix("LPT"));
     !matches!(
         base.as_str(),
         "." | ".." | "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
     ) && !serial.is_some_and(|tail| {
-            matches!(
-                tail,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+        matches!(
+            tail,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    })
 }
 
 struct Security(*mut core::ffi::c_void);

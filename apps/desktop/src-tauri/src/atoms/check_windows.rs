@@ -95,10 +95,13 @@ fn resume(process: windows_sys::Win32::Foundation::HANDLE, pid: u32) -> io::Resu
                     "The check exited before its thread could resume.",
                 ));
             }
-            if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+            let suspended = unsafe { ResumeThread(thread.as_raw_handle()) };
+            if suspended == u32::MAX {
                 return Err(io::Error::last_os_error());
             }
-            return Ok(());
+            if suspended > 0 {
+                return Ok(());
+            }
         }
         found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
     }

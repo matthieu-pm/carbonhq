@@ -59,7 +59,7 @@ impl Listener {
         let inner = self
             .runtime
             .block_on(async {
-                tokio::time::timeout(Duration::from_secs(5), listener.accept()).await
+                tokio::time::timeout(Duration::from_secs(30), listener.accept()).await
             })
             .map_err(|e| io::Error::new(io::ErrorKind::TimedOut, e))??;
         Ok((

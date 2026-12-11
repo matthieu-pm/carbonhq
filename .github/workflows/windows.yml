@@ -20,6 +20,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cli:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test local CLI and receipt locks
+        working-directory: apps/cli
+        run: cargo test --locked --message-format short --test local_ipc --test receipt_locks
+
   check:
     runs-on: windows-2022
     timeout-minutes: 60
@@ -37,13 +49,8 @@ jobs:
           arch: x64
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            apps/cli
-            apps/desktop/src-tauri
+          workspaces: apps/desktop/src-tauri
           cache-on-failure: true
-      - name: Check CLI
-        working-directory: apps/cli
-        run: cargo test --locked --message-format short --test local_ipc --test receipt_locks
       - name: Check background server
         if: ${{ !cancelled() }}
         working-directory: apps/desktop/src-tauri

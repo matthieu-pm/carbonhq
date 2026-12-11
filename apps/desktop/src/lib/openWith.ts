@@ -105,7 +105,15 @@ export async function openFileWith(
   // `open -a Finder` on a source file hands Finder a document it has no use
   // for, where selecting it in a window is what picking Finder here means.
   if (app.kind === "files") return revealItemInDir(path);
-  await invoke("open_in_app", { appPath: app.path, path: lineUrl(app, path, line) ?? path });
+  await invoke("open_in_app", fileOpenArgs(app, path, line));
+}
+
+/// Windows checks that the file exists before passing a line to the editor.
+export function fileOpenArgs(app: ExternalApp, path: string, line?: number) {
+  if (isWindowsPath(app.path)) {
+    return { appPath: app.path, path, line: line && Number.isInteger(line) && line > 0 && line <= 0xffffffff ? line : undefined };
+  }
+  return { appPath: app.path, path: lineUrl(app, path, line) ?? path };
 }
 
 /// What a control opening a *directory* offers and remembers, and what one
@@ -210,16 +218,10 @@ export async function openFile(path: string, line?: number): Promise<void> {
 /// How each editor is asked for a file *and a line*, by bundle file name.
 ///
 /// `open -a` takes a URL as readily as a path and still hands it to the bundle
-/// named, so a line rides the editor's own scheme and `open_in_app` needs no
-/// second shape. Only editors whose scheme is documented are here; any other
+/// named, so a line rides the editor's own scheme on macOS. Only editors whose scheme is documented are here; any other
 /// opens the file and lands wherever it lands, which is what every click did
 /// before. Finder never reaches this — a reveal can only select the file.
 const LINE_URLS: Record<string, (path: string, line: number) => string> = {
-  "Code.exe": (p, l) => `vscode://file${p}:${l}`,
-  "Code - Insiders.exe": (p, l) => `vscode-insiders://file${p}:${l}`,
-  "Cursor.exe": (p, l) => `cursor://file${p}:${l}`,
-  "Windsurf.exe": (p, l) => `windsurf://file${p}:${l}`,
-  "zed.exe": (p, l) => `zed://file${p}:${l}`,
   "Visual Studio Code.app": (p, l) => `vscode://file${p}:${l}`,
   "Visual Studio Code - Insiders.app": (p, l) => `vscode-insiders://file${p}:${l}`,
   "Cursor.app": (p, l) => `cursor://file${p}:${l}`,
@@ -238,10 +240,5 @@ export function lineUrl(app: ExternalApp, path: string, line?: number): string |
   if (!build) return null;
   // Per segment, so a space or a `#` in a directory name survives the trip and
   // the slashes do not.
-  if (isWindowsPath(path)) {
-    const normalized = path.replaceAll("\\", "/");
-    const encoded = normalized.split("/").map((part, i) => i === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join("/");
-    return build(normalized.startsWith("//") ? encoded : `/${encoded}`, line);
-  }
   return build(path.split("/").map(encodeURIComponent).join("/"), line);
 }

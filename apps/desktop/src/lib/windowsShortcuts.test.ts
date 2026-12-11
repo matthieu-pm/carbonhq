@@ -11,6 +11,15 @@ afterEach(() => {
 });
 
 describe("Windows navigation and shortcut labels", () => {
+  it("matches the Windows Island capture hotkey and rejects unmodified input", async () => {
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    const { captureCaps, captureFrom, DEFAULT_CAPTURE, encodeCapture } = await import("./islandCapture");
+    expect(encodeCapture(DEFAULT_CAPTURE)).toBe("19 4608");
+    expect(captureCaps(DEFAULT_CAPTURE!)).toEqual(["Ctrl", "Shift", "2"]);
+    expect(captureFrom({ code: "Digit2", ctrlKey: false, altKey: false, metaKey: false, shiftKey: true }))
+      .toEqual({ refused: "Hold Ctrl, Alt or Win." });
+  });
+
   it("uses Ctrl-click and middle-click to open tabs, and leaves Win-click alone", async () => {
     vi.stubGlobal("navigator", { platform: "Win32" });
     const { installNewTabIntent, wantsNewTab } = await import("./newTabIntent");

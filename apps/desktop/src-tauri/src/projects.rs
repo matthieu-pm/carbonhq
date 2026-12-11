@@ -7,7 +7,7 @@ use std::{
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
-use tokio::{fs, io::AsyncReadExt, process::Command, sync::Mutex};
+use tokio::{fs, io::AsyncReadExt, sync::Mutex};
 use ts_rs::TS;
 
 use crate::{
@@ -642,9 +642,7 @@ fn repo_name(slug: &str) -> Option<&str> {
 /// gh and git said, the sentence the reader would have seen in a terminal.
 async fn clone(slug: &str, dir: &Path, sink: &Sink) -> Result<(), String> {
     let bin = binpath::gh().await.ok_or(github::NO_CLI)?;
-    let mut command = Command::new(bin);
-    #[cfg(windows)]
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut command = binpath::command(bin);
     let mut child = command
         .args(["repo", "clone", slug])
         .arg(dir)

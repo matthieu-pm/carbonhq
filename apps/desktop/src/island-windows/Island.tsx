@@ -103,9 +103,7 @@ export default function Island() {
     });
     const readPrefs = () => { void invoke<Record<string, string>>("island_prefs").then(setPrefs).catch(err => setError(String(err))); };
     on("island-prefs", readPrefs);
-    on("island-adopt", () => {
-      void invoke<string | null>("selected_session").then(id => { if (id) actions.current.select(id); }).catch(() => {});
-    });
+    on<string>("island-adopt", id => actions.current.select(id));
     on<boolean>("island-opened", focus => {
       readPrefs();
       if (focus) {
