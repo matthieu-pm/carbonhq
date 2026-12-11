@@ -32,6 +32,34 @@ function Wait-CarbonServer {
     throw 'The installed CLI could not connect to its server'
 }
 
+function Test-EmbeddedBrowser([string] $sessionId) {
+    $site = New-Item -ItemType Directory -Path (Join-Path $root 'site') -Force
+    $marker = [guid]::NewGuid().ToString()
+    Set-Content (Join-Path $site 'index.html') "<main id='result'></main><script>document.querySelector('main').textContent = '$marker'</script>"
+    $address = Join-Path $root 'address.txt'
+    $siteServer = Start-Process -FilePath python -ArgumentList '-u -m http.server 0 --bind 127.0.0.1' `
+        -WorkingDirectory $site.FullName -RedirectStandardOutput $address -PassThru
+    try {
+        for ($i = 0; $i -lt 50; $i++) {
+            if ((Get-Content $address -Raw) -match 'port (\d+)') { break }
+            Start-Sleep -Milliseconds 200
+        }
+        if ($i -eq 50) { throw 'Local test page failed to start' }
+        & $cli browser --session $sessionId open "http://127.0.0.1:$($Matches[1])/"
+        if ($LASTEXITCODE -ne 0) { throw 'Embedded browser did not open the local page' }
+        $result = & $cli browser --session $sessionId text '#result'
+        if ($LASTEXITCODE -ne 0 -or $result -ne $marker) { throw 'Browser did not return the rendered text' }
+        $helpers = Get-Process -Name carbon-helper -ErrorAction SilentlyContinue
+        if (!$helpers -or $helpers.Path -notcontains (Join-Path $install 'carbon-helper.exe')) {
+            throw 'The packaged Chromium helper did not run'
+        }
+        & $cli browser --session $sessionId close
+        if ($LASTEXITCODE -ne 0) { throw 'Embedded browser did not close the tab' }
+    } finally {
+        if (!$siteServer.HasExited) { $siteServer.Kill() }
+    }
+}
+
 Invoke-InstalledProgram $installer[0].FullName "/S /D=$install"
 try {
     foreach ($file in @('carbon-helper.exe', 'CarbonDesktop.exe', 'bin/carbon.exe', 'bin/carbon-serve.exe')) {
@@ -39,10 +67,28 @@ try {
     }
     & $cli --version
     if ($LASTEXITCODE -ne 0) { throw 'CLI version failed' }
+    # Exercise the real session engine without putting vendor credentials on the runner.
+    $env:CLAUDE_CONFIG_DIR = Join-Path $env:CARBON_HOME 'claude'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $env:CLAUDE_CONFIG_DIR 'projects/fixture')
+    $fixture = New-Item -ItemType Directory -Force -Path (Join-Path $root 'Test agent')
+    Copy-Item 'scripts/fixtures/inbox-claude.py' $fixture.FullName
+    Set-Content (Join-Path $fixture 'claude.cmd') '@python "%~dp0inbox-claude.py" %*' -Encoding ascii
+    $env:PATH = "$($fixture.FullName);$env:PATH"
     $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
     $server = Wait-CarbonServer
     Invoke-InstalledProgram $gui '--background'
     if ((Wait-CarbonServer) -ne $server) { throw 'A second launch replaced the server' }
+    $env:CARBON_SERVER = "ws://127.0.0.1:$((Get-Content $receipt)[0])"
+    $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Carbon CI'
+    $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'carbon@example.test'
+    node scripts/serve-smoke.mjs
+    if ($LASTEXITCODE -ne 0) { throw 'Native project and agent turn failed' }
+    $turn = Get-Content (Join-Path $env:CARBON_HOME 'received.jsonl') | ConvertFrom-Json | Where-Object { ($_ | ConvertTo-Json -Depth 10) -match 'pong' } | Select-Object -First 1
+    if (!$turn.id) {
+        throw 'The Windows agent did not receive the prompt'
+    }
+    $sessions = & $cli session ls --json
+    if ($LASTEXITCODE -ne 0 -or ($sessions -join '') -notmatch $turn.id) { throw 'Missing local session' }
     $window = Start-Process -FilePath $gui -PassThru
     try {
         for ($i = 0; $i -lt 60; $i++) {
@@ -61,6 +107,7 @@ try {
         foreach ($file in @('libcef.dll', 'icudtl.dat', 'resources.pak', 'locales/en-US.pak')) {
             if (!(Test-Path "$runtime/$file")) { throw "Chromium setup failed to install $file" }
         }
+        Test-EmbeddedBrowser $turn.id
         if ((Wait-CarbonServer) -ne $server) { throw 'The desktop replaced the running server' }
     } finally {
         if (!$window.HasExited) {
