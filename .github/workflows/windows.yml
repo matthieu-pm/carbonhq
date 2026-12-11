@@ -3,7 +3,13 @@ name: Windows desktop
 on:
   workflow_dispatch:
   push:
-    branches: [worktree-lively-pearl-valley]
+    branches: ["**"]
+    paths:
+      - ".github/workflows/windows.yml"
+      - "apps/desktop/src-tauri/tauri.windows.conf.json"
+      - "apps/desktop/src-tauri/windows/**"
+      - "apps/desktop/scripts/windows-smoke.ps1"
+      - "apps/cli/build.rs"
   pull_request:
     paths:
       - ".github/workflows/windows.yml"
@@ -16,8 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: true
+  group: windows-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   cli:
