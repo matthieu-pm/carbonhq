@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useRef, useState } from "react";
 import { INSTAGRAM, LINKEDIN, SITE, X_PROFILE } from "@/lib/links";
 import { CarouselScene, Player, ReelScene, type CarouselId, type ReelId } from "./Campaign";
-import { carousels, posters } from "./artwork";
+import { carousels, posters, ugcPosters } from "./artwork";
 import { ComingScene, CommunityScene } from "./Community";
 import styles from "./showcase.module.css";
 
@@ -41,7 +41,7 @@ const emails = [
   { id: "newsletter-light", label: "Newsletter · Light", subject: "Carbon 0.30 is in beta" },
 ] as const;
 
-type ShowcaseId = keyof typeof pages | Playable | "newsletters" | "socials" | "posters" | "carousels" | "community" | "coming";
+type ShowcaseId = keyof typeof pages | Playable | "newsletters" | "socials" | "posters" | "ugc" | "carousels" | "community" | "coming";
 const host = new URL(SITE).host;
 const asset = "/presentation/";
 
@@ -151,7 +151,7 @@ function SocialScene({ onOpen }: { onOpen: (chapter: Playable) => void }) {
   );
 }
 
-function PosterGallery() {
+function PosterGallery({ posters }: { posters: readonly { file: string; title: string; series: string }[] }) {
   const [selected, setSelected] = useState(0);
   const poster = posters[selected];
 
@@ -220,7 +220,8 @@ export function Showcase({ chapter, onOpen }: { chapter: ShowcaseId; onOpen: (ch
     <div className={styles.scene} data-scene={chapter}>
       {chapter === "socials" ? <SocialScene onOpen={onOpen} />
         : chapter === "newsletters" ? <NewsletterScene />
-        : chapter === "posters" ? <PosterGallery />
+        : chapter === "posters" ? <PosterGallery posters={posters} />
+        : chapter === "ugc" ? <PosterGallery posters={ugcPosters} />
         : chapter === "carousels" ? <CarouselGallery />
         : chapter === "community" ? <CommunityScene onOpen={onOpen} />
         : chapter === "coming" ? <ComingScene />
