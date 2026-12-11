@@ -442,8 +442,9 @@ pub async fn wake_if_asleep(name: &str) -> Result<(), String> {
     let Some(command) = crate::wake::command(saved.wake.as_deref()) else {
         return Ok(());
     };
+    let deadline = tokio::time::Instant::now() + crate::wake::BUDGET;
     let probe = saved.clone();
-    crate::wake::wake(&saved.id, &saved.name, &command, move || {
+    crate::wake::wake(&saved.id, &saved.name, &command, deadline, move || {
         let saved = probe.clone();
         async move { answer(&saved).await }
     })

@@ -952,9 +952,11 @@ pub async fn set_server_wake(id: String, wake: Option<String>) -> Result<(), Str
 }
 
 /// A session starting on a server this app cannot reach: one with a wake
-/// command is woken, and this waits for the app's own connection to it.
-/// One with none is left to fail as it would have.
+/// command is woken, and this waits for the app's own connection to it, the
+/// two inside one [`crate::wake::BUDGET`]. One with none is left to fail as
+/// it would have.
 async fn wake_if_asleep(id: &str) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + crate::wake::BUDGET;
     let saved = {
         let list = conns();
         let Some(conn) = list.iter().find(|c| c.saved.id == id) else { return Ok(()) };
@@ -969,12 +971,16 @@ async fn wake_if_asleep(id: &str) -> Result<(), String> {
     // Asked directly rather than of the connection, which may be sleeping out
     // a backoff with the server already up.
     let probe = saved.clone();
-    crate::wake::wake(id, &saved.name, &command, move || {
+    crate::wake::wake(id, &saved.name, &command, deadline, move || {
         let saved = probe.clone();
         async move { crate::machines::answer(&saved).await }
     })
     .await?;
-    let deadline = tokio::time::Instant::now() + ADMIT * 4;
+    connected_by(id, &saved.name, deadline).await
+}
+
+/// Waits until this app is connected to server `id`, or `deadline`.
+async fn connected_by(id: &str, name: &str, deadline: tokio::time::Instant) -> Result<(), String> {
     loop {
         let error = {
             let mut list = conns();
@@ -990,11 +996,12 @@ async fn wake_if_asleep(id: &str) -> Result<(), String> {
             }
             conn.error.clone()
         };
-        if tokio::time::Instant::now() > deadline {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             let why = error.map(|e| format!(": {e}")).unwrap_or_default();
-            return Err(format!("{} woke, but Carbon could not connect to it{why}", saved.name));
+            return Err(format!("{name} woke, but Carbon could not connect to it{why}"));
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep_until((now + Duration::from_millis(250)).min(deadline)).await;
     }
 }
 
@@ -1731,6 +1738,26 @@ mod tests {
         // `CONNS` is shared, and the live tests read it from row 0.
         conns().retain(|c| c.saved.id != id);
         served
+    }
+
+    /// The wait for the app's own connection ends at the wake's deadline, not
+    /// a budget of its own, and a connected server answers at once.
+    #[tokio::test]
+    async fn waits_for_the_connection_inside_the_deadline() {
+        let saved = Saved { id: "ready-by".into(), name: "box".into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, wake: None, unknown: Default::default() };
+        let mut conn = Conn::new(saved);
+        conn.status = ServerStatus::Connecting;
+        conns().push(conn);
+        let started = tokio::time::Instant::now();
+        let error = connected_by("ready-by", "box", started + Duration::from_millis(60)).await.unwrap_err();
+        let waited = started.elapsed();
+        if let Some(conn) = conns().iter_mut().find(|c| c.saved.id == "ready-by") {
+            conn.outgoing = Some(mpsc::unbounded_channel().0);
+        }
+        let connected = connected_by("ready-by", "box", started).await;
+        conns().retain(|c| c.saved.id != "ready-by");
+        assert!(error.contains("could not connect") && waited < Duration::from_millis(200), "{error} {waited:?}");
+        assert_eq!(connected, Ok(()));
     }
 
     #[tokio::test]

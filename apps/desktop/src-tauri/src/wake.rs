@@ -35,8 +35,8 @@ const STDERR_LINES: usize = 5;
 
 type Wake = Shared<BoxFuture<'static, Result<(), String>>>;
 
-/// Wakes in flight in this process, by machine id.
-static WAKES: LazyLock<Mutex<HashMap<String, Wake>>> = LazyLock::new(Default::default);
+/// Wakes in flight in this process, by machine id, with when each gives up.
+static WAKES: LazyLock<Mutex<HashMap<String, (Wake, Instant)>>> = LazyLock::new(Default::default);
 
 /// Machines this process is waking.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -149,29 +149,30 @@ pub enum Answer {
     Refused(String),
 }
 
-/// Before a session starts on machine `id`: up answers at once, a refusal
-/// fails with its own words, and down runs the wake `command` and waits
-/// for it to answer, all within [`BUDGET`]. A call while one runs for `id`
-/// shares it, in this process and across the Mac's app and server.
-pub async fn wake<F, Fut>(id: &str, name: &str, command: &str, answers: F) -> Result<(), String>
+/// Before a session starts on machine `id`, all by `deadline`: up answers at
+/// once, a refusal fails with its own words, and down runs the wake `command`
+/// and waits for it to answer. A call while one runs for `id` shares it, in
+/// this process and across the Mac's app and server. Callers pass `now +`
+/// [`BUDGET`], less whatever they already spent of it.
+pub async fn wake<F, Fut>(id: &str, name: &str, command: &str, deadline: Instant, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
 {
     let shared = crate::store::config_dir().await.ok();
-    wake_in(id, name, command, BUDGET, shared, answers).await
+    wake_in(id, name, command, deadline, shared, answers).await
 }
 
 /// [`wake`], with its lock and record kept in `shared`.
-async fn wake_in<F, Fut>(id: &str, name: &str, command: &str, budget: Duration, shared: Option<PathBuf>, answers: F) -> Result<(), String>
+async fn wake_in<F, Fut>(id: &str, name: &str, command: &str, deadline: Instant, shared: Option<PathBuf>, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
 {
-    let wake = {
+    let (wake, ends) = {
         let mut wakes = lock(&WAKES);
         match wakes.get(id) {
-            Some(wake) => wake.clone(),
+            Some(running) => running.clone(),
             None => {
                 // Registered, and its start taken, before the machine is
                 // asked anything: another process's wake that ends while
@@ -179,24 +180,33 @@ where
                 let started = now_ms();
                 // Spawned, so a caller giving up never stops it halfway with
                 // the machine marked waking and the command killed.
-                let job = tokio::spawn(run(id.to_string(), name.to_string(), command.to_string(), budget, started, shared, answers));
+                let job = tokio::spawn(run(id.to_string(), name.to_string(), command.to_string(), deadline, started, shared, answers));
                 let wake = async move { job.await.unwrap_or_else(|e| Err(format!("the wake stopped: {e}"))) }.boxed().shared();
-                wakes.insert(id.to_string(), wake.clone());
-                wake
+                wakes.insert(id.to_string(), (wake.clone(), deadline));
+                (wake, deadline)
             }
         }
     };
-    wake.await
+    if deadline >= ends {
+        // The wake's own deadline ends it, with words saying why.
+        return wake.await;
+    }
+    tokio::time::timeout_at(deadline, wake).await.unwrap_or_else(|_| Err(format!("{name} was still waking when this start ran out of time.")))
 }
 
-async fn run<F, Fut>(id: String, name: String, command: String, budget: Duration, started: u128, shared: Option<PathBuf>, answers: F) -> Result<(), String>
+/// What is left of the time to `deadline`, in whole seconds, for messages.
+fn seconds_to(deadline: Instant) -> u64 {
+    deadline.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64
+}
+
+async fn run<F, Fut>(id: String, name: String, command: String, deadline: Instant, started: u128, shared: Option<PathBuf>, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
 {
-    let deadline = Instant::now() + budget;
+    let seconds = seconds_to(deadline);
     let outcome = match tokio::time::timeout_at(deadline, answers()).await {
-        Err(_) => Err(format!("{name} did not answer within {} s.", budget.as_secs())),
+        Err(_) => Err(format!("{name} did not answer within {seconds} s.")),
         Ok(Answer::Up) => {
             clear_failure(&id);
             Ok(())
@@ -205,7 +215,7 @@ where
         Ok(Answer::Down) => {
             clear_failure(&id);
             mark(&id, true);
-            let outcome = attempt(&id, &name, &command, budget, deadline, started, shared, &answers).await;
+            let outcome = attempt(&id, &name, &command, seconds, deadline, started, shared, &answers).await;
             if let Err(error) = &outcome {
                 lock(&FAILED).insert(id.clone(), error.clone());
             }
@@ -226,7 +236,7 @@ async fn attempt<F, Fut>(
     id: &str,
     name: &str,
     command: &str,
-    budget: Duration,
+    seconds: u64,
     deadline: Instant,
     started: u128,
     shared: Option<PathBuf>,
@@ -236,7 +246,6 @@ where
     F: Fn() -> Fut + Sync,
     Fut: Future<Output = Answer>,
 {
-    let seconds = budget.as_secs();
     let late = || format!("{name} did not answer within {seconds} s of running its wake command `{command}`.");
     let (_held, record) = match &shared {
         Some(dir) => {
@@ -414,6 +423,10 @@ mod tests {
         Arc,
     };
 
+    fn within(budget: Duration) -> Instant {
+        Instant::now() + budget
+    }
+
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("carbon-wake-{name}-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -443,7 +456,7 @@ mod tests {
         let ran = dir.join("ran");
         let (asked, answers) = answers_after(3);
         let command = format!("echo woke >> '{}'", ran.display());
-        let woke = wake_in("ok", "boat", &command, Duration::from_secs(10), None, answers).await;
+        let woke = wake_in("ok", "boat", &command, within(Duration::from_secs(10)), None, answers).await;
         assert_eq!(woke, Ok(()));
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "woke\n");
         assert_eq!(asked.load(Ordering::SeqCst), 4);
@@ -458,14 +471,14 @@ mod tests {
         let ran = dir.join("ran");
         let command = format!("echo woke >> '{}'; sleep 0.3", ran.display());
         let (_, answers) = answers_after(2);
-        let first = wake_in("shared", "boat", &command, Duration::from_secs(10), None, answers);
+        let first = wake_in("shared", "boat", &command, within(Duration::from_secs(10)), None, answers);
         let joiners = (0..4).map(|_| {
             let command = command.clone();
             async move {
                 // Started once the first is already running.
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 assert!(is_waking("shared"));
-                wake_in("shared", "boat", &command, Duration::from_secs(10), None, || async {
+                wake_in("shared", "boat", &command, within(Duration::from_secs(10)), None, || async {
                     if true {
                         panic!("only the first wake asks");
                     }
@@ -485,7 +498,7 @@ mod tests {
         let (asked, answers) = answers_after(1);
         // Stdout spelled so the command's own text does not contain it.
         let command = "printf 'sec%s' ret; for i in 1 2 3 4 5 6 7; do echo line $i >&2; done; exit 3";
-        let error = wake_in("fails", "boat", command, Duration::from_secs(10), None, answers).await.unwrap_err();
+        let error = wake_in("fails", "boat", command, within(Duration::from_secs(10)), None, answers).await.unwrap_err();
         assert!(error.contains("exited with code 3"), "{error}");
         assert!(error.contains("boat") && error.contains(command), "{error}");
         assert!(error.contains("line 7") && error.contains("line 3") && !error.contains("line 2"), "the last five lines: {error}");
@@ -498,13 +511,13 @@ mod tests {
     #[tokio::test]
     async fn a_server_that_never_answers_times_out() {
         let (_, answers) = answers_after(usize::MAX);
-        let error = wake_in("late", "boat", "true", Duration::from_millis(300), None, answers).await.unwrap_err();
+        let error = wake_in("late", "boat", "true", within(Duration::from_millis(300)), None, answers).await.unwrap_err();
         assert!(error.contains("boat did not answer within") && error.contains("`true`"), "{error}");
         assert!(!is_waking("late"));
         assert_eq!(failure("late"), Some(error.clone()));
         // The next start begins clean, and a connect clears it too.
         let (_, answers) = answers_after(1);
-        wake_in("late", "boat", "true", Duration::from_secs(5), None, answers).await.unwrap();
+        wake_in("late", "boat", "true", within(Duration::from_secs(5)), None, answers).await.unwrap();
         assert_eq!(failure("late"), None);
         lock(&FAILED).insert("late".into(), "old".into());
         clear_failure("late");
@@ -516,7 +529,7 @@ mod tests {
     #[tokio::test]
     async fn a_command_still_running_at_the_deadline_is_stopped() {
         let (_, answers) = answers_after(usize::MAX);
-        let error = wake_in("hung", "boat", "sleep 30", Duration::from_millis(300), None, answers).await.unwrap_err();
+        let error = wake_in("hung", "boat", "sleep 30", within(Duration::from_millis(300)), None, answers).await.unwrap_err();
         assert!(error.contains("still running"), "{error}");
     }
 
@@ -527,7 +540,7 @@ mod tests {
         let pid_file = dir.join("pid");
         let command = format!("sleep 60 & echo $! > '{}'; wait", pid_file.display());
         let (_, answers) = answers_after(usize::MAX);
-        let error = wake_in("group", "boat", &command, Duration::from_millis(1500), None, answers).await.unwrap_err();
+        let error = wake_in("group", "boat", &command, within(Duration::from_millis(1500)), None, answers).await.unwrap_err();
         assert!(error.contains("still running"), "{error}");
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         let mut gone = false;
@@ -551,7 +564,7 @@ mod tests {
         let pid_file = dir.join("pid");
         let command = format!("nohup sleep 5 > /dev/null 2>&1 & echo $! > '{}'", pid_file.display());
         let (_, answers) = answers_after(1);
-        wake_in("kept", "boat", &command, Duration::from_secs(10), None, answers).await.unwrap();
+        wake_in("kept", "boat", &command, within(Duration::from_secs(10)), None, answers).await.unwrap();
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
         // SAFETY: signal 0 asks; SIGKILL tidies the sleep this test started.
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0, "still running");
@@ -580,7 +593,7 @@ mod tests {
             drop(held);
         });
         let started = Instant::now();
-        let error = wake_in("budget", "boat", "true", Duration::from_millis(400), Some(dir.clone()), slow).await.unwrap_err();
+        let error = wake_in("budget", "boat", "true", within(Duration::from_millis(400)), Some(dir.clone()), slow).await.unwrap_err();
         assert!(error.contains("did not answer within"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         release.await.unwrap();
@@ -626,7 +639,7 @@ mod tests {
         let ran = dir.join("ran");
         let command = format!("echo ran >> '{}'", ran.display());
         let refused = || async { Answer::Refused("boat: the server refused: wrong token".into()) };
-        let error = wake_in("refused", "boat", &command, Duration::from_secs(10), None, refused).await.unwrap_err();
+        let error = wake_in("refused", "boat", &command, within(Duration::from_secs(10)), None, refused).await.unwrap_err();
         assert_eq!(error, "boat: the server refused: wrong token");
         assert!(!ran.exists(), "the command never ran");
         assert!(!is_waking("refused"));
@@ -641,14 +654,40 @@ mod tests {
             async move { if n == 0 { Answer::Down } else { Answer::Refused("boat: the server refused: wrong token".into()) } }
         };
         let started = Instant::now();
-        let error = wake_in("refused-late", "boat", "true", Duration::from_secs(30), None, then_refused).await.unwrap_err();
+        let error = wake_in("refused-late", "boat", "true", within(Duration::from_secs(30)), None, then_refused).await.unwrap_err();
         assert!(error.contains("wrong token") && started.elapsed() < Duration::from_secs(5), "{error}");
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Nothing outlasts the deadline: not a slow first answer, and not a
+    /// start joining a wake that has longer than it has.
+    #[tokio::test]
+    async fn a_short_budget_never_answers_late() {
+        let slow_up = || async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Answer::Up
+        };
+        let started = Instant::now();
+        let error = wake_in("short", "boat", "true", within(Duration::from_millis(30)), None, slow_up).await.unwrap_err();
+        assert!(error.contains("did not answer within"), "{error}");
+        assert!(started.elapsed() < Duration::from_millis(150), "{:?}", started.elapsed());
+
+        let (_, answers) = answers_after(1);
+        let long = wake_in("short-shared", "boat", "sleep 0.4", within(Duration::from_secs(10)), None, answers);
+        let short = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let joined = Instant::now();
+            let error = wake_in("short-shared", "boat", "true", within(Duration::from_millis(30)), None, || async { Answer::Up }).await.unwrap_err();
+            (error, joined.elapsed())
+        };
+        let (long, (error, waited)) = tokio::join!(long, short);
+        assert_eq!(long, Ok(()), "the wake itself goes on");
+        assert!(error.contains("ran out of time") && waited < Duration::from_millis(150), "{error} {waited:?}");
+    }
+
     #[tokio::test]
     async fn up_runs_nothing() {
-        let woke = wake_in("up", "boat", "exit 9", Duration::from_secs(5), None, || async { Answer::Up }).await;
+        let woke = wake_in("up", "boat", "exit 9", within(Duration::from_secs(5)), None, || async { Answer::Up }).await;
         assert_eq!(woke, Ok(()));
     }
 
@@ -663,7 +702,7 @@ mod tests {
         let dir = PathBuf::from(dir);
         let id = std::env::var("CARBON_WAKE_TEST_ID").unwrap_or_default();
         std::fs::write(dir.join("ready"), "").unwrap();
-        let outcome = wake_in(&id, "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
+        let outcome = wake_in(&id, "boat", &command, within(Duration::from_secs(30)), Some(dir.clone()), || async { Answer::Down }).await;
         std::fs::write(dir.join("child"), outcome.unwrap_err()).unwrap();
     }
 
@@ -711,7 +750,7 @@ mod tests {
                 Answer::Down
             }
         };
-        let here = wake_in("first", "boat", &command, Duration::from_secs(30), Some(dir.clone()), slow_down).await.unwrap_err();
+        let here = wake_in("first", "boat", &command, within(Duration::from_secs(30)), Some(dir.clone()), slow_down).await.unwrap_err();
         assert!(child.wait_with_output().await.unwrap().status.success());
         let there = std::fs::read_to_string(dir.join("child")).unwrap();
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n", "the command ran once");
@@ -727,7 +766,7 @@ mod tests {
         let ran = dir.join("ran");
         let command = format!("echo ran >> '{}'; sleep 2; echo not signed in >&2; exit 4", ran.display());
         let child = second_process(&dir, "two", &command).await;
-        let here = wake_in("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await.unwrap_err();
+        let here = wake_in("two", "boat", &command, within(Duration::from_secs(30)), Some(dir.clone()), || async { Answer::Down }).await.unwrap_err();
         assert!(child.wait_with_output().await.unwrap().status.success());
         let there = std::fs::read_to_string(dir.join("child")).unwrap();
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n", "the command ran once");
@@ -735,7 +774,7 @@ mod tests {
         assert_eq!(here, there, "one failure, both answers");
 
         // A start after that one ended is a new wake and runs it again.
-        let _ = wake_in("two", "boat", &command, Duration::from_secs(30), Some(dir.clone()), || async { Answer::Down }).await;
+        let _ = wake_in("two", "boat", &command, within(Duration::from_secs(30)), Some(dir.clone()), || async { Answer::Down }).await;
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\nran\n");
         std::fs::remove_dir_all(dir).ok();
     }
