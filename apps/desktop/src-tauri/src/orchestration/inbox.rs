@@ -168,7 +168,7 @@ async fn accept_at(
 ) -> Result<DeliverySummary> {
     let (path, lock) = receipts::locked_path(root, &receipt.operation_id).await?;
     if tokio::fs::try_exists(deleted_path(root, &receipt.session_id)?).await? {
-        bail!("the recipient was deleted");
+        bail!(RECIPIENT_DELETED);
     }
     if let Some(existing) = read(&path, lock.clone()).await? {
         if existing.record.prompt != prompt
@@ -296,6 +296,15 @@ pub(crate) async fn delete_target(session_id: &str) -> Result<()> {
     let root = root().await?;
     let (_, lock) = receipts::locked_path(&root, &format!("delete:{session_id}")).await?;
     persist(&deleted_path(&root, session_id)?, b"deleted".to_vec(), lock).await
+}
+
+/// The refusal a deletion record gives, and only one does: another machine's
+/// push reads it as final.
+pub(crate) const RECIPIENT_DELETED: &str = "the recipient was deleted";
+
+/// Whether `session_id` was deleted here, as opposed to never living here.
+pub(crate) async fn target_deleted(session_id: &str) -> Result<bool> {
+    Ok(tokio::fs::try_exists(deleted_path(&root().await?, session_id)?).await?)
 }
 
 /// Skip unreadable records during scans without replacing their durable retry fences.

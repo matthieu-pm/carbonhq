@@ -21,6 +21,9 @@ pub(crate) mod receipts;
 pub(crate) mod inbox;
 #[path = "orchestration/tasks.rs"]
 pub(crate) mod tasks;
+#[cfg(any(feature = "serve", feature = "desktop"))]
+#[path = "orchestration/collect.rs"]
+mod collect;
 
 use crate::{
     drafts::{self, StoredDraft, DRAFTS_CHANGED},
@@ -174,6 +177,8 @@ pub async fn serve(app: Sink) -> Result<()> {
 
     tasks::start(app.clone()).await?;
     inbox::start(app.clone()).await?;
+    #[cfg(any(feature = "serve", feature = "desktop"))]
+    collect::start(app.clone());
 
     loop {
         let (stream, _) = match listener.accept().await {
@@ -331,8 +336,9 @@ fn session_named(request: &Request) -> Option<&str> {
     }
 }
 
-/// Requests about the machine they run on — its server list, its listener —
-/// which no other machine may make for it.
+/// Requests about the machine they run on — its server list, its listener,
+/// which of its sessions a task reports to — which no other machine may make
+/// for it.
 fn this_machine_only(request: &Request) -> bool {
     matches!(
         request,
@@ -344,6 +350,7 @@ fn this_machine_only(request: &Request) -> bool {
             | Request::SetServerOn(_)
             | Request::SetServerWake(_)
             | Request::SetRemoteAccess(_)
+            | Request::Task(carbon_proto::TaskRequest::Adopt { .. })
     )
 }
 
@@ -359,6 +366,9 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
         return elsewhere::list_everywhere(list).await;
     }
     let key = request_id(&request).map(str::to_owned);
+    // Before anything leaves, so a reply lost on the way back still leaves
+    // the delegation for its result to be pulled by.
+    let bound = collect::bind(machine, &request).await?;
     let result = async {
         // Before the receipt probe, which needs the machine answering too.
         if matches!(request, Request::CreateSession(_) | Request::StartDraft(_)) {
@@ -376,12 +386,47 @@ async fn on_machine(machine: &str, request: Request) -> Result<Response> {
         }
         elsewhere::forward(machine, &elsewhere::prepare(request).await?).await
     }.await;
+    if let Ok(response) = &result {
+        collect::note(machine, bound.as_ref(), response).await;
+    }
     result.map_err(|error: anyhow::Error| {
         match key {
             Some(key) => anyhow::anyhow!("{error:#}. No receipt was received for request {key:?}; retry only with the same --request-id and unchanged arguments. Inspect the target before using a new ID."),
             None => error,
         }
     })
+}
+
+/// The machine holding `session`, for a task's push to its parent.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn locate(session: &str) -> Option<String> {
+    elsewhere::locate(session).await
+}
+
+/// Whether a machine this one reaches says it deleted `session`, from its own
+/// deletion record. A machine from before `session_deleted` says nothing.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn deleted_elsewhere(session: &str) -> bool {
+    let list: Vec<_> = crate::machines::load().await.into_iter().filter(|m| !m.off).collect();
+    let asks = list.iter().map(|m| async move {
+        let answer = tokio::time::timeout(
+            crate::machines::SWEEP,
+            crate::machines::call(m, "session_deleted", serde_json::json!({ "sessionId": session })),
+        )
+        .await;
+        matches!(answer, Ok(Ok(serde_json::Value::Bool(true))))
+    });
+    futures_util::future::join_all(asks).await.into_iter().any(|deleted| deleted)
+}
+
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn adopt(task_id: &str, machine: &str, session: &str, request_id: Option<&str>) -> Result<Response> {
+    collect::adopt(task_id, machine, session, request_id).await
+}
+
+#[cfg(not(any(feature = "serve", feature = "desktop")))]
+async fn adopt(_task_id: &str, _machine: &str, _session: &str, _request_id: Option<&str>) -> Result<Response> {
+    bail!("this build reaches no other machines")
 }
 
 /// A build with no serve wire has no client half to reach one with.
@@ -549,7 +594,7 @@ mod elsewhere {
             .collect();
         let asks = list.iter().map(|m| async move {
             let row = tokio::time::timeout(
-                machines::SWEEP,
+                crate::machines::SWEEP,
                 machines::call(m, "session_index_item", json!({ "sessionId": id })),
             )
             .await;
@@ -711,6 +756,13 @@ mod elsewhere {
     }
 }
 
+/// The forward a push of `request` to another machine sends, for a parent's
+/// server that pulls a task completion instead of receiving it.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+pub(crate) async fn prepare_forward(request: Request) -> Result<Forward> {
+    elsewhere::prepare(request).await
+}
+
 /// Receipt wrapping must not hide the remote machine from a created session's display.
 fn mark_machine(response: &mut Response, machine: &str) {
     match response {
@@ -837,6 +889,9 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
                 RecoveryRequest::Retry { session_id, id } => crate::recovery::recover_work(session_id, id, crate::recovery::RecoveryAction::Retry, app.clone()).await?,
             };
             Ok(Response::Recovery { value })
+        }
+        Request::Task(carbon_proto::TaskRequest::Adopt { task_id, machine, session_id, request_id }) => {
+            adopt(&task_id, &machine, &session_id, request_id.as_deref()).await
         }
         Request::Task(request) => tasks::request(request).await,
         Request::DeliveryStatus(reference) => inbox::status(reference, false).await,
@@ -2017,9 +2072,12 @@ async fn send_message(
         bail!("a message needs some text");
     }
 
-    let target = store::get_session_index_item(&send.session_id)
-        .await?
-        .with_context(|| format!("no session {}", send.session_id))?;
+    let Some(target) = store::get_session_index_item(&send.session_id).await? else {
+        if inbox::target_deleted(&send.session_id).await? {
+            bail!(inbox::RECIPIENT_DELETED);
+        }
+        bail!("no session {}", send.session_id);
+    };
 
     if target.session_id == send.from_session_id.clone().unwrap_or_default() {
         bail!("a session cannot send a message to itself");

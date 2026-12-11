@@ -44,6 +44,16 @@ struct Record {
     suppress_delivery: bool,
     stop_pending: bool,
     clear_pending: bool,
+    /// Undeliverable for good: the parent's server holds a record that the
+    /// parent session was deleted, so neither push nor pull offers it again.
+    /// The result itself stays readable. Kept apart from `delivery_error`,
+    /// which an older build also wrote for a parent it merely could not reach.
+    #[serde(default)]
+    delivery_refused: bool,
+    /// The parent's server answered the push with a refusal it recorded, which
+    /// replays to every retry, so the push stops; the parent may still pull.
+    #[serde(default)]
+    push_refused: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -233,7 +243,9 @@ pub(super) async fn register(
         questions: vec![],
         completion_delivery: None,
         delivery_error: None,
+        completion_pending: None,
         completion_acknowledged: false,
+        request_id: Some(receipt.request_id.clone()),
     };
     if options.awaited {
         let parent = locked
@@ -282,6 +294,8 @@ pub(super) async fn register(
             suppress_delivery: false,
             stop_pending: false,
             clear_pending: false,
+            delivery_refused: false,
+            push_refused: false,
         },
     );
     locked.save().await?;
@@ -928,7 +942,7 @@ async fn tick(app: &Sink, recovering: bool) -> Result<()> {
         }
     }
     schedule_cancellations(records, app);
-    deliver_results(app).await
+    deliver_results().await
 }
 
 /// A stalled child must not prevent other tasks from publishing or recovering.
@@ -1001,8 +1015,30 @@ async fn git_head(cwd: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// How long a push to a parent this server could not reach waits before it
+/// is tried again. The parent's server pulls meanwhile, so this only bounds
+/// how often a dead route is walked.
+const PUSH_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What a task waiting on the parent's pull shows in place of an error.
+const PENDING_PULL: &str = "waiting for the parent's server to collect it: this server cannot reach the parent's, which pulls completions from the machines it connects to";
+
+/// Pushes held back after a failed push to an unreachable parent, by task.
+static PUSH_HELD: std::sync::LazyLock<Mutex<HashMap<String, tokio::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A published result still owed to its parent, by push or by pull.
+fn owed(registry: &Registry, record: &Record) -> bool {
+    record.summary.result.is_some()
+        && !record.suppress_delivery
+        && !record.clear_pending
+        && !record.delivery_refused
+        && record.summary.completion_delivery.is_none()
+        && !pending_descendants(registry, &record.summary.task_id)
+}
+
 /// Completion acceptance for a slow parent runs independently of task replay.
-async fn deliver_results(app: &Sink) -> Result<()> {
+async fn deliver_results() -> Result<()> {
     static WORKERS: std::sync::LazyLock<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>> =
         std::sync::LazyLock::new(Default::default);
     let locked = Locked::load().await?;
@@ -1010,27 +1046,26 @@ async fn deliver_results(app: &Sink) -> Result<()> {
         .registry
         .tasks
         .values()
-        .filter(|r| {
-            r.summary.result.is_some()
-                && !r.suppress_delivery
-                && !r.clear_pending
-                && r.summary.completion_delivery.is_none()
-                && !pending_descendants(&locked.registry, &r.summary.task_id)
-        })
+        .filter(|r| owed(&locked.registry, r) && !r.push_refused)
         .cloned()
         .collect::<Vec<_>>();
     drop(locked);
+    let now = tokio::time::Instant::now();
+    let held = {
+        let mut held = PUSH_HELD.lock().unwrap();
+        held.retain(|_, until| *until > now);
+        held.keys().cloned().collect::<HashSet<_>>()
+    };
     let mut workers = WORKERS.lock().unwrap();
     workers.retain(|_, worker| !worker.is_finished());
     for record in records {
-        if workers.contains_key(&record.summary.task_id) {
+        if workers.contains_key(&record.summary.task_id) || held.contains(&record.summary.task_id) {
             continue;
         }
-        let app = app.clone();
         workers.insert(
             record.summary.task_id.clone(),
             tokio::spawn(async move {
-                if let Err(error) = deliver_one(record, app).await {
+                if let Err(error) = deliver_one(record).await {
                     eprintln!("[task completion err] {error:#}");
                 }
             }),
@@ -1063,47 +1098,211 @@ fn pending_descendants(registry: &Registry, id: &str) -> bool {
     }
 }
 
-/// Reuse the reserved inbox identity even if a crash lost the acceptance metadata.
-async fn deliver_one(record: Record, app: Sink) -> Result<()> {
+/// The one message a completion travels as. Push and pull both send exactly
+/// this, so the parent's receipt for `wake_operation` takes whichever lands
+/// first and replays it to the other.
+fn completion_request(record: &Record) -> Result<SendMessage> {
     let prompt = format!("Delegated task {} completed. This is an immutable result; later child work has a separate identity.\n{}", record.summary.task_id, serde_json::to_string_pretty(&record.summary.result)?);
-    let result = async {
-            if let Some(existing) = inbox::find(&record.wake_operation).await? { return Ok(existing); }
-            if store::get_session_index_item(&record.summary.parent_session_id).await?.is_some() {
-                let sender = crate::events::MessageSender { session_id: record.summary.child_session_id.clone(), title: format!("Task {}", record.summary.task_id), machine: None };
-                let receipt = OperationReceipt { request_id: record.wake_operation.clone(), operation_id: record.wake_operation.clone(), session_id: record.summary.parent_session_id.clone(), worktree_name: None };
-                return manager().accept_inbox(&receipt, &super::attribute(&prompt, Some(&sender)), Some(sender)).await;
+    Ok(SendMessage {
+        task: None, durable: true, request_id: Some(record.wake_operation.clone()),
+        session_id: record.summary.parent_session_id.clone(), from_session_id: Some(record.summary.child_session_id.clone()), prompt,
+    })
+}
+
+/// Reuse the reserved inbox identity even if a crash lost the acceptance metadata.
+async fn deliver_one(record: Record) -> Result<()> {
+    let send = completion_request(&record)?;
+    let parent = record.summary.parent_session_id.clone();
+    let pushed = match inbox::find(&record.wake_operation).await? {
+        Some(existing) => Pushed::Delivered(existing),
+        // This server's own deletion record: final, and nobody else to ask.
+        None if inbox::target_deleted(&parent).await? => Pushed::Deleted,
+        None if store::get_session_index_item(&parent).await?.is_some() => {
+            let sender = crate::events::MessageSender { session_id: record.summary.child_session_id.clone(), title: format!("Task {}", record.summary.task_id), machine: None };
+            let receipt = OperationReceipt { request_id: record.wake_operation.clone(), operation_id: record.wake_operation.clone(), session_id: parent.clone(), worktree_name: None };
+            match manager().accept_inbox(&receipt, &super::attribute(&send.prompt, Some(&sender)), Some(sender)).await {
+                Ok(delivery) => Pushed::Delivered(delivery),
+                Err(error) => Pushed::Failed(format!("{error:#}")),
             }
-            let request = Request::SendMessage(SendMessage {
-                task: None, durable: true, request_id: Some(record.wake_operation.clone()),
-                session_id: record.summary.parent_session_id.clone(), from_session_id: Some(record.summary.child_session_id.clone()), prompt,
-            });
-            delivery_from(Box::pin(super::route(request, &app)).await?).context("completion delivery was not accepted; the parent server must be reachable from this server")
-        }.await;
+        }
+        None => push(send, &parent).await,
+    };
     let mut locked = Locked::load().await?;
     let task = locked
         .registry
         .tasks
         .get_mut(&record.summary.task_id)
         .unwrap();
-    match result {
-        Ok(delivery) => {
+    let before = serde_json::to_vec(task)?;
+    match pushed {
+        // A pull may have landed while this push was out; it named the same
+        // message, or the parent refused it for good.
+        _ if task.summary.completion_delivery.is_some() || task.delivery_refused => {}
+        Pushed::Delivered(delivery) => {
             task.summary.completion_delivery = Some(delivery);
             task.summary.delivery_error = None;
+            task.summary.completion_pending = None;
         }
-        Err(error) => {
-            task.summary.delivery_error = Some(format!("{error:#}"));
+        Pushed::Deleted => {
+            task.summary.delivery_error = Some(format!("undeliverable: {}", inbox::RECIPIENT_DELETED));
+            task.summary.completion_pending = None;
+            task.delivery_refused = true;
+        }
+        Pushed::Refused(why) => {
+            // Reached and refused, so neither unreachable nor worth retrying.
+            task.summary.delivery_error = None;
+            task.summary.completion_pending = Some(format!(
+                "the parent's server refused the push ({why}); waiting for it to collect the result instead"
+            ));
+            task.push_refused = true;
+        }
+        Pushed::Unreached => {
+            PUSH_HELD.lock().unwrap().insert(task.summary.task_id.clone(), tokio::time::Instant::now() + PUSH_RETRY);
+            // Also moves an unreachable-parent error an older build filed back to pending.
+            task.summary.delivery_error = None;
+            task.summary.completion_pending = Some(PENDING_PULL.into());
+        }
+        Pushed::Failed(error) => {
+            task.summary.delivery_error = Some(error);
         }
     }
-    locked.save().await?;
+    if before != serde_json::to_vec(task)? {
+        locked.save().await?;
+    }
     Ok(())
 }
 
-fn delivery_from(response: Response) -> Option<carbon_proto::DeliverySummary> {
-    match response {
-        Response::Recorded { response, .. } => delivery_from(*response),
-        Response::Delivery { delivery } => Some(delivery),
-        _ => None,
+/// What one push of a completion came to.
+#[derive(Debug)]
+enum Pushed {
+    Delivered(carbon_proto::DeliverySummary),
+    /// The parent's own server holds a record that the session was deleted.
+    Deleted,
+    /// The parent's server answered with a refusal its receipt keeps.
+    Refused(String),
+    /// No server holding the parent answered.
+    Unreached,
+    /// A parent on this server refused it.
+    Failed(String),
+}
+
+/// Pushes to the parent on another machine: the one holding it, else the one
+/// that says it deleted it. Only a reached server's answer is final; anything
+/// in between leaves the push to be tried again.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+async fn push(send: SendMessage, parent: &str) -> Pushed {
+    match super::locate(parent).await {
+        Some(machine) => match Box::pin(super::on_machine(&machine, Request::SendMessage(send))).await {
+            Ok(response) => pushed(response),
+            Err(_) => Pushed::Unreached,
+        },
+        None if super::deleted_elsewhere(parent).await => Pushed::Deleted,
+        None => Pushed::Unreached,
     }
+}
+
+#[cfg(not(any(feature = "serve", feature = "desktop")))]
+async fn push(_send: SendMessage, _parent: &str) -> Pushed {
+    Pushed::Unreached
+}
+
+/// Sorts a reached parent server's answer to a push.
+fn pushed(response: Response) -> Pushed {
+    match response {
+        Response::Recorded { response, .. } => match *response {
+            Response::Error { message } if message.contains(inbox::RECIPIENT_DELETED) => Pushed::Deleted,
+            Response::Error { message } => Pushed::Refused(message),
+            other => pushed(other),
+        },
+        Response::Delivery { delivery } => Pushed::Delivered(delivery),
+        // Unrecorded or uncertain: a retry may go another way.
+        _ => Pushed::Unreached,
+    }
+}
+
+/// The serve command `task_completions`: every result owed to a parent this
+/// server does not hold, as the forward a push would send, for the parent's
+/// server to answer itself. `open` is which of `asked` still owe one, so the
+/// asker can stop watching the rest. A result found undeliverable is left
+/// out; any other `delivery_error` is an older build's word for unreachable,
+/// and is offered.
+#[cfg(any(feature = "serve", feature = "desktop"))]
+pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value> {
+    let (owed_here, open) = {
+        let locked = Locked::load().await?;
+        let registry = &locked.registry;
+        let owed_here = registry
+            .tasks
+            .values()
+            .filter(|r| owed(registry, r))
+            .cloned()
+            .collect::<Vec<_>>();
+        let open = asked
+            .into_iter()
+            .filter(|id| {
+                registry.tasks.get(id).is_some_and(|r| {
+                    r.summary.completion_delivery.is_none()
+                        && !r.delivery_refused
+                        && !r.suppress_delivery
+                })
+            })
+            .collect::<Vec<_>>();
+        (owed_here, open)
+    };
+    let mut completions = Vec::new();
+    for record in owed_here {
+        if store::get_session_index_item(&record.summary.parent_session_id).await?.is_some() {
+            continue;
+        }
+        let forward = super::prepare_forward(Request::SendMessage(completion_request(&record)?)).await?;
+        completions.push(serde_json::json!({
+            "taskId": record.summary.task_id,
+            "requestId": record.summary.request_id,
+            "forward": forward,
+        }));
+    }
+    Ok(serde_json::json!({ "completions": completions, "open": open }))
+}
+
+/// The serve command `task_completion_delivered`: the parent's server took a
+/// pulled completion into its inbox, or found its parent session deleted. Only then is it
+/// marked delivered here, so a lost answer means one more pull, never none.
+pub(crate) async fn collected(
+    task_id: &str,
+    delivery: Option<carbon_proto::DeliverySummary>,
+    error: Option<String>,
+) -> Result<()> {
+    let mut locked = Locked::load().await?;
+    let record = locked
+        .registry
+        .tasks
+        .get_mut(task_id)
+        .context("no task with that ID on this server")?;
+    if record.summary.result.is_none() {
+        bail!("that task has published no result");
+    }
+    if record.summary.completion_delivery.is_some() {
+        return Ok(());
+    }
+    match (delivery, error) {
+        (Some(delivery), _) => {
+            if delivery.request_id != record.wake_operation
+                || delivery.session_id != record.summary.parent_session_id
+            {
+                bail!("that delivery belongs to another message");
+            }
+            record.summary.completion_delivery = Some(delivery);
+            record.summary.delivery_error = None;
+        }
+        (None, Some(error)) => {
+            record.summary.delivery_error =
+                Some(format!("undeliverable: {error}"));
+            record.delivery_refused = true;
+        }
+        (None, None) => bail!("a collected completion needs a delivery or an error"),
+    }
+    record.summary.completion_pending = None;
+    locked.save().await
 }
 
 #[cfg(test)]
@@ -1128,7 +1327,9 @@ mod tests {
                 questions: vec![],
                 completion_delivery: None,
                 delivery_error: None,
+                completion_pending: None,
                 completion_acknowledged: false,
+                request_id: None,
             },
             create: false,
             opening_event: None,
@@ -1150,11 +1351,36 @@ mod tests {
             suppress_delivery: false,
             stop_pending: false,
             clear_pending: false,
+            delivery_refused: false,
+            push_refused: false,
         }
     }
 
     fn event(payload: AgentEventPayload) -> AgentEvent {
         AgentEvent::mint("child".into(), Harness::Pi, 0, None, None, payload)
+    }
+
+    #[test]
+    fn a_reached_parent_refusing_is_not_unreachable() {
+        let receipt = OperationReceipt {
+            request_id: "task-result-t1".into(),
+            operation_id: "op".into(),
+            session_id: "parent".into(),
+            worktree_name: None,
+        };
+        let recorded = |response| Response::Recorded { receipt: receipt.clone(), response: Box::new(response) };
+        assert!(matches!(pushed(recorded(Response::error(inbox::RECIPIENT_DELETED))), Pushed::Deleted));
+        assert!(matches!(pushed(recorded(Response::error("the inbox is full"))), Pushed::Refused(why) if why == "the inbox is full"));
+        // "no session" is what a parent says of a session it never held, too.
+        assert!(matches!(pushed(recorded(Response::error("no session parent"))), Pushed::Refused(_)));
+        // Not recorded, so a retry may be answered differently.
+        assert!(matches!(pushed(Response::error("the inbox is full")), Pushed::Unreached));
+        let delivery: carbon_proto::DeliverySummary = serde_json::from_value(serde_json::json!({
+            "messageId": "m", "requestId": "task-result-t1", "sessionId": "parent",
+            "fromSessionId": "child", "state": "accepted", "acceptedAt": "now",
+        }))
+        .unwrap();
+        assert!(matches!(pushed(recorded(Response::Delivery { delivery })), Pushed::Delivered(_)));
     }
 
     #[test]

@@ -339,6 +339,10 @@ impl Connection {
         Ok(Self { socket, name: saved.name.clone(), id: 0 })
     }
 
+    pub(crate) async fn close(mut self) {
+        self.socket.close(None).await.ok();
+    }
+
     /// Request ids stay distinct even if a timed-out reply arrives on the next call.
     pub(crate) async fn call(&mut self, cmd: &str, args: Value) -> Result<Value, String> {
         self.id += 1;

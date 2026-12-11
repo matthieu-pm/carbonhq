@@ -1624,6 +1624,14 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
             crate::fork_session(&session_id, &fork_id, worktree).await;
         link_session_canvas(session_id: String, path: String) => crate::session_canvases::link_open_file(session_id, path, &sink).await;
         session_index_item(session_id: String) => crate::session_index_item(&session_id).await;
+        // A parent's server collecting task results it cannot be pushed.
+        task_completions(task_ids: Option<Vec<String>>) =>
+            crate::orchestration::tasks::completions(task_ids.unwrap_or_default()).await.map_err(crate::Fail::from);
+        task_completion_delivered(task_id: String, delivery: Option<carbon_proto::DeliverySummary>, error: Option<String>) =>
+            crate::orchestration::tasks::collected(&task_id, delivery, error).await.map_err(crate::Fail::from);
+        // A task's push asking whether its parent session was deleted here.
+        session_deleted(session_id: String) =>
+            crate::orchestration::inbox::target_deleted(&session_id).await.map_err(crate::Fail::from);
         worktree_disposition(session_id: String) => crate::worktree_disposition(&session_id).await;
         remove_session_worktree(session_id: String) => crate::remove_session_worktree(&session_id).await;
         detach_session(session_id: String) => store::detach_session(&session_id).await;

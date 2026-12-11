@@ -56,7 +56,18 @@ for line in sys.stdin:
     with (home / 'received.jsonl').open('a') as file:
         file.write(json.dumps(dict(id=id, text=text)) + '\n')
     emit(dict(type='system', subtype='init', session_id=id, cwd=os.getcwd(), tools=[], mcp_servers=[], model='sonnet', permissionMode='plan', slash_commands=[], claude_code_version='2.1.322', agents=[], fast_mode_state='off'))
-    if 'TASK_HOLD' in text and 'Delegated task ' not in text:
+    if 'TASK_ASK ' in text:
+        # Sends the rest of the prompt over the socket from this process, as
+        # `carbon` run inside the session does, and keeps the answer.
+        import socket
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.connect(str(home / 'carbon.sock'))
+            conn.sendall(text.split('TASK_ASK ', 1)[1].encode() + b'\n')
+            answer = conn.makefile().readline()
+        with (home / f'asked-{id}.jsonl').open('a') as file:
+            file.write(answer)
+        result()
+    elif 'TASK_HOLD' in text and 'Delegated task ' not in text:
         threading.Thread(target=release, daemon=True).start()
     elif 'TASK_QUESTION' in text:
         emit(dict(type='control_request', request_id='question-' + id, request=dict(subtype='can_use_tool', tool_name='AskUserQuestion', input=dict(questions=[dict(question='Which target?', header='Target', options=[dict(label='Local', description='Use local data'), dict(label='Preview', description='Use preview data')], multiSelect=False)]), requires_user_interaction=True, tool_use_id='ask-' + id)))

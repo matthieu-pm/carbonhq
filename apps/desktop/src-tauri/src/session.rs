@@ -1690,7 +1690,7 @@ impl SessionManager {
         let session_id = dispatch.session_id().to_owned();
         let _slot = self.slot(&session_id).await.lock_owned().await;
         get_session_index_item(&session_id).await?.context("the recipient no longer exists")?;
-        if dispatch.target_deleted().await? { bail!("the recipient was deleted"); }
+        if dispatch.target_deleted().await? { bail!(crate::orchestration::inbox::RECIPIENT_DELETED); }
         let _fence = crate::orchestration::tasks::acceptance(&session_id, dispatch.message_id()).await?;
         dispatch.retry().await
     }

@@ -18,7 +18,7 @@
 
 **The protocol version is checked before the request is even looked at**, and the refusal **names which half is behind** — `envelope.v < OLDEST_SPOKEN` means the CLI is behind, say `carbon update`; `>` means the app is behind, say update the app. Naming the wrong half is worse than naming neither, since only one cure is runnable from an agent. **The envelope must still parse at a version the app no longer speaks** — the check is a layer *above* parse, or a v1 line answers "could not parse the request" where it should answer "run `carbon update`". Both pinned by test.
 
-**Bump rule: bump when the default the old side falls back to is undetectable.** An old app ignoring `model` runs on its own default, which the caller can see and judge; an old app ignoring `from` starts the worktree at `origin/<default>` and answers *identically to success*, so a session spawned to review unpushed work reviews none of it and reports everything fine. Wrong work that looks like right work is what earns a bump. Currently **v36**: v2 = `from`, v3 = `issues` and `LinkIssues`, v4 = `LinkIssues.identifiers` → `issues` (renamed, not extended, so two shapes cannot be confused), v5 = `Browser`, v6 = `fast` — an old app ignores it and runs at ordinary speed, which answers identically to success since nothing in the transcript says which tier served the turn, v7 = the `carbon draft` requests, which an older app reads as a broken CLI rather than as an app to update, v8 = `carbon share`, for the same reason, v9 = the server list (now `carbon machine`), v10 = the session verbs, `share ls` across sessions, and `from` renamed `base` — a create or draft naming a base goes out as v10 and nothing else does, since an older app ignores `base` and starts at `origin/<default>`, v11 = `set_remote_access`, v12 = `on_machine`, since an app that ignored the machine would run the request on the Mac, v13 = `write_issue` — `carbon issue comment` and `carbon issue status`, which an older app cannot parse, so the refusal names the app rather than saying the request could not be parsed, v14 = the `carbon pages` requests, for the same reason; v15 = one-use secret requests; v16 = keyed session create/send, since ignoring the key would repeat work silently; v17 was used for managed preview commands; v18 = durable agent messages and delivery status/cancellation; v19 = opt-in delegated tasks and immutable results; v20 = capability discovery and JSON creation receipts; v21 = explicit work recovery and deduplicated continuation; v22–v29 = Spaces decks and the Canvas verbs, listed beside `PROTOCOL_VERSION`; v30 = `carbon automation`, whose schedule crosses as the text typed so the server keeps the one parser. v31 = Canvas code round trips: `layer html --replace` and JSX, since an older server ignores `replace` and appends a copy, which answers like success. v32 = `canvas rename`, which an older app cannot parse. v33 = `carbon video save`, for the same reason. v34 = `carbon board`: posts, replies, reads and tasks on the server's Carbon Board, which an older app cannot parse. v35 = files on `carbon board` posts, since an older server would post the words alone and answer success; a post with no file still goes out as v34. v36 = `carbon board channels`, `archive`, `restore` and `delete`, which an older app cannot parse. See [secrets.md](secrets.md) for the value-submission boundary. `OnMachine` stamps v12, or the inner request's version when that is newer, so a write sent with `--machine` is refused the same way. **The app answers every version from `OLDEST_SPOKEN` up to its own, and the CLI stamps each request with the oldest version that carries it whole** (`Request::version`), so a bump breaks only the requests that need it — a v7 CLI runs everything but `carbon draft` against a v6 app, and that one is refused naming the app. `OLDEST_SPOKEN` moves only for a rename, never for an addition.
+**Bump rule: bump when the default the old side falls back to is undetectable.** An old app ignoring `model` runs on its own default, which the caller can see and judge; an old app ignoring `from` starts the worktree at `origin/<default>` and answers *identically to success*, so a session spawned to review unpushed work reviews none of it and reports everything fine. Wrong work that looks like right work is what earns a bump. Currently **v38**: v2 = `from`, v3 = `issues` and `LinkIssues`, v4 = `LinkIssues.identifiers` → `issues` (renamed, not extended, so two shapes cannot be confused), v5 = `Browser`, v6 = `fast` — an old app ignores it and runs at ordinary speed, which answers identically to success since nothing in the transcript says which tier served the turn, v7 = the `carbon draft` requests, which an older app reads as a broken CLI rather than as an app to update, v8 = `carbon share`, for the same reason, v9 = the server list (now `carbon machine`), v10 = the session verbs, `share ls` across sessions, and `from` renamed `base` — a create or draft naming a base goes out as v10 and nothing else does, since an older app ignores `base` and starts at `origin/<default>`, v11 = `set_remote_access`, v12 = `on_machine`, since an app that ignored the machine would run the request on the Mac, v13 = `write_issue` — `carbon issue comment` and `carbon issue status`, which an older app cannot parse, so the refusal names the app rather than saying the request could not be parsed, v14 = the `carbon pages` requests, for the same reason; v15 = one-use secret requests; v16 = keyed session create/send, since ignoring the key would repeat work silently; v17 was used for managed preview commands; v18 = durable agent messages and delivery status/cancellation; v19 = opt-in delegated tasks and immutable results; v20 = capability discovery and JSON creation receipts; v21 = explicit work recovery and deduplicated continuation; v22–v29 = Spaces decks and the Canvas verbs, listed beside `PROTOCOL_VERSION`; v30 = `carbon automation`, whose schedule crosses as the text typed so the server keeps the one parser. v31 = Canvas code round trips: `layer html --replace` and JSX, since an older server ignores `replace` and appends a copy, which answers like success. v32 = `canvas rename`, which an older app cannot parse. v33 = `carbon video save`, for the same reason. v34 = `carbon board`: posts, replies, reads and tasks on the server's Carbon Board, which an older app cannot parse. v35 = files on `carbon board` posts, since an older server would post the words alone and answer success; a post with no file still goes out as v34. v36 = `carbon board channels`, `archive`, `restore` and `delete`, which an older app cannot parse. v37 = a machine's wake command, `set_server_wake` and `wake` on `add_server`: a v36 app saves the machine without it and answers success, so only an add carrying one needs v37. v38 = `carbon task adopt`, which an older app cannot parse. See [secrets.md](secrets.md) for the value-submission boundary. `OnMachine` stamps v12, or the inner request's version when that is newer, so a write sent with `--machine` is refused the same way. **The app answers every version from `OLDEST_SPOKEN` up to its own, and the CLI stamps each request with the oldest version that carries it whole** (`Request::version`), so a bump breaks only the requests that need it — a v7 CLI runs everything but `carbon draft` against a v6 app, and that one is refused naming the app. `OLDEST_SPOKEN` moves only for a rename, never for an addition.
 
 
 ## The socket
@@ -153,11 +153,76 @@ Completion uses one reserved inbox identity per task, independent of wake waves.
 The task result is immutable; delivery and acknowledgment are separate mutable
 metadata. `completionAcknowledged` means the local parent's log contains the
 wake followed by a main-thread completion, not proof the model understood it.
-Remote completion uses a stable keyed relay where a reverse connection exists;
-remote parent consumption is not mirrored back, and cross-server awaited edges
-are refused rather than silently ignored. Task reads use their owning server,
-with `--machine` when needed. No app/serve command, normalized event, or iOS
-Codable shape changed; this is an additive CLI protocol change.
+Remote completion travels in either direction (#418). Where the child's server
+reaches the parent's, it pushes: a keyed relay of one `SendMessage` with
+`requestId` `task-result-<task id>`. Where it cannot, which is a sandbox behind a
+tunnel, the parent's server pulls ([`collect.rs`](../src-tauri/src/orchestration/collect.rs)).
+A machine pulled from holds no token for the parent's server, so a pull may
+never deliver more than a push would need one for. **Every task delegation to
+another machine is bound before it is sent**: `on_machine` writes the machine,
+the parent session and the request id to `<home>/delegated-tasks/remote.json`,
+and refuses to send one it could not record. The machine's answer fills in the
+task id; a reply lost on the way back leaves the request id, which the child's
+record also keeps and hands back beside each completion. A pulled completion is
+taken only where a binding names that machine, that parent session, and either
+that task id or, while no task id is known, that request id, which then claims
+it so no second task can. Anything else is refused and logged, never delivered
+and never acknowledged. Only machines holding a binding are asked, every 10s; a
+binding goes once its task is settled, when its machine leaves the list, or
+after a week with no task id. **A delegation an older build sent has no binding, and
+`carbon task adopt` is its way in.** Nothing on the parent records one: a
+version 1 watch keyed a task to a machine with no parent session, and wrote an
+entry for any task reply, `task status` reads included; the parent's task
+registry holds only tasks it runs. So such a watch is dropped unread, and the
+session that delegated runs `carbon --machine <name> task adopt <task-id>
+[--request-id <id>]`. The parent's server asks that machine for the task
+(`TaskRequest::Adopt`, v38, answered on this machine alone and refused when
+forwarded). The caller must be verified as the session it names
+(`peer::verified_session`: the kernel shows it running under that session's
+agent), so a `CARBON_SESSION_ID` set by hand or claimed from inside another
+session is refused. It binds only where the machine's record names the calling
+session as the parent and, where it keeps one, the same request id
+(`TaskSummary.requestId`, kept since this change; the CLI printed it as
+`Request <id>: …` at delegation). One session can therefore never adopt another
+one's task. A task already delivered is answered and not bound. The pull still
+needs the child to answer `task_completions`, so a child from before this change
+has to be updated first. The serve command `task_completions` answers with the exact
+forward the push would send, and the parent answers it through
+`answer_forward`, so push and pull meet on one receipt and one inbox message. Only a task's own completion shape is taken:
+durable, untracked, keyed on that task. The push needs no binding: a machine
+that can push holds a token for the parent's full `orchestrate`, which already
+lets it message any session there. `task_completion_delivered` then marks
+it delivered on the child's server, only after the parent's inbox accepted it;
+a lost reply means one more pull, which replays the receipt. Only the parent's
+own deletion record (`inbox::delete_target`, written before the index row goes)
+makes a result undeliverable: it is sent back as `deliveryError` and marks the
+record `delivery_refused`, which neither push nor pull offers again, while the
+result stays readable in `task status`. Anything short of that leaves it
+pending: an unreachable machine, a failed lookup, a session missing with no
+deletion record, an unbound completion, and a refusal the parent's receipt
+recorded, since that records transient failures too. Any other `deliveryError` is an older build's word for an
+unreachable parent: it is still offered, and the next failed push turns it back
+into `completionPending`. Each machine's pull runs on its own, and a machine
+still answering the last round is skipped, so a silent one never holds back
+the rest.
+While the parent has not collected it, `task status` shows `completionPending`,
+not `deliveryError`. **The push applies the same rule as the pull**
+(`Pushed` in `tasks.rs`). A parent this server itself deleted is answered by its
+own deletion record first, with nothing pushed or asked. Otherwise the push
+finds the server holding the parent session and
+sorts that server's answer: delivered; a refusal it recorded, which replays to
+every retry, so the push stops (`push_refused`) and the result waits for a pull,
+pending with that refusal named rather than "cannot reach"; or the deletion
+refusal (`inbox::RECIPIENT_DELETED`, which only a deletion record produces, and
+which `send_message` now gives for a deleted session whose index row is gone).
+A deleted session no longer has a holder for `locate` to find, so the push then
+asks every machine it reaches `session_deleted`, and one that says so makes the
+result undeliverable as the pull would. Anything short of a reached server's
+answer, an unrecorded or uncertain one included, is "cannot reach", retried
+every 30s. Remote parent consumption
+is not mirrored back, and cross-server awaited edges are refused rather than
+silently ignored. Task reads use their owning server, with `--machine` when
+needed. `CARBON_TASK_PULL_MS` shortens the pull interval, for tests.
 
 Task cancellation durably fences the selected task and awaited descendants,
 clears their pending mail and composer follow-ups, and kills their active child
