@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
+    sync::{Arc, LazyLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -69,7 +70,7 @@ pub(super) struct Bound {
 }
 
 /// One writer per home, so a process lock is enough.
-static WATCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static WATCH: LazyLock<Arc<tokio::sync::Mutex<()>>> = LazyLock::new(Default::default);
 
 async fn watch_path() -> Result<std::path::PathBuf> {
     let dir = store::get_home_app_dir().await?.join("delegated-tasks");
@@ -83,14 +84,31 @@ async fn read_watch() -> Result<Watch> {
 }
 
 async fn edit_watch<T>(change: impl FnOnce(&mut Watch) -> (bool, T)) -> Result<T> {
-    let _guard = WATCH.lock().await;
-    let path = watch_path().await?;
+    edit_at(watch_path().await?, change, || {}).await
+}
+
+/// One read-change-write of the watch at `path`, `before_write` running just
+/// ahead of the write so a test can hold it there.
+async fn edit_at<T>(
+    path: std::path::PathBuf,
+    change: impl FnOnce(&mut Watch) -> (bool, T),
+    before_write: impl FnOnce() + Send + 'static,
+) -> Result<T> {
+    // Owned and moved into the write: a caller dropped mid-write, as a pull
+    // timing out is, must not free the lock before its rename lands, or the
+    // next writer's newer file is replaced by this older one.
+    let guard = WATCH.clone().lock_owned().await;
     let mut watch: Watch = store::read_json(&path).await?;
     let (changed, answer) = change(&mut watch);
     if changed {
         watch.version = 2;
         let bytes = serde_json::to_vec(&watch)?;
-        tokio::task::spawn_blocking(move || store::write_private_atomic(&path, &bytes)).await??;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            before_write();
+            store::write_private_atomic(&path, &bytes)
+        })
+        .await??;
     }
     Ok(answer)
 }
@@ -495,6 +513,31 @@ mod tests {
         })).unwrap());
         assert!(learn(&mut current, "a", None, &task));
         assert_eq!(current.bindings, [binding("a", "r2", None)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_write_outlives_a_caller_that_gave_up_on_it() {
+        let dir = std::env::temp_dir().join(format!("carbon-watch-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("remote.json");
+        let add = |b: Binding| move |watch: &mut Watch| {
+            watch.bindings.push(b);
+            (true, ())
+        };
+        let (release, paused) = std::sync::mpsc::channel::<()>();
+        let first = edit_at(path.clone(), add(binding("a", "r1", None)), move || {
+            paused.recv().ok();
+        });
+        // The caller gives up while its write is held, as a pull timing out does.
+        assert!(tokio::time::timeout(Duration::from_millis(100), first).await.is_err());
+        let second = tokio::spawn(edit_at(path.clone(), add(binding("b", "r2", None)), || {}));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!second.is_finished(), "the next writer waits for the held write to land");
+        release.send(()).unwrap();
+        second.await.unwrap().unwrap();
+        let saved: Watch = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.bindings, [binding("a", "r1", None), binding("b", "r2", None)]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
