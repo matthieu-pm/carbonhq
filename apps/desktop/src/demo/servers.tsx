@@ -90,13 +90,25 @@ const local = connect(
   () => {},
 );
 
-type Remote = { info: ServerInfo; conn: ReturnType<typeof connect> };
+/// `waking` is a wake in flight, shared by every send that meets it;
+/// `wakeFailed` the last one's failure, kept on the row as `servers.rs` keeps it.
+type Remote = { info: ServerInfo; conn: ReturnType<typeof connect>; waking: Promise<void> | null; wakeFailed: string | null };
 const remotes: Remote[] = [];
-const announce = () => void emit("servers_changed", remotes.map((r) => r.info));
+/// The row as `servers.rs`' `info` draws it: waking until the server answers,
+/// then a failed wake's message on a disconnected row until the next wake.
+function view(r: Remote): ServerInfo {
+  if (r.info.status === "connected") return r.info;
+  if (r.waking) return { ...r.info, status: "waking" };
+  if (r.wakeFailed) return { ...r.info, status: "disconnected", error: r.wakeFailed };
+  return r.info;
+}
+const announce = () => void emit("servers_changed", remotes.map(view));
 
-function addRemote(url: string, token: string, name: string, id = crypto.randomUUID().slice(0, 8)): ServerInfo {
-  const info: ServerInfo = { id, name, named: true, url, ssh: null, on: true, status: "connecting", stage: null, error: null, fix: null, release: null, beta: false, latest: null, restarting: false, wake: null };
+function addRemote(url: string, token: string, name: string, id = crypto.randomUUID().slice(0, 8), wake: string | null = null): ServerInfo {
+  const info: ServerInfo = { id, name, named: true, url, ssh: null, on: true, status: "connecting", stage: null, error: null, fix: null, release: null, beta: false, latest: null, restarting: false, wake };
   const remote: Remote = {
+    waking: null,
+    wakeFailed: null,
     info,
     conn: connect(
       url,
@@ -104,6 +116,7 @@ function addRemote(url: string, token: string, name: string, id = crypto.randomU
       (event, payload) => void emit("server_event", { server: id, event, payload }),
       (status, error) => {
         remote.info = { ...remote.info, status, error: error ?? null };
+        if (status === "connected") remote.wakeFailed = null;
         announce();
       },
     ),
@@ -113,7 +126,41 @@ function addRemote(url: string, token: string, name: string, id = crypto.randomU
 }
 
 if (query.get("remote")) {
-  addRemote(query.get("remoteUrl") ?? "ws://127.0.0.1:7319", query.get("remote")!, query.get("remoteName") ?? "vps", "vps1");
+  addRemote(query.get("remoteUrl") ?? "ws://127.0.0.1:7319", query.get("remote")!, query.get("remoteName") ?? "vps", "vps1", query.get("remoteWake"));
+}
+
+/// `servers.rs`' `wake_if_asleep`, as far as a page can go. A page cannot run
+/// the command, so this marks the row waking and waits for the server to
+/// answer: run the command by hand beside the demo. `?wakeFails=<stderr>`
+/// stands in for a command exiting non-zero, `?wakeSeconds=` shortens the
+/// 180 s budget. The sentences are `wake.rs`' own.
+function wakeIfAsleep(remote: Remote): Promise<void> {
+  const { name, wake, on, status } = remote.info;
+  if (!wake || !on || status === "connected") return Promise.resolve();
+  remote.waking ??= (async () => {
+    remote.wakeFailed = null;
+    announce();
+    const fails = query.get("wakeFails");
+    if (fails) {
+      await new Promise((r) => setTimeout(r, 2500));
+      throw `The wake command for ${name}, \`${wake}\`, exited with code 3:\n  ${fails}`;
+    }
+    const seconds = Number(query.get("wakeSeconds") ?? 180);
+    const deadline = Date.now() + seconds * 1000;
+    while (remote.info.status !== "connected") {
+      if (Date.now() > deadline) throw `${name} did not answer within ${seconds} s of running its wake command \`${wake}\`.`;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  })()
+    .catch((e) => {
+      remote.wakeFailed = String(e);
+      throw e;
+    })
+    .finally(() => {
+      remote.waking = null;
+      announce();
+    });
+  return remote.waking;
 }
 
 /// A stand-in for the app's Chromium, which a page cannot embed: each
@@ -204,10 +251,33 @@ mockIPC(
     if (browser.handled) return browser.value;
     switch (cmd) {
       case "list_servers":
-        return remotes.map((r) => r.info);
+        return remotes.map(view);
       case "add_server": {
         const url = String(a.url).replace(/^(?!ws:\/\/)/, "ws://");
-        return addRemote(url, String(a.token), (a.name as string) ?? new URL(url).hostname);
+        const wake = typeof a.wake === "string" && a.wake.trim() ? a.wake.trim() : null;
+        return addRemote(url, String(a.token), (a.name as string) ?? new URL(url).hostname, undefined, wake);
+      }
+      case "set_server_wake": {
+        const remote = remotes.find((r) => r.info.id === a.id)!;
+        remote.info = { ...remote.info, wake: typeof a.wake === "string" && a.wake.trim() ? a.wake.trim() : null };
+        remote.wakeFailed = null;
+        announce();
+        return null;
+      }
+      case "wake_server": {
+        // useSessions asks for this before a new session's uploads and agent options.
+        const remote = remotes.find((r) => r.info.id === a.server);
+        console.info("[demo] wake_server", remote?.info.status);
+        if (remote) await wakeIfAsleep(remote);
+        return null;
+      }
+      // The demo's servers share this Mac's disk, so the file's own path stands
+      // in for the server's copy. A stopped server refuses, as Rust's would.
+      case "upload_attachment": {
+        const remote = remotes.find((r) => r.info.id === a.server)!;
+        console.info("[demo] upload_attachment", remote.info.status);
+        if (remote.info.status !== "connected") throw `${remote.info.name} is not connected`;
+        return String(a.path);
       }
       case "remove_server":
         remotes.splice(remotes.findIndex((r) => r.info.id === a.id), 1);
@@ -267,6 +337,9 @@ mockIPC(
         if (a.server === "local") return local.call(String(a.cmd), withOwner(String(a.cmd), a.args as Record<string, unknown>));
         const remote = remotes.find((r) => r.info.id === a.server);
         if (!remote) throw `no server named ${a.server}`;
+        const args = a.args as Record<string, unknown>;
+        if (a.cmd === "send_msg" || a.cmd === "agent_options") console.info(`[demo] ${a.cmd}`, remote.info.status);
+        if (a.cmd === "send_msg" && args?.isNewSession === true) await wakeIfAsleep(remote);
         return remote.conn.call(String(a.cmd), a.args);
       }
       default:
