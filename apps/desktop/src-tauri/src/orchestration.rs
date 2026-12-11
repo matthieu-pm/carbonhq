@@ -965,7 +965,11 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
         "server_waking" => {
             let id = args["id"].as_str().ok_or("server_waking wants an id")?;
             let error = args["error"].as_str().map(str::to_string);
-            crate::wake::mirror(id, args["waking"] == true, error);
+            // A report with no stamp cannot be placed against the others.
+            let Some(stamp) = args["boot"].as_u64().zip(args["rev"].as_u64()) else {
+                return Ok(serde_json::Value::Null);
+            };
+            crate::wake::mirror(id, args["waking"] == true, error, stamp);
             Ok(serde_json::Value::Null)
         }
         "show_session" => {

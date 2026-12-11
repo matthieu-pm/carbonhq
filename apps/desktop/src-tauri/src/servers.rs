@@ -471,9 +471,10 @@ async fn run(id: String) {
                         if let Some(conn) = conns().iter_mut().find(|c| c.saved.id == id) {
                             conn.live = Some((url, token));
                         }
+                        crate::wake::connected();
                         tokio::spawn(resync_wakes());
                         serve(&id, ws).await;
-                        crate::wake::reconcile(None);
+                        crate::wake::disconnected();
                         set_status(&id, ServerStatus::Disconnected, Some("The server on this Mac restarted.".into()));
                         if let Err(e) = crate::launchd::reload_if_pending().await {
                             eprintln!("[launchd] could not load the new agent: {e:#}");
@@ -576,11 +577,14 @@ async fn run(id: String) {
 }
 
 /// Reads which machines this Mac's server is waking, and why its wakes
-/// failed, as it connects: a mark sent while the app was away is lost.
+/// failed, as it connects: a mark sent while the app was away is lost. A
+/// failed read leaves the server's own reports to say it.
 async fn resync_wakes() {
-    let state = server_invoke(LOCAL.into(), "wake_state".into(), Value::Null).await.ok();
-    crate::wake::reconcile(state.as_ref());
-    announce();
+    if let Ok(state) = server_invoke(LOCAL.into(), "wake_state".into(), Value::Null).await {
+        if crate::wake::reconcile(&state) {
+            announce();
+        }
+    }
 }
 
 /// Keeps an SSH server's tunnel address beside its login, with the token the

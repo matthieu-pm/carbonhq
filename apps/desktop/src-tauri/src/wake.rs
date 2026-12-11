@@ -38,23 +38,100 @@ type Wake = Shared<BoxFuture<'static, Result<(), String>>>;
 /// Wakes in flight in this process, by machine id, with when each gives up.
 static WAKES: LazyLock<Mutex<HashMap<String, (Wake, Instant)>>> = LazyLock::new(Default::default);
 
-/// Machines this process is waking.
-static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
-
-/// What the Mac's server says it is waking and why its wakes failed, so the
-/// app draws them too. Replaced whole from the server on every connect, since
-/// a mark sent while the app was away is lost.
-static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Default::default);
+/// This process's own wakes, and why each machine's last one failed, kept
+/// until it connects or the next wake starts so the row says it rather than
+/// a bare "could not reach". `rev` counts every change, which is how the app
+/// tells a newer report of them from an older one.
+static OWN: LazyLock<Mutex<Own>> = LazyLock::new(Default::default);
 
 #[derive(Default)]
+struct Own {
+    waking: HashSet<String>,
+    failed: HashMap<String, String>,
+    rev: u64,
+}
+
+/// When this process first stamped a report: a restarted server's reports
+/// outrank every one the server before it sent.
+static BOOT: LazyLock<u64> = LazyLock::new(|| now_ms() as u64);
+
+/// Orders reports of one server's wakes: its boot, then its `rev`.
+pub type Stamp = (u64, u64);
+
+/// What the Mac's server says it is waking and why its wakes failed, so the
+/// app draws them too.
+static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Default::default);
+
+/// Reports land through separately spawned tasks, a snapshot on connect and
+/// an event per change, so any can land after a newer one. Each is applied
+/// only where its stamp is newer than what is held, and none while no
+/// connection could confirm it.
+#[derive(Default)]
 struct Mirror {
+    live: bool,
+    /// The newest snapshot applied.
+    floor: Stamp,
+    /// The newest event applied per machine, where newer than `floor`.
+    seen: HashMap<String, Stamp>,
     waking: HashSet<String>,
     failed: HashMap<String, String>,
 }
 
-/// Why the last wake of a machine failed, kept until it connects or the next
-/// wake starts, so the row says it rather than a bare "could not reach".
-static FAILED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+impl Mirror {
+    fn event(&mut self, id: &str, waking: bool, error: Option<String>, stamp: Stamp) -> bool {
+        let newer = self.live && stamp > self.floor && self.seen.get(id).is_none_or(|seen| stamp > *seen);
+        if newer {
+            self.seen.insert(id.to_string(), stamp);
+            self.set(id, waking, error);
+        }
+        newer
+    }
+
+    fn snapshot(&mut self, state: &serde_json::Value) -> bool {
+        let Some(stamp) = state["boot"].as_u64().zip(state["rev"].as_u64()) else {
+            return false;
+        };
+        if !self.live || stamp <= self.floor {
+            return false;
+        }
+        // A machine whose event is newer than the snapshot keeps that event.
+        let newer: Vec<(String, bool, Option<String>)> = self
+            .seen
+            .iter()
+            .filter(|(_, seen)| **seen > stamp)
+            .map(|(id, _)| (id.clone(), self.waking.contains(id), self.failed.get(id).cloned()))
+            .collect();
+        let ids = state["waking"].as_array().into_iter().flatten().filter_map(|v| v.as_str());
+        self.waking = ids.map(str::to_string).collect();
+        let failed = state["failed"].as_object().into_iter().flatten();
+        self.failed = failed.filter_map(|(id, why)| Some((id.clone(), why.as_str()?.to_string()))).collect();
+        for (id, waking, error) in newer {
+            self.set(&id, waking, error);
+        }
+        self.floor = stamp;
+        self.seen.retain(|_, seen| *seen > stamp);
+        true
+    }
+
+    fn set(&mut self, id: &str, waking: bool, error: Option<String>) {
+        match waking {
+            true => self.waking.insert(id.to_string()),
+            false => self.waking.remove(id),
+        };
+        match error {
+            Some(error) => self.failed.insert(id.to_string(), error),
+            None => self.failed.remove(id),
+        };
+    }
+
+    /// Stamps stay, so a report from before the drop stays refused after it.
+    fn disconnected(&mut self) {
+        self.live = false;
+        self.waking.clear();
+        self.failed.clear();
+    }
+}
 
 fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -67,74 +144,94 @@ pub fn command(wake: Option<&str>) -> Option<String> {
 
 /// Whether machine `id` is being woken, here or by the Mac's server.
 pub fn is_waking(id: &str) -> bool {
-    lock(&WAKING).contains(id) || lock(&MIRROR).waking.contains(id)
+    let own = lock(&OWN).waking.contains(id);
+    own || lock(&MIRROR).waking.contains(id)
 }
 
 /// Why the last wake of `id` failed, while that still stands.
 pub fn failure(id: &str) -> Option<String> {
-    let own = lock(&FAILED).get(id).cloned();
+    let own = lock(&OWN).failed.get(id).cloned();
     own.or_else(|| lock(&MIRROR).failed.get(id).cloned())
 }
 
 /// `id` answered, or its command changed: an old failure says nothing now.
 pub fn clear_failure(id: &str) {
-    lock(&FAILED).remove(id);
+    {
+        let mut own = lock(&OWN);
+        if own.failed.remove(id).is_some() {
+            own.rev += 1;
+        }
+    }
     lock(&MIRROR).failed.remove(id);
 }
 
-/// The Mac's server started or finished waking `id`, with why it failed.
+/// The Mac's server reported starting or finishing a wake of `id`, with why
+/// it failed, as of `stamp`.
 #[cfg(feature = "desktop")]
-pub fn mirror(id: &str, waking: bool, error: Option<String>) {
-    {
-        let mut mirror = lock(&MIRROR);
-        match waking {
-            true => mirror.waking.insert(id.to_string()),
-            false => mirror.waking.remove(id),
-        };
-        match error {
-            Some(error) => mirror.failed.insert(id.to_string(), error),
-            None => mirror.failed.remove(id),
-        };
+pub fn mirror(id: &str, waking: bool, error: Option<String>, stamp: Stamp) {
+    let applied = lock(&MIRROR).event(id, waking, error, stamp);
+    if applied {
+        crate::servers::announce();
     }
-    crate::servers::announce();
 }
 
-/// This process's own wakes and failures, which the serve command `wake_state`
-/// answers the app with when it connects.
+/// This process's own wakes and failures, with the stamp they stand at, which
+/// the serve command `wake_state` answers the app with when it connects.
 pub fn snapshot() -> serde_json::Value {
-    let waking: Vec<String> = lock(&WAKING).iter().cloned().collect();
-    serde_json::json!({ "waking": waking, "failed": *lock(&FAILED) })
+    let own = lock(&OWN);
+    let waking: Vec<&String> = own.waking.iter().collect();
+    serde_json::json!({ "waking": waking, "failed": own.failed, "boot": *BOOT, "rev": own.rev })
 }
 
-/// Replaces what the app holds of the server's wakes with `state`, a
-/// [`snapshot`] read on connect; `None` while the server cannot be asked,
-/// since a mark nobody can confirm would read as waking forever.
-pub fn reconcile(state: Option<&serde_json::Value>) {
-    let mut mirror = Mirror::default();
-    if let Some(state) = state {
-        let ids = state["waking"].as_array().into_iter().flatten().filter_map(|v| v.as_str());
-        mirror.waking = ids.map(str::to_string).collect();
-        let failed = state["failed"].as_object().into_iter().flatten();
-        mirror.failed = failed.filter_map(|(id, why)| Some((id.clone(), why.as_str()?.to_string()))).collect();
-    }
-    *lock(&MIRROR) = mirror;
+/// The app's connection to the Mac's server is up: its reports count again.
+#[cfg(feature = "desktop")]
+pub fn connected() {
+    lock(&MIRROR).live = true;
 }
 
-fn mark(id: &str, waking: bool) {
-    match waking {
-        true => lock(&WAKING).insert(id.to_string()),
-        false => lock(&WAKING).remove(id),
+/// The app's connection to the Mac's server dropped. Its marks go, since one
+/// nobody can confirm would read as waking forever, and so does any report
+/// still landing from that connection.
+#[cfg(feature = "desktop")]
+pub fn disconnected() {
+    lock(&MIRROR).disconnected();
+}
+
+/// Takes `state`, a [`snapshot`] read on connect, where it is newer than what
+/// the app holds; answers whether it was.
+#[cfg(feature = "desktop")]
+pub fn reconcile(state: &serde_json::Value) -> bool {
+    lock(&MIRROR).snapshot(state)
+}
+
+/// Records whether this process is waking `id` and why its wake failed, and
+/// tells whoever draws it: the app, from the Mac's server, or this app's rows.
+fn report(id: &str, waking: bool, error: Option<String>) {
+    let rev = {
+        let mut own = lock(&OWN);
+        match waking {
+            true => own.waking.insert(id.to_string()),
+            false => own.waking.remove(id),
+        };
+        match &error {
+            Some(error) => own.failed.insert(id.to_string(), error.clone()),
+            None => own.failed.remove(id),
+        };
+        own.rev += 1;
+        own.rev
     };
     #[cfg(feature = "desktop")]
     {
         if crate::is_server() {
             // An older app answers "does not answer", which costs nothing.
-            let args = serde_json::json!({ "id": id, "waking": waking, "error": failure(id) });
+            let args = serde_json::json!({ "id": id, "waking": waking, "error": error, "boot": *BOOT, "rev": rev });
             tokio::spawn(async move { crate::serve::host_call("server_waking", args).await });
         } else {
             crate::servers::announce();
         }
     }
+    #[cfg(not(feature = "desktop"))]
+    let _ = rev;
 }
 
 /// What asking a machine whether it is up answered.
@@ -213,13 +310,9 @@ where
         }
         Ok(Answer::Refused(why)) => Err(why),
         Ok(Answer::Down) => {
-            clear_failure(&id);
-            mark(&id, true);
+            report(&id, true, None);
             let outcome = attempt(&id, &name, &command, seconds, deadline, started, shared, &answers).await;
-            if let Err(error) = &outcome {
-                lock(&FAILED).insert(id.clone(), error.clone());
-            }
-            mark(&id, false);
+            report(&id, false, outcome.as_ref().err().cloned());
             outcome
         }
     };
@@ -519,7 +612,7 @@ mod tests {
         let (_, answers) = answers_after(1);
         wake_in("late", "boat", "true", within(Duration::from_secs(5)), None, answers).await.unwrap();
         assert_eq!(failure("late"), None);
-        lock(&FAILED).insert("late".into(), "old".into());
+        lock(&OWN).failed.insert("late".into(), "old".into());
         clear_failure("late");
         assert_eq!(failure("late"), None);
         // Over, so the next start runs it again rather than sharing a failure.
@@ -600,36 +693,65 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
-    /// The finish mark is lost while the app is away from its server; the
-    /// connect after puts the row right from the server's own list.
+    /// Reports land in any order: each is taken only where newer than what
+    /// is held, and none from a connection that has dropped.
     #[test]
-    fn a_reconnect_replaces_marks_the_app_missed() {
-        reconcile(Some(&serde_json::json!({ "waking": ["m1"], "failed": {} })));
-        assert!(is_waking("m1"));
-        // Disconnected: nothing to confirm the mark by.
-        reconcile(None);
-        assert!(!is_waking("m1"));
-        assert_eq!(failure("m1"), None);
-        // Reconnected while the server still wakes it, then after it failed.
-        reconcile(Some(&serde_json::json!({ "waking": ["m1"], "failed": {} })));
-        assert!(is_waking("m1"));
-        reconcile(Some(&serde_json::json!({ "waking": [], "failed": { "m1": "boat did not answer within 180 s" } })));
-        assert!(!is_waking("m1"));
-        assert_eq!(failure("m1").as_deref(), Some("boat did not answer within 180 s"));
-        // An older server answers nothing usable, which clears rather than guesses.
-        reconcile(Some(&serde_json::json!("unknown command")));
-        assert!(!is_waking("m1") && failure("m1").is_none());
+    fn reports_apply_newest_first_whatever_order_they_land_in() {
+        let snap = |waking: &[&str], failed: serde_json::Value, boot: u64, rev: u64| {
+            serde_json::json!({ "waking": waking, "failed": failed, "boot": boot, "rev": rev })
+        };
+        let mut mirror = Mirror::default();
+        assert!(!mirror.event("m1", true, None, (1, 1)), "no connection yet");
+        mirror.live = true;
+        assert!(mirror.event("m1", true, None, (1, 5)));
+        assert!(mirror.event("m1", false, Some("exit 4".into()), (1, 6)));
+        // The snapshot read at rev 5, landing after the finish at 6: m2 is
+        // taken from it, m1 keeps the newer finish.
+        assert!(mirror.snapshot(&snap(&["m1", "m2"], serde_json::json!({}), 1, 5)));
+        assert!(!mirror.waking.contains("m1") && mirror.waking.contains("m2"));
+        assert_eq!(mirror.failed.get("m1").map(String::as_str), Some("exit 4"));
+        // The start event, late.
+        assert!(!mirror.event("m1", true, None, (1, 5)));
+        assert!(!mirror.snapshot(&snap(&["m1"], serde_json::json!({}), 1, 4)), "an older snapshot");
+        assert!(!mirror.waking.contains("m1"));
+
+        // The server restarted: its snapshot outranks every report before it.
+        assert!(mirror.snapshot(&snap(&[], serde_json::json!({}), 2, 1)));
+        assert!(mirror.waking.is_empty() && mirror.failed.is_empty());
+        assert!(!mirror.event("m2", true, None, (1, 9)), "from the server before");
+
+        // Disconnected: marks go, and a report still landing is refused.
+        assert!(mirror.event("m3", true, None, (2, 2)));
+        mirror.disconnected();
+        assert!(mirror.waking.is_empty());
+        assert!(!mirror.event("m3", false, None, (2, 3)));
+        assert!(!mirror.snapshot(&snap(&["m3"], serde_json::json!({}), 2, 3)));
+        // Reconnected, the next snapshot puts it right; an older server's
+        // answer carries no stamp and is not one.
+        mirror.live = true;
+        assert!(!mirror.snapshot(&serde_json::json!("unknown command")));
+        assert!(mirror.snapshot(&snap(&["m3"], serde_json::json!({}), 2, 3)));
+        assert!(mirror.waking.contains("m3"));
     }
 
+    /// What the server reports is stamped from one counter, so the snapshot
+    /// and the events after it order the same way in the app.
     #[test]
     fn a_snapshot_is_what_reconcile_reads() {
-        lock(&WAKING).insert("snap".into());
-        lock(&FAILED).insert("snap-failed".into(), "exited with code 4".into());
+        report("snap", true, None);
         let state = snapshot();
-        lock(&WAKING).remove("snap");
-        lock(&FAILED).remove("snap-failed");
         assert!(state["waking"].as_array().unwrap().iter().any(|v| v == "snap"));
-        assert_eq!(state["failed"]["snap-failed"], "exited with code 4");
+        let at = (state["boot"].as_u64().unwrap(), state["rev"].as_u64().unwrap());
+        report("snap", false, Some("exited with code 4".into()));
+        let after = snapshot();
+        assert_eq!(after["failed"]["snap"], "exited with code 4");
+        let later = (after["boot"].as_u64().unwrap(), after["rev"].as_u64().unwrap());
+        assert!(later > at);
+        let mut mirror = Mirror { live: true, ..Default::default() };
+        assert!(mirror.snapshot(&state) && mirror.waking.contains("snap"));
+        assert!(mirror.event("snap", false, Some("exited with code 4".into()), later));
+        assert!(!mirror.waking.contains("snap"));
+        clear_failure("snap");
     }
 
     /// A stale token on a running server is not a stopped server.
