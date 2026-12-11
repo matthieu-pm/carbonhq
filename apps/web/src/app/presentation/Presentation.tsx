@@ -49,6 +49,8 @@ const chapters = [
     description: "Give them a shape and a job. They remember, and pass the work along.", focus: "window", showcase: "atoms" },
   { id: "film", name: "Film", title: "All made from Carbon.",
     description: "35,000 years of drawing, from charcoal to graphite. Turn the sound on.", focus: "window", showcase: true },
+  { id: "product", name: "Product film", title: "Build what’s next.",
+    description: "Every part of Carbon in one minute, made from the real app. Turn the sound on.", focus: "window", showcase: true },
   { id: "game", name: "Arcade", title: "Tower Shift.",
     description: "Carbon’s arcade game, on the site. Climb the server tower, rescue your crew and bring the signal back.", focus: "window", showcase: true },
   { id: "socials", name: "Socials", title: "Follow Carbon.",
