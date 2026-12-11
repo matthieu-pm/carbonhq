@@ -975,12 +975,30 @@ async fn wake_if_asleep(id: &str) -> Result<(), String> {
     // Asked directly rather than of the connection, which may be sleeping out
     // a backoff with the server already up.
     let probe = saved.clone();
-    crate::wake::wake(id, &saved.name, &command, deadline, move || {
+    let shared = crate::store::config_dir().await.ok();
+    let answers = move || {
         let saved = probe.clone();
         async move { crate::machines::answer(&saved).await }
-    })
-    .await?;
-    connected_by(id, &saved.name, deadline).await
+    };
+    wake_and_connect(id, &saved.name, &command, deadline, shared, answers).await
+}
+
+/// Wakes server `id` and waits for this app's connection to it, the two
+/// inside one `deadline`.
+async fn wake_and_connect<F, Fut>(
+    id: &str,
+    name: &str,
+    command: &str,
+    deadline: tokio::time::Instant,
+    shared: Option<std::path::PathBuf>,
+    answers: F,
+) -> Result<(), String>
+where
+    F: Fn() -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = crate::wake::Answer> + Send + 'static,
+{
+    crate::wake::wake_in(id, name, command, deadline, shared, answers).await?;
+    connected_by(id, name, deadline).await
 }
 
 /// Waits until this app is connected to server `id`, or `deadline`.
@@ -1762,6 +1780,29 @@ mod tests {
         conns().retain(|c| c.saved.id != "ready-by");
         assert!(error.contains("could not connect") && waited < Duration::from_millis(200), "{error} {waited:?}");
         assert_eq!(connected, Ok(()));
+    }
+
+    /// The wake and the wait for the app's connection share one budget: a
+    /// wake that took most of it leaves the wait only the rest, never a
+    /// fresh budget of its own.
+    #[tokio::test]
+    async fn a_wake_and_its_connection_keep_to_one_budget() {
+        let saved = Saved { id: "one-budget".into(), name: "box".into(), url: String::new(), ssh: None, off: true, beta: false, ignored: None, wake: None, unknown: Default::default() };
+        let mut conn = Conn::new(saved);
+        conn.status = ServerStatus::Connecting;
+        conns().push(conn);
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let answers = move || {
+            let first = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            async move { if first { crate::wake::Answer::Down } else { crate::wake::Answer::Up } }
+        };
+        let started = tokio::time::Instant::now();
+        let outcome = wake_and_connect("one-budget", "box", "sleep 0.2", started + Duration::from_millis(400), None, answers).await;
+        let took = started.elapsed();
+        conns().retain(|c| c.saved.id != "one-budget");
+        let error = outcome.unwrap_err();
+        assert!(error.contains("could not connect"), "woke, then waited for the connection: {error}");
+        assert!(took < Duration::from_millis(900), "{took:?}");
     }
 
     #[tokio::test]

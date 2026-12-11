@@ -303,7 +303,7 @@ where
 }
 
 /// [`wake`], with its lock and record kept in `shared`.
-async fn wake_in<F, Fut>(id: &str, name: &str, command: &str, deadline: Instant, shared: Option<PathBuf>, answers: F) -> Result<(), String>
+pub(crate) async fn wake_in<F, Fut>(id: &str, name: &str, command: &str, deadline: Instant, shared: Option<PathBuf>, answers: F) -> Result<(), String>
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Answer> + Send + 'static,
