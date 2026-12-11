@@ -1,6 +1,6 @@
 import { GlobeOff } from "lucide-react";
 import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
-import { Children, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Children, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import CommandChip from "@/components/settings/CommandChip";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
@@ -634,6 +634,7 @@ function WakeField({
   const [text, setText] = useState(initial ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const noteId = useId();
 
   const save = async (wake: string | null) => {
     setBusy(true);
@@ -674,6 +675,7 @@ function WakeField({
           placeholder={WAKE_PLACEHOLDER}
           aria-label="Wake command"
           aria-invalid={!!problem}
+          aria-describedby={wakeDescribedBy(noteId, problem)}
           // Locked while its save runs, so nothing typed meanwhile is lost to it.
           readOnly={busy}
           autoFocus
@@ -694,14 +696,30 @@ function WakeField({
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
-      {problem ? (
-        <p className="text-ui text-destructive">{problem}</p>
-      ) : (
-        <p className="text-ui text-muted-foreground">{WAKE_HINT}</p>
-      )}
+      <WakeNote id={noteId} problem={problem} />
     </form>
   );
 }
+
+/// Under a wake field: the hint, or why its text cannot be saved. The second
+/// sits in an alert region drawn all along, so a refused paste, a refused save
+/// and a save the server failed are all announced.
+function WakeNote({ id, problem, optional = false }: { id: string; problem: string | null; optional?: boolean }) {
+  return (
+    <>
+      {!problem && (
+        <p id={`${id}-hint`} className="text-ui text-muted-foreground">
+          {optional ? `Optional. ${WAKE_HINT}` : WAKE_HINT}
+        </p>
+      )}
+      <p id={`${id}-problem`} role="alert" className={problem ? "text-ui text-destructive" : "sr-only"}>
+        {problem}
+      </p>
+    </>
+  );
+}
+
+const wakeDescribedBy = (id: string, problem: string | null) => (problem ? `${id}-problem` : `${id}-hint`);
 
 /// `carbon tunnel` prints the address and the token as one line, so a paste of
 /// it fills both fields. Anything else is an address alone.
@@ -775,6 +793,9 @@ function AddServerDialog({
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
   const [wake, setWake] = useState("");
+  const [wakeProblem, setWakeProblem] = useState<string | null>(null);
+  const wakeNoteId = useId();
+  const wakeInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<Stage | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -801,6 +822,7 @@ function AddServerDialog({
     setToken("");
     setName("");
     setWake("");
+    setWakeProblem(null);
     setFailure(null);
     setViaSsh(true);
     setStarted(false);
@@ -811,7 +833,8 @@ function AddServerDialog({
     // Checked before anything connects, so a refused command costs no login.
     const checked = wakeToSave(wake);
     if ("problem" in checked) {
-      setFailure({ message: checked.problem, fix: null });
+      setWakeProblem(checked.problem);
+      wakeInput.current?.focus();
       return;
     }
     setStarted(true);
@@ -899,27 +922,47 @@ function AddServerDialog({
           <Field label="Name" hint="Optional. Drawn after its projects' names in the sidebar.">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="vps" />
           </Field>
-          <Field label="Wake command" hint={`Optional. ${WAKE_HINT}`}>
-            <Input
-              value={wake}
-              onChange={(e) => setWake(e.target.value)}
-              placeholder={WAKE_PLACEHOLDER}
-              className="font-mono text-code"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-            />
-          </Field>
-          {failure && (
-            <div className="flex flex-col items-start gap-1.5">
-              <p className="text-ui text-destructive">{failure.message}</p>
-              {failure.fix?.kind === "copy" && <CommandChip command={failure.fix.command} />}
-              {failure.fix?.kind === "trust_host" && (
-                <Button type="button" variant="secondary" size="sm" onClick={() => setTrusting(failure.fix as TrustHost)}>
-                  Check the host key
-                </Button>
-              )}
+          {/* The note sits outside the label, or its text would join the field's name. */}
+          <div className="flex flex-col gap-1.5">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-ui font-medium">Wake command</span>
+              <Input
+                ref={wakeInput}
+                value={wake}
+                onChange={(e) => {
+                  setWake(e.target.value);
+                  setWakeProblem(null);
+                }}
+                placeholder={WAKE_PLACEHOLDER}
+                aria-invalid={!!wakeProblem}
+                aria-describedby={wakeDescribedBy(wakeNoteId, wakeProblem)}
+                className="font-mono text-code"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+              />
+            </label>
+            <WakeNote id={wakeNoteId} problem={wakeProblem} optional />
+          </div>
+          {/* Drawn all along, so the failure a connect comes back with is announced. */}
+          <p role="alert" className={failure ? "text-ui text-destructive" : "sr-only"}>
+            {failure?.message}
+          </p>
+          {failure?.fix?.kind === "copy" && (
+            <div className="-mt-1.5 self-start">
+              <CommandChip command={failure.fix.command} />
             </div>
+          )}
+          {failure?.fix?.kind === "trust_host" && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="-mt-1.5 self-start"
+              onClick={() => setTrusting(failure.fix as TrustHost)}
+            >
+              Check the host key
+            </Button>
           )}
           <Button
             type="button"
