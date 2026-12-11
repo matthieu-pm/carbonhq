@@ -86,6 +86,24 @@ const reels = {
       { at: 55.5, title: "Build what’s next" },
     ],
   },
+  "atoms-launch": {
+    file: "atoms-launch",
+    label: "Carbon Atoms launch film",
+    sound: true,
+    wide: true,
+    beats: [
+      { at: 0, title: "Shape and colour", detail: "Spheres around a core, in any colour." },
+      { at: 8, title: "Atoms", detail: "Always on, inside Carbon." },
+      { at: 11, title: "Tell it one job", detail: "One prompt makes a new Atom." },
+      { at: 13, title: "It learns its role", detail: "Written down in its AGENTS.md." },
+      { at: 15, title: "Routines", detail: "A check every 30 minutes, waking only on change." },
+      { at: 18, title: "Starts sessions", detail: "One worktree each." },
+      { at: 21, title: "Hands work on", detail: "Triage passes it to Briefing." },
+      { at: 24, title: "Asks when it needs you", detail: "An approval, right in the chat." },
+      { at: 26, title: "The roster", detail: "Six Atoms, always on." },
+      { at: 29, title: "Carbon Atoms" },
+    ],
+  },
 } as const;
 
 export type CarouselId = keyof typeof carousels;
