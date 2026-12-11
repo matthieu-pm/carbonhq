@@ -179,6 +179,22 @@ jobs:
           xcrun stapler validate "$APP"
           spctl --assess --verbose=2 --type exec "$APP"
 
+      # The bundler notarizes the app but only signs the DMG around it, and
+      # Gatekeeper judges a downloaded disk image on its own ticket. So the
+      # DMG goes to Apple separately and replaces the asset already uploaded.
+      - name: Notarize the DMG
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          DMG="$(ls apps/desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)"
+          xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 2h
+          xcrun stapler staple "$DMG"
+          spctl --assess --verbose=2 --type open --context context:primary-signature "$DMG"
+          gh release upload "${GITHUB_REF_NAME}" "$DMG" --clobber
+
       # The browser's half of the same question. The helpers have to be
       # there and signed with library validation off, or the downloaded
       # framework is refused at load; and the framework itself must *not*
