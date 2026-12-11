@@ -973,9 +973,13 @@ mod string_list_tests {
         assert_eq!(unsafe { sys::cef_load_library(path.as_ptr().cast()) }, 1);
     }
 
+    #[cfg(windows)]
+    fn load_framework() {
+        windows_loader::load(&sys::get_cef_dir().expect("CEF not found")).unwrap();
+    }
+
     #[test]
     fn a_lent_list_reads_its_first_entry() {
-        #[cfg(target_os = "macos")]
         load_framework();
         let mut list = CefStringList::new();
         list.append("https://example.com/favicon.ico");

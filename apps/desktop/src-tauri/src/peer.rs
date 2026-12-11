@@ -90,7 +90,14 @@ pub async fn verified_session(claimed: Option<&str>) -> Option<String> {
         Some(id) => crate::session::manager().child_pid(id).await,
         None => None,
     };
-    verified(claimed, caller_pid(), child, parent_pid)
+    #[cfg(unix)]
+    { verified(claimed, caller_pid(), child, parent_pid) }
+    #[cfg(windows)]
+    {
+        let (claimed, child) = (claimed?, child?);
+        CALLER_PROCESS.try_with(|process| process.descends_from(child))
+            .unwrap_or(false).then(|| claimed.to_owned())
+    }
 }
 
 #[cfg(test)]

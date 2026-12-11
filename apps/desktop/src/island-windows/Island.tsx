@@ -103,11 +103,13 @@ export default function Island() {
     });
     const readPrefs = () => { void invoke<Record<string, string>>("island_prefs").then(setPrefs).catch(err => setError(String(err))); };
     on("island-prefs", readPrefs);
+    on("island-adopt", () => {
+      void invoke<string | null>("selected_session").then(id => { if (id) actions.current.select(id); }).catch(() => {});
+    });
     on<boolean>("island-opened", focus => {
       readPrefs();
       if (focus) {
         text.current?.focus();
-        void invoke<string | null>("selected_session").then(id => { if (id) actions.current.select(id); }).catch(() => {});
       }
     });
     const drag = getCurrentWebviewWindow().onDragDropEvent(({ payload }) => {
@@ -346,6 +348,7 @@ export default function Island() {
       </div>
       {recording && <p className="island-notice">Hold Shift and draw on any screen to attach what you mean.</p>}
       <input aria-label="Search sessions" placeholder="Find a session…" value={query} onChange={event => setQuery(event.target.value)} />
+      {prefs["island.captureTaken"] && <p className="island-notice">The capture shortcut is used by another app. Choose another in Carbon Settings → Island.</p>}
       {!!attention.size && <button className="island-attention" disabled={recording || transcribing || sending} onClick={() => {
         const next = store.rows.find(row => attention.has(rowKey(row.server, row.sessionId)));
         if (next) { setSelected(rowKey(next.server, next.sessionId)); setServer(next.server); }
@@ -413,10 +416,24 @@ export default function Island() {
       <textarea ref={text} aria-label="Message" placeholder={row ? "Message this session…" : "What would you like to do?"} value={draft.text}
         disabled={sending} onChange={event => updateDraft({ text: event.target.value })}
         onPaste={event => {
-          if (event.clipboardData.files.length) {
-            event.preventDefault();
-            void invoke<string[]>("paste_attachments").then(addPaths).catch(err => setError(String(err)));
-          }
+          event.preventDefault();
+          const pasted = event.clipboardData.getData("text/plain");
+          const element = event.currentTarget;
+          const target = key;
+          const before = element.value;
+          const from = element.selectionStart;
+          const to = element.selectionEnd;
+          void invoke<string[]>("paste_attachments").catch(() => []).then(paths => {
+            if (paths.length) {
+              setDrafts(saved => { const draft = saved[target] ?? EMPTY; return { ...saved, [target]: { ...draft, paths: [...new Set([...draft.paths, ...paths])] } }; });
+            } else if (pasted) {
+              setDrafts(saved => {
+                const draft = saved[target] ?? EMPTY;
+                return { ...saved, [target]: { ...draft, text: draft.text === before ? `${before.slice(0, from)}${pasted}${before.slice(to)}` : `${draft.text}${pasted}` } };
+              });
+              requestAnimationFrame(() => { if (current.current.key === target) element.setSelectionRange(from + pasted.length, from + pasted.length); });
+            }
+          });
         }}
         onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(event.ctrlKey ? "queue" : "steer"); } }} />
       {!!draft.paths.length && <ul className="island-attachments">{draft.paths.map(path => <li key={path}>

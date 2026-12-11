@@ -66,6 +66,7 @@ impl Listener {
             Stream {
                 runtime: self.runtime.clone(),
                 inner: Mutex::new(inner),
+                wrote: false,
             },
             (),
         ))
@@ -75,6 +76,7 @@ impl Listener {
 pub struct Stream {
     runtime: Arc<tokio::runtime::Runtime>,
     inner: Mutex<local::Stream>,
+    wrote: bool,
 }
 
 impl Stream {
@@ -109,14 +111,34 @@ impl io::Read for &Stream {
 
 impl io::Write for Stream {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.runtime.block_on(tokio::io::AsyncWriteExt::write(
+        let written = self.runtime.block_on(tokio::io::AsyncWriteExt::write(
             self.inner.get_mut().unwrap(),
             bytes,
-        ))
+        ))?;
+        self.wrote |= written > 0;
+        Ok(written)
     }
     fn flush(&mut self) -> io::Result<()> {
         self.runtime.block_on(tokio::io::AsyncWriteExt::flush(
             self.inner.get_mut().unwrap(),
         ))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if self.wrote {
+            // Mio drains queued pipe writes only while its runtime is alive.
+            let mut end = [0u8; 1];
+            let inner = self.inner.get_mut().unwrap();
+            let _ = self.runtime.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    tokio::io::AsyncReadExt::read(inner, &mut end),
+                )
+                .await
+            });
+        }
     }
 }

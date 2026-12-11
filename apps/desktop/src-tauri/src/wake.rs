@@ -461,9 +461,9 @@ async fn hold(path: PathBuf) -> Option<std::fs::File> {
         return crate::store::lock_file(&path).ok();
         #[cfg(unix)]
         {
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
-        let locked = file.lock().is_ok();
-        locked.then_some(file)
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+            let locked = file.lock().is_ok();
+            locked.then_some(file)
         }
     })
     .await

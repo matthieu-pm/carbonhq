@@ -25,7 +25,7 @@ mod windows_archive;
 
 /// The CEF version the `cef` crate in Cargo.toml binds. Framework and
 /// bindings have to agree, so bumping the crate means re-pinning [`ARM64`]
-/// and [`X64`] below from `cef-builds.spotifycdn.com/index.json` as well.
+/// and [`X64`] and [`WINDOWS_X64`] below from `cef-builds.spotifycdn.com/index.json` as well.
 pub const VERSION: &str = "154.0.34";
 const BUILD: &str = "154.0.34+g14c5a08+chromium-154.0.8037.98";
 const CDN: &str = "https://cef-builds.spotifycdn.com";

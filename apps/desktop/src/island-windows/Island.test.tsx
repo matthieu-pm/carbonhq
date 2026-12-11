@@ -65,10 +65,11 @@ it("creates a native local session, answers an approval and preserves a failed p
   await act(async () => { (node.querySelector('button[aria-label="Send message"]') as HTMLButtonElement).click(); });
   expect(fake.invoke).toHaveBeenCalledWith("send_msg", expect.objectContaining({ cwd: "C:\\Projects\\demo", prompt: "Build a page", harness: "codex", isNewSession: true, useWorktree: true }), "local");
 
-  const event = { id: "approval", sessionId: "session", seq: 1, subagent: null, payload: {
+  const event: AgentEvent = { harness: "codex", ts: "2026-01-01T00:00:00Z", turnId: null, id: "approval", sessionId: "session", seq: 1, subagent: null, payload: {
     type: "permission_requested", requestId: "request", toolUseId: "tool", toolName: "PowerShell", displayName: null, title: null,
+    agentId: null, blockedPath: null, decisionReason: null, decisionReasonType: null,
     description: "Create the file", input: { command: "New-Item test.txt" }, options: [{ id: "once", label: "Allow once", kind: "once", behavior: "allow" }],
-  } } as AgentEvent;
+  } };
   await act(async () => { for (const listener of fake.listeners.get("agent_event") ?? []) listener({ server: "local", payload: event }); });
   expect(node.textContent).toContain("New-Item test.txt");
   const allow = [...node.querySelectorAll("button")].find(button => button.textContent?.includes("Allow once"));

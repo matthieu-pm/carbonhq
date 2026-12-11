@@ -71,13 +71,13 @@ impl Tokens {
             return crate::store::lock_file(&path);
             #[cfg(unix)]
             {
-            let mut options = std::fs::OpenOptions::new();
-            options.create(true).truncate(false).write(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let file = options.open(path)?;
-            file.lock()?;
-            Ok::<_, std::io::Error>(file)
+                let mut options = std::fs::OpenOptions::new();
+                options.create(true).truncate(false).write(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                let file = options.open(path)?;
+                file.lock()?;
+                Ok::<_, std::io::Error>(file)
             }
         })
         .await?

@@ -9,7 +9,7 @@ let viewing: string | null = null;
 let started: Promise<unknown> | null = null;
 const listeners = new Set<() => void>();
 const revisions = new Map<string, number>();
-const buffers = new Map<string, AgentEvent[]>();
+const buffers = new Map<string, { events: AgentEvent[]; statuses: Map<string, string> }>();
 const previews = new Map<string, string>();
 const tasks = new Map<string, number>();
 const secrets = new Map<string, string[]>();
@@ -56,7 +56,7 @@ function upsert(server: string, row: SessionIndexItem) {
 async function start() {
   await Promise.all([
     listen<AgentEvent>("agent_event", ({ server, payload }) => {
-      buffers.get(server)?.push(payload);
+      buffers.get(server)?.events.push(payload);
       agent(server, payload);
     }),
     listen<SessionIndexItem>("session_created", ({ server, payload }) => { revisions.set(server, (revisions.get(server) ?? 0) + 1); upsert(server, payload); }),
@@ -66,6 +66,7 @@ async function start() {
       publish({ rows: state.rows.map(row => row.server === server && row.sessionId === payload.sessionId ? { ...row, title: payload.title } : row) });
     }),
     listen<SessionStatusEvent>("session_status", ({ server, payload }) => {
+      buffers.get(server)?.statuses.set(payload.sessionId, payload.status);
       revisions.set(server, (revisions.get(server) ?? 0) + 1);
       const key = rowKey(server, payload.sessionId);
       if (payload.status !== "in_progress" && !tasks.get(key)) {
@@ -100,7 +101,7 @@ export const connectIsland = () => started ??= start();
 /// Replay events received during a snapshot read; an older response must not bring a retired card back.
 export async function refresh(server: string) {
   if (buffers.has(server)) return;
-  const buffered: AgentEvent[] = [];
+  const buffered = { events: [] as AgentEvent[], statuses: new Map<string, string>() };
   const revision = revisions.get(server) ?? 0;
   buffers.set(server, buffered);
   try {
@@ -111,7 +112,9 @@ export async function refresh(server: string) {
     for (const row of rows) noteSession(row.sessionId, server);
     replaceSecrets(server, live);
     let asks = replaceLive(state.asks, server, live);
-    for (const event of buffered) asks = updateAsks(asks, server, event);
+    for (const event of buffered.events) asks = updateAsks(asks, server, event);
+    asks = asks.filter(ask => ask.server !== server || !buffered.statuses.has(ask.event.sessionId) || buffered.statuses.get(ask.event.sessionId) === "in_progress" ||
+      tasks.get(rowKey(server, ask.event.sessionId)) || (ask.event.payload.type === "questions_asked" && ask.event.payload.replyAsMessage));
     // Keep rows changed during the read; the next refresh will pick up removals.
     const changed = (revisions.get(server) ?? 0) !== revision;
     const current = new Map(state.rows.filter(row => row.server === server).map(row => [row.sessionId, row]));

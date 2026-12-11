@@ -2,13 +2,13 @@ use anyhow::{ensure, Result};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use windows::{
-    core::HSTRING,
+    core::PCWSTR,
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
-    Storage::{
-        StorageFile,
-        Streams::{DataReader, InMemoryRandomAccessStream},
+    Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream},
+    Win32::System::{
+        Com::{STGM_READ, STGM_SHARE_DENY_NONE},
+        WinRT::{CreateRandomAccessStreamOnFile, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     },
-    Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
 };
 
 struct Apartment;
@@ -39,8 +39,9 @@ pub(super) fn render(path: &Path) -> Result<Vec<u8>> {
     )?;
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
     let _apartment = Apartment;
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
-    let document = PdfDocument::LoadFromFileAsync(&file)?.join()?;
+    let path = crate::atoms::windows_fs::wide_path(path)?;
+    let input: IRandomAccessStream = unsafe { CreateRandomAccessStreamOnFile(PCWSTR(path.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0) }?;
+    let document = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
     ensure!(document.PageCount()? > 0, "The PDF has no pages.");
     let page = document.GetPage(0)?;
     let size = page.Size()?;

@@ -411,7 +411,9 @@ pub(super) fn pair() -> Result<(), String> {
 
 /// The explicit restart command warns that restarting also ends active agents.
 pub fn installed_restart() -> Option<String> {
-    Some("carbon server stop; carbon server start".into())
+    running(&home().ok()?)
+        .ok()?
+        .then(|| "carbon server stop; carbon server start".into())
 }
 
 fn find(bin: &str) -> Option<PathBuf> {

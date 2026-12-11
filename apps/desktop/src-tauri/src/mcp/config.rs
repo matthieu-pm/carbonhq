@@ -773,23 +773,23 @@ pub async fn env(name: &str) -> Result<String> {
     }
     #[cfg(unix)]
     {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-    let output = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        crate::binpath::command(shell)
-            .args(["-l", "-c", &format!("printenv {name}")])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
-    if !output.status.success() {
-        bail!("environment variable {name} is not set");
-    }
-    String::from_utf8(output.stdout)?
-        .lines()
-        .last()
-        .map(str::to_string)
-        .ok_or_else(|| anyhow!("environment variable {name} is empty"))
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::binpath::command(shell)
+                .args(["-l", "-c", &format!("printenv {name}")])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        if !output.status.success() {
+            bail!("environment variable {name} is not set");
+        }
+        String::from_utf8(output.stdout)?
+            .lines()
+            .last()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("environment variable {name} is empty"))
     }
 }
 

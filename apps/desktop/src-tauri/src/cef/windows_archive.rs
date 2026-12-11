@@ -89,4 +89,23 @@ mod tests {
         assert!(!out.join("libcef.lib").exists());
         assert!(!out.join("Release").exists());
     }
+    #[test]
+    fn refuses_links_in_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("cef.tar.bz2");
+        let encoder = bzip2::write::BzEncoder::new(File::create(&source).unwrap(), bzip2::Compression::fast());
+        let mut archive = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o644);
+        archive
+            .append_link(&mut header, "cef/Release/libcef.dll", "../../outside.dll")
+            .unwrap();
+        archive.into_inner().unwrap().finish().unwrap().flush().unwrap();
+        let out = dir.path().join("runtime");
+        let error = unpack(&source, &out, "cef").unwrap_err();
+        assert!(error.to_string().contains("runtime link"));
+        assert!(!out.join("libcef.dll").exists());
+    }
 }

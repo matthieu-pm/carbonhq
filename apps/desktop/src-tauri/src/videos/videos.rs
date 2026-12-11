@@ -217,11 +217,13 @@ pub(crate) async fn save_file(
     let video = match result {
         Ok(video) => video,
         Err(e) => {
+            make_writable(&staging).await;
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(e);
         }
     };
     if let Err(e) = tokio::fs::rename(&staging, &target).await {
+        make_writable(&staging).await;
         let _ = tokio::fs::remove_dir_all(&staging).await;
         // Another process saving the same bytes got there first.
         if let Some(video) = read_manifest(&target).await {
@@ -422,7 +424,9 @@ mod tests {
         let listed = list_in(&videos).await.unwrap();
         assert_eq!(listed[0].id, first.video.id);
         assert_eq!(std::fs::read(&listed[0].original).unwrap(), mp4::tests::tiny_mp4(4_000, 1280, 720));
-        std::fs::remove_dir_all(root).ok();
+        assert!(std::fs::metadata(&listed[0].original).unwrap().permissions().readonly());
+        make_writable(&videos.join(&first.video.id)).await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

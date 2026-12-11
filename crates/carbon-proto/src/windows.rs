@@ -331,6 +331,28 @@ impl Process {
             "the pipe peer has exited",
         ))
     }
+
+    /// Pins each parent until the next is opened, so a walk cannot jump across reused PIDs.
+    pub fn descends_from(&self, ancestor: u32) -> bool {
+        let Ok(_ancestor) = Self::open(ancestor) else {
+            return false;
+        };
+        if self.pid == ancestor {
+            return true;
+        }
+        let mut seen = std::collections::HashSet::from([self.pid]);
+        let mut at = self.parent();
+        while let Ok(process) = at {
+            if seen.len() >= 256 || !seen.insert(process.pid) {
+                return false;
+            }
+            if process.pid == ancestor {
+                return true;
+            }
+            at = process.parent();
+        }
+        false
+    }
 }
 
 /// Kernel-reported client identity, pinned and checked against the server's user.
