@@ -988,6 +988,17 @@ async fn wake_if_asleep(id: &str) -> Result<(), String> {
     }
 }
 
+/// Wakes `server` if it is down and has a wake command, and waits for this
+/// app's connection to it. A new session's send calls this before anything
+/// else it asks of the server, uploads and agent options included.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn wake_server(server: String) -> Result<(), String> {
+    if server == LOCAL {
+        return Ok(());
+    }
+    wake_if_asleep(&server).await
+}
+
 /// The reader said yes to `fingerprint` in the host-key dialog. `line` is the
 /// SSH line, from the Add dialog or the row.
 #[cfg_attr(feature = "desktop", tauri::command)]

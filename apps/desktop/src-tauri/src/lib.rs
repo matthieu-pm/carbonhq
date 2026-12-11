@@ -1069,6 +1069,7 @@ pub fn run() {
             servers::add_ssh_server,
             servers::set_server_on,
             servers::set_server_wake,
+            servers::wake_server,
             servers::rename_server,
             servers::set_server_address,
             servers::trust_host_key,
