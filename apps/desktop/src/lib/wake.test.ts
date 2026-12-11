@@ -10,6 +10,7 @@ import {
   pickerNote,
   refusalOf,
   serverDetail,
+  uploadsNow,
   wakeFailureOf,
   wakeToSave,
 } from "@/lib/wake";
@@ -264,6 +265,18 @@ describe("refusals", () => {
       expect(canStartOn(server)).toBe(true);
     }
     expect(refusalOf({ ...refused, status: "connected" })).toBeNull();
+  });
+});
+
+describe("uploadsNow", () => {
+  it("waits while a machine that wakes on start is down", () => {
+    expect(uploadsNow(boat({ status: "disconnected", wake: "boat resume bx_1" }))).toBe(false);
+    expect(uploadsNow(boat({ status: "waking", wake: "boat resume bx_1" }))).toBe(false);
+  });
+
+  it("goes now once it answers, and always for a machine with no wake command", () => {
+    expect(uploadsNow(boat({ status: "connected", wake: "boat resume bx_1" }))).toBe(true);
+    expect(uploadsNow(boat({ status: "disconnected" }))).toBe(true);
   });
 });
 

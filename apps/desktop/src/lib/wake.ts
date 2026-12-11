@@ -80,6 +80,13 @@ export function refusalOf(server: ServerInfo | undefined): string | null {
   return parked || server.error.includes("the server refused: ") ? server.error : null;
 }
 
+/// Whether files pinned for `server` go over now. A machine that wakes on
+/// start waits until it answers, so a sleeping one shows no upload error; the
+/// send wakes it and uploads what is still waiting.
+export function uploadsNow(server: ServerInfo | undefined): boolean {
+  return !server?.wake || server.status === "connected";
+}
+
 /// What a server's Settings row says under its name: where a connect or a
 /// wake is, why it failed, or simply how it is reached.
 export function serverDetail(server: ServerInfo): string {

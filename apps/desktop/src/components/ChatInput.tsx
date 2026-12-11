@@ -26,13 +26,13 @@ import {
   addAttachmentPaths,
   droppedAttachmentPaths,
   attachmentKey,
-  readAttachments,
   clearAttachments,
   pasteAttachments,
   pickAttachments,
   removeAttachment,
   useAttachments,
 } from "@/hooks/useAttachments";
+import { useEagerUploads } from "@/hooks/useEagerUploads";
 import {
   clearAnnotations,
   useAnnotations,
@@ -54,7 +54,7 @@ import { highlightSegments } from "@/lib/highlight";
 import { applyIssue, cutRange, insertIssue, issueSpan, rememberIssueTitle } from "@/lib/issue";
 import { placeSegments } from "@/lib/richText";
 import { LOCAL, serverOfPath } from "@/lib/transport";
-import { forget, keepUploading, MAX_UPLOAD_BYTES } from "@/lib/uploads";
+import { forget, MAX_UPLOAD_BYTES } from "@/lib/uploads";
 import {
   canSwitchTracker,
   effectiveTracker,
@@ -384,14 +384,7 @@ export default function ChatInput({
   const attachments = useAttachments(attachKey);
   const annotations = useAnnotations(attachKey);
   const server = serverOfPath(cwd ?? "");
-  // A remote session cannot read a path on this Mac, so whatever is pinned
-  // goes over at once, however it arrived — drop, paste, picker, a draft
-  // reopened or a cancelled prompt handed back.
-  useEffect(
-    () => (server === LOCAL ? undefined : keepUploading(server, () => readAttachments(attachKey))),
-    // `attachments` only to start what was just pinned; the list is read live.
-    [server, attachKey, attachments],
-  );
+  useEagerUploads(server, attachKey, attachments);
   // Set while the OS is dragging files over the window. Tauri intercepts the
   // native drop before the webview sees it, so there are no HTML drag events to
   // read here — `onDragDropEvent` is the only source, and it reports paths
