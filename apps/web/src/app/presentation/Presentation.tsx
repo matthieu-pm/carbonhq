@@ -21,6 +21,8 @@ import styles from "./presentation.module.css";
 const chapters = [
   { id: "opening", name: "Intro", title: "Meet Carbon.",
     description: "The building block of design and code. A free, open-source workspace for coding agents.", focus: "window" },
+  { id: "lucas", name: "Presentation", title: "Lucas presents Carbon.",
+    description: "Lucas walks carbonhq.sh top to bottom, from Carbon is code to Build what’s next. Turn the sound on.", focus: "window", showcase: true },
   { id: "agents", name: "Agents", title: "Bring your own agent.",
     description: "Your agents, your subscriptions. Pick a harness and model in the composer, then try Codex or pi.", focus: "agents" },
   { id: "crew", name: "Crew", title: "Fan the work out.", surface: "crew",

@@ -62,6 +62,13 @@ const reels = {
       { at: 56, title: "Charcoal. Ink. Graphite.", detail: "All made from Carbon." },
     ],
   },
+  lucas: {
+    file: "lucas-presentation",
+    label: "Lucas presents carbonhq.sh",
+    sound: true,
+    wide: true,
+    beats: [],
+  },
   product: {
     file: "product-film",
     label: "Carbon product film",
@@ -185,7 +192,7 @@ export function CarouselScene({ id }: { id: CarouselId }) {
 }
 
 /// A reel with its script beside it. Each line seeks to where it is said, and
-/// the line on screen stays lit.
+/// the line on screen stays lit. A reel with no script plays alone.
 export function ReelScene({ id }: { id: ReelId }) {
   const reel = reels[id];
   const { file, label, sound, beats } = reel;
@@ -203,9 +210,9 @@ export function ReelScene({ id }: { id: ReelId }) {
   }
 
   return (
-    <div className={styles.stage} data-reel={id} data-shape={wide ? "wide" : undefined}>
+    <div className={styles.stage} data-reel={id} data-shape={wide ? "wide" : undefined} data-solo={beats.length ? undefined : true}>
       <Player video={video} file={file} label={label} story={!wide} wide={wide} sound={sound} loop onTime={(at) => setTime(at)} />
-      <ol className={styles.script} aria-label={`${label} script`}>
+      {beats.length > 0 && <ol className={styles.script} aria-label={`${label} script`}>
         {beats.map((beat, item) => (
           <li key={beat.at}>
             <button type="button" aria-current={item === current ? "step" : undefined} onClick={() => seek(beat.at)}>
@@ -215,7 +222,7 @@ export function ReelScene({ id }: { id: ReelId }) {
             </button>
           </li>
         ))}
-      </ol>
+      </ol>}
     </div>
   );
 }
