@@ -17,9 +17,9 @@ export function generateStaticParams() {
 
 /// The emails as Resend sends them, with its `{{{…}}}` merge tags pointed
 /// nowhere so a click in the preview stays put.
-export async function GET(_: Request, { params }: { params: Promise<{ name: keyof typeof files }> }) {
+export async function GET(_: Request, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params;
-  const html = readFileSync(path.join(process.cwd(), "emails/generated", files[name]), "utf8");
+  const html = readFileSync(path.join(process.cwd(), "emails/generated", files[name as keyof typeof files]), "utf8");
   return new Response(html.replace(/\{\{\{\w+\}\}\}/g, "#"), {
     headers: { "Content-Type": "text/html; charset=utf-8" },
   });
