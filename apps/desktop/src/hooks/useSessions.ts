@@ -648,8 +648,10 @@ const setProjectPinned = async (path: string, pinned: boolean) => {
   try {
     const list = await invoke<Project[]>("set_project_pinned", { path, pinned });
     setProjects((prev) => mergeFrom(prev, serverOfPath(path), list, pathOfProject));
+    return list.some((p) => p.path === path && p.pinned === pinned);
   } catch (e) {
     setError(String(e));
+    return false;
   }
 };
 
@@ -666,13 +668,15 @@ const setProjectSpace = async (path: string, space: string | null) => {
 };
 
 // Moves a project `delta` places in the order the composer and the sidebar
-// filter both draw. Settings is the only caller.
+// filter both draw.
 //
 // The order is kept on this device, since it may interleave servers. The
 // project's own server still takes the move, placed after the same neighbour
 // it now follows here — measured against the server's own list, which another
 // client may have arranged differently.
-const moveProject = async (path: string, delta: number) => {
+const moveProject = async (path: string, delta: number, pinned?: boolean) => {
+  if (pinned !== undefined && !(await setProjectPinned(path, pinned))) return;
+  if (!delta) return;
   const after = moveSpace(orderedProjects.map(pathOfProject), path, delta);
   setProjectOrder(after);
   const server = serverOfPath(path);
