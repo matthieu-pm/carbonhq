@@ -351,13 +351,16 @@ async fn take(
             }
             continue;
         }
-        let (delivery, error) = if store::get_session_index_item(&parent).await?.is_some() {
-            outcome(Box::pin(answer_forward(completion.forward, app.clone())).await)
-        } else if inbox::target_deleted(&parent).await? {
-            // Refused for good, so the machine stops offering it.
-            (None, Some("the parent session was deleted".to_owned()))
-        } else {
-            continue;
+        let delivery = match store::get_session_index_item(&parent).await?.is_some() {
+            true => accepted(Box::pin(answer_forward(completion.forward, app.clone())).await),
+            false => None,
+        };
+        // Undeliverable for good only on this server's own record that the
+        // session was deleted. Anything short of that, a refusal the receipt
+        // recorded included, leaves the result pending on the machine.
+        let error = match delivery.is_none() && inbox::target_deleted(&parent).await? {
+            true => Some("the parent session was deleted".to_owned()),
+            false => None,
         };
         if delivery.is_none() && error.is_none() {
             continue;
@@ -392,21 +395,16 @@ fn addressed(completion: &Completion) -> Option<String> {
     shaped.then_some(send.session_id)
 }
 
-/// What the parent's receipt says: accepted, refused for good (a recorded
-/// error replays forever), or neither yet, which is asked again next round.
-fn outcome(response: Response) -> (Option<DeliverySummary>, Option<String>) {
+/// The delivery a pulled completion landed as, where the inbox took it.
+fn accepted(response: Response) -> Option<DeliverySummary> {
     match response {
-        Response::Recorded { response, .. } => match *response {
-            Response::Delivery { delivery } => (Some(delivery), None),
-            Response::Error { message } => (None, Some(message)),
-            _ => (None, None),
-        },
-        Response::Delivery { delivery } => (Some(delivery), None),
+        Response::Recorded { response, .. } => accepted(*response),
+        Response::Delivery { delivery } => Some(delivery),
         Response::Error { message } => {
-            eprintln!("[task pull] not accepted yet: {message}");
-            (None, None)
+            eprintln!("[task pull] not accepted: {message}");
+            None
         }
-        _ => (None, None),
+        _ => None,
     }
 }
 
@@ -546,17 +544,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recorded_answer_settles_a_pull() {
-        let refused = Response::Recorded {
-            receipt: carbon_proto::OperationReceipt {
-                request_id: "task-result-t1".into(),
-                operation_id: "op".into(),
-                session_id: "parent".into(),
-                worktree_name: None,
-            },
-            response: Box::new(Response::error("the recipient was deleted")),
+    fn only_an_accepted_delivery_settles_a_pull() {
+        let receipt = carbon_proto::OperationReceipt {
+            request_id: "task-result-t1".into(),
+            operation_id: "op".into(),
+            session_id: "parent".into(),
+            worktree_name: None,
         };
-        assert_eq!(outcome(refused).1.as_deref(), Some("the recipient was deleted"));
-        assert!(matches!(outcome(Response::error("could not parse the request")), (None, None)));
+        let delivery: DeliverySummary = serde_json::from_value(json!({
+            "messageId": "m", "requestId": "task-result-t1", "sessionId": "parent",
+            "fromSessionId": "child", "state": "accepted", "acceptedAt": "now",
+        }))
+        .unwrap();
+        let recorded = |response| Response::Recorded { receipt: receipt.clone(), response: Box::new(response) };
+        assert!(accepted(recorded(Response::Delivery { delivery })).is_some());
+        // A recorded refusal proves nothing about the session: it stays pending.
+        assert!(accepted(recorded(Response::error("could not read the index"))).is_none());
+        assert!(accepted(Response::error("could not parse the request")).is_none());
     }
 }

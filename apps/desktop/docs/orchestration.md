@@ -177,10 +177,14 @@ durable, untracked, keyed on that task. The push needs no binding: a machine
 that can push holds a token for the parent's full `orchestrate`, which already
 lets it message any session there. `task_completion_delivered` then marks
 it delivered on the child's server, only after the parent's inbox accepted it;
-a lost reply means one more pull, which replays the receipt. A refusal the
-parent records, or a parent session deleted there, is sent back as
-`deliveryError` and marks the record `delivery_refused`, which neither push nor
-pull offers again. Any other `deliveryError` is an older build's word for an
+a lost reply means one more pull, which replays the receipt. Only the parent's
+own deletion record (`inbox::delete_target`, written before the index row goes)
+makes a result undeliverable: it is sent back as `deliveryError` and marks the
+record `delivery_refused`, which neither push nor pull offers again, while the
+result stays readable in `task status`. Anything short of that leaves it
+pending: an unreachable machine, a failed lookup, a session missing with no
+deletion record, an unbound completion, and a refusal the parent's receipt
+recorded, since that records transient failures too. Any other `deliveryError` is an older build's word for an
 unreachable parent: it is still offered, and the next failed push turns it back
 into `completionPending`. Each machine's pull runs on its own, and a machine
 still answering the last round is skipped, so a silent one never holds back

@@ -44,9 +44,10 @@ struct Record {
     suppress_delivery: bool,
     stop_pending: bool,
     clear_pending: bool,
-    /// The parent's server refused the completion for good, so neither push
-    /// nor pull offers it again. Kept apart from `delivery_error`, which an
-    /// older build also wrote for a parent it merely could not reach.
+    /// Undeliverable for good: the parent's server holds a record that the
+    /// parent session was deleted, so neither push nor pull offers it again.
+    /// The result itself stays readable. Kept apart from `delivery_error`,
+    /// which an older build also wrote for a parent it merely could not reach.
     #[serde(default)]
     delivery_refused: bool,
     /// The parent's request that started this task, which its server bound
@@ -1157,9 +1158,9 @@ async fn deliver_one(record: Record, app: Sink) -> Result<()> {
 /// The serve command `task_completions`: every result owed to a parent this
 /// server does not hold, as the forward a push would send, for the parent's
 /// server to answer itself. `open` is which of `asked` still owe one, so the
-/// asker can stop watching the rest. A result the parent's server refused is
-/// left out, since its receipt there replays that refusal forever; any other
-/// `delivery_error` is an older build's word for unreachable, and is offered.
+/// asker can stop watching the rest. A result found undeliverable is left
+/// out; any other `delivery_error` is an older build's word for unreachable,
+/// and is offered.
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value> {
     let (owed_here, open) = {
@@ -1199,7 +1200,7 @@ pub(crate) async fn completions(asked: Vec<String>) -> Result<serde_json::Value>
 }
 
 /// The serve command `task_completion_delivered`: the parent's server took a
-/// pulled completion into its inbox, or refused it for good. Only then is it
+/// pulled completion into its inbox, or found its parent session deleted. Only then is it
 /// marked delivered here, so a lost answer means one more pull, never none.
 pub(crate) async fn collected(
     task_id: &str,
@@ -1230,7 +1231,7 @@ pub(crate) async fn collected(
         }
         (None, Some(error)) => {
             record.summary.delivery_error =
-                Some(format!("the parent's server refused the completion: {error}"));
+                Some(format!("undeliverable: {error}"));
             record.delivery_refused = true;
         }
         (None, None) => bail!("a collected completion needs a delivery or an error"),

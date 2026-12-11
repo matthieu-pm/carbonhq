@@ -502,12 +502,44 @@ async fn a_deleted_parent_session_is_refused_for_good() {
     })
     .await;
     let status = child.task(&task).await;
+    assert!(status["deliveryError"].as_str().unwrap().starts_with("undeliverable:"), "{status}");
     assert!(status["deliveryError"].as_str().unwrap().contains("deleted"), "{status}");
     assert!(status.get("completionPending").is_none(), "{status}");
     assert!(status["completionDelivery"].is_null());
+    assert_eq!(status["result"]["outcome"], "succeeded", "the result stays readable: {status}");
     let owed = child.call("task_completions", json!({"taskIds":[task]})).await;
     assert_eq!(owed, json!({"completions":[],"open":[]}));
     assert_eq!(parent.wakes(&task), 0);
+    parent.stop().await;
+    child.stop().await;
+}
+
+#[tokio::test]
+async fn a_parent_session_missing_without_a_deletion_record_stays_pending() {
+    let (mut parent, mut child) = pair().await;
+    let task = pending_with_parent_down(&mut parent, &child, "missing-parent").await;
+    // The session's row is gone from the index, but nothing says it was
+    // deleted: an index restored from an older copy, say.
+    let index = parent.data().join("sessions/index.json");
+    let rows = std::fs::read(&index).unwrap();
+    parent.add_session(OTHER);
+    let mut kept: Vec<Value> = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    kept.retain(|row| row["sessionId"] != PARENT);
+    std::fs::write(&index, Value::from(kept).to_string()).unwrap();
+    parent.start().await;
+    // Pull rounds come every 200ms; give it well over ten of them.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let status = child.task(&task).await;
+    assert!(status["completionPending"].is_string(), "still pending: {status}");
+    assert!(status["deliveryError"].is_null(), "{status}");
+    assert!(status["completionDelivery"].is_null(), "{status}");
+    assert_eq!(parent.wakes(&task), 0);
+    assert!(parent.bound(&task), "the delegation is still collected for");
+    // The session comes back, and the same result lands once.
+    parent.stop().await;
+    std::fs::write(&index, rows).unwrap();
+    parent.start().await;
+    delivered_once(&parent, &child, &task).await;
     parent.stop().await;
     child.stop().await;
 }
