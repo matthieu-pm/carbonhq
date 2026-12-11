@@ -415,7 +415,7 @@ async fn probe(saved: Saved) -> Row {
         }
         Err(_) if crate::wake::is_waking(&saved.id) => Row { saved, status: "waking", error: None },
         Err(e) => {
-            let error = crate::wake::failure(&saved.id).unwrap_or(e);
+            let error = crate::wake::failure(&saved.id, saved.wake.as_deref()).unwrap_or(e);
             Row { saved, status: "disconnected", error: Some(error) }
         }
     }

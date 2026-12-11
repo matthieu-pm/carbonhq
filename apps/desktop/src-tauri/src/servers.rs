@@ -173,7 +173,7 @@ pub(crate) fn terminal_endpoint(id: &str) -> Option<String> {
 fn info(conn: &Conn) -> ServerInfo {
     let wake_failed = match conn.status {
         ServerStatus::Connected => None,
-        _ => crate::wake::failure(&conn.saved.id),
+        _ => crate::wake::failure(&conn.saved.id, conn.saved.wake.as_deref()),
     };
     ServerInfo {
         id: conn.saved.id.clone(),

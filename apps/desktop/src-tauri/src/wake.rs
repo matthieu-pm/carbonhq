@@ -53,8 +53,20 @@ static OWN: LazyLock<Mutex<Own>> = LazyLock::new(Default::default);
 #[derive(Default)]
 struct Own {
     waking: HashSet<String>,
-    failed: HashMap<String, String>,
+    failed: HashMap<String, Failure>,
     rev: u64,
+}
+
+/// Why a wake failed, with what tells that wake from another: the command it
+/// ran and when it ended. The app and the Mac's server each hold failures,
+/// so a clear in one cannot reach the other's copy; the app drops a copy
+/// that ended before its own clear, and the row shows one only while its
+/// command is still the machine's.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Failure {
+    pub error: String,
+    pub command: String,
+    pub at: u64,
 }
 
 /// When this process first stamped a report: a restarted server's reports
@@ -80,16 +92,18 @@ struct Mirror {
     /// The newest event applied per machine, where newer than `floor`.
     seen: HashMap<String, Stamp>,
     waking: HashSet<String>,
-    failed: HashMap<String, String>,
+    failed: HashMap<String, Failure>,
+    /// When this app last cleared each machine's failure.
+    cleared: HashMap<String, u64>,
 }
 
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 impl Mirror {
-    fn event(&mut self, id: &str, waking: bool, error: Option<String>, stamp: Stamp) -> bool {
+    fn event(&mut self, id: &str, waking: bool, failure: Option<Failure>, stamp: Stamp) -> bool {
         let newer = self.live && stamp > self.floor && self.seen.get(id).is_none_or(|seen| stamp > *seen);
         if newer {
             self.seen.insert(id.to_string(), stamp);
-            self.set(id, waking, error);
+            self.set(id, waking, failure);
         }
         newer
     }
@@ -102,7 +116,7 @@ impl Mirror {
             return false;
         }
         // A machine whose event is newer than the snapshot keeps that event.
-        let newer: Vec<(String, bool, Option<String>)> = self
+        let newer: Vec<(String, bool, Option<Failure>)> = self
             .seen
             .iter()
             .filter(|(_, seen)| **seen > stamp)
@@ -110,25 +124,35 @@ impl Mirror {
             .collect();
         let ids = state["waking"].as_array().into_iter().flatten().filter_map(|v| v.as_str());
         self.waking = ids.map(str::to_string).collect();
-        let failed = state["failed"].as_object().into_iter().flatten();
-        self.failed = failed.filter_map(|(id, why)| Some((id.clone(), why.as_str()?.to_string()))).collect();
-        for (id, waking, error) in newer {
-            self.set(&id, waking, error);
+        let failed: HashMap<String, Failure> = serde_json::from_value(state["failed"].clone()).unwrap_or_default();
+        self.failed = failed.into_iter().filter(|(id, failure)| self.stands(id, failure)).collect();
+        for (id, waking, failure) in newer {
+            self.set(&id, waking, failure);
         }
         self.floor = stamp;
         self.seen.retain(|_, seen| *seen > stamp);
         true
     }
 
-    fn set(&mut self, id: &str, waking: bool, error: Option<String>) {
+    fn set(&mut self, id: &str, waking: bool, failure: Option<Failure>) {
         match waking {
             true => self.waking.insert(id.to_string()),
             false => self.waking.remove(id),
         };
-        match error {
-            Some(error) => self.failed.insert(id.to_string(), error),
+        match failure.filter(|failure| self.stands(id, failure)) {
+            Some(failure) => self.failed.insert(id.to_string(), failure),
             None => self.failed.remove(id),
         };
+    }
+
+    /// Whether `failure` ended after this app last cleared `id`'s.
+    fn stands(&self, id: &str, failure: &Failure) -> bool {
+        self.cleared.get(id).is_none_or(|cleared| failure.at > *cleared)
+    }
+
+    fn clear(&mut self, id: &str, at: u64) {
+        self.cleared.insert(id.to_string(), at);
+        self.failed.remove(id);
     }
 
     /// Stamps stay, so a report from before the drop stays refused after it.
@@ -154,10 +178,13 @@ pub fn is_waking(id: &str) -> bool {
     own || lock(&MIRROR).waking.contains(id)
 }
 
-/// Why the last wake of `id` failed, while that still stands.
-pub fn failure(id: &str) -> Option<String> {
-    let own = lock(&OWN).failed.get(id).cloned();
-    own.or_else(|| lock(&MIRROR).failed.get(id).cloned())
+/// Why the last wake of `id` failed, while that still stands and was a run
+/// of `wake`, the machine's command now.
+pub fn failure(id: &str, wake: Option<&str>) -> Option<String> {
+    let wake = command(wake);
+    let current = |failure: &&Failure| Some(&failure.command) == wake.as_ref();
+    let own = lock(&OWN).failed.get(id).filter(current).map(|f| f.error.clone());
+    own.or_else(|| lock(&MIRROR).failed.get(id).filter(current).map(|f| f.error.clone()))
 }
 
 /// `id` answered, or its command changed: an old failure says nothing now.
@@ -168,14 +195,14 @@ pub fn clear_failure(id: &str) {
             own.rev += 1;
         }
     }
-    lock(&MIRROR).failed.remove(id);
+    lock(&MIRROR).clear(id, now_ms() as u64);
 }
 
 /// The Mac's server reported starting or finishing a wake of `id`, with why
 /// it failed, as of `stamp`.
 #[cfg(feature = "desktop")]
-pub fn mirror(id: &str, waking: bool, error: Option<String>, stamp: Stamp) {
-    let applied = lock(&MIRROR).event(id, waking, error, stamp);
+pub fn mirror(id: &str, waking: bool, failure: Option<Failure>, stamp: Stamp) {
+    let applied = lock(&MIRROR).event(id, waking, failure, stamp);
     if applied {
         crate::servers::announce();
     }
@@ -212,15 +239,15 @@ pub fn reconcile(state: &serde_json::Value) -> bool {
 
 /// Records whether this process is waking `id` and why its wake failed, and
 /// tells whoever draws it: the app, from the Mac's server, or this app's rows.
-fn report(id: &str, waking: bool, error: Option<String>) {
+fn report(id: &str, waking: bool, failure: Option<Failure>) {
     let rev = {
         let mut own = lock(&OWN);
         match waking {
             true => own.waking.insert(id.to_string()),
             false => own.waking.remove(id),
         };
-        match &error {
-            Some(error) => own.failed.insert(id.to_string(), error.clone()),
+        match &failure {
+            Some(failure) => own.failed.insert(id.to_string(), failure.clone()),
             None => own.failed.remove(id),
         };
         own.rev += 1;
@@ -230,7 +257,7 @@ fn report(id: &str, waking: bool, error: Option<String>) {
     {
         if crate::is_server() {
             // An older app answers "does not answer", which costs nothing.
-            let args = serde_json::json!({ "id": id, "waking": waking, "error": error, "boot": *BOOT, "rev": rev });
+            let args = serde_json::json!({ "id": id, "waking": waking, "failure": failure, "boot": *BOOT, "rev": rev });
             tokio::spawn(async move { crate::serve::host_call("server_waking", args).await });
         } else {
             crate::servers::announce();
@@ -318,7 +345,8 @@ where
         Ok(Answer::Down) => {
             report(&id, true, None);
             let outcome = attempt(&id, &name, &command, seconds, deadline, started, shared, &answers).await;
-            report(&id, false, outcome.as_ref().err().cloned());
+            let failure = outcome.as_ref().err().map(|error| Failure { error: error.clone(), command: command.clone(), at: now_ms() as u64 });
+            report(&id, false, failure);
             outcome
         }
     };
@@ -588,7 +616,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ran).unwrap(), "woke\n");
         assert_eq!(asked.load(Ordering::SeqCst), 4);
         assert!(!is_waking("ok"), "the mark goes with the wake");
-        assert_eq!(failure("ok"), None);
+        assert_eq!(failure("ok", Some(&command)), None);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -630,7 +658,7 @@ mod tests {
         assert!(error.contains("boat") && error.contains(command), "{error}");
         assert!(error.contains("line 7") && error.contains("line 3") && !error.contains("line 2"), "the last five lines: {error}");
         assert!(!error.contains("secret"), "stdout is never shown: {error}");
-        assert_eq!(failure("fails"), Some(error), "kept for the row");
+        assert_eq!(failure("fails", Some(command)), Some(error), "kept for the row");
         assert_eq!(asked.load(Ordering::SeqCst), 1, "a failed wake does not wait");
         assert!(!is_waking("fails"));
     }
@@ -641,14 +669,14 @@ mod tests {
         let error = wake_in("late", "boat", "true", within(Duration::from_millis(300)), None, answers).await.unwrap_err();
         assert!(error.contains("boat did not answer within") && error.contains("`true`"), "{error}");
         assert!(!is_waking("late"));
-        assert_eq!(failure("late"), Some(error.clone()));
+        assert_eq!(failure("late", Some("true")), Some(error.clone()));
         // The next start begins clean, and a connect clears it too.
         let (_, answers) = answers_after(1);
         wake_in("late", "boat", "true", within(Duration::from_secs(5)), None, answers).await.unwrap();
-        assert_eq!(failure("late"), None);
-        lock(&OWN).failed.insert("late".into(), "old".into());
+        assert_eq!(failure("late", Some("true")), None);
+        lock(&OWN).failed.insert("late".into(), Failure { error: "old".into(), command: "true".into(), at: 1 });
         clear_failure("late");
-        assert_eq!(failure("late"), None);
+        assert_eq!(failure("late", Some("true")), None);
         // Over, so the next start runs it again rather than sharing a failure.
         assert!(!lock(&WAKES).contains_key("late"));
     }
@@ -756,6 +784,50 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    fn failed(error: &str, at: u64) -> Failure {
+        Failure { error: error.into(), command: "boat resume bx".into(), at }
+    }
+
+    /// The app cleared a failure the Mac's server still holds, on a connect
+    /// or a new command: a reconnect's snapshot does not bring it back, and
+    /// a failure ending after the clear still shows.
+    #[test]
+    fn a_cleared_failure_stays_cleared_across_a_reconnect() {
+        let state = |rev: u64, failure: &Failure| {
+            serde_json::json!({ "waking": [], "failed": { "m": failure }, "boot": 1, "rev": rev })
+        };
+        let old = failed("exit 4", 100);
+        let mut mirror = Mirror { live: true, ..Default::default() };
+        assert!(mirror.snapshot(&state(1, &old)));
+        assert_eq!(mirror.failed.get("m"), Some(&old));
+        mirror.clear("m", 200);
+        mirror.disconnected();
+        mirror.live = true;
+        assert!(mirror.snapshot(&state(2, &old)));
+        assert!(!mirror.failed.contains_key("m"), "the old failure stays cleared");
+        assert!(mirror.event("m", false, Some(old.clone()), (1, 3)));
+        assert!(!mirror.failed.contains_key("m"), "an event carrying it too");
+        let new = failed("exit 5", 300);
+        assert!(mirror.snapshot(&state(4, &new)));
+        assert_eq!(mirror.failed.get("m"), Some(&new));
+    }
+
+    /// A failure speaks for the command that failed, whichever process holds
+    /// it: once the machine's command is edited, its row says nothing of it.
+    #[test]
+    fn a_failure_speaks_only_for_its_own_command() {
+        report("edited", false, Some(Failure { error: "exit 4".into(), command: "boat resume bx_1".into(), at: now_ms() as u64 }));
+        assert_eq!(failure("edited", Some(" boat resume bx_1 ")).as_deref(), Some("exit 4"));
+        assert_eq!(failure("edited", Some("boat resume bx_2")), None);
+        assert_eq!(failure("edited", None), None);
+        // The same failure held only by the server, as the app mirrors it.
+        let held = lock(&OWN).failed.remove("edited").unwrap();
+        lock(&MIRROR).failed.insert("edited".into(), held);
+        assert_eq!(failure("edited", Some("boat resume bx_1")).as_deref(), Some("exit 4"), "held by the server");
+        assert_eq!(failure("edited", Some("boat resume bx_2")), None);
+        lock(&MIRROR).failed.remove("edited");
+    }
+
     /// Reports land in any order: each is taken only where newer than what
     /// is held, and none from a connection that has dropped.
     #[test]
@@ -767,12 +839,12 @@ mod tests {
         assert!(!mirror.event("m1", true, None, (1, 1)), "no connection yet");
         mirror.live = true;
         assert!(mirror.event("m1", true, None, (1, 5)));
-        assert!(mirror.event("m1", false, Some("exit 4".into()), (1, 6)));
+        assert!(mirror.event("m1", false, Some(failed("exit 4", 6)), (1, 6)));
         // The snapshot read at rev 5, landing after the finish at 6: m2 is
         // taken from it, m1 keeps the newer finish.
         assert!(mirror.snapshot(&snap(&["m1", "m2"], serde_json::json!({}), 1, 5)));
         assert!(!mirror.waking.contains("m1") && mirror.waking.contains("m2"));
-        assert_eq!(mirror.failed.get("m1").map(String::as_str), Some("exit 4"));
+        assert_eq!(mirror.failed.get("m1").map(|f| f.error.as_str()), Some("exit 4"));
         // The start event, late.
         assert!(!mirror.event("m1", true, None, (1, 5)));
         assert!(!mirror.snapshot(&snap(&["m1"], serde_json::json!({}), 1, 4)), "an older snapshot");
@@ -805,14 +877,15 @@ mod tests {
         let state = snapshot();
         assert!(state["waking"].as_array().unwrap().iter().any(|v| v == "snap"));
         let at = (state["boot"].as_u64().unwrap(), state["rev"].as_u64().unwrap());
-        report("snap", false, Some("exited with code 4".into()));
+        let why = failed("exited with code 4", now_ms() as u64);
+        report("snap", false, Some(why.clone()));
         let after = snapshot();
-        assert_eq!(after["failed"]["snap"], "exited with code 4");
+        assert_eq!(after["failed"]["snap"]["error"], "exited with code 4");
         let later = (after["boot"].as_u64().unwrap(), after["rev"].as_u64().unwrap());
         assert!(later > at);
         let mut mirror = Mirror { live: true, ..Default::default() };
         assert!(mirror.snapshot(&state) && mirror.waking.contains("snap"));
-        assert!(mirror.event("snap", false, Some("exited with code 4".into()), later));
+        assert!(mirror.event("snap", false, Some(why), later));
         assert!(!mirror.waking.contains("snap"));
         clear_failure("snap");
     }
@@ -828,7 +901,7 @@ mod tests {
         assert_eq!(error, "boat: the server refused: wrong token");
         assert!(!ran.exists(), "the command never ran");
         assert!(!is_waking("refused"));
-        assert_eq!(failure("refused"), None, "no wake ran to fail");
+        assert_eq!(failure("refused", Some(&command)), None, "no wake ran to fail");
 
         // Up front is the common case; one that turns to a refusal once woken
         // ends the wait at once rather than at the deadline.
