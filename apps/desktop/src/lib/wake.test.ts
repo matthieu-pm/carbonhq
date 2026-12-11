@@ -138,21 +138,31 @@ describe("offlineNotice", () => {
       title: "Waking boat…",
       reason: "boat resume bx_1",
       busy: true,
+      action: null,
+      failure: null,
+      retry: null,
     });
   });
 
-  it("shows a wake timeout as the reason", () => {
-    const error = "boat did not answer 180 s after boat resume bx_1";
+  it("offers Try again for a connection error", () => {
+    const error = "could not reach ws://127.0.0.1:7318: Connection refused";
     expect(offlineNotice(boat({ status: "disconnected", wake: "boat resume bx_1", error }))).toEqual({
       title: "boat is offline",
       reason: error,
       busy: false,
+      action: "Try again",
+      failure: null,
+      retry: null,
     });
   });
 
   it("keeps reconnecting and off as they were", () => {
-    expect(offlineNotice(boat({ status: "connecting" }))).toMatchObject({ reason: "Reconnecting…", busy: true });
-    expect(offlineNotice(boat({ on: false, status: "disconnected" }))).toMatchObject({ reason: "turned off", busy: false });
+    expect(offlineNotice(boat({ status: "connecting" }))).toMatchObject({ reason: "Reconnecting…", busy: true, action: null });
+    expect(offlineNotice(boat({ on: false, status: "disconnected" }))).toMatchObject({
+      reason: "turned off",
+      busy: false,
+      action: "Turn on",
+    });
   });
 });
 
@@ -178,7 +188,18 @@ describe("wake failures", () => {
     expect(serverDetail(failed)).toBe(EXITED);
     expect(pickerNote(failed)).toBe("wake failed");
     expect(canStartOn(failed)).toBe(true);
-    expect(offlineNotice({ ...failed, error: TIMED_OUT })).toEqual({ title: "boat is offline", reason: TIMED_OUT, busy: false });
+  });
+
+  it("names Reconnect for what it does, and says how to wake again", () => {
+    const failed = boat({ status: "disconnected", wake: "boat resume bx_1", error: TIMED_OUT });
+    expect(offlineNotice(failed)).toEqual({
+      title: "boat is offline",
+      reason: "wake failed",
+      busy: false,
+      action: "Reconnect",
+      failure: TIMED_OUT,
+      retry: "Reconnect only checks whether boat answers. Start a new session on it to run its wake command again.",
+    });
   });
 
   it("is not a failure for a connect error, a new wake or a connection", () => {

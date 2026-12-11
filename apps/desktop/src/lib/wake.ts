@@ -101,13 +101,37 @@ export function pickerNote(server: ServerInfo | undefined): string | null {
   return "disconnected";
 }
 
+export type OfflineNotice = {
+  title: string;
+  reason: string | null;
+  /// A wake or reconnect underway, which nothing should interrupt.
+  busy: boolean;
+  /// The button's label, or `null` while busy.
+  action: "Turn on" | "Try again" | "Reconnect" | null;
+  /// A failed wake's message, drawn whole under the line.
+  failure: string | null;
+  /// How to really retry a failed wake: the button only reconnects.
+  retry: string | null;
+};
+
 /// The line over the composer while the open session's server cannot answer.
-/// `busy` is a wake or reconnect underway, which nothing should interrupt.
-export function offlineNotice(server: ServerInfo): { title: string; reason: string | null; busy: boolean } {
+export function offlineNotice(server: ServerInfo): OfflineNotice {
   if (server.on && server.status === "waking") {
-    return { title: `Waking ${server.name}…`, reason: server.wake, busy: true };
+    return { title: `Waking ${server.name}…`, reason: server.wake, busy: true, action: null, failure: null, retry: null };
+  }
+  const failure = wakeFailureOf(server);
+  if (server.on && failure) {
+    return {
+      title: `${server.name} is offline`,
+      reason: "wake failed",
+      busy: false,
+      action: "Reconnect",
+      failure,
+      retry: `Reconnect only checks whether ${server.name} answers. Start a new session on it to run its wake command again.`,
+    };
   }
   const connecting = server.on && server.status === "connecting";
   const reason = !server.on ? "turned off" : connecting ? "Reconnecting…" : server.error;
-  return { title: `${server.name} is offline`, reason, busy: connecting };
+  const action = connecting ? null : server.on ? "Try again" : "Turn on";
+  return { title: `${server.name} is offline`, reason, busy: connecting, action, failure: null, retry: null };
 }

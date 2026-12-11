@@ -1,4 +1,5 @@
 import { SignalSlashIcon } from "@heroicons/react/16/solid";
+import { useId } from "react";
 
 import Orb from "@/components/Orb";
 import { Button } from "@/components/ui/button";
@@ -9,34 +10,48 @@ import type { ServerInfo } from "@/types/events";
 
 /// The open session's server is not connected. Rust reconnects on its own with
 /// backoff, so this says that much and offers Try again, which skips the wait.
-/// A machine being woken says so instead, since a send there waits rather than fails.
+/// A machine being woken says so instead, since a send there waits rather than
+/// fails. After a failed wake the button only reconnects, so it is called
+/// Reconnect and the line under it says how to run the wake again.
 export default function ServerOfflineNotice({ server }: { server: ServerInfo }) {
-  const { title, reason, busy } = offlineNotice(server);
+  const { title, reason, busy, action, failure, retry } = offlineNotice(server);
   const waking = server.status === "waking";
+  const retryId = useId();
 
   return (
-    // Button height, so the row holds still as the two states trade places.
-    <div className="mb-2 flex min-h-7 items-center gap-2 px-1">
-      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
-        {busy ? (
-          <Orb state="searching" variant="lighthouse" speed={3} label={waking ? "Waking" : "Reconnecting"} />
-        ) : (
-          <SignalSlashIcon className="size-3.5" />
+    <div className="mb-2 flex flex-col gap-1 px-1">
+      {/* Button height, so the row holds still as the states trade places. */}
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+          {busy ? (
+            <Orb state="searching" variant="lighthouse" speed={3} label={waking ? "Waking" : "Reconnecting"} />
+          ) : (
+            <SignalSlashIcon className="size-3.5" />
+          )}
+        </span>
+        <p className="min-w-0 flex-1 truncate text-ui text-foreground">
+          {title}
+          {reason && <span className={cn("text-muted-foreground", waking && "font-mono text-code")}> · {reason}</span>}
+        </p>
+        {action && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            aria-describedby={retry ? retryId : undefined}
+            onClick={() => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error)}
+          >
+            {action}
+          </Button>
         )}
-      </span>
-      <p className="min-w-0 flex-1 truncate text-ui text-foreground">
-        {title}
-        {reason && <span className={cn("text-muted-foreground", waking && "font-mono text-code")}> · {reason}</span>}
-      </p>
-      {!busy && (
-        <Button
-          variant="secondary"
-          size="sm"
-          className="shrink-0"
-          onClick={() => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error)}
-        >
-          {server.on ? "Try again" : "Turn on"}
-        </Button>
+      </div>
+      {failure && (
+        <div className="flex flex-col gap-1 pl-7 text-ui">
+          <p className="whitespace-pre-line text-destructive">{failure}</p>
+          <p id={retryId} className="text-muted-foreground">
+            {retry}
+          </p>
+        </div>
       )}
     </div>
   );
