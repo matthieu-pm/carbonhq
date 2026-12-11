@@ -57,6 +57,16 @@ export const posters = [
   { file: "feature-10-carbon-on-iphone-c", title: "Your agents, in your pocket.", series: "Carbon on iPhone" },
 ];
 
+// The #MadeWithCarbon call, 1080×1350, exported from the "Made with Carbon" canvas.
+export const ugcPosters = [
+  { file: "ugc/open-call", title: "Made with Carbon.", series: "Open call" },
+  { file: "ugc/open-call-dark", title: "Made with Carbon.", series: "Open call · Dark" },
+  { file: "ugc/what-you-built", title: "Built it with Carbon? Show us.", series: "What you built" },
+  { file: "ugc/your-atom", title: "Show us your Atom.", series: "Your Atom" },
+  { file: "ugc/your-setup", title: "Show us your setup.", series: "Your setup" },
+  { file: "ugc/rewards", title: "The most viral win.", series: "Rewards" },
+];
+
 // Each slide is carousels/<id>-<two-digit number>.webp, counted from 01.
 export const carousels = [
   { id: "designer-saga", title: "The Designer Saga", slides: 6 },

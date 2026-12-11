@@ -73,6 +73,8 @@ const chapters = [
     description: "Releases name their contributors, and a shipped feature says how many voted for it.", focus: "window", showcase: true },
   { id: "showcase", name: "Showcase", title: "Built with Carbon.",
     description: "A wall of projects people made with Carbon. Add yours from the page.", focus: "window", showcase: true },
+  { id: "ugc", name: "UGC", title: "Made with Carbon.",
+    description: "The #MadeWithCarbon call: show us what you built, your Atom and your setup. The three most viral posts win merch, and the first $100 too.", focus: "window", showcase: true },
   { id: "coming", name: "Coming", title: "Coming next.",
     description: "Share your Atoms, and bring new features to your Carbon.", focus: "window", showcase: true },
   { id: "outro", name: "Outro", title: "Build what’s next.",
