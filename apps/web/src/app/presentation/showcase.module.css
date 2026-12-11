@@ -206,3 +206,13 @@
 @media (prefers-reduced-motion: reduce) {
   .scene { animation: none; }
 }
+
+.inbox {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  width: min(100%, 860px);
+  justify-self: center;
+}
+
+.inbox .browser { max-width: none; }

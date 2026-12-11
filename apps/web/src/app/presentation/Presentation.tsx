@@ -43,6 +43,8 @@ const chapters = [
     description: "Sessions run on this Mac or on a Linux server over SSH. Quit the app and they keep running.", focus: "local" },
   { id: "website-coding", name: "Website", title: "carbonhq.sh",
     description: "The new homepage, from Carbon is code to Meet Atoms. Scroll it here or open it in a tab.", focus: "window", showcase: true },
+  { id: "newsletters", name: "Newsletters", title: "Straight to the inbox.",
+    description: "The welcome email every subscriber gets, and the newsletter in dark and light. Pick one to read it here.", focus: "window", showcase: true },
   { id: "film", name: "Film", title: "All made from Carbon.",
     description: "35,000 years of drawing, from charcoal to graphite. Turn the sound on.", focus: "window", showcase: true },
   { id: "product", name: "Product film", title: "Build what’s next.",
