@@ -87,6 +87,9 @@ static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Default::default);
 #[derive(Default)]
 struct Mirror {
     live: bool,
+    /// Disconnected since the last snapshot. The server may have changed
+    /// nothing meanwhile, so the next snapshot's stamp can equal `floor`.
+    resync: bool,
     /// The newest snapshot applied.
     floor: Stamp,
     /// The newest event applied per machine, where newer than `floor`.
@@ -112,9 +115,11 @@ impl Mirror {
         let Some(stamp) = state["boot"].as_u64().zip(state["rev"].as_u64()) else {
             return false;
         };
-        if !self.live || stamp <= self.floor {
+        let newer = stamp > self.floor || (self.resync && stamp == self.floor);
+        if !self.live || !newer {
             return false;
         }
+        self.resync = false;
         // A machine whose event is newer than the snapshot keeps that event.
         let newer: Vec<(String, bool, Option<Failure>)> = self
             .seen
@@ -155,8 +160,12 @@ impl Mirror {
         self.failed.remove(id);
     }
 
-    /// Stamps stay, so a report from before the drop stays refused after it.
+    /// Stamps stay, so a report from before the drop stays refused after it;
+    /// a snapshot at the newest of them is the server unchanged since.
     fn disconnected(&mut self) {
+        let newest = self.seen.drain().map(|(_, seen)| seen).max();
+        self.floor = self.floor.max(newest.unwrap_or_default());
+        self.resync = true;
         self.live = false;
         self.waking.clear();
         self.failed.clear();
@@ -782,6 +791,31 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         release.await.unwrap();
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The app's connection drops while the server stays up and changes
+    /// nothing: the reconnect's snapshot carries the same stamp as the last
+    /// report, and is still the app's answer.
+    #[test]
+    fn a_reconnect_to_an_unchanged_server_takes_its_snapshot() {
+        let state = serde_json::json!({ "waking": ["m"], "failed": { "f": failed("exit 4", 1) }, "boot": 1, "rev": 5 });
+        let mut mirror = Mirror { live: true, ..Default::default() };
+        assert!(mirror.snapshot(&state));
+        mirror.disconnected();
+        mirror.live = true;
+        assert!(mirror.snapshot(&state), "the same stamp, once after a drop");
+        assert!(mirror.waking.contains("m") && mirror.failed.contains_key("f"));
+        assert!(!mirror.snapshot(&state), "but not twice");
+        assert!(!mirror.event("m", false, None, (1, 5)), "events stay strictly newer");
+
+        // The last report was an event: a snapshot at its stamp applies too.
+        assert!(mirror.event("m", false, None, (1, 6)));
+        mirror.disconnected();
+        mirror.live = true;
+        let state = serde_json::json!({ "waking": [], "failed": { "f": failed("exit 4", 1) }, "boot": 1, "rev": 6 });
+        assert!(mirror.snapshot(&state));
+        assert!(mirror.failed.contains_key("f") && !mirror.waking.contains("m"));
+        assert!(!mirror.event("m", true, None, (1, 6)));
     }
 
     fn failed(error: &str, at: u64) -> Failure {
