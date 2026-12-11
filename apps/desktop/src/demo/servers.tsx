@@ -264,6 +264,21 @@ mockIPC(
         announce();
         return null;
       }
+      case "wake_server": {
+        // useSessions asks for this before a new session's uploads and agent options.
+        const remote = remotes.find((r) => r.info.id === a.server);
+        console.info("[demo] wake_server", remote?.info.status);
+        if (remote) await wakeIfAsleep(remote);
+        return null;
+      }
+      // The demo's servers share this Mac's disk, so the file's own path stands
+      // in for the server's copy. A stopped server refuses, as Rust's would.
+      case "upload_attachment": {
+        const remote = remotes.find((r) => r.info.id === a.server)!;
+        console.info("[demo] upload_attachment", remote.info.status);
+        if (remote.info.status !== "connected") throw `${remote.info.name} is not connected`;
+        return String(a.path);
+      }
       case "remove_server":
         remotes.splice(remotes.findIndex((r) => r.info.id === a.id), 1);
         announce();
@@ -323,6 +338,7 @@ mockIPC(
         const remote = remotes.find((r) => r.info.id === a.server);
         if (!remote) throw `no server named ${a.server}`;
         const args = a.args as Record<string, unknown>;
+        if (a.cmd === "send_msg" || a.cmd === "agent_options") console.info(`[demo] ${a.cmd}`, remote.info.status);
         if (a.cmd === "send_msg" && args?.isNewSession === true) await wakeIfAsleep(remote);
         return remote.conn.call(String(a.cmd), a.args);
       }
