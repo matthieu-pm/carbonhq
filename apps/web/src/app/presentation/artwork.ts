@@ -59,6 +59,8 @@ export const posters = [
 
 // Each slide is carousels/<id>-<two-digit number>.webp, counted from 01.
 export const carousels = [
+  { id: "designer-saga", title: "The Designer Saga", slides: 6 },
+  { id: "carbon-for-designers", title: "Carbon for designers", slides: 7 },
   { id: "agents-side-by-side", title: "Agents side by side", slides: 8 },
   { id: "every-tool-beside-the-chat", title: "Every tool beside the chat", slides: 11 },
   { id: "design-with-any-agent", title: "Design with any agent", slides: 10 },

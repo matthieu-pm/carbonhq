@@ -64,7 +64,7 @@ const chapters = [
   { id: "posters", name: "Posters", title: "Carbon posters.",
     description: "From the Design. and Build. covers to the poster library.", focus: "window", showcase: true },
   { id: "carousels", name: "Carousels", title: "Carbon carousels.",
-    description: "Eight carousels, from Agents side by side to Everywhere. Pick one and step through its slides.", focus: "window", showcase: true },
+    description: "Ten carousels, from The Designer Saga to Everywhere. Pick one and step through its slides.", focus: "window", showcase: true },
   { id: "community", name: "Community", title: "Join the community.",
     description: "Carbon is built in the open. Talk to the team, vote, contribute and show your work.", focus: "window", showcase: true },
   { id: "roadmap", name: "Roadmap", title: "Vote on what’s next.",
