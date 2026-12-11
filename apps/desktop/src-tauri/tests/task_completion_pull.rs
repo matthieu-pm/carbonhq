@@ -552,7 +552,7 @@ async fn a_parent_session_missing_without_a_deletion_record_stays_pending() {
 /// What `carbon task adopt` sends, claiming `claimed`, from inside `caller`:
 /// that session's own agent sends it, so the server can verify who asks.
 async fn adopt_as(parent: &Server, caller: &str, claimed: &str, task: &str, request: Option<&str>) -> Value {
-    let adopt = json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
+    let adopt = json!({"v":38,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
         "sessionId":claimed,"requestId":request});
     let answers = parent.data().join(format!("asked-{caller}.jsonl"));
     let count = || std::fs::read_to_string(&answers).unwrap_or_default().lines().count();
@@ -788,7 +788,7 @@ async fn an_adoption_from_an_unverified_or_spoofed_caller_is_refused() {
     // Straight from a process no session's agent started, as `carbon` run in
     // a terminal with CARBON_SESSION_ID set by hand would.
     let unverified = parent
-        .ask(json!({"v":37,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
+        .ask(json!({"v":38,"cmd":"task","action":"adopt","taskId":task,"machine":"child",
             "sessionId":PARENT,"requestId":"before-binding"}))
         .await;
     refused(&unverified, "not verified as session");

@@ -302,10 +302,17 @@ button.cs-fold:hover { color: var(--foreground); }
   border: 1px dashed var(--border);
 }
 
-.cs-world {
+.cs-world,
+.cs-overlays {
   --select: #0d99ff;
   --snap: #f24822;
 }
+/* The world holds the layers alone and the overlays move beside it with the same transform. With
+   the overlays inside, every pan or zoom step made WebKit walk every layer on the page, for their
+   positions and for what the overlays overlap: 17ms a step on a page of 6,000 layers, 1ms without
+   (#400). Both are layers of their own, so a step moves them without a layout. */
+.cs-world,
+.cs-overlays { will-change: transform; }
 /* The zoom lives here and not on the world: a custom property there is inherited by every layer,
    so each zoom step restyled the whole page (CBN-352). */
 .cs-overlays {
@@ -574,7 +581,8 @@ button.cs-fold:hover { color: var(--foreground); }
   animation: none;
 }
 
-.cs-world { --agent: #d97757; }
+.cs-world,
+.cs-overlays { --agent: #d97757; }
 .cs-agent-selection {
   position: absolute;
   pointer-events: none;

@@ -126,6 +126,14 @@ Object.assign(window, {
       const cmd = command === "server_invoke" ? args?.cmd : command;
       if (cmd === "subscription_usage")
         return USAGE.map((row) => ({ ...row, checkedAt: new Date().toISOString() }));
+      if (cmd === "token_activity") {
+        // Three working hours a day over the last month, a few million tokens each.
+        const today = Math.floor(Date.now() / 3_600_000 / 24) * 24;
+        const hours = Array.from({ length: 30 }, (_, day) =>
+          [10, 14, 17].map((h) => [today - day * 24 + h, 1_500_000 + ((day * 7 + h) % 11) * 400_000] as const),
+        ).flat();
+        return { byCwd: [{ cwd: "/demo", hours }], undated: 0 };
+      }
       if (cmd === "agent_availability")
         return (["claude_code", "codex", "pi", "fx", "grok"] as Harness[]).map((harness) => ({
           harness,
@@ -210,6 +218,7 @@ function Demo() {
               asking={ASKING}
               prFor={(_repo, name) => (name ? MARKS[name] : undefined)}
               onOpenSession={(id) => setSent(`open ${id}`)}
+              inScope={() => true}
             />
           )}}
           footer={

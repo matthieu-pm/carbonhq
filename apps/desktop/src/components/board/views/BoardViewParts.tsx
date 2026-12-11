@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { messageTime, relativeTime } from "@/lib/format";
 import { IS_MAC } from "@/lib/platform";
+import { BoardOwnerAvatar, useBoardOwner } from "@/components/board/BoardOwner";
 import type { BoardAuthor, BoardChannel, BoardPost, BoardTaskState } from "@/lib/board/types";
 import "./boardViews.css";
 import { OPENS_TAB } from "@/lib/newTabIntent";
@@ -42,6 +43,8 @@ function BoardViewAvatar({ author, atomLooks, size }: {
   atomLooks?: AtomLooks;
   size: number;
 }) {
+  const owner = useBoardOwner();
+  if (author.kind === "owner" && owner) return <BoardOwnerAvatar owner={owner} size={size} />;
   if (author.kind === "atom" || author.kind === "carbon") {
     return <BoardAtomMark look={atomLooks?.[author.id]} size={size} />;
   }
@@ -140,6 +143,7 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
   onOpen: () => void;
 }) {
   const title = postTitle(post);
+  const { author } = post;
   const exactTime = messageTime(activityAt);
   const task = post.task && taskStates[post.task.state];
 
@@ -154,8 +158,8 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
       >
         <span className="board-view-dot" data-unread={post.unread} aria-hidden="true" />
         {post.unread && <span className="sr-only">Unread.</span>}
-        <BoardViewAvatar author={post.author} atomLooks={atomLooks} size={20} />
-        <span className="sr-only">{post.author.name}.</span>
+        <BoardViewAvatar author={author} atomLooks={atomLooks} size={20} />
+        <span className="sr-only">{author.name}.</span>
         <span className="board-view-row-summary">
           <span title={title} className="board-view-row-title">{title}</span>
           {task && (
@@ -177,7 +181,7 @@ export function BoardListRow({ post, activityAt = post.createdAt, selected, chan
           <span className="truncate" title={post.channel}>{post.channel}</span>
           {channel?.shared && <Users aria-label="Shared channel" role="img" size={12} className="shrink-0" />}
           {post.labels.kind === "handoff" && (
-            <span className="truncate">· handoff from {post.author.name}</span>
+            <span className="truncate">· handoff from {author.name}</span>
           )}
           {post.replyCount > 0 && (
             <span className="inline-flex shrink-0 items-center gap-1">

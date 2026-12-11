@@ -897,6 +897,7 @@ carbon machine ls                                          # name, address, conn
 carbon machine rename vps box                              # '' puts back the host
 carbon machine disconnect vps                              # stays listed; requests to it are refused
 carbon machine connect vps                                 # tries now, says if it worked
+carbon machine wake boat "boat resume bx_…"               # wakes a stopped machine; --clear removes it
 carbon machine rm vps
 ```
 
@@ -911,6 +912,14 @@ Carbon on the server — and its fix is the user's to make, never yours: do not
 accept a host key on their behalf. An SSH add uses this machine's own `ssh`,
 so its key must already be authorized there. A token never goes on the command
 line. Remove only machines the user named.
+
+A machine that stops itself when idle, such as a cloud sandbox, takes a wake
+command: one command line this machine runs with the user's login shell when a
+session starts there and it does not answer. Carbon then waits up to 180 s for
+it and starts the session; `carbon machine ls` says `waking` meanwhile. A
+failed wake names the command's exit code and the end of its stderr. The
+command relies on the provider CLI's own login, so it never holds a secret: do
+not put a token in it. `carbon machine wake <name>` alone prints the command.
 
 ## Working on another machine
 

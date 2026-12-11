@@ -155,7 +155,7 @@ mod tests {
         let port = std::fs::read_to_string(fixture.join("serve-port")).unwrap();
         let url = format!("ws://127.0.0.1:{}", port.lines().next().unwrap());
         crate::servers::start(crate::sink::Sink::new(|_, _| {})).await;
-        let server = add_server(url.clone(), token.clone(), Some("Terminal test".into()))
+        let server = add_server(url.clone(), token.clone(), Some("Terminal test".into()), None)
             .await
             .unwrap()
             .id;
@@ -186,7 +186,7 @@ mod tests {
         let saved: Owners = crate::store::read_json(&registry.path).await.unwrap();
         assert_eq!(saved.pending[&key], vec![old_owner]);
         assert!(!saved.active.contains_key(&key));
-        let restored = add_server(url, token, None).await.unwrap().id;
+        let restored = add_server(url, token, None, None).await.unwrap().id;
         assert_ne!(server, restored);
         let server = restored;
         connected(server.clone()).await;

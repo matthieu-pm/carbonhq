@@ -62,6 +62,30 @@ const reels = {
       { at: 56, title: "Charcoal. Ink. Graphite.", detail: "All made from Carbon." },
     ],
   },
+  lucas: {
+    file: "lucas-presentation",
+    label: "Lucas presents carbonhq.sh",
+    sound: true,
+    wide: true,
+    beats: [],
+  },
+  product: {
+    file: "product-film",
+    label: "Carbon product film",
+    sound: true,
+    wide: true,
+    beats: [
+      { at: 0, title: "Board", detail: "Where your team asks." },
+      { at: 9.5, title: "Atoms", detail: "Teammates that never log off." },
+      { at: 15.5, title: "Issues", detail: "Linear and GitHub, built in." },
+      { at: 21.5, title: "Design", detail: "Draw it beside your agents." },
+      { at: 27.5, title: "Agents", detail: "Claude Code, Codex and more." },
+      { at: 33, title: "Sessions", detail: "Every run in its own worktree." },
+      { at: 39, title: "Spaces", detail: "Plans that stay with the work." },
+      { at: 44.5, title: "Automations", detail: "Work that runs on schedule." },
+      { at: 55.5, title: "Build what’s next" },
+    ],
+  },
 } as const;
 
 export type CarouselId = keyof typeof carousels;
@@ -72,6 +96,7 @@ type PlayerProps = {
   file: string;
   label: string;
   story?: boolean;
+  wide?: boolean;
   sound?: boolean;
   loop?: boolean;
   onEnded?: () => void;
@@ -81,7 +106,7 @@ type PlayerProps = {
 /// A campaign video with play and sound controls. It starts on its own unless
 /// the reader asked for reduced motion, and always muted, since browsers refuse
 /// to autoplay sound.
-export function Player({ video, file, label, story, sound, loop, onEnded, onTime }: PlayerProps) {
+export function Player({ video, file, label, story, wide, sound, loop, onEnded, onTime }: PlayerProps) {
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
 
@@ -100,7 +125,7 @@ export function Player({ video, file, label, story, sound, loop, onEnded, onTime
   }
 
   return (
-    <div className={styles.player} data-shape={story ? "story" : "portrait"} data-playing={playing}>
+    <div className={styles.player} data-shape={wide ? "wide" : story ? "story" : "portrait"} data-playing={playing}>
       <video key={file} ref={video} poster={`${media}${file}.webp`} aria-label={label}
         muted={muted} loop={loop} playsInline preload="auto" onClick={toggle}
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={onEnded}
@@ -166,10 +191,12 @@ export function CarouselScene({ id }: { id: CarouselId }) {
   );
 }
 
-/// A vertical reel with its script beside it. Each line seeks to where it is
-/// said, and the line on screen stays lit.
+/// A reel with its script beside it. Each line seeks to where it is said, and
+/// the line on screen stays lit. A reel with no script plays alone.
 export function ReelScene({ id }: { id: ReelId }) {
-  const { file, label, sound, beats } = reels[id];
+  const reel = reels[id];
+  const { file, label, sound, beats } = reel;
+  const wide = "wide" in reel && reel.wide;
   const [time, setTime] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
   const current = beats.reduce((last, beat, item) => beat.at <= time ? item : last, 0);
@@ -183,9 +210,9 @@ export function ReelScene({ id }: { id: ReelId }) {
   }
 
   return (
-    <div className={styles.stage} data-reel={id}>
-      <Player video={video} file={file} label={label} story sound={sound} loop onTime={(at) => setTime(at)} />
-      <ol className={styles.script} aria-label={`${label} script`}>
+    <div className={styles.stage} data-reel={id} data-shape={wide ? "wide" : undefined} data-solo={beats.length ? undefined : true}>
+      <Player video={video} file={file} label={label} story={!wide} wide={wide} sound={sound} loop onTime={(at) => setTime(at)} />
+      {beats.length > 0 && <ol className={styles.script} aria-label={`${label} script`}>
         {beats.map((beat, item) => (
           <li key={beat.at}>
             <button type="button" aria-current={item === current ? "step" : undefined} onClick={() => seek(beat.at)}>
@@ -195,7 +222,7 @@ export function ReelScene({ id }: { id: ReelId }) {
             </button>
           </li>
         ))}
-      </ol>
+      </ol>}
     </div>
   );
 }

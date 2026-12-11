@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRef, useState } from "react";
 import { INSTAGRAM, LINKEDIN, SITE, X_PROFILE } from "@/lib/links";
 import { CarouselScene, Player, ReelScene, type CarouselId, type ReelId } from "./Campaign";
+import { carousels, posters } from "./artwork";
 import { ComingScene, CommunityScene } from "./Community";
 import styles from "./showcase.module.css";
 
@@ -33,23 +34,8 @@ const posts: { image: string; title: string; kind: "carousel" | "reel"; chapter:
   { image: "campaign/ig-film.webp", title: "All made from Carbon", kind: "reel", chapter: "film" },
 ];
 
-const posters = [
-  { file: "design-cover", title: "Design.", series: "Instagram" },
-  { file: "build-cover", title: "Build.", series: "Instagram" },
-  { file: "one-place", title: "Your agents. One place to build.", series: "Coding agents" },
-  { file: "ticket-to-merge", title: "Ticket to merge", series: "Coding agents" },
-  { file: "make-room", title: "Make room for ideas.", series: "Film" },
-  { file: "sketch-to-code", title: "From sketch to code.", series: "Film" },
-  { file: "stay-in-flow", title: "Stay in flow.", series: "Film" },
-  { file: "give-ideas-shape", title: "Give ideas shape.", series: "Studio" },
-  { file: "beside-your-agents", title: "Design beside your agents.", series: "Studio" },
-  { file: "draw-then-build", title: "Draw it. Then build it.", series: "Studio" },
-  { file: "see-it-move", title: "See it move.", series: "Motion" },
-  { file: "side-by-side", title: "Run side by side.", series: "Motion" },
-  { file: "another-pass", title: "Make another pass.", series: "Motion" },
-];
 
-type ShowcaseId = keyof typeof pages | Playable | "socials" | "posters" | "community" | "coming";
+type ShowcaseId = keyof typeof pages | Playable | "socials" | "posters" | "carousels" | "community" | "coming";
 const host = new URL(SITE).host;
 const asset = "/presentation/";
 
@@ -157,15 +143,54 @@ function PosterGallery() {
   );
 }
 
+/// The canvas carousels, one at a time: a slide large, its carousel's slides
+/// in the filmstrip below, and the carousels to pick from above it.
+function CarouselGallery() {
+  const [selected, setSelected] = useState(0);
+  const [slide, setSlide] = useState(0);
+  const carousel = carousels[selected];
+  const file = (item: number) => `${asset}carousels/${carousel.id}-${String(item + 1).padStart(2, "0")}`;
+
+  return (
+    <div className={styles.gallery} data-gallery="carousels">
+      <figure className={styles.poster}>
+        <div className={styles.artwork}>
+          <Image key={file(slide)} src={file(slide) + ".webp"} alt={`${carousel.title}, slide ${slide + 1}`} fill unoptimized />
+        </div>
+        <figcaption aria-live="polite">
+          <span>{slide + 1} / {carousel.slides}</span><strong>{carousel.title}</strong>
+        </figcaption>
+      </figure>
+      <div className={styles.picker} role="group" aria-label="Choose a carousel">
+        {carousels.map(({ id, title }, index) => (
+          <button type="button" key={id} aria-pressed={selected === index}
+            onClick={() => { setSelected(index); setSlide(0); }}>
+            {title}
+          </button>
+        ))}
+      </div>
+      <div className={styles.filmstrip} role="group" aria-label="Choose a slide">
+        {Array.from({ length: carousel.slides }, (_, item) => (
+          <button type="button" key={file(item)} aria-label={`Slide ${item + 1}`} aria-pressed={slide === item}
+            onClick={() => setSlide(item)}>
+            <Image src={file(item) + "-thumb.webp"} alt="" width={64} height={80} unoptimized />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function Showcase({ chapter, onOpen }: { chapter: ShowcaseId; onOpen: (chapter: ShowcaseId) => void }) {
   return (
     <div className={styles.scene} data-scene={chapter}>
       {chapter === "socials" ? <SocialScene onOpen={onOpen} />
         : chapter === "posters" ? <PosterGallery />
+        : chapter === "carousels" ? <CarouselGallery />
         : chapter === "community" ? <CommunityScene onOpen={onOpen} />
         : chapter === "coming" ? <ComingScene />
         : chapter === "designers" || chapter === "developers" ? <CarouselScene id={chapter} />
-        : chapter === "atoms" || chapter === "film" ? <ReelScene id={chapter} />
+        : chapter === "atoms" || chapter === "film" || chapter === "product" || chapter === "lucas" ? <ReelScene id={chapter} />
         : <BrowserScene page={chapter} />}
     </div>
   );

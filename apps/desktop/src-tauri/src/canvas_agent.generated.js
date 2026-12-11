@@ -1278,10 +1278,10 @@ var CanvasAgent = (function(exports) {
 			"bevel"
 		].includes(f.join) && validDash(f.dash) && !!f.color;
 	}
-	function validPath(l) {
+	function validPath(l, normalized) {
 		if (l.kind !== "Vector") return !Object.hasOwn(l, "path");
 		const p = l.path;
-		return p && [p.width, p.height].every((n) => Number.isFinite(n) && n > 0) && pixels(l.style.width) === p.width && pixels(l.style.height) === p.height && ["nonzero", "evenodd"].includes(p.fillRule) && normalizePath(p.d) === p.d;
+		return p && [p.width, p.height].every((n) => Number.isFinite(n) && n > 0) && pixels(l.style.width) === p.width && pixels(l.style.height) === p.height && ["nonzero", "evenodd"].includes(p.fillRule) && (normalized.has(p.d) || normalizePath(p.d) === p.d && !!normalized.add(p.d));
 	}
 	function readDocument(raw) {
 		const doc = JSON.parse(raw);
@@ -1295,6 +1295,7 @@ var CanvasAgent = (function(exports) {
 		const validId = (id) => typeof id === "string" && id.length > 0;
 		const strings = (record) => record != null && typeof record === "object" && !Array.isArray(record) && Object.values(record).every((v) => typeof v === "string");
 		const unique = (items) => new Set(items.map((i) => i.id)).size === items.length;
+		const normalized = /* @__PURE__ */ new Set();
 		const validEffect = (e) => e && validId(e.id) && effectTypes.includes(e.kind) && typeof e.enabled === "boolean" && strings(e.fields) && (e.kind !== "Stroke" || validStroke(e.fields)) && Object.entries(e.fields).every(([key, value]) => key === "image" ? !value || embeddedImage.test(value) : localCssValue(value)) && (e.stops === void 0 || Array.isArray(e.stops) && e.stops.every((s) => s && validId(s.id) && typeof s.color === "string" && typeof s.at === "string" && localCssValue(s.color) && localCssValue(s.at)) && unique(e.stops));
 		if (!Array.isArray(doc.pages) || !doc.pages.length || !Array.isArray(doc.tokens) || !doc.pages.every((p) => p && validId(p.id) && (p.icon === void 0 || pageIcons.includes(p.icon)) && typeof p.name === "string" && typeof p.background === "string" && localCssValue(p.background) && (p.strokes === void 0 || Array.isArray(p.strokes) && p.strokes.every((s) => s && validId(s.id) && Array.isArray(s.points) && s.points.length > 0 && s.points.every((pt) => Array.isArray(pt) && pt.length === 2 && pt.every(Number.isFinite))) && unique(p.strokes)) && (p.comments === void 0 || Array.isArray(p.comments) && p.comments.every((c) => c && validId(c.id) && Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.text === "string" && (c.status === void 0 || ["open", "resolved"].includes(c.status)) && (c.author == null || typeof c.author === "string") && (c.timestamp == null || typeof c.timestamp === "string") && (c.replies === void 0 || Array.isArray(c.replies) && c.replies.every((r) => r && typeof r.text === "string" && typeof r.author === "string" && typeof r.timestamp === "string"))) && unique(p.comments)) && (p.opacity === void 0 || typeof p.opacity === "string" && localCssValue(p.opacity))) || !doc.tokens.every((t) => t && validId(t.id) && Object.hasOwn(tokenDefaults, t.kind) && typeof t.value === "string" && localCssValue(t.value) && typeof t.name === "string") || !doc.elements.every((l) => l && validId(l.id) && (l.parent === null || validId(l.parent)) && typeof l.name === "string" && typeof l.text === "string" && (l.group === void 0 || l.group === true && l.kind === "Frame") && (l.runs === void 0 || l.kind === "Text" && validRuns(l.text, l.runs)) && Number.isFinite(l.x) && Number.isFinite(l.y) && [
 			"Frame",
@@ -1303,7 +1304,7 @@ var CanvasAgent = (function(exports) {
 			"Vector",
 			"Video",
 			"React"
-		].includes(l.kind) && (l.kind === "React" ? validReactSource(l.code) : l.code === void 0) && (l.css === void 0 || l.kind === "React" && validReactSource(l.css)) && (l.kind === "Video" ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video) : l.video === void 0) && (l.poster === void 0 || l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster)) && (l.shape === void 0 || l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind) && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024) && strings(l.style) && validPath(l) && Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) && Array.isArray(l.effects) && l.effects.every(validEffect) && unique(l.effects)) || !unique(doc.tokens)) throw Error("This canvas contains unsupported data.");
+		].includes(l.kind) && (l.kind === "React" ? validReactSource(l.code) : l.code === void 0) && (l.css === void 0 || l.kind === "React" && validReactSource(l.css)) && (l.kind === "Video" ? typeof l.video === "string" && /^data:video\/(?:mp4|webm|quicktime);base64,[A-Za-z0-9+/]+={0,2}$/.test(l.video) : l.video === void 0) && (l.poster === void 0 || l.kind === "Video" && typeof l.poster === "string" && embeddedImage.test(l.poster)) && (l.shape === void 0 || l.kind === "Vector" && ["Polygon", "Star"].includes(l.shape?.kind) && Number.isInteger(l.shape.count) && l.shape.count >= 3 && l.shape.count <= 1024) && strings(l.style) && validPath(l, normalized) && Object.entries(l.style).every(([key, value]) => styleKeys.has(key) && localCssValue(value)) && Array.isArray(l.effects) && l.effects.every(validEffect) && unique(l.effects)) || !unique(doc.tokens)) throw Error("This canvas contains unsupported data.");
 		const layers = new Map(doc.elements.map((l) => [l.id, l]));
 		const pages = new Set(doc.pages.map((p) => p.id));
 		if (doc.dividers !== void 0 && !(Array.isArray(doc.dividers) && unique(doc.dividers) && doc.dividers.every((d, i) => d && validId(d.id) && !pages.has(d.id) && Number.isSafeInteger(d.index) && d.index >= 0 && (!i || d.index > doc.dividers[i - 1].index)))) throw Error("Invalid canvas page dividers.");

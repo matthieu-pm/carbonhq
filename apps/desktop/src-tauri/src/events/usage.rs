@@ -98,16 +98,23 @@ pub struct ContextWindow {
 /// Lenient like every reader of the log: a line that will not parse is skipped.
 pub fn spent_tokens(log: &str, since: &str) -> u64 {
     let mut total = 0u64;
-    for_each_completed_turn(log, since, |_, spent, _| total += spent);
+    for_each_completed_turn(log, since, |turn| total += turn.fresh);
     total
 }
 
-/// Shares the spend calculation with the activity calendar, keeping each turn's date and duration.
-pub(crate) fn for_each_completed_turn(
-    log: &str,
-    since: &str,
-    mut record: impl FnMut(Option<chrono::NaiveDate>, u64, Option<u64>),
-) {
+/// One `turn_completed` as the activity readers see it.
+pub(crate) struct CompletedTurn {
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    /// What [`spent_tokens`] counts: new input, cache writes and output.
+    pub fresh: u64,
+    /// Input read back from cache, which the activity card and profile count
+    /// and a session's own figure does not.
+    pub cache_read: u64,
+    pub duration_ms: Option<u64>,
+}
+
+/// Shares the spend calculation with the activity readers, keeping each turn's time and duration.
+pub(crate) fn for_each_completed_turn(log: &str, since: &str, mut record: impl FnMut(CompletedTurn)) {
     #[derive(Deserialize)]
     struct Line {
         harness: Harness,
@@ -124,7 +131,7 @@ pub(crate) fn for_each_completed_turn(
     }
 
     let since = chrono::DateTime::parse_from_rfc3339(since).ok();
-    let mut last: HashMap<String, u64> = HashMap::new();
+    let mut last = Readings::default();
 
     // Most of a log is tool output; the substring spares parsing it.
     for line in log.lines().filter(|l| l.contains("\"turn_completed\"")) {
@@ -135,40 +142,57 @@ pub(crate) fn for_each_completed_turn(
             continue;
         }
 
-        let spent = if let Some(usage) = payload.usage {
-            turn_spend(harness, usage, &mut last)
-        } else {
-            0
+        let (fresh, cache_read) = match payload.usage {
+            Some(usage) => turn_spend(harness, usage, &mut last),
+            None => (0, 0),
         };
         let at = chrono::DateTime::parse_from_rfc3339(&ts).ok();
         if matches!((since, at), (Some(since), Some(at)) if at < since) {
             continue;
         }
-        let day = at.map(|at| at.to_utc().date_naive());
-        record(day, spent, payload.duration_ms);
+        record(CompletedTurn {
+            at: at.map(|at| at.to_utc()),
+            fresh,
+            cache_read,
+            duration_ms: payload.duration_ms,
+        });
     }
 }
 
-fn turn_spend(harness: Harness, usage: Usage, last: &mut HashMap<String, u64>) -> u64 {
+/// The last cumulative reading per model, fresh and cache-read apart, since
+/// each one counts up from zero again after a respawn on its own.
+#[derive(Default)]
+struct Readings {
+    fresh: HashMap<String, u64>,
+    cache_read: HashMap<String, u64>,
+}
+
+fn turn_spend(harness: Harness, usage: Usage, last: &mut Readings) -> (u64, u64) {
     if usage.per_model.is_empty() {
         let input = usage.input_tokens.unwrap_or(0);
+        let cached = usage.cached_input_tokens.unwrap_or(0);
         // xAI counts cached input inside input, where the rest report it beside.
-        let cached = match harness {
-            Harness::Grok => usage.cached_input_tokens.unwrap_or(0),
-            _ => 0,
+        let input = match harness {
+            Harness::Grok => input.saturating_sub(cached),
+            _ => input,
         };
-        fresh(Some(input.saturating_sub(cached)), usage.cache_write_tokens, usage.output_tokens)
+        (fresh(Some(input), usage.cache_write_tokens, usage.output_tokens), cached)
     } else {
-        usage
-            .per_model
-            .iter()
-            .map(|m| {
-                let now = fresh(m.input_tokens, m.cache_write_tokens, m.output_tokens);
-                let before = last.insert(m.model.clone(), now).unwrap_or(0);
-                if now >= before { now - before } else { now }
-            })
-            .sum()
+        usage.per_model.iter().fold((0, 0), |(spent, read), m| {
+            let now = fresh(m.input_tokens, m.cache_write_tokens, m.output_tokens);
+            let now_read = m.cached_input_tokens.unwrap_or(0);
+            (
+                spent + since_last(&mut last.fresh, &m.model, now),
+                read + since_last(&mut last.cache_read, &m.model, now_read),
+            )
+        })
     }
+}
+
+/// A reading below the last is a new child counting from zero, so it is taken whole.
+fn since_last(last: &mut HashMap<String, u64>, model: &str, now: u64) -> u64 {
+    let before = last.insert(model.to_owned(), now).unwrap_or(0);
+    if now >= before { now - before } else { now }
 }
 
 fn fresh(input: Option<u64>, cache_write: Option<u64>, output: Option<u64>) -> u64 {
@@ -250,13 +274,26 @@ mod tests {
         ].join("\n");
 
         let mut activity = Vec::new();
-        for_each_completed_turn(&log, START, |day, tokens, duration| {
-            activity.push((day.map(|day| day.to_string()), tokens, duration));
+        for_each_completed_turn(&log, START, |turn| {
+            activity.push((turn.at.map(|at| at.date_naive().to_string()), turn.fresh, turn.duration_ms));
         });
         assert_eq!(activity, [
             (Some("2026-11-01".to_string()), 12, None),
             (Some("2026-11-02".to_string()), 0, Some(4200)),
         ]);
+    }
+
+    #[test]
+    fn cache_reads_are_reported_beside_the_spend() {
+        let log = [
+            turn("claude_code", "2026-11-01T01:00:00Z", serde_json::json!({ "perModel": [model("opus", 10, 100, 9000, 50)] })),
+            turn("claude_code", "2026-11-01T02:00:00Z", serde_json::json!({ "perModel": [model("opus", 15, 300, 50000, 85)] })),
+            turn("grok", "2026-11-01T03:00:00Z", serde_json::json!({ "inputTokens": 1000, "cachedInputTokens": 900, "outputTokens": 10 })),
+        ]
+        .join("\n");
+        let mut reads = Vec::new();
+        for_each_completed_turn(&log, START, |turn| reads.push((turn.fresh, turn.cache_read)));
+        assert_eq!(reads, [(160, 9000), (240, 41000), (110, 900)]);
     }
 
     #[test]

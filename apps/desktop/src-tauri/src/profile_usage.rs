@@ -4,7 +4,7 @@ use anyhow::Context;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::{events::usage::for_each_completed_turn, store, Fail};
+use crate::{events::usage::for_each_completed_turn, store, token_ledger, Fail};
 
 #[derive(Default, Serialize, TS)]
 #[ts(export, export_to = "ProfileUsage.ts")]
@@ -16,47 +16,36 @@ pub(crate) struct ProfileUsage {
     daily_tokens: Vec<(String, u64)>,
 }
 
-/// Summarizes the server's session logs without loading transcripts into the client.
+/// Tokens come from the machine-wide ledger (see [`token_ledger`]); the
+/// longest turn from Carbon's own logs, the only place a turn's length is kept.
 pub(crate) async fn profile_usage() -> Result<ProfileUsage, Fail> {
+    let activity = token_ledger::token_activity().await?;
     let items = store::cached_index().await?;
     let dir = store::get_sessions_dir().await?;
-    let usage = tokio::task::spawn_blocking(move || {
-        let mut usage = ProfileUsage::default();
-        let mut daily = BTreeMap::new();
+    let longest_turn_ms = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<u64>> {
+        let mut longest = None;
         for item in items.iter() {
-            let path = dir.join(format!("{}.jsonl", item.session_id));
-            let count_before = usage.lifetime_tokens;
-            match std::fs::read_to_string(path) {
-                Ok(log) => {
-                    for_each_completed_turn(&log, &item.created, |day, tokens, duration| {
-                        usage.longest_turn_ms = usage.longest_turn_ms.max(duration);
-                        usage.lifetime_tokens += tokens;
-                        if tokens > 0 {
-                            if let Some(day) = day {
-                                *daily.entry(day).or_insert(0) += tokens;
-                            } else {
-                                usage.undated_tokens += tokens;
-                            }
-                        }
-                    });
-                }
+            match std::fs::read_to_string(dir.join(format!("{}.jsonl", item.session_id))) {
+                Ok(log) => for_each_completed_turn(&log, &item.created, |turn| longest = longest.max(turn.duration_ms)),
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error).context("could not read recorded token usage"),
-            }
-            // Older Codex sessions can have a rollout total without dated counts in Carbon's log.
-            if usage.lifetime_tokens == count_before {
-                let tokens = item.tokens.unwrap_or(0);
-                usage.lifetime_tokens += tokens;
-                usage.undated_tokens += tokens;
+                Err(error) => return Err(error).context("could not read recorded turns"),
             }
         }
-        usage.daily_tokens = daily
-            .into_iter()
-            .map(|(day, tokens)| (day.to_string(), tokens))
-            .collect();
-        Ok(usage)
+        Ok(longest)
     })
     .await
-    .context("could not summarize recorded token usage")??;
-    Ok(usage)
+    .context("could not summarize recorded turns")??;
+
+    let mut daily = BTreeMap::new();
+    for (hour, tokens) in activity.by_cwd.iter().flat_map(|c| c.hours.iter()) {
+        if let Some(day) = chrono::DateTime::from_timestamp(hour * 3600, 0) {
+            *daily.entry(day.date_naive()).or_insert(0) += tokens;
+        }
+    }
+    Ok(ProfileUsage {
+        lifetime_tokens: daily.values().sum::<u64>() + activity.undated,
+        undated_tokens: activity.undated,
+        longest_turn_ms,
+        daily_tokens: daily.into_iter().map(|(day, tokens)| (day.to_string(), tokens)).collect(),
+    })
 }

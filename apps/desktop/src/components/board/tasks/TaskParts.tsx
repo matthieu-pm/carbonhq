@@ -1,6 +1,7 @@
 import { ArrowRight, CircleCheck, CircleDashed, CircleDot, Hash, Link2, Workflow } from "lucide-react";
 
 import AtomAvatar from "@/components/atoms/AtomAvatar";
+import { BoardOwnerAvatar, useBoardOwner } from "@/components/board/BoardOwner";
 import { QuickTimerOutline18 } from "@/components/icons/nucleo";
 import type { BoardTask, BoardTaskState } from "@/lib/board/types";
 import { cn } from "@/lib/utils";
@@ -52,7 +53,10 @@ export function TaskChannel({ channel, looks }: { channel: string; looks: TaskLo
     );
 }
 
-export function TaskPersonIcon({ name, look }: { name: string; look?: string }) {
+/// `owner` draws the owner's profile photo or initials; anyone else keeps the plain initial.
+export function TaskPersonIcon({ name, look, owner }: { name: string; look?: string; owner?: boolean }) {
+    const profile = useBoardOwner();
+    if (owner && profile) return <BoardOwnerAvatar owner={profile} size={15} />;
     return look
         ? <AtomAvatar look={look} presence="idle" size={15} railIcon />
         : <span aria-hidden className="board-task-initial">{name.charAt(0).toUpperCase()}</span>;

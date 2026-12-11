@@ -55,6 +55,9 @@ pub struct Saved {
     /// is offered again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored: Option<String>,
+    /// The command that wakes it when stopped, run on this Mac ([`crate::wake`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<String>,
     /// Fields a newer build wrote, carried back untouched — the index's own
     /// `unknown` bargain, since this file is rewritten whole too.
     #[serde(flatten)]
@@ -158,6 +161,9 @@ pub struct Welcome {
     pub os: Option<String>,
 }
 
+/// How a server saying no to us starts, apart from one that never answered.
+const REFUSED: &str = "the server refused: ";
+
 /// Connects and says `hello`. Answers the admitted socket, or why not.
 pub async fn admit_with(url: &str, hello: Value) -> Result<(Socket, Welcome), String> {
     let attempt = async {
@@ -172,7 +178,7 @@ pub async fn admit_with(url: &str, hello: Value) -> Result<(Socket, Welcome), St
                 Some(Ok(Message::Text(text))) => {
                     let frame: Value = serde_json::from_str(&text).unwrap_or_default();
                     return match frame.get("err").and_then(Value::as_str) {
-                        Some(err) => Err(format!("the server refused: {err}")),
+                        Some(err) => Err(format!("{REFUSED}{err}")),
                         None => Ok((ws, serde_json::from_value(frame).unwrap_or_default())),
                     };
                 }
@@ -228,7 +234,7 @@ fn kept(id: &str) -> Option<(String, String)> {
 /// Where `saved` answers and the token it takes, logging in first for an SSH
 /// machine. One whose login fails still answers at the Remote access address
 /// its last login read, where it had one.
-async fn reach(saved: &Saved) -> Result<(String, String), String> {
+async fn reach(saved: &Saved) -> Result<(String, String), Unreached> {
     let token = crate::issues::credential(&credential_name(&saved.id)).await.unwrap_or_default();
     let Some(target) = &saved.ssh else {
         return Ok((saved.url.clone(), token));
@@ -253,8 +259,15 @@ async fn reach(saved: &Saved) -> Result<(String, String), String> {
             Ok(reach)
         }
         Err(_) if !saved.url.is_empty() => Ok((saved.url.clone(), token)),
-        Err(failure) => Err(explain(failure, &target.line())),
+        Err(failure) => Err(Unreached { refused: failure.permanent, message: explain(failure, &target.line()) }),
     }
+}
+
+/// Why a machine could not be reached, and whether it said no rather than
+/// nothing: a refused key or an unknown host key, a wrong token or protocol.
+struct Unreached {
+    message: String,
+    refused: bool,
 }
 
 /// A failed login as words, since nothing here draws a fix as a control.
@@ -286,6 +299,10 @@ async fn admit(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
 /// An admitted socket to `saved`. A kept login the server refuses — its token
 /// moved, its forward died — is dropped, so the next call logs in afresh.
 async fn connect(saved: &Saved) -> Result<Socket, String> {
+    connect_or(saved).await.map_err(|e| e.message)
+}
+
+async fn connect_or(saved: &Saved) -> Result<Socket, Unreached> {
     let (url, token) = reach(saved).await?;
     match admit(&url, &token).await {
         Ok((ws, _)) => Ok(ws),
@@ -296,7 +313,7 @@ async fn connect(saved: &Saved) -> Result<Socket, String> {
             if tunnels.get(&saved.id).is_some_and(|t| format!("ws://127.0.0.1:{}", t.port) == url) {
                 tunnels.remove(&saved.id);
             }
-            Err(e)
+            Err(Unreached { refused: e.starts_with(REFUSED), message: e })
         }
     }
 }
@@ -397,10 +414,45 @@ async fn probe(saved: Saved) -> Row {
     match connect(&saved).await {
         Ok(mut ws) => {
             ws.close(None).await.ok();
+            crate::wake::clear_failure(&saved.id);
             Row { saved, status: "connected", error: None }
         }
-        Err(e) => Row { saved, status: "disconnected", error: Some(e) },
+        Err(_) if crate::wake::is_waking(&saved.id) => Row { saved, status: "waking", error: None },
+        Err(e) => {
+            let error = crate::wake::failure(&saved.id, saved.wake.as_deref()).unwrap_or(e);
+            Row { saved, status: "disconnected", error: Some(error) }
+        }
     }
+}
+
+/// Whether `saved` admits us now, and if not, whether it said no or nothing.
+pub async fn answer(saved: &Saved) -> crate::wake::Answer {
+    use crate::wake::Answer;
+    match connect_or(saved).await {
+        Ok(mut ws) => {
+            ws.close(None).await.ok();
+            Answer::Up
+        }
+        Err(e) if e.refused => Answer::Refused(format!("{}: {}", saved.name, e.message)),
+        Err(_) => Answer::Down,
+    }
+}
+
+/// Before a session starts on machine `name`: one that does not answer and
+/// has a wake command is woken, and this waits until it answers (#417). One
+/// with no command is left to fail as it would have.
+pub async fn wake_if_asleep(name: &str) -> Result<(), String> {
+    let saved = on(name).await?;
+    let Some(command) = crate::wake::command(saved.wake.as_deref()) else {
+        return Ok(());
+    };
+    let deadline = tokio::time::Instant::now() + crate::wake::BUDGET;
+    let probe = saved.clone();
+    crate::wake::wake(&saved.id, &saved.name, &command, deadline, move || {
+        let saved = probe.clone();
+        async move { answer(&saved).await }
+    })
+    .await
 }
 
 /// Every machine, each asked at once whether it answers.
@@ -419,7 +471,7 @@ fn refuse_taken(list: &[Saved], name: &str, except: Option<&str>) -> Result<(), 
 
 /// Adds a machine by address and token, or by SSH login where `token` is
 /// `None`. It must admit us first; only a machine that did is saved.
-pub async fn add(name: String, address: String, token: Option<String>) -> Result<Row, String> {
+pub async fn add(name: String, address: String, token: Option<String>, wake: Option<String>) -> Result<Row, String> {
     let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
     // A fresh login, which replaces any kept one once the row is saved.
     let mut fresh = None;
@@ -439,6 +491,7 @@ pub async fn add(name: String, address: String, token: Option<String>) -> Result
                 off: false,
                 beta: false,
                 ignored: None,
+                wake: None,
                 unknown: Default::default(),
             };
             (saved, Some(token))
@@ -463,6 +516,7 @@ pub async fn add(name: String, address: String, token: Option<String>) -> Result
                 off: false,
                 beta: false,
                 ignored: None,
+                wake: None,
                 unknown: Default::default(),
             };
             (saved, token)
@@ -476,18 +530,27 @@ pub async fn add(name: String, address: String, token: Option<String>) -> Result
     };
     let existing = list.iter().position(same);
     saved.name = name.unwrap_or_else(|| saved.unnamed());
+    // Re-adding without one keeps the command it had.
+    let wake = crate::wake::command(wake.as_deref());
     refuse_taken(&list, &saved.name, existing.map(|at| list[at].id.as_str()))?;
     match existing {
         Some(at) => {
             saved.id = list[at].id.clone();
             saved.beta = list[at].beta;
             saved.ignored = list[at].ignored.take();
+            saved.wake = list[at].wake.take();
             saved.unknown = std::mem::take(&mut list[at].unknown);
             list[at] = saved.clone();
         }
         None => {
             saved.id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
             list.push(saved.clone());
+        }
+    }
+    if let Some(wake) = wake {
+        saved.wake = Some(wake);
+        if let Some(row) = list.iter_mut().find(|s| s.id == saved.id) {
+            row.wake = saved.wake.clone();
         }
     }
     crate::issues::set_credential(&credential_name(&saved.id), token.as_deref()).await?;
@@ -548,9 +611,85 @@ pub async fn set_on(name: &str, on: bool) -> Result<Row, String> {
     Ok(probe(saved).await)
 }
 
+/// Sets the command that wakes `name`, or clears it with `None` or a blank.
+pub async fn set_wake(name: &str, wake: Option<String>) -> Result<Row, String> {
+    let saved = {
+        let _guard = SAVE.lock().await;
+        let mut list = load().await;
+        let saved = with_wake(&mut list, name, wake)?;
+        write(&list).await?;
+        saved
+    };
+    Ok(probe(saved).await)
+}
+
+/// The list edit behind [`set_wake`], apart from the file.
+fn with_wake(list: &mut [Saved], name: &str, wake: Option<String>) -> Result<Saved, String> {
+    let id = find(list, name)?.id;
+    let saved = list.iter_mut().find(|s| s.id == id).expect("found above");
+    saved.wake = crate::wake::command(wake.as_deref());
+    crate::wake::clear_failure(&id);
+    Ok(saved.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn machine(id: &str, name: &str) -> Saved {
+        serde_json::from_value(json!({ "id": id, "name": name, "url": format!("wss://{name}.example") })).unwrap()
+    }
+
+    /// A server saying no is a refusal; a port nothing listens on is down.
+    #[tokio::test]
+    async fn tells_a_refusal_from_no_answer() {
+        use crate::wake::Answer;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refusing = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.next().await;
+            ws.send(Message::text(json!({ "err": "wrong token" }).to_string())).await.unwrap();
+        });
+        let mut saved = machine("r1", "boat");
+        saved.url = refusing;
+        assert_eq!(answer(&saved).await, Answer::Refused("boat: the server refused: wrong token".into()));
+
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        saved.url = format!("ws://{}", closed.local_addr().unwrap());
+        drop(closed);
+        assert_eq!(answer(&saved).await, Answer::Down);
+    }
+
+    #[test]
+    fn sets_and_clears_a_wake_command() {
+        let mut list = vec![machine("a1", "boat"), machine("b2", "vps")];
+        let set = with_wake(&mut list, "boat", Some("  boat resume bx_1 ".into())).unwrap();
+        assert_eq!(set.wake.as_deref(), Some("boat resume bx_1"));
+        assert_eq!(list[0].wake.as_deref(), Some("boat resume bx_1"));
+        assert_eq!(list[1].wake, None, "only the named machine");
+        // By id too, the way `find` names one.
+        assert!(with_wake(&mut list, "a1", None).unwrap().wake.is_none());
+        assert!(list[0].wake.is_none());
+        with_wake(&mut list, "boat", Some("x".into())).unwrap();
+        assert!(with_wake(&mut list, "boat", Some("   ".into())).unwrap().wake.is_none(), "blank clears");
+        assert!(with_wake(&mut list, "nope", Some("x".into())).is_err());
+    }
+
+    /// Written only when set, and an older build carries it through its
+    /// `unknown` map rather than dropping it.
+    #[test]
+    fn a_wake_command_rides_the_saved_list() {
+        let mut saved = machine("a1", "boat");
+        assert!(!serde_json::to_string(&saved).unwrap().contains("wake"));
+        saved.wake = Some("boat resume bx_1".into());
+        let line = serde_json::to_value(&saved).unwrap();
+        assert_eq!(line["wake"], "boat resume bx_1");
+        let back: Saved = serde_json::from_value(line).unwrap();
+        assert_eq!(back.wake.as_deref(), Some("boat resume bx_1"));
+        assert!(back.unknown.is_empty());
+    }
 
     #[test]
     fn normalizes_what_a_reader_types() {
@@ -572,6 +711,7 @@ mod tests {
             off: false,
             beta: false,
             ignored: None,
+            wake: None,
             unknown: Default::default(),
         };
         let list = [saved("a1", "vps"), saved("b2", "box"), saved("c3", "box"), saved("d4", "a1")];

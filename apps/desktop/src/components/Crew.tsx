@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleDashed, Eye } from "lucide-react";
 
 import Chat from "@/components/Chat";
+import { usePaneSession, type SessionShape } from "@/lib/sessionStore";
 import CrewAvatar from "@/components/CrewAvatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,7 +25,7 @@ import { toolArgument } from "@/lib/tools";
 import { buildTranscript } from "@/lib/transcript";
 import { CREW_TAIL } from "@/lib/turnWindow";
 import { cn } from "@/lib/utils";
-import type { AgentEvent, PrMark } from "@/types/events";
+import type { PrMark } from "@/types/events";
 
 type CrewProps = {
   rows: CrewRow[];
@@ -70,7 +71,7 @@ export default function Crew({
             openFully && "flex h-80 max-h-[60vh] min-h-0 flex-col overflow-hidden",
             composing && !focused && "opacity-35")}>
           {openFully ? <Chat {...pane} {...chat} crowded rail={false} tail={CREW_TAIL} active={active && focused} />
-            : <PendingCard row={row} events={pane.session?.events} chat={chat} onOpenInMain={() => onOpenInMain(id)} />}
+            : <PendingCard row={row} session={pane.session} chat={chat} onOpenInMain={() => onOpenInMain(id)} />}
         </div>}
       </div>
     );
@@ -109,18 +110,19 @@ export default function Crew({
 /// the reader here.
 function PendingCard({
   row,
-  events,
+  session,
   chat,
   onOpenInMain,
 }: {
   row: CrewRow;
-  events: AgentEvent[] | undefined;
+  session: SessionShape | null;
   onOpenInMain: () => void;
   chat: Pick<
     React.ComponentProps<typeof Chat>,
     "onRespondPermission" | "onAnswerQuestions"
   >;
 }) {
+  const events = usePaneSession(session)?.events;
   // `buildTranscript`'s own pairing rather than a walk of our own: it is what
   // matches a request to its decision, drops one the CLI took back, and knows
   // that a `questions_asked` rides the same channel. A second reading here

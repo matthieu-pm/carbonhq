@@ -5,6 +5,7 @@ import { openFile } from "@/lib/openWith";
 import { openLink } from "@/lib/openLink";
 import { fileSrc, invoke, LOCAL } from "@/lib/transport";
 import type { AgentEvent, SessionSnapshot } from "@/types/events";
+import { useSession } from "@/lib/sessionStore";
 import { conversationItems } from "./conversationItems";
 import type { Atom } from "./types";
 
@@ -12,9 +13,11 @@ export type LibrarySession = Pick<SessionSnapshot, "events" | "olderBefore">;
 const icons = { file: FileText, link: Globe, image: Image, video: Video };
 const empty: AgentEvent[] = [];
 
-export default function ConversationLibrary({ atom, session, filter, alphabetical }: {
+export default function ConversationLibrary({ atom, session: handed, filter, alphabetical }: {
+  /// The Atom's transcript where the store holds none — a demo's.
   atom: Atom; session?: LibrarySession; filter: string; alphabetical: boolean;
 }) {
+  const session = useSession(atom.sessionId) ?? handed;
   const [history, setHistory] = useState<AgentEvent[] | null>(null);
   const [error, setError] = useState("");
   const [media, setMedia] = useState<LightboxImage | null>(null);
