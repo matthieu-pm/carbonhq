@@ -50,6 +50,20 @@ export function moveSpace(names: string[], name: string, delta: number): string[
   return next;
 }
 
+/// A sidebar drop names its neighbour because a profile can hide intervening projects.
+export function projectMove(projects: Project[], path: string, target: string) {
+  const from = projects.findIndex((p) => p.path === path);
+  const to = projects.findIndex((p) => p.path === target);
+  if (from < 0 || to < 0 || from === to) return null;
+  const pinned = projects[to].pinned;
+  // Pins lead only in the sidebar. In Settings the target may already be on
+  // the other side of the source, so insert before a pin and after a non-pin.
+  const crossing = projects[from].pinned !== pinned;
+  const after = crossing ? !pinned : from < to;
+  const slot = to - Number(from < to) + Number(after);
+  return { delta: slot - from, pinned: crossing ? pinned : undefined };
+}
+
 /// Where the reader's project order is stored.
 export const PROJECT_ORDER_KEY = "ade.projectOrder";
 

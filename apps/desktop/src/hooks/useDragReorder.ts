@@ -17,8 +17,8 @@ const SPEED = 8;
 /// Pointer events rather than HTML drag: Tauri takes the native drag for file
 /// drops, so `dragstart` never reaches the page.
 ///
-/// The list's first `items.length` children must be the items, in order —
-/// anything after them (a tab strip's + button) is ignored.
+/// By default the first `items.length` children are the items, in order.
+/// A list interleaved with other content can select its own rows.
 export function useDragReorder<T>(
   items: readonly T[],
   /// What a release compares, to tell whether the list moved under the drag.
@@ -44,7 +44,11 @@ export function useDragReorder<T>(
   const pending = useRef(false);
   const shown = order ?? items;
 
-  const start = (e: React.PointerEvent<HTMLElement>, from: number) => {
+  const start = (
+    e: React.PointerEvent<HTMLElement>,
+    from: number,
+    options?: { rowSelector?: string; suppressClick?: boolean },
+  ) => {
     // Not while the last drop is still being written: the move is a relative
     // delta, so one measured against an unconfirmed order lands wrong if that
     // write fails.
@@ -64,7 +68,10 @@ export function useDragReorder<T>(
       axis === "x" ? ev.clientX : ev.clientY;
     const origin = at(e);
     const before = shown.map(keyOf).join("\n");
-    const rects = [...list.current.children]
+    const rows = options?.rowSelector
+      ? list.current.querySelectorAll(options.rowSelector)
+      : list.current.children;
+    const rects = [...rows]
       .slice(0, shown.length)
       .map((child) => child.getBoundingClientRect());
     const gap = rects.length > 1 ? rects[1][lo] - rects[0][hi] : 0;
@@ -133,6 +140,12 @@ export function useDragReorder<T>(
       // A cancelled gesture (focus lost, the OS taking the pointer) is not a
       // drop, and a list that changed mid-drag no longer matches the indexes.
       if (!moved || ev.type !== "pointerup") return;
+      // A captured release also clicks the header, which would fold the project.
+      if (options?.suppressClick) {
+        const swallow = (click: Event) => click.stopPropagation();
+        el.addEventListener("click", swallow, true);
+        setTimeout(() => el.removeEventListener("click", swallow, true), 0);
+      }
       if (latest.current.map(keyOf).join("\n") !== before) return;
       commit(from, to);
     };

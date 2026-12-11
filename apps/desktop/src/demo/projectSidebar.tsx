@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import Sidebar, { filterSessions } from "@/components/Sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { moveSpace, orderProjects, projectMove } from "@/lib/space";
 import DemoThemeBar from "@/demo/ThemeBar";
 import type { Draft } from "@/hooks/useDrafts";
 import type { Project, SessionIndexItem, SessionStatus } from "@/types/events";
@@ -97,7 +98,7 @@ const DRAFTS = [
   { id: "d2", prompt: "Draft: write release notes", projectPath: PROJECTS[1].path, created: ago(50) },
 ] as unknown as Draft[];
 
-function Demo() {
+export function ProjectSidebarDemo() {
   const [projects, setProjects] = useState(PROJECTS);
   const [items, setItems] = useState(ITEMS);
   const [selected, setSelected] = useState<string | null>(null);
@@ -171,6 +172,16 @@ function Demo() {
               );
               say(`Saved ${edit.name}: ${edit.folders.join(", ")}`);
             }}
+            onMoveProject={(path, target) => {
+              setProjects((list) => {
+                const move = projectMove(list, path, target);
+                if (!move) return list;
+                const order = moveSpace(list.map((p) => p.path), path, move.delta);
+                return orderProjects(list, order).map((p) =>
+                  p.path === path ? { ...p, pinned: move.pinned ?? p.pinned } : p,
+                );
+              });
+            }}
             onSetProjectPinned={(path, pinned) => {
               setProjects((list) => list.map((p) => (p.path === path ? { ...p, pinned } : p)));
               say(`${pinned ? "Pinned" : "Unpinned"} ${path}`);
@@ -236,4 +247,5 @@ async function foldCheck(): Promise<string> {
   return `Fold check: open ${open} · closing ${closing} · closed ${closed} · opening ${opening} · settled ${height()}`;
 }
 
-createRoot(document.getElementById("root")!).render(<React.StrictMode><Demo /></React.StrictMode>);
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<React.StrictMode><ProjectSidebarDemo /></React.StrictMode>);

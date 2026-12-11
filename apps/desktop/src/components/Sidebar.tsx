@@ -22,6 +22,7 @@ import ProjectRow from "@/components/sidebar/ProjectRow";
 import { ScrollingTitle, SessionCard } from "@/components/sidebar/SessionHover";
 import { useWarmHoverCard } from "@/hooks/useWarmHoverCard";
 import { projectOf } from "@/lib/projectFolders";
+import { useDragReorder } from "@/hooks/useDragReorder";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import {
   draftRuns,
@@ -185,6 +186,7 @@ type SidebarProps = {
   onNewSessionInProject: (projectPath: string) => void;
   /// The Edit project dialog's save. Throws, so the dialog can say why.
   onUpdateProject: (path: string, edit: ProjectEdit) => Promise<void>;
+  onMoveProject: (path: string, target: string) => Promise<void> | void;
   onSetProjectPinned: (path: string, pinned: boolean) => void;
   onRemoveProject: (path: string) => void;
   /// Settles every chat named, from a project's menu.
@@ -334,6 +336,7 @@ export default function Sidebar({
   onDetach,
   onNewSessionInProject,
   onUpdateProject,
+  onMoveProject,
   onSetProjectPinned,
   onRemoveProject,
   onArchiveChats,
@@ -432,7 +435,13 @@ export default function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSessionId, groups]);
 
-  const listRef = useRef<HTMLDivElement>(null);
+  const projectRows = groups.filter((g) => g.kind === "project");
+  const reorder = useDragReorder(
+    projectRows,
+    (g) => g.project.path,
+    (g, _, to) => onMoveProject(g.project.path, projectRows[to].project.path),
+  );
+  const { list: listRef, drag } = reorder;
   // Overlay scrollbars (macOS "Automatic") reserve no gutter, so the list
   // needs right padding of its own. Measured when the list mounts, which a
   // collapsed sidebar defers since it renders nothing.
@@ -562,7 +571,13 @@ export default function Sidebar({
     // One flat list of siblings rather than a fragment per run, so a row keeps
     // its key when it moves between runs: under a fragment it remounted,
     // closing an open menu and re-running the active row's `scrollIntoView`.
-    return groups.flatMap((group, index) => {
+    // Keep the drop in place while the pin saves, until fresh groups arrive.
+    const pending = reorder.shown !== projectRows && reorder.shown.length === projectRows.length
+      && reorder.shown.every((g) => projectRows.includes(g));
+    let nextProject = 0;
+    return groups.flatMap((run, index) => {
+      const i = run.kind === "project" ? nextProject++ : -1;
+      const group = pending && i >= 0 ? reorder.shown[i] : run;
       if (group.kind === "group") {
         return [
           index > 0 && <div key={`gap group ${group.id}`} aria-hidden className="h-4 shrink-0" />,
@@ -593,57 +608,74 @@ export default function Sidebar({
         ({ item }) => !item.archived && statusOf(item) !== "in_progress",
       );
 
+      const held = drag?.from === i;
+      const canMove = project && projectRows.length > 1;
       return [
-        <ProjectRow
+        <div
           key={`project ${key}`}
-          project={project}
-          label={project ? project.name : "Other"}
-          server={project ? serverLabel(project.path) : null}
-          offline={project ? offline(project.path) : null}
-          open={open}
-          onToggle={() => toggle(key)}
-          mark={archivedShown ? null : projectMark(group.rows, statusOf, askingSessions)}
-          chats={group.rows.length}
-          actions={
-            project
-              ? {
-                  onNewChat: () => onNewSessionInProject(project.path),
-                  onEdit: () => setEditing(project),
-                  onTogglePin: () => onSetProjectPinned(project.path, !project.pinned),
-                  onArchiveChats:
-                    !archivedShown && settleable.length
-                      ? () => onArchiveChats(settleable.map(({ item }) => item.sessionId))
-                      : undefined,
-                  onRemove: () => onRemoveProject(project.path),
-                }
-              : undefined
-          }
-        />,
-        drawn && (
-          <div key={`chats ${key}`} className={cn("shrink-0", folding)} inert={!open}>
-            <div className="flex flex-col gap-px">
-              {/* Indented under the project's name, so the chats read as inside it. */}
-              {shown.map((row) => (
-                <div key={row.item.sessionId} className="pl-6">
-                  {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom, open)}
-                </div>
-              ))}
-              {group.rows.length === 0 && (
-                <p className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">No chats yet</p>
-              )}
-              {hidden > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
-                  className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
-                >
-                  Show more
-                </button>
-              )}
-              <div aria-hidden className="h-2 shrink-0" />
+          data-project-row={project ? "" : undefined}
+          style={drag && project ? { transform: reorder.offset(i) } : undefined}
+          className={cn(
+            "flex shrink-0 flex-col gap-px",
+            drag && project && !held && "transition-transform duration-150 ease-out",
+            held && "relative z-10 rounded-md bg-popover shadow-md ring-1 ring-hairline backdrop-blur-xl",
+          )}
+        >
+          <ProjectRow
+            onDragStart={canMove ? (e) => reorder.start(e, i, {
+              rowSelector: ":scope > [data-project-row]",
+              suppressClick: true,
+            }) : undefined}
+            dropPinned={held ? projectRows[drag.to]?.project.pinned : undefined}
+            project={project}
+            label={project ? project.name : "Other"}
+            server={project ? serverLabel(project.path) : null}
+            offline={project ? offline(project.path) : null}
+            open={open}
+            onToggle={() => toggle(key)}
+            mark={archivedShown ? null : projectMark(group.rows, statusOf, askingSessions)}
+            chats={group.rows.length}
+            actions={
+              project
+                ? {
+                    onNewChat: () => onNewSessionInProject(project.path),
+                    onEdit: () => setEditing(project),
+                    onTogglePin: () => onSetProjectPinned(project.path, !project.pinned),
+                    onArchiveChats:
+                      !archivedShown && settleable.length
+                        ? () => onArchiveChats(settleable.map(({ item }) => item.sessionId))
+                        : undefined,
+                    onRemove: () => onRemoveProject(project.path),
+                  }
+                : undefined
+            }
+          />
+          {drawn && (
+            <div className={cn("shrink-0", folding)} inert={!open}>
+              <div className="flex flex-col gap-px">
+                {/* Indented under the project's name, so the chats read as inside it. */}
+                {shown.map((row) => (
+                  <div key={row.item.sessionId} className="pl-6">
+                    {sessionRow(row, group.rows.indexOf(row) >= group.asideFrom, open)}
+                  </div>
+                ))}
+                {group.rows.length === 0 && (
+                  <p className="flex min-h-7 items-center pl-8 text-ui text-muted-foreground/60">No chats yet</p>
+                )}
+                {hidden > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setLimits((l) => ({ ...l, [key]: shown.length + MORE_STEP }))}
+                    className="flex min-h-7 w-full cursor-pointer items-center rounded-md pl-8 text-left text-ui text-muted-foreground/60 hover:text-muted-foreground"
+                  >
+                    Show more
+                  </button>
+                )}
+                <div aria-hidden className="h-2 shrink-0" />
+              </div>
             </div>
-          </div>
-        ),
+          )}
+        </div>,
       ];
     });
   };

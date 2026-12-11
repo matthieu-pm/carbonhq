@@ -46,6 +46,8 @@ export default function ProjectRow({
   offline,
   open,
   onToggle,
+  onDragStart,
+  dropPinned,
   mark,
   chats,
   actions,
@@ -59,6 +61,8 @@ export default function ProjectRow({
   offline: Offline | null;
   open: boolean;
   onToggle: () => void;
+  dropPinned?: boolean;
+  onDragStart?: React.PointerEventHandler<HTMLDivElement>;
   mark: ProjectMark | null;
   /// How many chats the live list holds here, for the hover card.
   chats: number;
@@ -72,6 +76,10 @@ export default function ProjectRow({
       role="button"
       tabIndex={0}
       aria-expanded={open}
+      onPointerDown={(e) => {
+        card.onOpenChange(false);
+        onDragStart?.(e);
+      }}
       onClick={onToggle}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -85,6 +93,7 @@ export default function ProjectRow({
         "group relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md pr-0.5 pl-2 select-none",
         "text-sidebar-foreground/80 hover:bg-sidebar-accent/50 data-[state=open]:bg-sidebar-accent/50",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+        onDragStart && "cursor-grab touch-none",
         offline && "opacity-50",
       )}
     >
@@ -114,7 +123,12 @@ export default function ProjectRow({
         </span>
       )}
 
-      {actions && (
+      {dropPinned !== undefined && dropPinned !== project?.pinned && (
+        <span className="shrink-0 pr-1 text-muted-foreground">
+          {dropPinned ? <Pin className="size-3.5" aria-label="Pin project" /> : <PinOff className="size-3.5" aria-label="Unpin project" />}
+        </span>
+      )}
+      {actions && dropPinned === undefined && (
         <div className="pointer-events-none absolute inset-y-0 right-0.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 row-reached:pointer-events-auto row-reached:opacity-100">
           <ProjectMenu
             project={project!}

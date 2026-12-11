@@ -271,6 +271,7 @@ import {
   activeSpace,
   allowedInSpace,
   inSpace,
+  projectMove,
   moveSpace,
   sessionInSpace,
   spaceNames,
@@ -3847,6 +3848,10 @@ function App() {
       profileAppearances={profileAppearances}
       onProfileChange={changeSpace}
       onUpdateProject={updateProject}
+      onMoveProject={(path, target) => {
+        const move = projectMove(projects, path, target);
+        if (move) return moveProject(path, move.delta, move.pinned);
+      }}
       onSetProjectPinned={(path, pinned) => void setProjectPinned(path, pinned)}
       onRemoveProject={(path) => void handleRemoveProject(path)}
       onArchiveChats={(ids) => void archiveChats(ids)}
