@@ -152,6 +152,29 @@
 }
 
 .poster figcaption strong { color: var(--ink); font-size: 14px; font-weight: 500; }
+.gallery[data-gallery="carousels"] { grid-template-rows: minmax(0, 1fr) auto auto; }
+
+.picker {
+  display: flex;
+  justify-self: center;
+  max-width: 100%;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.picker button {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.picker button:hover { color: var(--ink); background: #ffffff0a; }
+.picker button[aria-pressed="true"] { color: var(--ink); background: #ffffff14; }
+
 .filmstrip {
   display: flex;
   justify-self: center;
