@@ -1,15 +1,23 @@
 {
-  "version": "0.33.4",
-  "notes": "### New\n\n- **Steer a running turn on every agent.** Enter sends your message into the turn that is running. ⌘⏎ queues it for after the turn instead, and each queued prompt has a Steer button.\n- **Wake a stopped machine.** Give a saved server a wake command in Settings → Servers. Starting a session on it while it is down runs the command and waits up to 3 minutes for it. A waking machine says **Waking…** in Settings, the project picker, the sidebar and the composer.\n- **Reorder Board channels** in the Atoms sidebar by dragging, from the row's menu, or with ⌥↑ and ⌥↓. The order is saved on the server.\n  [2 voters](https://carbonhq.sh/roadmap#atoms-board-ui)\n- **Your profile on Board.** Board shows your photo and display name wherever you appear. The profile is saved on the Carbon server, so every client shows the same one. With no photo, the avatar is your initials on a colour taken from your name.\n\n### Improved\n\n- **Busy sessions, large Pages and large canvases are faster.** An agent's events redraw only the transcript showing them. Large Pages open at once. Large canvases open 3 times faster, and pan and zoom smoothly with thousands of layers.\n- **A remote task's result reaches its parent** even when the remote machine cannot connect back. The parent's server collects it.\n- **The activity card and profile count every token** your agents spent on this Mac, including cache reads, Codex subagents and runs outside Carbon.\n- **Atoms in the sidebar have no status dots.** The rail's Atoms dot stays.\n\n### Fixed\n\n- **An Atom open in a tab no longer gets a second tab** when a New tab opens a tool for it. Browser in an Atom's New tab opens a new browser tab.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-11T10:06:43.006Z",
+  "version": "0.33.5",
+  "notes": "### Improved\n\n- **Carbon is signed and notarized by Apple.** macOS opens a fresh download without a warning and without the right-click → Open step. macOS may ask once more for the permissions Carbon already had, because the app now carries a new signature.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-11T23:26:14.221Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFHb0lzQ0QzOEhOSXBCMmkzeStjVEtZdXJ6cGphWjBwSk9LZkxxTU54V3dIQ2IrY3hvTmJQVFhYdk1SNzBsNVM5aDI2MFVBZFByQWVyZjJxZ1J1QlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTgzNTcwCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjQKVDUyUXoxYldxQ3hyQlFlV0tFc3FIcytzTEhrSnMyQmdJRzRUWTZweVNnOVpWRVkyTm1COUVyaUsralVELzBjYXhXRHEwY3RKQlFMcnQzdE8zdkdhQ1E9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.4/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnFHb0lzQ0QzOEhOSXBCMmkzeStjVEtZdXJ6cGphWjBwSk9LZkxxTU54V3dIQ2IrY3hvTmJQVFhYdk1SNzBsNVM5aDI2MFVBZFByQWVyZjJxZ1J1QlFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2OTgzNTcwCWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjQKVDUyUXoxYldxQ3hyQlFlV0tFc3FIcytzTEhrSnMyQmdJRzRUWTZweVNnOVpWRVkyTm1COUVyaUsralVELzBjYXhXRHEwY3RKQlFMcnQzdE8zdkdhQ1E9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.4/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+    },
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
     }
   }
 }
