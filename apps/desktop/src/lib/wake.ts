@@ -69,6 +69,17 @@ export function wakeFailureOf(server: ServerInfo | undefined): string | null {
   return isWakeFailure(server.error) ? server.error : null;
 }
 
+/// `server`'s last connect where it answered and said no — a wrong token, or
+/// an SSH login only the reader can fix, such as an unknown host key. Waking
+/// cannot help, so a send there returns this rather than waking (#422).
+export function refusalOf(server: ServerInfo | undefined): string | null {
+  if (!server?.on || server.status !== "disconnected" || !server.error) return null;
+  if (isWakeFailure(server.error)) return null;
+  // A new tunnel address is the server moving, not saying no.
+  const parked = !!server.fix && server.fix.kind !== "new_address";
+  return parked || server.error.includes("the server refused: ") ? server.error : null;
+}
+
 /// What a server's Settings row says under its name: where a connect or a
 /// wake is, why it failed, or simply how it is reached.
 export function serverDetail(server: ServerInfo): string {
@@ -82,20 +93,26 @@ export function serverDetail(server: ServerInfo): string {
 }
 
 /// Whether a new session can be started on `server` now: it answers, or a
-/// send will wake it first.
+/// send will wake it first — never one that refused us.
 export function canStartOn(server: ServerInfo | undefined): boolean {
   if (!server?.on) return false;
-  return server.status === "connected" || !!server.wake;
+  return server.status === "connected" || (!!server.wake && !refusalOf(server));
 }
 
 /// A remote project's server while it cannot answer: the short note drawn
-/// beside its name, and a failed wake's message where there is one.
+/// beside its name, and why — a failed wake or a refusal — where it said.
 export type Offline = { note: string; reason: string | null };
 
 /// `server`'s offline mark, or `null` while it answers.
 export function offlineOf(server: ServerInfo | undefined): Offline | null {
   const note = pickerNote(server);
-  return note ? { note, reason: wakeFailureOf(server) } : null;
+  return note ? { note, reason: offlineReason(server) } : null;
+}
+
+/// Why `server` cannot be started on, worth more than its note: a failed wake
+/// or a refusal, in the words the app was given.
+export function offlineReason(server: ServerInfo | undefined): string | null {
+  return wakeFailureOf(server) ?? refusalOf(server);
 }
 
 /// The note beside a machine's name in the project picker, or `null` for one
@@ -105,6 +122,7 @@ export function pickerNote(server: ServerInfo | undefined): string | null {
   if (!server.on) return "off";
   if (server.status === "connected") return null;
   if (server.status === "waking") return "waking…";
+  if (refusalOf(server)) return "refused";
   if (server.wake) return wakeFailureOf(server) ? "wake failed" : "wakes on start";
   return "disconnected";
 }

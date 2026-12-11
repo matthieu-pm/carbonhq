@@ -8,6 +8,7 @@ import {
   offlineOf,
   pasteProblem,
   pickerNote,
+  refusalOf,
   serverDetail,
   wakeFailureOf,
   wakeToSave,
@@ -232,5 +233,36 @@ describe("wake failures", () => {
     expect(offlineOf({ ...failed, error: "connection refused" })).toEqual({ note: "wakes on start", reason: null });
     expect(offlineOf({ ...failed, status: "waking" })).toEqual({ note: "waking…", reason: null });
     expect(offlineOf(boat())).toBeNull();
+  });
+});
+
+describe("refusals", () => {
+  const TOKEN = "boat: the server refused: wrong token";
+  const refused = boat({ status: "disconnected", wake: "boat resume bx_1", error: TOKEN });
+  const parked = boat({
+    status: "disconnected",
+    wake: "boat resume bx_1",
+    error: "boat's host key is not known yet.",
+    fix: { kind: "trust_host", host: "boat", keyType: "ssh-ed25519", fingerprint: "SHA256:abc" },
+  });
+
+  it("shows the connect error instead of waking on start", () => {
+    for (const server of [refused, parked]) {
+      expect(refusalOf(server)).toBe(server.error);
+      expect(canStartOn(server)).toBe(false);
+      expect(pickerNote(server)).toBe("refused");
+      expect(offlineOf(server)).toEqual({ note: "refused", reason: server.error });
+    }
+  });
+
+  it("leaves an asleep machine, a failed wake and a moved tunnel to wake", () => {
+    const asleep = boat({ status: "disconnected", wake: "boat resume bx_1", error: "could not reach ws://127.0.0.1:7318" });
+    const moved = { ...asleep, fix: { kind: "new_address" as const } };
+    const failed = boat({ status: "disconnected", wake: "boat resume bx_1", error: EXITED });
+    for (const server of [asleep, moved, failed]) {
+      expect(refusalOf(server)).toBeNull();
+      expect(canStartOn(server)).toBe(true);
+    }
+    expect(refusalOf({ ...refused, status: "connected" })).toBeNull();
   });
 });

@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/tooltip";
 import { basename } from "@/lib/format";
 import { serverName, useServers } from "@/lib/servers";
-import { canStartOn, pickerNote, wakeFailureOf } from "@/lib/wake";
+import { canStartOn, offlineReason, pickerNote } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
@@ -55,9 +55,10 @@ export default function ProjectSelector({
   const servers = useServers();
   const info = (id: ServerId) => servers.find((s) => s.id === id);
   const note = (id: ServerId) => (id === LOCAL ? null : pickerNote(info(id)));
-  // A failed wake's message, drawn under its server's heading and named by
-  // that server's projects, which stay pickable: a send wakes it again.
-  const reason = (id: ServerId) => (id === LOCAL ? null : wakeFailureOf(info(id)));
+  // A failed wake's or a refusal's message, drawn under its server's heading
+  // and named by that server's projects. After a failed wake they stay
+  // pickable, since a send wakes it again; after a refusal they do not.
+  const reason = (id: ServerId) => (id === LOCAL ? null : offlineReason(info(id)));
   const reasonIds = useId();
   const reasonId = (id: ServerId) => `${reasonIds}-${id}`;
   // A machine with a wake command can be picked while asleep: the send wakes it.
