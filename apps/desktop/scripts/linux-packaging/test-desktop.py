@@ -55,6 +55,8 @@ def smoke(desktop, cli, path, url):
     env = dict(os.environ, HOME=str(path), CARBON_HOME=str(home), CARBON_NO_ANALYTICS="1",
                XDG_CONFIG_HOME=str(path / ".config"), XDG_CACHE_HOME=str(path / ".cache"),
                XDG_DATA_HOME=str(path / ".local/share"))
+    # Mesa can still write shaders while the test removes its disposable profile.
+    env["MESA_SHADER_CACHE_DISABLE"] = "true"
     env.pop("CARBON_SESSION_ID", None)
     env.pop("CARBON_ENDPOINT", None)
     model = os.environ.get("CARBON_TEST_CANARY")
