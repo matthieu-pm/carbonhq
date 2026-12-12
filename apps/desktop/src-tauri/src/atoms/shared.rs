@@ -387,12 +387,14 @@ impl Replica {
         let uploads = self.uploads()?;
         let staged = upload.map(|id| id.to_string());
         if let Some(staged) = &staged {
-            let file = file(&uploads, staged)?.context("Shared upload is missing.")?;
+            // Windows requires write access to flush the same handle we verified.
+            let file = disk::stage(&uploads, staged, false).context("Open the staged upload")?;
+            ensure!(file.metadata()?.is_file(), "Shared uploads must be regular files.");
             ensure!(
                 Some(&version(&file)?) == target,
                 "Shared upload changed in transit."
             );
-            file.sync_all()?;
+            file.sync_all().context("Flush the staged upload")?;
         }
         let root = self.root()?;
         let dir = parent(root.try_clone()?, &parts, staged.is_some())?;

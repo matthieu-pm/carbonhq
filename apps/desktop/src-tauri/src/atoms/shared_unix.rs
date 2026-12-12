@@ -99,7 +99,7 @@ pub(super) fn entries(dir: &Directory) -> io::Result<Vec<(String, Kind)>> {
 }
 
 pub(super) fn stage(dir: &Directory, name: &str, create: bool) -> io::Result<File> {
-    let flags = OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let flags = if create {
         flags | OFlags::CREATE | OFlags::EXCL
     } else {

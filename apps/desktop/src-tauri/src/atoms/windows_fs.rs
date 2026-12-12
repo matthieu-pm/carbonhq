@@ -1,3 +1,4 @@
+use crate::store::windows_files::pin_directory as open_directory;
 use std::{
     ffi::OsStr,
     fs::{File, OpenOptions},
@@ -21,8 +22,7 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         CreateDirectoryW, FileNameInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ,
+        FILE_FLAG_OPEN_REPARSE_POINT,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -278,22 +278,6 @@ fn create_directory(path: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
-}
-
-fn open_directory(path: &Path) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::NotADirectory,
-            "Storage directories cannot be links or junctions.",
-        ));
-    }
-    Ok(file)
 }
 
 /// Opens the entry itself so neither a junction nor an alternate stream is followed.

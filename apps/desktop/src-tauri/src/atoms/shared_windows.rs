@@ -82,7 +82,7 @@ pub(super) fn entries(dir: &Directory) -> io::Result<Vec<(String, Kind)>> {
 }
 
 pub(super) fn stage(dir: &Directory, name: &str, create: bool) -> io::Result<File> {
-    windows_fs::open_file(dir, name, OpenOptions::new().write(true).create_new(create))
+    windows_fs::open_file(dir, name, OpenOptions::new().read(true).write(true).create_new(create))
 }
 
 pub(super) fn stamp(file: &File) -> io::Result<super::HistoryStamp> {

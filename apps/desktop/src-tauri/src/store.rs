@@ -870,9 +870,10 @@ pub(crate) mod windows_files {
 
     /// Denying write and delete sharing pins a directory against rename and reparse retargeting.
     pub(crate) fn pin_directory(path: &Path) -> io::Result<File> {
+        // Attribute-only handles don't participate in Windows share checks.
         let file = open(
             path,
-            FILE_READ_ATTRIBUTES,
+            FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
             FILE_SHARE_READ,
             OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
@@ -880,7 +881,8 @@ pub(crate) mod windows_files {
         )?;
         let meta = file.metadata()?;
         if !meta.is_dir() || super::is_link(&meta) {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
                 "Expected a real directory, not a junction or symlink",
             ));
         }
