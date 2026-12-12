@@ -176,7 +176,7 @@ pub async fn init(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("couldn't start claude")?;
+        .map_err(|error| anyhow::anyhow!("couldn't start claude: {error}"))?;
 
     #[cfg(windows)]
     let process_tree = Arc::new(crate::local_servers::ProcessTree::new(

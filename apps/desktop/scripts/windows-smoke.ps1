@@ -72,7 +72,15 @@ try {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $env:CLAUDE_CONFIG_DIR 'projects/fixture')
     $fixture = New-Item -ItemType Directory -Force -Path (Join-Path $root 'Test agent')
     Copy-Item 'scripts/fixtures/inbox-claude.py' $fixture.FullName
-    Set-Content (Join-Path $fixture 'claude.cmd') '@python "%~dp0inbox-claude.py" %*' -Encoding ascii
+    # A generated npm launcher takes multiline prompts directly through Node.
+    Set-Content (Join-Path $fixture 'claude.cmd') '@node "%~dp0agent.cjs" %*' -Encoding ascii
+    @'
+const { spawnSync } = require('node:child_process');
+const script = require('node:path').join(__dirname, 'inbox-claude.py');
+const result = spawnSync('python', [script, ...process.argv.slice(2)], {stdio: 'inherit'});
+if (result.error) throw result.error;
+process.exit(result.status ?? 1);
+'@ | Set-Content (Join-Path $fixture 'agent.cjs') -Encoding ascii
     $env:PATH = "$($fixture.FullName);$env:PATH"
     $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
     $server = Wait-CarbonServer

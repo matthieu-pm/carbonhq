@@ -89,11 +89,25 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Identify the build inputs independently of the smoke script
+        id: inputs
+        shell: bash
+        run: |
+          key=$(git ls-files -s -- . ':!apps/desktop/scripts/windows-smoke.ps1' | git hash-object --stdin)
+          echo "key=windows-nsis-x64-$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: setup
+        with:
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          key: ${{ steps.inputs.outputs.key }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.setup.outputs.cache-hit != 'true'
       - uses: ilammy/msvc-dev-cmd@v1
+        if: steps.setup.outputs.cache-hit != 'true'
         with:
           arch: x64
       - uses: Swatinem/rust-cache@v2
+        if: steps.setup.outputs.cache-hit != 'true'
         with:
           shared-key: windows-installer
           workspaces: |
@@ -101,19 +115,25 @@ jobs:
             apps/desktop/src-tauri
           cache-on-failure: true
       - run: pnpm install --frozen-lockfile --filter carbon
+        if: steps.setup.outputs.cache-hit != 'true'
       - name: Build CLI
+        if: steps.setup.outputs.cache-hit != 'true'
         working-directory: apps/cli
         run: cargo build --locked --release --target-dir ../target/cli
       - name: Build standalone server
+        if: steps.setup.outputs.cache-hit != 'true'
         working-directory: apps/desktop/src-tauri
         run: cargo build --locked --release --no-default-features --features serve --bin carbon-serve
       - name: Build desktop with Chromium
+        if: steps.setup.outputs.cache-hit != 'true'
         working-directory: apps/desktop
         run: pnpm tauri build --features cef --no-bundle --ci
       - name: Build Chromium helper
+        if: steps.setup.outputs.cache-hit != 'true'
         working-directory: apps/desktop/src-tauri
         run: cargo build --release --locked --features cef --bin carbon-helper
       - name: Package per-user installer
+        if: steps.setup.outputs.cache-hit != 'true'
         working-directory: apps/desktop
         run: |
           $config = Get-Content src-tauri/windows/bundle.json -Raw | ConvertFrom-Json
@@ -122,6 +142,11 @@ jobs:
             Get-Item -LiteralPath (Join-Path 'src-tauri' $file) -ErrorAction Stop
           }
           pnpm tauri bundle --features cef --bundles nsis --config src-tauri/windows/bundle.json --ci
+      - uses: actions/cache/save@v4
+        if: steps.setup.outputs.cache-hit != 'true'
+        with:
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          key: ${{ steps.inputs.outputs.key }}
       - name: Install, start, reconnect and uninstall
         working-directory: apps/desktop
         run: ./scripts/windows-smoke.ps1

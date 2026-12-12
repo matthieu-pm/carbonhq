@@ -1518,7 +1518,7 @@ fn validate_generation_target(raw: &str, layer: Option<&str>, fill: Option<&str>
 async fn codex_subscription_generation(project: &str) -> Result<()> {
     async fn probe(project: &str, args: &[&str]) -> Result<std::process::Output> {
         let bin = crate::binpath::codex().await;
-        let mut command = tokio::process::Command::new(&bin);
+        let mut command = crate::binpath::command(&bin);
         command
             .args(args)
             .current_dir(project)

@@ -11,7 +11,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
     sync::Mutex,
 };
 use ts_rs::TS;
@@ -107,7 +106,7 @@ async fn read(harness: Harness) -> SubscriptionUsage {
 /// Only control requests are sent: no session is opened and no prompt reaches a model.
 async fn query(harness: Harness) -> Result<Value> {
     let bin = crate::binpath::agent_binary(harness).await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     command.current_dir(std::env::home_dir().context("no home directory")?);
     match harness {
         Harness::ClaudeCode => {
