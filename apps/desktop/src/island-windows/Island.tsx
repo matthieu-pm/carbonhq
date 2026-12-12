@@ -8,6 +8,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usePendingSecretSessions } from "@/lib/secrets";
 import { captureCaps, decodeCapture } from "@/lib/islandCapture";
+import { microphonePermission, noMicrophoneAudio } from "@/lib/microphone";
 import { invoke, listen, LOCAL, splitPath } from "@/lib/transport";
 import { useServers } from "@/lib/servers";
 import type { AgentAvailability, ApprovalPolicy, Effort, Harness, Model, Project, SessionSnapshot, StartRefusal, TranscribeOutcome } from "@/types/events";
@@ -195,7 +196,7 @@ export default function Island() {
       if (!dictating.current) {
         const refusal = await invoke<StartRefusal | null>("island_dictation", { cmd: "start_transcription" });
         if (refusal) {
-          setError(refusal.kind === "needsModel" ? "Choose a dictation model in Carbon Settings → Transcription." : "Allow desktop apps to use your microphone in Windows Settings → Privacy & security → Microphone.");
+          setError(refusal.kind === "needsModel" ? "Choose a dictation model in Carbon Settings → Transcription." : microphonePermission);
           return;
         }
         dictationKey.current = current.current.key;
@@ -217,7 +218,7 @@ export default function Island() {
     switch (outcome.kind) {
       case "text": addText(outcome.value, dictationKey.current); setAudioPath(null); break;
       case "empty": setNotice("No words heard"); break;
-      case "noAudio": setError("No microphone audio. Check the selected input and Windows microphone permission."); break;
+      case "noAudio": setError(noMicrophoneAudio); break;
       case "needsModel": setAudioPath(outcome.value.audioPath); setError("Choose a dictation model in Carbon Settings → Transcription, then retry."); break;
       case "failed": setAudioPath(outcome.value.audioPath); setError(outcome.value.message); break;
     }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { invoke, listen } from "@/lib/transport";
 
+import { microphonePermission, noMicrophoneAudio } from "@/lib/microphone";
 import { playDictationSound } from "@/lib/sound";
 import type { DownloadProgress, TranscribeOutcome, TranscriptionStatus } from "@/types/events";
 
@@ -254,9 +255,7 @@ export function useRecorder<T>({
       }
 
       if (refusal?.kind === "needsPermission") {
-        handlers.current.onMessage(
-          "Carbon needs microphone access. Turn it on in System Settings › Privacy & Security › Microphone.",
-        );
+        handlers.current.onMessage(microphonePermission);
         return;
       }
 
@@ -304,9 +303,7 @@ export function useRecorder<T>({
       case "noAudio":
         // The one failure with a cure the reader can act on, and the one that
         // used to be invisible.
-        handlers.current.onMessage(
-          "No sound was recorded. Check microphone access in System Settings › Privacy & Security › Microphone.",
-        );
+        handlers.current.onMessage(noMicrophoneAudio);
         break;
       case "empty":
         setSavedAudio(null);

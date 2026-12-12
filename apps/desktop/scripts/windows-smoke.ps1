@@ -132,6 +132,14 @@ try {
     foreach ($file in @('carbon-helper.exe', 'CarbonDesktop.exe', 'bin/carbon.exe', 'bin/carbon-serve.exe')) {
         if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
     }
+    $config = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+    $shell = New-Object -ComObject Shell.Application
+    $programs = $shell.NameSpace([Environment]::GetFolderPath('Programs'))
+    $shortcut = $programs.ParseName("$($config.productName).lnk")
+    if (!$shortcut -or $shortcut.GetLink.Path -ne $gui) { throw 'Missing or incorrect Start menu shortcut' }
+    $appId = $shortcut.ExtendedProperty('System.AppUserModel.ID')
+    if ($appId -cne $config.identifier) { throw "Unexpected notification identity '$appId'" }
+    Write-Host "Verified Start menu shortcut and notification identity $appId"
     & $cli --version
     if ($LASTEXITCODE -ne 0) { throw 'CLI version failed' }
     # Exercise the real session engine without putting vendor credentials on the runner.
