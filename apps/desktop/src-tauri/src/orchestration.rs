@@ -309,9 +309,10 @@ impl Ceiling {
 
 /// The ceiling a socket request is held to, for the requests that start or
 /// steer work: the narrowest mode of the session the kernel puts the caller
-/// under and the session it claims. Either can only narrow, so dropping or
-/// faking `CARBON_SESSION_ID` lifts nothing. A caller under no agent and
-/// claiming none is a terminal, and holds no ceiling. Bypass holds none either.
+/// under and the session it claims, so clearing `CARBON_SESSION_ID` lifts
+/// nothing and a claim the kernel contradicts is refused. A caller under no
+/// agent and claiming none is a terminal, and holds no ceiling — which a
+/// process detached from its agent's tree also reads as. Bypass holds none.
 async fn ceiling_for(request: &Request) -> Result<Option<Ceiling>> {
     use carbon_proto::AutomationRequest as A;
     let claimed = match request {
@@ -321,10 +322,18 @@ async fn ceiling_for(request: &Request) -> Result<Option<Ceiling>> {
         Request::StartDraft(start) => start.parent_session_id.as_deref(),
         Request::SendMessage(send) => send.from_session_id.as_deref(),
         Request::Automation(A::Create { parent_session_id, .. }) => parent_session_id.as_deref(),
-        Request::Automation(A::Edit { .. }) => None,
+        Request::Automation(A::Edit { .. } | A::Run { .. } | A::Resume { .. }) => None,
         _ => return Ok(None),
     };
     let kernel = crate::peer::calling_session(claimed).await;
+    // A claim the kernel contradicts is refused, not merely narrowed: the claim
+    // also becomes the child's recorded parent, and a parent is the one session
+    // a narrower one may always message.
+    if let (Some(kernel), Some(claimed)) = (kernel.as_deref(), claimed) {
+        if kernel != claimed {
+            bail!("CARBON_SESSION_ID names session {claimed}, but this command runs under session {kernel}. Leave the variable as Carbon set it.");
+        }
+    }
     let mut rows = Vec::new();
     for id in [kernel.as_deref(), claimed].into_iter().flatten() {
         if let Some(row) = store::get_session_index_item(id).await? {
@@ -343,14 +352,16 @@ async fn ceiling_for(request: &Request) -> Result<Option<Ceiling>> {
 /// its report, which is how a read-only reviewer hands its findings back.
 async fn check_target(ceiling: Option<&Ceiling>, target: &SessionIndexItem) -> Result<()> {
     let Some(ceiling) = ceiling else { return Ok(()) };
-    if target.permission_mode.rank() <= ceiling.mode.rank() || is_ancestor(&target.session_id, &ceiling.session_id).await? {
+    // What it runs as, not what it records: pi runs `auto` ungated.
+    let runs = target.harness.controls().effective(target.permission_mode);
+    if runs.rank() <= ceiling.mode.rank() || is_ancestor(&target.session_id, &ceiling.session_id).await? {
         return Ok(());
     }
     bail!(
         "session {} runs in {}, broader than this session's {}. A session may message one as \
          free as itself or narrower, and its own parent, never one freer. Ask the user to send it.",
         target.session_id,
-        target.permission_mode.as_arg(),
+        runs.as_arg(),
         ceiling.mode.as_arg(),
     )
 }
@@ -447,7 +458,7 @@ async fn on_machine(machine: &str, request: Request, ceiling: Option<&Ceiling>) 
         }
         // A send is judged here, against the row the far side holds, so a
         // server from before the ceiling still refuses what this one would.
-        if let Request::SendMessage(send) = &request {
+        if let (Request::SendMessage(send), Some(_)) = (&request, ceiling) {
             if let Some(target) = elsewhere::row(machine, &send.session_id).await? {
                 check_target(ceiling, &target).await?;
             }
@@ -809,7 +820,7 @@ mod elsewhere {
             Request::CreateSession(_)
                 | Request::CreateDraft(_)
                 | Request::StartDraft(_)
-                | Request::Automation(A::Create { .. } | A::Edit { .. })
+                | Request::Automation(A::Create { .. } | A::Edit { .. } | A::Run { .. } | A::Resume { .. })
         )
     }
 
@@ -1784,6 +1795,14 @@ async fn automation(
                 (None, None) => ApprovalPolicy::Manual,
             };
             check_stance(ceiling, stance)?;
+            if change.stance.is_none() && !harness.controls().modes.contains(&stance) {
+                bail!(
+                    "this session runs in {}, and {} automations have no stance that narrow. Ask \
+                     the user to create it, or pick another agent with --harness.",
+                    stance.as_arg(),
+                    harness.label(),
+                );
+            }
             change.stance = Some(stance);
             automations::create_from(Change {
                 project: Some(project),
@@ -1815,9 +1834,15 @@ async fn automation(
             let project = fields.project_path.as_deref().and_then(|p| project_from(Some(p), None));
             automations::edit_from(&id, Change { project, harness, model, ..change(fields)? }).await?
         }
-        A::Run { id } => automations::act(&id, Verb::Run, app).await?,
+        A::Run { id } => {
+            check_stance(ceiling, automations::agent_of(&id).await?.2)?;
+            automations::act(&id, Verb::Run, app).await?
+        }
         A::Pause { id } => automations::act(&id, Verb::Pause, app).await?,
-        A::Resume { id } => automations::act(&id, Verb::Resume, app).await?,
+        A::Resume { id } => {
+            check_stance(ceiling, automations::agent_of(&id).await?.2)?;
+            automations::act(&id, Verb::Resume, app).await?
+        }
         A::Remove { id } => automations::act(&id, Verb::Remove, app).await?,
     };
     Ok(Response::Automation { data })
@@ -1869,6 +1894,10 @@ fn resolve_mode(
     let controls = harness.controls();
     if let Some(text) = requested {
         let mode = mode_named(text)?;
+        // An ACP agent runs its own agent mode and reads none of these.
+        if matches!(harness, Harness::Acp(_)) {
+            bail!("{} picks its own mode, so --permission-mode does not apply to it", harness.label());
+        }
         if let Some(ceiling) = ceiling.filter(|c| mode.rank() > c.rank()) {
             bail!(
                 "--permission-mode {} is broader than {}, the calling session's. A session may \
@@ -2008,12 +2037,13 @@ async fn find_draft(id: &str) -> Result<StoredDraft> {
 async fn start_draft(start: StartDraft, caller: Option<&Caller>, app: &Sink, ceiling: Option<&Ceiling>) -> Result<Response> {
     let draft = find_draft(&start.id).await?;
     // The draft's mode is a pick someone made, so it is refused, not narrowed.
-    if let Some(ceiling) = ceiling.filter(|c| draft.permission_mode.rank() > c.mode.rank()) {
+    let runs = draft.harness.controls().effective(draft.permission_mode);
+    if let Some(ceiling) = ceiling.filter(|c| runs.rank() > c.mode.rank()) {
         bail!(
             "draft {} runs in {}, broader than this session's {}. A session may start work as \
              free as itself or narrower, never freer. Ask the user to start it in the app.",
             draft.id,
-            draft.permission_mode.as_arg(),
+            runs.as_arg(),
             ceiling.mode.as_arg(),
         );
     }

@@ -170,12 +170,14 @@ first: `plan`, `manual`, `dontAsk`, `auto`, `bypassPermissions`. Pass
 `--permission-mode` to narrow it, like `plan` for a reviewer that should change
 nothing. You can never widen it. Carbon refuses:
 
-- a session, draft start or automation that would run in a broader mode than yours;
+- a session, draft start or automation (new, edit, run, resume) that would run in a broader mode than yours;
 - a message to a session running in a broader mode than yours, unless it is
   your own parent, so a narrowed session can still report back.
 
 A refusal holds for this session. Do not look for a way around it. Tell the user
 what you wanted to start or send, and let them do it.
+
+Leave `CARBON_SESSION_ID` as Carbon set it: a command claiming another session is refused.
 
 A harness that lacks the mode you inherit runs the nearest narrower one it has:
 fx, grok and vibe take `manual` for a `plan` parent, and pi plans. A mode you
@@ -820,8 +822,8 @@ approval card with nobody there to answer it.** `auto`, `plan` and
 `bypassPermissions` run unattended; `bypassPermissions` runs every command and
 edit without asking. Pick the stance only when the user named it, and keep an
 unattended prompt narrow: a fixed script or a read-only report, not open-ended
-work. A stance broader than your own session's is refused, on `new` and on
-`edit`, and from a `plan` session the default is `plan`.
+work. A stance broader than your own session's is refused, on `new`, `edit`,
+`run` and `resume`, and from a `plan` session the default is `plan`.
 
 Create automations when the user asks for something recurring. Edit, run, pause
 or remove only the ones the user named or you created. The list is theirs.

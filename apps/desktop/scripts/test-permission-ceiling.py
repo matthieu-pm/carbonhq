@@ -21,13 +21,15 @@ for path in [home / 'bin', home / 'sessions', repo]:
 subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True)
 subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-qm', 'fixture'], check=True)
 
-modes = dict(plan='plan', auto='auto', child='plan', target_auto='auto', target_bypass='bypassPermissions')
+modes = dict(plan='plan', auto='auto', child='plan', target_auto='auto', target_bypass='bypassPermissions', ungated='auto')
 ids = {name: str(uuid.uuid4()) for name in modes}
 parents = dict(child=ids['auto'])
 rows = [dict(sessionId=ids[name], harness='claude_code', cwd=str(repo), projectPath=str(repo), branch='main', worktreeName=None,
              title=name, titleLocked=True, model='sonnet', effort='high', permissionMode=mode, fast=False, status='idle',
              created='2026-12-12T12:00:00Z', modified='2026-12-12T12:00:00Z', archived=False, pinned=False,
              parentSessionId=parents.get(name)) for name, mode in modes.items()]
+# pi records `auto` and runs it with no gate at all.
+next(row for row in rows if row['title'] == 'ungated')['harness'] = 'pi'
 (home / 'sessions/index.json').write_text(json.dumps(rows))
 
 draft = dict(id=str(uuid.uuid4()), prompt='freer than plan', projectPath=str(repo), harness='claude_code', model='sonnet', effort='high',
@@ -119,7 +121,9 @@ try:
     # A plan session can start nothing freer, however it names itself.
     refused(run('plan', 'carbon session new "x" --permission-mode bypassPermissions'), 'broader than plan')
     refused(run('plan', f'env -u CARBON_SESSION_ID carbon session new "x" --permission-mode auto --project {repo}'), 'broader than plan')
-    refused(run('plan', f'CARBON_SESSION_ID={ids["target_bypass"]} carbon session new "x" --permission-mode auto'), 'broader than plan')
+    refused(run('plan', f'CARBON_SESSION_ID={ids["target_bypass"]} carbon session new "x" --permission-mode auto'), 'but this command runs under session')
+    # A faked parent would buy the parent exception on the child's sends, so it is refused outright.
+    refused(run('auto', f'CARBON_SESSION_ID={ids["target_bypass"]} carbon session new "x" --permission-mode manual --base main'), 'but this command runs under session')
     refused(run('plan', f'carbon session send {ids["target_auto"]} hello'), 'runs in auto', "this session's plan")
     refused(run('plan', f'env -u CARBON_SESSION_ID carbon session send {ids["target_auto"]} hello'), 'runs in auto')
     refused(run('plan', f'carbon draft start {draft["id"]}'), 'runs in bypassPermissions')
@@ -134,6 +138,7 @@ try:
     spawned = wait_for(lambda: next((s for s in lines('spawns.jsonl') if s['id'] == created[0]['sessionId']), None))
     assert spawned['args'][spawned['args'].index('--permission-mode') + 1] == 'plan', spawned
     refused(run('auto', f'carbon session send {ids["target_bypass"]} hello'), 'runs in bypassPermissions')
+    refused(run('auto', f'carbon session send {ids["ungated"]} hello'), 'runs in bypassPermissions', "this session's auto")
 
     # A narrowed child still reports to its own parent, and to nobody freer.
     allowed(run('child', f'carbon session send {ids["auto"]} report'))

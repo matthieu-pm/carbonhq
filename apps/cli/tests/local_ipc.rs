@@ -15,7 +15,7 @@ mod session {
         pub async fn child_pids(&self, _wait: std::time::Duration) -> Option<Vec<u32>> {
             Some(vec![std::process::id()])
         }
-        pub async fn agent_pids(&self, _wait: std::time::Duration) -> Vec<(String, u32)> {
+        pub async fn agent_pids(&self) -> Vec<(String, u32)> {
             vec![("ours".into(), std::process::id())]
         }
     }

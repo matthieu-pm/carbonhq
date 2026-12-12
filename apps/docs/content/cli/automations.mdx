@@ -46,7 +46,7 @@ An interval runs from 5 minutes to 12 hours. Its times restart from the `from` t
 
 A `manual` run stops at its first approval card and waits for you. Pick `auto`, `plan` or `bypassPermissions` for a run nobody watches. `bypassPermissions` runs every command and edit without asking, so keep its prompt narrow.
 
-From inside a session, an automation cannot get a broader mode than that session's, on `new` or `edit`. From a `plan` session the default is `plan`. See [Orchestration](/cli/orchestration#permission-modes).
+From inside a session, an automation cannot get a broader mode than that session's, on `new` or `edit`, and a broader one cannot be run or resumed. From a `plan` session the default is `plan`. See [Orchestration](/cli/orchestration#permission-modes).
 
 ## List automations
 

@@ -124,7 +124,7 @@ pub async fn calling_session(claimed: Option<&str>) -> Option<String> {
     if let Some(id) = verified_session(claimed).await {
         return Some(id);
     }
-    let children = crate::session::manager().agent_pids(std::time::Duration::from_secs(2)).await;
+    let children = crate::session::manager().agent_pids().await;
     #[cfg(unix)]
     {
         let mut line = vec![caller_pid()?];
