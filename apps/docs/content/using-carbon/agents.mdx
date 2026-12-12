@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: The five agent CLIs Carbon runs (Claude Code, Codex, pi, fx and Grok Build), what each supports side by side, how to sign in to each, and what is particular to each one.
+description: The built-in agent CLIs Carbon runs (Claude Code, Codex, pi, fx, Mistral Vibe and Grok Build), what each supports side by side, how to sign in to each, and what is particular to each one.
 sidebar:
   order: 0
 ---
@@ -13,18 +13,18 @@ Carbon does not bundle an agent. Each agent keeps its own login, the same one it
 
 ## What each one supports
 
-| | Claude Code | Codex | pi | fx | Grok Build |
-|---|---|---|---|---|---|
-| Models | Read from Claude Code, with a built-in fallback | Read from Codex | Read from pi | Read from fx, per provider | Read from Grok Build |
-| Effort levels | Low to Max | Low to Max, plus Ultra on some models | pi's levels for each model | The levels each model takes | Low to Extra High |
-| Fast mode | Models that offer it | Models that offer it | No | Models that offer it, per session | Grok 4.7 |
-| Permission modes | Ask every time, Plan, Auto, Bypass permissions | Ask every time, Auto, Bypass permissions | None | Ask every time, Auto | Ask every time, Auto, Bypass permissions |
-| Slash commands | Claude Code's commands and skills | Skills | pi's commands | Skills | Grok Build's commands and skills |
-| Images in prompts | Yes | Yes, if the model takes them | Yes, if the model takes them | No | Yes, with a compatible Grok Build and model |
-| Fork a session | Yes | Yes | Yes | Yes | Yes |
-| Worktrees | Yes | Yes | Yes | Yes | Yes |
-| Change during a turn | Model, permission mode, fast mode | Nothing | Model, effort | Model, effort, permission mode and fast mode, for the next turn | Model, effort, fast mode |
-| A prompt sent during a turn | Joins the running turn | Joins the running turn | Joins at the next tool call | Waits for the turn to end | Joins at the next step |
+| | Claude Code | Codex | pi | fx | Grok Build | Mistral Vibe |
+|---|---|---|---|---|---|---|
+| Models | Read from Claude Code, with a built-in fallback | Read from Codex | Read from pi | Read from fx, per provider | Read from Grok Build | Read from Vibe |
+| Effort levels | Low to Max | Low to Max, plus Ultra on some models | pi's levels for each model | The levels each model takes | Low to Extra High | Levels reported by each model |
+| Fast mode | Models that offer it | Models that offer it | No | Models that offer it, per session | Grok 4.7 | No |
+| Permission modes | Ask every time, Plan, Auto, Bypass permissions | Ask every time, Auto, Bypass permissions | None | Ask every time, Auto | Ask every time, Auto, Bypass permissions | Ask every time, Auto, Bypass permissions |
+| Slash commands | Claude Code's commands and skills | Skills | pi's commands | Skills | Grok Build's commands and skills | Published by Vibe after opening a session |
+| Images in prompts | Yes | Yes, if the model takes them | Yes, if the model takes them | No | Yes, with a compatible Grok Build and model | Yes, if the model takes them |
+| Fork a session | Yes | Yes | Yes | Yes | Yes | Yes |
+| Worktrees | Yes | Yes | Yes | Yes | Yes | Yes |
+| Change during a turn | Model, permission mode, fast mode | Nothing | Model, effort | Model, effort, permission mode and fast mode, for the next turn | Model, effort, fast mode | Nothing |
+| A prompt sent during a turn | Joins the running turn | Joins the running turn | Joins at the next tool call | Waits for the turn to end | Joins at the next step | Steer interrupts and starts another turn. Queue waits. |
 
 What the rows mean:
 
@@ -48,6 +48,7 @@ Shortcuts can be changed in Settings → Shortcuts.
 | Codex | `codex login` | ChatGPT subscription, or paste an OpenAI API key |
 | pi | Run `pi`, type `/login`, pick a provider | Sign in to a provider, paste a provider's API key, or **Add an account** |
 | fx | `fx login`, or `fx login vercel`, `fx login codex`, `fx login grok` | Vercel account, or an AI Gateway key |
+| Mistral Vibe | `vibe-acp --setup` | Open Vibe setup to sign in or register an API key |
 | Grok Build | `grok login`, or `grok login --device-auth` with no browser | Grok account, or Device code |
 
 If a turn fails because the agent is logged out, the composer says so, like "Codex isn't logged in", and offers **Log in**, which runs the login in Terminal, and **Copy command**. [Settings → Accounts](/settings/accounts) shows who each agent runs as.
@@ -139,3 +140,11 @@ Limits:
 - Images require a Grok Build version and model that report image support. Carbon sends them in both new prompts and prompts added during a turn.
 - A subagent or background task Grok Build starts has no stop button. A background task keeps running after you stop the turn, until you settle or delete the session.
 - Under **Ask every time**, the agent's own `carbon` commands raise a permission card too.
+
+## Mistral Vibe
+
+Install [Vibe](https://docs.mistral.ai/vibe/code/cli/) on the machine that runs the session. Carbon starts `vibe-acp`. Choose **Mistral Vibe** in the picker or pass `--harness vibe` to `carbon session new`. Existing sessions started through the ACP catalog keep their original settings.
+
+- **Models and effort.** Carbon reads Vibe's model aliases and thinking levels from a temporary session and deletes it without sending a prompt. Vibe can save model and thinking changes to its own configuration.
+- **Permissions.** Ask every time uses Vibe's Ask policy. Auto accepts file edits and asks before running commands. Bypass permissions selects Auto Approve.
+- **Updates.** Update Vibe with its installer. Carbon does not check for Vibe releases.

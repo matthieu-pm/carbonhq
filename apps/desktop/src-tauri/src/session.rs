@@ -934,7 +934,7 @@ impl SessionManager {
             // Codex's list is the machine's answer too now, with the table
             // behind it — so a model shipped after this build still spawns.
             Harness::Codex => crate::harness::codex::models::find(&model).await,
-            Harness::Acp(_) => crate::harness::agents::find_model(harness, &model),
+            Harness::Vibe | Harness::Acp(_) => crate::harness::agents::find_model(harness, &model),
             _ => Some(find_model(&model).with_context(|| format!("unknown model {model}"))?),
         };
 
@@ -965,9 +965,12 @@ impl SessionManager {
             bail!("{named} is not a {} model", harness.label());
         }
 
-        let effort = model_spec
-            .as_ref()
-            .and_then(|spec| resolve_effort(spec, effort));
+        // Vibe validates thinking against the selected model after opening the session.
+        let effort = if harness == Harness::Vibe {
+            effort
+        } else {
+            model_spec.as_ref().and_then(|spec| resolve_effort(spec, effort))
+        };
 
         // Clamped to what this harness *and this model* have a route to, and
         // clamped **here** so the index records what the child was told rather
@@ -1172,7 +1175,7 @@ impl SessionManager {
             // until the CLI creates it, and `current_dir` on a missing path
             // fails the spawn outright. Nothing waits on this, so that took
             // every worktree session's title with it in silence.
-            if title.is_none() {
+            if title.is_none() && harness != Harness::Vibe {
                 crate::title::spawn_title_generation(session_id, harness, prompt, cwd, app);
             }
 
@@ -1850,10 +1853,8 @@ impl SessionManager {
             );
         }
 
-        // `thread/fork` and `session recover` both name the parent's own id, so
-        // a Codex or fx parent that never got one has nothing to fork — refused
-        // before a row exists.
-        if matches!(parent.harness, Harness::Codex | Harness::Fx) && parent.thread_id.is_none() {
+        // These harnesses fork by the agent's own conversation id.
+        if matches!(parent.harness, Harness::Codex | Harness::Fx | Harness::Vibe) && parent.thread_id.is_none() {
             bail!("this {} session has no conversation to fork yet", parent.harness.label());
         }
 
@@ -1894,16 +1895,24 @@ impl SessionManager {
             crate::store::copy_pi_session_file(session_id, fork_id).await?;
         }
 
-        // fx's copy is made here, like pi's, since `session recover` needs no
-        // child: the first send then resumes the copy in the fork's directory.
-        let fx_copy = match (&parent.harness, &parent.thread_id) {
+        // The first send resumes the copy in the fork's directory.
+        let conversation_copy = match (&parent.harness, &parent.thread_id) {
             (Harness::Fx, Some(thread)) => Some(crate::harness::fx::fork_conversation(thread).await?),
+            (Harness::Vibe, Some(thread)) => {
+                let slot = self.slot(session_id).await;
+                let guard = slot.lock().await;
+                let client = match guard.as_ref().map(|s| &s.stdin) {
+                    Some(Transport::Acp(session)) => Some(&session.client),
+                    _ => None,
+                };
+                Some(crate::harness::vibe::fork(client, thread, &parent.cwd).await?)
+            }
             _ => None,
         };
 
         let mut item = parent.fork(fork_id, worktree_name.as_deref());
-        if fx_copy.is_some() {
-            item.thread_id = fx_copy;
+        if conversation_copy.is_some() {
+            item.thread_id = conversation_copy;
         }
         // The parent's Codex thread, taken now rather than looked up at the
         // first send: a parent deleted in between would otherwise leave a fork
@@ -2556,7 +2565,7 @@ impl Transport {
     pub async fn open_turn(&self, text: &str, images: &[attachments::PreparedImage]) -> Option<Result<()>> {
         match self {
             Transport::Fx(session) => Some(crate::harness::fx::start_turn(session, text).await),
-            Transport::Acp(session) => Some(crate::harness::agents::start_turn(session, text).await),
+            Transport::Acp(session) => Some(crate::harness::agents::start_turn(session, text, images).await),
             Transport::Grok(session) => {
                 Some(crate::harness::grok::start_turn(session, text, images).await)
             }
@@ -2770,7 +2779,7 @@ impl Session {
                 )
                 .await
             }
-            Harness::Acp(_) => {
+            Harness::Vibe | Harness::Acp(_) => {
                 // No ACP agent has a worktree flag, so the tree is made first.
                 if worktree_name.is_some() {
                     bail!("{} cannot create a worktree — it has to be made first", harness.label());
@@ -3155,6 +3164,10 @@ impl Session {
 
         if let Transport::Acp(session) = &self.stdin {
             crate::harness::agents::set_model(session, model, app).await?;
+            // Switching Vibe models can reset thinking even if both offer the same level.
+            if self.harness == Harness::Vibe {
+                self.effort = None;
+            }
             self.model = model.id.clone();
             return Ok(());
         }
@@ -3357,7 +3370,7 @@ impl Session {
 
     /// Switches the permission stance of a running child. Unlike effort, the CLI
     /// does have a `set_permission_mode` subtype, so this needs no respawn.
-    pub async fn set_permission_mode(&mut self, mode: ApprovalPolicy) -> Result<()> {
+    pub async fn set_permission_mode(&mut self, mode: ApprovalPolicy, app: &Sink) -> Result<()> {
         if let Transport::Fx(session) = &self.stdin {
             crate::harness::fx::set_mode(session, mode).await?;
             self.permission_mode = mode;
@@ -3372,9 +3385,11 @@ impl Session {
             return Ok(());
         }
 
-        // An ACP agent's stance is its own mode, moved by `set_agent_mode`;
-        // Carbon's stance is recorded and goes nowhere.
-        if matches!(self.stdin, Transport::Acp(_)) {
+        // Generic agents use their own mode picker. Vibe uses Carbon’s stance.
+        if let Transport::Acp(session) = &self.stdin {
+            if self.harness == Harness::Vibe {
+                crate::harness::agents::set_mode(session, crate::harness::vibe::mode(mode), app).await?;
+            }
             self.permission_mode = mode;
             return Ok(());
         }
@@ -4233,6 +4248,11 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     .await;
 }
 
+/// Undo the optimistic index write without reverting settings the child already accepted.
+async fn restore_live_controls(s: &Session) -> Result<()> {
+    touch_session_index_item(&s.id, s.model.clone(), s.effort, s.permission_mode, s.fast).await
+}
+
 /// Puts a running child on the composer's settings, where its harness takes
 /// them without a respawn. Shared by the idle send, a prompt arriving for a
 /// turn that ends under it, and a mid-turn send on a harness verified to take
@@ -4263,24 +4283,7 @@ async fn apply_live_controls(
         match model_spec {
             Some(spec) => {
                 if let Err(err) = s.set_model(spec, app).await {
-                    // The send still fails — the reader asked for a
-                    // model they are not getting, and their prompt is
-                    // better kept in the composer than run on another
-                    // one. What must not survive it is `send_msg`'s
-                    // optimistic index touch: fx moves the provider ahead of
-                    // a cross-provider model, so a refusal can leave the child
-                    // on a model neither side picked. `set_model` has already
-                    // adopted what fx answered, and every field written back
-                    // is the session's own, since this returns before the
-                    // effort, stance and fast arms run.
-                    touch_session_index_item(
-                        session_id,
-                        s.model.clone(),
-                        s.effort,
-                        s.permission_mode,
-                        s.fast,
-                    )
-                    .await?;
+                    restore_live_controls(s).await?;
                     return Err(err);
                 }
             }
@@ -4297,7 +4300,10 @@ async fn apply_live_controls(
         // `-32602` where it reached them at all, with the index and the
         // picker both left naming a level the session was not on.
         if let Err(err) = s.set_effort(effort, app).await {
-            if matches!(s.harness, Harness::Acp(_)) { return Err(err); }
+            if matches!(s.harness, Harness::Vibe | Harness::Acp(_)) {
+                restore_live_controls(s).await?;
+                return Err(err);
+            }
             report_session_error(
                 session_id,
                 s.harness,
@@ -4322,7 +4328,10 @@ async fn apply_live_controls(
         }
     }
     if live.stance.applies(during_turn) && caps.applies_permission_in_place && s.permission_mode != permission_mode {
-        s.set_permission_mode(permission_mode).await?;
+        if let Err(err) = s.set_permission_mode(permission_mode, app).await {
+            restore_live_controls(s).await?;
+            return Err(err);
+        }
     }
     if live.fast.applies(during_turn) && caps.fast_mode == FastMode::InPlace && s.fast != fast {
         if let Err(err) = s.set_fast(fast).await {

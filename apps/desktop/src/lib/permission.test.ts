@@ -27,6 +27,15 @@ describe("honoursMode", () => {
 });
 
 describe("stanceFor", () => {
+  it("only offers Vibe's supported policies", () => {
+    for (const mode of ["manual", "auto", "bypassPermissions"] as const) {
+      expect(honoursMode("vibe", mode)).toBe(true);
+    }
+    expect(honoursMode("vibe", "plan")).toBe(false);
+    expect(stanceFor("vibe", "plan")).toBe("manual");
+    expect(stanceFor("vibe", "dontAsk")).toBe("auto");
+  });
+
   it("keeps a stance the harness honours", () => {
     expect(stanceFor("claude_code", "plan")).toBe("plan");
     expect(stanceFor("codex", "manual")).toBe("manual");

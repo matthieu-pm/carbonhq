@@ -19,6 +19,7 @@ use super::parser::{AcpEvent, PromptResponse, SessionUpdate, ToolContent, ToolKi
 
 /// Written to under-match, for [`mentions_any`]'s reason.
 const LOGIN_NEEDLES: &[&str] = &[
+    "sign in to mistral",
     "authentication required",
     "not authenticated",
     "not logged in",
@@ -603,6 +604,16 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn vibe_commits_streamed_text_and_turn_usage() {
+        let events = replay(include_str!("fixtures/vibe_turn.jsonl"));
+        assert!(events.iter().any(|e| matches!(&e.payload, P::AssistantText { text, .. } if text == "Hello Carbon")));
+        assert!(matches!(&events.last().unwrap().payload,
+            P::TurnCompleted { status: TurnStatus::Success, usage: Some(u), .. }
+            if u.input_tokens == Some(31) && u.output_tokens == Some(2)
+                && u.context_window.is_some_and(|window| window.used_tokens == 33)));
     }
 
     /// The write draws as a diff from the `diff` content, the shell's result is

@@ -8,6 +8,8 @@ describe("composer controls during a turn", () => {
     for (const control of controls) {
       expect(lockedMidTurn("fx", control, true)).toBe(false);
       expect(lockedMidTurn("codex", control, true)).toBe(true);
+      expect(lockedMidTurn("vibe", control, true)).toBe(true);
+      expect(lockedMidTurn("vibe", control, false)).toBe(false);
       expect(lockedMidTurn("acp:fixture" as Harness, control, true)).toBe(true);
       expect(lockedMidTurn("codex", control, false)).toBe(false);
     }

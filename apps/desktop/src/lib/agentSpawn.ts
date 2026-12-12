@@ -1,4 +1,4 @@
-const BARE = new Set(["claude", "codex", "pi", "fx", "grok", "gh"]);
+const BARE = new Set(["claude", "codex", "pi", "fx", "grok", "vibe-acp", "vibe", "gh"]);
 
 /// A `Command::new` of an agent CLI, or of `gh`, by its bare name.
 export type BareSpawn = { line: number; name: string };
