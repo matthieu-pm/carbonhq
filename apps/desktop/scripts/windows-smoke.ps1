@@ -65,6 +65,7 @@ function Invoke-SSHScript([string] $Body, [string] $InputFile) {
     $info = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded")
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
+    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     $info.RedirectStandardOutput = $true
     $process = [Diagnostics.Process]::Start($info)
     try {
@@ -76,7 +77,10 @@ function Invoke-SSHScript([string] $Body, [string] $InputFile) {
         }
         $process.StandardInput.Close()
         if (!$process.WaitForExit(120000)) { throw 'Windows SSH script timed out' }
-        if ($process.ExitCode -ne 0) { throw "Windows SSH script failed ($($process.ExitCode))" }
+        if ($process.ExitCode -ne 0) {
+            if ($InputFile) { Write-Host $output.GetAwaiter().GetResult() }
+            throw "Windows SSH script failed ($($process.ExitCode))"
+        }
         return $output.GetAwaiter().GetResult() -split '\r?\n'
     } finally { $process.Dispose() }
 }
@@ -117,6 +121,7 @@ process.exit(result.status ?? 1);
     $expectedPort = (Get-Content $receipt)[0]
     $expectedToken = (Get-Content (Join-Path $env:CARBON_HOME 'serve-token') -Raw).Trim()
     if (!$expectedToken -or $reply -notcontains "CARBON-SSH token $expectedToken" -or $reply -notcontains "CARBON-SSH port $expectedPort") {
+        $reply | Where-Object { $_ -match '^CARBON-SSH (hello|starting|missing|failed|notoken|port [0-9]+)$' } | Write-Host
         throw 'SSH handshake did not return this server and token'
     }
     $env:CARBON_SERVER = "ws://127.0.0.1:$((Get-Content $receipt)[0])"
