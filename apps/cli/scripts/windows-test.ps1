@@ -103,3 +103,27 @@ try {
     & $command server stop
     if ($LASTEXITCODE) { throw 'The upgraded CLI could not stop the old server.' }
 }
+
+# First-time setup puts the pair on PATH, starts it, and can retire old images once unlocked.
+$env:CARBON_UPDATING = $null
+$original = [Environment]::GetEnvironmentVariable('Path', 'User')
+$originalShell = $env:PATH
+try {
+    [Environment]::SetEnvironmentVariable('Path', '%USERPROFILE%\keep me', 'User')
+    & $installer
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    try {
+        $raw = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($raw -ne "%USERPROFILE%\keep me;$env:CARBON_INSTALL_DIR") { throw 'User PATH entries changed.' }
+    } finally { $key.Dispose() }
+    & $command server status
+    if ($LASTEXITCODE) { throw 'First-time setup did not start the server.' }
+    if ([IO.Directory]::GetDirectories($env:CARBON_INSTALL_DIR, '.carbon-install-*').Length) {
+        throw 'An old install image was left behind.'
+    }
+} finally {
+    [Environment]::SetEnvironmentVariable('Path', $original, 'User')
+    $env:PATH = $originalShell
+    & $command server stop
+    if ($LASTEXITCODE) { throw 'Could not stop the restarted server.' }
+}

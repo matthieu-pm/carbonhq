@@ -37,6 +37,26 @@ Carbon, edits that user's PATH and login entry, and opens a desktop window.
 The browser downloads a versioned, hash-checked runtime on first launch.
 Install FFmpeg for recordings with `carbon setup --tools ffmpeg`.
 
+## Standalone CLI and server
+
+The [Windows CLI workflow](../../.github/workflows/windows-cli.yml) packages
+`carbon.exe` and `carbon-serve.exe` together. Extract the artifact and then
+the inner ZIP into one directory. From that directory, run `.\carbon.exe setup`
+to start a standalone server. Use `.\carbon.exe server stop` to stop it
+and remove its login entry. The desktop app manages its own bundled CLI.
+
+The PowerShell [installer](../web/public/install.ps1) is staged for
+`/install.ps1`. Its release feed requires a matching `cli-v*` release with
+`carbon-x86_64-pc-windows-msvc.zip` and its `.sha256` file. The Windows
+workflow only uploads test artifacts. It does not publish these assets or
+deploy the website. Test the public download separately before announcing it.
+
+The installer reads `CARBON_INSTALL_DIR` (default `~\.local\bin`),
+`CARBON_CHANNEL` (`stable` or `beta`), and `CARBON_CURRENT_VERSION` to avoid
+downgrades. An explicit `CARBON_VERSION` tag allows a reinstall or downgrade.
+`CARBON_UPDATING=1` skips first-time setup. The previous server keeps its
+running sessions until it restarts.
+
 ## Connecting to a Windows PC over SSH
 
 Use the destination account's OpenSSH login. If Carbon is missing, choose

@@ -137,10 +137,17 @@
     } finally { $lock.Dispose() }
 
     if (!$env:CARBON_UPDATING -and !$keep) {
-        $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-        if ($dir -notin ($path -split ';')) {
-            [Environment]::SetEnvironmentVariable('Path', "$path;$dir".TrimStart(';'), 'User')
-        }
+        # Preserve unexpanded references such as %USERPROFILE% and the registry value type.
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        try {
+            $raw = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $kind = if ($null -eq $raw) { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { $key.GetValueKind('Path') }
+            $entries = [Environment]::ExpandEnvironmentVariables([string]$raw) -split ';'
+            if ($dir -notin $entries) {
+                $sep = if ($raw -and !$raw.EndsWith(';')) { ';' } else { '' }
+                $key.SetValue('Path', "$raw$sep$dir", $kind)
+            }
+        } finally { $key.Dispose() }
         if ($dir -notin ($env:PATH -split ';')) { $env:PATH = "$dir;$env:PATH" }
         & $cli setup
         if ($LASTEXITCODE -ne 0) { throw 'Carbon was installed, but setup failed. Run carbon setup to retry.' }
