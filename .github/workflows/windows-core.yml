@@ -13,6 +13,7 @@ on:
       - "apps/desktop/src-tauri/src/apps.rs"
       - "apps/desktop/src-tauri/src/agent_updates.rs"
       - "apps/desktop/src-tauri/src/binpath.rs"
+      - "apps/desktop/src-tauri/src/github.rs"
       - "apps/desktop/src-tauri/src/local_servers.rs"
   pull_request:
     paths:
@@ -56,4 +57,5 @@ jobs:
             atoms::shared::tests:: atoms::windows_fs::tests:: store::windows_files:: `
             store::tests::private_file_replacement store::tests::file_lock_excludes `
             store::tests::junction_checks store::tests::windows_worktree `
-            canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests::
+            canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests:: `
+            github::tests::background_gh_reads_output_without_an_account

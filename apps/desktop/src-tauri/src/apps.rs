@@ -692,11 +692,12 @@ pub(crate) async fn run_agent_in_terminal(
     if !binary.is_absolute() {
         return Err(format!("Could not find {}. Check its installation.", harness.label()));
     }
-    let line = agent_terminal_line(&binary, args);
+    let line = terminal_line(&binary, args);
     run_in_terminal(&line, cwd).await
 }
 
-fn agent_terminal_line(binary: &Path, args: &[&str]) -> String {
+/// Give interactive commands the same executable and search path as background probes.
+pub(crate) fn terminal_line(binary: &Path, args: &[&str]) -> String {
     let path = sh_quote(&crate::harness::agent_path(binary));
     let executable = sh_quote(&binary.to_string_lossy());
     #[cfg(windows)]
@@ -863,7 +864,7 @@ mod tests {
         std::fs::write(dir.join("carbon-test-helper.cmd"), "@echo %*\r\n").unwrap();
         let command = crate::accounts::login_command(Harness::ClaudeCode, None, "console").unwrap();
         let args = command.split_ascii_whitespace().skip(1).collect::<Vec<_>>();
-        let encoded = encoded_powershell(&agent_terminal_line(&binary, &args), "");
+        let encoded = encoded_powershell(&terminal_line(&binary, &args), "");
         let output = Command::new(windows_apps::powershell())
             .args(["-NoProfile", "-EncodedCommand", &encoded])
             .output()

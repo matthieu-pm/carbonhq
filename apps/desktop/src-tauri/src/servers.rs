@@ -1079,13 +1079,21 @@ pub async fn run_server_login(
     run_on_server(&server, &command).await
 }
 
-/// Sign `gh` in, on this Mac (`None`) or on a server, in Terminal the way
-/// [`run_server_login`] signs in an agent. Takes no command: `gh` is not a
-/// harness, and the line is fixed here.
+/// Run the fixed GitHub login flow locally or on the selected server.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn run_gh_login(server: Option<String>) -> Result<(), String> {
     match server {
         Some(server) => run_on_server(&server, GH_LOGIN).await,
+        #[cfg(windows)]
+        None => {
+            // The desktop may predate the GitHub CLI installer's PATH change.
+            crate::binpath::forget_gh();
+            let bin = crate::binpath::gh().await.ok_or(crate::github::NO_CLI)?;
+            let args = GH_LOGIN.split_ascii_whitespace().skip(1).collect::<Vec<_>>();
+            let line = crate::apps::terminal_line(&bin, &args);
+            crate::apps::run_in_terminal(&line, "").await
+        }
+        #[cfg(not(windows))]
         None => crate::apps::run_in_terminal(GH_LOGIN, "").await,
     }
 }
