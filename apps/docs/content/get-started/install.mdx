@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Carbon has a macOS desktop app. Linux desktop downloads appear only when signed release assets are published. Check the [download page](https://carbonhq.sh/download) for availability. It runs the coding agent CLIs you install yourself, so install the app and at least one agent.
+[Download Carbon](https://carbonhq.sh/download) for macOS, Linux or Windows. The download page marks beta builds. Install the app and at least one coding agent CLI.
 
 ## macOS requirements
 
@@ -35,7 +35,7 @@ Carbon has a macOS desktop app. Linux desktop downloads appear only when signed 
 
 Select **Linux** on the [download page](https://carbonhq.sh/download). It lists Intel / AMD (`x86_64`) and ARM64 (`aarch64`) separately. Run `uname -m` in a terminal to check your architecture.
 
-A download link appears only when the stable release manifest names a signed package and GitHub lists both that package and its matching signature. If the page says **no signed release available**, there is no desktop installer to download for that architecture. Do not substitute a guessed release URL. The [Linux server](/server) is a separate, headless install.
+The [Linux beta](https://github.com/matthieu-pm/carbonhq/releases/tag/linux-v0.33.6-beta.1) is a manual download. Its release page includes a signature for each package and a checksum file. The [Linux server](/server) is a separate, headless install.
 
 Choose the package for your distribution when a signed download is available:
 
@@ -49,7 +49,7 @@ For an AppImage:
 2. In your file manager, allow the file to run as a program. You can also run `chmod +x` followed by the downloaded file's path in a terminal.
 3. Open the AppImage from your desktop session. You need a graphical Linux desktop and the same agent CLIs and git described below.
 
-The release pipeline checks a signature for each package before publishing it. The download page checks publication and a matching signature; it does not independently verify the package's bytes in your browser.
+To check your download, save `SHA256SUMS` from the same release alongside the package and run `sha256sum --ignore-missing -c SHA256SUMS` in that folder.
 
 ### Linux runtime dependencies
 
@@ -71,6 +71,15 @@ Debian package names such as `python3-gi-cairo` and `python3-websocket` may have
 On X11, hold Shift and draw during dictation to insert an annotated screenshot between spoken phrases. On Wayland, use Capture to annotate a still. If your desktop doesn’t offer a shortcut picker, bind `/usr/bin/python3 ~/.carbon/island-linux.py --toggle` and `/usr/bin/python3 ~/.carbon/island-linux.py --capture` after launching Carbon and enabling Island. Settings shows the commands for your Carbon home.
 
 If Chromium waits on first launch, check for a desktop keyring prompt. If no compatible installer is available, use the [server setup](/server) from an existing Carbon client.
+
+## Install on Windows
+
+The [Windows beta](https://github.com/matthieu-pm/carbonhq/releases/tag/windows-v0.33.7-beta.1) targets Windows 11 x64. The installer is **unsigned**, so Windows may warn that it cannot verify the publisher.
+
+1. On the [download page](https://carbonhq.sh/download), save the Windows installer and **SHA-256 checksum** in the same folder.
+2. In that folder, open PowerShell and run `Get-FileHash .\Carbon_0.33.7_x64-setup.exe -Algorithm SHA256`.
+3. Compare the hash with the value in `SHA256SUMS`. If they differ, discard the download. A matching checksum confirms the file matches the release. It does not authenticate the publisher.
+4. Open the installer to install Carbon for your account.
 
 ## Install an agent
 
