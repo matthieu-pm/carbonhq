@@ -782,7 +782,11 @@ impl SessionManager {
     /// so one of the two always sees the other.
     pub async fn close_if_idle(&self) -> bool {
         CLOSING.store(true, SeqCst);
-        if SENDS.load(SeqCst) == 0 && !crate::terminal::has_running() && !self.any_turn_in_flight().await {
+        if SENDS.load(SeqCst) == 0
+            && !crate::terminal::has_running()
+            && !crate::worktree_setup::any_running()
+            && !self.any_turn_in_flight().await
+        {
             return true;
         }
         CLOSING.store(false, SeqCst);

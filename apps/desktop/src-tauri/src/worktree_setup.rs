@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -192,6 +193,15 @@ pub fn is_running(session_id: &str) -> bool {
     running().contains_key(session_id)
 }
 
+/// Cleanups in flight, counted for [`any_running`].
+static CLEANUPS: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether any setup or cleanup is running, so a server waiting to restart
+/// when idle does not cut one short: a restart kills its process group.
+pub fn any_running() -> bool {
+    CLEANUPS.load(SeqCst) > 0 || !running().is_empty()
+}
+
 /// Starts a prepared setup when dropped. Held across a spawn, so every way out
 /// of it starts the setup: after the child is in its slot, whose counter the
 /// setup's rows are numbered from, and on a failed spawn too, which would
@@ -212,12 +222,17 @@ impl Drop for StartOnDrop {
     }
 }
 
-/// Runs a prepared setup in the background, once `worktree` exists.
-pub fn start(prepared: Prepared, worktree: String) {
+/// Runs a prepared setup in the background, once `worktree` exists. `false`
+/// where one already runs in that session: two installs in one tree race, and
+/// the first would lose the handle settle stops it by.
+pub fn start(prepared: Prepared, worktree: String) -> bool {
     let session_id = prepared.session_id.clone();
     // Held across the spawn, so a setup that ends at once cannot clear its
-    // entry before it is written.
+    // entry before it is written, and two starts cannot both see none.
     let mut running = running();
+    if running.contains_key(&session_id) {
+        return false;
+    }
     let task = tokio::spawn(async move {
         let id = prepared.session_id.clone();
         run_setup(prepared, PathBuf::from(worktree)).await;
@@ -227,12 +242,20 @@ pub fn start(prepared: Prepared, worktree: String) {
         }
     });
     running.insert(session_id, (task.id(), task.abort_handle()));
+    true
 }
 
 async fn run_setup(prepared: Prepared, tree: PathBuf) {
     let Prepared { session_id, project_root, config } = prepared;
     let run_id = uuid::Uuid::now_v7().to_string();
     let Ok(dir) = dir(&session_id).await else { return };
+    // A settle or delete landing during the spawn found nothing to stop yet.
+    match crate::store::get_session_index_item(&session_id).await {
+        Ok(Some(item)) if !item.archived => {}
+        Ok(Some(_)) => return close_interrupted(&session_id, &dir, "Stopped when the session settled.").await,
+        Ok(None) => return forget(&session_id).await,
+        Err(e) => eprintln!("[worktree setup] could not read {session_id}'s index entry: {e:#}"),
+    }
     let log = log_path(&dir, SetupStep::Setup);
     let command = config.as_ref().ok().and_then(|c| c.setup()).map(str::to_string);
     let run = Run { run_id: run_id.clone(), command: command.clone() };
@@ -337,9 +360,17 @@ fn command_env(project_root: &str, tree: &Path, session_id: &str) -> Vec<(&'stat
 async fn copy_files(root: &Path, tree: &Path, paths: &[String], log: &Path) -> Result<Vec<String>> {
     let mut copied = Vec::new();
     let mut lines = String::new();
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    // The folder holding every worktree, this one included, which a copied
+    // `.claude` would otherwise walk into and copy into itself.
+    let worktrees = tree.canonicalize().ok().and_then(|t| t.parent().map(Path::to_path_buf));
     for raw in paths {
         let rel = inside_repo(raw)?;
         let (from, to) = (root.join(&rel), tree.join(&rel));
+        if through_symlink(tree, &rel) {
+            lines.push_str(&format!("Skipped {raw}: the worktree reaches it through a symlink.\n"));
+            continue;
+        }
         if tokio::fs::symlink_metadata(&from).await.is_err() {
             lines.push_str(&format!("Skipped {raw}: not in the main checkout.\n"));
             continue;
@@ -348,8 +379,8 @@ async fn copy_files(root: &Path, tree: &Path, paths: &[String], log: &Path) -> R
             lines.push_str(&format!("Kept {raw}: already in the worktree.\n"));
             continue;
         }
-        let (f, t) = (from.clone(), to.clone());
-        tokio::task::spawn_blocking(move || copy_path(&f, &t))
+        let (f, t, skip) = (from.clone(), to.clone(), worktrees.clone());
+        tokio::task::spawn_blocking(move || copy_path(&f, &t, skip.as_deref()))
             .await?
             .with_context(|| format!("could not copy {raw}"))?;
         lines.push_str(&format!("Copied {raw}.\n"));
@@ -376,7 +407,25 @@ fn inside_repo(raw: &str) -> Result<PathBuf> {
     Ok(clean)
 }
 
-fn copy_path(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Whether a directory on the way to `rel` inside the tree is a symlink, which
+/// a copy would follow out of the tree: the branch decides what is committed.
+fn through_symlink(tree: &Path, rel: &Path) -> bool {
+    let mut at = tree.to_path_buf();
+    for part in rel.parent().into_iter().flat_map(Path::components) {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn copy_path(from: &Path, to: &Path, skip: Option<&Path>) -> std::io::Result<()> {
+    if skip == Some(from) {
+        return Ok(());
+    }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -385,11 +434,17 @@ fn copy_path(from: &Path, to: &Path) -> std::io::Result<()> {
     if meta.file_type().is_symlink() {
         return std::os::unix::fs::symlink(std::fs::read_link(from)?, to);
     }
+    // A link or junction needs privileges to recreate on Windows, and reads
+    // as neither file nor folder, so it is left out rather than failing setup.
+    #[cfg(not(unix))]
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
     if meta.is_dir() {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
             let entry = entry?;
-            copy_path(&entry.path(), &to.join(entry.file_name()))?;
+            copy_path(&entry.path(), &to.join(entry.file_name()), skip)?;
         }
         return Ok(());
     }
@@ -557,8 +612,10 @@ pub async fn rerun(session_id: &str) -> Result<()> {
     let prepared = prepare(session_id, &item.project_path)
         .await
         .context("could not record the setup's status")?;
-    let _ = tokio::fs::remove_file(cleaned_path(&dir(session_id).await?)).await;
-    start(prepared, item.cwd);
+    if !start(prepared, item.cwd) {
+        bail!("Setup is already running in this session.");
+    }
+    reopen(session_id).await;
     Ok(())
 }
 
@@ -612,12 +669,35 @@ pub async fn recover() {
     }
 }
 
-type Locks = HashMap<String, Arc<tokio::sync::Mutex<()>>>;
+/// Per session: the lock that runs cleanup once, and a count of reopens, so a
+/// cleanup still running when its session is brought back does not mark the
+/// next settle's cleanup done.
+#[derive(Default)]
+struct CleanupState {
+    lock: tokio::sync::Mutex<()>,
+    reopened: AtomicU64,
+}
 
-fn cleanup_lock(session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
-    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    locks.entry(session_id.to_string()).or_default().clone()
+fn cleanup_state(session_id: &str) -> Arc<CleanupState> {
+    static STATES: OnceLock<Mutex<HashMap<String, Arc<CleanupState>>>> = OnceLock::new();
+    let mut states = STATES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    states.entry(session_id.to_string()).or_default().clone()
+}
+
+/// Holds [`CLEANUPS`] up for as long as one runs.
+struct CleanupRunning;
+
+impl CleanupRunning {
+    fn new() -> Self {
+        CLEANUPS.fetch_add(1, SeqCst);
+        Self
+    }
+}
+
+impl Drop for CleanupRunning {
+    fn drop(&mut self) {
+        CLEANUPS.fetch_sub(1, SeqCst);
+    }
 }
 
 /// Runs the repo's cleanup in a session's worktree, once per settle. A settle
@@ -628,8 +708,10 @@ pub async fn cleanup(item: &SessionIndexItem, announce: bool) {
     if item.worktree_name.is_none() || item.worktree_removed {
         return;
     }
-    let lock = cleanup_lock(&item.session_id);
-    let _held = lock.lock().await;
+    let _counted = CleanupRunning::new();
+    let state = cleanup_state(&item.session_id);
+    let _held = state.lock.lock().await;
+    let reopened = state.reopened.load(SeqCst);
     let Ok(dir) = dir(&item.session_id).await else { return };
     if cleaned_path(&dir).exists() {
         return;
@@ -667,7 +749,9 @@ pub async fn cleanup(item: &SessionIndexItem, announce: bool) {
     }
     let env = command_env(&item.project_path, &tree, &item.session_id);
     let result = exec(command, &tree, &env, &log, CLEANUP_DEADLINE).await;
-    let _ = tokio::fs::write(cleaned_path(&dir), b"").await;
+    if state.reopened.load(SeqCst) == reopened {
+        let _ = tokio::fs::write(cleaned_path(&dir), b"").await;
+    }
     if announce {
         let state = match result {
             Ok(Some(0)) => SetupState::Done,
@@ -684,6 +768,7 @@ pub async fn cleanup(item: &SessionIndexItem, announce: bool) {
 /// A session brought back from settled may be settled again, and cleanup runs
 /// again then.
 pub async fn reopen(session_id: &str) {
+    cleanup_state(session_id).reopened.fetch_add(1, SeqCst);
     if let Ok(dir) = dir(session_id).await {
         let _ = tokio::fs::remove_file(cleaned_path(&dir)).await;
     }
@@ -753,6 +838,31 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tree.join("config/nested/x")).unwrap(), "x");
         let written = std::fs::read_to_string(&log).unwrap();
         assert!(written.contains("Kept .env") && written.contains("Skipped missing"), "{written}");
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn never_copies_the_worktrees_or_writes_through_a_symlink() {
+        let base = std::env::temp_dir().join(format!("carbon-setup-loop-{}", uuid::Uuid::now_v7()));
+        let root = base.join("root");
+        let tree = root.join(".claude/worktrees/me");
+        std::fs::create_dir_all(root.join(".claude/worktrees/sibling")).unwrap();
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::create_dir_all(root.join("apps")).unwrap();
+        std::fs::create_dir_all(base.join("elsewhere")).unwrap();
+        std::fs::write(root.join(".claude/settings.json"), "{}").unwrap();
+        std::fs::write(root.join(".claude/worktrees/sibling/big"), "x").unwrap();
+        std::fs::write(root.join("apps/.env"), "A=1").unwrap();
+        std::os::unix::fs::symlink(base.join("elsewhere"), tree.join("apps")).unwrap();
+        let log = base.join("log");
+        let paths = [".claude", "apps/.env"].map(String::from);
+        let copied = copy_files(&root, &tree, &paths, &log).await.unwrap();
+        assert_eq!(copied, vec![".claude"]);
+        assert!(tree.join(".claude/settings.json").exists());
+        assert!(!tree.join(".claude/worktrees").exists());
+        assert!(!base.join("elsewhere/.env").exists());
+        assert!(std::fs::read_to_string(&log).unwrap().contains("through a symlink"));
         std::fs::remove_dir_all(base).ok();
     }
 

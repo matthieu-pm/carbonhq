@@ -30,6 +30,10 @@ Order is load-bearing at both ends: unlock before remove because the lock refuse
 
 **One row per run.** A run files `running` and then `done` or `failed` under one `run_id`; `buildTranscript` folds the later event into the first, the way `tool_call_updated` folds into its call. A rerun is a new run and a new row.
 
-**Cleanup runs once per settle**, behind a per-session lock and a `cleaned` marker: settle starts it in the background, and a removal awaits it, so whichever comes first runs it. Unsettle and rerun clear the marker. A delete runs it silently, since the log it would file a row in is about to go. Setup still running at settle or delete is aborted, which drops its process group.
+**Cleanup runs once per settle**, behind a per-session lock and a `cleaned` marker: settle starts it in the background, and a removal awaits it, so whichever comes first runs it. Unsettle and rerun clear the marker, and bump a reopen count the running cleanup checks before it writes the marker, or an unsettle mid-cleanup would leave the next settle skipping it. A delete runs it silently, since the log it would file a row in is about to go. Setup still running at settle or delete is aborted, which drops its process group.
 
-**A restart closes what it cut short**: `recover` turns a `running` status into `failed` with a row, or the agent would wait on it forever.
+**One setup per session at a time.** `start` refuses under the registry's lock when one runs, since two installs in one tree race and the first would lose the handle settle stops it by. A setup starting after its session was settled or deleted (a settle during the spawn found nothing to stop) closes itself.
+
+**A restart waits for setup and cleanup**: `close_if_idle` counts them beside turns and terminals, since a restart kills their process groups. What a crash still cuts short `recover` closes: a `running` status becomes `failed` with a row, or the agent would wait on it forever.
+
+**Copy stays inside the tree.** The folder holding the worktrees is never walked, or a copied `.claude` copies every tree into itself; a destination reached through a symlinked folder the branch committed is skipped; on Windows a link or junction inside a copied folder is left out, since it reads as neither file nor folder.
