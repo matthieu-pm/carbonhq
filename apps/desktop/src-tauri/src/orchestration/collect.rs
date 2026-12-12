@@ -229,7 +229,7 @@ pub(super) async fn adopt(task_id: &str, machine: &str, claimed: &str, request_i
     }
     let saved = machines::on(machine).await.map_err(anyhow::Error::msg)?;
     let status = Request::Task(carbon_proto::TaskRequest::Status { task_id: task_id.to_owned() });
-    let task = match Box::pin(super::on_machine(&saved.id, status)).await? {
+    let task = match Box::pin(super::on_machine(&saved.id, status, None)).await? {
         Response::Task { task } => task,
         Response::Error { message } => anyhow::bail!("{}: {message}", saved.name),
         _ => anyhow::bail!("{} did not answer with the task", saved.name),

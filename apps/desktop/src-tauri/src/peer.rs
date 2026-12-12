@@ -100,6 +100,41 @@ pub async fn verified_session(claimed: Option<&str>) -> Option<String> {
     }
 }
 
+/// The live session whose agent the socket caller runs under, whatever it
+/// claims: the claim when it verifies, else whichever session's agent the
+/// caller descends from. `None` for a caller under no agent — a terminal, or a
+/// process cut loose from its agent's tree, which the kernel can no longer place.
+pub async fn calling_session(claimed: Option<&str>) -> Option<String> {
+    if let Some(id) = verified_session(claimed).await {
+        return Some(id);
+    }
+    let children = crate::session::manager().child_pids(std::time::Duration::from_secs(2)).await;
+    #[cfg(unix)]
+    {
+        let mut line = vec![caller_pid()?];
+        while line.len() < 256 {
+            match parent_pid(*line.last()?) {
+                Some(parent) if parent > 1 && !line.contains(&parent) => line.push(parent),
+                _ => break,
+            }
+        }
+        nearest(&line, &children)
+    }
+    #[cfg(windows)]
+    {
+        children.into_iter().find_map(|(id, child)| {
+            CALLER_PROCESS.try_with(|process| process.descends_from(child)).unwrap_or(false).then_some(id)
+        })
+    }
+}
+
+/// The session whose agent comes first in `line`, the caller and then its
+/// ancestors, nearest first.
+#[cfg(unix)]
+fn nearest(line: &[u32], children: &[(String, u32)]) -> Option<String> {
+    line.iter().find_map(|pid| children.iter().find(|(_, child)| child == pid).map(|(id, _)| id.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,6 +159,14 @@ mod tests {
         assert_eq!(verified(None, Some(102), Some(100), table()), None);
         // A table with a loop ends the walk.
         assert!(!descends_from(7, 100, |p| Some(if p == 7 { 8 } else { 7 })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_nearest_agent_above_the_caller_names_the_session() {
+        let children = [("a".to_string(), 100), ("b".to_string(), 200)];
+        assert_eq!(nearest(&[102, 101, 100, 50], &children).as_deref(), Some("a"));
+        assert_eq!(nearest(&[300, 50], &children), None);
     }
 
     #[tokio::test]

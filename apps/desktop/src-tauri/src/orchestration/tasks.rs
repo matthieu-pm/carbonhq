@@ -1193,7 +1193,7 @@ enum Pushed {
 #[cfg(any(feature = "serve", feature = "desktop"))]
 async fn push(send: SendMessage, parent: &str) -> Pushed {
     match super::locate(parent).await {
-        Some(machine) => match Box::pin(super::on_machine(&machine, Request::SendMessage(send))).await {
+        Some(machine) => match Box::pin(super::on_machine(&machine, Request::SendMessage(send), None)).await {
             Ok(response) => pushed(response),
             Err(_) => Pushed::Unreached,
         },

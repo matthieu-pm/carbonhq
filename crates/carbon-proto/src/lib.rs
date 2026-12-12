@@ -79,7 +79,15 @@ use std::path::PathBuf;
 /// A v36 app would save the machine without it and answer success, so only an
 /// add carrying one requires v37.
 /// v38 adds `carbon task adopt`, which an older app cannot parse.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// v39 adds `--permission-mode` on `carbon session new`, and a permission
+/// ceiling carried with a forwarded draft start or automation. An older app
+/// ignores both and runs the session at the inherited mode, which answers
+/// like success.
+pub const PROTOCOL_VERSION: u32 = 39;
+
+/// The version a request needs once the server must hold it under the calling
+/// session's permission ceiling. One name, so a renumber is one edit.
+pub const PERMISSION_CEILING: u32 = 39;
 
 pub mod canvas;
 
@@ -135,6 +143,7 @@ impl Request {
     /// as the half to update. No wildcard arm: a new variant has to say which.
     pub fn version(&self) -> u32 {
         match self {
+            Request::CreateSession(create) if create.permission_mode.is_some() => PERMISSION_CEILING,
             Request::Automation(_) => 30,
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
@@ -1006,6 +1015,12 @@ pub struct CreateSession {
     /// so the CLI can say so.
     #[serde(default)]
     pub hidden: bool,
+    /// `plan`, `manual`, `dontAsk`, `auto` or `bypassPermissions`. `None`
+    /// inherits the parent's. Refused when broader than the calling session's,
+    /// so it can only narrow. Needs [`PERMISSION_CEILING`]: an older app would
+    /// run the inherited mode, broader than asked, and answer success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
 }
 
 /// Tagging a session that already exists — or untagging it.
@@ -1952,6 +1967,7 @@ mod tests {
                 session_id: "parent".into(),
                 request_id: None,
             })])
+            .chain([&Request::CreateSession(CreateSession { permission_mode: Some("plan".into()), ..Default::default() })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
@@ -2219,5 +2235,15 @@ mod tests {
         std::env::remove_var("CARBON_ENDPOINT");
         if let Some(value) = saved_endpoint { std::env::set_var("CARBON_ENDPOINT", value); }
         if let Some(value) = saved_home { std::env::set_var("CARBON_HOME", value); }
+    }
+
+    #[test]
+    fn a_named_permission_mode_needs_an_app_that_holds_it_to_the_ceiling() {
+        let named = CreateSession { permission_mode: Some("plan".into()), ..Default::default() };
+        assert_eq!(Request::CreateSession(named).version(), PERMISSION_CEILING);
+        assert_eq!(Request::CreateSession(CreateSession::default()).version(), 6);
+        // Absent from the line when unset, so a saved retry fingerprint still matches.
+        let plain = serde_json::to_value(CreateSession::default()).unwrap();
+        assert!(plain.get("permissionMode").is_none());
     }
 }
