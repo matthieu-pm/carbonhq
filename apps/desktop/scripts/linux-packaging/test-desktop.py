@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import socket
 import subprocess
@@ -103,13 +104,17 @@ def smoke(desktop, cli, path, url):
                 before.settimeout(90)
                 assert server["call"](before, "start_transcription") is None
                 time.sleep(2)
-                speech = subprocess.check_output(["espeak-ng", "--stdout", "-s", "135",
-                                                  "Hello world. This is a test of the microphone."])
+                speech = subprocess.check_output([
+                    "espeak-ng", "--stdout", "-v", "en-us", "-s", "135",
+                    "Please open the window. I am testing the microphone. The weather is sunny today.",
+                ])
                 subprocess.run(["paplay", "--device", os.environ["CARBON_TEST_SINK"]],
                                input=speech, check=True)
                 time.sleep(2)
                 result = server["call"](before, "stop_transcription")
-                assert result["kind"] == "text" and "test" in result["value"].lower(), result
+                assert result["kind"] == "text", result
+                words = set(re.findall(r"[a-z]+", result["value"].lower()))
+                assert len(words & {"window", "microphone", "weather"}) >= 2, result
                 print(result)
             before.close()
             app.terminate()
