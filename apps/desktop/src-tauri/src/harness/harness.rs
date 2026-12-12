@@ -481,7 +481,8 @@ mod install_tests {
                 .find(|a| a.id == harness.wire_name())
                 .unwrap_or_else(|| panic!("{harness:?} is missing from carbon_proto::AGENTS"));
             assert_eq!(agent.name, harness.label());
-            assert_eq!(agent.install, harness.install_command());
+            assert_eq!(agent.install_command(), harness.install_command());
+            assert_eq!(agent.windows_installer.is_some(), harness != Harness::Fx);
             assert_eq!(agent.login, harness.login_command());
         }
     }
@@ -923,43 +924,15 @@ impl Harness {
         }
     }
 
-    /// The command that installs it, for a reader to copy into a terminal.
-    ///
-    /// Uses each vendor's native installer: PowerShell on Windows and the
-    /// documented shell script on Mac and Linux.
-    ///
-    /// Carbon never runs this. Choosing the method for somebody installs a
-    /// second copy beside one they may already have, and a failure inside our
-    /// installer is ours to debug where a failure on the vendor's page is
-    /// theirs to follow.
-    pub fn install_command(self) -> &'static str {
-        #[cfg(windows)]
-        return match self {
-            Harness::ClaudeCode => "irm https://claude.ai/install.ps1 | iex",
-            Harness::Codex => "irm https://chatgpt.com/codex/install.ps1 | iex",
-            Harness::Pi => "irm https://pi.dev/install.ps1 | iex",
-            Harness::Grok => "irm https://x.ai/cli/install.ps1 | iex",
-            Harness::Fx | Harness::Acp(_) | Harness::Other(_) => "",
-        };
-        #[cfg(not(windows))]
-        match self {
-            Harness::ClaudeCode => "curl -fsSL https://claude.ai/install.sh | bash",
-            Harness::Codex => "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-            // pi also publishes to npm, and the page below names that route for
-            // anyone who wants it. This is the one that needs nothing already
-            // installed, which is the rule the other two follow.
-            Harness::Pi => "curl -fsSL https://pi.dev/install.sh | sh",
-            // Vercel's own installer, off fx.sh/docs/getting-started/installation.
-            Harness::Fx => "curl -fsSL https://fx.sh/setup.sh | bash",
-            Harness::Grok => "curl -fsSL https://x.ai/cli/install.sh | bash",
-            // The registry names an archive, not an installer; the agent's own
-            // page is the cure, read where the notice is built.
-            Harness::Acp(_) => "",
-            // Empty, because there is nothing to install: the CLI is not what
-            // is missing, this build is. A command guessed from the name would
-            // be the one thing worse than no command.
-            Harness::Other(_) => "",
+    /// Show the same native installer as the CLI for built-in agents only.
+    pub fn install_command(self) -> String {
+        if !self.names_a_cli() || matches!(self, Harness::Acp(_)) {
+            return String::new();
         }
+        let id = self.wire_name();
+        carbon_proto::AGENTS.iter().find(|agent| agent.id == id)
+            .map(|agent| agent.install_command())
+            .unwrap_or_default()
     }
 
     /// Where the vendor documents installing it, for the reader without `curl`

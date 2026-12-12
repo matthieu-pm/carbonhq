@@ -385,7 +385,7 @@ async fn native_agent_availability(harness: Harness) -> AgentAvailability {
         available: binpath::agent_available(harness).await,
         label: harness.label().to_string(),
         reason,
-        install_command: curable.then(|| harness.install_command().to_string()),
+        install_command: curable.then(|| harness.install_command()),
         docs_url: curable.then(|| harness.docs_url().to_string()),
         login_command: harness.login_command().to_string(),
         login_hint: harness.login_hint().map(str::to_string),
@@ -418,6 +418,9 @@ fn acp_agent_availability(agent: harness::agents::catalog::AcpAgent) -> AgentAva
 /// three.
 async fn unavailable_reason(harness: harness::Harness) -> (String, bool) {
     let label = harness.label();
+    if cfg!(windows) && harness == harness::Harness::Fx {
+        return ("Local fx is not supported on Windows yet.".into(), false);
+    }
 
     // Asked before drivability, and the order is the whole of it. A CLI that is
     // not on the machine is missing whatever this build could do with it, and

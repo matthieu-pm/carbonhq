@@ -456,27 +456,20 @@ fn ps_status(command: &mut Command) -> Result<(), String> {
         .ok_or_else(|| format!("PowerShell failed ({status})"))
 }
 
+fn native_agents() -> impl Iterator<Item = carbon_proto::Agent> {
+    carbon_proto::AGENTS
+        .into_iter()
+        .filter(|a| a.windows_installer.is_some())
+}
+
 fn install(id: &str) -> Result<(), String> {
-    let url = match id {
-        "claude_code" => Some("https://claude.ai/install.ps1"),
-        "pi" => Some("https://pi.dev/install.ps1"),
-        "grok" => Some("https://x.ai/cli/install.ps1"),
-        _ => None,
-    };
+    let url = native_agents()
+        .find(|a| a.id == id)
+        .and_then(|a| a.windows_installer);
     let script = if let Some(url) = url {
         format!("$ErrorActionPreference='Stop'; $LASTEXITCODE=0; $p=Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString()+'.ps1'); \
             try {{ Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile $p; & $p; if (!$?) {{ exit 1 }}; exit $LASTEXITCODE }} \
             finally {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }}", quote(url))
-    } else if id == "codex" {
-        let npm = find("npm").ok_or(
-            "install Node.js from https://nodejs.org, then run carbon server install --tools codex",
-        )?;
-        format!(
-            "$ErrorActionPreference='Stop'; & {} install -g @openai/codex; exit $LASTEXITCODE",
-            quote(&npm.to_string_lossy())
-        )
-    } else if id == "fx" {
-        return Err("fx needs a qualified native Windows fx.exe build; its upstream installer currently ships only Mac and Linux".into());
     } else {
         let package = match id {
             "git" => "Git.Git",
@@ -493,9 +486,12 @@ fn install(id: &str) -> Result<(), String> {
 /// Installs native tools from PowerShell, with explicit choices on a real console.
 pub fn setup(args: Install) -> Result<(), String> {
     let mut tools = vec![("git", "git"), ("gh", "gh"), ("ffmpeg", "ffmpeg")];
-    tools.extend(carbon_proto::AGENTS.iter().map(|a| (a.id, a.bin)));
+    tools.extend(native_agents().map(|a| (a.id, a.bin)));
     let names: Vec<_> = tools.iter().map(|(id, _)| *id).collect();
     for id in &args.tools {
+        if id == "fx" {
+            return Err("Local fx is not supported on Windows yet".into());
+        }
         if !tools.iter().any(|(known, _)| id == known) {
             return Err(format!("unknown tool {id}"));
         }
@@ -555,7 +551,7 @@ pub fn setup(args: Install) -> Result<(), String> {
             failures.push(format!("{id}: {error}"));
         }
     }
-    for agent in &carbon_proto::AGENTS {
+    for agent in native_agents() {
         if find(agent.bin).is_some() {
             println!("Sign in if needed: {}", agent.login);
         }
@@ -574,6 +570,28 @@ pub fn setup(args: Install) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_setup_offers_only_native_installers() {
+        let agents: Vec<_> = native_agents().collect();
+        assert_eq!(agents.len(), 4);
+        for (id, host) in [
+            ("claude_code", "claude.ai"),
+            ("codex", "chatgpt.com/codex"),
+            ("pi", "pi.dev"),
+            ("grok", "x.ai/cli"),
+        ] {
+            let agent = agents.iter().find(|agent| agent.id == id).unwrap();
+            let url = format!("https://{host}/install.ps1");
+            assert_eq!(agent.windows_installer, Some(url.as_str()));
+            assert_eq!(agent.install_command(), format!("irm {url} | iex"));
+        }
+        assert!(setup(Install {
+            tools: vec!["fx".into()]
+        })
+        .unwrap_err()
+        .contains("Local fx"));
+    }
 
     #[test]
     fn installed_cli_finds_the_desktop_executable_above_bin() {

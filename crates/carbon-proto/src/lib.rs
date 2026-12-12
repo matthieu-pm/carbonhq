@@ -1472,8 +1472,22 @@ pub struct Agent {
     pub id: &'static str,
     pub name: &'static str,
     pub bin: &'static str,
-    pub install: &'static str,
+    pub unix_install: &'static str,
+    pub windows_installer: Option<&'static str>,
     pub login: &'static str,
+}
+
+impl Agent {
+    /// The command to show on the machine that runs this agent.
+    pub fn install_command(&self) -> String {
+        if cfg!(windows) {
+            self.windows_installer
+                .map(|url| format!("irm {url} | iex"))
+                .unwrap_or_default()
+        } else {
+            self.unix_install.to_owned()
+        }
+    }
 }
 
 pub const AGENTS: [Agent; 5] = [
@@ -1481,35 +1495,40 @@ pub const AGENTS: [Agent; 5] = [
         id: "claude_code",
         name: "Claude Code",
         bin: "claude",
-        install: "curl -fsSL https://claude.ai/install.sh | bash",
+        unix_install: "curl -fsSL https://claude.ai/install.sh | bash",
+        windows_installer: Some("https://claude.ai/install.ps1"),
         login: "claude auth login",
     },
     Agent {
         id: "codex",
         name: "Codex",
         bin: "codex",
-        install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        unix_install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        windows_installer: Some("https://chatgpt.com/codex/install.ps1"),
         login: "codex login",
     },
     Agent {
         id: "pi",
         name: "pi",
         bin: "pi",
-        install: "curl -fsSL https://pi.dev/install.sh | sh",
+        unix_install: "curl -fsSL https://pi.dev/install.sh | sh",
+        windows_installer: Some("https://pi.dev/install.ps1"),
         login: "pi",
     },
     Agent {
         id: "fx",
         name: "fx",
         bin: "fx",
-        install: "curl -fsSL https://fx.sh/setup.sh | bash",
+        unix_install: "curl -fsSL https://fx.sh/setup.sh | bash",
+        windows_installer: None,
         login: "fx login",
     },
     Agent {
         id: "grok",
         name: "Grok Build",
         bin: "grok",
-        install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+        unix_install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+        windows_installer: Some("https://x.ai/cli/install.ps1"),
         login: "grok login",
     },
 ];

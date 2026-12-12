@@ -268,7 +268,7 @@ fn install(tool: &Tool, tty: Option<&File>) -> Result<(), InstallError> {
         "gh" if LINUX => GH_LINUX.to_string(),
         "gh" if find("brew").is_some() => "brew install gh".to_string(),
         "gh" => return Err(Failed("get it from https://cli.github.com".into())),
-        id => carbon_proto::AGENTS.iter().find(|a| a.id == id).map(|a| a.install.to_string()).unwrap_or_default(),
+        id => carbon_proto::AGENTS.iter().find(|a| a.id == id).map(|a| a.install_command()).unwrap_or_default(),
     };
     sh(&script, stdin())
 }
