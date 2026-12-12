@@ -63,6 +63,19 @@ pub async fn notify_session(
         #[cfg(target_os = "macos")]
         notification.sound_name(sound_for(&kind));
 
+        #[cfg(target_os = "linux")]
+        notification
+            .appname("Carbon")
+            .action("default", "Open session")
+            .hint(notify_rust::Hint::Category(
+                if kind == "asking" {
+                    "im.received"
+                } else {
+                    "transfer.complete"
+                }
+                .into(),
+            ));
+
         let handle = match notification.show() {
             Ok(handle) => handle,
             // Best-effort by design: the in-app notice and the sidebar rail both
@@ -70,7 +83,7 @@ pub async fn notify_session(
             Err(e) => return eprintln!("[notify err] {e}"),
         };
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         handle.wait_for_action(|action| {
             // Only a tap on the body asks to look. A dismissal is `"__closed"`
             // but the timeout's expiry is `""`, so `!= "__closed"` would raise
@@ -79,7 +92,7 @@ pub async fn notify_session(
                 activate(&app, &session_id);
             }
         });
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (handle, &app, &session_id, &kind);
         }
@@ -135,7 +148,7 @@ fn request_auth_once() {
 /// Both halves are needed and neither implies the other: the OS raises the app
 /// on its own, but nothing about being frontmost selects a session.
 /// Also the Island's way into a session, through the server's `show_session`.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn activate(app: &AppHandle, session_id: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();

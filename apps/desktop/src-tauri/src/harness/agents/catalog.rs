@@ -27,7 +27,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Registry entries that are Carbon's native harnesses through an adapter. The
 /// native ones carry worktrees, fork and fast mode; two rows called Claude
 /// would only say the same thing worse.
-const HIDDEN: [&str; 4] = ["claude-acp", "codex-acp", "pi-acp", "grok-build"];
+const HIDDEN: [&str; 5] = ["mistral-vibe", "claude-acp", "codex-acp", "pi-acp", "grok-build"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Registry {
@@ -451,7 +451,8 @@ async fn rows(registry: &Registry, prefs: &Prefs, only: Option<&str>) -> Vec<Acp
         .agents
         .iter()
         .filter(|a| only.is_none_or(|id| a.id == id))
-        .filter(|a| !HIDDEN.contains(&a.id.as_str()))
+        // Older sessions keep their catalog id and any executable override.
+        .filter(|a| only == Some("mistral-vibe") || !HIDDEN.contains(&a.id.as_str()))
         .filter(|a| !prefs.custom.iter().any(|c| c.id == a.id))
         .map(|a| async move {
             let recipe = resolved_registry_recipe(a, prefs.executables.get(&a.id)).await;

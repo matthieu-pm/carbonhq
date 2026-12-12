@@ -1000,7 +1000,7 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
                 .flatten()))
         }
         "close_session" => {
-            #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             if let Some(id) = args["sessionId"].as_str() {
                 crate::cef::close_session(id);
             }
@@ -1289,7 +1289,7 @@ async fn browse(request: carbon_proto::BrowserRequest, frame: bool) -> Result<Re
         Ok((output, data)) => Response::Browser { output, data },
         Err(message) => Response::error(message),
     };
-    #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
     if !crate::is_server() {
         return Ok(answered(
             crate::cef::automation::run(&request.session_id, request.action, frame).await,
@@ -1943,7 +1943,7 @@ async fn resolve_model(
 
     if let Some(inherited) = parent
         .map(|p| p.model.clone())
-        .filter(|id| runs_on(id, harness))
+        .filter(|id| runs_on(id, harness) && (harness != Harness::Vibe || parent.is_some_and(|p| p.harness == harness)))
     {
         return Ok(inherited);
     }

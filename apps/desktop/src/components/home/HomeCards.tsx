@@ -22,6 +22,7 @@ import {
   sessionPrs,
   signedDelta,
   type DayCell,
+  type Heatmap,
 } from "@/lib/home";
 import {
   combinedRemaining,
@@ -31,6 +32,8 @@ import {
 } from "@/lib/subscriptionUsage";
 import { cn } from "@/lib/utils";
 import type { PrMark, SessionIndexItem, SessionStatus } from "@/types/events";
+
+export type ProfileHeatmap = Heatmap | "loading" | "unavailable";
 
 type HomeCardsProps = {
   /// The sessions in scope, active and settled both: narrowed by the profile
@@ -45,6 +48,7 @@ type HomeCardsProps = {
   /// way `sessions` was narrowed. Tokens come from every agent on this Mac,
   /// Carbon's sessions or not. Keep it stable, or the tokens are refiltered every render.
   inScope: (cwd: string) => boolean;
+  heatmap?: ProfileHeatmap;
 };
 
 const RECENT_ROWS = 4;
@@ -67,14 +71,10 @@ export default function HomeCards({
   prFor,
   onOpenSession,
   inScope,
+  heatmap,
 }: HomeCardsProps) {
   // The calendar day is a dependency so a page left open past midnight moves on.
   const today = new Date().toDateString();
-  const tokenHours = useTokenActivity(inScope);
-  const heatmap = useMemo(
-    () => buildHeatmap(sessions, new Date(), undefined, tokenHours),
-    [sessions, tokenHours, today],
-  );
   const week = useMemo(() => buildWeekStats(sessions, new Date()), [sessions, today]);
 
   // Settled and set-aside sessions are history: counted above, not offered as
@@ -89,7 +89,9 @@ export default function HomeCards({
     <div className="@container mx-auto w-full max-w-5xl px-4">
       <div className="grid grid-cols-2 gap-3 @3xl:grid-cols-12">
         <Card icon={CalendarDays} title="Activity" className="col-span-2 @3xl:col-span-6">
-          <ActivityHeatmap {...heatmap} />
+          {heatmap === undefined ? <HomeHeatmap sessions={sessions} inScope={inScope} />
+            : typeof heatmap === "string" ? <Empty>{heatmap === "loading" ? "Loading activity…" : "Activity unavailable"}</Empty>
+            : <ActivityHeatmap {...heatmap} />}
         </Card>
 
         <Card icon={History} title="Recent sessions" className="col-span-2 @3xl:col-span-6">
@@ -257,6 +259,16 @@ function plural(count: number, noun: string): string {
   return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function HomeHeatmap({ sessions, inScope }: Pick<HomeCardsProps, "sessions" | "inScope">) {
+  const today = new Date().toDateString();
+  const tokenHours = useTokenActivity(inScope);
+  const heatmap = useMemo(
+    () => buildHeatmap(sessions, new Date(), undefined, tokenHours),
+    [sessions, tokenHours, today],
+  );
+  return <ActivityHeatmap {...heatmap} />;
+}
+
 /// Sessions started per day, a column per week.
 ///
 /// The hovered day is read out in the footer rather than in a tooltip: 182
@@ -273,7 +285,9 @@ function ActivityHeatmap({
   activeDays: number;
   tokens: number;
 }) {
-  const [hovered, setHovered] = useState<DayCell | null>(null);
+  const [hoveredDay, setHoveredDay] = useState<number | null>(null);
+  const cells = weeks.flat();
+  const hovered = hoveredDay === null ? null : cells.find(cell => cell.date.getTime() === hoveredDay);
   const first = weeks[0][0].date;
   const last = weeks[weeks.length - 1][6].date;
   const month = (date: Date) => date.toLocaleDateString(undefined, { month: "short" });
@@ -289,12 +303,12 @@ function ActivityHeatmap({
         aria-label={`${summary} in the last ${weeks.length} weeks`}
         className="grid grid-flow-col grid-rows-7 gap-[3px]"
         style={{ gridAutoColumns: "minmax(0, 1fr)" }}
-        onPointerLeave={() => setHovered(null)}
+        onPointerLeave={() => setHoveredDay(null)}
       >
-        {weeks.flat().map((cell) => (
+        {cells.map((cell) => (
           <span
             key={cell.date.getTime()}
-            onPointerEnter={() => setHovered(cell.future ? null : cell)}
+            onPointerEnter={() => setHoveredDay(cell.future ? null : cell.date.getTime())}
             className={cn(
               "aspect-square rounded-[4px]",
               cell.future ? "bg-transparent" : LEVELS[cell.level],

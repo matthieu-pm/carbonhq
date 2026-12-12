@@ -20,7 +20,7 @@ pub(crate) use platform::supervise;
 #[derive(Args)]
 pub struct Install {
     /// Install these without asking, which is how a run with no terminal
-    /// installs anything: git, gh, claude_code, codex, pi, fx and grok. Windows
+    /// installs anything: git, gh, claude_code, codex, pi, fx, vibe and grok. Windows
     /// and Linux also offer ffmpeg. Windows skips fx. Linux offers browser libraries.
     #[arg(long, alias = "install", value_delimiter = ',', value_name = "TOOL")]
     tools: Vec<String>,

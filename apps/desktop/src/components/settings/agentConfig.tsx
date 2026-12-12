@@ -24,11 +24,12 @@ export const AGENT_NAMES: Record<Harness, string> = {
   codex: "Codex",
   pi: "pi",
   fx: "fx",
+  vibe: "Mistral Vibe",
   grok: "Grok Build",
 };
 
 /// The order groups are drawn in: the agents the most readers run first.
-export const AGENT_ORDER: Harness[] = ["claude_code", "codex", "grok", "fx", "pi"];
+export const AGENT_ORDER: Harness[] = ["claude_code", "codex", "vibe", "grok", "fx", "pi"];
 
 /// "a, b and c", for a sentence naming agents.
 export function listNames(harnesses: Harness[]): string {

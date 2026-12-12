@@ -25,7 +25,7 @@ it("keeps a usable Windows picker and remote fx when fx was the only enabled age
   vi.stubGlobal("navigator", { platform: "Win32" });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
-  localStorage.setItem("ade.disabledAgents", JSON.stringify(["claude_code", "codex", "grok", "pi"]));
+  localStorage.setItem("ade.disabledAgents", JSON.stringify(["claude_code", "codex", "grok", "pi", "vibe"]));
   const { useEnabledAgents, setAgentEnabled } = await import("./useEnabledAgents");
   let local: Harness[] = [], remote: Harness[] = [];
   function Pickers() {
@@ -37,9 +37,9 @@ it("keeps a usable Windows picker and remote fx when fx was the only enabled age
   document.body.append(container);
   root = createRoot(container);
   await act(() => root?.render(createElement(Pickers)));
-  expect(local).toEqual(["claude_code", "codex", "pi", "grok"]);
+  expect(local).toEqual(["claude_code", "codex", "pi", "vibe", "grok"]);
   expect(remote).toEqual(["fx"]);
-  for (const agent of ["claude_code", "pi", "grok"] as const) {
+  for (const agent of ["claude_code", "pi", "vibe", "grok"] as const) {
     await act(() => setAgentEnabled(agent, false));
   }
   expect(local).toEqual(["codex"]);

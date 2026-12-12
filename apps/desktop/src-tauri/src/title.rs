@@ -249,7 +249,7 @@ async fn title_command(harness: Harness, prompt: &str, cwd: &str) -> Result<Comm
         // model call for an answer that is on the wire.
         Harness::Grok => bail!("grok titles its own sessions on the wire"),
         // ACP has `session_info_update` for this, and the agent writes it.
-        Harness::Acp(_) => bail!("ACP agents title their own sessions on the wire"),
+        Harness::Vibe | Harness::Acp(_) => bail!("ACP agents title their own sessions on the wire"),
         Harness::Fx => {
             let bin = crate::binpath::fx().await;
             let mut cmd = crate::binpath::command(&bin);

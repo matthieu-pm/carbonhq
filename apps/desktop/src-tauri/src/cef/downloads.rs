@@ -2,12 +2,8 @@ use cef::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
-#[cfg(target_os = "macos")]
-use std::ffi::CString;
 use std::fs;
 use std::io;
-#[cfg(target_os = "macos")]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use tauri::{Emitter, Manager};
@@ -466,15 +462,10 @@ impl Destination {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
-    let from = CString::new(from.as_os_str().as_bytes())?;
-    let to = CString::new(to.as_os_str().as_bytes())?;
-    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
 }
 
 #[cfg(target_os = "windows")]
@@ -494,7 +485,7 @@ fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn name_too_long(error: &io::Error) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     { error.raw_os_error() == Some(libc::ENAMETOOLONG) }
     #[cfg(target_os = "windows")]
     { error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_FILENAME_EXCED_RANGE as i32) }

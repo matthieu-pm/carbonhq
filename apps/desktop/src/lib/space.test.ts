@@ -7,6 +7,7 @@ import {
   inSpace,
   moveSpace,
   orderProjects,
+  projectMove,
   sessionInSpace,
   spaceNames,
 } from "@/lib/space";
@@ -118,5 +119,31 @@ describe("orderProjects", () => {
       "/me/blog",
       "/me/scratch",
     ]);
+  });
+});
+
+describe("projectMove", () => {
+  const a = project("a", "Work");
+  const b = project("b", "Work");
+  const hidden = project("hidden", "Personal");
+  const pin = { ...project("pin", "Work"), pinned: true };
+
+  it("counts projects hidden by a profile when moving in either direction", () => {
+    const list = [a, hidden, pin, b];
+    expect(projectMove(list, "a", "b")).toEqual({ delta: 3, pinned: undefined });
+    expect(projectMove(list, "b", "a")).toEqual({ delta: -3, pinned: undefined });
+  });
+
+  it("inserts before a pin and after a non-pin even when Settings has them reversed", () => {
+    const list = [a, hidden, pin];
+    expect(projectMove(list, "a", "pin")).toEqual({ delta: 1, pinned: true });
+    expect(projectMove(list, "pin", "a")).toEqual({ delta: -1, pinned: false });
+    expect(projectMove([a, pin], "a", "pin")).toEqual({ delta: 0, pinned: true });
+    expect(projectMove([pin, a], "pin", "a")).toEqual({ delta: 1, pinned: false });
+  });
+
+  it("ignores a drop when either project has disappeared", () => {
+    expect(projectMove([a], "a", "b")).toBeNull();
+    expect(projectMove([b], "a", "b")).toBeNull();
   });
 });

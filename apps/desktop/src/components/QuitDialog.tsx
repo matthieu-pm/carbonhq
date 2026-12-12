@@ -28,6 +28,8 @@ import {
 /// Quit leaves them running and Quit completely stops that server too.
 export default function QuitDialog() {
   const [open, setOpen] = useState(false);
+  const [stopError, setStopError] = useState("");
+  const [stopping, setStopping] = useState(false);
   const quitRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -39,6 +41,8 @@ export default function QuitDialog() {
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
+        if (stopping) return;
+        setStopError("");
         setOpen(next);
         // Tells the backend the question was answered. Left unsent, the next
         // ⌘Q would be read as the second half of an unanswered pair and exit
@@ -61,6 +65,7 @@ export default function QuitDialog() {
               ? "Hide to tray keeps Island available. Quit leaves sessions and terminals running. Quit completely stops them."
               : "Sessions and terminals keep running in the background. Quit completely stops local sessions and your terminal tabs."}
           </AlertDialogDescription>
+          {stopError && <p role="alert" className="text-sm text-destructive">{stopError}</p>}
         </AlertDialogHeader>
         {/* Stopping every session is the rare choice, so it is a quiet ghost
             across the footer from Cancel and Quit rather than beside them. */}
@@ -68,18 +73,26 @@ export default function QuitDialog() {
           <AlertDialogAction
             variant="ghost"
             className="px-px text-muted-foreground hover:bg-transparent hover:text-destructive dark:hover:bg-transparent"
-            onClick={() => void invoke("confirm_quit", { stopSessions: true })}
+            disabled={stopping}
+            onClick={(event) => {
+              event.preventDefault();
+              setStopping(true);
+              void invoke("confirm_quit", { stopSessions: true }).catch((error) => {
+                setStopping(false);
+                setStopError(String(error));
+              });
+            }}
           >
             Quit completely
           </AlertDialogAction>
           <div className="flex gap-2">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={stopping}>Cancel</AlertDialogCancel>
             {IS_WINDOWS_DESKTOP && (
-              <AlertDialogAction variant="ghost" onClick={() => void getCurrentWindow().hide()}>
+              <AlertDialogAction disabled={stopping} variant="ghost" onClick={() => void getCurrentWindow().hide()}>
                 Hide to tray
               </AlertDialogAction>
             )}
-            <AlertDialogAction ref={quitRef} onClick={() => void invoke("confirm_quit", { stopSessions: false })}>
+            <AlertDialogAction disabled={stopping} ref={quitRef} onClick={() => void invoke("confirm_quit", { stopSessions: false })}>
               Quit
             </AlertDialogAction>
           </div>

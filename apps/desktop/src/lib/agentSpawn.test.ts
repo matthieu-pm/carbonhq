@@ -21,7 +21,7 @@ function rustFiles(dir: string): string[] {
 
 describe("agent binaries", () => {
   it("reports each bare name on its line", () => {
-    const names = ["claude", "codex", "pi", "fx", "grok", "gh"];
+    const names = ["claude", "codex", "pi", "fx", "grok", "vibe-acp", "vibe", "gh"];
     const source = names.map((name) => `Command::new("${name}")`).join("\n");
     expect(bareAgentSpawns(source)).toEqual(names.map((name, index) => ({ line: index + 1, name })));
   });

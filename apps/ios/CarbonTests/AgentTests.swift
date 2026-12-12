@@ -11,6 +11,15 @@ final class AgentTests: XCTestCase {
         XCTAssertFalse(Picks.honours("codex", "plan"))
     }
 
+    func testVibeUsesNativeControls() {
+        XCTAssertFalse(Picks.isAcp("vibe"))
+        XCTAssertTrue(Picks.offersStances("vibe"))
+        XCTAssertFalse(Picks.honours("vibe", "plan"))
+        XCTAssertEqual(Picks.stanceFor("vibe", "plan"), "manual")
+        XCTAssertEqual(Picks.stanceFor("vibe", "dontAsk"), "auto")
+        XCTAssertFalse(Picks.offersFast("vibe", nil))
+    }
+
     func testGenericPreferencesStayOnTheirServer() {
         let first = UUID()
         let second = UUID()

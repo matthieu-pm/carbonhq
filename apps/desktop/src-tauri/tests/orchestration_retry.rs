@@ -164,6 +164,10 @@ for line in sys.stdin:
     }
 
     async fn call(&self, command: &str, args: Value) -> Value {
+        self.try_call(command, args).await.unwrap()
+    }
+
+    async fn try_call(&self, command: &str, args: Value) -> Result<Value, Value> {
         let port = std::fs::read_to_string(self.0.join("data/serve-port")).unwrap();
         let token = std::fs::read_to_string(self.0.join("data/serve-token")).unwrap();
         let (mut socket, _) = tokio_tungstenite::connect_async(format!(
@@ -192,8 +196,10 @@ for line in sys.stdin:
                 }
                 let reply: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
                 if reply["id"] == 1 {
-                    assert!(reply.get("err").is_none(), "{reply}");
-                    return reply["ok"].clone();
+                    return match reply.get("err") {
+                        Some(error) => Err(error.clone()),
+                        None => Ok(reply["ok"].clone()),
+                    };
                 }
             }
         })
@@ -599,5 +605,88 @@ async fn only_user_followups_can_auto_continue_a_rate_limited_automation_session
     })
     .await
     .unwrap();
+    server.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn vibe_refusal_keeps_confirmed_settings_and_holds_the_prompt() {
+    let fixture = Fixture::new();
+    let agent = fixture.0.join("bin/vibe-acp");
+    std::fs::write(
+        agent.with_extension("jsonl"),
+        include_str!("../src/harness/agents/fixtures/vibe_turn.jsonl"),
+    )
+    .unwrap();
+    std::fs::write(
+        &agent,
+        r#"#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+session = json.loads(Path(__file__).with_suffix('.jsonl').read_text().splitlines()[0][3:])['result']
+for line in sys.stdin:
+    request = json.loads(line)
+    method, params = request['method'], request.get('params', {})
+    reply = {'jsonrpc':'2.0', 'id':request['id']}
+    if method == 'initialize':
+        reply['result'] = {'protocolVersion':1, 'agentCapabilities':{}}
+    elif method == 'session/new':
+        reply['result'] = session
+    elif method == 'session/set_config_option':
+        if params['value'] == 'auto-approve':
+            reply['error'] = {'code':-32602, 'message':'auto-approve disabled'}
+        else:
+            for option in session['configOptions']:
+                if option['id'] == params['configId']:
+                    option['currentValue'] = params['value']
+            reply['result'] = session
+    elif method == 'session/prompt':
+        with open(os.environ['CARBON_RETRY_PROMPTS'], 'a') as log:
+            log.write(line)
+        reply['result'] = {'stopReason':'end_turn'}
+    else:
+        reply['result'] = {}
+    print(json.dumps(reply), flush=True)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut server = fixture.start().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    let mut args = json!({"sessionId":id, "prompt":"first", "attachmentPaths":[], "harness":"vibe",
+        "model":"test", "effort":"low", "permissionMode":"manual", "fast":false,
+        "cwd":fixture.0.join("project"), "useWorktree":false, "isNewSession":true});
+    fixture.call("send_msg", args.clone()).await;
+    let lookup = json!({"sessionId":id});
+    timeout(Duration::from_secs(10), async {
+        while fixture.call("session_index_item", lookup.clone()).await["status"] != "completed" {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    args["prompt"] = json!("held");
+    args["effort"] = json!("high");
+    args["permissionMode"] = json!("bypassPermissions");
+    for new_session in [false, true] {
+        args["isNewSession"] = json!(new_session);
+        if new_session {
+            args["sessionId"] = json!(uuid::Uuid::now_v7().to_string());
+        }
+        let error = fixture
+            .try_call("send_msg", args.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("auto-approve disabled"),
+            "{error}"
+        );
+        let item = fixture
+            .call("session_index_item", json!({"sessionId":args["sessionId"]}))
+            .await;
+        assert_eq!(item["permissionMode"], "manual");
+        assert_eq!(item["effort"], "high");
+    }
+    let prompts = std::fs::read_to_string(fixture.0.join("prompts.jsonl")).unwrap();
+    assert_eq!(prompts.lines().count(), 1);
     server.kill().await.unwrap();
 }

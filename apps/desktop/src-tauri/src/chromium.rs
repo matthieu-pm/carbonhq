@@ -3,8 +3,8 @@
 //! The in-app browser is CEF, and the framework it loads is ~330MB unpacked.
 //! Shipped in the bundle it would ride every download and every update, so the
 //! bundle carries only the five helper apps and this fetches the framework a
-//! few seconds after the window first opens — from the CDN the `cef` crate's
-//! own build script reads, pinned to the crate's CEF version. Same shape as the
+//! few seconds after the window first opens. GodwinMix builds the same CEF
+//! revision as the Rust bindings with H.264 and AAC enabled. Same shape as the
 //! transcription models: `.part` + rename, size and hash checked before
 //! anything is unpacked, progress as an event every few megabytes.
 
@@ -25,9 +25,10 @@ mod windows_archive;
 
 /// The CEF version the `cef` crate in Cargo.toml binds. Framework and
 /// bindings have to agree, so bumping the crate means re-pinning [`ARM64`]
-/// and [`X64`] and [`WINDOWS_X64`] below from `cef-builds.spotifycdn.com/index.json` as well.
+/// and [`X64`] below from the matching GodwinMix release as well.
 pub const VERSION: &str = "154.0.34";
 const BUILD: &str = "154.0.34+g14c5a08+chromium-154.0.8037.98";
+const RELEASES: &str = "https://github.com/psmux/godwinmix-cef/releases/download";
 const CDN: &str = "https://cef-builds.spotifycdn.com";
 #[cfg(target_os = "macos")]
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
@@ -38,8 +39,7 @@ pub const FRAMEWORK: &str = "runtime";
 #[cfg(windows)]
 const LIBRARY: &str = "libcef.dll";
 
-/// One minimal tarball per architecture. Size and hash are of the file as
-/// downloaded and checked by hand; the CDN publishes only a sha1.
+/// Size and SHA-256 cover the compressed release asset.
 struct Tarball {
     platform: &'static str,
     size: u64,
@@ -48,14 +48,14 @@ struct Tarball {
 
 const ARM64: Tarball = Tarball {
     platform: "macosarm64",
-    size: 132_210_884,
-    sha256: "b7efb24bcce34b94e836a9f545005aea210e08abdf4ee1483ea03b8daf93f080",
+    size: 132_991_086,
+    sha256: "c81e0ad863984d5f7e48705400e39bc3af52d272c3cc3c83a72a9307e5bd3b8a",
 };
 
 const X64: Tarball = Tarball {
     platform: "macosx64",
-    size: 138_623_289,
-    sha256: "ebcb691252c9ccde63488a913e2381bce4e275acbbb96ce4763b318b7f0b781a",
+    size: 139_508_309,
+    sha256: "1f5e0a900470f0e7ba09dc3c0002db6d7a7b57775ed5bb04d74b9b31d5ab144a",
 };
 
 const WINDOWS_X64: Tarball = Tarball {
@@ -83,9 +83,13 @@ impl Tarball {
         format!("{}.tar.bz2", self.root())
     }
 
-    /// `+` is a space to an S3 front, so it goes over the wire encoded.
     fn url(&self) -> String {
-        format!("{CDN}/{}", self.name().replace('+', "%2B"))
+        let name = self.name().replace('+', "%2B");
+        if self.platform == "windows64" {
+            format!("{CDN}/{name}")
+        } else {
+            format!("{RELEASES}/cef-{VERSION}/{name}")
+        }
     }
 }
 
@@ -120,13 +124,23 @@ fn set(app: &AppHandle, status: ChromiumStatus) {
     let _ = app.emit("chromium_status", status);
 }
 
-/// `~/.carbon/cef/` (`cef-dev/` under `tauri dev`), one version directory at a time.
+/// A running app still needs its framework on disk when it spawns a new helper.
+/// Stock CEF sweeps all of ~/.carbon/cef, so keep these downloads outside it.
+fn cache_dir(home: &Path, dev_home: Option<&Path>, arch: &str) -> PathBuf {
+    let root = match dev_home {
+        Some(dir) => dir.join("cef-dev"),
+        None => home.join(".carbon/cef-h264"),
+    };
+    root.join(arch)
+}
+
 fn cef_dir() -> PathBuf {
-    // Split like the profile root: the sweep deletes every version but its
-    // own, so a dev build on a newer CEF would take the release app's
-    // framework out from under its running helpers.
-    let dir = if tauri::is_dev() { ".carbon/cef-dev" } else { ".carbon/cef" };
-    std::env::home_dir().unwrap_or_default().join(dir)
+    let home = std::env::home_dir().unwrap_or_default();
+    let dev_home = crate::store::home_override().filter(|_| tauri::is_dev());
+    #[cfg(windows)]
+    return dev_home.map(|dir| dir.join("cef-dev")).unwrap_or_else(|| home.join(".carbon/cef"));
+    #[cfg(target_os = "macos")]
+    cache_dir(&home, dev_home.as_deref(), std::env::consts::ARCH)
 }
 
 fn version_dir() -> PathBuf {
@@ -157,13 +171,10 @@ pub fn not_ready_reason() -> String {
     }
 }
 
-/// Call once from setup. `present` is a framework the build already has
-/// beside its helpers — the dev layout — which makes the download moot.
-/// Otherwise the fetch starts a few seconds later, so the window is up
-/// first, and the reader is never asked.
-pub fn start(app: AppHandle, present: Option<PathBuf>) {
+/// Start the download after the window opens, unless this build is cached.
+pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        if let Some(framework) = present.or_else(installed_framework) {
+        if let Some(framework) = installed_framework() {
             set(&app, ready(&framework).await);
             return;
         }
@@ -215,7 +226,7 @@ async fn run(app: AppHandle) {
 async fn download(app: &AppHandle) -> Result<()> {
     let tarball = tarball().context("no Chromium build for this architecture")?;
     let dir = cef_dir();
-    fs::create_dir_all(&dir).await.context("could not create ~/.carbon/cef")?;
+    fs::create_dir_all(&dir).await.context("could not create the Chromium cache")?;
     let part = dir.join(format!("{}.part", tarball.name()));
 
     let total = tarball.size;
@@ -275,15 +286,15 @@ async fn unpack_runtime(part: &Path, stage: &Path, tarball: &Tarball) -> Result<
         .await.context("unpack task failed")?
 }
 
-/// Everything in `~/.carbon/cef` but the current version: older frameworks,
-/// stale `.part`s from a killed run.
+/// Clear older versions and partial downloads for this architecture only.
 async fn sweep(dir: &Path) {
     let Ok(mut entries) = fs::read_dir(dir).await else { return };
+    let keep = dir.join(VERSION);
     while let Ok(Some(entry)) = entries.next_entry().await {
-        if entry.file_name() == VERSION.as_ref() as &std::ffi::OsStr {
+        let path = entry.path();
+        if path == keep {
             continue;
         }
-        let path = entry.path();
         if path.is_dir() {
             let _ = fs::remove_dir_all(&path).await;
         } else {
@@ -374,30 +385,52 @@ pub async fn chromium_remove(app: AppHandle) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// The file names are what the CDN's index lists for this version, spelled
-    /// out here so a re-pin cannot drift from the hashes beside them.
     #[test]
-    fn tarball_names_match_the_cdn_index() {
+    fn tarball_urls_match_the_codec_release() {
         assert_eq!(
-            ARM64.name(),
-            "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_macosarm64_minimal.tar.bz2"
+            ARM64.url(),
+            "https://github.com/psmux/godwinmix-cef/releases/download/cef-154.0.34/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_macosarm64_minimal.tar.bz2"
         );
         assert_eq!(
-            X64.name(),
-            "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_macosx64_minimal.tar.bz2"
+            X64.url(),
+            "https://github.com/psmux/godwinmix-cef/releases/download/cef-154.0.34/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_macosx64_minimal.tar.bz2"
         );
         assert_eq!(WINDOWS_X64.name(),
             "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal.tar.bz2");
-        assert!(ARM64.url().starts_with("https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2B"));
-        assert!(!ARM64.url().contains('+'));
+        assert!(WINDOWS_X64.url().starts_with("https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2B"));
+        assert!(!WINDOWS_X64.url().contains('+'));
     }
 
     #[test]
     fn version_is_the_crate_build_prefix() {
         assert!(BUILD.starts_with(VERSION));
-        // Tests run as a dev build, so this also pins the split from the
-        // release app's `.carbon/cef`.
-        assert!(version_dir().ends_with(Path::new(".carbon/cef-dev").join(VERSION)));
+    }
+
+    #[test]
+    fn dev_worktrees_do_not_share_downloads() {
+        let home = Path::new("/home");
+        let dev = |name: &str| cache_dir(home, Some(&home.join(name)), "aarch64");
+        assert_ne!(dev("first"), dev("second"));
+        assert_ne!(dev("first"), cache_dir(home, None, "aarch64"));
+    }
+
+    #[tokio::test]
+    async fn upgrade_preserves_stock_and_other_architecture_helpers() {
+        let home = std::env::temp_dir().join(format!("carbon-cef-{}", uuid::Uuid::new_v4()));
+        let dir = cache_dir(&home, None, "aarch64");
+        let stock = home.join(".carbon/cef").join(VERSION);
+        let intel = cache_dir(&home, None, "x86_64").join(VERSION);
+        let current = dir.join(VERSION);
+        let stale = dir.join("old.part");
+        assert_ne!(intel, current);
+        assert!(!current.starts_with(home.join(".carbon/cef")));
+        for path in [&stock, &intel, &current, &stale] {
+            fs::create_dir_all(path).await.unwrap();
+        }
+        sweep(&dir).await;
+        assert!(stock.is_dir() && intel.is_dir() && current.is_dir());
+        assert!(!stale.exists());
+        fs::remove_dir_all(home).await.unwrap();
     }
 
     #[test]

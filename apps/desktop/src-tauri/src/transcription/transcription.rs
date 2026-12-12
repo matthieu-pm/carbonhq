@@ -433,6 +433,32 @@ pub fn app() -> Option<&'static AppHandle> {
 /// other's: a start from the app hands it back to the app.
 static HOST_OWNS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(target_os = "linux")]
+static ISLAND_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_os = "linux")]
+static ISLAND_POLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// If the companion crashes, its meter stops polling before it can close the microphone.
+#[cfg(target_os = "linux")]
+async fn watch_island_recording(app: AppHandle, generation: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tauri::Manager;
+
+    let state = app.state::<TranscriptionState>();
+    while HOST_OWNS.load(SeqCst) {
+        let polls = ISLAND_POLLS.load(SeqCst);
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        let _starting = state.starting.lock().await;
+        if ISLAND_GENERATION.load(SeqCst) != generation || !HOST_OWNS.load(SeqCst) || state.recording.lock().await.is_none() {
+            return;
+        }
+        if ISLAND_POLLS.load(SeqCst) == polls && HOST_OWNS.swap(false, SeqCst) {
+            let _ = cancel_transcription(app.state()).await;
+            return;
+        }
+    }
+}
+
 /// Dictation asked for through the server rather than the webview — the
 /// Island's route, since it holds no microphone or model of its own.
 /// `None` where `cmd` is not dictation.
@@ -460,6 +486,13 @@ pub async fn answer_host(cmd: &str, args: &serde_json::Value) -> Option<Result<s
         // A refused start replaced nothing, so a lost recording it found is
         // still the Island's to stop.
         HOST_OWNS.store(owns || matches!(started, Ok(None)), SeqCst);
+        #[cfg(target_os = "linux")]
+        if matches!(started, Ok(None)) {
+            let generation = ISLAND_GENERATION.fetch_add(1, SeqCst) + 1;
+            if args["via"] == "island" {
+                tauri::async_runtime::spawn(watch_island_recording(app.clone(), generation));
+            }
+        }
         return Some(started.and_then(json));
     }
     let owns = HOST_OWNS.load(SeqCst);
@@ -479,7 +512,11 @@ pub async fn answer_host(cmd: &str, args: &serde_json::Value) -> Option<Result<s
         "cut_transcription" if !owns => Err("Dictation moved to Carbon's window.".into()),
         "cut_transcription" => cut_transcription(&state, via).await.and_then(json),
         "transcription_level" if !owns => json(0.0),
-        "transcription_level" => transcription_level(state).await.and_then(json),
+        "transcription_level" => {
+            #[cfg(target_os = "linux")]
+            ISLAND_POLLS.fetch_add(1, SeqCst);
+            transcription_level(state).await.and_then(json)
+        }
         "cancel_transcription" if !owns => json(()),
         "cancel_transcription" => {
             HOST_OWNS.store(false, SeqCst);
@@ -729,6 +766,76 @@ pub async fn cancel_transcription(state: State<'_, TranscriptionState>) -> Resul
     Ok(())
 }
 
+/// Close the microphone before suspend and keep the recording for Retry.
+#[cfg(target_os = "linux")]
+pub fn stop_on_sleep(app: &AppHandle) {
+    let app = app.clone();
+    gio::bus_get(gio::BusType::System, None::<&gio::Cancellable>, move |result| {
+        let Ok(bus) = result else { return };
+        let listener = app.clone();
+        bus.signal_subscribe(
+            Some("org.freedesktop.login1"),
+            Some("org.freedesktop.login1.Manager"),
+            Some("PrepareForSleep"),
+            Some("/org/freedesktop/login1"),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, params| {
+                if params.get::<(bool,)>() == Some((true,)) {
+                    suspend(&listener);
+                }
+            },
+        );
+        // Keep the system bus alive for the lifetime of the app.
+        use tauri::Manager;
+        app.manage(bus);
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn suspend(app: &AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tauri::{Emitter, Manager};
+
+    // Counted before the lock, so a start between its open and its store
+    // either sees the count or leaves its recording here to be taken.
+    SLEEPS.fetch_add(1, SeqCst);
+    // `main` is `#[tokio::main]`, so the event loop runs inside `block_on` and a
+    // bare `blocking_lock` here panics, quitting the app on every sleep (#624).
+    tokio::task::block_in_place(|| {
+        let state = app.state::<TranscriptionState>();
+        let Some(recording) = state.recording.blocking_lock().take() else { return };
+        let tap = recording.close();
+        let live = state.live.blocking_lock().take();
+        let host = HOST_OWNS.load(SeqCst);
+        // Held while the task is spawned, so a stop the event prompts cannot
+        // look before the outcome is in the slot.
+        let mut slot = state.interrupted[host as usize].blocking_lock();
+        let app = app.clone();
+        let outcome = tauri::async_runtime::spawn(async move {
+            drop(live);
+            restore_other_audio().await;
+            let outcome = match tauri::async_runtime::spawn_blocking(move || tap.take()).await {
+                Ok(Ok((Some(audio), _))) => TranscribeOutcome::Failed {
+                    message: "the computer went to sleep".into(),
+                    audio_path: recordings::save(&audio)
+                        .await
+                        .ok()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                },
+                Ok(Ok((None, _))) => TranscribeOutcome::NoAudio,
+                _ => TranscribeOutcome::Failed {
+                    message: "the computer went to sleep, and the recording was lost".into(),
+                    audio_path: None,
+                },
+            };
+            let _ = app.emit("transcription_interrupted", ());
+            outcome
+        });
+        *slot = Some(outcome);
+    });
+}
+
 /// Closes a recording when the Mac goes to sleep, and parks what was said.
 ///
 /// A recording left open across sleeps once held the built-in mic for thirteen
@@ -748,7 +855,7 @@ pub fn stop_on_sleep(app: &AppHandle) {
 
     let app = app.clone();
     let block = RcBlock::new(move |_: NonNull<NSNotification>| {
-        tokio::task::block_in_place(|| interrupt_on_sleep(&app));
+        suspend(&app);
     });
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     // SAFETY: the name is AppKit's own constant, no object filter, and a nil
@@ -767,7 +874,7 @@ pub fn stop_on_sleep(app: &AppHandle) {
 }
 
 /// The callback closes capture before suspend; saving the recoverable audio follows asynchronously.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(windows)]
 fn interrupt_on_sleep(app: &AppHandle) {
     use std::sync::atomic::Ordering::SeqCst;
     use tauri::{Emitter, Manager};

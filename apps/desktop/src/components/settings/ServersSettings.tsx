@@ -1,4 +1,4 @@
-import { LOCAL_MACHINE } from "@/lib/platform";
+import { IS_MAC, LOCAL_MACHINE, LOCAL_MACHINE_LOWER } from "@/lib/platform";
 import { GlobeOff } from "lucide-react";
 import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
 import { Children, useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
@@ -384,7 +384,7 @@ function ThisMacRow() {
   const starting = remote.on && !remote.address && !remote.error;
   const down = server?.status === "disconnected";
   const detail = down ? (
-    (server.error ?? "The server on this Mac is not running.")
+    (server.error ?? `The server on ${LOCAL_MACHINE_LOWER} is not running.`)
   ) : !remote.on ? (
     "Runs your sessions, with Carbon open or closed"
   ) : starting ? (
@@ -393,7 +393,7 @@ function ThisMacRow() {
       Starting remote access. The first time takes about 30 seconds.
     </span>
   ) : (
-    (remote.error ?? "Other Macs can reach it while this Mac is awake, with Carbon open or closed.")
+    (remote.error ?? `Other ${IS_MAC ? "Macs" : "devices"} can reach it while ${LOCAL_MACHINE_LOWER} is awake, with Carbon open or closed.`)
   );
 
   return (
@@ -488,7 +488,7 @@ function PairButton() {
           <DialogHeader>
             <DialogTitle>Pair a phone</DialogTitle>
             <DialogDescription>
-              Point the iPhone's Camera at this, or scan it from Carbon's Add server. Anyone holding it can use this Mac.
+              Point the iPhone's Camera at this, or scan it from Carbon's Add server. Anyone holding it can use {LOCAL_MACHINE_LOWER}.
             </DialogDescription>
           </DialogHeader>
           {/* White under the code whatever the theme: a scanner reads dark on light. */}

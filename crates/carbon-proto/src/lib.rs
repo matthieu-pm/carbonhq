@@ -951,7 +951,7 @@ pub struct CreateSession {
     /// levels must be sent none at all.
     #[serde(default)]
     pub effort: Option<String>,
-    /// `claude_code`, `codex`, `pi`, `fx` or `grok`. `None` inherits the
+    /// `claude_code`, `codex`, `pi`, `fx`, `vibe` or `grok`. `None` inherits the
     /// parent's, and defaults to Claude Code with no parent.
     #[serde(default)]
     pub harness: Option<String>,
@@ -1482,7 +1482,13 @@ impl Agent {
     pub fn install_command(&self) -> String {
         if cfg!(windows) {
             self.windows_installer
-                .map(|url| format!("irm {url} | iex"))
+                .map(|url| {
+                    if self.id == "vibe" {
+                        format!(r#"if (!(Get-Command uv.exe -ErrorAction SilentlyContinue)) {{ irm {url} | iex; $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH" }}; uv.exe tool install --python 3.14 mistral-vibe"#)
+                    } else {
+                        format!("irm {url} | iex")
+                    }
+                })
                 .unwrap_or_default()
         } else {
             self.unix_install.to_owned()
@@ -1490,7 +1496,7 @@ impl Agent {
     }
 }
 
-pub const AGENTS: [Agent; 5] = [
+pub const AGENTS: [Agent; 6] = [
     Agent {
         id: "claude_code",
         name: "Claude Code",
@@ -1522,6 +1528,14 @@ pub const AGENTS: [Agent; 5] = [
         unix_install: "curl -fsSL https://fx.sh/setup.sh | bash",
         windows_installer: None,
         login: "fx login",
+    },
+    Agent {
+        id: "vibe",
+        name: "Mistral Vibe",
+        bin: "vibe-acp",
+        unix_install: "curl -fsSL https://mistral.ai/vibe/install.sh | bash",
+        windows_installer: Some("https://astral.sh/uv/install.ps1"),
+        login: "vibe-acp --setup",
     },
     Agent {
         id: "grok",

@@ -381,9 +381,7 @@ function ThemeRow() {
 /// answers nothing.
 ///
 /// Drawn disabled rather than hidden wherever it cannot apply, since the
-/// sentence underneath is then the only place the reason can be said. Off macOS
-/// there is no detection at all; on macOS with no editor installed there is a
-/// list of one, which is a menu that cannot change anything.
+/// sentence underneath explains why a list without editors cannot change anything.
 function OpenFilesRow() {
   const id = useId();
   const [stored, setStored] = useLocalStorage<string | null>(OPEN_FILE_KEY, null);
@@ -407,11 +405,9 @@ function OpenFilesRow() {
   const pick = pickFileOpener(apps ?? [], stored);
   const editors = choices.filter((app) => app.kind === "editor");
 
-  const unavailable = !IS_MAC && !IS_WINDOWS
-    ? "Opening a file in another app is macOS-only for now."
-    : apps !== null && editors.length === 0
-      ? `No editor Carbon knows about is installed, so filenames open in ${FILE_MANAGER}.`
-      : null;
+  const unavailable = apps !== null && editors.length === 0
+    ? `No editor Carbon knows about is installed, so filenames open in ${FILE_MANAGER}.`
+    : null;
 
   return (
     <SettingRow
@@ -793,7 +789,9 @@ function BrowserRow() {
         )
       }
     >
-      {chromiumBusy(status) ? (
+      {!IS_MAC ? (
+        <span className="text-ui text-muted-foreground">Included with Carbon</span>
+      ) : chromiumBusy(status) ? (
         status.state === "downloading" ? (
           <span className="text-ui tabular-nums text-muted-foreground">
             {chromiumPercent(status)}%
@@ -976,6 +974,7 @@ function IslandSettings() {
   const placeId = useId();
   const layoutId = useId();
   const messagesId = useId();
+  const waylandScript = prefs["island.wayland"];
   const double = prefs["island.tap"] === "double";
 
   return (
@@ -993,6 +992,14 @@ function IslandSettings() {
         </SettingRow>
       </Section>
       <Section>
+        {waylandScript ? (
+          <SettingRow id={keyId} label="Wayland shortcuts" stacked description="Use your desktop’s shortcut settings to bind these commands if it doesn’t offer a shortcut picker.">
+            <div className="space-y-2 break-all text-ui">
+              <div>Open or dictate <code>python3 &quot;{waylandScript}&quot; --toggle</code></div>
+              <div>Capture <code>python3 &quot;{waylandScript}&quot; --capture</code></div>
+            </div>
+          </SettingRow>
+        ) : <>
         <SettingRow id={keyId} label="Shortcut" description="Press and let go of this key on its own to open Carbon Island. Do it again while it is open to dictate.">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1040,6 +1047,7 @@ function IslandSettings() {
           taken={on && prefs["island.captureTaken"] === "1"}
           onChange={(v) => save("island.captureKey", v)}
         />
+        </>}
       </Section>
       <Section>
         <SettingRow id={placeId} asGroup stacked label="Position">
@@ -1061,7 +1069,7 @@ function IslandSettings() {
         <SettingRow
           id={messagesId}
           label="Messages"
-          description={IS_WINDOWS ? "Use Transcript in Island to show or hide messages." : "Pinch on the island to hide them, spread two fingers to bring them back."}
+          description={IS_MAC ? "Pinch on the island to hide them, spread two fingers to bring them back." : IS_WINDOWS ? "Use Transcript in Island to show or hide messages." : "Show recent messages in Carbon Island."}
         >
           <Switch
             id={messagesId}
@@ -1172,8 +1180,8 @@ function PositionPicture({ bottom }: { bottom: boolean }) {
 }
 
 const ISLAND_PLACEMENTS = [
-  { id: "notch", label: IS_WINDOWS ? "Top" : "Notch", hint: IS_WINDOWS ? "At the top of the screen." : "Hanging from the notch.", picture: <PositionPicture bottom={false} /> },
-  { id: "bottom", label: "Bottom", hint: IS_WINDOWS ? "Above the taskbar." : "Above the Dock.", picture: <PositionPicture bottom /> },
+  { id: "notch", label: IS_MAC ? "Notch" : "Top", hint: IS_MAC ? "Hanging from the notch." : "At the top of the screen.", picture: <PositionPicture bottom={false} /> },
+  { id: "bottom", label: "Bottom", hint: IS_MAC ? "Above the Dock." : IS_WINDOWS ? "Above the taskbar." : "At the bottom of the screen.", picture: <PositionPicture bottom /> },
 ] as const;
 const ISLAND_LAYOUTS = [
   { id: "compact", label: "Compact", hint: IS_WINDOWS ? "A shorter window." : "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },

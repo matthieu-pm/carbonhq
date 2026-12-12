@@ -23,10 +23,6 @@ pub(super) fn paths() -> Option<Paths> {
     })
 }
 
-pub(super) fn dev_framework() -> Option<PathBuf> {
-    None
-}
-
 /// Delay-loaded imports let the app open and repair Chromium before mapping the DLL.
 pub(super) fn start() -> Option<bool> {
     let app = APP.get()?;

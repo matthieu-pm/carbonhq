@@ -1,3 +1,5 @@
+import { IS_MAC } from "@/lib/platform";
+
 /// Whether the click being handled asked for a new tab: ⌘-click, or a
 /// middle-click, which arrives here replayed as one. Read by the Atoms page's
 /// navigation handlers in `App`, so every Atom row, Board item, card and link
@@ -12,7 +14,6 @@
 /// handlers, and cleared in its bubble phase, after them: a handler going
 /// async reads it before its first `await`, since past that it sees none.
 
-import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 
 let pending = false;
 
@@ -40,7 +41,7 @@ export function withNewTabIntent(run: () => void) {
 /// Starts listening, and answers how to stop.
 export function installNewTabIntent(): () => void {
   if (typeof window === "undefined") return () => {};
-  const note = (e: MouseEvent) => { pending = (e.metaKey !== e.ctrlKey && (!IS_MAC || e.metaKey) && (!IS_WINDOWS || e.ctrlKey)) && !!marked(e.target); };
+  const note = (e: MouseEvent) => { pending = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !!marked(e.target); };
   const clear = () => { pending = false; };
   // A middle-click on a marked control replays as a ⌘-click, so it lands on
   // the handler a ⌘-click does. Bubble phase, so a handler claiming it first

@@ -47,7 +47,7 @@ pub struct NewAutomation {
     /// the git repo of the current directory.
     #[arg(long)]
     project: Option<PathBuf>,
-    /// claude_code, codex, fx or grok. Defaults to the calling session's.
+    /// claude_code, codex, fx, vibe or grok. Defaults to the calling session's.
     #[arg(long)]
     harness: Option<String>,
     /// A model alias the harness knows. Defaults to the calling session's.

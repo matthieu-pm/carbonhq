@@ -3,15 +3,15 @@ import { soundsOn } from "@/lib/soundPref";
 import { IS_MAC, IS_WINDOWS_DESKTOP } from "@/lib/platform";
 import { invoke } from "@/lib/transport";
 
-export const HAS_ISLAND = IS_MAC || IS_WINDOWS_DESKTOP;
+export const HAS_ISLAND = IS_MAC || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
 
 /// The modifier tapped alone to open Carbon Island, and again to dictate.
 export type IslandKey = "control" | "option" | "command";
 
 export const ISLAND_KEYS: { value: IslandKey; label: string }[] = [
-  { value: "control", label: IS_WINDOWS_DESKTOP ? "Ctrl" : "⌃ Control" },
-  { value: "option", label: IS_WINDOWS_DESKTOP ? "Alt" : "⌥ Option" },
-  { value: "command", label: IS_WINDOWS_DESKTOP ? "Windows" : "⌘ Command" },
+  { value: "control", label: IS_MAC ? "⌃ Control" : IS_WINDOWS_DESKTOP ? "Ctrl" : "Control" },
+  { value: "option", label: IS_MAC ? "⌥ Option" : "Alt" },
+  { value: "command", label: IS_MAC ? "⌘ Command" : IS_WINDOWS_DESKTOP ? "Windows" : "Super" },
 ];
 
 export const ISLAND_KEY = "ade.islandKey";

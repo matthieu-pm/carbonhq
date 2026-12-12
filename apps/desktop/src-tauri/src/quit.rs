@@ -6,20 +6,23 @@
 //! sends the predefined Quit item straight to `NSApplication.terminate`, and
 //! Tauri emits no `ExitRequested` for it — so the app menu is rebuilt here with
 //! a *custom* Quit item carrying the same accelerator, which does arrive as a
-//! menu event. That is the whole reason this app builds its own menu rather
-//! than taking `Menu::default`.
+//! menu event.
 //!
 //! One route stays unguarded and cannot be closed: Quit from the Dock's context
 //! menu bypasses the menu bar entirely.
 
 use std::sync::Mutex;
 
+#[cfg(target_os = "macos")]
+use tauri::menu::{MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{
-    menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuEvent},
     AppHandle, Emitter, Manager, Runtime,
 };
 
 pub const QUIT_ID: &str = "quit";
+#[cfg(target_os = "macos")]
+pub const ABOUT_ID: &str = "about-carbon";
 
 /// Whether a quit is on screen unanswered. It is the escape hatch as much as
 /// the bookkeeping: with every exit route intercepted, a frontend that never
@@ -34,8 +37,64 @@ pub struct PendingQuit(Mutex<bool>);
 /// asks the same question however the quit was asked for.
 pub const QUIT_REQUESTED: &str = "quit_requested";
 
-/// Mirrors Tauri's default macOS menu with one substitution: Quit is a custom
-/// item, so ⌘Q arrives as a menu event instead of terminating the process.
+/// Only the Carbon menu may present About. AppKit also accepts direct requests
+/// without a menu selection, even while a local agent is running.
+#[cfg(target_os = "macos")]
+fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
+    use objc2::{
+        ffi::class_addMethod,
+        runtime::{AnyClass, AnyObject, Imp, Sel},
+        sel, MainThreadMarker,
+    };
+    use objc2_app_kit::NSApplication;
+
+    extern "C-unwind" fn ignore(_: &NSApplication, _: Sel, _: *const AnyObject) {}
+
+    let mtm = MainThreadMarker::new().expect("macOS menus are built on the main thread");
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let class = AnyObject::class(&ns_app) as *const AnyClass;
+    // Both actions take one object and return void. Override them on TaoApp
+    // alone, leaving NSApplication's implementation for the menu to call.
+    let ignore: Imp = unsafe { std::mem::transmute(ignore as *const ()) };
+    for action in [
+        sel!(orderFrontStandardAboutPanel:),
+        sel!(orderFrontStandardAboutPanelWithOptions:),
+    ] {
+        let added = unsafe { class_addMethod(class.cast_mut(), action, ignore, c"v@:@".as_ptr()) };
+        if !added.as_bool() {
+            eprintln!("[about] could not override {action}");
+        }
+    }
+
+    MenuItem::with_id(app, ABOUT_ID, "About Carbon", true, None::<&str>)
+}
+
+/// Route native menu selections through the same handlers in Carbon and the menu check.
+pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    if event.id() == QUIT_ID {
+        request(app);
+    } else if event.id() == crate::updater::CHECK_UPDATE_ID {
+        if let Err(e) = app.emit(crate::updater::CHECK_UPDATE_REQUESTED, ()) {
+            eprintln!("[check update emit err] {e}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if event.id() == ABOUT_ID {
+        use objc2::{msg_send, runtime::AnyObject, ClassType, MainThreadMarker};
+        use objc2_app_kit::NSApplication;
+        use objc2_foundation::{NSDictionary, NSString};
+
+        let mtm = MainThreadMarker::new().expect("menu events run on the main thread");
+        let app = NSApplication::sharedApplication(mtm);
+        let options = NSDictionary::<NSString, AnyObject>::new();
+        let _: () = unsafe {
+            msg_send![super(&*app, NSApplication::class()), orderFrontStandardAboutPanelWithOptions: &*options]
+        };
+    }
+}
+
+/// Quit is a custom item so ⌘Q arrives as a menu event instead of terminating
+/// the process.
 ///
 /// The Edit submenu is not decoration — without its items macOS gives the
 /// webview no ⌘C/⌘V at all.
@@ -58,7 +117,7 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Carbon",
         true,
         &[
-            &PredefinedMenuItem::about(app, None, Some(AboutMetadata::default()))?,
+            &about_item(app)?,
             // Directly under About, where macOS apps have put this since
             // Sparkle — it answers the same question the About box opens with.
             &PredefinedMenuItem::separator(app)?,
@@ -115,11 +174,19 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
 }
 
-/// Elsewhere the window's close button is the only route out, and it already
-/// arrives as a preventable event — so the default menu is left alone.
+/// Route Ctrl+Q through the same confirmation as the window close button.
 #[cfg(not(target_os = "macos"))]
 pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    Menu::default(app)
+    let menu = Menu::new(app)?;
+    let carbon = tauri::menu::Submenu::new(app, "Carbon", true)?;
+    carbon.append(&tauri::menu::MenuItem::with_id(
+        app, crate::updater::CHECK_UPDATE_ID, "Check for Updates…", true, None::<&str>,
+    )?)?;
+    carbon.append(&tauri::menu::MenuItem::with_id(
+        app, QUIT_ID, "Quit Carbon", true, Some("Ctrl+Q"),
+    )?)?;
+    menu.append(&carbon)?;
+    Ok(menu)
 }
 
 pub fn request<R: Runtime>(app: &AppHandle<R>) {
@@ -151,16 +218,20 @@ pub fn request<R: Runtime>(app: &AppHandle<R>) {
 /// run in the background server and outlive the app unless `stop_sessions`
 /// stops it too; it comes back at the next launch or login.
 #[tauri::command]
-pub async fn confirm_quit<R: Runtime>(app: AppHandle<R>, stop_sessions: bool) {
+pub async fn confirm_quit<R: Runtime>(app: AppHandle<R>, stop_sessions: bool) -> Result<(), String> {
     if stop_sessions {
         if let Err(e) = crate::terminal_client::quit_completely().await {
             eprintln!("[quit] could not stop remote terminals: {e:#}");
         }
-        if let Err(e) = crate::desktop_server::stop().await {
+        if let Err(e) = crate::desktop_service::stop().await {
+            #[cfg(target_os = "linux")]
+            return Err(format!("Could not stop sessions. {e:#}"));
+            #[cfg(not(target_os = "linux"))]
             eprintln!("[quit] could not stop the server: {e:#}");
         }
     }
     app.exit(0);
+    Ok(())
 }
 
 /// The other answer. Clears the flag so the next ⌘Q asks again rather than

@@ -1,4 +1,4 @@
-import { IS_WINDOWS } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { invoke, listen, LOCAL, serverOfSession } from "@/lib/transport";
 import { DOING } from "@/lib/browserVerbs";
 import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
@@ -98,13 +98,13 @@ function start() {
   // document never saw the key; re-raise it as a synthetic event, which is
   // all `useHotkey` needs. Shifted letters arrive upper-cased, as a real
   // event carries them.
-  void listen<{ key: string; code: string; shift: boolean; alt: boolean; ctrl: boolean }>("cef_key", (e) => {
-    const { key, code, shift, alt, ctrl } = e.payload;
+  void listen<{ key: string; code: string; shift: boolean; alt: boolean; ctrl: boolean; meta?: boolean }>("cef_key", (e) => {
+    const { key, code, shift, alt, ctrl, meta = IS_MAC } = e.payload;
     document.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: shift && key.length === 1 ? key.toUpperCase() : key,
         code,
-        metaKey: !IS_WINDOWS,
+        metaKey: meta,
         shiftKey: shift,
         altKey: alt,
         ctrlKey: IS_WINDOWS || ctrl,

@@ -483,6 +483,21 @@ fn native_agents() -> impl Iterator<Item = carbon_proto::Agent> {
 }
 
 fn install(id: &str) -> Result<(), String> {
+    if id == "vibe" {
+        if find("uv").is_none() {
+            install_tool(id)?;
+        }
+        let uv = find("uv").ok_or("Could not find uv after installation")?;
+        let status = Command::new(uv)
+            .args(["tool", "install", "--python", "3.14", "mistral-vibe"])
+            .status()
+            .map_err(|e| e.to_string())?;
+        return status.success().then_some(()).ok_or_else(|| format!("uv failed ({status})"));
+    }
+    install_tool(id)
+}
+
+fn install_tool(id: &str) -> Result<(), String> {
     let url = native_agents()
         .find(|a| a.id == id)
         .and_then(|a| a.windows_installer);
@@ -594,7 +609,8 @@ mod tests {
     #[test]
     fn windows_setup_offers_only_native_installers() {
         let agents: Vec<_> = native_agents().collect();
-        assert_eq!(agents.len(), 4);
+        assert_eq!(agents.len(), 5);
+        assert!(agents.iter().any(|a| a.id == "vibe" && a.install_command().ends_with("mistral-vibe")));
         for (id, host) in [
             ("claude_code", "claude.ai"),
             ("codex", "chatgpt.com/codex"),

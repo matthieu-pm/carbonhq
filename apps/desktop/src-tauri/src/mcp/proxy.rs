@@ -270,7 +270,7 @@ impl SessionProxy {
             )?;
             proxy.suppressed.insert(name, url);
         }
-        if matches!(harness, Harness::Pi | Harness::Fx | Harness::Acp(_)) {
+        if matches!(harness, Harness::Pi | Harness::Fx | Harness::Vibe | Harness::Acp(_)) {
             let server = super::checklist::ChecklistServer::start().await?;
             let mut name = "carbon_progress".to_string();
             while proxy.servers.contains_key(&name) || proxy.suppressed.contains_key(&name) {

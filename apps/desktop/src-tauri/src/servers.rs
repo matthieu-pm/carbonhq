@@ -329,6 +329,9 @@ pub(crate) async fn local_address() -> Result<(String, String, bool), String> {
     let mut lines = port_file.lines();
     let port: u16 = lines.next().and_then(|p| p.trim().parse().ok()).ok_or("The local server is starting.")?;
     let stale = crate::serve::exe_stamp().is_some_and(|now| lines.next().map(str::trim) != Some(now.as_str()));
+    // A standalone carbon-serve has its own update channel and executable.
+    #[cfg(target_os = "linux")]
+    let stale = stale && port_file.lines().nth(3) == Some("desktop");
     let token = tokio::fs::read_to_string(home.join("serve-token")).await.map_err(|_| "The local server is starting.")?;
     Ok((format!("ws://127.0.0.1:{port}"), token.trim().to_string(), stale))
 }
@@ -378,7 +381,7 @@ pub async fn start(sink: Sink) {
         let mut list = conns();
         let this_mac = Saved {
             id: LOCAL.into(),
-            name: if cfg!(windows) { "This PC" } else { "This Mac" }.into(),
+            name: if cfg!(windows) { "This PC" } else if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }.into(),
             url: String::new(),
             ssh: None,
             off: false,
@@ -415,7 +418,7 @@ async fn admit(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
 /// This Mac's own server, which may call back into the app: browser steps go
 /// to the app's Chromium where this build has one.
 async fn admit_as_host(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
-    let browser = cfg!(all(feature = "cef", any(target_os = "macos", windows)));
+    let browser = cfg!(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)));
     admit_with(url, json!({ "v": PROTOCOL, "figmaCredentials": true, "token": token, "host": { "browser": browser } })).await
 }
 
@@ -463,11 +466,9 @@ async fn run(id: String) {
             match local_address().await {
                 Ok((url, token, stale)) => match admit_as_host(&url, &token).await {
                     Ok((mut ws, _)) => {
-                        #[cfg(windows)]
-                        let reload = stale;
-                        #[cfg(not(windows))]
-                        let reload = stale || crate::desktop_server::reload_pending();
-                        if reload {
+                        #[cfg(target_os = "macos")]
+                        let stale = stale || crate::desktop_service::reload_pending();
+                        if stale {
                             // The reply has no waiter and is dropped.
                             let restart = json!({ "id": 0, "cmd": "restart_when_idle", "args": {} });
                             let _ = ws.send(Message::text(restart.to_string())).await;
@@ -480,24 +481,18 @@ async fn run(id: String) {
                         serve(&id, ws).await;
                         crate::wake::disconnected();
                         set_status(&id, ServerStatus::Disconnected, Some("The local server restarted.".into()));
-                        #[cfg(not(windows))]
-                        if let Err(e) = crate::desktop_server::reload_if_pending().await {
-                            eprintln!("[launchd] could not load the new agent: {e:#}");
+                        #[cfg(target_os = "macos")]
+                        if let Err(e) = crate::desktop_service::reload_if_pending().await {
+                            eprintln!("[desktop service] could not load the new agent: {e:#}");
                         }
                     }
                     Err(e) => set_status(&id, ServerStatus::Disconnected, Some(e)),
                 },
                 Err(e) => set_status(&id, ServerStatus::Disconnected, Some(e)),
             }
-            #[cfg(windows)]
-            if let Err(e) = crate::desktop_server::recover_if_stopped().await {
-                eprintln!("[server recovery] {e:#}");
-            }
-            #[cfg(not(windows))]
-            if crate::is_dev() {
-                let _ = crate::desktop_server::ensure().await;
-            } else if let Err(e) = crate::desktop_server::recover_if_stopped().await {
-                eprintln!("[launchd] could not recover the stopped agent: {e:#}");
+            // launchd brings it back within seconds; a dev build has to ask.
+            if let Err(e) = crate::desktop_service::recover_if_stopped().await {
+                eprintln!("[desktop service] could not recover the stopped agent: {e:#}");
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
             continue;

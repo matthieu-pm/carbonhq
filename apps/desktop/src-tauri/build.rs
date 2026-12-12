@@ -12,6 +12,11 @@ fn main() {
         #[cfg(feature = "cef")]
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:libcef.dll");
     }
+    #[cfg(all(feature = "cef", target_os = "linux"))]
+    {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/carbon/cef");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    }
 
     #[cfg(feature = "desktop")]
     tauri_build::build()

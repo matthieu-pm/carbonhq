@@ -18,22 +18,33 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { focusComposer } from "@/lib/composerFocus";
 import { basename } from "@/lib/format";
 import { serverName, useServers } from "@/lib/servers";
 import { canStartOn, offlineReason, pickerNote } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
+// The headline's project name: dotted at rest, solid while hovered, open or
+// focused, since a ring around a word mid-sentence read as a stray box. 1.2px,
+// since 1px dots at this size blur into a line.
+const HEADLINE_TRIGGER =
+  "cursor-pointer underline decoration-dotted decoration-[1.2px] underline-offset-[0.22em] decoration-muted-foreground/60 transition-colors outline-none hover:text-muted-foreground hover:decoration-solid focus-visible:decoration-solid focus-visible:decoration-foreground aria-expanded:text-muted-foreground aria-expanded:decoration-solid";
+
 export default function ProjectSelector({
   projects,
   value,
   onSelect,
   onAttached,
+  headline = false,
 }: {
   projects: Project[];
   value: string | null;
   onSelect: (path: string) => void;
   onAttached: (server: ServerId, list: Project[]) => void;
+  /// Draws the trigger as the project's name inside the new-task headline
+  /// rather than as a toolbar button. The menu is the same either way.
+  headline?: boolean;
 }) {
   const [attaching, setAttaching] = useState(false);
   const onAttach = () => setAttaching(true);
@@ -96,24 +107,37 @@ export default function ProjectSelector({
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="max-w-40 gap-1.5 px-1.5 text-ui text-muted-foreground"
-              >
-                {/* Same slot and same size as the branch picker's glyph beside it —
-                    the row reads as one set of controls or as three unrelated ones.
-                    Filled, since lucide draws a folder as an outline and at 14px the
-                    open shape reads as a shard rather than a folder. */}
-                <Folder className="size-3.5 shrink-0 fill-current" />
-                <span className="truncate">
-                  {value ? basename(displayPath(value)) : "Attach project"}
+              {headline ? (
+                <button
+                  type="button"
+                  title={value ? displayPath(value) : undefined}
+                  className={HEADLINE_TRIGGER}
+                >
+                  {value && basename(displayPath(value))}
                   {value && serverOfPath(value) !== LOCAL && (
                     <span className="text-muted-foreground/50">-{serverName(serverOfPath(value))}</span>
                   )}
-                </span>
-              </Button>
+                </button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="max-w-40 gap-1.5 px-1.5 text-ui text-muted-foreground"
+                >
+                  {/* Same slot and same size as the branch picker's glyph beside it —
+                      the row reads as one set of controls or as three unrelated ones.
+                      Filled, since lucide draws a folder as an outline and at 14px the
+                      open shape reads as a shard rather than a folder. */}
+                  <Folder className="size-3.5 shrink-0 fill-current" />
+                  <span className="truncate">
+                    {value ? basename(displayPath(value)) : "Attach project"}
+                    {value && serverOfPath(value) !== LOCAL && (
+                      <span className="text-muted-foreground/50">-{serverName(serverOfPath(value))}</span>
+                    )}
+                  </span>
+                </Button>
+              )}
             </DropdownMenuTrigger>
           </TooltipTrigger>
           {/* The chord steps to the next project rather than opening this menu,
@@ -126,7 +150,13 @@ export default function ProjectSelector({
           )}
         </Tooltip>
   
-        <DropdownMenuContent align="start" className="min-w-52">
+        <DropdownMenuContent
+          align="start"
+          className="min-w-52"
+          // From the headline, a pick is the step before typing, so the caret goes
+          // to the composer rather than back to the name (and its tooltip).
+          onCloseAutoFocus={headline ? (e) => { e.preventDefault(); focusComposer(); } : undefined}
+        >
           <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onSelect}>
             {[...groups].map(([server, list]) => (
               <div key={server} role="group" aria-label={grouped ? serverName(server) : undefined}>

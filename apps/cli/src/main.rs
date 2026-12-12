@@ -247,7 +247,7 @@ struct New {
     #[arg(long)]
     effort: Option<String>,
 
-    /// Which agent runs it: claude_code, codex, pi, fx or grok.
+    /// Which agent runs it: claude_code, codex, pi, fx, vibe or grok.
     #[arg(long)]
     harness: Option<String>,
 
