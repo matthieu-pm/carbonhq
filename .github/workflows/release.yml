@@ -399,8 +399,11 @@ jobs:
         with:
           path: pages
 
+  # The implicit success() reads the whole needs chain, so a skipped linux
+  # skipped this too even though manifest ran.
   publish-updates:
     needs: manifest
+    if: ${{ !cancelled() && needs.manifest.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
