@@ -72,7 +72,7 @@ function analyticsScript(key: string) {
     });
     document.addEventListener("click", event => {
       const link = event.target instanceof Element && event.target.closest("[data-download-from]");
-      if (link) posthog.capture("download", { platform: "macos", from: link.dataset.downloadFrom }, { transport: "sendBeacon" });
+      if (link) posthog.capture("download", { platform: "selection", from: link.dataset.downloadFrom }, { transport: "sendBeacon" });
     });
   </script>`;
 }
