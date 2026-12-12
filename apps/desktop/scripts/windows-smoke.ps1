@@ -18,7 +18,7 @@ function Invoke-InstalledProgram([string] $File, [string] $Arguments) {
 function Wait-CarbonServer {
     for ($i = 0; $i -lt 60; $i++) {
         if (Test-Path $receipt) {
-            $sessions = & $cli session ls --json 2>$null
+            $sessions = & $cli session ls --all --json 2>$null
             if ($LASTEXITCODE -eq 0) {
                 $null = $sessions | ConvertFrom-Json
                 $serverId = [int]((Get-Content $receipt)[2])
@@ -95,20 +95,20 @@ process.exit(result.status ?? 1);
     if (!$turn.id) {
         throw 'The Windows agent did not receive the prompt'
     }
-    $sessions = & $cli session ls --json
+    $sessions = & $cli session ls --all --json
     if ($LASTEXITCODE -ne 0 -or ($sessions -join '') -notmatch $turn.id) { throw 'Missing local session' }
     $window = Start-Process -FilePath $gui -PassThru
     try {
         for ($i = 0; $i -lt 60; $i++) {
             $window.Refresh()
-            if ($window.HasExited) { throw 'Carbon exited during desktop startup' }
+            if ($window.HasExited) { throw "Carbon exited during desktop startup with $($window.ExitCode)" }
             if ($window.MainWindowHandle -ne 0 -and $window.Responding) { break }
             Start-Sleep -Seconds 1
         }
         if ($window.MainWindowHandle -eq 0 -or !$window.Responding) { throw 'Carbon did not show a responsive window' }
         $runtime = Join-Path $env:USERPROFILE '.carbon/cef/*/runtime'
         for ($i = 0; $i -lt 240; $i++) {
-            if ($window.HasExited) { throw 'Carbon exited while setting up Chromium' }
+            if ($window.HasExited) { throw "Carbon exited during Chromium setup with $($window.ExitCode)" }
             if (Test-Path "$runtime/libcef.dll") { break }
             Start-Sleep -Seconds 1
         }
