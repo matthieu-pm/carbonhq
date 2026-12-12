@@ -457,7 +457,10 @@ async fn append(log: &Path, text: &str) {
         return;
     }
     if let Ok(mut file) = tokio::fs::OpenOptions::new().create(true).append(true).open(log).await {
+        // A tokio write may still be in flight when `write_all` returns, so a
+        // tail read straight after, or the command's own output, could pass it.
         let _ = file.write_all(text.as_bytes()).await;
+        let _ = file.flush().await;
     }
 }
 
