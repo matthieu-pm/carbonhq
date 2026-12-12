@@ -1,23 +1,23 @@
 {
-  "version": "0.33.5",
-  "notes": "### Improved\n\n- **Carbon is signed and notarized by Apple.** macOS opens a fresh download without a warning and without the right-click → Open step. macOS may ask once more for the permissions Carbon already had, because the app now carries a new signature.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-11T23:26:14.221Z",
+  "version": "0.33.6",
+  "notes": "### New\n\n- **Carbon on Windows and Linux.** On Windows, local projects run Claude Code, Codex, pi, Mistral Vibe and Grok natively, without WSL, and sessions keep running when the app closes. The Linux app brings the browser, Island, dictation and notifications. Downloads open once testing is done.\n- **Choose the machine a new task runs on.** A project groups its chats from every machine, and each chat shows where it runs. The composer and the new task headline share one picker, which remembers the last machine you used for each project. Existing chats stay on their machines.\n- **Mistral Vibe is a built-in agent**, beside Claude Code and Codex. Carbon reads its models and thinking levels, and its approvals map to Ask, Accept Edits and Auto Approve. `carbon session new --harness vibe` starts one.\n- **Drag projects to reorder them** in the Home and Tasks sidebar. Dragging into the other section pins or unpins the project. The order is the same one Settings shows.\n\n### Improved\n\n- **The new task page asks what to build.** \"What should we build in carbon?\" replaces the wordmark, and clicking the project name changes the project.\n- **Your profile counts every machine.** Statistics and Activity include every saved machine. An offline machine shows its last known usage, marked stale.\n- **Carbon's browser plays H.264 video**, so MP4 previews and hover cards play.\n\n### Fixed\n\n- **The installer is notarized too.** macOS opens the downloaded disk image without a warning.\n- **About Carbon no longer opens on its own** while agents work. It opens from the Carbon menu only.\n- **Browser in New tab opens a fresh tab** and keeps the page you had open.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-12T18:56:15.808Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmh4ZzBWYWl3dGV1Y2phNGYrQTVHRUEwK3lhbUd5NUZKSGVCNnMxZS9NdWxON1hQMDZQcVh4VlJTVnJSYmpIMktMZGlJc2o1c3d4a3ExVEhORDJRTkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAxNzU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjYKTmYxSUV5Z25RYUwwQTNJTFFqTHNrbFp6elRIbTVoa2haVTNuaFY2SW1ENFl6OFcxQlFlL2FoelUyMnc0MTlrUHdmbFJ5TW9IL21KMmQ3cVkxMGV4Q1E9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.6/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmh4ZzBWYWl3dGV1Y2phNGYrQTVHRUEwK3lhbUd5NUZKSGVCNnMxZS9NdWxON1hQMDZQcVh4VlJTVnJSYmpIMktMZGlJc2o1c3d4a3ExVEhORDJRTkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAxNzU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjYKTmYxSUV5Z25RYUwwQTNJTFFqTHNrbFp6elRIbTVoa2haVTNuaFY2SW1ENFl6OFcxQlFlL2FoelUyMnc0MTlrUHdmbFJ5TW9IL21KMmQ3cVkxMGV4Q1E9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.6/Carbon_universal.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmh4ZzBWYWl3dGV1Y2phNGYrQTVHRUEwK3lhbUd5NUZKSGVCNnMxZS9NdWxON1hQMDZQcVh4VlJTVnJSYmpIMktMZGlJc2o1c3d4a3ExVEhORDJRTkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAxNzU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjYKTmYxSUV5Z25RYUwwQTNJTFFqTHNrbFp6elRIbTVoa2haVTNuaFY2SW1ENFl6OFcxQlFlL2FoelUyMnc0MTlrUHdmbFJ5TW9IL21KMmQ3cVkxMGV4Q1E9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.6/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmlmc1VHYVJxTHZreE82UnIzMFV6c3FhQ3BGZHhmTmgxYW84UkRBTFNkb2c1cE9sWTh3Vm5TYmZ4UzAxaGhGQXk5bEwvOEd2TEM5cUg2RDJoblArL0FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDMxNTQ3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjUKZDV0Vko0TzFGaEpKdUoycFpOVVB1RCtFcVRlc0JJK0grZ29iMS8vaGtna1FkV3BBV2lsT240RTlldEdoWVRPdXE4eGMreXVzUHVjT3VGN1FmczdORFE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.5/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmh4ZzBWYWl3dGV1Y2phNGYrQTVHRUEwK3lhbUd5NUZKSGVCNnMxZS9NdWxON1hQMDZQcVh4VlJTVnJSYmpIMktMZGlJc2o1c3d4a3ExVEhORDJRTkFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTAxNzU1CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjYKTmYxSUV5Z25RYUwwQTNJTFFqTHNrbFp6elRIbTVoa2haVTNuaFY2SW1ENFl6OFcxQlFlL2FoelUyMnc0MTlrUHdmbFJ5TW9IL21KMmQ3cVkxMGV4Q1E9PQo=",
+      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.6/Carbon_universal.app.tar.gz"
     }
   }
 }
