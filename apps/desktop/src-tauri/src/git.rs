@@ -2394,6 +2394,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worktree_round_trip_from_a_canonical_project_path() {
+        let dir = scratch_repo().await;
+        let root = fs::canonicalize(&dir).await.unwrap();
+        let at = root.to_str().unwrap();
+        let tree = create_worktree(at, "canonical", "HEAD").await.unwrap();
+        assert!(Path::new(&tree).join("keep.txt").is_file());
+        assert_eq!(current_branch(&tree).await.as_deref(), Some("worktree-canonical"));
+        assert!(remove_worktree(at, &tree, Some("worktree-canonical")).await.unwrap());
+        assert!(!Path::new(&tree).exists());
+        fs::remove_dir_all(&dir).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn removes_a_locked_worktree_and_its_branch() {
         let dir = scratch_repo().await;
         let at = dir.to_str().unwrap();

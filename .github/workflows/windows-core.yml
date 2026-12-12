@@ -80,7 +80,7 @@ jobs:
             skills::tests::a_shared_skill_is_linked skills::tests::renaming_a_shared_skill `
             pages::images::tests::restores_inline_generation_history pages::images::tests::backfilled_generations `
             canvas_library::tests:: `
-            git::tests::removes_a_locked_worktree_and_its_branch `
+            git::tests::removes_a_locked_worktree_and_its_branch git::tests::worktree_round_trip_from_a_canonical_project_path `
             files::tests::nested_tree_entries files::tests::matches_on_a_path_segment `
             files::tests::splits_the_directory files::tests::flags_what_git_ignores `
             canvas_media::tests:: local_servers::tests:: terminal::tests:: apps::tests::powershell_ binpath::tests:: `
