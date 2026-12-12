@@ -76,6 +76,7 @@ Options:
 | `--issue <ID>` | The issue this work is against, like `DRA-53`. Repeat for several. |
 | `--fast` | Run at the agent's faster tier, which spends more usage. Inherits this session's when the harness is the same — see *Fast mode*. |
 | `--hidden` | Keep the session out of the sidebar — see *Hidden sessions*. |
+| `--permission-mode <mode>` | `plan`, `manual`, `dontAsk`, `auto` or `bypassPermissions`. Defaults to this session's, and can only narrow it — see *Permission mode*. |
 | `--request-id <id>` | Keep one logical create safe to retry; see *Retrying a create or message*. |
 
 ### Retrying a create or message
@@ -158,9 +159,27 @@ which is the choice they already made. Pass one only when the user named it,
 and pass it whole — `xai/grok-4.6`, not `grok-4.6`, since two providers can
 serve the same model name.
 
-**pi runs without a permission gate.** It has no approval system, and Carbon's
-own is not built for it yet, so a pi session does what the model asks. Say so
-when you start one for work that writes.
+**pi runs without a permission gate.** It has no approval system, so a pi
+session either plans, read-only, or does whatever the model asks. A pi session
+you start plans unless this one bypasses permissions.
+
+### Permission mode
+
+A new session runs in this session's permission mode. Modes run narrowest
+first: `plan`, `manual`, `dontAsk`, `auto`, `bypassPermissions`. Pass
+`--permission-mode` to narrow it, like `plan` for a reviewer that should change
+nothing. You can never widen it. Carbon refuses:
+
+- a session, draft start or automation that would run in a broader mode than yours;
+- a message to a session running in a broader mode than yours, unless it is
+  your own parent, so a narrowed session can still report back.
+
+A refusal holds for this session. Do not look for a way around it. Tell the user
+what you wanted to start or send, and let them do it.
+
+A harness that lacks the mode you inherit runs the nearest narrower one it has:
+fx, grok and vibe take `manual` for a `plan` parent, and pi plans. A mode you
+name that the harness lacks is refused, with the ones it has.
 
 ### Tagging a session with its issue
 
@@ -551,7 +570,9 @@ carbon session delivery <session-id> <message-id>
 carbon session cancel-delivery <session-id> <message-id>
 ```
 
-Works in both directions and between any two sessions:
+Works in both directions and between any two sessions, unless the recipient
+runs in a broader permission mode than yours and is not your own parent — see
+*Permission mode*:
 
 - A session you created can report a summary back to the one that created it.
 - You can hand a session you created extra context after it has started.
@@ -642,7 +663,8 @@ someone who has not read your conversation, the same as for `carbon session new`
 `draft new` takes `--project`, `--model`, `--effort`, `--harness`, `--fast` and
 `--base`, inheriting from your session exactly as `carbon session new` does. `draft start` starts
 it as a session spawned by yours, so the depth limit and `carbon session ls`'s
-`spawned by` apply as usual. A draft the user saved with the worktree off
+`spawned by` apply as usual. A draft saved in a broader permission mode than
+yours is refused; the user can start it. A draft the user saved with the worktree off
 starts in the project checkout, and the line `start` prints says so.
 
 Start or remove only drafts the user named. The list is theirs.
@@ -696,7 +718,8 @@ approval card with nobody there to answer it.** `auto`, `plan` and
 `bypassPermissions` run unattended; `bypassPermissions` runs every command and
 edit without asking. Pick the stance only when the user named it, and keep an
 unattended prompt narrow: a fixed script or a read-only report, not open-ended
-work.
+work. A stance broader than your own session's is refused, on `new` and on
+`edit`, and from a `plan` session the default is `plan`.
 
 Create automations when the user asks for something recurring. Edit, run, pause
 or remove only the ones the user named or you created. The list is theirs.

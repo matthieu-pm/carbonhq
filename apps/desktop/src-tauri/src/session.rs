@@ -2372,6 +2372,18 @@ impl SessionManager {
         guard.as_ref()?.child.id()
     }
 
+    /// Every live session's agent pid. A slot held past `wait` — a spawn under
+    /// way — is left out rather than waited on, so one slow start cannot stall
+    /// every caller asking who it is.
+    pub async fn child_pids(&self, wait: std::time::Duration) -> Vec<(String, u32)> {
+        let slots: Vec<(String, Slot)> = self.sessions.lock().await.iter().map(|(id, slot)| (id.clone(), slot.clone())).collect();
+        let reads = slots.into_iter().map(|(id, slot)| async move {
+            let guard = tokio::time::timeout(wait, slot.lock()).await.ok()?;
+            Some((id, guard.as_ref()?.child.id()?))
+        });
+        futures_util::future::join_all(reads).await.into_iter().flatten().collect()
+    }
+
     /// Stops what a session has running and nothing else: the child with
     /// everything it started, and its browser tabs. Log and index entry stay,
     /// so an unsettle resumes as any idle session does. Settle and delete both

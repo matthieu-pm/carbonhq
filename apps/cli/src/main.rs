@@ -275,6 +275,12 @@ struct New {
     /// sidebar. Needs a calling session.
     #[arg(long)]
     hidden: bool,
+
+    /// plan, manual, dontAsk, auto or bypassPermissions. Defaults to the
+    /// calling session's. Never broader than the calling session's: a child
+    /// may narrow its parent's mode, not widen it.
+    #[arg(long, value_name = "MODE")]
+    permission_mode: Option<String>,
 }
 
 #[derive(Args)]
@@ -658,6 +664,7 @@ fn new(args: New) -> Result<(), String> {
         // one running on it. clap has no other spelling for a bare flag.
         fast: args.fast.then_some(true),
         hidden: args.hidden,
+        permission_mode: args.permission_mode,
     });
 
     let response = send(request)?;

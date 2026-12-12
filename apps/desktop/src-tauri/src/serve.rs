@@ -1499,8 +1499,9 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         orchestrate(
             line: String, origin: Option<String>, caller: Option<crate::orchestration::Caller>,
             sender: Option<crate::events::MessageSender>, request_fingerprint: Option<String>, request_source: Option<String>,
+            ceiling: Option<crate::orchestration::Ceiling>,
         ) => ok(Box::pin(crate::orchestration::answer_forward(
-            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source }, sink,
+            crate::orchestration::Forward { line, origin, caller, sender, request_fingerprint, request_source, ceiling }, sink,
         )).await);
         list_automations() => crate::automations::list().await;
         preview_automation(schedule: crate::automations::Schedule) => schedule.preview(chrono::Utc::now()).map_err(crate::Fail::from);

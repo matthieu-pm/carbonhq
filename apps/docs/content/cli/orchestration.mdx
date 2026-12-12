@@ -110,11 +110,22 @@ Lists the project’s sessions with their status. For ordinary sessions, watch t
 
 Use `carbon --machine <name> session new` to start work on another connected machine. Model and permission settings still inherit from the caller, but the worktree uses the other machine's checkout. Messages can return only if that machine also has a connection back to this one. Task results are the exception: this machine collects them itself. See [Work on another machine](/cli/servers#work-on-another-machine).
 
-## Permission prompts
+## Permission modes
 
-A spawned session inherits the permission mode of the session that started it, and `carbon session new` has no flag to change it. If the calling session asks before it edits files or runs commands, so does every session it starts. Each one stops at its first permission card and waits for you.
+A spawned session inherits the permission mode of the session that started it. If the calling session asks before it edits files or runs commands, so does every session it starts. Each one stops at its first permission card and waits for you.
 
 Answer those cards in the crew, or open the session. To have children run without stopping, change the permission mode of the parent before it fans out.
+
+**A session can never set work running with more freedom than it has.** Modes run from narrowest to broadest: `plan`, `manual`, `dontAsk`, `auto`, `bypassPermissions`. They rank by what an agent can do with nobody there to approve it. From inside a session, Carbon refuses:
+
+- `carbon session new --permission-mode` broader than the calling session's. A narrower one is fine, like `plan` for a reviewer.
+- `carbon session send` to a session in a broader mode, unless it is the caller's own parent, so a narrowed child can still report back.
+- `carbon draft start` on a draft saved in a broader mode.
+- `carbon automation new` or `edit` with a broader mode. From a `plan` session, a new automation defaults to `plan`.
+
+When an agent lacks the mode a child inherits, the child gets the nearest narrower one that agent has. fx, grok and vibe have no plan mode, so a `plan` parent's child asks before every action. pi has no permission gate, so its child plans unless the parent bypasses permissions. A mode you name that the agent lacks is refused, and the error lists the ones it has.
+
+Carbon tells which session is calling from the process tree, not only from `CARBON_SESSION_ID`, so changing or clearing that variable does not lift the limit. A command run from your own terminal is not limited.
 
 `carbon` itself never raises a permission card in a Claude Code session.
 
@@ -123,5 +134,5 @@ Answer those cards in the crew, or open the session. To have children run withou
 - **Two levels deep.** A spawned session may start sessions; those may not. Start the next batch from a top-level session.
 - **No reading transcripts.** A session can create, list and message others, but cannot read what another session wrote. Ask it to send a summary.
 - **No shared checkout.** Every spawned session gets its own worktree. Two sessions cannot run in one directory.
-- **No permission flag.** Children always take the parent's permission mode.
+- **No wider permission.** A child's permission mode can be narrower than its parent's, never broader.
 - **The crew lists direct children.** A grandchild shows in its own parent's crew, not the top one.

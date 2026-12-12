@@ -995,6 +995,36 @@ impl ApprovalPolicy {
             ApprovalPolicy::BypassPermissions => "bypassPermissions",
         }
     }
+
+    /// How much an agent may do with nobody there to approve it, narrowest
+    /// first — the question a spawned or messaged session raises, since nobody
+    /// sits beside it. `Manual` asks before everything; `DontAsk` never asks
+    /// but stays inside the allowlist or the sandbox (Codex runs sandboxed
+    /// commands under it that `Manual` would ask about); `Auto` also approves by
+    /// classifier or sandbox and can still ask to go further.
+    pub fn rank(self) -> u8 {
+        match self {
+            ApprovalPolicy::Plan => 0,
+            ApprovalPolicy::Manual => 1,
+            ApprovalPolicy::DontAsk => 2,
+            ApprovalPolicy::Auto => 3,
+            ApprovalPolicy::BypassPermissions => 4,
+        }
+    }
+
+    /// Whichever of the two allows less.
+    pub fn narrowest(self, other: Self) -> Self {
+        if other.rank() < self.rank() { other } else { self }
+    }
+
+    /// Every mode, narrowest first.
+    pub const ALL: [ApprovalPolicy; 5] = [
+        ApprovalPolicy::Plan,
+        ApprovalPolicy::Manual,
+        ApprovalPolicy::DontAsk,
+        ApprovalPolicy::Auto,
+        ApprovalPolicy::BypassPermissions,
+    ];
 }
 
 /// What the CLI *reports* in `system/init`, which is a wider set than it

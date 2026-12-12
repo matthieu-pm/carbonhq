@@ -34,6 +34,7 @@ Write the prompt for someone who has not read your conversation. The new session
 | `--request-id <id>` | Reuse the same arguments and ID after a lost reply instead of starting another session. | Omitted; tracked tasks generate one. |
 | `--json` | Print a creation receipt as JSON. With `--task`, the receipt includes the task ID. | Off. |
 | `--hidden` | Keep the session out of the sidebar. It shows only in the calling session's crew. Needs a calling session. | Off. |
+| `--permission-mode <mode>` | `plan`, `manual`, `dontAsk`, `auto` or `bypassPermissions`. Never broader than the calling session's. | The calling session's, else the app's default. |
 
 `--from` is an older name for `--base` and still works.
 
@@ -51,11 +52,11 @@ The worktree starts at `origin/<default branch>`, not at the branch you are on. 
 
 ### What a new session inherits
 
-From the calling session it takes the agent, the model, the effort, fast mode and the permission mode. Each of these but the permission mode can be overridden with a flag.
+From the calling session it takes the agent, the model, the effort, fast mode and the permission mode. Each can be overridden with a flag, and the permission mode only toward a narrower one.
 
 The model, effort and fast mode only carry over when the new session uses the same agent. A Codex session started from a Claude Code one takes Codex's own defaults, since the two have different models and their effort levels do not match.
 
-There is no flag for the permission mode. A new session runs under the caller's, or the app's default with no caller. See [Orchestration](/cli/orchestration#permission-prompts).
+A new session runs under the caller's permission mode, or the app's default with no caller. See [Orchestration](/cli/orchestration#permission-modes).
 
 The new session inherits no conversation. Put everything it needs in the prompt.
 
@@ -103,6 +104,8 @@ These receipts require the [current CLI and server](/cli#commands). Older builds
 
 Sent from inside a session, the receiving agent is told which session sent it, with its id, so it can reply with `carbon session send`. A message never changes the receiving session's model, effort or permission mode.
 
+A session cannot message one running in a broader permission mode than its own, except its own parent. See [Orchestration](/cli/orchestration#permission-modes).
+
 ## Rename, stop, settle
 
 ```bash
@@ -133,7 +136,8 @@ Pass `--machine <name>` to start a session on another connected machine. Command
 
 ## Limits
 
-- No flag sets the permission mode, the worktree name, or turns the worktree off.
+- No flag sets the worktree name or turns the worktree off.
+- `--permission-mode` can narrow the caller's mode, never widen it.
 - `--fast` can only turn fast mode on. Leaving it off inherits the caller's setting.
 - `--base` sees committed work only. Changes not yet committed are not in the new worktree.
 - A model that has no faster tier runs at its normal speed with `--fast`, and nothing says so.

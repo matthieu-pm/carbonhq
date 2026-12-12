@@ -12,6 +12,9 @@ mod session {
         pub async fn child_pid(&self, id: &str) -> Option<u32> {
             (id == "ours").then_some(std::process::id())
         }
+        pub async fn child_pids(&self, _wait: std::time::Duration) -> Vec<(String, u32)> {
+            vec![("ours".into(), std::process::id())]
+        }
     }
 }
 
@@ -22,6 +25,22 @@ fn forwarded_requests_have_no_local_identity() {
         .build()
         .unwrap();
     assert_eq!(runtime.block_on(peer::verified_session(Some("ours"))), None);
+}
+
+/// A caller that claims nothing, or another session, is still placed under the
+/// agent it runs beneath, so dropping `CARBON_SESSION_ID` hides nobody.
+#[cfg(unix)]
+#[test]
+fn a_caller_claiming_nothing_is_placed_by_its_process_tree() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let placed = runtime.block_on(peer::with_caller(Some(std::process::id()), async {
+        (peer::calling_session(None).await, peer::calling_session(Some("someone-else")).await)
+    }));
+    assert_eq!(placed, (Some("ours".into()), Some("ours".into())));
+    assert_eq!(runtime.block_on(peer::calling_session(None)), None, "a forwarded request has no caller to place");
 }
 
 #[cfg(windows)]
