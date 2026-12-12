@@ -32,11 +32,25 @@ function Wait-CarbonServer {
     throw 'The installed CLI could not connect to its server'
 }
 
-function Test-EmbeddedBrowser([string] $sessionId) {
+# Keep the optional encoder on the test runner, outside the installed app.
+function Install-TestEncoder {
+    $wheel = Join-Path $root 'imageio-ffmpeg.zip'
+    $url = 'https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl'
+    Invoke-WebRequest $url -OutFile $wheel
+    if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne '02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a') {
+        throw 'Unexpected FFmpeg archive'
+    }
+    $tools = Join-Path $root 'encoder'
+    Expand-Archive -LiteralPath $wheel -DestinationPath $tools
+    Copy-Item "$tools/imageio_ffmpeg/binaries/ffmpeg*.exe" "$tools/ffmpeg.exe"
+    $env:PATH = "$tools;$env:PATH"
+}
+
+function Test-Browser([string] $sessionId, [string] $mode) {
     $site = New-Item -ItemType Directory -Path (Join-Path $root 'site') -Force
     $marker = [guid]::NewGuid().ToString()
     Set-Content (Join-Path $site 'index.html') "<main id='result'></main><script>document.querySelector('main').textContent = '$marker'</script>"
-    $address = Join-Path $root 'address.txt'
+    $address = Join-Path $root "address-$mode.txt"
     $siteServer = Start-Process -FilePath python -ArgumentList '-u -m http.server 0 --bind 127.0.0.1' `
         -WorkingDirectory $site.FullName -RedirectStandardOutput $address -PassThru
     try {
@@ -45,16 +59,34 @@ function Test-EmbeddedBrowser([string] $sessionId) {
             Start-Sleep -Milliseconds 200
         }
         if ($i -eq 50) { throw 'Local test page failed to start' }
-        & $cli browser --session $sessionId open "http://127.0.0.1:$($Matches[1])/"
-        if ($LASTEXITCODE -ne 0) { throw 'Embedded browser did not open the local page' }
+        $url = "http://127.0.0.1:$($Matches[1])/"
+        $deadline = [DateTime]::UtcNow.AddMinutes(3)
+        do {
+            $reply = & $cli browser --session $sessionId open $url 2>&1
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($mode -ne 'headless' -or "$reply" -notmatch 'Chromium is still downloading' -or [DateTime]::UtcNow -gt $deadline) {
+                throw "$mode browser did not open the local page: $reply"
+            }
+            Start-Sleep -Seconds 2
+        } while ($true)
         $result = & $cli browser --session $sessionId text '#result'
-        if ($LASTEXITCODE -ne 0 -or $result -ne $marker) { throw 'Browser did not return the rendered text' }
-        $helpers = Get-Process -Name carbon-helper -ErrorAction SilentlyContinue
-        if (!$helpers -or $helpers.Path -notcontains (Join-Path $install 'carbon-helper.exe')) {
-            throw 'The packaged Chromium helper did not run'
+        if ($LASTEXITCODE -ne 0 -or $result -ne $marker) { throw "$mode browser missed the rendered text" }
+        if ($mode -eq 'embedded') {
+            $helpers = Get-Process -Name carbon-helper -ErrorAction SilentlyContinue
+            if (!$helpers -or $helpers.Path -notcontains (Join-Path $install 'carbon-helper.exe')) {
+                throw 'The packaged Chromium helper did not run'
+            }
         }
+        & $cli browser --session $sessionId record start
+        if ($LASTEXITCODE -ne 0) { throw "$mode browser did not start recording" }
+        & $cli browser --session $sessionId record stop $mode
+        if ($LASTEXITCODE -ne 0) { throw "$mode browser did not save its recording" }
+        $clip = Join-Path $env:CARBON_HOME "browser/recordings/$sessionId/$mode.mp4"
+        & ffmpeg.exe -v error -xerror -i $clip -map 0:v:0 -abort_on empty_output -f null -
+        if ($LASTEXITCODE -ne 0) { throw "$mode recording did not decode" }
         & $cli browser --session $sessionId close
-        if ($LASTEXITCODE -ne 0) { throw 'Embedded browser did not close the tab' }
+        if ($LASTEXITCODE -ne 0) { throw "$mode browser did not close the tab" }
+        Write-Host "Verified $mode browser and MP4 playback"
     } finally {
         if (!$siteServer.HasExited) { $siteServer.Kill() }
     }
@@ -116,6 +148,7 @@ const result = spawnSync('python', [script, ...process.argv.slice(2)], {stdio: '
 if (result.error) throw result.error;
 process.exit(result.status ?? 1);
 '@ | Set-Content (Join-Path $fixture 'agent.cjs') -Encoding ascii
+    Install-TestEncoder
     $env:PATH = "$($fixture.FullName);$env:PATH"
     $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
     $server = Wait-CarbonServer
@@ -161,7 +194,7 @@ process.exit(result.status ?? 1);
         foreach ($file in @('libcef.dll', 'icudtl.dat', 'resources.pak', 'locales/en-US.pak')) {
             if (!(Test-Path -LiteralPath "$runtime/$file")) { throw "Chromium setup failed to install $file" }
         }
-        Test-EmbeddedBrowser $turn.id
+        Test-Browser $turn.id 'embedded'
         if ((Wait-CarbonServer) -ne $server) { throw 'The desktop replaced the running server' }
     } finally {
         if (!$window.HasExited) {
@@ -173,6 +206,7 @@ process.exit(result.status ?? 1);
         }
     }
     if ((Wait-CarbonServer) -ne $server) { throw 'Closing the window interrupted the server' }
+    Test-Browser $turn.id 'headless'
     Invoke-InstalledProgram $gui '--prepare-update'
     if (!$supervisor.WaitForExit(15000)) { throw 'Idle shutdown failed' }
     if (Test-Path $receipt) { Remove-Item $receipt }
