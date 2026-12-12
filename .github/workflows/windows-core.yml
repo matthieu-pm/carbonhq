@@ -67,7 +67,8 @@ jobs:
             store::tests::the_index_cache_sees_a_file_replaced_under_it `
             skills::tests::rediscovery_repairs_shared_junctions skills::tests::copied_junctions `
             skills::tests::a_shared_skill_is_linked skills::tests::renaming_a_shared_skill `
-            pages::images::tests::restores_inline_generation_history canvas_library::tests:: `
+            pages::images::tests::restores_inline_generation_history pages::images::tests::backfilled_generations `
+            canvas_library::tests:: `
             git::tests::removes_a_locked_worktree_and_its_branch `
             canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests:: `
             github::tests::background_gh_reads_output_without_an_account
