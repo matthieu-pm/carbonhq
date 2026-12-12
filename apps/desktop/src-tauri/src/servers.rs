@@ -907,9 +907,16 @@ pub async fn survey_server(line: String) -> Result<ssh::Survey, ssh::Failure> {
 /// output streams as `server_installing`, keyed by the line, so a dialog
 /// closed meanwhile simply stops listening.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn install_on_server(line: String, picks: Vec<String>) -> Result<(), ssh::Failure> {
+pub async fn install_on_server(app: tauri::AppHandle, line: String, picks: Vec<String>) -> Result<(), ssh::Failure> {
     let target = ssh::parse(&line).map_err(|message| ssh::Failure { message, fix: None, permanent: true })?;
-    ssh::install(&target, &picks, |text| {
+    use tauri_plugin_dialog::DialogExt;
+    let select_setup = || {
+        app.dialog().file()
+            .set_title(format!("Choose a trusted Carbon installer to run on {}", target.host()))
+            .add_filter("Carbon Windows installer", &["exe"])
+            .blocking_pick_file()?.into_path().ok()
+    };
+    ssh::install(&target, &picks, select_setup, |text| {
         if let Some(sink) = SINK.get() {
             let _ = sink.emit("server_installing", json!({ "line": line, "text": text }));
         }

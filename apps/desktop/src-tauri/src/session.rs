@@ -2372,11 +2372,11 @@ impl SessionManager {
         };
         #[cfg(windows)]
         PROCESS_TREES.lock().unwrap().remove(session_id);
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
         if !crate::is_server() {
             crate::cef::close_session(session_id);
         }
-        // The Mac's server: the tabs are the app's, if it is open.
+        // The desktop app owns the tabs while it is open.
         #[cfg(feature = "desktop")]
         if crate::is_server() {
             let args = serde_json::json!({ "sessionId": session_id });
@@ -2388,7 +2388,7 @@ impl SessionManager {
         crate::canvas_commands::retire_previews(session_id).await;
         // Settled is done with, so the profile goes too: an unsettled session's
         // browser starts signed out. Both, whichever browser made one.
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
         crate::cef::automation::delete_profile(session_id);
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::automation::delete_profile(session_id);
@@ -2445,7 +2445,7 @@ impl SessionManager {
         }
         // Files on this disk whichever browser made them, so both are swept
         // whether or not the app that filmed one is open.
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
         crate::cef::automation::delete_recordings(session_id);
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::automation::delete_recordings(session_id);

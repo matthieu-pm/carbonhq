@@ -1298,7 +1298,6 @@ const ALL_TABS = [
 
 export type SettingsTab = (typeof ALL_TABS)[number]["id"];
 
-/// Carbon Island is a Mac app, so elsewhere its tab would be a page of controls for nothing.
 const SETTINGS_TABS = ALL_TABS.filter((t) => HAS_ISLAND || t.id !== "island");
 
 /// A line under a tab's title saying what the tab is for. Accounts has one
@@ -1311,8 +1310,7 @@ const TAB_SUBTITLES: Partial<Record<SettingsTab, string>> = {
   skills: `Skills on ${LOCAL_MACHINE}, read from each agent’s resources. New sessions pick up changes.`,
   composer:
     "The buttons that rise out of the composer's top edge on hover. Each sends its prompt as if you had typed it.",
-  // Nothing on the island says it has a menu.
-  island: "Right-click the island to change these from the island itself.",
+  island: IS_MAC ? "Right-click the island to change these from the island itself." : undefined,
 };
 
 /// The page's groups share the task sidebar's inset strip beside the content.

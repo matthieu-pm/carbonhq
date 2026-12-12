@@ -190,6 +190,7 @@ impl Failure {
 /// forwarded socket, which is how the connection on top of it learns.
 pub struct Tunnel {
     child: Child,
+    windows_forward: Option<Forward>,
     // Held open: the remote script ends in `exec cat`, which exits on EOF.
     _stdin: ChildStdin,
     _stdout: BufReader<ChildStdout>,
@@ -203,7 +204,7 @@ pub struct Tunnel {
 impl Tunnel {
     /// Whether `ssh` is still up, and with it the forward.
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(self.child.try_wait(), Ok(None)) && self.windows_forward.as_mut().is_none_or(Forward::alive)
     }
 
     /// ssh's last word, for a connection that dropped while this was up — a
@@ -226,25 +227,9 @@ const SCRIPT: &str = concat!(
     "echo \"CARBON-SSH token $(cat \"$HOME/.carbon/serve-token\")\"; exec cat",
 );
 
-const WINDOWS_PATH: &str = r#"$env:PATH = "$env:LOCALAPPDATA\Programs\Carbon\bin;$env:USERPROFILE\.local\bin;$env:PATH"; "#;
-const WINDOWS_SCRIPT: &str = r#"
-$ErrorActionPreference = 'Stop'
-Write-Output 'CARBON-SSH hello'
-if (-not (Get-Command carbon -ErrorAction SilentlyContinue)) { Write-Output 'CARBON-SSH missing'; exit 0 }
-Write-Output 'CARBON-SSH starting'
-$ErrorActionPreference = 'Continue'
-$started = & carbon service start 2>&1
-$code = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-if ($code -ne 0) { Write-Output 'CARBON-SSH failed'; Write-Output $started; exit 0 }
-$homeDir = if ($env:CARBON_HOME) { $env:CARBON_HOME } else { Join-Path $env:USERPROFILE '.carbon' }
-$token = Join-Path $homeDir 'serve-token'
-if (-not (Test-Path -LiteralPath $token)) { Write-Output 'CARBON-SSH notoken'; exit 0 }
-$tunnel = Join-Path $homeDir 'tunnel-url'
-if (Test-Path -LiteralPath $tunnel) { Write-Output ('CARBON-SSH tunnel ' + [IO.File]::ReadAllText($tunnel).Trim()) }
-Write-Output ('CARBON-SSH token ' + [IO.File]::ReadAllText($token).Trim())
-while ($null -ne [Console]::ReadLine()) {}
-"#;
+const WINDOWS_PATH: &str = include_str!("ssh/path-windows.ps1");
+const WINDOWS_SCRIPT: &str = include_str!("ssh/connect-windows.ps1");
+const WINDOWS_INSTALL: &str = include_str!("ssh/install-windows.ps1");
 
 /// One encoded argument survives both Unix login shells and Windows OpenSSH's cmd.exe.
 fn powershell_remote(script: &str) -> String {
@@ -279,16 +264,25 @@ async fn windows_host(target: &Target) -> Result<bool, Failure> {
 /// local port to it. `stage` hears each step as it happens.
 pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Failure> {
     stage(Stage::Connecting);
-    let script = if windows_host(target).await? {
+    let windows = windows_host(target).await?;
+    let script = if windows {
         powershell_remote(&format!("{WINDOWS_PATH}{WINDOWS_SCRIPT}"))
     } else {
         format!("sh -c '{SCRIPT}'")
     };
-    let port = free_port().map_err(|e| Failure::new(format!("no free local port: {e}"), None, false))?;
-    let mut child = crate::binpath::command(tool("ssh"))
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
+    let mut command = crate::binpath::command(tool("ssh"));
+    let mut remote_port = None;
+    // A desktop server chooses its port at startup, so the Windows forward waits for its receipt.
+    let local_port = if windows {
+        None
+    } else {
+        let port = free_port().map_err(|e| Failure::new(format!("no free local port: {e}"), None, false))?;
+        command.args(["-L", &format!("127.0.0.1:{port}:127.0.0.1:{REMOTE_PORT}")]);
+        Some(port)
+    };
+    let mut child = command
+        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-        .args(["-L", &format!("127.0.0.1:{port}:127.0.0.1:{REMOTE_PORT}")])
         .args(target.args())
         .arg(script)
         .stdin(Stdio::piped())
@@ -330,6 +324,9 @@ pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Fail
                 Some("notoken") => return Ok(Err("notoken")),
                 Some("failed") => failed = Some(String::new()),
                 Some(rest) => {
+                    if let Some(value) = rest.strip_prefix("port ") {
+                        remote_port = value.parse::<u16>().ok().filter(|p| *p != 0);
+                    }
                     if let Some(token) = rest.strip_prefix("token ") {
                         return Ok(Ok(token.trim().to_string()));
                     }
@@ -347,7 +344,15 @@ pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Fail
     let host = target.host();
     match outcome {
         Ok(Ok(Ok(token))) if !token.is_empty() => {
-            Ok(Tunnel { child, _stdin: stdin, _stdout: stdout, port, token, address, stderr })
+            let (port, windows_forward) = match local_port {
+                Some(port) => (port, None),
+                None => {
+                    let remote = remote_port.ok_or_else(|| Failure::new("Invalid Windows server port", None, false))?;
+                    let link = forward_to(target, "127.0.0.1", remote).await.map_err(|e| Failure::new(e, None, false))?;
+                    (link.port, Some(link))
+                }
+            };
+            Ok(Tunnel { child, windows_forward, _stdin: stdin, _stdout: stdout, port, token, address, stderr })
         }
         Ok(Ok(Ok(_) | Err("notoken"))) => Err(Failure::new(
             format!("Carbon is on {host} but its server has never run there."),
@@ -432,13 +437,16 @@ impl Forward {
 /// Forwards a free local port to `localhost:<remote>` on the server. Ready
 /// once the local end accepts; `ssh` exiting first says why it could not.
 pub async fn forward(target: &Target, remote: u16) -> Result<Forward, String> {
+    // Dev servers can bind ::1 alone. Carbon always binds IPv4 loopback.
+    forward_to(target, "localhost", remote).await
+}
+
+async fn forward_to(target: &Target, host: &str, remote: u16) -> Result<Forward, String> {
     let port = free_port().map_err(|e| format!("no free local port: {e}"))?;
     let mut child = crate::binpath::command(tool("ssh"))
         .args(["-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-        // `localhost` rather than 127.0.0.1: sshd tries every address it
-        // resolves to, and Vite binds `::1` alone on some machines.
-        .args(["-L", &format!("127.0.0.1:{port}:localhost:{remote}")])
+        .args(["-L", &format!("127.0.0.1:{port}:{host}:{remote}")])
         .args(target.args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -715,9 +723,14 @@ pub struct Survey {
 }
 
 /// `(id, name, bin)` of everything `carbon setup --install` takes, in its order.
-fn setup_tools() -> Vec<(&'static str, &'static str, &'static str)> {
+fn setup_tools(windows: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut tools = vec![("git", "git", "git"), ("gh", "GitHub CLI", "gh")];
-    tools.extend(carbon_proto::AGENTS.iter().map(|a| (a.id, a.name, a.bin)));
+    if windows {
+        tools.push(("ffmpeg", "FFmpeg", "ffmpeg"));
+    }
+    tools.extend(carbon_proto::AGENTS.iter()
+        .filter(|a| !windows || a.windows_installer.is_some())
+        .map(|a| (a.id, a.name, a.bin)));
     tools
 }
 
@@ -725,7 +738,7 @@ fn setup_tools() -> Vec<(&'static str, &'static str, &'static str)> {
 /// manager, and whether this login can install git.
 pub async fn survey(target: &Target) -> Result<Survey, Failure> {
     let windows = windows_host(target).await?;
-    let tools: Vec<_> = setup_tools().into_iter().filter(|tool| !windows || tool.0 != "fx").collect();
+    let tools = setup_tools(windows);
     let bins: Vec<_> = tools.iter().map(|t| t.2).collect();
     let managers: Vec<_> = carbon_proto::GIT_INSTALLS.iter().map(|g| g.0).collect();
     let script = if windows {
@@ -739,7 +752,7 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
         managers.join(" "),
     ) };
     let mut said = Vec::new();
-    run_remote(target, &script, windows, Duration::from_secs(30), |line| said.push(line.to_string())).await?;
+    run_remote(target, &script, windows, Stdio::null(), Duration::from_secs(30), |line| said.push(line.to_string())).await?;
     let has = |what: &str| said.iter().any(|l| l == what);
     let found = |bin: &str| has(&format!("found {bin}"));
     let os = said.iter().find_map(|l| l.strip_prefix("os ")).unwrap_or_default().to_string();
@@ -761,30 +774,36 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
 /// install line with its own setup skipped, since there is no terminal for it
 /// to ask in, and `carbon setup --install` with the answers instead. Each line of
 /// output goes to `line`.
-pub async fn install(target: &Target, picks: &[String], line: impl FnMut(&str)) -> Result<(), Failure> {
+pub async fn install(
+    target: &Target,
+    picks: &[String],
+    select_setup: impl FnOnce() -> Option<PathBuf>,
+    mut line: impl FnMut(&str),
+) -> Result<(), Failure> {
     let windows = windows_host(target).await?;
-    let tools: Vec<_> = setup_tools().into_iter().filter(|tool| !windows || tool.0 != "fx").collect();
+    let tools = setup_tools(windows);
     // These reach a shell.
     if let Some(bad) = picks.iter().find(|p| !tools.iter().any(|t| t.0 == p.as_str())) {
         return Err(Failure::new(format!("{bad} is not something Carbon installs"), None, true));
     }
     let install = if picks.is_empty() { String::new() } else { format!(" --install {}", picks.join(",")) };
     let script = if windows {
+        let probe = format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; if (!(Get-Command carbon.exe -ErrorAction SilentlyContinue)) {{ exit 1 }}");
+        if !run_remote(target, &probe, true, Stdio::null(), OPEN, |_| {}).await? {
+            let path = select_setup().ok_or_else(|| Failure::new("No Windows installer selected.", None, false))?;
+            let (file, script) = tokio::task::spawn_blocking(move || windows_upload(path)).await
+                .map_err(|e| Failure::new(e.to_string(), None, false))?
+                .map_err(|e| Failure::new(e.to_string(), None, false))?;
+            line("Sending the Windows installer over SSH…");
+            if !run_remote(target, &script, true, file.into(), INSTALLING, &mut line).await? {
+                return Err(Failure::new(format!("Windows setup failed on {}.", target.host()), None, false));
+            }
+        }
         format!(r#"{WINDOWS_PATH}
-$ErrorActionPreference = 'Stop'
 Write-Output 'CARBON-SSH hello'
-$env:CARBON_UPDATING = '1'
-$s = Invoke-WebRequest -UseBasicParsing 'https://carbonhq.sh/install.ps1'
-$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($s.Content))
-$ErrorActionPreference = 'Continue'
-& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded 2>&1 | ForEach-Object {{ Write-Output $_ }}
-$code = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-if ($code -ne 0) {{ exit $code }}
-{WINDOWS_PATH}
-$carbon = (Get-Command carbon -ErrorAction Stop).Source
-$ErrorActionPreference = 'Continue'
-& $carbon setup{install} 2>&1 | ForEach-Object {{ Write-Output $_ }}
+$carbon = Get-Command carbon.exe -ErrorAction SilentlyContinue
+if (!$carbon) {{ Write-Output 'Could not find carbon.exe after setup.'; exit 1 }}
+& $carbon.Source setup{install} 2>&1 | ForEach-Object {{ Write-Output $_ }}
 exit $LASTEXITCODE
 "#)
     } else { format!(
@@ -793,29 +812,52 @@ exit $LASTEXITCODE
          || {{ echo Could not download {INSTALLER}; exit 1; }}; \
          CARBON_UPDATING=1 sh -c \"$s\" && \"$HOME/.local/bin/carbon\" setup{install}"
     ) };
-    if run_remote(target, &script, windows, INSTALLING, line).await? {
+    if run_remote(target, &script, windows, Stdio::null(), INSTALLING, line).await? {
         Ok(())
     } else {
         Err(Failure::new(format!("The install on {} did not finish.", target.host()), None, false))
     }
 }
 
+fn windows_upload(path: PathBuf) -> std::io::Result<(std::fs::File, String)> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(&path)?;
+    let mut header = [0; 2];
+    file.read_exact(&mut header)?;
+    if !file.metadata()?.is_file() || &header != b"MZ" || !path.file_name().and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("Carbon_") && n.ends_with("_x64-setup.exe")) {
+        return Err(std::io::Error::other("Choose the Carbon x64 Windows setup executable."));
+    }
+    let mut hash = Sha256::new();
+    hash.update(header);
+    let mut buf = [0; 65536];
+    loop {
+        let length = file.read(&mut buf)?;
+        if length == 0 { break; }
+        hash.update(&buf[..length]);
+    }
+    file.rewind()?;
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((file, format!("$expected = '{digest}'; {WINDOWS_INSTALL}")))
+}
+
 /// Runs `script` over a login with no forward and answers whether it exited 0.
 /// The script opens with `CARBON-SSH hello`; what it prints after that goes to
 /// `line`, colour codes stripped. A login that never got that far fails the
 /// way a connect does.
-async fn run_remote(target: &Target, script: &str, windows: bool, limit: Duration, mut line: impl FnMut(&str)) -> Result<bool, Failure> {
+async fn run_remote(target: &Target, script: &str, windows: bool, input: Stdio, limit: Duration, mut line: impl FnMut(&str)) -> Result<bool, Failure> {
     let remote = if windows { powershell_remote(script) } else {
         // Fish also parses these quotes before sh sees the script.
         debug_assert!(!script.contains(['\'', '\\']), "{script}");
         format!("sh -c '{script}'")
     };
     let mut child = crate::binpath::command(tool("ssh"))
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
         .args(target.args())
         .arg(remote)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -947,8 +989,37 @@ mod tests {
         assert!(parse("me@box").unwrap().copy_id().contains("Get-Content"));
     }
 
-    /// The script is single-quoted whole for the reader's login shell, which
-    /// may be fish: a quote ends it early, a backslash means something there.
+    #[test]
+    fn windows_setup_uses_native_tools_and_fits_the_login_shell() {
+        let ids = |windows| setup_tools(windows).into_iter().map(|t| t.0).collect::<Vec<_>>();
+        assert!(ids(true).contains(&"ffmpeg"));
+        assert!(!ids(true).contains(&"fx"));
+        assert!(ids(false).contains(&"fx"));
+        let connect = powershell_remote(&format!("{WINDOWS_PATH}{WINDOWS_SCRIPT}"));
+        assert!(connect.len() < 8100);
+    }
+
+    #[test]
+    fn windows_setup_checksums_and_sends_the_complete_file() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("Carbon_0.0.0_x64-setup.exe");
+        let mut bytes = vec![0x80; 70000];
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(windows_upload(path.clone()).is_err());
+        bytes[..2].copy_from_slice(b"MZ");
+        std::fs::write(&path, &bytes).unwrap();
+        let (mut file, script) = windows_upload(path).unwrap();
+        assert!(script.contains("89c2399bbfa437e14af148c7c064ef990855ed786f9f45e839741595755bbcca"));
+        assert!(powershell_remote(&script).len() < 8100);
+        let mut sent = Vec::new();
+        file.read_to_end(&mut sent).unwrap();
+        drop(file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(sent, bytes);
+    }
+
     #[test]
     fn windows_scripts_preserve_unicode_and_quotes() {
         use base64::Engine;
@@ -961,6 +1032,8 @@ mod tests {
         assert!(!encoded.contains(['\'', '"', ' ', ';']));
     }
 
+    /// The script is single-quoted whole for the reader's login shell, which
+    /// may be fish: a quote ends it early, a backslash means something there.
     #[test]
     fn script_survives_the_outer_quotes() {
         assert!(!SCRIPT.contains('\''));
@@ -1044,7 +1117,7 @@ mod tests {
         let picks: Vec<String> = std::env::var("CARBON_TEST_PICKS")
             .map(|p| p.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
             .unwrap_or_default();
-        install(&target, &picks, |line| println!("| {line}")).await.map_err(|f| f.message).unwrap();
+        install(&target, &picks, || None, |line| println!("| {line}")).await.map_err(|f| f.message).unwrap();
         let tunnel = open(&target, |_| {}).await.map_err(|f| f.message).unwrap();
         assert_eq!(tunnel.token.len(), 64);
     }

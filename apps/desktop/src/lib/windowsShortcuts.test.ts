@@ -11,6 +11,26 @@ afterEach(() => {
 });
 
 describe("Windows navigation and shortcut labels", () => {
+  it.each([true, false])("enables Island shortcuts only in Carbon (desktop %s)", async (desktop) => {
+    vi.stubGlobal("navigator", { platform: "Win32" });
+    if (desktop) vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const invoke = vi.fn();
+    vi.doMock("./transport", () => ({ invoke }));
+    try {
+      const { HAS_ISLAND, ISLAND_KEYS, applyIsland } = await import("./island");
+      expect(HAS_ISLAND).toBe(desktop);
+      await applyIsland({ on: true, key: "option" });
+      if (desktop) {
+        expect(ISLAND_KEYS.map((key) => key.label)).toEqual(["Ctrl", "Alt", "Windows"]);
+        expect(invoke).toHaveBeenCalledWith("configure_island", { key: "option" });
+      } else {
+        expect(invoke).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.doUnmock("./transport");
+    }
+  });
+
   it("matches the Windows Island capture hotkey and rejects unmodified input", async () => {
     vi.stubGlobal("navigator", { platform: "Win32" });
     const { captureCaps, captureFrom, DEFAULT_CAPTURE, encodeCapture } = await import("./islandCapture");

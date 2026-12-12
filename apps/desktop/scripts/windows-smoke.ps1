@@ -60,7 +60,32 @@ function Test-EmbeddedBrowser([string] $sessionId) {
     }
 }
 
-Invoke-InstalledProgram $installer[0].FullName "/S /D=$install"
+function Invoke-SSHScript([string] $Body, [string] $InputFile) {
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Body))
+    $info = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded")
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync()
+        if ($InputFile) {
+            $file = [IO.File]::OpenRead($InputFile)
+            try { $file.CopyTo($process.StandardInput.BaseStream) }
+            finally { $file.Dispose() }
+        }
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(120000)) { throw 'Windows SSH script timed out' }
+        if ($process.ExitCode -ne 0) { throw "Windows SSH script failed ($($process.ExitCode))" }
+        return $output.GetAwaiter().GetResult() -split '\r?\n'
+    } finally { $process.Dispose() }
+}
+
+# Feed setup the same binary stream as a non-interactive SSH login, in an isolated install directory.
+$receiver = Get-Content src-tauri/src/ssh/install-windows.ps1 -Raw
+$receiver = $receiver.Replace("'/S'", "'/S /D=$install'")
+$hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash
+$null = Invoke-SSHScript "`$expected = '$hash'; $receiver" $installer[0].FullName
 try {
     foreach ($file in @('carbon-helper.exe', 'CarbonDesktop.exe', 'bin/carbon.exe', 'bin/carbon-serve.exe')) {
         if (!(Test-Path (Join-Path $install $file))) { throw "Missing $file" }
@@ -86,6 +111,14 @@ process.exit(result.status ?? 1);
     $server = Wait-CarbonServer
     Invoke-InstalledProgram $gui '--background'
     if ((Wait-CarbonServer) -ne $server) { throw 'A second launch replaced the server' }
+    $paths = Get-Content src-tauri/src/ssh/path-windows.ps1 -Raw
+    $connect = Get-Content src-tauri/src/ssh/connect-windows.ps1 -Raw
+    $reply = Invoke-SSHScript "$paths`n$connect" ''
+    $expectedPort = (Get-Content $receipt)[0]
+    $expectedToken = (Get-Content (Join-Path $env:CARBON_HOME 'serve-token') -Raw).Trim()
+    if (!$expectedToken -or $reply -notcontains "CARBON-SSH token $expectedToken" -or $reply -notcontains "CARBON-SSH port $expectedPort") {
+        throw 'SSH handshake did not return this server and token'
+    }
     $env:CARBON_SERVER = "ws://127.0.0.1:$((Get-Content $receipt)[0])"
     $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Carbon CI'
     $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'carbon@example.test'

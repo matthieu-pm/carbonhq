@@ -37,6 +37,21 @@ Carbon, edits that user's PATH and login entry, and opens a desktop window.
 The browser downloads a versioned, hash-checked runtime on first launch.
 Install FFmpeg for recordings with `carbon setup --tools ffmpeg`.
 
+## Connecting to a Windows PC over SSH
+
+Use the destination account's OpenSSH login. If Carbon is missing, choose
+the trusted `Carbon_<version>_x64-setup.exe` from the extracted build artifact.
+Carbon sends it over SSH, compares the SHA-256 digest and runs per-user setup.
+The digest checks transfer integrity. It cannot verify the publisher of an
+unsigned installer. The app forwards the loopback port reported by the running
+server. No public installer URL is required.
+
+The Windows smoke test runs the receiving script and verifies the returned
+port and token. Test the SSH transport between two machines before release,
+including reconnects and interactive agent sign-in.
+
+## Release checks
+
 The original assessment used Carbon 0.33.5 at `4e2f4f0e`. Treat the checks
 below as release criteria. An implementation or a successful build alone
 does not establish parity.

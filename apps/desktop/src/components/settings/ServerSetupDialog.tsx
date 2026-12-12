@@ -147,7 +147,8 @@ export default function ServerSetupDialog({
     connecting?.status === "disconnected" && connecting.fix?.kind !== "install" ? connecting.error : null;
   const shownError = error ?? connectError;
 
-  const linux = step.kind !== "picking" || step.survey.os === "Linux";
+  const windows = step.kind === "picking" && step.survey.os === "Windows_NT";
+  const supported = step.kind !== "picking" || step.survey.os === "Linux" || windows;
   const stillWaiting =
     step.kind === "looking" || step.kind === "installing" || step.kind === "connecting";
   // Closing mid-install would leave a half-set-up server with nothing on screen
@@ -168,20 +169,22 @@ export default function ServerSetupDialog({
           <DialogTitle>
             {step.kind === "signing_in"
               ? `Sign in on ${name}`
-              : linux
+              : supported
                 ? `Install Carbon on ${name}`
                 : `${name} can't run Carbon`}
           </DialogTitle>
           <DialogDescription>
             {step.kind === "signing_in"
               ? "Carbon is running there. Each agent needs its own login on that machine."
-              : step.kind === "picking" && !linux
-                ? `Carbon's server needs Linux, and ${name} runs ${osName(step.survey.os)}.`
-                : `Carbon isn't on ${name} yet. It has to be installed there${extras ? `, along with ${extras}` : ""}.`}
+              : step.kind === "picking" && !supported
+                ? `SSH setup supports Linux and Windows. ${name} runs ${osName(step.survey.os)}.`
+                : windows
+                  ? `Choose a trusted Carbon x64 setup .exe. Carbon will send it over SSH and run it on ${name}${extras ? `, then install ${extras}` : ""}.`
+                  : `Carbon isn't on ${name} yet. It has to be installed there${extras ? `, along with ${extras}` : ""}.`}
           </DialogDescription>
         </DialogHeader>
 
-        {step.kind === "picking" && linux && (
+        {step.kind === "picking" && supported && (
           <div className="flex flex-col">
             <p className="pb-1 text-ui text-muted-foreground">Also install:</p>
             {step.survey.tools.map((tool) => (
@@ -252,7 +255,7 @@ export default function ServerSetupDialog({
 
         <div className="flex items-center justify-end gap-2">
           {step.kind === "signing_in" && <div ref={setSlot} className="mr-auto flex items-center gap-1" />}
-          {step.kind === "picking" && !linux ? (
+          {step.kind === "picking" && !supported ? (
             <Button onClick={onClose} autoFocus>
               Close
             </Button>
@@ -272,7 +275,7 @@ export default function ServerSetupDialog({
                 </Button>
               )}
               {step.kind === "looking" && error && <Button onClick={() => void look()}>Try again</Button>}
-              {step.kind === "picking" && linux && <Button onClick={() => void install()}>Install</Button>}
+              {step.kind === "picking" && supported && <Button onClick={() => void install()}>{windows ? "Choose installer…" : "Install"}</Button>}
               {step.kind === "installing" && unfinished.length > 0 && (
                 <Button variant="ghost" onClick={() => void finish()}>
                   Continue without
