@@ -48,7 +48,13 @@ it("creates a native local session, answers an approval and preserves a failed p
       case "island_prefs": return {};
       case "get_session_by_id": return { ...row, events: [], olderBefore: null };
       case "send_msg": fake.rows = [row]; return { snapshot: { ...row, events: [], olderBefore: null } };
-      case "island_dictation": return args?.cmd === "stop_transcription" ? { kind: "text", value: "Dictated words" } : null;
+      case "island_dictation": {
+        if (args?.cmd !== "stop_transcription") return null;
+        for (const listener of fake.listeners.get("island-error") ?? []) {
+          listener({ server: "local", payload: "Could not attach the annotation." });
+        }
+        return { kind: "text", value: "Dictated words" };
+      }
       default: return null;
     }
   });
@@ -79,8 +85,16 @@ it("creates a native local session, answers an approval and preserves a failed p
   expect(node.textContent).not.toContain("New-Item test.txt");
 
   await act(async () => { (node.querySelector('button[aria-label="Start dictation"]') as HTMLButtonElement).click(); });
+  await act(async () => {
+    for (const listener of fake.listeners.get("island-ink-attachment") ?? []) {
+      listener({ server: "local", payload: "C:\\captures\\annotation.png" });
+    }
+  });
   await act(async () => { (node.querySelector('button[aria-label="Stop dictation"]') as HTMLButtonElement).click(); });
   expect(input.value).toBe("Dictated words");
+  expect(node.textContent).toContain("annotation.png");
+  expect(node.textContent).toContain("Could not attach the annotation.");
+  expect(node.querySelector('button[aria-label="Start dictation"]')).not.toBeNull();
   fake.invoke.mockImplementationOnce(async () => { throw new Error("server disconnected"); });
   await act(async () => { (node.querySelector('button[aria-label="Send message"]') as HTMLButtonElement).click(); });
   expect(input.value).toBe("Dictated words");

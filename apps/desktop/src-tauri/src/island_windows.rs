@@ -27,7 +27,6 @@ static INK_ACTIVE: AtomicBool = AtomicBool::new(false);
 static INK_ARMED: AtomicBool = AtomicBool::new(false);
 static INK_DRAWING: AtomicBool = AtomicBool::new(false);
 static INK_READY: AtomicBool = AtomicBool::new(false);
-static INK_FLUSHED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static INK_SNAPSHOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static PREFS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -391,21 +390,10 @@ pub async fn island_panel(action: String) -> Result<(), String> {
             }
             Ok(())
         }
-        "ink_flushed" => {
-            INK_FLUSHED.notify_one();
-            Ok(())
-        }
         "ink_ready" => {
             INK_READY.store(true, Ordering::Release);
             Ok(())
         }
-        "ink_failed" => app()?
-            .emit_to(
-                "island",
-                "island-error",
-                "The annotation could not be saved. Stop dictation again to retry.",
-            )
-            .map_err(|e| e.to_string()),
         "show" => {
             native::remember_foreground();
             show(true)
@@ -427,6 +415,37 @@ pub async fn island_panel(action: String) -> Result<(), String> {
     }
 }
 
+/// A late reply from an old recording must never complete the next one.
+async fn flush_ink() -> Result<(), String> {
+    use tauri::Listener;
+    let app = app()?;
+    let reply = format!("island-ink-reply-{}", uuid::Uuid::new_v4());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let listener = app.once(reply.clone(), move |event| {
+        let _ = tx.send(serde_json::from_str::<serde_json::Value>(event.payload()));
+    });
+    let result = async {
+        app.emit_to(
+            "island-ink",
+            "island-ink-flush",
+            serde_json::json!({ "reply": reply, "request": null }),
+        )
+        .map_err(|e| e.to_string())?;
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(30), rx)
+            .await
+            .map_err(|_| "The annotation window did not respond.")?
+            .map_err(|_| "The annotation window closed.")?
+            .map_err(|e| e.to_string())?;
+        match answer["error"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(()),
+        }
+    }
+    .await;
+    app.unlisten(listener);
+    result
+}
+
 /// Island owns its recording separately, so a press cannot stop dictation in Carbon's main window.
 #[tauri::command]
 pub async fn island_dictation(
@@ -444,19 +463,26 @@ pub async fn island_dictation(
     ) {
         return Err("unknown Island dictation command".into());
     }
-    if cmd == "stop_transcription" && INK_ACTIVE.load(Ordering::Acquire) {
-        app()?
-            .emit_to("island-ink", "island-ink-flush", ())
-            .map_err(|e| e.to_string())?;
-        tokio::time::timeout(std::time::Duration::from_secs(180), INK_FLUSHED.notified())
-            .await
-            .map_err(|_| "The annotation has not finished saving. Try stopping dictation again.")?;
+    let args = serde_json::json!({ "via": "island", "path": path });
+    let recording = crate::transcription::answer_host(&cmd, &args);
+    let result = if cmd == "stop_transcription" && INK_ACTIVE.load(Ordering::Acquire) {
+        // Close the microphone even if the overlay is blocked or cannot save.
+        let (outcome, saved) = tokio::join!(recording, async {
+            let saved = flush_ink().await;
+            let _ = park_ink();
+            saved
+        });
+        if let Err(error) = saved {
+            let _ = app()?.emit_to(
+                "island",
+                "island-error",
+                format!("Could not attach the annotation. {error}"),
+            );
+        }
+        outcome
+    } else {
+        recording.await
     }
-    let result = crate::transcription::answer_host(
-        &cmd,
-        &serde_json::json!({ "via": "island", "path": path }),
-    )
-    .await
     .ok_or("dictation is unavailable")?;
     if cmd == "start_transcription" && matches!(&result, Ok(value) if value.is_null()) {
         if let Err(error) = show_ink() {
@@ -476,7 +502,7 @@ pub async fn island_dictation(
             }
         }
     }
-    if matches!(cmd.as_str(), "stop_transcription" | "cancel_transcription") && result.is_ok() {
+    if cmd == "cancel_transcription" && result.is_ok() {
         park_ink()?;
     }
     result
@@ -561,7 +587,7 @@ pub async fn island_ink_snapshot() -> Result<CaptureImage, String> {
 /// A live annotation uses the normal attachment inbox while dictation keeps recording.
 #[tauri::command]
 pub async fn island_ink_save(png: String) -> Result<String, String> {
-    save_png(png).await
+    save_png(png, "island-ink-attachment").await
 }
 
 fn capture_image() -> Result<(native::Bounds, CaptureImage), String> {
@@ -650,12 +676,12 @@ pub async fn island_capture_save(png: String) -> Result<String, String> {
     if !CAPTURE_BUSY.load(Ordering::Acquire) {
         return Err("No capture is open".into());
     }
-    let path = save_png(png).await?;
+    let path = save_png(png, "island-attachment").await?;
     cancel_capture()?;
     Ok(path)
 }
 
-async fn save_png(png: String) -> Result<String, String> {
+async fn save_png(png: String, event: &str) -> Result<String, String> {
     if png.len() > 48 * 1024 * 1024 {
         return Err("The capture is too large to attach".into());
     }
@@ -685,7 +711,7 @@ async fn save_png(png: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let path = path.to_string_lossy().into_owned();
     app()?
-        .emit_to("island", "island-attachment", &path)
+        .emit_to("island", event, &path)
         .map_err(|e| e.to_string())?;
     Ok(path)
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, listen } from "@/lib/transport";
+import { invoke, listen, listenLocalRequest } from "@/lib/transport";
 
 type Point = { x: number; y: number };
 type Stroke = { id: string; points: Point[] };
@@ -96,12 +96,7 @@ export default function Ink() {
     };
     const start = listen<Size>("island-ink-start", ({ payload }) => { clear(); setSize(payload); setError(""); });
     const reset = listen("island-ink-clear", clear);
-    const stop = listen("island-ink-flush", () => {
-      void flush().then(() => invoke("island_panel", { action: "ink_flushed" })).catch(err => {
-        setError(String(err));
-        void invoke("island_panel", { action: "ink_failed" });
-      });
-    });
+    const stop = listenLocalRequest("island-ink-flush", flush);
     void Promise.all([start, reset, stop]).then(() => invoke("island_panel", { action: "ink_ready" }));
     return () => { clear(); for (const subscription of [start, reset, stop]) void subscription.then(off => off()); };
   }, []);

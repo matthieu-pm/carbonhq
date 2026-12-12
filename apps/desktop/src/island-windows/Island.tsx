@@ -70,8 +70,7 @@ export default function Island() {
     });
   }
 
-  function addPaths(paths: string[]) {
-    const target = current.current.key;
+  function addPaths(paths: string[], target = current.current.key) {
     setDrafts(saved => {
       const draft = saved[target] ?? EMPTY;
       return { ...saved, [target]: { ...draft, paths: [...new Set([...draft.paths, ...paths])] } };
@@ -96,6 +95,7 @@ export default function Island() {
     });
     on<string>("island-error", setError);
     on<string>("island-attachment", path => addPaths([path]));
+    on<string>("island-ink-attachment", path => addPaths([path], dictationKey.current));
     on<TranscribeOutcome>("island-dictation-text", outcome => actions.current.words(outcome));
     on<string>("island-done", id => {
       setNotice("Session finished");
@@ -194,21 +194,24 @@ export default function Island() {
     setError("");
     try {
       if (!dictating.current) {
+        const target = current.current.key;
         const refusal = await invoke<StartRefusal | null>("island_dictation", { cmd: "start_transcription" });
         if (refusal) {
           setError(refusal.kind === "needsModel" ? "Choose a dictation model in Carbon Settings → Transcription." : microphonePermission);
           return;
         }
-        dictationKey.current = current.current.key;
+        dictationKey.current = target;
         dictating.current = true;
         setRecording(true);
         setAudioPath(null);
       } else {
         setTranscribing(true);
-        const outcome = await invoke<TranscribeOutcome>("island_dictation", { cmd: "stop_transcription" });
-        dictating.current = false;
-        setRecording(false);
-        placeDictation(outcome);
+        try {
+          placeDictation(await invoke<TranscribeOutcome>("island_dictation", { cmd: "stop_transcription" }));
+        } finally {
+          dictating.current = false;
+          setRecording(false);
+        }
       }
     } catch (err) { setError(String(err)); }
     finally { dictationBusy.current = false; setTranscribing(false); }
