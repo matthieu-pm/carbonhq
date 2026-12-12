@@ -311,6 +311,38 @@ mod tests {
         assert!(last.exited);
     }
 
+    /// ConPTY can ask xterm for the cursor position before PowerShell reads input.
+    #[cfg(windows)]
+    async fn wait_for_prompt(owner: Uuid, session: &str, id: Uuid) {
+        let mut bytes = Vec::new();
+        let ready = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let frame = read(owner, session, id, bytes.len() as u64, true).await.unwrap();
+                let previous = bytes.len();
+                bytes.extend(STANDARD.decode(frame.data).unwrap());
+                for window in bytes[previous.saturating_sub(3)..].windows(4) {
+                    if window == b"\x1b[6n" {
+                        write(owner, session, id, "\x1b[1;1R".into()).await.unwrap();
+                    }
+                }
+                if bytes.windows(3).any(|s| s == b"PS ") && bytes.contains(&b'>') {
+                    return true;
+                }
+                if frame.exited { return false; }
+            }
+        }).await;
+        if !matches!(ready, Ok(true)) {
+            close(move |t| t.id == id).await.unwrap();
+            panic!("PowerShell did not reach a prompt ({ready:?}): {:?}", String::from_utf8_lossy(&bytes));
+        }
+    }
+
+    fn transcript(owner: Uuid, session: &str, id: Uuid) -> String {
+        let tab = find(owner, session, id).unwrap();
+        let bytes = tab.output.borrow().bytes.iter().copied().collect::<Vec<_>>();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
     #[tokio::test]
     async fn pty_input_output_resize_and_close_are_scoped_to_the_owner_and_session() {
         let owner = Uuid::new_v4();
@@ -321,6 +353,8 @@ mod tests {
         TABS.lock().unwrap().push(tab);
         assert!(find(Uuid::new_v4(), &session, id).is_err());
         assert!(find(owner, "other", id).is_err());
+        #[cfg(windows)]
+        wait_for_prompt(owner, &session, id).await;
         resize(owner, &session, id, 91, 32).unwrap();
         write(
             owner,
@@ -344,9 +378,10 @@ mod tests {
             }
         })
         .await;
+        let captured = transcript(owner, &session, id);
         close(move |t| t.id == id).await.unwrap();
-        let text = String::from_utf8(output.unwrap()).unwrap();
-        assert!(text.contains("32 91"));
+        let text = String::from_utf8(output.unwrap_or_else(|_| panic!("No response: {captured:?}"))).unwrap();
+        assert!(text.contains("32 91"), "{text:?}");
         assert!(find(owner, &session, id).is_err());
     }
 
@@ -360,6 +395,7 @@ mod tests {
         let receipt = cwd.join(format!("carbon-terminal-{id}.pid"));
         let tab = Tab::spawn(TabInfo { id, number: 1 }, owner, session.clone(), cwd.to_str().unwrap()).unwrap();
         TABS.lock().unwrap().push(tab);
+        wait_for_prompt(owner, &session, id).await;
         let script = format!(
             "$p = Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -Command Start-Sleep 60' -PassThru; Set-Content -Encoding ascii -LiteralPath 'carbon-terminal-{id}.pid' -Value $p.Id\r"
         );
@@ -374,8 +410,9 @@ mod tests {
         }).await;
         let _ = std::fs::remove_file(receipt);
         let running = pid.as_ref().is_ok_and(|pid| crate::local_servers::process_running(*pid));
+        let captured = transcript(owner, &session, id);
         close(move |t| t.id == id).await.unwrap();
-        assert!(running, "The terminal did not start a child: {pid:?}");
+        assert!(running, "The terminal did not start a child: {pid:?} {captured:?}");
         assert!(!crate::local_servers::process_running(pid.unwrap()));
     }
 }
