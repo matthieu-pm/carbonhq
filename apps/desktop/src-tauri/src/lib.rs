@@ -94,6 +94,7 @@ pub mod markdown_export;
 pub mod notifications;
 pub mod orchestration;
 pub(crate) mod peer;
+pub(crate) mod pr_watch;
 pub mod recovery;
 pub mod secrets;
 pub mod drafts;
