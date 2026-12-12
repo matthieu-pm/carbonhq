@@ -10,4 +10,4 @@ $name = 'carbon-x86_64-pc-windows-msvc.zip'
 $archive = Join-Path $dir.FullName $name
 Compress-Archive -LiteralPath $cli,$server -DestinationPath $archive -Force
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -LiteralPath "$archive.sha256" -Value "$hash  $name" -Encoding ascii
+[IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n", [Text.Encoding]::ASCII)

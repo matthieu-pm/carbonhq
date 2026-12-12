@@ -19,6 +19,11 @@ $realTag = "cli-v$version"
 $remote = @{ Downloads = 0; BadHash = $false; Wanted = $realTag }
 $assetName = 'carbon-x86_64-pc-windows-msvc.zip'
 
+$manifest = [IO.File]::ReadAllText((Join-Path $package "$assetName.sha256"))
+if ($manifest -cnotmatch ('^[a-f0-9]{64}  ' + [regex]::Escape($assetName) + '\n\z')) {
+    throw 'The checksum must be readable by shasum on macOS as well as Windows.'
+}
+
 function Invoke-RestMethod([string] $Uri, [switch] $UseBasicParsing) {
     if ($Uri -ne 'https://api.github.com/repos/matthieu-pm/carbonhq/releases?per_page=100') { throw $Uri }
     $files = @(@{ name = $assetName }, @{ name = "$assetName.sha256" })
