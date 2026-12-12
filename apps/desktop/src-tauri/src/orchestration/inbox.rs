@@ -258,7 +258,7 @@ pub(crate) async fn find(id: &str) -> Result<Option<DeliverySummary>> {
 }
 
 /// Read-only status stays available while a harness call is blocked.
-pub(super) async fn status(reference: DeliveryRef, cancel: bool) -> Result<Response> {
+pub(crate) async fn status(reference: DeliveryRef, cancel: bool) -> Result<Response> {
     if !cancel {
         let delivery = find(&reference.message_id)
             .await?

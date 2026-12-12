@@ -37,9 +37,9 @@ The watch stays on across wakes, and after the agent hands the work back to you.
 - the PR merges;
 - the PR closes without merging, with one last wake saying so;
 - the session settles or is deleted;
-- the agent runs `carbon pr unwatch`, which it does only when you ask it to stop;
+- the agent runs `carbon pr unwatch`, which it does only when you ask it to stop. Wakes not yet delivered are withdrawn;
 - five wakes in a row carried only comments, so two bots answering each other cannot loop forever. A failed check, a pass, a conflict or a push resets the count;
-- Carbon could not read the PR eight times in a row, with one last wake saying why.
+- Carbon could not read the PR for over an hour, with one last wake saying why.
 
 ```bash
 carbon pr ls             # this session's watches

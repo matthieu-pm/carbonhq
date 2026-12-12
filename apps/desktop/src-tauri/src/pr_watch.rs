@@ -18,8 +18,8 @@
 //! other cannot loop.
 
 use crate::{
-    events::AgentEventPayload,
-    github::{self, CheckState, Remark, WatchedPr},
+    events::{AgentEventPayload, ToolType},
+    github::{self, CheckState, Remark, WatchedCheck, WatchedPr},
     session::manager,
     store,
 };
@@ -43,8 +43,12 @@ const NO_CHECKS_AFTER: chrono::Duration = chrono::Duration::minutes(15);
 const QUIET_REREAD: chrono::Duration = chrono::Duration::minutes(10);
 /// Comment-only wakes in a row before the watch stops itself.
 pub(crate) const COMMENT_WAKE_LIMIT: u32 = 5;
-/// Failed reads in a row before the watch gives up and says so.
+/// Failed reads in a row, over at least [`FAILING_FOR`], before the watch gives
+/// up and says so. Time as well as count, since a rate-limited hour or a laptop
+/// offline fails every watch on the server at once, and waking them all to poll
+/// `gh` themselves would spend the same budget.
 const READ_FAILURE_LIMIT: u32 = 8;
+const FAILING_FOR: chrono::Duration = chrono::Duration::hours(1);
 const LISTED: usize = 10;
 const SNIPPET: usize = 200;
 
@@ -83,6 +87,8 @@ pub(crate) struct Watch {
     pub in_flight: bool,
     #[serde(default)]
     pub failures: u32,
+    #[serde(default)]
+    pub failing_since: Option<String>,
 }
 
 /// What the agent has already been told, the evaluator's whole state.
@@ -99,7 +105,7 @@ pub(crate) struct Seen {
     /// Set on a head with no checks yet; cleared once one reports or the agent is told.
     #[serde(default)]
     pub checks_awaited_since: Option<String>,
-    /// The newest remark told, to the second, with every id at that second.
+    /// The newest remark's publish time, `""` before any, with every id near it.
     pub remarks_through: String,
     #[serde(default)]
     pub remark_ids: Vec<String>,
@@ -176,6 +182,18 @@ fn failed(state: CheckState) -> bool {
     matches!(state, CheckState::Failure | CheckState::Cancelled)
 }
 
+/// The checks worth judging: a cancelled run beside another of the same name is
+/// a duplicate a concurrency group cancelled, nothing the agent could fix.
+fn live_checks(pr: &WatchedPr) -> Vec<&WatchedCheck> {
+    pr.checks
+        .iter()
+        .filter(|c| {
+            c.state != CheckState::Cancelled
+                || !pr.checks.iter().any(|o| o.name == c.name && o.state != CheckState::Cancelled)
+        })
+        .collect()
+}
+
 /// What changed since `seen`, and what has been told once the agent hears it.
 /// Pure: every read and every clock is the caller's.
 pub(crate) fn evaluate(seen: &Seen, pr: &WatchedPr, now: DateTime<Utc>) -> Report {
@@ -187,8 +205,9 @@ pub(crate) fn evaluate(seen: &Seen, pr: &WatchedPr, now: DateTime<Utc>) -> Repor
         true => (Vec::new(), false, Vec::new()),
         false => (seen.failed_checks.clone(), seen.passed, seen.passed_checks.clone()),
     };
-    if !pr.checks.is_empty() {
-        let failing: Vec<_> = pr.checks.iter().filter(|c| failed(c.state)).collect();
+    let checks = live_checks(pr);
+    if !checks.is_empty() {
+        let failing: Vec<_> = checks.iter().filter(|c| failed(c.state)).collect();
         let newly: Vec<_> = failing
             .iter()
             .filter(|c| !failed_checks.contains(&c.name))
@@ -199,8 +218,8 @@ pub(crate) fn evaluate(seen: &Seen, pr: &WatchedPr, now: DateTime<Utc>) -> Repor
         }
         failed_checks = failing.iter().map(|c| c.name.clone()).collect();
 
-        let required: Vec<_> = pr.checks.iter().filter(|c| c.required).collect();
-        let gate: Vec<_> = if required.is_empty() { pr.checks.iter().collect() } else { required.clone() };
+        let required: Vec<_> = checks.iter().filter(|c| c.required).copied().collect();
+        let gate: Vec<_> = if required.is_empty() { checks.clone() } else { required.clone() };
         let passed_now = gate.iter().all(|c| c.state != CheckState::Pending && !failed(c.state));
         let names: Vec<String> = gate.iter().map(|c| c.name.clone()).collect();
         // A required check can register after the others passed; that is news again.
@@ -222,28 +241,21 @@ pub(crate) fn evaluate(seen: &Seen, pr: &WatchedPr, now: DateTime<Utc>) -> Repor
         }
     }
 
+    let floor = parse(&seen.remarks_through).map(|t| t - REMARK_WINDOW);
     let fresh: Vec<Remark> = pr
         .remarks
         .iter()
         .filter(|r| {
-            let new = r.at > seen.remarks_through
-                || (r.at == seen.remarks_through && !seen.remark_ids.contains(&r.id));
-            new && !r.author.eq_ignore_ascii_case(&pr.viewer)
+            let recent = match (floor, parse(&r.at)) {
+                (None, _) => true,
+                (Some(floor), Some(at)) => at > floor,
+                (Some(_), None) => false,
+            };
+            recent && !seen.remark_ids.contains(&r.id) && !r.author.eq_ignore_ascii_case(&pr.viewer)
         })
         .cloned()
         .collect();
-    let latest = fresh.iter().map(|r| r.at.clone()).max().filter(|at| *at > seen.remarks_through);
-    let (remarks_through, remark_ids) = match latest {
-        Some(at) => {
-            let ids = fresh.iter().filter(|r| r.at == at).map(|r| r.id.clone()).collect();
-            (at, ids)
-        }
-        None => {
-            let mut ids = seen.remark_ids.clone();
-            ids.extend(fresh.iter().map(|r| r.id.clone()));
-            (seen.remarks_through.clone(), ids)
-        }
-    };
+    let (remarks_through, remark_ids) = watermark(&pr.remarks, &seen.remarks_through);
     if !fresh.is_empty() {
         changes.push(Change::Remarks(fresh));
     }
@@ -280,10 +292,31 @@ pub(crate) fn evaluate(seen: &Seen, pr: &WatchedPr, now: DateTime<Utc>) -> Repor
     }
 }
 
+/// Remarks published this close to the watermark are told apart by id: GitHub
+/// stamps to the second, and its own stamps disagree by a second or so.
+const REMARK_WINDOW: chrono::Duration = chrono::Duration::minutes(2);
+
+/// The newest publish time on the PR, never moving back, and every remark id
+/// within [`REMARK_WINDOW`] of it. Everything on the PR counts as told once
+/// evaluated: fresh ones are told now, older ones already were, the viewer's never wake.
+fn watermark(remarks: &[Remark], prior: &str) -> (String, Vec<String>) {
+    let newest = remarks.iter().filter_map(|r| parse(&r.at)).chain(parse(prior)).max();
+    let Some(newest) = newest else { return (prior.to_owned(), Vec::new()) };
+    let ids = remarks
+        .iter()
+        .filter(|r| parse(&r.at).is_some_and(|at| at > newest - REMARK_WINDOW))
+        .map(|r| r.id.clone())
+        .collect();
+    (stamp(newest), ids)
+}
+
 /// What a new watch starts from: everything on the PR now counts as told, so
 /// only what lands after it wakes the agent. The answer to `watch` says what that was.
 pub(crate) fn seed(pr: &WatchedPr, now: DateTime<Utc>) -> Seen {
-    let mut seen = Seen { head_sha: pr.head_sha.clone(), remarks_through: stamp(now), ..Seen::default() };
+    // The watermark comes off GitHub's own stamps, never this server's clock, so
+    // a clock running ahead cannot swallow the first comments.
+    let (remarks_through, remark_ids) = watermark(&pr.remarks, "");
+    let mut seen = Seen { head_sha: pr.head_sha.clone(), remarks_through, remark_ids, ..Seen::default() };
     // Evaluated against an empty past, then the changes are dropped: the agent
     // reads them in the answer instead of a wake.
     let blank = Seen { head_sha: pr.head_sha.clone(), remarks_through: String::new(), ..Seen::default() };
@@ -293,10 +326,6 @@ pub(crate) fn seed(pr: &WatchedPr, now: DateTime<Utc>) -> Seen {
     seen.passed_checks = report.next.passed_checks;
     seen.conflicting = report.next.conflicting;
     seen.checks_awaited_since = pr.checks.is_empty().then(|| stamp(now));
-    if let Some(latest) = pr.remarks.iter().map(|r| r.at.clone()).max().filter(|at| *at >= seen.remarks_through) {
-        seen.remark_ids = pr.remarks.iter().filter(|r| r.at == latest).map(|r| r.id.clone()).collect();
-        seen.remarks_through = latest;
-    }
     seen
 }
 
@@ -405,7 +434,7 @@ fn closed_text(watch: &Watch) -> String {
 
 fn gave_up_text(watch: &Watch, why: &str) -> String {
     format!(
-        "{}\n\nCarbon stopped watching pull request #{}: it could not read it from GitHub {READ_FAILURE_LIMIT} times in a row. The last error was: {why}\nCheck it yourself, and run `carbon pr watch {}` to watch it again.",
+        "{}\n\nCarbon stopped watching pull request #{}: it could not read it from GitHub for over an hour. The last error was: {why}\nCheck it yourself, and run `carbon pr watch {}` to watch it again.",
         header(watch), watch.number, watch.number
     )
 }
@@ -418,9 +447,10 @@ fn started_text(watch: &Watch, pr: &WatchedPr, already: bool) -> String {
     } else {
         format!("Watching pull request #{} ({}).", watch.number, watch.url)
     }];
-    let running = pr.checks.iter().filter(|c| c.state == CheckState::Pending).count();
-    let failing: Vec<_> = pr.checks.iter().filter(|c| failed(c.state)).map(|c| c.name.as_str()).collect();
-    lines.push(match (pr.checks.len(), running, failing.is_empty()) {
+    let checks = live_checks(pr);
+    let running = checks.iter().filter(|c| c.state == CheckState::Pending).count();
+    let failing: Vec<_> = checks.iter().filter(|c| failed(c.state)).map(|c| c.name.as_str()).collect();
+    lines.push(match (checks.len(), running, failing.is_empty()) {
         (0, _, _) => "Checks: none have reported yet.".into(),
         (n, 0, true) => format!("Checks: all {n} passed."),
         (n, r, true) => format!("Checks: {r} of {n} still running, none failed."),
@@ -463,13 +493,19 @@ pub(crate) async fn request(request: PrRequest) -> Result<Response> {
         PrRequest::Watch { session_id, number } => watch(&session_id, number).await,
         PrRequest::Unwatch { session_id, number } => {
             verify(&session_id).await?;
-            let (gone, left) = edit(|watches| {
-                let before = watches.len();
-                watches.retain(|w| w.session_id != session_id || number.is_some_and(|n| n != w.number));
+            let (removed, left) = edit(|watches| {
+                let (removed, kept): (Vec<Watch>, Vec<Watch>) = std::mem::take(watches)
+                    .into_iter()
+                    .partition(|w| w.session_id == session_id && number.is_none_or(|n| n == w.number));
+                *watches = kept;
                 let left: Vec<Watch> = watches.iter().filter(|w| w.session_id == session_id).cloned().collect();
-                (before - watches.len(), left)
+                (removed, left)
             })
             .await?;
+            for watch in &removed {
+                cancel_wakes(watch).await;
+            }
+            let gone = removed.len();
             let text = match (gone, number) {
                 (0, Some(n)) => format!("This session was not watching pull request #{n}."),
                 (0, None) => "This session was not watching any pull request.".into(),
@@ -490,6 +526,18 @@ pub(crate) async fn request(request: PrRequest) -> Result<Response> {
             };
             Ok(answer(text, &mine))
         }
+    }
+}
+
+/// Withdraws every wake of `watch` the inbox holds and has not yet submitted, so
+/// a stopped watch opens no turn saying it is still on. One already submitted stays.
+async fn cancel_wakes(watch: &Watch) {
+    for n in 1..=watch.wakes {
+        let reference = carbon_proto::DeliveryRef {
+            session_id: watch.session_id.clone(),
+            message_id: format!("pr-watch-{}-{n}", watch.id),
+        };
+        let _ = crate::orchestration::inbox::status(reference, true).await;
     }
 }
 
@@ -551,6 +599,7 @@ async fn watch(session_id: &str, number: Option<u64>) -> Result<Response> {
         read_at: Some(stamp(now)),
         in_flight: in_flight(&pr),
         failures: 0,
+        failing_since: None,
     };
     let (watch, already, mine) = edit(|watches| {
         let existing = watches
@@ -598,7 +647,7 @@ async fn open_watch_call(session_id: &str) -> Option<bool> {
     for line in tail.lines() {
         let Ok(event) = serde_json::from_str::<crate::events::AgentEvent>(line) else { continue };
         match event.payload {
-            AgentEventPayload::ToolCallStarted { call_id, input, .. } => {
+            AgentEventPayload::ToolCallStarted { call_id, input, tool_type: ToolType::Shell, .. } => {
                 let text = input.to_string();
                 if text.contains("carbon") && text.contains("pr watch") {
                     open.push((call_id, event.subagent.is_some()));
@@ -671,8 +720,10 @@ async fn sweep(every: Duration) -> Result<()> {
     let now = Utc::now();
     let mut outcomes: Vec<(String, Outcome)> = Vec::new();
     let mut by_repo: HashMap<String, Vec<Watch>> = HashMap::new();
-    for watch in watches.into_iter().filter(|w| w.pending.is_none()) {
+    for watch in watches {
         match store::get_session_index_item(&watch.session_id).await {
+            // A wake not yet accepted is retried first; reading again would overwrite it.
+            Ok(Some(item)) if !item.archived && watch.pending.is_some() => {}
             Ok(Some(item)) if !item.archived => by_repo.entry(watch.repo.clone()).or_default().push(watch),
             Ok(_) => outcomes.push((watch.id.clone(), Outcome::End)),
             Err(error) => eprintln!("[pr watch] could not read session {}: {error:#}", watch.session_id),
@@ -681,7 +732,17 @@ async fn sweep(every: Duration) -> Result<()> {
     for (_, group) in by_repo {
         // Fresh enough when it is younger than a sweep: the sidebar's poll then
         // answers for every watch on this repo.
-        let marks = github::shared_marks(&group[0].cwd, every).await;
+        // Any checkout of the repo answers for all of it, so one removed worktree
+        // cannot fail every watch beside it.
+        let mut marks = Err("no checkout to read from".to_owned());
+        let mut cwds: Vec<&str> = group.iter().map(|w| w.cwd.as_str()).collect();
+        cwds.dedup();
+        for cwd in cwds {
+            marks = github::shared_marks(cwd, every).await;
+            if marks.is_ok() {
+                break;
+            }
+        }
         let mut details: HashMap<u64, Result<WatchedPr, String>> = HashMap::new();
         for watch in group {
             let outcome = match &marks {
@@ -710,7 +771,7 @@ async fn sweep(every: Duration) -> Result<()> {
             outcomes.push((watch.id.clone(), outcome));
         }
     }
-    apply(outcomes).await?;
+    apply(outcomes, now).await?;
     deliver_pending().await
 }
 
@@ -757,7 +818,7 @@ fn judge(watch: &Watch, pr: &WatchedPr, print: Option<String>, now: DateTime<Utc
 
 /// Writes every outcome under the lock, against the list as it is now: a watch
 /// stopped or replaced while GitHub was being asked stays stopped.
-async fn apply(outcomes: Vec<(String, Outcome)>) -> Result<()> {
+async fn apply(outcomes: Vec<(String, Outcome)>, now: DateTime<Utc>) -> Result<()> {
     if outcomes.is_empty() {
         return Ok(());
     }
@@ -773,6 +834,7 @@ async fn apply(outcomes: Vec<(String, Outcome)>) -> Result<()> {
                     watch.seen = seen;
                     watch.fingerprint = fingerprint;
                     watch.failures = 0;
+                    watch.failing_since = None;
                     if let Some((at, in_flight)) = read {
                         watch.read_at = Some(at);
                         watch.in_flight = in_flight;
@@ -782,6 +844,7 @@ async fn apply(outcomes: Vec<(String, Outcome)>) -> Result<()> {
                     watch.seen = seen;
                     watch.fingerprint = fingerprint;
                     watch.failures = 0;
+                    watch.failing_since = None;
                     (watch.read_at, watch.in_flight) = (Some(read.0), read.1);
                     watch.wakes += 1;
                     watch.pending = Some(PendingWake { id: format!("pr-watch-{}-{}", watch.id, watch.wakes), prompt });
@@ -789,8 +852,10 @@ async fn apply(outcomes: Vec<(String, Outcome)>) -> Result<()> {
                 }
                 Outcome::Failed(why) => {
                     watch.failures += 1;
+                    let since = watch.failing_since.get_or_insert_with(|| stamp(now)).clone();
                     eprintln!("[pr watch] #{} in {}: {why}", watch.number, watch.repo);
-                    if watch.failures >= READ_FAILURE_LIMIT {
+                    let long = parse(&since).is_some_and(|since| now - since >= FAILING_FOR);
+                    if watch.failures >= READ_FAILURE_LIMIT && long {
                         watch.wakes += 1;
                         watch.pending = Some(PendingWake {
                             id: format!("pr-watch-{}-{}", watch.id, watch.wakes),
@@ -831,16 +896,23 @@ async fn deliver_pending() -> Result<()> {
             }
         };
         if delivered.is_ok() || gone {
-            edit(|watches| {
-                if let Some(index) = watches.iter().position(|w| w.id == id) {
+            let stopped = edit(|watches| match watches.iter().position(|w| w.id == id) {
+                Some(index) => {
                     if gone || watches[index].ending {
                         watches.remove(index);
                     } else {
                         watches[index].pending = None;
                     }
+                    false
                 }
+                None => true,
             })
             .await?;
+            // Unwatched while the inbox was being asked: take the wake back.
+            if stopped && delivered.is_ok() {
+                let reference = carbon_proto::DeliveryRef { session_id: session_id.clone(), message_id: wake.id.clone() };
+                let _ = crate::orchestration::inbox::status(reference, true).await;
+            }
         }
     }
     Ok(())
@@ -849,7 +921,6 @@ async fn deliver_pending() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::WatchedCheck;
 
     fn at(minute: i64) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-12-12T10:00:00Z").unwrap().with_timezone(&Utc) + chrono::Duration::minutes(minute)
@@ -971,6 +1042,36 @@ mod tests {
     }
 
     #[test]
+    fn a_review_published_a_second_behind_the_watermark_still_wakes() {
+        let seen = seed(&pr("a", vec![], vec![], "MERGEABLE"), at(0));
+        assert_eq!(seen.remarks_through, "", "no remark yet, so no clock of ours to trust");
+        let mut bot = remark("bot", "bot", 5);
+        bot.at = "2026-12-12T10:05:10Z".into();
+        let first = evaluate(&seen, &pr("a", vec![], vec![bot.clone()], "MERGEABLE"), at(6));
+        assert_eq!(first.next.remarks_through, "2026-12-12T10:05:10Z");
+        // Published at 10:05:09 by GitHub's stamp, read only on the next sweep.
+        let mut review = remark("review", "alice", 5);
+        review.at = "2026-12-12T10:05:09Z".into();
+        let late = evaluate(&first.next, &pr("a", vec![], vec![bot, review], "MERGEABLE"), at(8));
+        assert!(matches!(&late.changes[..], [Change::Remarks(r)] if r.len() == 1 && r[0].id == "review"));
+        assert_eq!(late.next.remarks_through, "2026-12-12T10:05:10Z");
+    }
+
+    #[test]
+    fn a_cancelled_duplicate_beside_a_passing_run_is_not_a_failure() {
+        let seen = seed(&pr("a", vec![check("build", CheckState::Pending, false)], vec![], "MERGEABLE"), at(0));
+        let both = pr(
+            "a",
+            vec![check("build", CheckState::Cancelled, false), check("build", CheckState::Success, false)],
+            vec![],
+            "MERGEABLE",
+        );
+        assert_eq!(evaluate(&seen, &both, at(2)).changes, [Change::ChecksPassed { count: 1, required: false }]);
+        let alone = pr("a", vec![check("build", CheckState::Cancelled, false)], vec![], "MERGEABLE");
+        assert_eq!(kinds(&evaluate(&seen, &alone, at(2))), ["failed"]);
+    }
+
+    #[test]
     fn a_conflict_wakes_once_and_unknown_keeps_it() {
         let seen = seed(&pr("a", vec![], vec![], "MERGEABLE"), at(0));
         let conflict = evaluate(&seen, &pr("a", vec![], vec![], "CONFLICTING"), at(1));
@@ -1032,6 +1133,7 @@ mod tests {
             read_at: None,
             in_flight: false,
             failures: 0,
+            failing_since: None,
         }
     }
 

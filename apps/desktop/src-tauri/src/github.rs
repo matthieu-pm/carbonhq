@@ -1286,7 +1286,10 @@ pub async fn mark_pr_ready(cwd: String, number: u64) -> Result<(), String> {
 /// One pull request as a watch reads it: the tip's checks with which are
 /// required, every remark it can wake on, and who `gh` runs as.
 ///
-/// By number, not branch, since a watch names its PR. `last:` on every remark
+/// By number, not branch, since a watch names its PR. Every remark is stamped
+/// `publishedAt`, never `createdAt`: an inline comment's `createdAt` is when its
+/// review was drafted, so a review submitted after a later comment would sit
+/// behind the watermark and never wake anyone. `last:` on every remark
 /// connection because only new ones matter; a burst of more than thirty in one
 /// sweep loses the oldest, which the wake would have cut to ten anyway.
 /// `isRequired` needs the PR's number, which is why the panel's query, keyed on
@@ -1297,9 +1300,9 @@ query($owner:String!,$repo:String!,$number:Int!){
  repository(owner:$owner,name:$repo){
   pullRequest(number:$number){
    number url state baseRefName headRefOid mergeable updatedAt
-   comments(last:30){nodes{id author{login} body createdAt url}}
-   reviews(last:30){nodes{id author{login} body state submittedAt url}}
-   reviewThreads(last:30){nodes{path comments(last:20){nodes{id author{login} body createdAt url}}}}
+   comments(last:30){nodes{id author{login} body publishedAt url}}
+   reviews(last:30){nodes{id author{login} body state publishedAt url}}
+   reviewThreads(last:30){nodes{path comments(last:20){nodes{id author{login} body publishedAt url}}}}
    commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){nodes{
     __typename
     ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}
@@ -1385,8 +1388,7 @@ struct RawWatchedPr {
     commits: Option<Nodes<RawCommitNode>>,
 }
 
-/// Comments and reviews in one shape: a review stamps `submittedAt` and a
-/// `state`, a comment `createdAt`.
+/// Comments and reviews in one shape; only a review carries a `state`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawRemark {
@@ -1395,8 +1397,8 @@ struct RawRemark {
     author: Option<RawAuthor>,
     #[serde(default, deserialize_with = "null_as_default")]
     body: String,
-    created_at: Option<String>,
-    submitted_at: Option<String>,
+    /// Null until published: a draft in a pending review.
+    published_at: Option<String>,
     state: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     url: String,
@@ -1467,7 +1469,7 @@ fn read_watched(out: &str) -> Result<WatchedPr, String> {
 /// A pending review is the viewer's own unsubmitted draft, and a bodyless
 /// `COMMENTED` review only wraps inline comments that are remarks of their own.
 fn remark(raw: RawRemark, path: Option<String>, review: bool) -> Option<Remark> {
-    let at = if review { raw.submitted_at? } else { raw.created_at? };
+    let at = raw.published_at?;
     let review_state = if review {
         let state = raw.state.unwrap_or_default();
         match state.as_str() {
@@ -1511,11 +1513,11 @@ mod tests {
           "number":7,"url":"u","state":"OPEN","baseRefName":"main","headRefOid":"abc","mergeable":null,
           "comments":{"nodes":[]},
           "reviews":{"nodes":[
-            {"id":"r1","author":{"login":"a"},"body":"","state":"APPROVED","submittedAt":"2026-01-01T00:00:01Z","url":"r1"},
-            {"id":"r2","author":{"login":"a"},"body":"","state":"COMMENTED","submittedAt":"2026-01-01T00:00:02Z","url":"r2"},
-            {"id":"r3","author":{"login":"me"},"body":"draft","state":"PENDING","submittedAt":null,"url":"r3"}]},
+            {"id":"r1","author":{"login":"a"},"body":"","state":"APPROVED","publishedAt":"2026-01-01T00:00:01Z","url":"r1"},
+            {"id":"r2","author":{"login":"a"},"body":"","state":"COMMENTED","publishedAt":"2026-01-01T00:00:02Z","url":"r2"},
+            {"id":"r3","author":{"login":"me"},"body":"draft","state":"PENDING","publishedAt":null,"url":"r3"}]},
           "reviewThreads":{"nodes":[{"path":"src/x.rs","comments":{"nodes":[
-            {"id":"c1","author":{"login":"a"},"body":"nit","createdAt":"2026-01-01T00:00:02Z","url":"c1"}]}}]},
+            {"id":"c1","author":{"login":"a"},"body":"nit","publishedAt":"2026-01-01T00:00:02Z","url":"c1"}]}}]},
           "commits":{"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[
             {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"d","isRequired":true},
             {"__typename":"StatusContext","context":"lint","state":"SUCCESS","targetUrl":null,"isRequired":false}]}}}}]}
@@ -1677,7 +1679,7 @@ mod tests {
               {"id":"R1","author":{"login":"bot"},"body":"looks fine",
                "state":"COMMENTED","submittedAt":"2026-01-01T00:00:00Z"},
               {"id":"R2","author":{"login":"me"},"body":"",
-               "state":"PENDING","submittedAt":null}]},
+               "state":"PENDING","publishedAt":null}]},
             "reviewThreads":{"nodes":[
             {"isResolved":false,"path":"src/main.rs","line":4,"comments":{"nodes":[
               {"author":{"login":"me"},"body":"draft note","createdAt":"2026-01-01T00:05:00Z",
@@ -1698,7 +1700,7 @@ mod tests {
               {"id":"R1","author":{"login":"bot"},"body":"",
                "state":"COMMENTED","submittedAt":"2026-01-01T00:00:00Z"},
               {"id":"R2","author":{"login":"me"},"body":"",
-               "state":"PENDING","submittedAt":null}]},
+               "state":"PENDING","publishedAt":null}]},
             "reviewThreads":{"nodes":[
             {"isResolved":false,"path":"src/main.rs","line":4,"comments":{"nodes":[
               {"author":{"login":"bot"},"body":"this leaks","createdAt":"2026-01-01T00:00:00Z",
