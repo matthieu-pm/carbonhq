@@ -4248,6 +4248,11 @@ async fn ingest_event(ctx: &Ingest<'_>, mut agent_event: AgentEvent, app: &Sink,
     .await;
 }
 
+/// Undo the optimistic index write without reverting settings the child already accepted.
+async fn restore_live_controls(s: &Session) -> Result<()> {
+    touch_session_index_item(&s.id, s.model.clone(), s.effort, s.permission_mode, s.fast).await
+}
+
 /// Puts a running child on the composer's settings, where its harness takes
 /// them without a respawn. Shared by the idle send, a prompt arriving for a
 /// turn that ends under it, and a mid-turn send on a harness verified to take
@@ -4278,24 +4283,7 @@ async fn apply_live_controls(
         match model_spec {
             Some(spec) => {
                 if let Err(err) = s.set_model(spec, app).await {
-                    // The send still fails — the reader asked for a
-                    // model they are not getting, and their prompt is
-                    // better kept in the composer than run on another
-                    // one. What must not survive it is `send_msg`'s
-                    // optimistic index touch: fx moves the provider ahead of
-                    // a cross-provider model, so a refusal can leave the child
-                    // on a model neither side picked. `set_model` has already
-                    // adopted what fx answered, and every field written back
-                    // is the session's own, since this returns before the
-                    // effort, stance and fast arms run.
-                    touch_session_index_item(
-                        session_id,
-                        s.model.clone(),
-                        s.effort,
-                        s.permission_mode,
-                        s.fast,
-                    )
-                    .await?;
+                    restore_live_controls(s).await?;
                     return Err(err);
                 }
             }
@@ -4312,7 +4300,10 @@ async fn apply_live_controls(
         // `-32602` where it reached them at all, with the index and the
         // picker both left naming a level the session was not on.
         if let Err(err) = s.set_effort(effort, app).await {
-            if matches!(s.harness, Harness::Vibe | Harness::Acp(_)) { return Err(err); }
+            if matches!(s.harness, Harness::Vibe | Harness::Acp(_)) {
+                restore_live_controls(s).await?;
+                return Err(err);
+            }
             report_session_error(
                 session_id,
                 s.harness,
@@ -4337,7 +4328,10 @@ async fn apply_live_controls(
         }
     }
     if live.stance.applies(during_turn) && caps.applies_permission_in_place && s.permission_mode != permission_mode {
-        s.set_permission_mode(permission_mode, app).await?;
+        if let Err(err) = s.set_permission_mode(permission_mode, app).await {
+            restore_live_controls(s).await?;
+            return Err(err);
+        }
     }
     if live.fast.applies(during_turn) && caps.fast_mode == FastMode::InPlace && s.fast != fast {
         if let Err(err) = s.set_fast(fast).await {

@@ -297,6 +297,15 @@ pub async fn init(
             crate::local_servers::kill_descendants(root).await;
         }
         let _ = child.kill().await;
+        if harness == Harness::Vibe {
+            let (model, effort) =
+                crate::harness::vibe::confirmed_settings(&session.options.lock().unwrap());
+            // A failed startup leaves no live child to enforce the requested stance on retry.
+            crate::store::touch_session_index_item(
+                session_id, model, effort, ApprovalPolicy::Manual, false,
+            ).await?;
+            bail!("Vibe could not apply your selection. Your prompt was not sent. {error:#}");
+        }
         return Err(error.context("Your selection could not be applied. Your prompt was not sent"));
     }
     PENDING_OPTIONS.lock().unwrap().remove(session_id);

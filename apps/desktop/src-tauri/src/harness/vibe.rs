@@ -25,6 +25,22 @@ pub fn mode(policy: ApprovalPolicy) -> &'static str {
     }
 }
 
+/// Keep the settings Vibe acknowledged before a later choice failed.
+pub(super) fn confirmed_settings(options: &SessionOptions) -> (ModelId, Option<Effort>) {
+    let model = options
+        .model
+        .as_ref()
+        .and_then(|s| s.current.clone())
+        .map(ModelId::new)
+        .unwrap_or_default();
+    let effort = options
+        .effort
+        .as_ref()
+        .and_then(|s| s.current.as_deref())
+        .and_then(Effort::from_arg);
+    (model, effort)
+}
+
 /// A manual refresh after setup should pick up newly available models.
 pub fn forget() {
     MODELS.forget();
@@ -206,6 +222,10 @@ mod tests {
             .unwrap();
         let reply: Value = serde_json::from_str(line.strip_prefix("<< ").unwrap()).unwrap();
         let result = &reply["result"];
+        assert_eq!(
+            confirmed_settings(&SessionOptions::of(result)),
+            (ModelId::new("test"), Some(Effort::High))
+        );
         let models = catalog(result);
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].arg, "test");
