@@ -8,7 +8,7 @@ use crate::{
 };
 use std::collections::HashMap;
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 
 /// `anyhow::bail!` for a function returning [`Fail`]: `bail!` returns the bare
 /// `anyhow::Error`, which does not coerce, where `?` would have converted it.
@@ -961,15 +961,7 @@ pub fn run() {
         .manage(quit::PendingQuit::default())
         .manage(transcription::TranscriptionState::default())
         .menu(quit::menu)
-        .on_menu_event(|app, event| {
-            if event.id() == quit::QUIT_ID {
-                quit::request(app);
-            } else if event.id() == updater::CHECK_UPDATE_ID {
-                if let Err(e) = app.emit(updater::CHECK_UPDATE_REQUESTED, ()) {
-                    eprintln!("[check update emit err] {e}");
-                }
-            }
-        })
+        .on_menu_event(quit::on_menu_event)
         .on_window_event(|window, event| {
             // The dialog answers with `confirm_quit`, which exits outright — so
             // this arm never has to let a close through.

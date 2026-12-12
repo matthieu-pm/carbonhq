@@ -14,11 +14,13 @@
 use std::sync::Mutex;
 
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     AppHandle, Emitter, Manager, Runtime,
 };
 
 pub const QUIT_ID: &str = "quit";
+#[cfg(target_os = "macos")]
+pub const ABOUT_ID: &str = "about-carbon";
 
 /// Whether a quit is on screen unanswered. It is the escape hatch as much as
 /// the bookkeeping: with every exit route intercepted, a frontend that never
@@ -39,14 +41,11 @@ pub const QUIT_REQUESTED: &str = "quit_requested";
 fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     use objc2::{
         ffi::class_addMethod,
-        msg_send,
         runtime::{AnyClass, AnyObject, Imp, Sel},
-        sel, ClassType, MainThreadMarker,
+        sel, MainThreadMarker,
     };
     use objc2_app_kit::NSApplication;
-    use objc2_foundation::{NSDictionary, NSString};
 
-    const ABOUT_ID: &str = "about-carbon";
     extern "C-unwind" fn ignore(_: &NSApplication, _: Sel, _: *const AnyObject) {}
 
     let mtm = MainThreadMarker::new().expect("macOS menus are built on the main thread");
@@ -65,18 +64,31 @@ fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
         }
     }
 
-    app.on_menu_event(|_, event| {
-        if event.id() != ABOUT_ID {
-            return;
+    MenuItem::with_id(app, ABOUT_ID, "About Carbon", true, None::<&str>)
+}
+
+/// Route native menu selections through the same handlers in Carbon and the menu check.
+pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    if event.id() == QUIT_ID {
+        request(app);
+    } else if event.id() == crate::updater::CHECK_UPDATE_ID {
+        if let Err(e) = app.emit(crate::updater::CHECK_UPDATE_REQUESTED, ()) {
+            eprintln!("[check update emit err] {e}");
         }
+    }
+    #[cfg(target_os = "macos")]
+    if event.id() == ABOUT_ID {
+        use objc2::{msg_send, runtime::AnyObject, ClassType, MainThreadMarker};
+        use objc2_app_kit::NSApplication;
+        use objc2_foundation::{NSDictionary, NSString};
+
         let mtm = MainThreadMarker::new().expect("menu events run on the main thread");
         let app = NSApplication::sharedApplication(mtm);
         let options = NSDictionary::<NSString, AnyObject>::new();
         let _: () = unsafe {
             msg_send![super(&*app, NSApplication::class()), orderFrontStandardAboutPanelWithOptions: &*options]
         };
-    });
-    MenuItem::with_id(app, ABOUT_ID, "About Carbon", true, None::<&str>)
+    }
 }
 
 /// Quit is a custom item so ⌘Q arrives as a menu event instead of terminating
