@@ -1,3 +1,4 @@
+import { IS_MAC } from "@/lib/platform";
 import { useEffect, useRef, type ReactNode } from "react";
 import { CornerDownLeft } from "lucide-react";
 
@@ -202,7 +203,7 @@ export default function PickerMenu<T>({
       </KbdGroup>
       {keepOpenHint && (
         <KbdGroup>
-          <Kbd>⌘</Kbd>
+          <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>
           <Kbd>
             <CornerDownLeft strokeWidth={2} />
           </Kbd>

@@ -5,9 +5,9 @@ sidebar:
   order: 1
 ---
 
-Carbon is a Mac app. It runs the coding agent CLIs you install yourself, so setting it up is two things: the app, and at least one agent.
+Carbon has a macOS desktop app. Linux desktop downloads appear only when signed release assets are published. Check the [download page](https://carbonhq.sh/download) for availability. It runs the coding agent CLIs you install yourself, so install the app and at least one agent.
 
-## Requirements
+## macOS requirements
 
 - macOS 11 or later.
 - Apple silicon or Intel. There is one universal download for both.
@@ -15,11 +15,11 @@ Carbon is a Mac app. It runs the coding agent CLIs you install yourself, so sett
 - git, for branches and worktrees. A folder that is not a git repository still works, without those two.
 - Optional: the GitHub CLI (`gh`), signed in. Carbon uses it to list your repositories when you attach a project, and for the pull request tab.
 
-## Download and install
+## Install on macOS
 
 <Steps>
   <Step title="Download">
-    On [carbonhq.sh](https://carbonhq.sh), click **Download for macOS**. You get a universal `.dmg` for Apple silicon and Intel.
+    On the [download page](https://carbonhq.sh/download), select **macOS** and click **Download for macOS**. You get a universal `.dmg` for Apple silicon and Intel.
   </Step>
   <Step title="Install">
     Open the dmg and drag Carbon into Applications. Eject the disk image after copying.
@@ -30,6 +30,47 @@ Carbon is a Mac app. It runs the coding agent CLIs you install yourself, so sett
     If macOS blocks a build you downloaded from Carbon's site, see [macOS blocks Carbon](/reference/troubleshooting#macos-blocks-carbon). Signing and notarization depend on the build; do not assume a beta has passed Apple's notarization.
   </Step>
 </Steps>
+
+## Install on Linux
+
+Select **Linux** on the [download page](https://carbonhq.sh/download). It lists Intel / AMD (`x86_64`) and ARM64 (`aarch64`) separately. Run `uname -m` in a terminal to check your architecture.
+
+A download link appears only when the stable release manifest names a signed package and GitHub lists both that package and its matching signature. If the page says **no signed release available**, there is no desktop installer to download for that architecture. Do not substitute a guessed release URL. The [Linux server](/server) is a separate, headless install.
+
+Choose the package for your distribution when a signed download is available:
+
+- **Debian / Ubuntu (`.deb`):** install the downloaded file with `sudo apt install ./<downloaded-file>.deb` from its folder. Apt resolves declared package dependencies.
+- **Fedora / RPM (`.rpm`):** install the downloaded file with `sudo dnf install ./<downloaded-file>.rpm` from its folder.
+- **AppImage:** follow the steps below. AppImages still need the host runtime libraries and desktop tools listed below.
+
+For an AppImage:
+
+1. Download the file for your architecture and keep it in a permanent folder.
+2. In your file manager, allow the file to run as a program. You can also run `chmod +x` followed by the downloaded file's path in a terminal.
+3. Open the AppImage from your desktop session. You need a graphical Linux desktop and the same agent CLIs and git described below.
+
+The release pipeline checks a signature for each package before publishing it. The download page checks publication and a matching signature; it does not independently verify the package's bytes in your browser.
+
+### Linux runtime dependencies
+
+Run Carbon in a graphical desktop session. The current Linux desktop needs **X11**, or **Xwayland** within a Wayland session. Embedded Chromium also needs permission to create user namespaces. If your distribution restricts them, check its policy for the Carbon browser helper.
+
+Install these through your distribution's package manager. Package names vary by distribution:
+
+- **GTK 3** and **WebKitGTK 4.1** runtime libraries for the desktop shell.
+- **Python 3**, **PyGObject** (`python3-gi`), **GI Cairo bindings** (`python3-gi-cairo`) and **python3-websocket** for the Linux desktop integration.
+- **fontconfig** for font discovery.
+- **xclip** on X11, or **wl-clipboard** on Wayland, for clipboard integration.
+- **scrot** for X11 screenshots. On Wayland, use a desktop screenshot portal or **grim** and **slurp**.
+- **pactl** from **pulseaudio-utils** for muting speakers during dictation.
+- **ffmpeg** for media capture and processing.
+- For an AppImage, your distribution's **FUSE 2** compatibility library if launching reports a missing `libfuse.so.2`.
+
+Debian package names such as `python3-gi-cairo` and `python3-websocket` may have different equivalents on RPM distributions. A package installing successfully does not confirm that every desktop helper is installed. Start the app from a terminal if it fails to open, and check its error output for missing libraries or tools.
+
+On X11, hold Shift and draw during dictation to insert an annotated screenshot between spoken phrases. On Wayland, use Capture to annotate a still. If your desktop doesn’t offer a shortcut picker, bind `/usr/bin/python3 ~/.carbon/island-linux.py --toggle` and `/usr/bin/python3 ~/.carbon/island-linux.py --capture` after launching Carbon and enabling Island. Settings shows the commands for your Carbon home.
+
+If Chromium waits on first launch, check for a desktop keyring prompt. If no compatible installer is available, use the [server setup](/server) from an existing Carbon client.
 
 ## Install an agent
 
@@ -91,5 +132,5 @@ If Terminal cannot find it, try `~/.local/bin/carbon --help` and put `~/.local/b
 
 ## Limits
 
-- Mac only. Carbon can also run on a Linux server that you drive from the Mac app: see [Connect a server](/server).
+- Linux desktop availability depends on published signed packages for your architecture. Headless Linux servers use a separate install: see [Connect a server](/server).
 - Carbon does not install an agent or sign you in to one. Each agent uses its own login, subscription or key.

@@ -2,10 +2,8 @@ use cef::*;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use tauri::{Emitter, Manager};
@@ -422,7 +420,6 @@ impl Destination {
                 "Chromium returned an unexpected download path.",
             ));
         }
-        let from = CString::new(self.staged.as_os_str().as_bytes())?;
         let mut path = self.path.clone();
         let mut stem = self
             .path
@@ -435,11 +432,11 @@ impl Destination {
             .and_then(|extension| extension.to_str());
         let mut copy = 0_u64;
         loop {
-            let to = CString::new(path.as_os_str().as_bytes())?;
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
-                return Ok(path);
-            }
-            let error = io::Error::last_os_error();
+            use rustix::fs::{renameat_with, RenameFlags, CWD};
+            let error = match renameat_with(CWD, &self.staged, CWD, &path, RenameFlags::NOREPLACE) {
+                Ok(()) => return Ok(path),
+                Err(error) => io::Error::from(error),
+            };
             match error.raw_os_error() {
                 Some(libc::EEXIST) => copy += 1,
                 Some(libc::ENAMETOOLONG) if copy > 0 => {

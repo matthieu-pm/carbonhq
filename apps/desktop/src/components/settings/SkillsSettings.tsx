@@ -1,3 +1,4 @@
+import { SHOW_IN_FILES } from "@/lib/platform";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -294,7 +295,7 @@ function SkillRow({
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void revealItemInDir(skill.path)}>
                 <FolderOpenOutline12 className="size-3" />
-                Show in Finder
+                {SHOW_IN_FILES}
               </DropdownMenuItem>
               {!locked && skill.shareable && (
                 <DropdownMenuItem onSelect={onShare}>

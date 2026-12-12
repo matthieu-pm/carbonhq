@@ -8,8 +8,8 @@
 //! itself, and injects it before the model turn, so a 40MB CSV costs a path
 //! rather than a context window. That means a non-image attachment needs no
 //! wire surface at all: it is prompt text by the time it leaves here.
-use anyhow::{Context, Result};
 use crate::harness::Harness;
+use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -146,8 +146,7 @@ pub async fn read_attachments(paths: Vec<String>) -> Vec<Attachment> {
 
 /// What the clipboard holds, as far as the composer's paste is concerned.
 #[derive(Debug, PartialEq)]
-// Built from the macOS pasteboard alone; elsewhere a paste reads as nothing.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 enum Pasted {
     Files(Vec<String>),
     Image(Vec<u8>),
@@ -163,6 +162,9 @@ enum Pasted {
 /// travel as an `@path` mention naming the real one.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn paste_attachments() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    let pasted = read_linux_clipboard().await;
+    #[cfg(not(target_os = "linux"))]
     let pasted = tokio::task::spawn_blocking(read_pasteboard)
         .await
         .unwrap_or(Pasted::Text);
@@ -243,7 +245,7 @@ fn read_from(pb: &objc2_app_kit::NSPasteboard) -> Pasted {
     converted.map_or(Pasted::Text, |data| Pasted::Image(data.to_vec()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn read_pasteboard() -> Pasted {
     Pasted::Text
 }
@@ -358,7 +360,10 @@ pub(crate) async fn canvas_snapshot(png: String) -> Result<Attachment> {
 
 /// `attachments/uploads`, the root every [`upload_path`] sits under.
 pub async fn uploads_dir() -> Result<PathBuf> {
-    Ok(get_home_app_dir().await?.join("attachments").join("uploads"))
+    Ok(get_home_app_dir()
+        .await?
+        .join("attachments")
+        .join("uploads"))
 }
 
 /// Drops a session's archived images. Called when the session itself is
@@ -549,7 +554,11 @@ pub async fn prepare(
 }
 
 /// Copies one image into the session's attachments and reads it for the wire.
-async fn store_image(session_id: &str, path: &str, mime_type: Option<String>) -> Result<PreparedImage> {
+async fn store_image(
+    session_id: &str,
+    path: &str,
+    mime_type: Option<String>,
+) -> Result<PreparedImage> {
     let bytes = fs::read(path).await.context("could not read image")?;
     let ext = Path::new(path)
         .extension()
@@ -615,16 +624,33 @@ pub fn annotations_note(annotations: &[Annotation]) -> String {
     )];
     for (i, a) in annotations.iter().enumerate() {
         let r = a.rect;
-        let size = format!("{}×{} at ({}, {})", r.width.round(), r.height.round(), r.x.round(), r.y.round());
+        let size = format!(
+            "{}×{} at ({}, {})",
+            r.width.round(),
+            r.height.round(),
+            r.x.round(),
+            r.y.round()
+        );
         let what = match &a.target {
-            AnnotationTarget::Element { selector, tag, text } => {
-                let text = if text.is_empty() { String::new() } else { format!(" \"{text}\"") };
+            AnnotationTarget::Element {
+                selector,
+                tag,
+                text,
+            } => {
+                let text = if text.is_empty() {
+                    String::new()
+                } else {
+                    format!(" \"{text}\"")
+                };
                 format!("element `{selector}` (<{tag}>{text}), {size}")
             }
             AnnotationTarget::Region => format!("region {size}"),
             AnnotationTarget::Page => format!("the visible page, {size}"),
         };
-        let image = a.image.map(|n| format!(", image {}", n + 1)).unwrap_or_default();
+        let image = a
+            .image
+            .map(|n| format!(", image {}", n + 1))
+            .unwrap_or_default();
         lines.push(format!("{}. {what} on {}{image}", i + 1, a.url));
         let note = a.note.trim();
         if !note.is_empty() {
@@ -671,7 +697,10 @@ mod tests {
         assert_eq!(read_from(&pb), Pasted::Text);
 
         unsafe {
-            pb.setString_forType(&NSString::from_str("file:///tmp/a%20b.txt"), NSPasteboardTypeFileURL);
+            pb.setString_forType(
+                &NSString::from_str("file:///tmp/a%20b.txt"),
+                NSPasteboardTypeFileURL,
+            );
         }
         assert_eq!(read_from(&pb), Pasted::Files(vec!["/tmp/a b.txt".into()]));
     }
@@ -733,7 +762,12 @@ mod tests {
     /// message's, and its note; one without a crop names no image.
     #[test]
     fn annotations_note_names_target_image_and_note() {
-        let rect = crate::events::AnnotationRect { x: 10.4, y: 20.0, width: 300.0, height: 40.6 };
+        let rect = crate::events::AnnotationRect {
+            x: 10.4,
+            y: 20.0,
+            width: 300.0,
+            height: 40.6,
+        };
         let note = annotations_note(&[
             Annotation {
                 note: "Make it bigger\nand bolder".into(),
@@ -803,7 +837,10 @@ mod archive_tests {
         archive_result_images(&session, &mut images).await;
 
         let stored = images[0].path.as_deref().expect("not archived");
-        assert!(stored.ends_with(".gif"), "{stored} took the wrong extension");
+        assert!(
+            stored.ends_with(".gif"),
+            "{stored} took the wrong extension"
+        );
         assert!(images[0].url.is_none(), "the bytes outlived the archive");
         assert_eq!(
             fs::read(stored).await.unwrap(),
@@ -843,5 +880,112 @@ mod archive_tests {
 
         fs::remove_file(&src).await.ok();
         delete_session_attachments(&session).await.unwrap();
+    }
+}
+
+/// Clipboard owners can stall; a paste must still let the composer accept text.
+#[cfg(target_os = "linux")]
+async fn clipboard_output(wayland: bool, target: &str) -> Option<Vec<u8>> {
+    let mut command = tokio::process::Command::new(if wayland { "wl-paste" } else { "xclip" });
+    if wayland {
+        command.args(["--no-newline", "--type", target]);
+    } else {
+        command.args(["-selection", "clipboard", "-out", "-target", target]);
+    }
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        command.kill_on_drop(true).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+#[cfg(target_os = "linux")]
+async fn read_linux_clipboard() -> Pasted {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let mut list = tokio::process::Command::new(if wayland { "wl-paste" } else { "xclip" });
+    if wayland {
+        list.arg("--list-types");
+    } else {
+        list.args(["-selection", "clipboard", "-out", "-target", "TARGETS"]);
+    }
+    let Ok(Ok(output)) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        list.kill_on_drop(true).output(),
+    )
+    .await
+    else {
+        return Pasted::Text;
+    };
+    if !output.status.success() {
+        return Pasted::Text;
+    }
+    let types = String::from_utf8_lossy(&output.stdout);
+    let has = |target: &str| types.lines().any(|line| line.trim() == target);
+    for target in ["x-special/gnome-copied-files", "text/uri-list"] {
+        if has(target) {
+            if let Some(bytes) = clipboard_output(wayland, target).await {
+                let paths = clipboard_file_paths(&String::from_utf8_lossy(&bytes));
+                if !paths.is_empty() {
+                    return Pasted::Files(paths);
+                }
+            }
+        }
+    }
+    if types
+        .lines()
+        .any(|t| t.starts_with("text/plain") || matches!(t, "UTF8_STRING" | "STRING" | "TEXT"))
+    {
+        return Pasted::Text;
+    }
+    if has("image/png") {
+        if let Some(bytes) = clipboard_output(wayland, "image/png").await {
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return Pasted::Image(bytes);
+            }
+        }
+    }
+    Pasted::Text
+}
+
+/// URI lists may name remote hosts; only local files can be handed to the agent.
+#[cfg(target_os = "linux")]
+fn clipboard_file_paths(list: &str) -> Vec<String> {
+    list.lines()
+        .filter_map(|line| {
+            let uri = line.trim().strip_prefix("file://")?;
+            let path = if uri.starts_with('/') {
+                uri
+            } else {
+                uri.strip_prefix("localhost")
+                    .filter(|p| p.starts_with('/'))?
+            };
+            let mut bytes = Vec::new();
+            let mut rest = path.as_bytes();
+            while let Some((&byte, tail)) = rest.split_first() {
+                if byte == b'%' {
+                    let hex = std::str::from_utf8(rest.get(1..3)?).ok()?;
+                    bytes.push(u8::from_str_radix(hex, 16).ok()?);
+                    rest = &rest[3..];
+                } else {
+                    bytes.push(byte);
+                    rest = tail;
+                }
+            }
+            let path = String::from_utf8(bytes).ok()?;
+            (Path::new(&path).is_absolute() && !path.contains('\0')).then_some(path)
+        })
+        .collect()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_local_file_uris_and_decodes_without_treating_plus_as_space() {
+        assert_eq!(clipboard_file_paths("copy\nfile:///tmp/a%20b+c\r\nfile://localhost/tmp/d\nfile://remote/tmp/e\nfile:///bad%00path\nfile:///bad%zz"), vec!["/tmp/a b+c", "/tmp/d"]);
     }
 }

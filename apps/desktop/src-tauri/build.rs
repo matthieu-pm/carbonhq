@@ -5,6 +5,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=POSTHOG_KEY");
     println!("cargo:rerun-if-env-changed=POSTHOG_HOST");
 
+    #[cfg(all(feature = "cef", target_os = "linux"))]
+    {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/carbon/cef");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    }
+
     #[cfg(feature = "desktop")]
     tauri_build::build()
 }

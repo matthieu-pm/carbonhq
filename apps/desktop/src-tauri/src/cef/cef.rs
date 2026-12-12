@@ -21,9 +21,13 @@
 // traits unqualified, so this is the one place a glob is load-bearing.
 use cef::args::Args;
 use cef::*;
+#[cfg(target_os = "macos")]
 use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, Sel};
+#[cfg(target_os = "macos")]
 use objc2::{msg_send, sel};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSApplication, NSEvent, NSView};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -42,6 +46,7 @@ mod annotate;
 #[path = "downloads.rs"]
 mod downloads;
 
+#[cfg(target_os = "macos")]
 const HELPER: &str = "Carbon Helper.app/Contents/MacOS/Carbon Helper";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -198,6 +203,7 @@ struct Paths {
     bundle: PathBuf,
 }
 
+#[cfg(target_os = "macos")]
 fn paths() -> Option<Paths> {
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
@@ -210,6 +216,34 @@ fn paths() -> Option<Paths> {
     let helpers = bundle.join("Contents/Frameworks");
     let framework = crate::chromium::installed_framework()?;
     Some(Paths { framework, helpers, bundle })
+}
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod linux;
+
+#[cfg(target_os = "linux")]
+use linux::{apply_layout, browser_holds_focus, child_window_info, reveal};
+
+#[cfg(target_os = "linux")]
+fn paths() -> Option<Paths> {
+    let exe = std::env::current_exe().ok()?;
+    let root = std::env::var_os("CARBON_CEF_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| exe.parent().unwrap().join("../lib/carbon/cef"));
+    let root = root.canonicalize().ok()?;
+    root.join("libcef.so").is_file().then(|| Paths {
+        framework: root.clone(),
+        helpers: root.clone(),
+        bundle: root,
+    })
+}
+
+fn not_ready_reason() -> String {
+    #[cfg(target_os = "macos")]
+    return crate::chromium::not_ready_reason();
+    #[cfg(target_os = "linux")]
+    return "Chromium runtime missing; install Carbon's CEF runtime or set CARBON_CEF_DIR".into();
 }
 
 /// A dev build's profile root is in its own home, as its socket is:
@@ -228,6 +262,7 @@ fn browser_dir() -> PathBuf {
 /// first tab (`ensure_started`) and a reader who never opens one pays nothing.
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
+    #[cfg(target_os = "macos")]
     crate::chromium::start(app.clone());
 }
 
@@ -252,24 +287,31 @@ fn ensure_started() -> bool {
 }
 
 fn start() -> Option<bool> {
+    #[cfg(target_os = "macos")]
     let Some(app) = APP.get() else { return Some(false) };
+    #[cfg(target_os = "linux")]
+    if linux::main_xid().is_err() { return Some(false); }
     // Held from finding the framework to loading it, so `chromium::remove`
     // cannot take it off disk in between and leave this process's one
     // chance at starting CEF spent on a path that is no longer there.
+    #[cfg(target_os = "macos")]
     let mut loaded = crate::chromium::load_guard();
     let Some(paths) = paths() else {
         eprintln!("cef: no Chromium framework on disk yet");
         return None;
     };
     let framework = paths.framework;
-    let library = framework.join("Chromium Embedded Framework");
-    let c_path = std::ffi::CString::new(library.as_os_str().as_encoded_bytes()).expect("path");
-    if cef::load_library(Some(unsafe { &*c_path.as_ptr() })) != 1 {
-        eprintln!("cef: could not load {}", library.display());
-        return Some(false);
+    #[cfg(target_os = "macos")]
+    {
+        let library = framework.join("Chromium Embedded Framework");
+        let c_path = std::ffi::CString::new(library.as_os_str().as_encoded_bytes()).expect("path");
+        if cef::load_library(Some(unsafe { &*c_path.as_ptr() })) != 1 {
+            eprintln!("cef: could not load {}", library.display());
+            return Some(false);
+        }
+        *loaded = true;
+        drop(loaded);
     }
-    *loaded = true;
-    drop(loaded);
     let _ = api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
 
     let args = Args::new();
@@ -283,14 +325,29 @@ fn start() -> Option<bool> {
         return Some(false);
     }
 
-    let mtm = MainThreadMarker::new().expect("cef::start off the main thread");
-    unsafe { patch_nsapp(&NSApplication::sharedApplication(mtm)) };
+    #[cfg(target_os = "macos")]
+    {
+        let mtm = MainThreadMarker::new().expect("cef::start off the main thread");
+        unsafe { patch_nsapp(&NSApplication::sharedApplication(mtm)) };
+    }
 
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: i32::from(cfg!(target_os = "macos")),
+        #[cfg(target_os = "macos")]
         external_message_pump: 1,
+        #[cfg(target_os = "linux")]
+        multi_threaded_message_loop: 1,
+        #[cfg(target_os = "macos")]
         browser_subprocess_path: path_str(&paths.helpers.join(HELPER)),
+        #[cfg(target_os = "linux")]
+        browser_subprocess_path: path_str(&paths.helpers.join("carbon-helper")),
+        #[cfg(target_os = "linux")]
+        resources_dir_path: path_str(&framework),
+        #[cfg(target_os = "linux")]
+        locales_dir_path: path_str(&framework.join("locales")),
+        #[cfg(target_os = "macos")]
         framework_dir_path: path_str(&framework),
+        #[cfg(target_os = "macos")]
         main_bundle_path: path_str(&paths.bundle),
         // Every session's cache path must sit under this one; CEF refuses
         // otherwise.
@@ -306,13 +363,15 @@ fn start() -> Option<bool> {
         eprintln!("cef: initialize failed");
         return Some(false);
     }
+    #[cfg(target_os = "macos")]
     start_pump(app.clone());
-    let sweeper = app.clone();
+    #[cfg(target_os = "linux")]
+    linux::READY.store(true, Ordering::Release);
     std::thread::Builder::new()
         .name("cef-sweep".into())
         .spawn(move || loop {
             std::thread::sleep(SWEEP_EVERY);
-            let _ = sweeper.run_on_main_thread(sweep);
+            let _ = on_main(sweep);
         })
         .expect("cef sweep thread");
     eprintln!("cef: initialized");
@@ -409,23 +468,31 @@ mod signal_tests {
 
 fn on_main(f: impl FnOnce() + Send + 'static) -> Result<(), String> {
     let app = APP.get().ok_or("Chromium is not available in this build")?;
+    #[cfg(target_os = "linux")]
+    if linux::READY.load(Ordering::Acquire) {
+        return linux::on_ui(f);
+    }
     app.run_on_main_thread(f).map_err(|e| e.to_string())
 }
 
 // --- NSApplication ---------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 static HANDLING_SEND_EVENT: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "macos")]
 extern "C" fn is_handling_send_event(_this: &AnyObject, _sel: Sel) -> Bool {
     Bool::new(HANDLING_SEND_EVENT.load(Ordering::Relaxed))
 }
 
+#[cfg(target_os = "macos")]
 extern "C" fn set_handling_send_event(_this: &AnyObject, _sel: Sel, value: Bool) {
     HANDLING_SEND_EVENT.store(value.as_bool(), Ordering::Relaxed);
 }
 
 /// The swapped-in `sendEvent:`. Marks the flag around the original, which is
 /// reachable under the selector this was registered as before the swap.
+#[cfg(target_os = "macos")]
 extern "C" fn carbon_send_event(this: &AnyObject, _sel: Sel, event: &NSEvent) {
     let was = HANDLING_SEND_EVENT.swap(true, Ordering::Relaxed);
     let _: () = unsafe { msg_send![this, carbonSendEvent: event] };
@@ -437,6 +504,7 @@ extern "C" fn carbon_send_event(this: &AnyObject, _sel: Sel, event: &NSEvent) {
 /// `NSApplication` for it. Tao already subclassed it (`TaoApp`), and the
 /// class is registered before anything here runs, so the methods are added
 /// to that class at runtime and `sendEvent:` is swizzled to wrap Tao's.
+#[cfg(target_os = "macos")]
 unsafe fn patch_nsapp(app: &NSApplication) {
     use objc2::ffi::{
         class_addMethod, class_addProtocol, class_getInstanceMethod, method_exchangeImplementations,
@@ -499,6 +567,7 @@ fn creation_ended() {
 /// over is anything the reader could see, so the thread sleeps until CEF asks
 /// — once every few seconds, measured idle. It used to tick at 30Hz from the
 /// first tab to quit, tabs or none.
+#[cfg(target_os = "macos")]
 fn start_pump(app: AppHandle) {
     const NET: Duration = Duration::from_millis(33);
     let (tx, rx) = mpsc::channel::<i64>();
@@ -572,6 +641,8 @@ wrap_app! {
             };
             command_line.append_switch_with_value(Some(&enable_features), Some(&CefString::from(features.as_str())));
             command_line.append_switch(Some(&CefString::from("disable-backgrounding-occluded-windows")));
+            #[cfg(target_os = "linux")]
+            command_line.append_switch_with_value(Some(&CefString::from("ozone-platform")), Some(&CefString::from("x11")));
             if cfg!(debug_assertions) {
                 command_line.append_switch(Some(&CefString::from("use-mock-keychain")));
             }
@@ -755,6 +826,7 @@ fn context_for(session: &str) -> Option<RequestContext> {
 
 /// A tab's view: a child of the main window, hidden until `apply_layout`
 /// decides it is the one on screen. Main thread.
+#[cfg(target_os = "macos")]
 fn child_window_info() -> Result<WindowInfo, String> {
     let app = APP.get().ok_or("Chromium is not available in this build")?;
     let window = app.get_webview_window("main").ok_or("no main window")?;
@@ -777,13 +849,15 @@ fn create_tab(session: &str, url: &str, activate: bool, tab: Option<i32>) -> Res
     // Before `ensure_started`, which remembers a failure for the life of the
     // process: a tab asked for mid-download must wait, not write CEF off.
     if paths().is_none() {
-        return Err(crate::chromium::not_ready_reason());
+        return Err(not_ready_reason());
     }
+    #[cfg(target_os = "linux")]
+    crate::chromium::check_sandbox(&paths().ok_or_else(not_ready_reason)?.helpers)?;
     if !ensure_started() {
         // Not started and nothing remembered: the framework went missing under
         // us, and the reason is whatever `chromium` says now.
         if STARTED.lock().unwrap().is_none() {
-            return Err(crate::chromium::not_ready_reason());
+            return Err(not_ready_reason());
         }
         return Err("Chromium could not start".into());
     }
@@ -819,6 +893,7 @@ fn shown_tab() -> Option<i32> {
 /// hides every other tab's view, waking that tab first if it was discarded.
 /// AppKit's y runs up from the bottom and the frontend's down from the top,
 /// so the rect is flipped against the parent's height. Main thread only.
+#[cfg(target_os = "macos")]
 fn apply_layout() {
     let shown = shown_tab();
     if let Some(id) = shown {
@@ -885,6 +960,7 @@ fn apply_layout() {
 /// draws over the DOM's own corners, which no CSS clip reaches. Its layer
 /// takes the sheet's radius on the two bottom corners; the top sits under the
 /// URL row and stays square.
+#[cfg(target_os = "macos")]
 fn round_foot(view: &NSView) {
     /// `kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner`: the bottom two,
     /// since an `NSView`'s layer has its origin at the bottom.
@@ -903,22 +979,26 @@ fn round_foot(view: &NSView) {
 
 /// One shape cut out of the page, in its superview's coordinates.
 #[derive(Clone, Copy)]
+#[cfg(target_os = "macos")]
 struct CutShape {
     rect: NSRect,
     radius: f64,
     round: bool,
 }
 
+#[cfg(target_os = "macos")]
 struct HitArea {
     view: usize,
     shapes: Vec<CutShape>,
 }
 
 /// Only the shown tab is cut. These bounds are in its superview's coordinates.
+#[cfg(target_os = "macos")]
 static HOLE: Mutex<Option<HitArea>> = Mutex::new(None);
 
 /// Cuts the composer, its orb and any popover out of the page, letting clicks
 /// reach the webview under them while retaining the page's own corner rounding.
+#[cfg(target_os = "macos")]
 fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
     let view_ptr = view as *const NSView as usize;
     // AppKit's origin is the bottom left; the layout's is the top left.
@@ -992,27 +1072,33 @@ fn cut_hole(view: &NSView, layout: &Layout, parent_height: f64) {
 }
 
 #[repr(transparent)]
+#[cfg(target_os = "macos")]
 struct CgPath(*mut std::ffi::c_void);
 
+#[cfg(target_os = "macos")]
 unsafe impl objc2::Encode for CgPath {
     const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGPath", &[]));
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
+#[cfg(target_os = "macos")]
 extern "C" {
     fn CGPathCreateMutable() -> *mut std::ffi::c_void;
     fn CGPathAddRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: NSRect);
-    fn CGPathAddRoundedRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: NSRect, w: f64, h: f64);
+    fn CGPathAddRoundedRect(path: *mut std::ffi::c_void, m: *const std::ffi::c_void, rect: NSRect, w: f64, h: f64,
+    );
     fn CGPathRelease(path: *mut std::ffi::c_void);
 }
 
 /// Subclasses made for `hole_hit_test`, keyed by the class they extend.
+#[cfg(target_os = "macos")]
 static HOLE_CLASSES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
 /// Gives the view a subclass of its own class that answers `hitTest:` with
 /// nothing inside the hole — what KVO does to an observed object. Done to
 /// the instance rather than by swizzling the class, which could be one every
 /// other view in the window shares.
+#[cfg(target_os = "macos")]
 fn adopt_hole_class(view: &NSView) {
     use objc2::ffi::{
         class_addMethod, objc_allocateClassPair, objc_registerClassPair, object_getClass, object_setClass,
@@ -1048,6 +1134,7 @@ fn adopt_hole_class(view: &NSView) {
 
 /// `nil` inside the hole, so the window looks under this view and finds the
 /// webview with the card in it; anything else is the page's own answer.
+#[cfg(target_os = "macos")]
 extern "C-unwind" fn hole_hit_test(this: &AnyObject, _sel: Sel, point: NSPoint) -> *mut AnyObject {
     let inside = HOLE.lock().unwrap().as_ref().is_some_and(|area| {
         area.view == this as *const AnyObject as usize
@@ -1075,6 +1162,7 @@ extern "C-unwind" fn hole_hit_test(this: &AnyObject, _sel: Sel, point: NSPoint) 
 /// class. Not just its superclass: KVO isa-swizzles an observed view onto a
 /// subclass of whatever it was, and a super call from there would land back
 /// in `hole_hit_test` and recurse until the stack ran out.
+#[cfg(target_os = "macos")]
 fn hole_base(known: &[(usize, usize)], obj: &AnyObject) -> Option<&'static AnyClass> {
     let mut cls: &'static AnyClass = obj.class();
     loop {
@@ -1187,6 +1275,7 @@ fn sweep() {
 ///
 /// Only when the responder is inside *this* view: a `reveal`ed off-screen
 /// tab being put back must not take focus off the presented page.
+#[cfg(target_os = "macos")]
 fn refocus_webview(from: &NSView) {
     let Some(window) = from.window() else { return };
     let holds = window
@@ -1207,6 +1296,7 @@ fn refocus_webview(from: &NSView) {
 
 /// Whether the first responder sits inside one of the session's tab views.
 /// Main thread only.
+#[cfg(target_os = "macos")]
 fn browser_holds_focus(session: &str) -> bool {
     let views: Vec<usize> =
         TABS.lock().unwrap().iter().filter(|t| t.session == session && t.view != 0).map(|t| t.view).collect();
@@ -1223,6 +1313,7 @@ fn browser_holds_focus(session: &str) -> bool {
 /// delivers the input `carbon browser` dispatches: a hidden `NSView` marks the
 /// widget hidden, and a hidden widget drops mouse and key events (measured:
 /// a page listener saw nothing). `apply_layout` puts it back.
+#[cfg(target_os = "macos")]
 fn reveal(id: i32) {
     let view = TABS.lock().unwrap().iter().find(|t| t.id == id).map(|t| t.view).unwrap_or(0);
     if view == 0 {
@@ -1302,6 +1393,8 @@ wrap_life_span_handler! {
             let Some(browser) = browser.cloned() else { return };
             let id = self.tab;
             let view = browser.host().map(|h| h.window_handle() as usize).unwrap_or(0);
+            #[cfg(target_os = "linux")]
+            linux::attach(view);
             let devtools = observe(&browser, id);
             // A woken tab already has its entry, and keeps its title and
             // favicon until the page says otherwise. Filled in place, never
@@ -1404,6 +1497,7 @@ wrap_life_span_handler! {
                 .and_then(|b| b.host())
                 .map(|h| h.window_handle() as usize)
                 .unwrap_or(0);
+            #[cfg(target_os = "macos")]
             if let Some(view) = unsafe { objc2::rc::Retained::retain(view as *mut NSView) } {
                 downloads::close_after_downloads(self.tab, move || {
                     // A removed responder leaves the window holding focus itself,
@@ -1412,6 +1506,9 @@ wrap_life_span_handler! {
                     view.removeFromSuperview();
                 });
             }
+            #[cfg(target_os = "linux")]
+            { let _ = view; return 0; }
+            #[cfg(target_os = "macos")]
             1
         }
 
@@ -1530,10 +1627,13 @@ mod string_list_tests {
 
     /// Needs the framework loaded, found the way the build found it: `CEF_PATH`.
     fn load_framework() {
+        #[cfg(target_os = "macos")]
+        {
         use std::os::unix::ffi::OsStrExt;
         let dir = sys::get_cef_dir().expect("CEF not found").join(sys::FRAMEWORK_PATH);
         let path = std::ffi::CString::new(dir.canonicalize().unwrap().as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { sys::cef_load_library(path.as_ptr().cast()) }, 1);
+        }
     }
 
     #[test]
@@ -1755,6 +1855,7 @@ struct ForwardedKey {
     shift: bool,
     alt: bool,
     ctrl: bool,
+    meta: bool,
 }
 
 /// A ⌘ key-down read off a CEF event; `None` for anything else.
@@ -1770,12 +1871,13 @@ impl Chord {
     fn read(event: &KeyEvent) -> Option<Chord> {
         let raw_down = sys::cef_key_event_type_t::from(event.type_)
             == sys::cef_key_event_type_t::KEYEVENT_RAWKEYDOWN;
-        if !raw_down || event.modifiers & 128 == 0 {
+        let primary = if cfg!(target_os = "macos") { 128 } else { 4 };
+        if !raw_down || event.modifiers & primary == 0 {
             return None;
         }
         let vk = event.windows_key_code;
         let ch = match char::from_u32(event.unmodified_character as u32) {
-            Some(c) if c != '\0' => c.to_ascii_lowercase(),
+            Some(c) if !c.is_control() => c.to_ascii_lowercase(),
             // A key sent over CDP (`carbon browser press`) carries no
             // character, only its virtual key code.
             _ if (0x41..=0x5A).contains(&vk) || (0x30..=0x39).contains(&vk) => {
@@ -1787,7 +1889,7 @@ impl Chord {
             ch,
             windows_key_code: event.windows_key_code,
             shift: event.modifiers & 2 != 0,
-            ctrl: event.modifiers & 4 != 0,
+            ctrl: cfg!(target_os = "macos") && event.modifiers & 4 != 0,
             alt: event.modifiers & 8 != 0,
         })
     }
@@ -1832,9 +1934,49 @@ impl Chord {
         };
         if let Some(app) = APP.get() {
             let (shift, alt, ctrl) = (self.shift, self.alt, self.ctrl);
-            let _ = app.emit("cef_key", ForwardedKey { key, code, shift, alt, ctrl });
+            let _ = app.emit("cef_key", ForwardedKey {
+                key, code, shift, alt,
+                ctrl: ctrl || cfg!(target_os = "linux"),
+                meta: cfg!(target_os = "macos"),
+            });
         }
         true
+    }
+}
+
+#[cfg(target_os = "macos")]
+type NativeKeyEvent<'a> = *mut u8;
+#[cfg(target_os = "linux")]
+type NativeKeyEvent<'a> = Option<&'a mut sys::XEvent>;
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    fn key(code: i32) -> KeyEvent {
+        KeyEvent {
+            type_: KeyEventType::RAWKEYDOWN,
+            modifiers: if cfg!(target_os = "macos") { 128 } else { 4 },
+            windows_key_code: code,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn editing_stays_in_the_page_and_tab_close_reaches_the_app() {
+        assert!(Chord::read(&key(0x43)).unwrap().page_only());
+        assert!(Chord::read(&key(0x57)).unwrap().app_first());
+        let mut plain = key(0x57);
+        plain.modifiers = 0;
+        assert!(Chord::read(&plain).is_none());
+    }
+
+    #[test]
+    fn shifted_reopen_is_reserved_even_with_a_control_character() {
+        let mut event = key(0x54);
+        event.modifiers |= 2;
+        event.unmodified_character = 20;
+        assert!(Chord::read(&event).unwrap().app_first());
     }
 }
 
@@ -1846,7 +1988,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: *mut u8,
+            _os_event: NativeKeyEvent<'_>,
             is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(chord) = event.and_then(Chord::read) else { return 0 };
@@ -1882,7 +2024,7 @@ wrap_keyboard_handler! {
             &self,
             _browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: *mut u8,
+            _os_event: NativeKeyEvent<'_>,
         ) -> ::std::os::raw::c_int {
             match event.and_then(Chord::read) {
                 Some(chord) if !chord.page_only() => chord.forward() as _,

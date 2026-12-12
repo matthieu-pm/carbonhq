@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE } from "@/lib/platform";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Folder, Laptop, Server } from "lucide-react";
 import ProfileIcon from "@/components/ProfileIcon";
@@ -29,7 +30,7 @@ export function SessionCard({
       <div className="flex min-h-7 items-center gap-2 px-3 text-ui">
         <span className="line-clamp-3 min-w-0 break-words">{item.title}</span>
         {server === null ? (
-          <Laptop className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-label="This Mac" />
+          <Laptop className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-label={LOCAL_MACHINE} />
         ) : (
           <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
             <Server className="size-4" strokeWidth={1.75} aria-hidden />

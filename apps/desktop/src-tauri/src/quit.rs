@@ -13,8 +13,10 @@
 
 use std::sync::Mutex;
 
+#[cfg(target_os = "macos")]
+use tauri::menu::{MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuEvent},
     AppHandle, Emitter, Manager, Runtime,
 };
 
@@ -172,11 +174,19 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
 }
 
-/// Elsewhere the window's close button is the only route out, and it already
-/// arrives as a preventable event — so the default menu is left alone.
+/// Route Ctrl+Q through the same confirmation as the window close button.
 #[cfg(not(target_os = "macos"))]
 pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    Menu::default(app)
+    let menu = Menu::new(app)?;
+    let carbon = tauri::menu::Submenu::new(app, "Carbon", true)?;
+    carbon.append(&tauri::menu::MenuItem::with_id(
+        app, crate::updater::CHECK_UPDATE_ID, "Check for Updates…", true, None::<&str>,
+    )?)?;
+    carbon.append(&tauri::menu::MenuItem::with_id(
+        app, QUIT_ID, "Quit Carbon", true, Some("Ctrl+Q"),
+    )?)?;
+    menu.append(&carbon)?;
+    Ok(menu)
 }
 
 pub fn request<R: Runtime>(app: &AppHandle<R>) {
@@ -208,16 +218,20 @@ pub fn request<R: Runtime>(app: &AppHandle<R>) {
 /// run in the background server and outlive the app unless `stop_sessions`
 /// stops it too; it comes back at the next launch or login.
 #[tauri::command]
-pub async fn confirm_quit<R: Runtime>(app: AppHandle<R>, stop_sessions: bool) {
+pub async fn confirm_quit<R: Runtime>(app: AppHandle<R>, stop_sessions: bool) -> Result<(), String> {
     if stop_sessions {
         if let Err(e) = crate::terminal_client::quit_completely().await {
             eprintln!("[quit] could not stop remote terminals: {e:#}");
         }
-        if let Err(e) = crate::launchd::stop().await {
+        if let Err(e) = crate::desktop_service::stop().await {
+            #[cfg(target_os = "linux")]
+            return Err(format!("Could not stop sessions. {e:#}"));
+            #[cfg(not(target_os = "linux"))]
             eprintln!("[quit] could not stop the server: {e:#}");
         }
     }
     app.exit(0);
+    Ok(())
 }
 
 /// The other answer. Clears the flag so the next ⌘Q asks again rather than

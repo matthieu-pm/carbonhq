@@ -1,9 +1,7 @@
 //! Which apps on this machine can open a path — a session's working directory
 //! from the right panel's split button, or one file from a transcript row.
 //!
-//! Everything here is macOS-only and says so by returning an empty list
-//! elsewhere: `open(1)`, `.app` bundles and `.icns` are all one platform's,
-//! and no other build has a window to draw the button in yet.
+//! macOS uses application bundles; Linux uses installed editor and terminal commands.
 
 use std::{
     collections::HashMap,
@@ -63,11 +61,19 @@ struct Known {
 }
 
 const fn editor(bundle: &'static str, name: &'static str) -> Known {
-    Known { bundle, name, kind: ExternalAppKind::Editor }
+    Known {
+        bundle,
+        name,
+        kind: ExternalAppKind::Editor,
+    }
 }
 
 const fn terminal(bundle: &'static str, name: &'static str) -> Known {
-    Known { bundle, name, kind: ExternalAppKind::Terminal }
+    Known {
+        bundle,
+        name,
+        kind: ExternalAppKind::Terminal,
+    }
 }
 
 /// The apps this menu knows how to hand a path to, in the order drawn.
@@ -281,9 +287,13 @@ fn detect() -> Vec<ExternalApp> {
 /// asks, instead of needing a restart the way the slash-command cache does.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn list_open_apps() -> Vec<ExternalApp> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
-    }
+    #[cfg(target_os = "linux")]
+    return tokio::task::spawn_blocking(linux_apps)
+        .await
+        .unwrap_or_default();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    return Vec::new();
+    #[cfg(target_os = "macos")]
     tokio::task::spawn_blocking(detect)
         .await
         .unwrap_or_default()
@@ -298,22 +308,29 @@ pub async fn list_open_apps() -> Vec<ExternalApp> {
 /// parses as a flag, which `--` ends.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn open_in_app(app_path: String, path: String) -> Result<(), String> {
-    let out = tokio::process::Command::new("open")
-        .arg("-a")
-        .arg(&app_path)
-        .arg("--")
-        .arg(&path)
-        .output()
-        .await
-        .map_err(|err| format!("could not run open: {err}"))?;
+    #[cfg(target_os = "linux")]
+    return linux_open(&app_path, &path).await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let out = tokio::process::Command::new("open")
+            .arg("-a")
+            .arg(&app_path)
+            .arg("--")
+            .arg(&path)
+            .output()
+            .await
+            .map_err(|err| format!("could not run open: {err}"))?;
 
-    if out.status.success() {
-        return Ok(());
+        if out.status.success() {
+            return Ok(());
+        }
+
+        // `open`'s own sentence names the cure — a moved bundle, a directory that
+        // is gone — where the exit code names nothing.
+        Err(crate::git::stderr_or(&out, || {
+            format!("could not open {path}")
+        }))
     }
-
-    // `open`'s own sentence names the cure — a moved bundle, a directory that
-    // is gone — where the exit code names nothing.
-    Err(crate::git::stderr_or(&out, || format!("could not open {path}")))
 }
 
 /// During an in-place update two processes can share the installed path. Keep the newer one.
@@ -327,6 +344,10 @@ fn installed_island(installed: &Path, running: impl Iterator<Item = (Option<Path
         .max_by(|(_, a), (_, b)| a.total_cmp(b))
         .map(|(index, _)| index)
 }
+
+#[cfg(target_os = "linux")]
+#[path = "island_linux.rs"]
+mod island_linux;
 
 const ISLAND_BUNDLE_ID: &str = "com.yogesh.carbon.island";
 
@@ -379,58 +400,63 @@ async fn wait_for_island_handoff(still_running: impl Fn() -> bool, superseded: i
 /// into `apps/island/out` only writes the pick.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn configure_island(key: String) -> Result<(), String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use tokio::process::Command;
     if !matches!(key.as_str(), "control" | "option" | "command" | "off") {
         return Err(format!("unknown island key {key}"));
     }
-    // A new pick supersedes a handoff still waiting for dictation to finish.
-    static REVISION: AtomicU64 = AtomicU64::new(0);
-    static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let revision = REVISION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    let superseded = || REVISION.load(Ordering::Relaxed) != revision;
-    let _guard = CONFIGURE.lock().await;
-    if superseded() {
-        return Ok(());
+    #[cfg(target_os = "linux")]
+    { island_linux::configure(key).await }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::process::Command;
+        // A new pick supersedes a handoff still waiting for dictation to finish.
+        static REVISION: AtomicU64 = AtomicU64::new(0);
+        static CONFIGURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let revision = REVISION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let superseded = || REVISION.load(Ordering::Relaxed) != revision;
+        let _guard = CONFIGURE.lock().await;
+        if superseded() {
+            return Ok(());
+        }
+        async fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
+            cmd.output().await.map_err(|err| format!("could not configure the island: {err}"))
+        }
+        run(Command::new("defaults").args(["write", ISLAND_BUNDLE_ID, "island.key", "-string", &key])).await?;
+        if key == "off" {
+            // Exit 1 is "nothing running", which is what was asked for.
+            run(Command::new("pkill").args(["-x", "Carbon Island"])).await?;
+            return Ok(());
+        }
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Helpers/Carbon Island.app")));
+        // `tauri dev` bundles no island, so a debug build falls back to the one
+        // `apps/island/build.sh apps/island/out` leaves in the tree.
+        let local = cfg!(debug_assertions)
+            .then(|| std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../island/out/Carbon Island.app")));
+        let Some(app) = bundled.into_iter().chain(local).find(|app| app.exists())
+        else {
+            return Ok(());
+        };
+        #[cfg(target_os = "macos")]
+        let retiring = quit_other_islands(&app)?;
+        #[cfg(target_os = "macos")]
+        if !wait_for_island_handoff(|| retiring.iter().any(|island| !island.isTerminated()), superseded).await {
+            return Ok(());
+        }
+        let mut open = Command::new("open");
+        open.arg("-g");
+        // The island finds its server through the home, so a moved one must ride along.
+        if let Some(home) = crate::store::home_override() {
+            open.arg("--env").arg(format!("CARBON_HOME={}", home.display()));
+        }
+        let out = run(open.arg(&app)).await?;
+        if out.status.success() {
+            run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.update"])).await?;
+            return Ok(());
+        }
+        Err(crate::git::stderr_or(&out, || "could not start Carbon Island".into()))
     }
-    async fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
-        cmd.output().await.map_err(|err| format!("could not configure the island: {err}"))
-    }
-    run(Command::new("defaults").args(["write", ISLAND_BUNDLE_ID, "island.key", "-string", &key])).await?;
-    if key == "off" {
-        // Exit 1 is "nothing running", which is what was asked for.
-        run(Command::new("pkill").args(["-x", "Carbon Island"])).await?;
-        return Ok(());
-    }
-    let bundled = std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("Helpers/Carbon Island.app")));
-    // `tauri dev` bundles no island, so a debug build falls back to the one
-    // `apps/island/build.sh apps/island/out` leaves in the tree.
-    let local = cfg!(debug_assertions)
-        .then(|| std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../island/out/Carbon Island.app")));
-    let Some(app) = bundled.into_iter().chain(local).find(|app| app.exists())
-    else {
-        return Ok(());
-    };
-    #[cfg(target_os = "macos")]
-    let retiring = quit_other_islands(&app)?;
-    #[cfg(target_os = "macos")]
-    if !wait_for_island_handoff(|| retiring.iter().any(|island| !island.isTerminated()), superseded).await {
-        return Ok(());
-    }
-    let mut open = Command::new("open");
-    open.arg("-g");
-    // The island finds its server through the home, so a moved one must ride along.
-    if let Some(home) = crate::store::home_override() {
-        open.arg("--env").arg(format!("CARBON_HOME={}", home.display()));
-    }
-    let out = run(open.arg(&app)).await?;
-    if out.status.success() {
-        run(Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.update"])).await?;
-        return Ok(());
-    }
-    Err(crate::git::stderr_or(&out, || "could not start Carbon Island".into()))
 }
 
 /// The session Carbon's window has open, which the island opens on when tapped
@@ -452,11 +478,16 @@ pub fn app_selection() -> Option<String> {
 /// island the reader quit never swallows the banner that would have replaced it.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn island_running() -> bool {
-    tokio::process::Command::new("pgrep")
-        .args(["-x", "Carbon Island"])
-        .output()
-        .await
-        .is_ok_and(|out| out.status.success())
+    #[cfg(target_os = "linux")]
+    { island_linux::running().await }
+    #[cfg(not(target_os = "linux"))]
+    {
+        tokio::process::Command::new("pgrep")
+            .args(["-x", "Carbon Island"])
+            .output()
+            .await
+            .is_ok_and(|out| out.status.success())
+    }
 }
 
 /// Hands a finished session to Carbon Island, which shows it in place of the
@@ -470,11 +501,16 @@ pub async fn island_done(session_id: String) -> Result<(), String> {
     if session_id.is_empty() || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("not a session id".into());
     }
-    let dir = island_done_dir().ok_or("no home directory")?;
-    tokio::fs::create_dir_all(&dir).await.map_err(|err| format!("could not reach the island: {err}"))?;
-    tokio::fs::write(dir.join(&session_id), b"").await.map_err(|err| format!("could not reach the island: {err}"))?;
-    tokio::process::Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.done"]).output().await.ok();
-    Ok(())
+    #[cfg(target_os = "linux")]
+    { island_linux::done(session_id).await }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let dir = island_done_dir().ok_or("no home directory")?;
+        tokio::fs::create_dir_all(&dir).await.map_err(|err| format!("could not reach the island: {err}"))?;
+        tokio::fs::write(dir.join(&session_id), b"").await.map_err(|err| format!("could not reach the island: {err}"))?;
+        tokio::process::Command::new("notifyutil").args(["-p", "com.yogesh.carbon.island.done"]).output().await.ok();
+        Ok(())
+    }
 }
 
 /// The island's inbox for finished sessions; `Delegate.doneDir` in the island names it too.
@@ -507,43 +543,59 @@ fn island_pref_valid(name: &str, value: &str) -> bool {
 /// The island's stored picks, by name; an absent one is the island's default.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn island_prefs() -> std::collections::HashMap<String, String> {
-    let reads = ISLAND_PREFS.map(|name| async move {
-        let out = tokio::process::Command::new("defaults")
-            .args(["read", ISLAND_BUNDLE_ID, name])
-            .output()
-            .await
-            .ok()
-            .filter(|out| out.status.success())?;
-        Some((name.to_string(), String::from_utf8_lossy(&out.stdout).trim().to_string()))
-    });
-    futures_util::future::join_all(reads).await.into_iter().flatten().collect()
+    #[cfg(target_os = "linux")]
+    {
+        let mut prefs = island_linux::prefs().await;
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            prefs.insert("island.wayland".into(), island_linux::script().to_string_lossy().into_owned());
+        }
+        prefs
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let reads = ISLAND_PREFS.map(|name| async move {
+            let out = tokio::process::Command::new("defaults")
+                .args(["read", ISLAND_BUNDLE_ID, name])
+                .output()
+                .await
+                .ok()
+                .filter(|out| out.status.success())?;
+            Some((name.to_string(), String::from_utf8_lossy(&out.stdout).trim().to_string()))
+        });
+        futures_util::future::join_all(reads).await.into_iter().flatten().collect()
+    }
 }
 
 /// Writes one island pick and tells a running island to read it again, through a
 /// Darwin notification: it caches the picks, and holds its capture key.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn set_island_pref(name: String, value: String) -> Result<(), String> {
-    use tokio::process::Command;
     if !island_pref_valid(&name, &value) {
         return Err(format!("not an island setting: {name} = {value}"));
     }
-    let out = Command::new("defaults")
-        .args(["write", ISLAND_BUNDLE_ID, &name, "-string", &value])
-        .output()
-        .await
-        .map_err(|err| format!("could not save the island setting: {err}"))?;
-    if !out.status.success() {
-        return Err(crate::git::stderr_or(&out, || "could not save the island setting".into()));
+    #[cfg(target_os = "linux")]
+    { island_linux::set_pref(name, value).await }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use tokio::process::Command;
+        let out = Command::new("defaults")
+            .args(["write", ISLAND_BUNDLE_ID, &name, "-string", &value])
+            .output()
+            .await
+            .map_err(|err| format!("could not save the island setting: {err}"))?;
+        if !out.status.success() {
+            return Err(crate::git::stderr_or(&out, || "could not save the island setting".into()));
+        }
+        // An island that is not running reads the file when it starts. Position and
+        // layout, and the transcript, are only judged on screen, so those open the panel to show them.
+        let ping = match name.as_str() {
+            "island.notificationSound" => return Ok(()), // Read at each chime.
+            "island.placement" | "island.mode" | "island.transcript" => "com.yogesh.carbon.island.show",
+            _ => "com.yogesh.carbon.island.prefs",
+        };
+        Command::new("notifyutil").args(["-p", ping]).output().await.ok();
+        Ok(())
     }
-    // An island that is not running reads the file when it starts. Position and
-    // layout, and the transcript, are only judged on screen, so those open the panel to show them.
-    let ping = match name.as_str() {
-        "island.notificationSound" => return Ok(()), // Read at each chime.
-        "island.placement" | "island.mode" | "island.transcript" => "com.yogesh.carbon.island.show",
-        _ => "com.yogesh.carbon.island.prefs",
-    };
-    Command::new("notifyutil").args(["-p", ping]).output().await.ok();
-    Ok(())
 }
 
 #[cfg(test)]
@@ -639,32 +691,36 @@ pub async fn open_login_terminal(harness: Harness, cwd: String) -> Result<(), St
 /// script, so the safety is in where it came from and not in any escaping this
 /// could do to it.
 pub(crate) async fn run_in_terminal(command: &str, cwd: &str) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("Opening a terminal is macOS only. Copy the command instead.".to_string());
+    #[cfg(target_os = "linux")]
+    return linux_terminal(command, cwd).await;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    return Err("Opening a terminal is unsupported. Copy the command instead.".into());
+    #[cfg(target_os = "macos")]
+    {
+        // Terminal runs a `.command` from the reader's home, not from the script's
+        // own directory, so the `cd` is what puts the login in the session's tree.
+        // Omitted where there is no directory to name — the Accounts tab is reached
+        // with no session selected — since `cd ''` fails and would take the command
+        // with it. Self-delete last: a reader who closes the window mid-login leaks
+        // one file into a temp dir macOS reaps on its own.
+        let enter = if cwd.is_empty() {
+            String::new()
+        } else {
+            format!("cd {} || exit 1\n", sh_quote(cwd))
+        };
+        let script = format!("#!/bin/sh\n{enter}{command}\nrm -f -- \"$0\"\n");
+
+        let path =
+            std::env::temp_dir().join(format!("carbon-login-{}.command", uuid::Uuid::now_v7()));
+        write_script(&path, &script)
+            .map_err(|err| format!("could not write the login script: {err}"))?;
+
+        let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned()).await;
+        if opened.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        opened
     }
-
-    // Terminal runs a `.command` from the reader's home, not from the script's
-    // own directory, so the `cd` is what puts the login in the session's tree.
-    // Omitted where there is no directory to name — the Accounts tab is reached
-    // with no session selected — since `cd ''` fails and would take the command
-    // with it. Self-delete last: a reader who closes the window mid-login leaks
-    // one file into a temp dir macOS reaps on its own.
-    let enter = if cwd.is_empty() {
-        String::new()
-    } else {
-        format!("cd {} || exit 1\n", sh_quote(cwd))
-    };
-    let script = format!("#!/bin/sh\n{enter}{command}\nrm -f -- \"$0\"\n");
-
-    let path = std::env::temp_dir().join(format!("carbon-login-{}.command", uuid::Uuid::now_v7()));
-    write_script(&path, &script)
-        .map_err(|err| format!("could not write the login script: {err}"))?;
-
-    let opened = open_in_app(TERMINAL.to_string(), path.to_string_lossy().into_owned()).await;
-    if opened.is_err() {
-        let _ = std::fs::remove_file(&path);
-    }
-    opened
 }
 
 /// Writes the script at `0700` on the *create*, never by a `chmod` after.
@@ -800,8 +856,160 @@ mod tests {
                 app.kind,
                 app.name,
                 app.path,
-                app.icon.map_or("none".into(), |icon| format!("{}b", icon.len()))
+                app.icon
+                    .map_or("none".into(), |icon| format!("{}b", icon.len()))
             );
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+const LINUX_APPS: &[(&str, &str, ExternalAppKind)] = &[
+    ("code", "VS Code", ExternalAppKind::Editor),
+    ("code-insiders", "VS Code Insiders", ExternalAppKind::Editor),
+    ("cursor", "Cursor", ExternalAppKind::Editor),
+    ("windsurf", "Windsurf", ExternalAppKind::Editor),
+    ("zed", "Zed", ExternalAppKind::Editor),
+    ("subl", "Sublime Text", ExternalAppKind::Editor),
+    ("ghostty", "Ghostty", ExternalAppKind::Terminal),
+    ("wezterm", "WezTerm", ExternalAppKind::Terminal),
+    ("kitty", "Kitty", ExternalAppKind::Terminal),
+    ("alacritty", "Alacritty", ExternalAppKind::Terminal),
+    (
+        "gnome-terminal",
+        "GNOME Terminal",
+        ExternalAppKind::Terminal,
+    ),
+    ("konsole", "Konsole", ExternalAppKind::Terminal),
+    ("xfce4-terminal", "Xfce Terminal", ExternalAppKind::Terminal),
+    ("xterm", "XTerm", ExternalAppKind::Terminal),
+    ("xdg-open", "Files", ExternalAppKind::Files),
+];
+
+#[cfg(target_os = "linux")]
+fn linux_apps() -> Vec<ExternalApp> {
+    use std::os::unix::fs::PermissionsExt;
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    LINUX_APPS
+        .iter()
+        .filter_map(|(binary, name, kind)| {
+            let path = std::env::split_paths(&paths)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(binary))
+                .find(|path| {
+                    path.metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })?;
+            Some(ExternalApp {
+                path: path.to_string_lossy().into_owned(),
+                name: (*name).into(),
+                kind: *kind,
+                icon: None,
+            })
+        })
+        .collect()
+}
+
+/// Each terminal has its own directory flag; none takes a directory as a document.
+#[cfg(target_os = "linux")]
+fn linux_terminal_args(binary: &str, cwd: &str) -> Vec<String> {
+    match binary {
+        "ghostty" => vec![format!("--working-directory={cwd}")],
+        "wezterm" => vec!["start".into(), "--cwd".into(), cwd.into()],
+        "kitty" => vec!["--directory".into(), cwd.into()],
+        "alacritty" => vec!["--working-directory".into(), cwd.into()],
+        "konsole" => vec!["--workdir".into(), cwd.into()],
+        "xterm" => vec![],
+        _ => vec![format!("--working-directory={cwd}")],
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_open(app_path: &str, path: &str) -> Result<(), String> {
+    let app = linux_apps()
+        .into_iter()
+        .find(|app| app.path == app_path)
+        .ok_or("The selected app is no longer installed")?;
+    let path = std::fs::canonicalize(path).map_err(|e| format!("could not locate path: {e}"))?;
+    let mut command = tokio::process::Command::new(&app.path);
+    if app.kind == ExternalAppKind::Terminal {
+        if !path.is_dir() {
+            return Err("A terminal needs a directory".into());
+        }
+        command.args(linux_terminal_args(
+            Path::new(&app.path)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap_or(""),
+            &path.to_string_lossy(),
+        ));
+        command.current_dir(&path);
+    } else {
+        command.arg(&path);
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("could not launch {}: {e}", app.name))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_terminal(command: &str, cwd: &str) -> Result<(), String> {
+    let app = linux_apps()
+        .into_iter()
+        .find(|app| app.kind == ExternalAppKind::Terminal)
+        .ok_or("Install a supported terminal to run this command")?;
+    let cwd = if cwd.is_empty() {
+        std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    } else {
+        PathBuf::from(cwd)
+    };
+    let binary = Path::new(&app.path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap_or("");
+    let mut launch = tokio::process::Command::new(&app.path);
+    launch
+        .args(linux_terminal_args(binary, &cwd.to_string_lossy()))
+        .current_dir(&cwd);
+    launch.arg(match binary {
+        "gnome-terminal" | "wezterm" => "--",
+        "xfce4-terminal" => "--execute",
+        _ => "-e",
+    });
+    launch.args([
+        "sh",
+        "-c",
+        &format!("{command}; printf '\nPress Enter to close'; read answer"),
+    ]);
+    let mut child = launch
+        .spawn()
+        .map_err(|e| format!("could not open terminal: {e}"))?;
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_directory_arguments_keep_paths_as_one_argument() {
+        let cwd = "/tmp/a b;$(no)";
+        assert_eq!(linux_terminal_args("wezterm", cwd), vec!["start", "--cwd", cwd]);
+        assert_eq!(linux_terminal_args("kitty", cwd), vec!["--directory", cwd]);
+        assert_eq!(linux_terminal_args("ghostty", cwd), vec![format!("--working-directory={cwd}")]);
+        assert!(linux_terminal_args("xterm", cwd).is_empty());
     }
 }

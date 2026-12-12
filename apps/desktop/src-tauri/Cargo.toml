@@ -21,6 +21,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [], optional = true }
 
 [dependencies]
+tempfile = { version = "3", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 tauri = { version = "2", features = ["devtools", "macos-private-api", "protocol-asset"], optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -96,10 +98,6 @@ rubato = { version = "5", optional = true }
 # Voice activity detection, pure Rust with its weights compiled in: dictation
 # cuts the pauses out before the model reads the audio.
 earshot = { version = "1.2", optional = true }
-# macOS hands a *silent* stream to a process without microphone permission
-# rather than refusing it, so nothing downstream can tell "denied" from "quiet
-# room". This is what actually raises the system prompt. See transcription/.
-tauri-plugin-macos-permissions = { version = "2.3", optional = true }
 futures-util = "0.3"
 # Verifies a downloaded model against the catalog's hash. A partial file left by
 # a killed process is otherwise indistinguishable from a whole one.
@@ -141,15 +139,21 @@ rustix = { version = "1", features = ["fs"] }
 # so it cannot be switched per model or per machine. Split across two tables
 # rather than one entry, since the `metal` feature does not compile elsewhere.
 [target.'cfg(target_os = "macos")'.dependencies]
-tempfile = { version = "3", optional = true }
+# macOS hands a *silent* stream to a process without microphone permission
+# rather than refusing it, so nothing downstream can tell "denied" from "quiet
+# room". This is what actually raises the system prompt. See transcription/.
+tauri-plugin-macos-permissions = { version = "2.3", optional = true }
 transcribe-cpp = { version = "0.4", default-features = false, features = [
   "metal",
 ], optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = { version = "0.18", optional = true }
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 transcribe-cpp = { version = "0.4", default-features = false, optional = true }
 
-# Embedded Chromium for the in-app browser, macOS only for now. Behind a
+# Embedded Chromium for the in-app browser, macOS and Linux. Behind a
 # feature so a build without the CEF binaries on disk still compiles: the
 # `cef-dll-sys` build script downloads ~130MB and runs CMake, which is not
 # something `cargo check` should need. See cef/cef.rs.
@@ -161,6 +165,7 @@ transcribe-cpp = { version = "0.4", default-features = false, optional = true }
 [features]
 default = ["desktop"]
 desktop = [
+  "dep:gio",
   "dep:tauri",
   "dep:tauri-build",
   "dep:tauri-plugin-opener",
@@ -186,7 +191,7 @@ desktop = [
   "dep:zip",
   "dep:flate2",
 ]
-cef = ["desktop", "dep:cef", "dep:tempfile"]
+cef = ["desktop", "dep:cef", "dep:tempfile", "dep:raw-window-handle"]
 # `connect` and TLS: a server reaches other machines too (machines.rs).
 serve = [
   "dep:tokio-tungstenite",
@@ -197,7 +202,7 @@ serve = [
   "dep:flate2",
 ]
 
-[target.'cfg(target_os = "macos")'.dependencies.cef]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies.cef]
 version = "154.5.0"
 optional = true
 default-features = false
@@ -237,6 +242,11 @@ required-features = ["serve"]
 name = "carbon-helper"
 path = "src/bin/carbon_helper.rs"
 required-features = ["cef"]
+
+[[example]]
+name = "linux-update"
+path = "../scripts/linux-packaging/update.rs"
+required-features = ["desktop"]
 
 [dev-dependencies]
 # Paused-clock tests for the engine's idle unload; a real ten-minute sleep is untestable.

@@ -37,7 +37,11 @@ if (args[0] === "dev" && !args.some((a) => a === "-c" || a === "--config")) {
   env.CARBON_DEV_PORT = String(port);
   console.log(`  Info dev server on port ${port}`);
   // Merged in order, so the port lands over whatever the dev flavour says.
-  args.push("--config", "src-tauri/tauri.dev.conf.json");
+  if (process.platform === "linux") {
+    args.push("--config", JSON.stringify({ productName: "Carbon-dev" }));
+  } else {
+    args.push("--config", "src-tauri/tauri.dev.conf.json");
+  }
   args.push("--config", JSON.stringify({ build: { devUrl: `http://localhost:${port}` } }));
 }
 

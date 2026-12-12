@@ -234,12 +234,12 @@ pub async fn run(port: u16) -> Result<()> {
     listen(listener, HUB.clone(), sink, token.into(), home.join(carbon_proto::TUNNEL_URL_FILE).into(), false).await
 }
 
-/// The Mac's background server: the app's own binary, run by launchd with
+/// The desktop background server runs the app’s own binary with
 /// `--serve`. It is [`run`] on a port the OS picks, written to [`PORT_FILE`]
 /// for the app, with Remote access served from the setting as the app used to.
 /// See MAC-SERVER-PLAN.md.
 #[cfg(feature = "desktop")]
-pub async fn run_mac() -> Result<()> {
+pub async fn run_desktop() -> Result<()> {
     let sink = Sink::new(|event, payload| HUB.publish(event, &payload));
     let home = start_core(sink.clone()).await?;
     // launchd appends stdout and stderr here for the life of the login, so
@@ -286,13 +286,17 @@ pub async fn run_mac() -> Result<()> {
 /// already serving finds this server rather than starting one of its own.
 async fn write_port_file(home: &Path, port: u16) -> Result<()> {
     let stamp = exe_stamp().unwrap_or_default();
-    store::write_atomic(&home.join(PORT_FILE), format!("{port}\n{stamp}\n{}\n", std::process::id())).await
+    let marker = if cfg!(all(target_os = "linux", feature = "desktop")) { "desktop\n" } else { "" };
+    store::write_atomic(&home.join(PORT_FILE), format!("{port}\n{stamp}\n{}\n{marker}", std::process::id())).await
 }
 
 /// The executable's modified time, which moves when an update lands or cargo
 /// rebuilds. The server writes the one it started from under its port; the
 /// app compares it with the file now to tell a server running old code.
 pub fn exe_stamp() -> Option<String> {
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    return stamp_of(&crate::desktop_service::executable().ok()?);
+    #[cfg(not(all(feature = "desktop", target_os = "linux")))]
     stamp_of(&std::env::current_exe().ok()?)
 }
 
@@ -318,7 +322,7 @@ fn stale() -> bool {
 /// `Restart=on-failure` both bring back a non-zero exit alone, which is also
 /// what keeps a stopped `carbon-serve` stopped. The Mac app's agent restarts on
 /// any exit.
-const RESTART_CODE: i32 = if cfg!(feature = "desktop") { 0 } else { 75 };
+const RESTART_CODE: i32 = if cfg!(all(feature = "desktop", target_os = "macos")) { 0 } else { 75 };
 
 /// Exits once no turn is running, for launchd or systemd to start the binary
 /// now on disk. Asked by the app when the server it met is older than its
@@ -452,7 +456,7 @@ async fn sweep_browser_profiles() {
     // session made or unsettled meanwhile would lose a profile it just opened.
     // Only the renames are waited on; the removals run on.
     let _ = tokio::task::spawn_blocking(move || {
-        #[cfg(all(feature = "cef", target_os = "macos"))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
         if std::env::var_os("CARBON_HOME").is_none() {
             crate::cef::automation::sweep_profiles(&live);
         }
@@ -1309,6 +1313,15 @@ async fn connection(
                 continue;
             }
         };
+        #[cfg(all(feature = "desktop", target_os = "linux"))]
+        if hosts && call.cmd == "stop_desktop_server" {
+            replies.reply(call.id.clone(), json!({ "id": call.id, "ok": null }));
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                shut_down(0).await
+            });
+            continue;
+        }
         let permit = tokio::select! {
             biased;
             _ = closed.changed() => break,

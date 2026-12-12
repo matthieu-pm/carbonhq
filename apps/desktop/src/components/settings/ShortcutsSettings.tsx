@@ -140,7 +140,7 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
               e.preventDefault();
               e.stopPropagation();
               peak.current = null;
-              if (!usableMods(next)) return setRefused("Hold ⌘, ⌃ or ⌥.");
+              if (!usableMods(next)) return setRefused(IS_MAC ? "Hold ⌘, ⌃ or ⌥." : "Hold Ctrl or Alt.");
               const by = digitClash(next, slots, id);
               if (by) return setRefused(`Already used by ${by}.`);
               setMods(id, next);
@@ -202,7 +202,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
     rows: SHORTCUTS.filter((s) => s.group === group && ((s.id !== "spaces.open" && s.id !== "page.new") || pagesEnabled) && matches(s.label, group)),
     digits: DIGIT_CHORDS.filter((c) => c.group === group && matches(c.label, group)),
   })).filter((g) => g.rows.length + g.digits.length > 0);
-  const islandShown = IS_MAC && matches("Open Carbon Island", "Carbon Island");
+  const islandShown = matches("Open Carbon Island", "Carbon Island");
 
   return (
     <div className="flex flex-col gap-5">

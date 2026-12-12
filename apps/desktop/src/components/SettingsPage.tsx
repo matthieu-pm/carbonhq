@@ -1,3 +1,4 @@
+import { IS_MAC, FILE_MANAGER, LOCAL_MACHINE } from "@/lib/platform";
 import type { ProfileAppearance, ProfileAppearances } from "@/lib/profileAppearance";
 import type { SettingsFocus } from "@/lib/board/context";
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from "react";
@@ -79,7 +80,6 @@ import ShortcutsSettings from "@/components/settings/ShortcutsSettings";
 import SpacesSettings from "@/components/settings/SpacesSettings";
 import TranscriptionSettings from "@/components/settings/TranscriptionSettings";
 import { useTranscriptionSettings } from "@/hooks/useTranscription";
-import { IS_MAC } from "@/lib/platform";
 import { applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
 import { captureCaps, captureFrom, decodeCapture, DEFAULT_CAPTURE, encodeCapture } from "@/lib/islandCapture";
 import { useWindowFocused } from "@/lib/focus";
@@ -381,9 +381,7 @@ function ThemeRow() {
 /// answers nothing.
 ///
 /// Drawn disabled rather than hidden wherever it cannot apply, since the
-/// sentence underneath is then the only place the reason can be said. Off macOS
-/// there is no detection at all; on macOS with no editor installed there is a
-/// list of one, which is a menu that cannot change anything.
+/// sentence underneath explains why a list without editors cannot change anything.
 function OpenFilesRow() {
   const id = useId();
   const [stored, setStored] = useLocalStorage<string | null>(OPEN_FILE_KEY, null);
@@ -407,11 +405,9 @@ function OpenFilesRow() {
   const pick = pickFileOpener(apps ?? [], stored);
   const editors = choices.filter((app) => app.kind === "editor");
 
-  const unavailable = !IS_MAC
-    ? "Opening a file in another app is macOS-only for now."
-    : apps !== null && editors.length === 0
-      ? "No editor Carbon knows about is installed, so filenames open in Finder."
-      : null;
+  const unavailable = apps !== null && editors.length === 0
+    ? `No editor Carbon knows about is installed, so filenames open in ${FILE_MANAGER}.`
+    : null;
 
   return (
     <SettingRow
@@ -419,7 +415,7 @@ function OpenFilesRow() {
       label="Open files with"
       description={
         unavailable ??
-        "Where a filename in the chat opens. Markdown opens in the panel instead, and Finder selects a file rather than opening it."
+        `Where a filename in the chat opens. Markdown opens in the panel instead, and ${IS_MAC ? "Finder" : "the file manager"} selects a file rather than opening it.`
       }
     >
       {/* Opening the menu re-reads the list — see `refresh`. */}
@@ -793,7 +789,9 @@ function BrowserRow() {
         )
       }
     >
-      {chromiumBusy(status) ? (
+      {!IS_MAC ? (
+        <span className="text-ui text-muted-foreground">Included with Carbon</span>
+      ) : chromiumBusy(status) ? (
         status.state === "downloading" ? (
           <span className="text-ui tabular-nums text-muted-foreground">
             {chromiumPercent(status)}%
@@ -976,6 +974,7 @@ function IslandSettings() {
   const placeId = useId();
   const layoutId = useId();
   const messagesId = useId();
+  const waylandScript = prefs["island.wayland"];
   const double = prefs["island.tap"] === "double";
 
   return (
@@ -993,6 +992,14 @@ function IslandSettings() {
         </SettingRow>
       </Section>
       <Section>
+        {waylandScript ? (
+          <SettingRow id={keyId} label="Wayland shortcuts" stacked description="Use your desktop’s shortcut settings to bind these commands if it doesn’t offer a shortcut picker.">
+            <div className="space-y-2 break-all text-ui">
+              <div>Open or dictate <code>python3 &quot;{waylandScript}&quot; --toggle</code></div>
+              <div>Capture <code>python3 &quot;{waylandScript}&quot; --capture</code></div>
+            </div>
+          </SettingRow>
+        ) : <>
         <SettingRow id={keyId} label="Shortcut" description="Press and let go of this key on its own to open Carbon Island. Do it again while it is open to dictate.">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1040,6 +1047,7 @@ function IslandSettings() {
           taken={on && prefs["island.captureTaken"] === "1"}
           onChange={(v) => save("island.captureKey", v)}
         />
+        </>}
       </Section>
       <Section>
         <SettingRow id={placeId} asGroup stacked label="Position">
@@ -1061,7 +1069,7 @@ function IslandSettings() {
         <SettingRow
           id={messagesId}
           label="Messages"
-          description="Pinch on the island to hide them, spread two fingers to bring them back."
+          description={IS_MAC ? "Pinch on the island to hide them, spread two fingers to bring them back." : "Show recent messages in Carbon Island."}
         >
           <Switch
             id={messagesId}
@@ -1172,8 +1180,8 @@ function PositionPicture({ bottom }: { bottom: boolean }) {
 }
 
 const ISLAND_PLACEMENTS = [
-  { id: "notch", label: "Notch", hint: "Hanging from the notch.", picture: <PositionPicture bottom={false} /> },
-  { id: "bottom", label: "Bottom", hint: "Above the Dock.", picture: <PositionPicture bottom /> },
+  { id: "notch", label: IS_MAC ? "Notch" : "Top", hint: IS_MAC ? "Hanging from the notch." : "At the top of the screen.", picture: <PositionPicture bottom={false} /> },
+  { id: "bottom", label: "Bottom", hint: IS_MAC ? "Above the Dock." : "At the bottom of the screen.", picture: <PositionPicture bottom /> },
 ] as const;
 const ISLAND_LAYOUTS = [
   { id: "compact", label: "Compact", hint: "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },
@@ -1298,8 +1306,7 @@ const ALL_TABS = [
 
 export type SettingsTab = (typeof ALL_TABS)[number]["id"];
 
-/// Carbon Island is a Mac app, so elsewhere its tab would be a page of controls for nothing.
-const SETTINGS_TABS = ALL_TABS.filter((t) => IS_MAC || t.id !== "island");
+const SETTINGS_TABS = ALL_TABS;
 
 /// A line under a tab's title saying what the tab is for. Accounts has one
 /// because its harness switches change what the composer's picker offers,
@@ -1307,8 +1314,8 @@ const SETTINGS_TABS = ALL_TABS.filter((t) => IS_MAC || t.id !== "island");
 const TAB_SUBTITLES: Partial<Record<SettingsTab, string>> = {
   accounts: "Manage each harness's sign-in. Switch one off to hide it from the model picker.",
   agents: "Choose ACP agents for the agent picker, or add your own command.",
-  mcp: "MCP servers on This Mac, read from each agent’s config. New sessions pick up changes.",
-  skills: "Skills on This Mac, read from each agent’s resources. New sessions pick up changes.",
+  mcp: `MCP servers on ${LOCAL_MACHINE}, read from each agent’s config. New sessions pick up changes.`,
+  skills: `Skills on ${LOCAL_MACHINE}, read from each agent’s resources. New sessions pick up changes.`,
   composer:
     "The buttons that rise out of the composer's top edge on hover. Each sends its prompt as if you had typed it.",
   // Nothing on the island says it has a menu.

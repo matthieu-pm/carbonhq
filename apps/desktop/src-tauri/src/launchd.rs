@@ -276,6 +276,7 @@ async fn install_pending(loaded: bool) -> Result<()> {
 
 /// An old job with no process cannot answer `restart_when_idle`; replace it without stopping a live server.
 pub async fn recover_if_stopped() -> Result<()> {
+    if crate::is_dev() { return ensure().await; }
     if reload_pending() {
         let job = launchctl(&["print", &target()]).await?;
         if !job.status.success() || !job_has_pid(&job.stdout) {

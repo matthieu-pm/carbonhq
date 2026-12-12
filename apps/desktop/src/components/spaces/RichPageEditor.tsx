@@ -1,3 +1,4 @@
+import { IS_MAC } from "@/lib/platform";
 import { forwardRef, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -376,21 +377,22 @@ const RichPageEditor = memo(forwardRef<PageEditorHandle, Props>(function RichPag
     else { editor.view.dom.removeAttribute("aria-controls"); editor.view.dom.removeAttribute("aria-expanded"); editor.view.dom.removeAttribute("aria-activedescendant"); }
   }, [editor, slash, listId, viewReady]);
 
-  const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl ";
+  const modifier = IS_MAC ? "⌘" : "Ctrl ";
+  const alt = IS_MAC ? "⌥" : "Alt ";
   const commands: SlashItem[] = useMemo(() => [
-    ...([1, 2, 3] as const).map((level) => ({ label: `Heading ${level}`, hint: "Section title", Icon: [Heading1, Heading2, Heading3][level - 1], group: "headings", shortcut: `${modifier}⌥${level}`, run: (current: Editor) => { current.chain().focus().setHeading({ level }).run(); } })),
+    ...([1, 2, 3] as const).map((level) => ({ label: `Heading ${level}`, hint: "Section title", Icon: [Heading1, Heading2, Heading3][level - 1], group: "headings", shortcut: `${modifier}${alt}${level}`, run: (current: Editor) => { current.chain().focus().setHeading({ level }).run(); } })),
     { label: "Bulleted list", hint: "Bullet list", Icon: List, group: "lists", shortcut: `${modifier}⇧8`, run: (current) => { current.chain().focus().toggleBulletList().run(); } },
     { label: "Numbered list", hint: "Ordered list", Icon: ListOrdered, group: "lists", shortcut: `${modifier}⇧7`, run: (current) => { current.chain().focus().toggleOrderedList().run(); } },
     { label: "Checklist", hint: "Tasks and todos", Icon: CheckSquare, group: "lists", shortcut: `${modifier}⇧9`, run: (current) => { current.chain().focus().toggleTaskList().run(); } },
     { label: "Insert image…", hint: "Image URL media", Icon: ImagePlus, group: "media", run: () => openInput("image") },
     ...(props.onAttach ? [{ label: "Attach files…", hint: "Upload image or file", Icon: Paperclip, group: "media", run: () => callbacks.current.onAttach?.() }] : []),
-    { label: "Code block", hint: "Fenced code source", Icon: SquareCode, group: "blocks", shortcut: `${modifier}⌥C`, run: (current) => { current.chain().focus().toggleCodeBlock().run(); } },
+    { label: "Code block", hint: "Fenced code source", Icon: SquareCode, group: "blocks", shortcut: `${modifier}${alt}C`, run: (current) => { current.chain().focus().toggleCodeBlock().run(); } },
     { label: "Diagram", hint: "Mermaid diagram source", Icon: Workflow, group: "blocks", run: (current) => { current.chain().focus().setCodeBlock({ language: "mermaid" }).run(); } },
     { label: "LaTeX math block", hint: "Equation block formula", Icon: Sigma, group: "blocks", run: () => openInput("blockMath") },
     { label: "Table", hint: "Rows and columns", Icon: Table2, group: "blocks", run: (current) => { current.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); } },
     { label: "Blockquote", hint: "Quote a passage", Icon: Quote, group: "blocks", run: (current) => { current.chain().focus().toggleBlockquote().run(); } },
     { label: "Divider", hint: "Horizontal rule", Icon: Minus, group: "blocks", run: (current) => { current.chain().focus().setHorizontalRule().run(); } },
-    { label: "Text", hint: "Plain paragraph", Icon: Type, group: "other", shortcut: `${modifier}⌥0`, run: (current) => { current.chain().focus().setParagraph().run(); } },
+    { label: "Text", hint: "Plain paragraph", Icon: Type, group: "other", shortcut: `${modifier}${alt}0`, run: (current) => { current.chain().focus().setParagraph().run(); } },
     { label: "Inline math", hint: "Inline formula", Icon: Sigma, group: "other", run: () => openInput("inlineMath") },
   ], [openInput, props.onAttach, modifier]);
   const filtered = commands.filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(slash?.query.toLowerCase() ?? ""));

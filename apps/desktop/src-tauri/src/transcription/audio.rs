@@ -86,12 +86,18 @@ fn open_device(preferred: Option<&str>) -> Result<cpal::Device> {
         .ok_or_else(|| anyhow!("no microphone is available"))
 }
 
+struct OutputState {
+    muted: bool,
+    #[cfg(target_os = "linux")]
+    sink: String,
+}
+
 /// Whether the speakers are muted right now on a recording's behalf, and what
 /// they were before.
 ///
 /// Module-level rather than on the `Recording`, because a recording that is
 /// dropped rather than stopped must still put the sound back.
-static PRIOR_MUTED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+static PRIOR_MUTED: std::sync::Mutex<Option<OutputState>> = std::sync::Mutex::new(None);
 
 /// Which recording a pending mute is for. The mute lands a moment after the
 /// microphone opens, so the start tone is heard; a restore or a newer start
@@ -135,7 +141,7 @@ pub fn mute_other_audio(ticket: u64) {
         return;
     };
 
-    if set_muted(true) {
+    if set_muted(&was_muted, true) {
         *prior = Some(was_muted);
     }
 }
@@ -150,7 +156,7 @@ pub fn restore_other_audio() {
 
     // Restored to what it was, never unconditionally unmuted: a reader who was
     // already muted before they started talking stays that way.
-    let Some(was_muted) = *prior else {
+    let Some(was_muted) = prior.as_ref() else {
         return;
     };
 
@@ -158,19 +164,20 @@ pub fn restore_other_audio() {
     // first read as tidier and was the one way to leave somebody silent for
     // good: a single failed `osascript` would drop the only record of what to
     // restore, and every later stop would then find nothing to do.
-    if set_muted(was_muted) {
+    if set_muted(was_muted, was_muted.muted) {
         *prior = None;
     }
 }
 
 /// Whether the system output is muted, or `None` where it cannot be read.
 #[cfg(target_os = "macos")]
-fn read_muted() -> Option<bool> {
-    parse_muted(&osascript("output muted of (get volume settings) as text").ok()?)
+fn read_muted() -> Option<OutputState> {
+    let muted = parse_muted(&osascript("output muted of (get volume settings) as text").ok()?)?;
+    Some(OutputState { muted })
 }
 
 #[cfg(target_os = "macos")]
-fn set_muted(muted: bool) -> bool {
+fn set_muted(_: &OutputState, muted: bool) -> bool {
     osascript(&format!("set volume output muted {muted}")).is_ok()
 }
 
@@ -179,6 +186,7 @@ fn set_muted(muted: bool) -> bool {
 /// Split from the spawn so it is testable, since the failure it guards is
 /// silent: a machine with no output device answers `missing value`, and taking
 /// that as "not muted" would leave the sound off on the way back out.
+#[cfg(any(test, target_os = "macos"))]
 fn parse_muted(answer: &str) -> Option<bool> {
     answer.trim().parse().ok()
 }
@@ -205,15 +213,45 @@ fn osascript(line: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Every other target answers as though there were nothing to mute. The
-/// setting still draws, since a row that vanishes reads as one the app forgot.
-#[cfg(not(target_os = "macos"))]
-fn read_muted() -> Option<bool> {
+#[cfg(target_os = "linux")]
+fn pactl(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("pactl")
+        .env("LC_ALL", "C")
+        .args(args)
+        .output()
+        .ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn pulse_muted(answer: &str) -> Option<bool> {
+    match answer {
+        "Mute: yes" => Some(true),
+        "Mute: no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Restore the same sink even if the user switches headphones while speaking.
+#[cfg(target_os = "linux")]
+fn read_muted() -> Option<OutputState> {
+    let sink = pactl(&["get-default-sink"])?;
+    let muted = pulse_muted(&pactl(&["get-sink-mute", &sink])?)?;
+    Some(OutputState { muted, sink })
+}
+
+#[cfg(target_os = "linux")]
+fn set_muted(output: &OutputState, muted: bool) -> bool {
+    pactl(&["set-sink-mute", &output.sink, if muted { "1" } else { "0" }]).is_some()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn read_muted() -> Option<OutputState> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
-fn set_muted(_muted: bool) -> bool {
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn set_muted(_: &OutputState, _muted: bool) -> bool {
     false
 }
 
@@ -652,6 +690,14 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_mute_requires_an_explicit_answer() {
+        assert_eq!(pulse_muted("Mute: yes"), Some(true));
+        assert_eq!(pulse_muted("Mute: no"), Some(false));
+        assert_eq!(pulse_muted("No such entity"), None);
+    }
 
     #[test]
     fn mute_state_parses() {

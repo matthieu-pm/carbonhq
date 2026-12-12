@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE_LOWER } from "@/lib/platform";
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -152,7 +153,7 @@ describe("Add server's wake field", () => {
 
   it("is optional, and says so in its description", async () => {
     const { field } = await open();
-    expect(description(field)).toMatch(/^Optional\. Runs on this Mac/);
+    expect(description(field)).toContain(`Optional. Runs on ${LOCAL_MACHINE_LOWER}`);
   });
 
   it("refuses a paste of several lines and says why", async () => {
