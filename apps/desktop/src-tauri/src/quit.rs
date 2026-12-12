@@ -6,8 +6,7 @@
 //! sends the predefined Quit item straight to `NSApplication.terminate`, and
 //! Tauri emits no `ExitRequested` for it — so the app menu is rebuilt here with
 //! a *custom* Quit item carrying the same accelerator, which does arrive as a
-//! menu event. That is the whole reason this app builds its own menu rather
-//! than taking `Menu::default`.
+//! menu event.
 //!
 //! One route stays unguarded and cannot be closed: Quit from the Dock's context
 //! menu bypasses the menu bar entirely.
@@ -15,7 +14,7 @@
 use std::sync::Mutex;
 
 use tauri::{
-    menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     AppHandle, Emitter, Manager, Runtime,
 };
 
@@ -34,8 +33,54 @@ pub struct PendingQuit(Mutex<bool>);
 /// asks the same question however the quit was asked for.
 pub const QUIT_REQUESTED: &str = "quit_requested";
 
-/// Mirrors Tauri's default macOS menu with one substitution: Quit is a custom
-/// item, so ⌘Q arrives as a menu event instead of terminating the process.
+/// Only the Carbon menu may present About. AppKit also accepts direct requests
+/// without a menu selection, even while a local agent is running.
+#[cfg(target_os = "macos")]
+fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
+    use objc2::{
+        ffi::class_addMethod,
+        msg_send,
+        runtime::{AnyClass, AnyObject, Imp, Sel},
+        sel, ClassType, MainThreadMarker,
+    };
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::{NSDictionary, NSString};
+
+    const ABOUT_ID: &str = "about-carbon";
+    extern "C-unwind" fn ignore(_: &NSApplication, _: Sel, _: *const AnyObject) {}
+
+    let mtm = MainThreadMarker::new().expect("macOS menus are built on the main thread");
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let class = AnyObject::class(&ns_app) as *const AnyClass;
+    // Both actions take one object and return void. Override them on TaoApp
+    // alone, leaving NSApplication's implementation for the menu to call.
+    let ignore: Imp = unsafe { std::mem::transmute(ignore as *const ()) };
+    for action in [
+        sel!(orderFrontStandardAboutPanel:),
+        sel!(orderFrontStandardAboutPanelWithOptions:),
+    ] {
+        let added = unsafe { class_addMethod(class.cast_mut(), action, ignore, c"v@:@".as_ptr()) };
+        if !added.as_bool() {
+            eprintln!("[about] could not override {action}");
+        }
+    }
+
+    app.on_menu_event(|_, event| {
+        if event.id() != ABOUT_ID {
+            return;
+        }
+        let mtm = MainThreadMarker::new().expect("menu events run on the main thread");
+        let app = NSApplication::sharedApplication(mtm);
+        let options = NSDictionary::<NSString, AnyObject>::new();
+        let _: () = unsafe {
+            msg_send![super(&*app, NSApplication::class()), orderFrontStandardAboutPanelWithOptions: &*options]
+        };
+    });
+    MenuItem::with_id(app, ABOUT_ID, "About Carbon", true, None::<&str>)
+}
+
+/// Quit is a custom item so ⌘Q arrives as a menu event instead of terminating
+/// the process.
 ///
 /// The Edit submenu is not decoration — without its items macOS gives the
 /// webview no ⌘C/⌘V at all.
@@ -58,7 +103,7 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Carbon",
         true,
         &[
-            &PredefinedMenuItem::about(app, None, Some(AboutMetadata::default()))?,
+            &about_item(app)?,
             // Directly under About, where macOS apps have put this since
             // Sparkle — it answers the same question the About box opens with.
             &PredefinedMenuItem::separator(app)?,
