@@ -11,7 +11,7 @@ import { projectAppearance, projectMark, type ProjectAppearance, type ProjectMar
 import { projectFolders, shortFolder } from "@/lib/projectFolders";
 import { LOCAL, qualify, serverOfPath, splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import type { Project } from "@/types/events";
+import { machinesOf, relativeFolder, resolveFolder, type MachineProject } from "@/lib/projectMachines";
 
 export type ProjectEdit = ProjectMark & {
   name: string;
@@ -33,7 +33,7 @@ export default function EditProjectDialog({
   onRemove,
 }: {
   /// `null` keeps the dialog closed.
-  project: Project | null;
+  project: MachineProject | null;
   onOpenChange: (open: boolean) => void;
   onSave: (path: string, edit: ProjectEdit) => Promise<void>;
   onRemove: (path: string) => void;
@@ -61,8 +61,18 @@ export default function EditProjectDialog({
   if (!project) return null;
   const server = serverOfPath(project.path);
 
+  const count = machinesOf(project).length;
+  const shared = count > 1;
   const add = (path: string) => {
-    const folder = qualify(path.trim(), server);
+    let folder = qualify(path.trim(), server);
+    if (shared) {
+      if (/^(~|[/\\]|[a-z]+:)/i.test(path.trim())) return setError("Enter a relative path, such as ../docs.");
+      try {
+        folder = resolveFolder(project.path, path.trim());
+      } catch (error) {
+        return setError(String(error));
+      }
+    }
     if (!folder) return;
     setFolders((list) => (list.includes(folder) ? list : [...list, folder]));
     setError(null);
@@ -71,7 +81,7 @@ export default function EditProjectDialog({
   // A remote server's folders cannot be picked from this Mac's file dialog,
   // so they are typed, the way the attach dialog takes a server path.
   const addFolder = async () => {
-    if (server !== LOCAL) {
+    if (shared || server !== LOCAL) {
       setTyping("");
       return;
     }
@@ -80,6 +90,7 @@ export default function EditProjectDialog({
   };
 
   const save = async () => {
+    if (saving || !folders.length) return;
     setSaving(true);
     setError(null);
     try {
@@ -125,13 +136,16 @@ export default function EditProjectDialog({
 
         <div className="flex min-w-0 flex-col gap-2">
           <span className="text-ui text-muted-foreground">Source folders</span>
+          {shared && <p className="text-xs text-muted-foreground">
+            Paths are relative to each machine’s project folder. Saving updates all {count} machines.
+          </p>}
           <div className="flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border">
             {folders.map((folder, i) => (
               <div key={folder} className={cn(row, "group/folder")} title={splitPath(folder).path}>
                 <Folder className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 <span className="min-w-0 flex-1 truncate text-ui">
-                  {basename(splitPath(folder).path)}
-                  <span className="ml-2 text-muted-foreground/60">{shortFolder(splitPath(folder).path)}</span>
+                  {shared && folder !== project.path ? relativeFolder(project.path, folder) : basename(splitPath(folder).path)}
+                  {!shared && <span className="ml-2 text-muted-foreground/60">{shortFolder(splitPath(folder).path)}</span>}
                 </span>
                 {i === 0 ? (
                   <Tooltip>
@@ -185,7 +199,7 @@ export default function EditProjectDialog({
                     }
                   }}
                   onBlur={() => setTyping(null)}
-                  placeholder="Path on the server, then Enter"
+                  placeholder={shared ? "Relative path, then Enter" : "Path on the server, then Enter"}
                   className="h-7 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
               </div>
@@ -209,13 +223,13 @@ export default function EditProjectDialog({
           <Button
             variant="destructive"
             onClick={() => {
-              if (!removing) return setRemoving(true);
+              if (!shared && !removing) return setRemoving(true);
               onRemove(project.path);
               onOpenChange(false);
             }}
             onBlur={() => setRemoving(false)}
           >
-            {removing ? "Click again to remove" : "Remove project"}
+            {shared ? "Unlink machine…" : removing ? "Click again to remove" : "Remove project"}
           </Button>
           <div className="flex-1" />
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

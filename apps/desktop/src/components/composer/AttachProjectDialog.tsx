@@ -22,8 +22,10 @@ import {
 import { Input } from "@/components/ui/input";
 import Spinner from "@/components/ui/spinner";
 import { readLocalStorage, writeLocalStorage } from "@/hooks/useLocalStorage";
+import { machinesOf, type MachineProject } from "@/lib/projectMachines";
+import { linkProjectMachine } from "@/lib/saveProjectMachines";
 import { serverName, useServers } from "@/lib/servers";
-import { invoke, listen, LOCAL, qualify, type ServerId } from "@/lib/transport";
+import { invoke, listen, LOCAL, qualify, serverOfPath, type ServerId } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { CloneProgress, GithubRepo, PrUnavailable, Project } from "@/types/events";
 
@@ -46,6 +48,7 @@ export default function AttachProjectDialog({
   open,
   onClose,
   initialServer,
+  linkTo,
   projects,
   onAttached,
 }: {
@@ -54,12 +57,17 @@ export default function AttachProjectDialog({
   /// The server the picker is showing, which is where the reader most likely
   /// means to attach.
   initialServer: ServerId;
+  linkTo?: MachineProject | null;
   projects: Project[];
   /// Every route ends in the list `add_project` answers for `server`.
   onAttached: (server: ServerId, list: Project[]) => void;
 }) {
   const remotes = useServers().filter((s) => s.status === "connected");
+  const choices = [LOCAL, ...remotes.map((s) => s.id)].filter((id) =>
+    !linkTo || !machinesOf(linkTo).some((p) => serverOfPath(p.path) === id),
+  );
   const [server, setServer] = useState<ServerId>(LOCAL);
+  const [busy, setBusy] = useState(false);
   const [repos, setRepos] = useState<GithubRepo[] | null>(null);
   const [unavailable, setUnavailable] = useState<PrUnavailable | null>(null);
   const [loading, setLoading] = useState(false);
@@ -82,7 +90,7 @@ export default function AttachProjectDialog({
   useEffect(() => {
     if (!open) return;
     if (!cloning)
-      setServer(initialServer === LOCAL || remotes.some((s) => s.id === initialServer) ? initialServer : LOCAL);
+      setServer(choices.includes(initialServer) ? initialServer : choices[0] ?? LOCAL);
     setQuery("");
     setPath("");
     setTyping(false);
@@ -121,7 +129,7 @@ export default function AttachProjectDialog({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !choices.includes(server)) return;
     setPicked(null);
     read();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -136,13 +144,18 @@ export default function AttachProjectDialog({
   }, [cloning, server]);
 
   const attach = async (run: () => Promise<Project[]>) => {
+    if (busy) return;
+    if (!choices.includes(server)) return setFailure("Connect the selected machine first.");
+    setBusy(true);
     setFailure(null);
     try {
-      const list = await run();
+      const list = linkTo ? await linkProjectMachine(linkTo, server, run) : await run();
       onAttached(server, list);
       onClose();
     } catch (e) {
       setFailure(String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -159,6 +172,8 @@ export default function AttachProjectDialog({
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
+    e?.stopPropagation();
+    if (typing && path.trim().startsWith("carbon://")) return setFailure("Enter a folder path on the selected machine.");
     if (cloning || !ready) return;
     if (typing) return attach(() => invoke<Project[]>("add_project", { path: path.trim() }, server));
     if (!repo) return;
@@ -175,7 +190,7 @@ export default function AttachProjectDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => !next && !(busy && linkTo) && onClose()}>
       {/* One `minmax(0, 1fr)` column, or a long description widens the grid
           past the frame rather than truncating. Focus goes to the search box,
           not to the first tabbable thing, which is the server picker. */}
@@ -193,15 +208,15 @@ export default function AttachProjectDialog({
               title's end, and the description keeps its full measure. Drawn
               only once a server is added — with none there is no choice. */}
           <div className="flex min-h-7 items-center gap-2">
-            <DialogTitle>Attach project</DialogTitle>
-            {remotes.length > 0 && (
+            <DialogTitle>{linkTo ? `Link a machine to ${linkTo.name}` : "Attach project"}</DialogTitle>
+            {(linkTo || remotes.length > 0) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="outline"
                     size="sm"
                     className="ml-auto justify-between gap-1.5 font-normal"
-                    disabled={!!cloning}
+                    disabled={busy || !!cloning}
                   >
                     {serverName(server)}
                     <ChevronDown className="size-3 shrink-0 opacity-60" />
@@ -209,7 +224,7 @@ export default function AttachProjectDialog({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuRadioGroup value={server} onValueChange={setServer}>
-                    {[LOCAL, ...remotes.map((s) => s.id)].map((id) => (
+                    {choices.map((id) => (
                       <DropdownMenuRadioItem key={id} value={id} className="text-ui">
                         {serverName(id)}
                       </DropdownMenuRadioItem>
@@ -221,6 +236,7 @@ export default function AttachProjectDialog({
           </div>
           <DialogDescription>
             Pick a GitHub repository to clone into <code>~/carbon</code>, or a folder already on {where}.
+            {linkTo && " The same relative source folders must exist on this machine."}
           </DialogDescription>
         </DialogHeader>
 
@@ -294,24 +310,24 @@ export default function AttachProjectDialog({
               onChange={(e) => setPath(e.target.value)}
               placeholder={server === LOCAL ? "~/code/project" : `A folder on ${where}, like ~/code/project`}
               aria-label={`Folder on ${where}`}
-              disabled={!!cloning}
+              disabled={busy || !!cloning}
               className="mr-1 flex-1 text-ui md:text-ui"
               autoFocus
             />
           ) : (
             // The folder dialog sees this Mac alone.
             server === LOCAL && (
-              <Button type="button" variant="ghost" disabled={!!cloning} onClick={() => void chooseFolder()}>
+              <Button type="button" variant="ghost" disabled={busy || !!cloning} onClick={() => void chooseFolder()}>
                 <Folder className="size-3.5 fill-current" />
                 Select folder
               </Button>
             )
           )}
-          <Button type="button" variant="ghost" disabled={!!cloning} onClick={() => setTyping((t) => !t)}>
+          <Button type="button" variant="ghost" disabled={busy || !!cloning} onClick={() => setTyping((t) => !t)}>
             {typing ? "Cancel" : "Enter path"}
           </Button>
-          <Button type="submit" className="ml-auto" disabled={!!cloning || !ready}>
-            {cloning ? "Cloning…" : "Attach"}
+          <Button type="submit" className="ml-auto" disabled={busy || !!cloning || !ready}>
+            {cloning ? "Cloning…" : linkTo ? "Link machine" : "Attach"}
           </Button>
         </form>
       </DialogContent>

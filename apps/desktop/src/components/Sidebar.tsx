@@ -18,9 +18,12 @@ import {
 } from "lucide-react";
 import ProfileSwitcher from "@/components/ProfileSwitcher";
 import EditProjectDialog, { type ProjectEdit } from "@/components/sidebar/EditProjectDialog";
+import { describeMachine } from "@/components/projects/Machine";
 import ProjectRow from "@/components/sidebar/ProjectRow";
 import { ScrollingTitle, SessionCard } from "@/components/sidebar/SessionHover";
 import { useWarmHoverCard } from "@/hooks/useWarmHoverCard";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { machinesOf, sharedProject } from "@/lib/projectMachines";
 import { projectOf } from "@/lib/projectFolders";
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
@@ -70,7 +73,7 @@ import { sessionBranch } from "@/lib/pr";
 import { serverConnected, serverName, useServers } from "@/lib/servers";
 import OfflineMark from "@/components/sidebar/OfflineMark";
 import { offlineOf, type Offline } from "@/lib/wake";
-import { LOCAL, serverOfPath } from "@/lib/transport";
+import { displayPath, LOCAL, serverOfPath } from "@/lib/transport";
 import { useSidebarResize } from "@/components/ResizeHandle";
 import { useJumpDigit } from "@/lib/digitChords";
 import { cn } from "@/lib/utils";
@@ -467,6 +470,11 @@ export default function Sidebar({
     serverOfPath(path) !== LOCAL ? serverName(serverOfPath(path)) : null;
 
   const [editing, setEditing] = useState<Project | null>(null);
+  const [unlinking, setUnlinking] = useState<Project | null>(null);
+  const remove = (project: Project) => {
+    if (machinesOf(project).length > 1) setUnlinking(project);
+    else onRemoveProject(project.path);
+  };
   const statusOf = (item: SessionIndexItem) => statusBySession[item.sessionId] ?? item.status;
 
   // A filtered list that comes up empty is a different fact from an empty app,
@@ -552,8 +560,8 @@ export default function Sidebar({
             key={`heading ${key}`}
             label={run.project ? run.project.name : "Other"}
             onClick={run.project ? () => onNewSessionInProject(run.project!.path) : undefined}
-            server={run.project ? serverLabel(run.project.path) : null}
-            offline={run.project ? offline(run.project.path) : null}
+            server={run.project && machinesOf(run.project).length === 1 ? serverLabel(run.project.path) : null}
+            offline={run.project && machinesOf(run.project).length === 1 ? offline(run.project.path) : null}
           />,
           ...run.drafts.map((draft) => (
             <DraftRow
@@ -628,9 +636,10 @@ export default function Sidebar({
             }) : undefined}
             dropPinned={held ? projectRows[drag.to]?.project.pinned : undefined}
             project={project}
+            machines={project ? machinesOf(project).map((p) => describeMachine(p.path, servers)) : []}
             label={project ? project.name : "Other"}
             server={project ? serverLabel(project.path) : null}
-            offline={project ? offline(project.path) : null}
+            offline={project && machinesOf(project).length === 1 ? offline(project.path) : null}
             open={open}
             onToggle={() => toggle(key)}
             mark={archivedShown ? null : projectMark(group.rows, statusOf, askingSessions)}
@@ -639,13 +648,13 @@ export default function Sidebar({
               project
                 ? {
                     onNewChat: () => onNewSessionInProject(project.path),
-                    onEdit: () => setEditing(project),
+                    onEdit: () => setEditing(sharedProject(project)),
                     onTogglePin: () => onSetProjectPinned(project.path, !project.pinned),
                     onArchiveChats:
                       !archivedShown && settleable.length
                         ? () => onArchiveChats(settleable.map(({ item }) => item.sessionId))
                         : undefined,
-                    onRemove: () => onRemoveProject(project.path),
+                    onRemove: () => remove(project),
                   }
                 : undefined
             }
@@ -799,11 +808,27 @@ export default function Sidebar({
           information, and this is the half nobody is waiting on. */}
       {import.meta.env.DEV && <DevBadge />}
 
+      <Dialog open={!!unlinking} onOpenChange={(open) => !open && setUnlinking(null)}>
+        {unlinking && <DialogContent>
+          <DialogTitle>Unlink a machine from {unlinking.name}</DialogTitle>
+          <DialogDescription>Choose one attachment to remove. Files and chats stay on that machine.</DialogDescription>
+          <div className="space-y-0.5">
+            {machinesOf(unlinking).map(({ path }) => (
+              <div key={path} className="flex items-center gap-2 text-ui">
+                <span className="font-medium">{serverName(serverOfPath(path))}</span>
+                <span className="flex-1 truncate text-muted-foreground" title={displayPath(path)}>{displayPath(path)}</span>
+                <Button size="sm" variant="outline" disabled={!serverConnected(serverOfPath(path))}
+                  onClick={() => { onRemoveProject(path); setUnlinking(null); }}>Unlink</Button>
+              </div>
+            ))}
+          </div>
+        </DialogContent>}
+      </Dialog>
       <EditProjectDialog
         project={editing}
         onOpenChange={(open) => !open && setEditing(null)}
         onSave={onUpdateProject}
-        onRemove={onRemoveProject}
+        onRemove={() => editing && remove(editing)}
       />
     </aside>
   );
@@ -1670,6 +1695,11 @@ function SessionRowImpl({
         {/* The slot is the timestamp's alone; the hover buttons float over it
             and the title's tail. Sharing a cell sized it to the buttons on
             every row, cutting each title for controls only one row shows. */}
+        {project && machinesOf(project).length > 1 && (
+          <span className="ml-1 max-w-18 shrink-0 truncate text-xs text-muted-foreground row-reached:opacity-0">
+            {server ?? serverName(LOCAL)}
+          </span>
+        )}
         <div className="flex shrink-0 items-center self-stretch pl-2 text-ui">
           <span
             className={cn(
