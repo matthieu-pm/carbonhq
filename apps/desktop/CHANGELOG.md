@@ -33,6 +33,31 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.6 · 2026-12-12 · beta · notify
+
+### New
+
+- **Carbon on Windows and Linux.** On Windows, local projects run Claude Code, Codex, pi, Mistral Vibe and Grok natively, without WSL, and sessions keep running when the app closes. The Linux app brings the browser, Island, dictation and notifications. Downloads open once testing is done.
+- **Choose the machine a new task runs on.** A project groups its chats from every machine, and each chat shows where it runs. The composer and the new task headline share one picker, which remembers the last machine you used for each project. Existing chats stay on their machines.
+- **Mistral Vibe is a built-in agent**, beside Claude Code and Codex. Carbon reads its models and thinking levels, and its approvals map to Ask, Accept Edits and Auto Approve. `carbon session new --harness vibe` starts one.
+- **Drag projects to reorder them** in the Home and Tasks sidebar. Dragging into the other section pins or unpins the project. The order is the same one Settings shows.
+
+### Improved
+
+- **The new task page asks what to build.** "What should we build in carbon?" replaces the wordmark, and clicking the project name changes the project.
+- **Your profile counts every machine.** Statistics and Activity include every saved machine. An offline machine shows its last known usage, marked stale.
+- **Carbon's browser plays H.264 video**, so MP4 previews and hover cards play.
+
+### Fixed
+
+- **The installer is notarized too.** macOS opens the downloaded disk image without a warning.
+- **About Carbon no longer opens on its own** while agents work. It opens from the Carbon menu only.
+- **Browser in New tab opens a fresh tab** and keeps the page you had open.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.5 · 2026-12-11 · beta
 
 ### Improved
