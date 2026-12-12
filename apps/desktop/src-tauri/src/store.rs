@@ -870,11 +870,20 @@ pub(crate) mod windows_files {
 
     /// Denying write and delete sharing pins a directory against rename and reparse retargeting.
     pub(crate) fn pin_directory(path: &Path) -> io::Result<File> {
+        pin(path, FILE_SHARE_READ)
+    }
+
+    /// Moving a staged file into the directory needs write sharing on its parent.
+    pub(crate) fn pin_for_replace(path: &Path) -> io::Result<File> {
+        pin(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
+    }
+
+    fn pin(path: &Path, share: u32) -> io::Result<File> {
         // Attribute-only handles don't participate in Windows share checks.
         let file = open(
             path,
             FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
-            FILE_SHARE_READ,
+            share,
             OPEN_EXISTING,
             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
             false,

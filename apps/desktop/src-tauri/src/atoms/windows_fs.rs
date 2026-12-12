@@ -1,4 +1,4 @@
-use crate::store::windows_files::pin_directory as open_directory;
+use crate::store::windows_files::pin_for_replace as open_directory;
 use std::{
     ffi::OsStr,
     fs::{File, OpenOptions},
@@ -168,7 +168,7 @@ pub(crate) struct Directory {
 }
 
 impl Directory {
-    /// Pins every ancestor against rename and reparse changes for the operation's lifetime.
+    /// Rejects reparse points and pins each ancestor against renames.
     pub(crate) fn open(path: &Path, create: bool) -> io::Result<Self> {
         let absolute = std::path::absolute(path)?;
         let mut path = PathBuf::new();
@@ -241,7 +241,15 @@ impl Directory {
         Ok(())
     }
 
+    fn check_directory(&self) -> io::Result<()> {
+        if self.handles.last().unwrap().metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(invalid("Storage directory changed to a reparse point."));
+        }
+        Ok(())
+    }
+
     pub(crate) fn child(&self, name: &str, create: bool) -> io::Result<Self> {
+        self.check_directory()?;
         if !valid_name(name) {
             return Err(invalid("Invalid storage directory name."));
         }
@@ -257,6 +265,7 @@ impl Directory {
     }
 
     pub(crate) fn file_path(&self, name: &str) -> io::Result<PathBuf> {
+        self.check_directory()?;
         if !valid_name(name) {
             return Err(invalid("Invalid storage file name."));
         }
@@ -407,6 +416,10 @@ mod tests {
         assert!(!outside.join("nested").exists());
         assert_eq!(std::fs::read(outside.join("keep.md")).unwrap(), b"Keep me");
         let pinned = Directory::private(&root).unwrap();
+        let file = pinned.file_path("state").unwrap();
+        crate::store::write_private_atomic(&file, b"first").unwrap();
+        crate::store::write_private_atomic(&file, b"next").unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"next");
         assert!(std::fs::rename(&root, scratch.0.join("moved")).is_err());
         drop(pinned);
         std::fs::rename(&root, scratch.0.join("moved")).unwrap();
