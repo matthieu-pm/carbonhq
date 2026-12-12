@@ -84,7 +84,15 @@ use std::path::PathBuf;
 /// v40 adds `carbon pr watch`, `unwatch` and `ls`, which an older app cannot parse.
 /// v41 adds `carbon session read` and `carbon session wait`, which an older app cannot parse.
 /// v42 adds `carbon session questions` and `carbon session answer`, which an older app cannot parse.
-pub const PROTOCOL_VERSION: u32 = 42;
+/// v43 adds `--permission-mode` on `carbon session new`, and a permission
+/// ceiling carried with a forwarded create, draft start or automation. An
+/// older app ignores both and runs the session at the inherited mode, which
+/// answers like success.
+pub const PROTOCOL_VERSION: u32 = 43;
+
+/// The version a request needs once the server must hold it under the calling
+/// session's permission ceiling. One name, so a renumber is one edit.
+pub const PERMISSION_CEILING: u32 = 43;
 
 pub mod canvas;
 
@@ -141,6 +149,7 @@ impl Request {
     pub fn version(&self) -> u32 {
         match self {
             Request::ReadSession(_) | Request::WaitSession(_) => 41,
+            Request::CreateSession(create) if create.permission_mode.is_some() => PERMISSION_CEILING,
             Request::Automation(_) => 30,
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
@@ -1092,6 +1101,12 @@ pub struct CreateSession {
     /// so the CLI can say so.
     #[serde(default)]
     pub hidden: bool,
+    /// `plan`, `manual`, `dontAsk`, `auto` or `bypassPermissions`. `None`
+    /// inherits the parent's. Refused when broader than the calling session's,
+    /// so it can only narrow. Needs [`PERMISSION_CEILING`]: an older app would
+    /// run the inherited mode, broader than asked, and answer success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
 }
 
 /// Tagging a session that already exists — or untagging it.
@@ -2143,6 +2158,7 @@ mod tests {
             .chain([&Request::Pr(PrRequest::List { session_id: "s".into() })])
             .chain([&Request::ReadSession(ReadSession::default()), &Request::WaitSession(WaitSession::default())])
             .chain([&Request::Question(QuestionRequest::List { session_id: "child".into(), from_session_id: None })])
+            .chain([&Request::CreateSession(CreateSession { permission_mode: Some("plan".into()), ..Default::default() })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
@@ -2428,5 +2444,15 @@ mod tests {
         std::env::remove_var("CARBON_ENDPOINT");
         if let Some(value) = saved_endpoint { std::env::set_var("CARBON_ENDPOINT", value); }
         if let Some(value) = saved_home { std::env::set_var("CARBON_HOME", value); }
+    }
+
+    #[test]
+    fn a_named_permission_mode_needs_an_app_that_holds_it_to_the_ceiling() {
+        let named = CreateSession { permission_mode: Some("plan".into()), ..Default::default() };
+        assert_eq!(Request::CreateSession(named).version(), PERMISSION_CEILING);
+        assert_eq!(Request::CreateSession(CreateSession::default()).version(), 6);
+        // Absent from the line when unset, so a saved retry fingerprint still matches.
+        let plain = serde_json::to_value(CreateSession::default()).unwrap();
+        assert!(plain.get("permissionMode").is_none());
     }
 }

@@ -20,7 +20,7 @@ Prints the automation's id, and its schedule and next run on standard error.
 | `--schedule <text>` | When it runs. Required. See [Schedules](#schedules). |
 | `--name <name>` | Its name on the Automations page. Defaults to the prompt's first line. |
 | `--timezone <zone>` | An IANA zone, like `Europe/Paris`. Defaults to the server's own. |
-| `--permission-mode <mode>` | `manual`, `auto`, `plan` or `bypassPermissions`. Defaults to `manual`. |
+| `--permission-mode <mode>` | `manual`, `auto`, `plan` or `bypassPermissions`. Defaults to `manual`. Never broader than the calling session's. |
 | `--project <path>` | The repo each run works in. Defaults to the repo you are in, then the calling session's project. |
 | `--harness <name>` | `claude_code`, `codex`, `fx`, `vibe` or `grok`. Defaults to the calling session's. |
 | `--model <alias>` | The model. Defaults to the calling session's. |
@@ -45,6 +45,8 @@ An interval runs from 5 minutes to 12 hours. Its times restart from the `from` t
 ### Permission modes
 
 A `manual` run stops at its first approval card and waits for you. Pick `auto`, `plan` or `bypassPermissions` for a run nobody watches. `bypassPermissions` runs every command and edit without asking, so keep its prompt narrow.
+
+From inside a session, an automation cannot get a broader mode than that session's, on `new` or `edit`. From a `plan` session the default is `plan`. See [Orchestration](/cli/orchestration#permission-modes).
 
 ## List automations
 
