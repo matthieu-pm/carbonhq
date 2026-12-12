@@ -337,6 +337,8 @@ function App() {
     projectPath,
     branches,
     branch,
+    worktreeBase,
+    setWorktreeBase,
     useWorktree,
     busy,
     backgroundTasks,
@@ -443,9 +445,10 @@ function App() {
       permissionMode,
       fast,
       useWorktree,
+      base: useWorktree ? worktreeBase ?? undefined : undefined,
       projectPath,
     });
-  }, [openDraftId, harness, modelId, effort, permissionMode, fast, useWorktree, projectPath, updateDraft]);
+  }, [openDraftId, harness, modelId, effort, permissionMode, fast, useWorktree, worktreeBase, projectPath, updateDraft]);
 
   // A draft emptied and then left says nothing, so it goes rather than sitting
   // in the list as an empty row. Every way out lands here, since each one
@@ -468,7 +471,7 @@ function App() {
       const quote = readAtomReply(selectedSessionId);
       const inAtom = !!selectedSessionId && isAtomSession({ projectPath: composerCwd ?? "" }, atomRoot);
       const prompt = quote || inAtom ? formatAtomReply(quote, message) : message;
-      const sending = handleSendMsg(prompt, attachments, null, undefined, annotations, undefined, delivery);
+      const sending = handleSendMsg(prompt, attachments, worktreeBase, undefined, annotations, undefined, delivery);
       const nav = navGen.current;
       // The composer cleared both on handing them over, and a failed upload
       // is no reason to type the message or pick the files again.
@@ -483,13 +486,12 @@ function App() {
       return;
     }
     const prompt = getDraft(id)?.prompt ?? message;
-    const base = getDraft(id)?.base ?? null;
     openDraftRef.current = null;
     // A send is not leaving: an attachment-only prompt has no text, and the
     // empty-draft sweep would delete a draft whose send may yet fail.
     leftDraft.current = null;
     setOpenDraftId(null);
-    const sending = handleSendMsg(message, attachments, base, undefined, annotations);
+    const sending = handleSendMsg(message, attachments, worktreeBase, undefined, annotations);
     // Taken after the send's own bump, so only a move the reader makes while
     // it is out counts as leaving.
     const nav = navGen.current;
@@ -537,6 +539,7 @@ function App() {
       effort,
       permissionMode,
       fast,
+      base: source || !useWorktree ? undefined : worktreeBase ?? undefined,
       useWorktree: source ? !!source.worktreeName || source.worktreeRemoved : useWorktree,
       created: new Date().toISOString(),
     });
@@ -3161,7 +3164,7 @@ function App() {
   useHotkey("worktree.toggle", () => setUseWorktree((v) => !v), {
     // A worktree has nothing to fork from until a project is picked, which is
     // the same condition the toggle itself is drawn under.
-    enabled: composingNewSession && projectPath !== null,
+    enabled: composingNewSession && projectPath !== null && !pendingBranch,
   });
   // No accelerator: Shift+Tab on its own, and the model gets it because the
   // model is the pick reached for most often. The CLI spends this chord on
@@ -3822,8 +3825,8 @@ function App() {
           onSelectProject={handleSelectProject}
           onAttachProject={(server, list) => handleAttachProject(server, list, space)}
           branches={branches}
-          branch={branch}
-          onSelectBranch={handleSelectBranch}
+          branch={useWorktree ? worktreeBase : branch}
+          onSelectBranch={useWorktree ? setWorktreeBase : handleSelectBranch}
           onOpenBranches={refreshBranches}
           pendingBranch={pendingBranch}
           onConfirmBranchSwitch={(stash) =>

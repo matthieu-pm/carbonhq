@@ -4,8 +4,6 @@ import { LockKeyhole } from "lucide-react";
 import CarbonIcon from "@/components/CarbonIcon";
 import ChatInput from "@/components/ChatInput";
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
-import BranchSelector from "@/components/composer/BranchSelector";
-import WorktreeToggle from "@/components/composer/WorktreeToggle";
 import DemoThemeBar from "@/demo/ThemeBar";
 import { MachineAction } from "@/components/projects/Machine";
 import ProjectsSidebar from "./ProjectsSidebar";
@@ -33,6 +31,7 @@ export default function ProjectMachinesDemo() {
   const [studio, setStudio] = useState<StudioControls["studio"]>("asleep");
   const [activity, setActivity] = useState(false);
   const [branch, setBranch] = useState("main");
+  const [base, setBase] = useState<string | null>(null);
   const [worktree, setWorktree] = useState(false);
   const [model, setModel] = useState(models[0].id);
   const [effort, setEffort] = useState<Effort | null>("medium");
@@ -41,7 +40,7 @@ export default function ProjectMachinesDemo() {
   const chat = recent.find((c) => c.id === session);
   const { location, project: name } = chat ?? destination;
   const sleeping = location.machine === "Studio" && studio !== "online";
-  const branches = { current: branch, branches: ["main", "release", "preview"], defaultBase: "origin/main", dirty: 0 };
+  const branches = { current: branch, branches: ["main", "release", "preview"], worktreeBases: ["main", "release", "preview", "origin/main"], defaultBase: "origin/main", dirty: 0 };
 
   function wake() {
     setStudio("waking");
@@ -55,6 +54,7 @@ export default function ProjectMachinesDemo() {
   function pick(next: Destination) {
     setDestination(next);
     setBranch("main");
+    setBase(null);
     setPicker(false);
     setSession(null);
     expand(next.project);
@@ -95,13 +95,8 @@ export default function ProjectMachinesDemo() {
   const controls = chat ? (
     <span className="flex items-center gap-1.5 px-1 text-ui text-muted-foreground"><LockKeyhole className="size-3.5" />{location.machine}</span>
   ) : (
-    <>
-      <DestinationPicker projects={items} value={destination} open={picker} onOpen={setPicker}
-        remembered={(item) => lastUsed(item, recent)} onPick={pick} onLink={link} studio={studio} wake={wake} />
-      <WorktreeToggle on={worktree} onToggle={() => setWorktree(!worktree)} />
-      {worktree ? <span className="px-1.5 text-ui text-muted-foreground">from origin/main</span>
-        : <BranchSelector branches={branches} value={branch} onSelect={setBranch} />}
-    </>
+    <DestinationPicker projects={items} value={destination} open={picker} onOpen={setPicker}
+      remembered={(item) => lastUsed(item, recent)} onPick={pick} onLink={link} studio={studio} wake={wake} />
   );
 
   return (
@@ -163,11 +158,11 @@ export default function ProjectMachinesDemo() {
                   onRefreshModels={noop} onReloadModels={noop} onSeedProvider={noop} loadingModels={false}
                   permissionMode={mode} onPermissionModeChange={setMode}
                   projects={items} projectPath={location.path} onSelectProject={noop} onAttachProject={noop}
-                  branches={branches} branch={branch} onSelectBranch={setBranch} onOpenBranches={noop}
+                  branches={branches} branch={worktree ? base : branch} onSelectBranch={worktree ? setBase : setBranch} onOpenBranches={noop}
                   pendingBranch={null} onConfirmBranchSwitch={noop} onCancelBranchSwitch={noop}
                   useWorktree={worktree} onToggleWorktree={() => setWorktree(!worktree)}
                   onAttach={() => files.current?.click()} contextUsage={null}
-                  isNewSession={false} busy={false} modelLast extra={controls} />
+                  isNewSession={!chat} busy={false} modelLast projectPicker={controls} extra={chat && controls} />
               } />
             {activity && !chat && (
               <div className="mx-5 mt-5 text-ui">

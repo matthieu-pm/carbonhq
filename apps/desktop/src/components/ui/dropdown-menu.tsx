@@ -197,7 +197,10 @@ function DropdownMenuSubTrigger({
 function DropdownMenuSubContent({
   className,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent> & {
+  // Radix forwards align to Popper but omits it from the submenu type.
+  align?: "start" | "end"
+}) {
   // Portalled, and that is load-bearing since the frames gained
   // `backdrop-blur`: a backdrop filter makes its element a containing block for
   // fixed-position descendants, so a submenu left in the parent's subtree

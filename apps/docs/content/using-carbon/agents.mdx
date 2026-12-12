@@ -18,7 +18,7 @@ Carbon does not bundle an agent. Each agent keeps its own login, the same one it
 | Models | Read from Claude Code, with a built-in fallback | Read from Codex | Read from pi | Read from fx, per provider | Read from Grok Build | Read from Vibe |
 | Effort levels | Low to Max | Low to Max, plus Ultra on some models | pi's levels for each model | The levels each model takes | Low to Extra High | Levels reported by each model |
 | Fast mode | Models that offer it | Models that offer it | No | Models that offer it, per session | Grok 4.7 | No |
-| Permission modes | Ask every time, Plan, Auto, Bypass permissions | Ask every time, Auto, Bypass permissions | None | Ask every time, Auto | Ask every time, Auto, Bypass permissions | Ask every time, Auto, Bypass permissions |
+| Permission modes | Ask, Plan, Auto, Full access | Ask, Auto, Full access | None | Ask, Auto | Ask, Auto, Full access | Ask, Auto, Full access |
 | Slash commands | Claude Code's commands and skills | Skills | pi's commands | Skills | Grok Build's commands and skills | Published by Vibe after opening a session |
 | Images in prompts | Yes | Yes, if the model takes them | Yes, if the model takes them | No | Yes, with a compatible Grok Build and model | Yes, if the model takes them |
 | Fork a session | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -76,9 +76,9 @@ OpenAI's agent. Carbon asks Codex which models it has, so a model OpenAI ships a
 
   | Carbon | Codex | What happens |
   |---|---|---|
-  | **Ask every time** | Ask for approval | Asks before acting. Commands can write in the project. |
+  | **Ask** | Ask for approval | Asks before acting. Commands can write in the project. |
   | **Auto** | Approve for me | Works freely in the project. Asks only to step outside it. The default. |
-  | **Bypass permissions** | Full access | Never asks. No sandbox. |
+  | **Full access** | Full access | Never asks. No sandbox. |
 
 - **Skills.** `/` lists your Codex skills. Codex's own menu commands, like `/model` or `/new`, are not listed.
 - **MCP servers** come from Codex's own configuration. Manage them in [Settings → MCP](/settings/mcp).
@@ -128,7 +128,7 @@ xAI's agent. It reads much of the same setup Claude Code does, like `CLAUDE.md`,
 - **Permission modes.** Permission mode is locked during a turn. **Auto** never shows a card: Grok Build judges each action itself, and a blocked action fails with its reason given to the agent.
 
   :::warning
-  Grok Build's Auto blocks less than you might expect. In testing it blocked deleting a folder inside the project, but let through deleting one outside it, a `git push`, and a web request that sends data. Use **Ask every time** when that matters.
+  Grok Build's Auto blocks less than you might expect. In testing it blocked deleting a folder inside the project, but let through deleting one outside it, a `git push`, and a web request that sends data. Use **Ask** when that matters.
   :::
 
 - **Plan mode** is not in the picker, because only Grok Build can enter it. Type `/plan` in a prompt. When the plan is ready a card asks you to **Approve plan** or **Keep planning**, and **View plan** opens it in the right panel's **Plan** tab. See [Permissions](/using-carbon/permissions#approve-a-plan).
@@ -139,12 +139,12 @@ Limits:
 
 - Images require a Grok Build version and model that report image support. Carbon sends them in both new prompts and prompts added during a turn.
 - A subagent or background task Grok Build starts has no stop button. A background task keeps running after you stop the turn, until you settle or delete the session.
-- Under **Ask every time**, the agent's own `carbon` commands raise a permission card too.
+- Under **Ask**, the agent's own `carbon` commands raise a permission card too.
 
 ## Mistral Vibe
 
 Install [Vibe](https://docs.mistral.ai/vibe/code/cli/) on the machine that runs the session. Carbon starts `vibe-acp`. Choose **Mistral Vibe** in the picker or pass `--harness vibe` to `carbon session new`. Existing sessions started through the ACP catalog keep their original settings.
 
 - **Models and effort.** Carbon reads Vibe's model aliases and thinking levels from a temporary session and deletes it without sending a prompt. Vibe can save model and thinking changes to its own configuration.
-- **Permissions.** Ask every time uses Vibe's Ask policy. Auto accepts file edits and asks before running commands. Bypass permissions selects Auto Approve.
+- **Permissions.** Ask uses Vibe's Ask policy. Auto accepts file edits and asks before running commands. Full access selects Auto Approve.
 - **Updates.** Update Vibe with its installer. Carbon does not check for Vibe releases.

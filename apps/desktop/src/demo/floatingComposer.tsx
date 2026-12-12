@@ -113,7 +113,7 @@ function Demo() {
               // Stands in for the new-task pickers: labels that never truncate.
               toolbar={
                 <div data-composer-toolbar className="flex min-w-0 items-center gap-0.5 px-1 text-ui text-muted-foreground">
-                  {["carbonhq", "Worktree", "main", "Bypass permissions"].map((l) => (
+                  {["carbonhq", "Worktree", "main", "Full access"].map((l) => (
                     <span key={l} className="shrink-0 px-2 py-1 whitespace-nowrap">{l}</span>
                   ))}
                   <span className="ml-auto flex min-w-0 items-center whitespace-nowrap px-2">Opus 5.5 · High</span>

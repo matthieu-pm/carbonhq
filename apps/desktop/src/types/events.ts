@@ -607,11 +607,9 @@ export type BranchList = {
 /**
  * `None` on a detached HEAD, and for a directory that isn't a repo.
  */
-current: string | null, branches: Array<string>, 
+current: string | null, branches: Array<string>, worktreeBases: Array<string>,
 /**
- * What a `-w` worktree forks from, resolved the way the CLI resolves it.
- * Shown in place of the branch picker in worktree mode, where the picked
- * branch has no effect. `None` when the repo has no remote.
+ * The default worktree base. Without a remote the session starts at HEAD.
  */
 defaultBase: string | null, 
 /**

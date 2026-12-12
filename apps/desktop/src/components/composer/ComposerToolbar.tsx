@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { FileText, Plus } from "lucide-react";
 
-import BranchSelector from "@/components/composer/BranchSelector";
 import BranchSwitchDialog from "@/components/composer/BranchSwitchDialog";
 import ContextMeter, { LiveContextMeter } from "@/components/composer/ContextMeter";
 import ModelSelector from "@/components/composer/ModelSelector";
@@ -11,7 +10,7 @@ import PermissionSelector, {
   offersPermissionModes,
 } from "@/components/composer/PermissionSelector";
 import ProjectSelector from "@/components/composer/ProjectSelector";
-import WorktreeToggle from "@/components/composer/WorktreeToggle";
+import WorktreeMenu from "@/components/composer/WorktreeMenu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import type { ServerId } from "@/lib/transport";
@@ -54,6 +53,7 @@ type ComposerToolbarProps = {
   permissionMode: ApprovalPolicy;
   onPermissionModeChange: (mode: ApprovalPolicy) => void;
 
+  projectPicker?: ReactNode;
   projects: Project[];
   projectPath: string | null;
   onSelectProject: (path: string) => void;
@@ -84,8 +84,7 @@ type ComposerToolbarProps = {
   /// reports rather than sets, and nothing here changes it.
   contextUsage: { used: number; max: number } | null;
 
-  /// Where the session runs is fixed at creation, so the last three controls
-  /// only exist before one starts.
+  /// Project and worktree settings are fixed at creation.
   isNewSession: boolean;
 
   /// Whether this session's turn is in flight. Only the fx provider switch
@@ -127,6 +126,7 @@ export default function ComposerToolbar({
   loadingModels,
   permissionMode,
   onPermissionModeChange,
+  projectPicker,
   projects,
   projectPath,
   onSelectProject,
@@ -204,56 +204,15 @@ export default function ComposerToolbar({
 
       {!modelLast && model}
 
-      {isNewSession && (
-        <>
-          <ProjectSelector
-            projects={projects}
-            value={projectPath}
-            onSelect={onSelectProject}
-            onAttached={onAttachProject}
-          />
+      {isNewSession && (projectPicker ?? (
+        <ProjectSelector
+          projects={projects}
+          value={projectPath}
+          onSelect={onSelectProject}
+          onAttached={onAttachProject}
+        />
+      ))}
 
-          {/* Both describe a repo, so neither means anything until one is
-              picked — and a worktree has nothing to fork from. */}
-          {projectPath && (
-            <>
-              <WorktreeToggle on={useWorktree} onToggle={onToggleWorktree} />
-
-              {/* A worktree forks from the remote's default branch no matter
-                  what is checked out, so offering a branch here would promise
-                  something the CLI doesn't honour. State the real base instead. */}
-              {useWorktree ? (
-                branches?.defaultBase && (
-                  <span className="truncate px-1.5 text-ui text-muted-foreground/60">
-                    from {branches.defaultBase}
-                  </span>
-                )
-              ) : (
-                // Relative, so the switch popover anchors to the picker rather
-                // than to the window.
-                <div className="relative flex min-w-0 items-center">
-                  <BranchSelector
-                    branches={branches}
-                    value={branch}
-                    onSelect={onSelectBranch}
-                    onOpen={onOpenBranches}
-                    disabled={pendingBranch !== null}
-                  />
-                  <BranchSwitchDialog
-                    target={pendingBranch}
-                    dirty={branches?.dirty ?? 0}
-                    onConfirm={onConfirmBranchSwitch}
-                    onCancel={onCancelBranchSwitch}
-                  />
-                </div>
-              )}
-            </>
-          )}
-        </>
-      )}
-
-      {/* Last of the pickers: it is the one control here most sessions set once
-          and never touch, so it sits furthest from where the eye lands. */}
       {offersPermissionModes(harness) && (
         <PermissionSelector
           harness={harness}
@@ -272,8 +231,27 @@ export default function ComposerToolbar({
         />
       )}
 
-      {/* `ml-auto` rather than a spacer, so a long branch name still gets the
-          whole middle of the row and this stays pinned to the right edge. */}
+      {isNewSession && projectPath && (
+        <div className="relative flex items-center">
+          <WorktreeMenu
+            key={projectPath}
+            useWorktree={useWorktree}
+            onToggleWorktree={onToggleWorktree}
+            branches={branches}
+            branch={branch}
+            onSelectBranch={onSelectBranch}
+            onOpenBranches={onOpenBranches}
+            disabled={pendingBranch !== null}
+          />
+          <BranchSwitchDialog
+            target={pendingBranch}
+            dirty={branches?.dirty ?? 0}
+            onConfirm={onConfirmBranchSwitch}
+            onCancel={onCancelBranchSwitch}
+          />
+        </div>
+      )}
+
       {(contextUsage || sessionId) && (
         <div className="ml-auto">
           {!contextUsage && sessionId && harness === "claude_code"

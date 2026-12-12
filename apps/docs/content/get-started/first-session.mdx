@@ -9,7 +9,7 @@ A session is one conversation with one agent, in one project. You start it from 
 
 Click **New Task** at the top of the sidebar, or press `⌘N`. The composer sits in the middle of the window, with a row of controls above it.
 
-{/* screenshot: the new-task composer with its control row: attach, model picker, project, Worktree switch, branch, permission */}
+{/* screenshot: the new-task composer with its control row: attach, model picker, project, permission, Additional settings */}
 
 <Steps>
   <Step title="Attach a project">
@@ -25,16 +25,16 @@ Click **New Task** at the top of the sidebar, or press `⌘N`. The composer sits
     A model with effort levels opens a submenu when you hover it. **Fast mode** sits under the models where the agent and model have one. See [Agents](/using-carbon/agents) for what each one offers.
   </Step>
   <Step title="Choose where it runs">
-    Turn on **Worktree** to give the session its own checkout. Carbon makes a new git worktree under `<project>/.claude/worktrees/`, on a branch named `worktree-<name>`. The line beside the switch shows where it starts, like `from origin/main`. Your own checkout is left alone, so several agents can work in one project at once. `⌘⇧T` toggles it. See [Worktrees](/using-carbon/worktrees).
+    Click **…** in the composer to open **Additional settings**. Turn on **New worktree** (`⌘⇧T`) to give the session its own checkout. **Branch** shows where it will start. Pick a different base there if you need one. See [Worktrees](/using-carbon/worktrees).
 
-    Leave it off to run in the project's own folder. Then the branch picker shows the branch checked out there. Picking another branch checks it out for real. If you have uncommitted files, Carbon asks first:
+    Leave **New worktree** off to run in the project's own folder. Choosing another branch switches your checkout. If you have uncommitted files, Carbon asks first.
 
     - **Stash changes**: they stay on the current branch, saved for later.
     - **Bring changes**: they move to the new branch with you.
     - **Cancel**: nothing changes.
   </Step>
   <Step title="Pick a permission mode">
-    The last control sets when the agent asks before it acts. **Auto** is the default. See [Permissions](/using-carbon/permissions).
+    The permission menu sets when the agent asks before it acts. **Auto** is the default. See [Permissions](/using-carbon/permissions).
   </Step>
   <Step title="Send a prompt">
     Type what you want done and press `⏎`. `⇧⏎` adds a new line. In the prompt you can mention files with `@`, run commands and skills with `/`, and attach images and files with `⌘⌥O` or by dropping them on the window. See [The composer](/using-carbon/composer).
