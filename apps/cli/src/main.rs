@@ -18,6 +18,7 @@ mod draft;
 mod pages;
 mod secret;
 mod task;
+mod transcript;
 mod video;
 mod recovery;
 mod machine;
@@ -164,6 +165,11 @@ enum SessionCommand {
     Ls(Ls),
     /// Send a message into a session that already exists.
     Send(Send),
+    /// Read a session's transcript in pages, as JSON: messages, or tool activity too.
+    Read(transcript::ReadArgs),
+    /// Wait for a session's turn to end, then print its status as JSON. Timing out
+    /// leaves the turn running.
+    Wait(transcript::WaitArgs),
     /// Read a durable message's delivery state as JSON.
     Delivery(DeliveryArgs),
     /// Cancel a durable message that has not entered submission.
@@ -602,6 +608,8 @@ fn session(command: SessionCommand) -> Result<(), String> {
         SessionCommand::New(args) => return new(args),
         SessionCommand::Ls(args) => return ls(args),
         SessionCommand::Send(args) => return send_message(args),
+        SessionCommand::Read(args) => return transcript::read(args),
+        SessionCommand::Wait(args) => return transcript::wait(args),
         SessionCommand::Delivery(args) => return delivery_status(args, false),
         SessionCommand::CancelDelivery(args) => return delivery_status(args, true),
         SessionCommand::Setup(args) => return worktree_setup(args),
@@ -2113,6 +2121,16 @@ mod tests {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert_eq!(cli.machine.as_deref(), Some("vps"), "{argv:?}");
         }
+    }
+
+    #[test]
+    fn read_and_wait_parse_their_bounds() {
+        let cli = Cli::try_parse_from(["carbon", "session", "read", "s1", "--activity", "--after", "12", "--limit", "5"]).unwrap();
+        assert!(matches!(cli.command, Command::Session(SessionCommand::Read(_))));
+        assert!(Cli::try_parse_from(["carbon", "session", "read", "s1", "--limit", "101"]).is_err());
+        assert!(Cli::try_parse_from(["carbon", "session", "read", "s1", "--max-chars", "0"]).is_err());
+        assert!(Cli::try_parse_from(["carbon", "session", "wait", "s1", "--timeout", "600"]).is_ok());
+        assert!(Cli::try_parse_from(["carbon", "session", "wait", "s1", "--timeout", "601"]).is_err());
     }
 
     #[test]

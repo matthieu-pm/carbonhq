@@ -81,7 +81,8 @@ use std::path::PathBuf;
 /// v38 adds `carbon task adopt`, which an older app cannot parse.
 /// v39 adds `carbon session setup`: a worktree setup's state, a wait on it, and
 /// a rerun.
-pub const PROTOCOL_VERSION: u32 = 39;
+/// v40 adds `carbon session read` and `carbon session wait`, which an older app cannot parse.
+pub const PROTOCOL_VERSION: u32 = 40;
 
 pub mod canvas;
 
@@ -137,6 +138,7 @@ impl Request {
     /// as the half to update. No wildcard arm: a new variant has to say which.
     pub fn version(&self) -> u32 {
         match self {
+            Request::ReadSession(_) | Request::WaitSession(_) => 40,
             Request::Automation(_) => 30,
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
@@ -208,6 +210,8 @@ pub enum Request {
     Discover(DiscoveryRequest),
     Recovery(RecoveryRequest),
     Task(TaskRequest),
+    ReadSession(ReadSession),
+    WaitSession(WaitSession),
     DeliveryStatus(DeliveryRef),
     CancelDelivery(DeliveryRef),
     LookupReceipt(ReceiptLookup),
@@ -1260,6 +1264,94 @@ pub struct TaskSummary {
     pub request_id: Option<String>,
 }
 
+/// `carbon session read`: one page of a session's transcript, read off its log.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadSession {
+    pub session_id: String,
+    /// Tool calls, tool results and turn ends as well as messages.
+    #[serde(default)]
+    pub activity: bool,
+    /// Only items after this position: a page's `nextPosition`, or a wait's `position`.
+    #[serde(default)]
+    pub after: Option<u64>,
+    /// Items per page; the server clamps it to [`READ_MAX_ITEMS`].
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// Characters kept per item; the server clamps it to [`READ_MAX_CHARS`].
+    #[serde(default)]
+    pub max_chars: Option<u32>,
+}
+
+pub const READ_DEFAULT_ITEMS: u32 = 20;
+pub const READ_MAX_ITEMS: u32 = 100;
+pub const READ_DEFAULT_CHARS: u32 = 4_000;
+pub const READ_MAX_CHARS: u32 = 50_000;
+
+/// `carbon session wait`: until the session's turn ends, a card blocks it, or the timeout.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitSession {
+    pub session_id: String,
+    pub timeout_secs: u64,
+}
+
+pub const WAIT_DEFAULT_SECS: u64 = 60;
+pub const WAIT_MAX_SECS: u64 = 600;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptPage {
+    pub session_id: String,
+    pub title: String,
+    pub status: String,
+    pub items: Vec<TranscriptItem>,
+    /// Pass back as `after` for the next page. Present even on the last page,
+    /// so a later read returns only what was logged since.
+    pub next_position: u64,
+    pub has_more: bool,
+}
+
+/// One message or, with `activity`, one tool call, tool result or turn end.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptItem {
+    /// The event's line in the session's log, counted from 1. Never reused.
+    pub position: u64,
+    /// `user`, `assistant`, `tool_call`, `tool_result`, `turn_end` or `error`.
+    pub kind: String,
+    pub ts: String,
+    pub text: String,
+    pub truncated: bool,
+    /// The session that relayed a `user` message, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// Joins a `tool_result` to its `tool_call`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWaited {
+    pub session_id: String,
+    /// `idle`, `in_progress` or `completed`, as `carbon session ls` reports it.
+    pub status: String,
+    /// The turn was still running when the timeout came. It keeps running.
+    pub timed_out: bool,
+    /// Cards waiting on a person; the turn cannot end until one is answered.
+    pub questions: Vec<serde_json::Value>,
+    /// How the newest turn ended: `success`, `error` or `interrupted`. `None`
+    /// before the first turn ends.
+    pub last_turn: Option<String>,
+    /// The log's length now, for `carbon session read --after`.
+    pub position: u64,
+}
+
 /// Tagged rather than an `ok` boolean beside a bag of optional payloads: the
 /// three answers carry disjoint fields, and a struct that can hold all of them
 /// at once can also hold none of them.
@@ -1274,6 +1366,8 @@ pub enum Response {
     /// One automation for a verb that names one, `{ "automations": [...] }` for `list`.
     Automation { data: serde_json::Value },
     Task { task: TaskSummary },
+    Transcript { page: TranscriptPage },
+    Waited { wait: SessionWaited },
     Delivery {
         delivery: DeliverySummary,
     },
@@ -1980,6 +2074,7 @@ mod tests {
                 request_id: None,
             })])
             .chain([&Request::WorktreeSetup(Default::default())])
+            .chain([&Request::ReadSession(ReadSession::default()), &Request::WaitSession(WaitSession::default())])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));

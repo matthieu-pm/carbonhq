@@ -1,6 +1,6 @@
 ---
 title: Sessions
-description: Start, list and message Carbon sessions from the command line, with every flag for model, effort, agent, base branch, issues and fast mode.
+description: Start, list, read and message Carbon sessions from the command line, with every flag for model, effort, agent, base branch, issues and fast mode.
 sidebar:
   order: 2
 ---
@@ -82,7 +82,30 @@ One line per session: id, status, title, branch. A session created by another on
 
 Status is `idle`, `in_progress` or `completed`. `completed` means the turn finished and nobody has opened the session since. Settled sessions are not listed.
 
-Ordinary sessions do not report back automatically. Check `carbon session ls` or ask one to [message you](#send-a-message). [Tracked tasks](/cli/orchestration#track-a-delegated-task) deliver their results to the calling session.
+Ordinary sessions do not report back automatically. [Wait for one](#read-a-session-and-wait-for-it), read what it did, or ask it to [message you](#send-a-message). [Tracked tasks](/cli/orchestration#track-a-delegated-task) deliver their results to the calling session.
+
+## Read a session and wait for it
+
+```bash
+carbon session read <id>
+carbon session read <id> --activity --after 42
+carbon session wait <id> --timeout 120
+```
+
+`read` prints one page of the session's transcript as JSON, oldest first. By default a page holds the user's and the agent's messages. `--activity` adds tool calls, tool results, errors and the end of each turn. Subagents' own work is left out.
+
+| Flag | What it does | Default |
+|---|---|---|
+| `--activity` | Include tool calls, tool results, errors and turn ends. | Messages only. |
+| `--after <position>` | Only items after this position. | The start of the transcript. |
+| `--limit <n>` | Items per page, 1 to 100. | 20 |
+| `--max-chars <n>` | Characters kept per item, 1 to 50000. A longer item is cut and says `"truncated": true`. | 4000 |
+
+Each item carries a `position`, its `kind` (`user`, `assistant`, `tool_call`, `tool_result`, `turn_end` or `error`), `ts` and `text`. A relayed message names the session that sent it in `from`. A tool result shares its call's `callId`. The page also carries the session's `title` and `status`, `hasMore`, and `nextPosition`. Pass `nextPosition` as `--after` to read the next page, or later to read only what is new.
+
+`wait` blocks until the session's current turn ends, then prints JSON: `status`, `lastTurn` (`success`, `error` or `interrupted`), `timedOut`, `questions` and `position`. A session with no turn running answers at once. A message you just sent counts as work to come, so `send` followed by `wait` waits for the turn the message starts. A question or permission card returns the wait early, with the cards in `questions`; answer them in the session. `--timeout` is in seconds, 0 to 600, default 60. Timing out does not stop the turn. Through another machine a wait answers after 100 seconds at most, so call it again.
+
+A turn ending does not mean every background task has. A task the agent started in the background can open a new turn after the wait returns.
 
 ## Send a message
 
@@ -155,4 +178,5 @@ Pass `--machine <name>` to start a session on another connected machine. Command
 - `--fast` can only turn fast mode on. Leaving it off inherits the caller's setting.
 - `--base` sees committed work only. Changes not yet committed are not in the new worktree.
 - A model that has no faster tier runs at its normal speed with `--fast`, and nothing says so.
-- You cannot read a session's transcript from here.
+- `read` shows the main conversation only, not subagents' own work.
+- `wait` cannot answer a question or permission card. Answer it in the session.
