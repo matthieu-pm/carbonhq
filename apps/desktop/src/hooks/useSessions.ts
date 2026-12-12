@@ -1,3 +1,4 @@
+import { supportsAgent } from "@/lib/agentPlatform";
 import { groupProjects, groupFor, lastSelected, preferredPath, rootsAfterSave } from "@/lib/projectMachines";
 import { saveProjectMachines } from "@/lib/saveProjectMachines";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
@@ -1326,7 +1327,8 @@ const handleSendMsg = async (
 /// session's own record, else the reader's defaults. A conversation with no
 /// session yet reads the defaults, as a new task does.
 const canvasModelFor = (server: ServerId, item?: SessionIndexItem | null, override: CanvasPick = {}) => {
-  const harness = item?.harness ?? prefs.harness;
+  const preferred = item?.harness ?? prefs.harness;
+  const harness = item || supportsAgent(preferred, server) ? preferred : "claude_code";
   const models = modelsByHarness[modelsKey(server, harness)] ?? [];
   const remembered = rememberedModel(prefs.modelByHarness, harness);
   const modelId = override.modelId ?? item?.model ?? (harness === "fx" ? repairFxModel(models, remembered) : usableModel(models, remembered, harness));

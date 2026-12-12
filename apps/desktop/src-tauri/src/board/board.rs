@@ -17,6 +17,9 @@ pub(crate) mod engine;
 pub(crate) mod http;
 #[path = "profile.rs"]
 pub(crate) mod profile;
+#[cfg(windows)]
+#[path = "pdf_windows.rs"]
+mod pdf_windows;
 #[path = "order.rs"]
 mod order;
 #[path = "refs.rs"]

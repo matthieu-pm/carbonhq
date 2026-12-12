@@ -118,6 +118,7 @@ impl Locked {
         tokio::task::spawn_blocking(move || -> Result<()> {
             let _lock = lock;
             store::write_private_atomic(&path, &bytes)?;
+            #[cfg(unix)]
             std::fs::File::open(path.parent().context("task registry has no directory")?)?
                 .sync_all()?;
             Ok(())

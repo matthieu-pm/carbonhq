@@ -14,13 +14,23 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
 };
+#[cfg(test)]
+use tokio::process::Command;
 use ts_rs::TS;
 
-const SSH: &str = "/usr/bin/ssh";
-const KEYSCAN: &str = "/usr/bin/ssh-keyscan";
-const KEYGEN: &str = "/usr/bin/ssh-keygen";
+#[cfg(unix)]
+fn tool(name: &str) -> PathBuf {
+    PathBuf::from("/usr/bin").join(name)
+}
+
+#[cfg(windows)]
+fn tool(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let system = PathBuf::from(root).join("System32/OpenSSH").join(format!("{name}.exe"));
+    if system.is_file() { system } else { PathBuf::from(format!("{name}.exe")) }
+}
 
 /// The machine logging in, in a failure's words: a Linux server runs this too.
 const HERE: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This machine" };
@@ -80,6 +90,14 @@ impl Target {
     }
 
     fn copy_id(&self) -> String {
+        #[cfg(windows)]
+        {
+            let args = self.args().iter().map(|arg| local_quote(arg)).collect::<Vec<_>>().join(" ");
+            let windows = powershell_remote(r#"$dir = Join-Path $env:USERPROFILE '.ssh'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $key = [Console]::In.ReadToEnd(); [IO.File]::AppendAllText((Join-Path $dir 'authorized_keys'), [Environment]::NewLine + $key, [Text.UTF8Encoding]::new($false))"#);
+            let remote = local_quote(&format!("sh -c 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys' || {windows}"));
+            return format!(r#"$key = Get-ChildItem "$env:USERPROFILE/.ssh/*.pub" | Select-Object -First 1; if (-not $key) {{ throw 'Create a key with ssh-keygen first.' }}; Get-Content $key.FullName | ssh {args} {remote}"#);
+        }
+        #[cfg(unix)]
         match self.port {
             Some(port) => format!("ssh-copy-id -p {port} {}", self.dest),
             None => format!("ssh-copy-id {}", self.dest),
@@ -172,6 +190,7 @@ impl Failure {
 /// forwarded socket, which is how the connection on top of it learns.
 pub struct Tunnel {
     child: Child,
+    windows_forward: Option<Forward>,
     // Held open: the remote script ends in `exec cat`, which exits on EOF.
     _stdin: ChildStdin,
     _stdout: BufReader<ChildStdout>,
@@ -185,7 +204,7 @@ pub struct Tunnel {
 impl Tunnel {
     /// Whether `ssh` is still up, and with it the forward.
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(self.child.try_wait(), Ok(None)) && self.windows_forward.as_mut().is_none_or(Forward::alive)
     }
 
     /// ssh's last word, for a connection that dropped while this was up — a
@@ -208,17 +227,64 @@ const SCRIPT: &str = concat!(
     "echo \"CARBON-SSH token $(cat \"$HOME/.carbon/serve-token\")\"; exec cat",
 );
 
+const WINDOWS_PATH: &str = include_str!("ssh/path-windows.ps1");
+const WINDOWS_SCRIPT: &str = include_str!("ssh/connect-windows.ps1");
+const WINDOWS_INSTALL: &str = include_str!("ssh/install-windows.ps1");
+
+/// One encoded argument survives both Unix login shells and Windows OpenSSH's cmd.exe.
+fn powershell_remote(script: &str) -> String {
+    use base64::Engine;
+    let script = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); {script}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+static WINDOWS_HOSTS: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Windows OpenSSH's default shell has no sh; probe without depending on its quoting.
+async fn windows_host(target: &Target) -> Result<bool, Failure> {
+    let mut command = crate::binpath::command(tool("ssh"));
+    let probe = command.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+        .args(target.args())
+        .arg(powershell_remote("Write-Output 'CARBON-SSH windows'"))
+        .stdin(Stdio::null()).kill_on_drop(true).output();
+    let out = tokio::time::timeout(Duration::from_secs(15), probe).await
+        .map_err(|_| Failure::new(format!("{} did not answer in time", target.host()), None, false))?
+        .map_err(|e| Failure::new(format!("could not run ssh: {e}"), None, true))?;
+    if out.status.code() == Some(255) {
+        return Err(classify(&String::from_utf8_lossy(&out.stderr), target).await);
+    }
+    let windows = out.status.success() && String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == "CARBON-SSH windows");
+    let mut hosts = WINDOWS_HOSTS.lock().unwrap_or_else(|e| e.into_inner());
+    if windows { hosts.insert(target.line()); } else { hosts.remove(&target.line()); }
+    Ok(windows)
+}
+
 /// Logs in, makes sure the server is up, reads its token and forwards a free
 /// local port to it. `stage` hears each step as it happens.
 pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Failure> {
     stage(Stage::Connecting);
-    let port = free_port().map_err(|e| Failure::new(format!("no free local port: {e}"), None, false))?;
-    let mut child = Command::new(SSH)
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
+    let windows = windows_host(target).await?;
+    let script = if windows {
+        powershell_remote(&format!("{WINDOWS_PATH}{WINDOWS_SCRIPT}"))
+    } else {
+        format!("sh -c '{SCRIPT}'")
+    };
+    let mut command = crate::binpath::command(tool("ssh"));
+    let mut remote_port = None;
+    // A desktop server chooses its port at startup, so the Windows forward waits for its receipt.
+    let local_port = if windows {
+        None
+    } else {
+        let port = free_port().map_err(|e| Failure::new(format!("no free local port: {e}"), None, false))?;
+        command.args(["-L", &format!("127.0.0.1:{port}:127.0.0.1:{REMOTE_PORT}")]);
+        Some(port)
+    };
+    let mut child = command
+        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-        .args(["-L", &format!("127.0.0.1:{port}:127.0.0.1:{REMOTE_PORT}")])
         .args(target.args())
-        .arg(format!("sh -c '{SCRIPT}'"))
+        .arg(script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -258,6 +324,9 @@ pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Fail
                 Some("notoken") => return Ok(Err("notoken")),
                 Some("failed") => failed = Some(String::new()),
                 Some(rest) => {
+                    if let Some(value) = rest.strip_prefix("port ") {
+                        remote_port = value.parse::<u16>().ok().filter(|p| *p != 0);
+                    }
                     if let Some(token) = rest.strip_prefix("token ") {
                         return Ok(Ok(token.trim().to_string()));
                     }
@@ -275,7 +344,15 @@ pub async fn open(target: &Target, stage: impl Fn(Stage)) -> Result<Tunnel, Fail
     let host = target.host();
     match outcome {
         Ok(Ok(Ok(token))) if !token.is_empty() => {
-            Ok(Tunnel { child, _stdin: stdin, _stdout: stdout, port, token, address, stderr })
+            let (port, windows_forward) = match local_port {
+                Some(port) => (port, None),
+                None => {
+                    let remote = remote_port.ok_or_else(|| Failure::new("Invalid Windows server port", None, false))?;
+                    let link = forward_to(target, "127.0.0.1", remote).await.map_err(|e| Failure::new(e, None, false))?;
+                    (link.port, Some(link))
+                }
+            };
+            Ok(Tunnel { child, windows_forward, _stdin: stdin, _stdout: stdout, port, token, address, stderr })
         }
         Ok(Ok(Ok(_) | Err("notoken"))) => Err(Failure::new(
             format!("Carbon is on {host} but its server has never run there."),
@@ -319,7 +396,7 @@ async fn classify(stderr: &str, target: &Target) -> Failure {
                 "{host} is answering with a different host key than last time. That can mean \
                  someone is in the middle. If you know why it changed, remove the old key and try again:"
             ),
-            Some(Fix::Copy { command: format!("ssh-keygen -R {}", crate::apps::sh_quote(&name)) }),
+            Some(Fix::Copy { command: format!("ssh-keygen -R {}", local_quote(&name)) }),
             true,
         );
     }
@@ -360,13 +437,16 @@ impl Forward {
 /// Forwards a free local port to `localhost:<remote>` on the server. Ready
 /// once the local end accepts; `ssh` exiting first says why it could not.
 pub async fn forward(target: &Target, remote: u16) -> Result<Forward, String> {
+    // Dev servers can bind ::1 alone. Carbon always binds IPv4 loopback.
+    forward_to(target, "localhost", remote).await
+}
+
+async fn forward_to(target: &Target, host: &str, remote: u16) -> Result<Forward, String> {
     let port = free_port().map_err(|e| format!("no free local port: {e}"))?;
-    let mut child = Command::new(SSH)
+    let mut child = crate::binpath::command(tool("ssh"))
         .args(["-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
-        // `localhost` rather than 127.0.0.1: sshd tries every address it
-        // resolves to, and Vite binds `::1` alone on some machines.
-        .args(["-L", &format!("127.0.0.1:{port}:localhost:{remote}")])
+        .args(["-L", &format!("127.0.0.1:{port}:{host}:{remote}")])
         .args(target.args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -448,7 +528,7 @@ impl Resolved {
 }
 
 async fn resolve(target: &Target) -> Result<Resolved, String> {
-    let out = Command::new(SSH)
+    let out = crate::binpath::command(tool("ssh"))
         .arg("-G")
         .args(target.args())
         .stdin(Stdio::null())
@@ -465,8 +545,8 @@ async fn resolve(target: &Target) -> Result<Resolved, String> {
     };
     let home = std::env::home_dir().ok_or("no home directory")?;
     let known_hosts = field("userknownhostsfile")
-        .and_then(|v| v.split_whitespace().next().map(str::to_string))
-        .map(|p| match p.strip_prefix("~/") {
+        .map(|v| first_known_hosts_path(&v).to_string())
+        .map(|p| match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
             Some(rest) => home.join(rest),
             None => PathBuf::from(p),
         })
@@ -479,6 +559,21 @@ async fn resolve(target: &Target) -> Result<Resolved, String> {
         algorithms: field("hostkeyalgorithms").map(|v| v.split(',').map(str::to_string).collect()).unwrap_or_default(),
         proxied: field("proxyjump").is_some() || field("proxycommand").is_some(),
     })
+}
+
+/// ssh -G drops quotes, so splitting at every space truncates Windows user profiles.
+fn first_known_hosts_path(value: &str) -> &str {
+    let value = value.trim();
+    if let Some(quote @ ('\'' | '"')) = value.chars().next() {
+        return value[1..].split(quote).next().unwrap_or_default();
+    }
+    let rooted = |s: &str| s.starts_with(['/', '~', '\\'])
+        || s.as_bytes().get(1) == Some(&b':') && s.as_bytes().get(2).is_some_and(|c| matches!(c, b'/' | b'\\'));
+    if !rooted(value) { return value.split_whitespace().next().unwrap_or_default(); }
+    for (at, c) in value.char_indices() {
+        if c.is_whitespace() && rooted(value[at..].trim_start()) { return value[..at].trim_end(); }
+    }
+    value
 }
 
 struct ScannedKey {
@@ -498,7 +593,7 @@ async fn scan(target: &Target) -> Result<ScannedKey, String> {
     if resolved.proxied {
         return Err("it is reached through a jump host, which this app cannot check. Connect once with ssh in a terminal.".into());
     }
-    let out = Command::new(KEYSCAN)
+    let out = crate::binpath::command(tool("ssh-keyscan"))
         .args(["-T", "5", "-p", &resolved.port.to_string(), "--", &resolved.hostname])
         .stdin(Stdio::null())
         .output()
@@ -536,7 +631,7 @@ fn pick_key<'a>(algorithms: &[String], keys: &[(&'a str, &'a str)]) -> Option<(&
 /// `ssh-keygen -lf -` reads one public key and answers
 /// `256 SHA256:… comment (ED25519)`.
 async fn fingerprint(key: &str) -> Result<(String, String), String> {
-    let printed = pipe(KEYGEN, &["-lf", "-"], &format!("{key}\n")).await?;
+    let printed = pipe("ssh-keygen", &["-lf", "-"], &format!("{key}\n")).await?;
     let mut parts = printed.split_whitespace();
     let fingerprint = parts.nth(1).ok_or("ssh-keygen printed no fingerprint")?.to_string();
     let key_type = printed
@@ -549,7 +644,7 @@ async fn fingerprint(key: &str) -> Result<(String, String), String> {
 
 async fn pipe(program: &str, args: &[&str], input: &str) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
-    let mut child = Command::new(program)
+    let mut child = crate::binpath::command(tool(program))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -619,7 +714,7 @@ pub struct Tool {
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "camelCase")]
 pub struct Survey {
-    /// `uname -s`. Only Linux runs a server.
+    /// `uname -s` on Unix, `Windows_NT` on a native Windows host.
     pub os: String,
     pub tools: Vec<Tool>,
     /// Where git is missing and this login has no admin rights to install it:
@@ -628,36 +723,65 @@ pub struct Survey {
 }
 
 /// `(id, name, bin)` of everything `carbon setup --install` takes, in its order.
-fn setup_tools() -> Vec<(&'static str, &'static str, &'static str)> {
+fn setup_tools(windows: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut tools = vec![("git", "git", "git"), ("gh", "GitHub CLI", "gh")];
-    tools.extend(carbon_proto::AGENTS.iter().map(|a| (a.id, a.name, a.bin)));
+    if windows {
+        tools.push(("ffmpeg", "FFmpeg", "ffmpeg"));
+    }
+    tools.extend(carbon_proto::AGENTS.iter()
+        .filter(|a| !windows || a.windows_installer.is_some())
+        .map(|a| (a.id, a.name, a.bin)));
     tools
 }
+
+// Match the standalone CLI's launchd domain and app ownership checks before installing.
+const MAC_SETUP_CHECK: &str = r#"
+if [ "$(uname -s)" = Darwin ]; then
+    if [ -e "$HOME/Library/LaunchAgents/com.yogesh.carbon.server.plist" ] ||
+       [ -e /Applications/Carbon.app ] || [ -e "$HOME/Applications/Carbon.app" ]; then
+        echo "Open Carbon on the remote Mac. The app manages its server."
+        exit 1
+    fi
+    if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        echo "Log in to the desktop on the remote Mac with this account, then try again."
+        exit 1
+    fi
+fi
+"#;
 
 /// Looks at a server with no Carbon on it: which tools it has, its package
 /// manager, and whether this login can install git.
 pub async fn survey(target: &Target) -> Result<Survey, Failure> {
-    let tools = setup_tools();
+    let windows = windows_host(target).await?;
+    let tools = setup_tools(windows);
     let bins: Vec<_> = tools.iter().map(|t| t.2).collect();
     let managers: Vec<_> = carbon_proto::GIT_INSTALLS.iter().map(|g| g.0).collect();
-    let script = format!(
-        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; echo \"os $(uname -s)\"; \
+    let script = if windows {
+        format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; Write-Output 'os Windows_NT'; foreach ($b in @({})) {{ if (Get-Command $b -ErrorAction SilentlyContinue) {{ Write-Output (\"found \" + $b) }} }}; if (Get-Command winget -ErrorAction SilentlyContinue) {{ Write-Output 'pm winget' }}; exit 0", bins.iter().map(|bin| format!("'{bin}'")).collect::<Vec<_>>().join(","))
+    } else { format!(
+        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; {MAC_SETUP_CHECK} echo \"os $(uname -s)\"; \
          for b in {}; do command -v $b >/dev/null 2>&1 && echo \"found $b\"; done; \
          for m in {}; do command -v $m >/dev/null 2>&1 && {{ echo \"pm $m\"; break; }}; done; \
          {{ [ \"$(id -u)\" = 0 ] || sudo -n true 2>/dev/null; }} && echo admin; true",
         bins.join(" "),
         managers.join(" "),
-    );
+    ) };
     let mut said = Vec::new();
-    run(target, &script, Duration::from_secs(30), |line| said.push(line.to_string())).await?;
+    let ok = run_remote(target, &script, windows, Stdio::null(), Duration::from_secs(30), |line| said.push(line.to_string())).await?;
+    if !ok {
+        let message = said.pop().unwrap_or_else(|| format!("Could not check installed tools on {}.", target.host()));
+        return Err(Failure::new(message, None, false));
+    }
     let has = |what: &str| said.iter().any(|l| l == what);
     let found = |bin: &str| has(&format!("found {bin}"));
     let os = said.iter().find_map(|l| l.strip_prefix("os ")).unwrap_or_default().to_string();
     let manager = said.iter().find_map(|l| l.strip_prefix("pm "));
-    let git_command = (!found("git") && !has("admin"))
+    let git_command = if windows && !found("git") {
+        Some("winget install --id Git.Git --exact --source winget".into())
+    } else { (!found("git") && !has("admin"))
         .then(|| carbon_proto::GIT_INSTALLS.iter().find(|g| Some(g.0) == manager))
         .flatten()
-        .map(|(_, cmd)| format!("sudo sh -c '{cmd}'"));
+        .map(|(_, cmd)| format!("sudo sh -c '{cmd}'")) };
     Ok(Survey {
         os,
         tools: tools.iter().map(|&(id, name, bin)| Tool { id: id.into(), name: name.into(), found: found(bin) }).collect(),
@@ -669,39 +793,90 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
 /// install line with its own setup skipped, since there is no terminal for it
 /// to ask in, and `carbon setup --install` with the answers instead. Each line of
 /// output goes to `line`.
-pub async fn install(target: &Target, picks: &[String], line: impl FnMut(&str)) -> Result<(), Failure> {
-    let tools = setup_tools();
+pub async fn install(
+    target: &Target,
+    picks: &[String],
+    select_setup: impl FnOnce() -> Option<PathBuf>,
+    mut line: impl FnMut(&str),
+) -> Result<(), Failure> {
+    let windows = windows_host(target).await?;
+    let tools = setup_tools(windows);
     // These reach a shell.
     if let Some(bad) = picks.iter().find(|p| !tools.iter().any(|t| t.0 == p.as_str())) {
         return Err(Failure::new(format!("{bad} is not something Carbon installs"), None, true));
     }
     let install = if picks.is_empty() { String::new() } else { format!(" --install {}", picks.join(",")) };
-    let script = format!(
-        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; exec 2>&1; \
+    let script = if windows {
+        let probe = format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; if (!(Get-Command carbon.exe -ErrorAction SilentlyContinue)) {{ exit 1 }}");
+        if !run_remote(target, &probe, true, Stdio::null(), OPEN, |_| {}).await? {
+            let path = select_setup().ok_or_else(|| Failure::new("No Windows installer selected.", None, false))?;
+            let (file, script) = tokio::task::spawn_blocking(move || windows_upload(path)).await
+                .map_err(|e| Failure::new(e.to_string(), None, false))?
+                .map_err(|e| Failure::new(e.to_string(), None, false))?;
+            line("Sending the Windows installer over SSH…");
+            if !run_remote(target, &script, true, file.into(), INSTALLING, &mut line).await? {
+                return Err(Failure::new(format!("Windows setup failed on {}.", target.host()), None, false));
+            }
+        }
+        format!(r#"{WINDOWS_PATH}
+Write-Output 'CARBON-SSH hello'
+$carbon = Get-Command carbon.exe -ErrorAction SilentlyContinue
+if (!$carbon) {{ Write-Output 'Could not find carbon.exe after setup.'; exit 1 }}
+& $carbon.Source setup{install} 2>&1 | ForEach-Object {{ Write-Output $_ }}
+exit $LASTEXITCODE
+"#)
+    } else { format!(
+        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; exec 2>&1; {MAC_SETUP_CHECK} \
          s=$(curl -fsSL {INSTALLER} 2>/dev/null || wget -qO- {INSTALLER} 2>/dev/null) \
          || {{ echo Could not download {INSTALLER}; exit 1; }}; \
          CARBON_UPDATING=1 sh -c \"$s\" && \"$HOME/.local/bin/carbon\" setup{install}"
-    );
-    if run(target, &script, INSTALLING, line).await? {
+    ) };
+    if run_remote(target, &script, windows, Stdio::null(), INSTALLING, line).await? {
         Ok(())
     } else {
         Err(Failure::new(format!("The install on {} did not finish.", target.host()), None, false))
     }
 }
 
+fn windows_upload(path: PathBuf) -> std::io::Result<(std::fs::File, String)> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(&path)?;
+    let mut header = [0; 2];
+    file.read_exact(&mut header)?;
+    if !file.metadata()?.is_file() || &header != b"MZ" || !path.file_name().and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("Carbon_") && n.ends_with("_x64-setup.exe")) {
+        return Err(std::io::Error::other("Choose the Carbon x64 Windows setup executable."));
+    }
+    let mut hash = Sha256::new();
+    hash.update(header);
+    let mut buf = [0; 65536];
+    loop {
+        let length = file.read(&mut buf)?;
+        if length == 0 { break; }
+        hash.update(&buf[..length]);
+    }
+    file.rewind()?;
+    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((file, format!("$expected = '{digest}'; {WINDOWS_INSTALL}")))
+}
+
 /// Runs `script` over a login with no forward and answers whether it exited 0.
 /// The script opens with `CARBON-SSH hello`; what it prints after that goes to
 /// `line`, colour codes stripped. A login that never got that far fails the
 /// way a connect does.
-async fn run(target: &Target, script: &str, limit: Duration, mut line: impl FnMut(&str)) -> Result<bool, Failure> {
-    // Quoted whole below, so `SCRIPT`'s rule holds here too.
-    debug_assert!(!script.contains(['\'', '\\']), "{script}");
-    let mut child = Command::new(SSH)
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+async fn run_remote(target: &Target, script: &str, windows: bool, input: Stdio, limit: Duration, mut line: impl FnMut(&str)) -> Result<bool, Failure> {
+    let remote = if windows { powershell_remote(script) } else {
+        // Fish also parses these quotes before sh sees the script.
+        debug_assert!(!script.contains(['\'', '\\']), "{script}");
+        format!("sh -c '{script}'")
+    };
+    let mut child = crate::binpath::command(tool("ssh"))
+        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         .args(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
         .args(target.args())
-        .arg(format!("sh -c '{script}'"))
-        .stdin(Stdio::null())
+        .arg(remote)
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -765,18 +940,28 @@ fn plain(line: &str) -> String {
     out
 }
 
+/// Copied commands run in the client's own shell, separately from the remote script.
+fn local_quote(value: &str) -> String {
+    #[cfg(unix)]
+    { crate::apps::sh_quote(value) }
+    #[cfg(windows)]
+    { format!("'{}'", value.replace('\'', "''")) }
+}
+
 /// The `.command` line that opens an interactive login on the server running
 /// `command` — a literal from `accounts::auth_options`, never typed text.
 pub fn terminal_line(target: &Target, command: &str) -> String {
     use crate::apps::sh_quote;
-    let remote = format!("sh -c {}", sh_quote(&format!("PATH=\"{AGENT_DIRS}:$PATH\"; exec {command}")));
+    let windows = WINDOWS_HOSTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&target.line());
+    let remote = if windows { powershell_remote(&format!("{WINDOWS_PATH}& {command}")) }
+        else { format!("sh -c {}", sh_quote(&format!("PATH=\"{AGENT_DIRS}:$PATH\"; exec {command}"))) };
     let mut line = String::from("ssh -t");
     for arg in target.args() {
         line.push(' ');
-        line.push_str(&sh_quote(&arg));
+        line.push_str(&local_quote(&arg));
     }
     line.push(' ');
-    line.push_str(&sh_quote(&remote));
+    line.push_str(&local_quote(&remote));
     line
 }
 
@@ -817,7 +1002,53 @@ mod tests {
     #[test]
     fn names_the_line_back() {
         assert_eq!(parse("ssh -p 2222 me@box").unwrap().line(), "ssh -p 2222 me@box");
+        #[cfg(unix)]
         assert_eq!(parse("me@box").unwrap().copy_id(), "ssh-copy-id me@box");
+        #[cfg(windows)]
+        assert!(parse("me@box").unwrap().copy_id().contains("Get-Content"));
+    }
+
+    #[test]
+    fn windows_setup_uses_native_tools_and_fits_the_login_shell() {
+        let ids = |windows| setup_tools(windows).into_iter().map(|t| t.0).collect::<Vec<_>>();
+        assert!(ids(true).contains(&"ffmpeg"));
+        assert!(!ids(true).contains(&"fx"));
+        assert!(ids(false).contains(&"fx"));
+        let connect = powershell_remote(&format!("{WINDOWS_PATH}{WINDOWS_SCRIPT}"));
+        assert!(connect.len() < 8100);
+    }
+
+    #[test]
+    fn windows_setup_checksums_and_sends_the_complete_file() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("Carbon_0.0.0_x64-setup.exe");
+        let mut bytes = vec![0x80; 70000];
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(windows_upload(path.clone()).is_err());
+        bytes[..2].copy_from_slice(b"MZ");
+        std::fs::write(&path, &bytes).unwrap();
+        let (mut file, script) = windows_upload(path).unwrap();
+        assert!(script.contains("89c2399bbfa437e14af148c7c064ef990855ed786f9f45e839741595755bbcca"));
+        assert!(powershell_remote(&script).len() < 8100);
+        let mut sent = Vec::new();
+        file.read_to_end(&mut sent).unwrap();
+        drop(file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(sent, bytes);
+    }
+
+    #[test]
+    fn windows_scripts_preserve_unicode_and_quotes() {
+        use base64::Engine;
+        let source = "Write-Output 'C:\\Users\\André Test'";
+        let command = powershell_remote(source);
+        let encoded = command.split_whitespace().last().unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+        let wide: Vec<u16> = bytes.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        assert!(String::from_utf16(&wide).unwrap().ends_with(source));
+        assert!(!encoded.contains(['\'', '"', ' ', ';']));
     }
 
     /// The script is single-quoted whole for the reader's login shell, which
@@ -826,6 +1057,36 @@ mod tests {
     fn script_survives_the_outer_quotes() {
         assert!(!SCRIPT.contains('\''));
         assert!(!SCRIPT.contains('\\'));
+        assert!(!MAC_SETUP_CHECK.contains(['\'', '\\']));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn standalone_mac_setup_requires_a_desktop_login_and_no_app() {
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&home).unwrap();
+        let check = MAC_SETUP_CHECK.replace(" /Applications/Carbon.app ", " \"$HOME/system/Applications/Carbon.app\" ");
+        let script = format!(r#"
+            uname() {{ echo "$TEST_OS"; }}
+            launchctl() {{ test "$LOGGED_IN" = yes; }}
+            {check}
+            echo ready
+        "#);
+        let run = |os: &str, login: &str| {
+            std::process::Command::new("/bin/sh").args(["-c", &script])
+                .env("HOME", &home).env("TEST_OS", os).env("LOGGED_IN", login)
+                .output().unwrap()
+        };
+        assert!(run("Linux", "no").status.success());
+        assert!(run("Darwin", "yes").status.success());
+        let logged_out = run("Darwin", "no");
+        assert!(!logged_out.status.success());
+        assert!(String::from_utf8_lossy(&logged_out.stdout).contains("Log in"));
+        std::fs::create_dir_all(home.join("Applications/Carbon.app")).unwrap();
+        let owned = run("Darwin", "yes");
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(!owned.status.success());
+        assert!(String::from_utf8_lossy(&owned.stdout).contains("app manages"));
     }
 
     #[tokio::test]
@@ -833,7 +1094,7 @@ mod tests {
         let target = parse("me@box").unwrap();
         let denied = classify("me@box: Permission denied (publickey,password).\n", &target).await;
         assert!(denied.permanent);
-        assert_eq!(denied.fix, Some(Fix::Copy { command: "ssh-copy-id me@box".into() }));
+        assert_eq!(denied.fix, Some(Fix::Copy { command: target.copy_id() }));
         let offline = classify("ssh: connect to host box port 22: Operation timed out\n", &target).await;
         assert!(!offline.permanent);
         assert!(offline.message.ends_with("Operation timed out"));
@@ -855,6 +1116,13 @@ mod tests {
         assert_eq!(pick_key(&algs("ecdsa-sha2-nistp256"), &keys), Some(("ecdsa-sha2-nistp256", "E")));
         assert_eq!(pick_key(&algs("rsa-sha2-256"), &keys), Some(("ssh-rsa", "R")));
         assert_eq!(pick_key(&algs("sk-ssh-ed25519@openssh.com"), &keys), None);
+    }
+
+    #[test]
+    fn known_hosts_paths_keep_spaces_in_user_profiles() {
+        assert_eq!(first_known_hosts_path(r"C:\Users\André Test\.ssh\known_hosts C:\Users\André Test\.ssh\known_hosts2"), r"C:\Users\André Test\.ssh\known_hosts");
+        assert_eq!(first_known_hosts_path("/Users/André Test/.ssh/known_hosts /Users/André Test/.ssh/known_hosts2"), "/Users/André Test/.ssh/known_hosts");
+        assert_eq!(first_known_hosts_path("~/.ssh/known_hosts ~/.ssh/known_hosts2"), "~/.ssh/known_hosts");
     }
 
     #[test]
@@ -898,7 +1166,7 @@ mod tests {
         let picks: Vec<String> = std::env::var("CARBON_TEST_PICKS")
             .map(|p| p.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
             .unwrap_or_default();
-        install(&target, &picks, |line| println!("| {line}")).await.map_err(|f| f.message).unwrap();
+        install(&target, &picks, || None, |line| println!("| {line}")).await.map_err(|f| f.message).unwrap();
         let tunnel = open(&target, |_| {}).await.map_err(|f| f.message).unwrap();
         assert_eq!(tunnel.token.len(), 64);
     }
@@ -915,13 +1183,14 @@ mod tests {
         trust(&target, &fingerprint).await.unwrap();
         let opened = open(&target, |_| {}).await;
         let name = resolve(&target).await.unwrap().known_as();
-        Command::new(KEYGEN).args(["-R", &name]).output().await.unwrap();
+        Command::new(tool("ssh-keygen")).args(["-R", &name]).output().await.unwrap();
         assert!(opened.is_ok(), "{:?}", opened.err().map(|f| f.message));
     }
 
     /// The Sign in line, run with `--version` in place of a login so it ends.
     #[tokio::test]
     #[ignore]
+    #[cfg(unix)]
     async fn a_live_terminal_line_finds_agents() {
         let target = parse(&std::env::var("CARBON_TEST_SSH").expect("CARBON_TEST_SSH")).unwrap();
         for agent in ["claude", "codex", "pi", "fx", "grok"] {

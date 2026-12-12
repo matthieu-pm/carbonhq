@@ -1279,8 +1279,31 @@ pub(crate) async fn attach_file(engine: &std::sync::Arc<Engine>, caller: &Caller
     Ok(json!(file_view(engine, meta)))
 }
 
-/// A preview failure leaves the PDF attached as a file chip.
+/// Keeps preview failure separate from attaching the original PDF.
 async fn pdf_preview(file: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        let input = file.to_owned();
+        let run = tokio::task::spawn_blocking(move || super::pdf_windows::render(&input));
+        let preview: Result<()> = async {
+            let rendered = tokio::time::timeout(std::time::Duration::from_secs(15), run)
+                .await
+                .context("render timed out")?;
+            let bytes = rendered.context("render worker failed")??;
+            crate::store::write_private_atomic(&preview_path(file), &bytes).context("save preview")
+        }
+        .await;
+        if let Err(error) = preview {
+            eprintln!("[board PDF preview] {error:#}");
+        }
+        return;
+    }
+    #[cfg(not(windows))]
+    pdf_preview_unix(file).await;
+}
+
+#[cfg(not(windows))]
+async fn pdf_preview_unix(file: &std::path::Path) {
     let out = preview_path(file);
     let mut command = if cfg!(target_os = "linux") {
         let mut pdf = tokio::process::Command::new("pdftoppm");
@@ -1326,6 +1349,60 @@ mod tests {
     use super::*;
     use crate::{board::scratch, sink::Sink};
     use std::sync::{Arc, Mutex};
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn pdf_attachment_previews_the_first_page() -> Result<()> {
+        let board = scratch::open();
+        let source = board.dir.join("Résumé 1.pdf");
+        let original = include_bytes!("../fixtures/board-preview.pdf");
+        std::fs::write(&source, original)?;
+        let file = attach_file(&board.engine, &board.user(), source.to_str().unwrap()).await.unwrap();
+        assert_eq!(file["type"], "application/pdf");
+        assert_eq!(std::fs::read(file["path"].as_str().unwrap())?, original);
+        let bytes = std::fs::read(file["preview"].as_str().context("missing preview")?)?;
+        let preview = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.to_rgb8();
+        assert_eq!(preview.dimensions(), (1200, 600));
+        // The first page is red and the second is blue.
+        let [r, g, b] = preview.get_pixel(600, 300).0;
+        assert!(r > 200 && g < 60 && b < 60, "unexpected color {r} {g} {b}");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pdf_attachment_previews_a_long_unicode_path() -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let board = scratch::open();
+        let mut folder = board.dir.clone();
+        while folder.as_os_str().encode_wide().count() <= 260 {
+            folder.push("project with nested attachments");
+        }
+        std::fs::create_dir_all(&folder)?;
+        let source = folder.join("Résumé 東京.pdf");
+        let original = include_bytes!("../fixtures/board-preview.pdf");
+        std::fs::write(&source, original)?;
+        pdf_preview(&source).await;
+        let bytes = std::fs::read(preview_path(&source))?;
+        let preview = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?;
+        assert_eq!((preview.width(), preview.height()), (1200, 600));
+        assert_eq!(std::fs::read(source)?, original);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pdf_attachment_survives_preview_failure() -> Result<()> {
+        let board = scratch::open();
+        let source = board.dir.join("broken.pdf");
+        let original = b"%PDF-1.4\n";
+        std::fs::write(&source, original)?;
+        let file = attach_file(&board.engine, &board.user(), source.to_str().unwrap()).await.unwrap();
+        assert_eq!(file["type"], "application/pdf");
+        assert!(file.get("preview").is_none());
+        assert_eq!(std::fs::read(file["path"].as_str().unwrap())?, original);
+        Ok(())
+    }
 
     #[test]
     fn inbox_surfaces_replies_without_counting_handoff_copies() -> Result<()> {
@@ -1376,7 +1453,7 @@ mod tests {
 
     #[test]
     fn a_bad_order_file_costs_the_order_alone_and_a_move_reports_it() {
-        use std::{collections::HashSet, os::unix::fs::PermissionsExt};
+        use std::collections::HashSet;
         let board = scratch::open();
         let root = board.say("news", "Launch notes");
         board.say("alpha", "hello");
@@ -1413,10 +1490,14 @@ mod tests {
         assert!(board.engine.move_channel(&me, "alpha", None, &none).is_err(), "an unreadable order is never overwritten");
         std::fs::remove_dir(&file).unwrap();
 
-        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let unwritable = board.engine.move_channel(&me, "news", None, &none);
-        std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(unwritable.is_err(), "a failed write is reported");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let unwritable = board.engine.move_channel(&me, "news", None, &none);
+            std::fs::set_permissions(&board.dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(unwritable.is_err(), "a failed write is reported");
+        }
         reads_work(&board.engine);
     }
 

@@ -68,6 +68,18 @@ ws.onerror = (e) => {
 async function opened() {
   const agents = await call("agent_availability");
   console.log("agents:", agents.map((a) => `${a.harness}=${a.available}`).join(" "));
+  if (process.platform === "win32") {
+    const fx = agents.find((a) => a.harness === "fx");
+    if (fx && (fx.available || fx.installCommand != null || fx.docsUrl != null)) {
+      throw new Error("Windows offered a local fx installation");
+    }
+    for (const id of ["claude_code", "codex", "pi", "grok"]) {
+      const agent = agents.find((a) => a.harness === id);
+      if (!agent?.available && !/^irm https:\/\/\S+\/install\.ps1 \| iex$/.test(agent?.installCommand)) {
+        throw new Error(`Missing PowerShell installer for ${id}`);
+      }
+    }
+  }
   await call("add_project", { path: repo });
   const outcome = await call("send_msg", {
     sessionId,

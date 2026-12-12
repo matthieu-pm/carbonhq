@@ -1,3 +1,4 @@
+import { isAbsolutePath } from "@/lib/paths";
 import type { JsonValue } from "@/types/serde_json/JsonValue";
 import type { ToolType } from "@/types/events";
 
@@ -403,11 +404,11 @@ export function fileTarget(toolType: ToolType, input: JsonValue): string | null 
   const path = pathField(input);
   // A relative path has no anchor here — the row does not know the session's
   // cwd — so it is drawn as text rather than offered as something to open.
-  return path?.startsWith("/") ? path : null;
+  return path && isAbsolutePath(path) ? path : null;
 }
 
 export function shortenPath(path: string): string {
-  const parts = path.split("/").filter(Boolean);
+  const parts = path.split(/[\\/]/).filter(Boolean);
   if (parts.length <= 2) return path;
   return parts.slice(-2).join("/");
 }

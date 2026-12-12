@@ -3,7 +3,7 @@ import { applyIslandNotificationSound } from "@/lib/island";
 import { SOUNDS_KEY } from "@/lib/soundPref";
 import { invoke } from "@/lib/transport";
 
-vi.mock("@/lib/platform", () => ({ IS_MAC: true }));
+vi.mock("@/lib/platform", () => ({ IS_MAC: true, IS_WINDOWS_DESKTOP: false }));
 vi.mock("@/lib/transport", () => ({ invoke: vi.fn() }));
 
 it("applies the saved mute on launch and writes later sound choices in order", async () => {

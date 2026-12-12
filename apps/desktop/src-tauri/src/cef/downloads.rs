@@ -273,6 +273,10 @@ wrap_download_handler! {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("download");
+            #[cfg(windows)]
+            let safe_name = safe_windows_name(name);
+            #[cfg(windows)]
+            let name = safe_name.as_str();
             let entry = Entry {
                 session_id: self.session.clone(),
                 id: Uuid::now_v7(),
@@ -432,14 +436,13 @@ impl Destination {
             .and_then(|extension| extension.to_str());
         let mut copy = 0_u64;
         loop {
-            use rustix::fs::{renameat_with, RenameFlags, CWD};
-            let error = match renameat_with(CWD, &self.staged, CWD, &path, RenameFlags::NOREPLACE) {
+            let error = match rename_exclusive(&self.staged, &path) {
                 Ok(()) => return Ok(path),
-                Err(error) => io::Error::from(error),
+                Err(error) => error,
             };
-            match error.raw_os_error() {
-                Some(libc::EEXIST) => copy += 1,
-                Some(libc::ENAMETOOLONG) if copy > 0 => {
+            match error.kind() {
+                io::ErrorKind::AlreadyExists => copy += 1,
+                _ if name_too_long(&error) && copy > 0 => {
                     if let Some((end, _)) = stem.char_indices().next_back() {
                         stem = &stem[..end];
                     } else if let Some(ext) = extension {
@@ -457,6 +460,51 @@ impl Destination {
             path.set_file_name(name);
         }
     }
+}
+
+#[cfg(unix)]
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+#[cfg(target_os = "windows")]
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+    let from = from.canonicalize()?;
+    let to = to.parent().ok_or(io::ErrorKind::InvalidInput)?.canonicalize()?
+        .join(to.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn name_too_long(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    { error.raw_os_error() == Some(libc::ENAMETOOLONG) }
+    #[cfg(target_os = "windows")]
+    { error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_FILENAME_EXCED_RANGE as i32) }
+}
+
+/// A server's suggested filename cannot name a DOS device or an alternate data stream.
+#[cfg(windows)]
+fn safe_windows_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| {
+        if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c }
+    }).collect();
+    let name = name.trim_end_matches(['.', ' ']);
+    if name.is_empty() { return "download".into(); }
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered {
+        format!("_{name}")
+    } else { name.into() }
 }
 
 /// Keeps Chromium's callbacks alive while an unseen tab has a pending download.
@@ -544,6 +592,17 @@ pub(super) fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn suggested_names_cannot_open_devices_or_alternate_streams() {
+        assert_eq!(safe_windows_name("NUL.txt"), "_NUL.txt");
+        assert_eq!(safe_windows_name("com1"), "_com1");
+        assert_eq!(safe_windows_name("COM¹.txt"), "_COM¹.txt");
+        assert_eq!(safe_windows_name("report.txt:secret"), "report.txt_secret");
+        assert_eq!(safe_windows_name("résumé.txt. "), "résumé.txt");
+        assert_eq!(safe_windows_name(".."), "download");
+    }
+
     use super::*;
 
     #[test]

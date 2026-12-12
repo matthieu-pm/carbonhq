@@ -34,10 +34,7 @@ use std::{
 };
 #[cfg(feature = "desktop")]
 use tauri::Manager;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use ts_rs::TS;
 
 use crate::attachments::{image_mime, MAX_IMAGE_BYTES};
@@ -214,6 +211,8 @@ fn search(cwd: &str, query: &str, limit: usize) -> Result<Vec<FileMatch>> {
         .iter()
         .map(|item| {
             let path = item.relative_path(picker);
+            #[cfg(windows)]
+            let path = path.replace('\\', "/");
             // Split here rather than in the frontend: the crate already knows
             // where the last segment starts, and a path is bytes the UI should
             // not be re-parsing to draw a row.
@@ -272,6 +271,10 @@ pub async fn list_dir(cwd: String, dir: String) -> Result<Vec<DirEntry>, String>
         .await
         .map_err(|e| e.to_string())?;
 
+    // Tree keys must match the picker's relative paths, including for native callers.
+    #[cfg(windows)]
+    let dir = dir.replace('\\', "/");
+    let dir = dir.trim_end_matches('/');
     let mut entries = Vec::new();
     while let Some(entry) = reader.next_entry().await.map_err(|e| e.to_string())? {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -336,7 +339,7 @@ async fn mark_ignored(cwd: &str, entries: &mut [DirEntry]) {
         input.push('\0');
     }
 
-    let Ok(mut child) = Command::new("git")
+    let Ok(mut child) = crate::git::command()
         .args(["check-ignore", "--stdin", "-z"])
         .current_dir(cwd)
         // A listing shouldn't contend with a background index refresh.
@@ -611,6 +614,17 @@ mod tests {
         dir
     }
 
+    #[tokio::test]
+    async fn nested_tree_entries_match_the_search_index() {
+        let cwd = repo();
+        let native = Path::new("src").join("lib");
+        let entries = list_dir(cwd.clone(), native.to_string_lossy().into_owned()).await.unwrap();
+        let entry = entries.iter().find(|row| row.name == "slash.ts").unwrap();
+        let hits = search(&cwd, "src/lib/slash.ts", 5).unwrap();
+        assert_eq!(entry.path, "src/lib/slash.ts");
+        assert!(hits.iter().any(|hit| hit.path == entry.path && hit.dir == "src/lib"));
+    }
+
     /// Directories first, then case-insensitively by name — the order is the
     /// whole of what a tree's rows are arranged by, and a plain byte sort puts
     /// every capital ahead of every lowercase name.
@@ -740,9 +754,12 @@ mod tests {
         assert_eq!(read_body(zip.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
 
         // A video name on a link is not a video: the target decides.
-        let link = dir.join("secret.mp4");
-        std::os::unix::fs::symlink(&zip, &link).unwrap();
-        assert_eq!(read_body(link.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
+        #[cfg(unix)]
+        {
+            let link = dir.join("secret.mp4");
+            std::os::unix::fs::symlink(&zip, &link).unwrap();
+            assert_eq!(read_body(link.to_str().unwrap()).await.unwrap_err(), NOT_TEXT);
+        }
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

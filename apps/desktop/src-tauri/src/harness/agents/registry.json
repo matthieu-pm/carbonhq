@@ -37,6 +37,10 @@
      "linux-x86_64": {
       "cmd": "./amp-acp",
       "args": []
+     },
+     "windows-x86_64": {
+      "cmd": "amp-acp.exe",
+      "args": []
      }
     }
    }
@@ -67,6 +71,20 @@
       "cmd": "./agy_acp_server.par",
       "args": [
        "--uid="
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./cli_windows_x64.exe",
+      "args": [
+       "acp",
+       "--process-per-session"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./cli_windows_arm64.exe",
+      "args": [
+       "acp",
+       "--process-per-session"
       ]
      }
     }
@@ -203,6 +221,20 @@
        "acp",
        "serve"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-windows-amd64/cortex.exe",
+      "args": [
+       "acp",
+       "serve"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./coco-1.0.73+180523.e6179a031de9-windows-arm64/cortex.exe",
+      "args": [
+       "acp",
+       "serve"
+      ]
      }
     }
    }
@@ -225,6 +257,10 @@
      },
      "linux-x86_64": {
       "cmd": "./corust-agent-acp",
+      "args": []
+     },
+     "windows-x86_64": {
+      "cmd": "./corust-agent-acp.exe",
       "args": []
      }
     }
@@ -261,6 +297,12 @@
       "args": [
        "acp"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./crow-cli.exe",
+      "args": [
+       "acp"
+      ]
      }
     }
    }
@@ -293,6 +335,18 @@
      },
      "linux-x86_64": {
       "cmd": "./dist-package/cursor-agent",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./dist-package\\cursor-agent.cmd",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./dist-package\\cursor-agent.cmd",
       "args": [
        "acp"
       ]
@@ -341,6 +395,18 @@
      },
      "linux-x86_64": {
       "cmd": "./bin/devin",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./bin\\devin.exe",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./bin\\devin.exe",
       "args": [
        "acp"
       ]
@@ -483,6 +549,12 @@
       "args": [
        "acp"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./goose-package\\goose.exe",
+      "args": [
+       "acp"
+      ]
      }
     }
    }
@@ -538,6 +610,13 @@
        "serve",
        "acp"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "harn.exe",
+      "args": [
+       "serve",
+       "acp"
+      ]
      }
     }
    }
@@ -573,6 +652,18 @@
       "args": [
        "--acp=true"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./junie/junie.exe",
+      "args": [
+       "--acp=true"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./junie/junie.exe",
+      "args": [
+       "--acp=true"
+      ]
      }
     }
    }
@@ -605,6 +696,12 @@
      },
      "linux-x86_64": {
       "cmd": "./kilo",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./kilo.exe",
       "args": [
        "acp"
       ]
@@ -653,6 +750,13 @@
        "--mode",
        "acp"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./bin/kimchi.exe",
+      "args": [
+       "--mode",
+       "acp"
+      ]
      }
     }
    }
@@ -679,6 +783,18 @@
      },
      "linux-x86_64": {
       "cmd": "./kimi",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./kimi.exe",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./kimi.exe",
       "args": [
        "acp"
       ]
@@ -738,6 +854,10 @@
      "linux-x86_64": {
       "cmd": "./vibe-acp",
       "args": []
+     },
+     "windows-x86_64": {
+      "cmd": "./vibe-acp.exe",
+      "args": []
      }
     }
    }
@@ -788,6 +908,18 @@
       "args": [
        "acp"
       ]
+     },
+     "windows-aarch64": {
+      "cmd": "./opencode.exe",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./opencode.exe",
+      "args": [
+       "acp"
+      ]
      }
     }
    }
@@ -832,6 +964,18 @@
      },
      "linux-x86_64": {
       "cmd": "./pool-linux-amd64",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-aarch64": {
+      "cmd": "./pool-windows-arm64.exe",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "./pool-windows-amd64.exe",
       "args": [
        "acp"
       ]
@@ -893,6 +1037,14 @@
      "linux-x86_64": {
       "cmd": "./sigit-linux-amd64",
       "args": []
+     },
+     "windows-aarch64": {
+      "cmd": "./sigit-win-arm64.exe",
+      "args": []
+     },
+     "windows-x86_64": {
+      "cmd": "./sigit-win-amd64.exe",
+      "args": []
      }
     },
     "npx": {
@@ -932,6 +1084,12 @@
       "args": [
        "acp"
       ]
+     },
+     "windows-x86_64": {
+      "cmd": "./stakpak.exe",
+      "args": [
+       "acp"
+      ]
      }
     }
    }
@@ -958,6 +1116,12 @@
      },
      "linux-x86_64": {
       "cmd": "./vtcode",
+      "args": [
+       "acp"
+      ]
+     },
+     "windows-x86_64": {
+      "cmd": "vtcode.exe",
       "args": [
        "acp"
       ]

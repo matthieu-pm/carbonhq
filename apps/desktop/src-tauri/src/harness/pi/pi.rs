@@ -39,7 +39,7 @@ use crate::sink::Sink;
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdout},
     sync::Mutex,
 };
 
@@ -149,7 +149,7 @@ pub async fn init(
     args.push(APPEND_SYSTEM_PROMPT.to_string());
 
     let bin = crate::binpath::pi().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     // The proxy extension supplies the allowed tools, including only the checklist in plan mode.
     command.arg("--no-mcp");
     if let Some(extension) = mcp_extension { command.arg("--extension").arg(extension); }
@@ -160,15 +160,15 @@ pub async fn init(
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .args(args)
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start pi")?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -305,6 +305,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Pi(client),
         harness: Pi,
         // The unset sentinel where pi chose for itself, which is what
@@ -490,9 +492,9 @@ pub async fn shutdown(child: &mut Child, client: &PiClient) {
 /// Spawns a throwaway pi for a picker to ask one question of, in `cwd` where
 /// the answer depends on the directory. `what` names the question for the
 /// spawn error.
-pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient)> {
+pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient, crate::local_servers::ProcessTree)> {
     let bin = crate::binpath::pi().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     command
         .args([
             "--mode",
@@ -509,8 +511,7 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let mut child = command
-        .spawn()
+    let (mut child, process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start pi to ask for its {what}"))?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -529,7 +530,7 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
         }
     });
 
-    Ok((child, client))
+    Ok((child, client, process_tree))
 }
 
 /// Stops the running agent and drops whatever pi itself queued behind it.

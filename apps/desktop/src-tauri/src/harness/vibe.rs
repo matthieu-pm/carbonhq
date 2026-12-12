@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use std::{process::Stdio, sync::LazyLock, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::Command,
 };
 
 static MODELS: LazyLock<ProbeCache<Vec<Model>>> =
@@ -117,14 +116,14 @@ async fn with_client<T, F: std::future::Future<Output = Result<T>>>(
 ) -> Result<T> {
     let bin = crate::binpath::agent_binary(Harness::Vibe).await;
     anyhow::ensure!(bin.is_absolute(), "Vibe isn't installed");
-    let mut child = Command::new(&bin)
-        .env("PATH", agent_path(&bin))
+    let mut command = crate::binpath::command(&bin);
+    command.env("PATH", agent_path(&bin))
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    let (mut child, _tree) = crate::local_servers::ProcessTree::spawn(&mut command)?;
     let client = RpcClient::new(child.stdin.take().context("missing Vibe stdin")?);
     let mut lines = BufReader::new(child.stdout.take().context("missing Vibe stdout")?).lines();
     let reader = client.clone();

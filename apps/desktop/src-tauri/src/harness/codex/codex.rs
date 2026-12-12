@@ -26,7 +26,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdout, Command},
+    process::ChildStdout,
     sync::Mutex,
 };
 
@@ -274,13 +274,13 @@ pub async fn init(
     };
 
     let bin = crate::binpath::codex().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
 
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .args(["app-server", "-c", "features.default_mode_request_user_input=true"])
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
@@ -288,8 +288,8 @@ pub async fn init(
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start codex")?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -381,6 +381,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Rpc(thread),
         harness: Codex,
         model: model.id.clone(),
@@ -1030,7 +1032,18 @@ mod tests {
         let mut session = Session {
             mcp: None,
             id: handles.session_id.clone(),
-            child: Command::new("true").spawn().unwrap(),
+            child: {
+                let mut command = if cfg!(windows) {
+                    let mut command = crate::binpath::command("cmd.exe");
+                    command.args(["/d", "/c", "exit", "0"]);
+                    command
+                } else {
+                    crate::binpath::command("true")
+                };
+                command.spawn().unwrap()
+            },
+            #[cfg(windows)]
+            process_tree: None,
             stdin: Transport::Rpc(Thread {
                 client: handles.client.clone(),
                 id: "thread-1".to_string(),
@@ -1850,7 +1863,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs codex installed and logged in"]
     async fn handshake_against_a_live_server() {
-        let mut child = Command::new(crate::binpath::codex().await)
+        let mut child = crate::binpath::command(crate::binpath::codex().await)
             .arg("app-server")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

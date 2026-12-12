@@ -707,7 +707,28 @@ impl Peer {
                     .context("missing MCP command")?,
             )
             .await?;
-            let mut command = tokio::process::Command::new(expand_home(&program));
+            let working_dir = match &definition.cwd {
+                Some(cwd) => config::expand(cwd).await?,
+                None => cwd.into(),
+            };
+            let working_dir = PathBuf::from(expand_home(&working_dir));
+            let working_dir = if working_dir.is_absolute() {
+                working_dir
+            } else {
+                std::path::Path::new(cwd).join(working_dir)
+            };
+            let program = expand_home(&program);
+            #[cfg(windows)]
+            let program = {
+                let requested = std::path::Path::new(&program);
+                let requested = if requested.is_relative() && requested.components().count() > 1 { working_dir.join(requested) } else { requested.to_owned() };
+                let path = match definition.server.env.iter().find(|pair| pair.name.eq_ignore_ascii_case("PATH")) {
+                    Some(pair) => Some(config::expand(&pair.value).await?),
+                    None => None,
+                };
+                crate::binpath::resolve_acp_agent(&requested.to_string_lossy(), path.as_deref()).await.unwrap_or(requested)
+            };
+            let mut command = crate::binpath::command(&program);
             command.env_clear();
             command.env(
                 "PATH",
@@ -715,6 +736,13 @@ impl Peer {
             );
             for key in [
                 "HOME",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "HOMEDRIVE",
+                "HOMEPATH",
+                "ProgramFiles",
+                "ProgramFiles(x86)",
                 "LOGNAME",
                 "SHELL",
                 "TERM",
@@ -741,30 +769,17 @@ impl Peer {
             for pair in &definition.server.env {
                 command.env(&pair.name, config::expand(&pair.value).await?);
             }
-            let working_dir = match &definition.cwd {
-                Some(cwd) => config::expand(cwd).await?,
-                None => cwd.into(),
-            };
-            let working_dir = PathBuf::from(expand_home(&working_dir));
-            let working_dir = if working_dir.is_absolute() {
-                working_dir
-            } else {
-                std::path::Path::new(cwd).join(working_dir)
-            };
             command
                 .current_dir(working_dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
-            #[cfg(unix)]
-            command.process_group(0);
-            let mut child = command.spawn().context("couldn't start MCP command")?;
+            let (mut child, tree) = crate::local_servers::ProcessTree::spawn(&mut command).context("couldn't start MCP command")?;
             let mut stdin = child.stdin.take().context("missing MCP stdin")?;
             let mut stdout = BufReader::new(child.stdout.take().context("missing MCP stdout")?);
-            let pid = child.id();
             tokio::spawn(async move {
-                let _tree = ProcessTree(pid);
+                let _tree = tree;
                 let read = async {
                     loop {
                         let mut line = Vec::new();
@@ -917,19 +932,6 @@ impl Drop for Peer {
     }
 }
 
-struct ProcessTree(Option<u32>);
-
-impl Drop for ProcessTree {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-            }
-        }
-    }
-}
-
 fn deliver(value: Value, pending: &Pending, events: &broadcast::Sender<Value>) {
     if value.get("method").is_none() {
         if let Some(sender) = value
@@ -944,7 +946,7 @@ fn deliver(value: Value, pending: &Pending, events: &broadcast::Sender<Value>) {
 }
 
 fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         if let Some(home) = std::env::home_dir() {
             return home.join(rest).to_string_lossy().into_owned();
         }
@@ -993,6 +995,18 @@ mod tests {
     use super::*;
     use crate::mcp::tests::{initialize, post, state, stdio};
 
+    async fn assert_upstream_stopped(pid: u32) {
+        #[cfg(unix)]
+        let running = || unsafe { libc::kill(pid as i32, 0) == 0 };
+        #[cfg(windows)]
+        let running = || crate::local_servers::process_running(pid);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while running() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }).await.expect("the upstream process must leave with its chat");
+    }
+
     fn runtime() -> &'static tokio::runtime::Runtime {
         static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
         RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap())
@@ -1027,8 +1041,8 @@ mod tests {
             let mut definition = stdio();
             definition.server.transport = McpTransport::Sse;
             definition.server.url = Some(url);
-            let first = SessionProxy::from_definitions(vec![definition.clone()], "/tmp").await.unwrap();
-            let second = SessionProxy::from_definitions(vec![definition], "/tmp").await.unwrap();
+            let first = SessionProxy::from_definitions(vec![definition.clone()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
+            let second = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap()).await.unwrap();
             let a = &first.servers["fixture"];
             let b = &second.servers["fixture"];
             let (one,two) = tokio::join!(post(a,initialize()), post(b,initialize()));
@@ -1045,12 +1059,14 @@ mod tests {
     fn stdio_preserves_an_explicit_path() {
         runtime().block_on(async {
             let mut definition = stdio();
-            let path = format!("/carbon-mcp-custom-bin:{}", std::env::var("PATH").unwrap());
+            let mut paths = vec![std::env::temp_dir().join("carbon-mcp-custom-bin")];
+            paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+            let path = std::env::join_paths(paths).unwrap().to_string_lossy().into_owned();
             definition.server.env.push(crate::mcp_servers::KeyValue {
                 name: "PATH".into(),
                 value: path.clone(),
             });
-            let proxy = SessionProxy::from_definitions(vec![definition], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let response = post(
@@ -1069,7 +1085,7 @@ mod tests {
             let expected = std::env::var(name).unwrap();
             let mut definition = stdio();
             definition.inherit_env = vec![name.into()];
-            let proxy = SessionProxy::from_definitions(vec![definition], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let response = post(
@@ -1085,12 +1101,12 @@ mod tests {
     #[test]
     fn dropping_a_chat_stops_its_upstream_during_a_pending_call() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = proxy.servers["fixture"].clone();
             post(&url, initialize()).await;
-            let pid = state(&url, None).await["pid"].as_i64().unwrap() as i32;
+            let pid = state(&url, None).await["pid"].as_u64().unwrap() as u32;
             let entry = proxy.routes.lock().unwrap()[&proxy.keys[0]].clone();
             let mut events = entry.peer().await.unwrap().events.subscribe();
             drop(entry);
@@ -1113,23 +1129,17 @@ mod tests {
                 .expect("closing the chat must fail its pending request immediately")
                 .unwrap();
             assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-            for _ in 0..40 {
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
+            assert_upstream_stopped(pid).await;
         });
     }
 
     #[test]
     fn chats_keep_separate_processes_and_reuse_them_between_calls() {
         runtime().block_on(async {
-            let first = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let first = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
-            let second = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let second = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let a = &first.servers["fixture"];
@@ -1149,7 +1159,7 @@ mod tests {
             let reread = state(a, None).await;
             assert_eq!(reread, written);
             let url = a.clone();
-            let pid = written["pid"].as_i64().unwrap() as i32;
+            let pid = written["pid"].as_u64().unwrap() as u32;
             drop(first);
             assert_eq!(
                 crate::http()
@@ -1161,17 +1171,7 @@ mod tests {
                     .status(),
                 StatusCode::NOT_FOUND
             );
-            for _ in 0..40 {
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            assert_ne!(
-                unsafe { libc::kill(pid, 0) },
-                0,
-                "the upstream process must leave with its chat"
-            );
+            assert_upstream_stopped(pid).await;
             assert_eq!(state(b, None).await, other);
         });
     }
@@ -1179,7 +1179,7 @@ mod tests {
     #[test]
     fn stdio_notifications_reach_the_http_client() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = &proxy.servers["fixture"];
@@ -1217,7 +1217,7 @@ mod tests {
     #[test]
     fn a_dead_upstream_reports_a_notice_and_fails_the_call() {
         runtime().block_on(async {
-        let mut proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp").await.unwrap();
+        let mut proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
         let url = &proxy.servers["fixture"];
         post(url, initialize()).await;
         let response = tokio::time::timeout(Duration::from_secs(3), crate::http().post(url).json(&json!({
@@ -1233,7 +1233,7 @@ mod tests {
     #[test]
     fn routes_reject_browser_origins_and_other_chats_secrets() {
         runtime().block_on(async {
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp")
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
                 .await
                 .unwrap();
             let url = &proxy.servers["fixture"];
@@ -1282,7 +1282,7 @@ mod tests {
         definition.server.transport = McpTransport::Http;
         definition.server.url = Some(format!("http://{address}/upstream"));
         definition.server.headers = vec![crate::mcp_servers::KeyValue { name:"Authorization".into(), value:"Bearer upstream-secret".into() }];
-        let proxy = SessionProxy::from_definitions(vec![definition], "/tmp").await.unwrap();
+        let proxy = SessionProxy::from_definitions(vec![definition], std::env::temp_dir().to_str().unwrap()).await.unwrap();
         let url = &proxy.servers["fixture"];
         let response = crate::http().post(url).json(&initialize()).send().await.unwrap();
         assert_eq!(response.headers()["mcp-session-id"], "upstream-session");
@@ -1307,8 +1307,8 @@ mod tests {
             let home = std::env::temp_dir().join(format!("carbon-proxy-codex-{}", uuid::Uuid::new_v4()));
             tokio::fs::create_dir_all(&home).await.unwrap();
             tokio::fs::write(home.join("config.toml"), "[mcp_servers.fixture]\nurl='http://127.0.0.1:1/native'\nbearer_token_env_var='CARBON_REVIEW_UNSET_BEARER'\nenabled_tools=['state','blocked']\ndisabled_tools=['blocked']\n").await.unwrap();
-            let proxy = SessionProxy::from_definitions(vec![stdio()], "/tmp").await.unwrap();
-            let mut config = proxy.codex_config("/tmp").await.unwrap();
+            let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap()).await.unwrap();
+            let mut config = proxy.codex_config(std::env::temp_dir().to_str().unwrap()).await.unwrap();
             config["mcp_servers"].as_object_mut().unwrap().retain(|name, _| name == "fixture");
             let bin = crate::binpath::codex().await;
             let mut child = tokio::process::Command::new(&bin)
@@ -1329,7 +1329,7 @@ mod tests {
             });
             client.request("initialize", json!({"clientInfo":{"name":"carbon-proxy-test","version":"1"},"capabilities":{}})).await.unwrap();
             client.notify("initialized", json!({})).unwrap();
-            let thread = client.request("thread/start", json!({"cwd":"/tmp","ephemeral":true,"config":config})).await.unwrap()["thread"]["id"].clone();
+            let thread = client.request("thread/start", json!({"cwd":std::env::temp_dir().to_str().unwrap(),"ephemeral":true,"config":config})).await.unwrap()["thread"]["id"].clone();
             let row = tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     let status = client.request("mcpServerStatus/list", json!({"threadId":thread,"serverName":"fixture","detail":"full"})).await.unwrap();

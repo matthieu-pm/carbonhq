@@ -1,4 +1,4 @@
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 
 /// One key combination, as `useHotkey` matches it.
 ///
@@ -245,6 +245,7 @@ export function chordFromKey(e: {
   shiftKey: boolean;
 }): Chord | null {
   if (["Meta", "Control", "Alt", "Shift", "Escape"].includes(e.key)) return null;
+  if (IS_WINDOWS && e.metaKey) return null;
   const meta = e.metaKey || e.ctrlKey;
   const alt = e.altKey;
   const shift = e.shiftKey;
@@ -271,11 +272,11 @@ const KEY_LABELS: Record<string, string> = {
   ArrowDown: "↓",
   ArrowLeft: "←",
   ArrowRight: "→",
-  Enter: "⏎",
+  Enter: IS_WINDOWS ? "Enter" : "⏎",
   Escape: "Esc",
   " ": "Space",
-  Backspace: "⌫",
-  Delete: "⌦",
+  Backspace: IS_WINDOWS ? "Backspace" : "⌫",
+  Delete: IS_WINDOWS ? "Delete" : "⌦",
 };
 
 const CODE_LABELS: Record<string, string> = {

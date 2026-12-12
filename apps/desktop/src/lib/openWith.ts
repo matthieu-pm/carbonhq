@@ -3,6 +3,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 import { readLocalStorage } from "@/hooks/useLocalStorage";
 import type { ExternalApp } from "@/types/events";
+import { isWindowsPath, pathBasename } from "@/lib/paths";
 
 /// Which app the reader last opened a session's *working directory* with, by
 /// bundle path.
@@ -104,7 +105,15 @@ export async function openFileWith(
   // `open -a Finder` on a source file hands Finder a document it has no use
   // for, where selecting it in a window is what picking Finder here means.
   if (app.kind === "files") return revealItemInDir(path);
-  await invoke("open_in_app", { appPath: app.path, path: lineUrl(app, path, line) ?? path });
+  await invoke("open_in_app", fileOpenArgs(app, path, line));
+}
+
+/// Windows checks that the file exists before passing a line to the editor.
+export function fileOpenArgs(app: ExternalApp, path: string, line?: number) {
+  if (isWindowsPath(app.path)) {
+    return { appPath: app.path, path, line: line && Number.isInteger(line) && line > 0 && line <= 0xffffffff ? line : undefined };
+  }
+  return { appPath: app.path, path: lineUrl(app, path, line) ?? path };
 }
 
 /// What a control opening a *directory* offers and remembers, and what one
@@ -209,8 +218,7 @@ export async function openFile(path: string, line?: number): Promise<void> {
 /// How each editor is asked for a file *and a line*, by bundle file name.
 ///
 /// `open -a` takes a URL as readily as a path and still hands it to the bundle
-/// named, so a line rides the editor's own scheme and `open_in_app` needs no
-/// second shape. Only editors whose scheme is documented are here; any other
+/// named, so a line rides the editor's own scheme on macOS. Only editors whose scheme is documented are here; any other
 /// opens the file and lands wherever it lands, which is what every click did
 /// before. Finder never reaches this — a reveal can only select the file.
 const LINE_URLS: Record<string, (path: string, line: number) => string> = {
@@ -228,7 +236,7 @@ const LINE_URLS: Record<string, (path: string, line: number) => string> = {
 /// line to ask for or no known way to ask this app.
 export function lineUrl(app: ExternalApp, path: string, line?: number): string | null {
   if (!line) return null;
-  const build = LINE_URLS[app.path.split("/").at(-1) ?? ""];
+  const build = LINE_URLS[pathBasename(app.path)];
   if (!build) return null;
   // Per segment, so a space or a `#` in a directory name survives the trip and
   // the slashes do not.

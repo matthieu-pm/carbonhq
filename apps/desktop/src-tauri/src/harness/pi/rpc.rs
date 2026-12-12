@@ -320,7 +320,14 @@ mod tests {
     /// a reader that ends on EOF is the only witness to that.
     #[tokio::test]
     async fn close_ends_the_child_rather_than_leaving_it_running() {
-        let mut child = tokio::process::Command::new("/bin/cat")
+        let mut command = if cfg!(windows) {
+            let mut command = crate::binpath::command("powershell.exe");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::In.ReadToEnd() | Out-Null"]);
+            command
+        } else {
+            crate::binpath::command("/bin/cat")
+        };
+        let mut child = command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()

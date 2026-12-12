@@ -6,6 +6,7 @@ import { channel } from "@/lib/channel";
 import { LOCAL, type ServerId } from "@/lib/transport";
 import { HARNESS_ORDER } from "@/lib/model";
 import type { Harness } from "@/types/events";
+import { supportsAgent } from "@/lib/agentPlatform";
 
 /// Stores the agents turned *off*, so an agent a later build adds starts on.
 /// ACP agents are the other way round — opt in, held in Rust — since the
@@ -33,10 +34,11 @@ export function setAgentEnabled(harness: Harness, on: boolean, server: ServerId 
     void setAcpAgentEnabled(harness, on, server);
     return;
   }
+  const current = enabled.some((h) => supportsAgent(h, server)) ? enabled : HARNESS_ORDER;
   const next = on
-    ? HARNESS_ORDER.filter((h) => h === harness || enabled.includes(h))
-    : enabled.filter((h) => h !== harness);
-  if (next.length === 0) return;
+    ? HARNESS_ORDER.filter((h) => h === harness || current.includes(h))
+    : current.filter((h) => h !== harness);
+  if (!next.some((h) => supportsAgent(h, server))) return;
   enabled = next;
   writeLocalStorage(KEY, HARNESS_ORDER.filter((h) => !next.includes(h)));
   changed.emit();
@@ -53,7 +55,11 @@ export function useEnabledAgents(server: ServerId = LOCAL): Harness[] {
   const native = useEnabledNativeAgents();
   const acp = useAcpAgents(server);
   return useMemo(
-    () => [...native, ...acp.filter((a) => a.enabled && a.supported).map((a) => a.harness)],
-    [native, acp],
+    () => {
+      const offered = native.filter((h) => supportsAgent(h, server));
+      const available = offered.length ? offered : HARNESS_ORDER.filter((h) => supportsAgent(h, server));
+      return [...available, ...acp.filter((a) => a.enabled && a.supported).map((a) => a.harness)];
+    },
+    [native, acp, server],
   );
 }

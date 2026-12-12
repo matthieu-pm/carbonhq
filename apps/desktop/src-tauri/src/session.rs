@@ -773,10 +773,15 @@ impl SessionManager {
         let slots: Vec<Slot> = self.sessions.lock().await.values().cloned().collect();
         futures_util::future::join_all(slots.into_iter().map(|slot| async move {
             if let Some(session) = slot.lock().await.take() {
+                #[cfg(windows)]
+                let _ = session.kill_tree().await;
+                #[cfg(not(windows))]
                 let _ = session.kill().await;
             }
         }))
         .await;
+        #[cfg(windows)]
+        PROCESS_TREES.lock().unwrap().clear();
     }
 
     /// Whether any session has a turn running, which is what a server restart
@@ -796,8 +801,22 @@ impl SessionManager {
     }
 
     /// Takes the live child out, leaving the slot empty for the next send.
+    #[cfg(not(windows))]
     async fn take(&self, id: &str) -> Option<Session> {
         self.existing(id).await?.lock().await.take()
+    }
+
+    /// Keep a new send from registering its job under the same id during shutdown.
+    #[cfg(windows)]
+    async fn stop_windows_tree(&self, id: &str) -> Result<()> {
+        let Some(slot) = self.existing(id).await else { return Ok(()) };
+        let mut guard = slot.lock().await;
+        if let Some(session) = guard.take() {
+            session.kill_tree().await?;
+        } else {
+            PROCESS_TREES.lock().unwrap().remove(id);
+        }
+        Ok(())
     }
 
     /// Routes a prompt to a session: spawns a new child, reuses a live one, or
@@ -1754,12 +1773,14 @@ impl SessionManager {
     pub(crate) async fn cancel_task_work(&self, id: &str, app: &Sink) -> Result<()> {
         let Some(slot) = self.existing(id).await else { return Ok(()); };
         let mut guard = slot.lock().await;
-        if let Some(session) = guard.take() {
-            session.queued.lock().await.clear();
-            publish_queue(id, &session.queued, app).await;
-            session.kill_tree().await?;
-        }
-        Ok(())
+        let Some(session) = guard.take() else {
+            #[cfg(windows)]
+            PROCESS_TREES.lock().unwrap().remove(id);
+            return Ok(());
+        };
+        session.queued.lock().await.clear();
+        publish_queue(id, &session.queued, app).await;
+        session.kill_tree().await
     }
 
     /// Copies a session onto a new id, to be continued separately from the one
@@ -2327,6 +2348,9 @@ impl SessionManager {
             }
         }
 
+        #[cfg(windows)]
+        self.stop_windows_tree(session_id).await?;
+        #[cfg(not(windows))]
         if let Some(session) = self.take(session_id).await {
             session.kill().await?;
         }
@@ -2366,19 +2390,23 @@ impl SessionManager {
     }
 
     pub async fn settle(&self, session_id: &str) -> Result<()> {
+        #[cfg(not(windows))]
         let running = self.take(session_id).await;
         crate::surfaces::forget(session_id);
         // The tabs close whatever the kill answered: the session is already
         // out of the map, so nothing would come back to close them.
+        #[cfg(not(windows))]
         let killed = match running {
             Some(session) => session.kill_tree().await,
             None => Ok(()),
         };
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        let killed = self.stop_windows_tree(session_id).await;
+        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
         if !crate::is_server() {
             crate::cef::close_session(session_id);
         }
-        // The Mac's server: the tabs are the app's, if it is open.
+        // The desktop app owns the tabs while it is open.
         #[cfg(feature = "desktop")]
         if crate::is_server() {
             let args = serde_json::json!({ "sessionId": session_id });
@@ -2390,7 +2418,7 @@ impl SessionManager {
         crate::canvas_commands::retire_previews(session_id).await;
         // Settled is done with, so the profile goes too: an unsettled session's
         // browser starts signed out. Both, whichever browser made one.
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
         crate::cef::automation::delete_profile(session_id);
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::automation::delete_profile(session_id);
@@ -2447,7 +2475,7 @@ impl SessionManager {
         }
         // Files on this disk whichever browser made them, so both are swept
         // whether or not the app that filmed one is open.
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
         crate::cef::automation::delete_recordings(session_id);
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::automation::delete_recordings(session_id);
@@ -2589,11 +2617,19 @@ impl Transport {
     }
 }
 
+// Retain earlier agent generations across respawns until the whole session is settled.
+#[cfg(windows)]
+static PROCESS_TREES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, Vec<Arc<crate::local_servers::ProcessTree>>>>,
+> = std::sync::LazyLock::new(Default::default);
+
 #[derive(Debug)]
 pub struct Session {
     pub mcp: Option<crate::mcp::proxy::SessionProxy>,
     pub id: String,
     pub child: Child,
+    #[cfg(windows)]
+    pub(crate) process_tree: Option<Arc<crate::local_servers::ProcessTree>>,
     /// Shared with the stdout task, which has to write back on its own: an
     /// unanswerable `control_request` must be refused from where it is read,
     /// since the CLI blocks its turn until something replies.
@@ -2641,6 +2677,9 @@ impl Session {
         fork_from: Option<&str>,
         app: &Sink,
     ) -> Result<Session> {
+        if cfg!(windows) && harness == Harness::Fx {
+            anyhow::bail!("Local fx is not supported on Windows yet");
+        }
         let mut mcp = crate::mcp::proxy::SessionProxy::new(session_cwd, harness).await?;
         let pi_extension = if harness == Harness::Pi {
             Some(mcp.pi_extension(permission_mode == ApprovalPolicy::Plan).await?)
@@ -2812,6 +2851,11 @@ impl Session {
         }?;
         mcp.attach(session_id, harness, session.seq.clone(), app.clone());
         session.mcp = Some(mcp);
+        #[cfg(windows)]
+        if let Some(tree) = session.process_tree.as_ref() {
+            PROCESS_TREES.lock().unwrap().entry(session_id.to_string())
+                .or_default().push(tree.clone());
+        }
         Ok(session)
     }
 
@@ -3647,6 +3691,8 @@ impl Session {
     /// parent lives, a pid the walk just found is still its child. Cost:
     /// anything spawned during a pi or fx graceful exit is missed.
     pub async fn kill_tree(self) -> Result<()> {
+        #[cfg(windows)]
+        let _jobs = PROCESS_TREES.lock().unwrap().remove(&self.id);
         if let Some(root) = self.child.id() {
             crate::local_servers::kill_descendants(root).await;
         }
@@ -4728,6 +4774,38 @@ mod tests {
 
         let same = tokio::time::timeout(Duration::from_millis(50), manager.stop_task("busy", "t")).await;
         assert!(same.is_err(), "ran over its own session's send");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_cleanup_reaps_retired_generations_and_spares_the_next_one() {
+        use crate::local_servers::{powershell, ProcessTree};
+        use std::time::Duration;
+        use tokio::time::timeout;
+
+        let manager = SessionManager::default();
+        let id = uuid::Uuid::new_v4().to_string();
+        let slot = manager.slot(&id).await;
+        let spawn = || {
+            let (child, job) = ProcessTree::spawn(powershell("Start-Sleep -Seconds 60").kill_on_drop(true)).unwrap();
+            PROCESS_TREES.lock().unwrap().entry(id.clone()).or_default().push(Arc::new(job));
+            child
+        };
+        let sending = slot.lock().await;
+        let mut first = spawn();
+        let mut cleanup = Box::pin(manager.stop_windows_tree(&id));
+        assert!(timeout(Duration::from_millis(50), &mut cleanup).await.is_err());
+        let mut second = spawn();
+        drop(sending);
+        cleanup.await.unwrap();
+        let mut next = spawn();
+        timeout(Duration::from_secs(5), async {
+            first.wait().await.unwrap();
+            second.wait().await.unwrap();
+        }).await.unwrap();
+        assert!(next.try_wait().unwrap().is_none());
+        manager.stop_windows_tree(&id).await.unwrap();
+        timeout(Duration::from_secs(5), next.wait()).await.unwrap().unwrap();
     }
 
     /// Drives the real capture through the counter that decides whether a

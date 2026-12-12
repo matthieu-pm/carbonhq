@@ -7,7 +7,7 @@ use std::{
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
-use tokio::{fs, io::AsyncReadExt, process::Command, sync::Mutex};
+use tokio::{fs, io::AsyncReadExt, sync::Mutex};
 use ts_rs::TS;
 
 use crate::{
@@ -68,7 +68,7 @@ const PROJECT_ICON_DATA_URL: &str = "data:image/png;base64,";
 /// is the reader's home: typing a path on a server, they rarely know its
 /// absolute spelling.
 async fn canonical(path: &str) -> Result<String> {
-    let expanded = match path.strip_prefix("~/") {
+    let expanded = match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => home()?.join(rest),
         None => PathBuf::from(path),
     };
@@ -79,6 +79,8 @@ async fn canonical(path: &str) -> Result<String> {
         bail!("not a directory: {path}");
     }
 
+    #[cfg(windows)]
+    crate::skills::repair_project_links(&resolved).await?;
     Ok(resolved.to_string_lossy().into_owned())
 }
 
@@ -289,7 +291,12 @@ impl Project {
     }
 
     fn holds(&self, folder: &str) -> bool {
-        self.all_folders().any(|f| f == folder)
+        self.all_folders().any(|f| {
+            #[cfg(windows)]
+            { crate::git::same_path(Path::new(f), Path::new(folder)) }
+            #[cfg(not(windows))]
+            { f == folder }
+        })
     }
 }
 
@@ -297,10 +304,17 @@ impl Project {
 /// in. Matched on path components, so a worktree inside a folder counts as it
 /// and `/x/app` never claims `/x/app2`; the deepest folder wins where they nest.
 pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
+    #[cfg(windows)]
+    let cwd = crate::git::resolved(Path::new(cwd));
     let found = projects
         .iter()
         .flat_map(|p| p.all_folders().map(move |f| (p, f)))
-        .filter(|(_, f)| Path::new(cwd).starts_with(f))
+        .filter(|(_, f)| {
+            #[cfg(windows)]
+            { cwd.starts_with(crate::git::resolved(Path::new(f))) }
+            #[cfg(not(windows))]
+            { Path::new(cwd).starts_with(f) }
+        })
         .max_by_key(|(_, f)| f.len());
     let Some((project, home)) = found else { return Vec::new() };
     project.all_folders().filter(|f| *f != home).map(str::to_string).collect()
@@ -628,7 +642,8 @@ fn repo_name(slug: &str) -> Option<&str> {
 /// gh and git said, the sentence the reader would have seen in a terminal.
 async fn clone(slug: &str, dir: &Path, sink: &Sink) -> Result<(), String> {
     let bin = binpath::gh().await.ok_or(github::NO_CLI)?;
-    let mut child = Command::new(bin)
+    let mut command = binpath::command(bin);
+    let mut child = command
         .args(["repo", "clone", slug])
         .arg(dir)
         // git writes progress to a terminal alone unless asked.

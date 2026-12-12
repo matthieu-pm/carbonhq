@@ -156,3 +156,17 @@ it("keeps differently named checkouts paired after promoting a sibling to primar
   expect(sharedProject(reopened).folders).toEqual([mac.path]);
   expect(projectFoldersOn(reopened, machinesOf(reopened)[1], [local.path, mac.path])).toEqual([remote.path, box.path]);
 });
+
+it("keeps the Windows machine and volume when sharing sibling folders", () => {
+  const drive = onBox("C:\\Work\\Carbon");
+  expect(relativeFolder(drive, onBox("c:\\work\\Docs"))).toBe("../Docs");
+  expect(resolveFolder(drive, "../Docs")).toBe(onBox("C:\\Work\\Docs"));
+  expect(resolveFolder(drive, "../..")).toBe(onBox("C:\\"));
+  expect(() => relativeFolder(drive, onBox("D:\\Docs"))).toThrow();
+  for (const share of ["\\\\host\\share", "\\\\?\\UNC\\host\\share"]) {
+    const root = onBox(share + "\\Carbon");
+    expect(resolveFolder(root, "../Docs")).toBe(onBox(share + "\\Docs"));
+    expect(() => resolveFolder(root, "../../Docs")).toThrow();
+    expect(() => relativeFolder(root, onBox("\\\\host\\other\\Docs"))).toThrow();
+  }
+});

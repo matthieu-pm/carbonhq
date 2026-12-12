@@ -457,9 +457,14 @@ fn write_record(path: &Path, error: Option<&String>) {
 /// cannot be had, which costs a second run of the command, not a refusal.
 async fn hold(path: PathBuf) -> Option<std::fs::File> {
     tokio::task::spawn_blocking(move || {
-        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
-        let locked = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } == 0;
-        locked.then_some(file)
+        #[cfg(windows)]
+        return crate::store::lock_file(&path).ok();
+        #[cfg(unix)]
+        {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+            let locked = file.lock().is_ok();
+            locked.then_some(file)
+        }
     })
     .await
     .ok()
@@ -480,16 +485,19 @@ enum Ran {
 /// that finished is the command's business, such as a server it started.
 async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
     let shell = login_shell();
-    let mut child = tokio::process::Command::new(&shell)
-        .args(["-l", "-c", command])
+    #[cfg(unix)]
+    let mut process = crate::binpath::command(&shell);
+    #[cfg(unix)]
+    process.args(["-l", "-c", command]);
+    #[cfg(windows)]
+    let mut process = crate::local_servers::powershell(&format!("& {{ {command} }}; if (-not $?) {{ exit 1 }}; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}"));
+    process
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, group) = crate::local_servers::ProcessTree::spawn(&mut process)
         .map_err(|e| Ran::Failed(format!("could not start: {shell}: {e}")))?;
-    let mut group = Group(child.id().map(|pid| pid as libc::pid_t));
     // Read apart from the exit: a helper the command left in the background
     // inherits the pipe and holds it open long after the shell is done.
     let stderr = Arc::new(Mutex::new(Vec::new()));
@@ -498,7 +506,7 @@ async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
         Err(_) => return Err(Ran::Late),
         Ok(status) => status.map_err(|e| Ran::Failed(format!("could not be waited on: {e}")))?,
     };
-    group.0 = None;
+    group.disarm().map_err(|e| Ran::Failed(format!("could not release the command process tree: {e}")))?;
     if status.success() {
         // The reader is left draining, since closing the pipe under a
         // helper still writing to it would kill the helper with SIGPIPE.
@@ -536,21 +544,9 @@ fn lock_arc<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A wake command's process group, killed whole when dropped unfinished:
-/// past the deadline, or with the wake itself.
-struct Group(Option<libc::pid_t>);
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        if let Some(pgid) = self.0.take() {
-            // SAFETY: a plain signal to a group this process created.
-            unsafe { libc::killpg(pgid, libc::SIGKILL) };
-        }
-    }
-}
-
 /// The reader's shell. launchd hands its jobs no `SHELL`, so the Mac's
 /// background server asks the user database instead.
+#[cfg(unix)]
 fn login_shell() -> String {
     if let Some(shell) = std::env::var("SHELL").ok().filter(|s| !s.is_empty()) {
         return shell;
@@ -562,6 +558,11 @@ fn login_shell() -> String {
             .then(|| std::ffi::CStr::from_ptr((*entry).pw_shell).to_string_lossy().into_owned())
     };
     from_passwd.filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
+}
+
+#[cfg(windows)]
+fn login_shell() -> String {
+    crate::local_servers::windows_shell().to_string_lossy().into_owned()
 }
 
 /// The last lines of `stderr`, each cut short, since a progress bar can be
@@ -607,6 +608,15 @@ mod tests {
         })
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_native_windows_wake_reports_failure_and_honors_the_deadline() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert!(matches!(exec("[Console]::Error.WriteLine('wake failed'); exit 3", deadline).await,
+            Err(Ran::Failed(message)) if message.contains("code 3") && message.contains("wake failed")));
+        assert!(matches!(exec("Start-Sleep -Seconds 60", Instant::now() + Duration::from_millis(500)).await, Err(Ran::Late)));
+    }
+
     #[test]
     fn a_blank_command_is_none() {
         assert_eq!(command(None), None);
@@ -615,6 +625,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn runs_the_command_then_waits_for_the_server() {
         let dir = scratch("ok");
         let ran = dir.join("ran");
@@ -630,6 +641,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn concurrent_starts_share_one_wake() {
         let dir = scratch("shared");
         let ran = dir.join("ran");
@@ -658,6 +670,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_failing_command_says_its_code_and_stderr() {
         let (asked, answers) = answers_after(1);
         // Stdout spelled so the command's own text does not contain it.
@@ -673,6 +686,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_server_that_never_answers_times_out() {
         let (_, answers) = answers_after(usize::MAX);
         let error = wake_in("late", "boat", "true", within(Duration::from_millis(300)), None, answers).await.unwrap_err();
@@ -691,6 +705,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_command_still_running_at_the_deadline_is_stopped() {
         let (_, answers) = answers_after(usize::MAX);
         let error = wake_in("hung", "boat", "sleep 30", within(Duration::from_millis(300)), None, answers).await.unwrap_err();
@@ -699,6 +714,7 @@ mod tests {
 
     /// The shell's children go with it, or a retry overlaps the first wake.
     #[tokio::test]
+    #[cfg(unix)]
     async fn the_deadline_stops_what_the_command_started() {
         let dir = scratch("group");
         let pid_file = dir.join("pid");
@@ -723,6 +739,7 @@ mod tests {
     /// A finished command keeps what it started in the background: a wake
     /// command may well start the server itself.
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_finished_command_keeps_its_background_children() {
         let dir = scratch("kept");
         let pid_file = dir.join("pid");
@@ -740,6 +757,7 @@ mod tests {
     /// success starts polling at once and the helper keeps running, and a
     /// failure still says its own lines without waiting for the helper.
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_helper_holding_stderr_does_not_hold_the_wake() {
         let dir = scratch("helper");
         let pid_file = dir.join("pid");
@@ -1044,6 +1062,7 @@ mod tests {
     /// failed: that failure was ended after the app's start, so it is the
     /// app's answer too, and the command never runs a second time.
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_wake_ending_during_the_first_answer_is_shared() {
         let dir = scratch("first");
         let ran = dir.join("ran");
@@ -1072,6 +1091,7 @@ mod tests {
     /// The app and the Mac's server starting on one stopped machine at once:
     /// the command runs once, and its failure is both answers.
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_failed_wake_is_shared_across_processes() {
         let dir = scratch("two");
         let ran = dir.join("ran");

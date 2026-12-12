@@ -43,7 +43,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdout, Command},
+    process::ChildStdout,
     sync::Mutex,
 };
 use ts_rs::TS;
@@ -128,11 +128,18 @@ pub async fn init(
         catalog::launch(id).await?
     };
     // A custom agent's own PATH leads, so tool dirs its owner named still win.
-    let path = match launch.env.get("PATH").filter(|p| !p.is_empty()) {
-        Some(own) => format!("{own}:{}", crate::harness::agent_path(&launch.program)),
+    let path = match catalog::env_path(&launch.env).filter(|p| !p.is_empty()) {
+        Some(own) => {
+            let inherited = crate::harness::agent_path(&launch.program);
+            let dirs = std::env::split_paths(own).chain(std::env::split_paths(&inherited));
+            std::env::join_paths(dirs)
+                .context("invalid custom agent PATH")?
+                .to_string_lossy()
+                .into_owned()
+        }
         None => crate::harness::agent_path(&launch.program),
     };
-    let mut command = Command::new(&launch.program);
+    let mut command = crate::binpath::command(&launch.program);
     command
         .args(&launch.args)
         .envs(&launch.env)
@@ -142,12 +149,12 @@ pub async fn init(
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start {}", harness.label()))?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -324,6 +331,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Acp(session),
         harness,
         model: acknowledged_model.map(ModelId::new).unwrap_or_default(),

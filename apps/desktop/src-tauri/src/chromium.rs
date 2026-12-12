@@ -1,4 +1,4 @@
-//! Getting Chromium onto disk after install, and knowing when it is there.
+//! Getting the matching Chromium runtime onto disk after install.
 //!
 //! The in-app browser is CEF, and the framework it loads is ~330MB unpacked.
 //! Shipped in the bundle it would ride every download and every update, so the
@@ -19,14 +19,25 @@ use tauri::{AppHandle, Emitter};
 use tokio::{fs, sync::Notify};
 use ts_rs::TS;
 
+#[cfg(windows)]
+#[path = "cef/windows_archive.rs"]
+mod windows_archive;
+
 /// The CEF version the `cef` crate in Cargo.toml binds. Framework and
 /// bindings have to agree, so bumping the crate means re-pinning [`ARM64`]
 /// and [`X64`] below from the matching GodwinMix release as well.
 pub const VERSION: &str = "154.0.34";
 const BUILD: &str = "154.0.34+g14c5a08+chromium-154.0.8037.98";
 const RELEASES: &str = "https://github.com/psmux/godwinmix-cef/releases/download";
+const CDN: &str = "https://cef-builds.spotifycdn.com";
+#[cfg(target_os = "macos")]
 pub const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+#[cfg(target_os = "macos")]
 const LIBRARY: &str = "Chromium Embedded Framework";
+#[cfg(windows)]
+pub const FRAMEWORK: &str = "runtime";
+#[cfg(windows)]
+const LIBRARY: &str = "libcef.dll";
 
 /// Size and SHA-256 cover the compressed release asset.
 struct Tarball {
@@ -47,10 +58,17 @@ const X64: Tarball = Tarball {
     sha256: "1f5e0a900470f0e7ba09dc3c0002db6d7a7b57775ed5bb04d74b9b31d5ab144a",
 };
 
+const WINDOWS_X64: Tarball = Tarball {
+    platform: "windows64",
+    size: 172_752_666,
+    sha256: "c81c34d048d87276f4a18f0b000206710a1709bb67dd658948b87100e1a538da",
+};
+
 fn tarball() -> Option<&'static Tarball> {
-    match std::env::consts::ARCH {
-        "aarch64" => Some(&ARM64),
-        "x86_64" => Some(&X64),
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some(&WINDOWS_X64),
+        ("macos", "aarch64") => Some(&ARM64),
+        ("macos", "x86_64") => Some(&X64),
         _ => None,
     }
 }
@@ -66,7 +84,12 @@ impl Tarball {
     }
 
     fn url(&self) -> String {
-        format!("{RELEASES}/cef-{VERSION}/{}", self.name().replace('+', "%2B"))
+        let name = self.name().replace('+', "%2B");
+        if self.platform == "windows64" {
+            format!("{CDN}/{name}")
+        } else {
+            format!("{RELEASES}/cef-{VERSION}/{name}")
+        }
     }
 }
 
@@ -91,6 +114,7 @@ static STATUS: Mutex<Option<ChromiumStatus>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static WAKE: Notify = Notify::const_new();
 
+/// Current runtime setup state, shared by the browser pane and settings.
 pub fn status() -> ChromiumStatus {
     STATUS.lock().unwrap().clone().unwrap_or(ChromiumStatus::Absent)
 }
@@ -113,6 +137,9 @@ fn cache_dir(home: &Path, dev_home: Option<&Path>, arch: &str) -> PathBuf {
 fn cef_dir() -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
     let dev_home = crate::store::home_override().filter(|_| tauri::is_dev());
+    #[cfg(windows)]
+    return dev_home.map(|dir| dir.join("cef-dev")).unwrap_or_else(|| home.join(".carbon/cef"));
+    #[cfg(target_os = "macos")]
     cache_dir(&home, dev_home.as_deref(), std::env::consts::ARCH)
 }
 
@@ -223,22 +250,9 @@ async fn download(app: &AppHandle) -> Result<()> {
     let stage = dir.join(format!("{VERSION}.part"));
     let _ = fs::remove_dir_all(&stage).await;
     fs::create_dir_all(&stage).await?;
-    // bsdtar, which every Mac has, reads bzip2 itself. Only the framework is
-    // taken: the rest of the archive is the SDK the build already used.
-    let out = tokio::process::Command::new("/usr/bin/tar")
-        .arg("-xjf")
-        .arg(&part)
-        .arg("-C")
-        .arg(&stage)
-        .arg("--strip-components=2")
-        .arg(format!("{}/Release/{FRAMEWORK}", tarball.root()))
-        .output()
-        .await
-        .context("could not run tar")?;
+    let unpacked = unpack_runtime(&part, &stage, tarball).await;
     let _ = fs::remove_file(&part).await;
-    if !out.status.success() {
-        bail!("could not unpack the archive: {}", String::from_utf8_lossy(&out.stderr).trim());
-    }
+    unpacked?;
     let framework = stage.join(FRAMEWORK);
     if !framework.join(LIBRARY).is_file() {
         bail!("the archive did not contain the framework");
@@ -252,6 +266,24 @@ async fn download(app: &AppHandle) -> Result<()> {
 
     set(app, ready(&version_dir().join(FRAMEWORK)).await);
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn unpack_runtime(part: &Path, stage: &Path, tarball: &Tarball) -> Result<()> {
+    let out = tokio::process::Command::new("/usr/bin/tar")
+        .arg("-xjf").arg(part).arg("-C").arg(stage).arg("--strip-components=2")
+        .arg(format!("{}/Release/{FRAMEWORK}", tarball.root())).output().await.context("could not run tar")?;
+    if !out.status.success() {
+        bail!("could not unpack the archive: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn unpack_runtime(part: &Path, stage: &Path, tarball: &Tarball) -> Result<()> {
+    let (part, runtime, root) = (part.to_path_buf(), stage.join(FRAMEWORK), tarball.root());
+    tokio::task::spawn_blocking(move || windows_archive::unpack(&part, &runtime, &root))
+        .await.context("unpack task failed")?
 }
 
 /// Clear older versions and partial downloads for this architecture only.
@@ -301,6 +333,7 @@ fn dir_size(path: &Path) -> u64 {
 /// slip between the other's two halves.
 static LOADED: Mutex<bool> = Mutex::new(false);
 
+/// Excludes runtime removal while CEF maps its library.
 pub fn load_guard() -> std::sync::MutexGuard<'static, bool> {
     LOADED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -362,6 +395,10 @@ mod tests {
             X64.url(),
             "https://github.com/psmux/godwinmix-cef/releases/download/cef-154.0.34/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_macosx64_minimal.tar.bz2"
         );
+        assert_eq!(WINDOWS_X64.name(),
+            "cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal.tar.bz2");
+        assert!(WINDOWS_X64.url().starts_with("https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2B"));
+        assert!(!WINDOWS_X64.url().contains('+'));
     }
 
     #[test]
@@ -398,7 +435,7 @@ mod tests {
 
     #[test]
     fn hashes_are_sha256_hex() {
-        for t in [&ARM64, &X64] {
+        for t in [&ARM64, &X64, &WINDOWS_X64] {
             assert_eq!(t.sha256.len(), 64);
             assert!(t.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }

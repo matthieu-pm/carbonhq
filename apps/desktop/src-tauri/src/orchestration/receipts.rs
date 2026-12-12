@@ -51,12 +51,15 @@ fn canonical(value: serde_json::Value) -> serde_json::Value {
 pub(super) async fn origin(home: &Path) -> Result<String> {
     let home = home.to_owned();
     tokio::task::spawn_blocking(move || -> Result<String> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
             .open(home.join("orchestration-origin.lock"))?;
         file.lock()?;
         let path = home.join("orchestration-origin");
@@ -69,6 +72,7 @@ pub(super) async fn origin(home: &Path) -> Result<String> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let origin = uuid::Uuid::now_v7().to_string();
                 crate::store::write_private_atomic(&path, origin.as_bytes())?;
+                #[cfg(unix)]
                 std::fs::File::open(home)?.sync_all()?;
                 Ok(origin)
             }
@@ -120,31 +124,26 @@ pub(crate) async fn locked_path(
     let path = root.join(format!("{key}.json"));
     let lock_path = root.join(format!("{key}.lock"));
     let lock = tokio::task::spawn_blocking(move || -> Result<_> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .mode(0o600)
             .open(lock_path)?;
         Ok(std::sync::Arc::new(file))
     })
     .await??;
     // Waiters must leave blocking workers free for the lock owner's receipt writes.
     loop {
-        if unsafe {
-            libc::flock(
-                std::os::fd::AsRawFd::as_raw_fd(lock.as_ref()),
-                libc::LOCK_EX | libc::LOCK_NB,
-            )
-        } == 0
-        {
-            break;
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::WouldBlock {
-            return Err(error).context("could not lock request receipt");
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {},
+            Err(std::fs::TryLockError::Error(error)) => return Err(error).context("could not lock request receipt"),
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
@@ -246,6 +245,7 @@ async fn save(path: &Path, record: &Record, lock: std::sync::Arc<std::fs::File>)
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _lock = lock;
         crate::store::write_private_atomic(&path, &bytes)?;
+        #[cfg(unix)]
         std::fs::File::open(path.parent().context("receipt has no parent directory")?)?
             .sync_all()?;
         Ok(())

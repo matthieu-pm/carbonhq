@@ -10,15 +10,6 @@ use ts_rs::TS;
 use crate::harness::Harness;
 use crate::Fail;
 
-/// Reaps a probe's descendants even when they ignore closed pipes.
-pub(crate) struct ProbeGroup(pub u32);
-
-impl Drop for ProbeGroup {
-    fn drop(&mut self) {
-        unsafe { libc::kill(-(self.0 as i32), libc::SIGKILL); }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "snake_case")]

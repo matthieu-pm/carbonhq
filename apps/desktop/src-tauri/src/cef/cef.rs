@@ -1,12 +1,8 @@
 //! Embedded Chromium: CEF browsers hosted as native views inside the main
 //! window, one set of tabs per session.
 //!
-//! Three things had to be true for this to work at all, and each is a
-//! function below: the framework loads from the verified download
-//! (`init`); Tao's `NSApplication` subclass gains the
-//! `CefAppProtocol` methods Chromium calls on `NSApp` (`patch_nsapp`); and
-//! CEF's message loop is pumped from the main thread without owning it
-//! (`start_pump`), since Tao already runs the run loop.
+//! Platform hosts load CEF and attach its native child view to Tauri's window.
+//! The shared pump runs CEF work on the main thread while Tao owns the loop.
 //!
 //! **One native view is ever visible: the presented session's active tab.**
 //! The frontend says which session is presented and where (`browser_layout`),
@@ -36,6 +32,15 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "windows_loader.rs"]
+mod windows_loader;
+#[cfg(windows)]
+use platform::{apply_layout, browser_holds_focus, child_window_info, paths, reveal, start};
 
 #[path = "../browser/automation.rs"]
 pub mod automation;
@@ -93,7 +98,7 @@ struct Tab {
     browser: Option<Browser>,
     /// Keeps `carbon browser`'s DevTools observer attached for the tab's life.
     _devtools: Option<Registration>,
-    /// The `NSView` CEF created, as a pointer. Main thread only.
+    /// The native view CEF created, as a pointer or HWND. Main thread only.
     view: usize,
     url: String,
     title: String,
@@ -240,7 +245,7 @@ fn paths() -> Option<Paths> {
 }
 
 fn not_ready_reason() -> String {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     return crate::chromium::not_ready_reason();
     #[cfg(target_os = "linux")]
     return "Chromium runtime missing; install Carbon's CEF runtime or set CARBON_CEF_DIR".into();
@@ -262,7 +267,7 @@ fn browser_dir() -> PathBuf {
 /// first tab (`ensure_started`) and a reader who never opens one pays nothing.
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     crate::chromium::start(app.clone());
 }
 
@@ -286,6 +291,7 @@ fn ensure_started() -> bool {
     outcome.unwrap_or(false)
 }
 
+#[cfg(unix)]
 fn start() -> Option<bool> {
     #[cfg(target_os = "macos")]
     let Some(app) = APP.get() else { return Some(false) };
@@ -382,6 +388,7 @@ fn path_str(path: &Path) -> CefString {
     CefString::from(path.to_string_lossy().as_ref())
 }
 
+#[cfg(unix)]
 /// Chromium's browser-process init resets SIGCHLD to `SIG_DFL`, which wipes
 /// the handler tokio reaps children through: every later `git` spawn then
 /// waits forever, and `send_msg` holds the sessions lock across one, so one
@@ -410,7 +417,7 @@ fn keeping_signal<T>(signal: libc::c_int, f: impl FnOnce() -> T) -> T {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod signal_tests {
     use super::keeping_signal;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -567,7 +574,7 @@ fn creation_ended() {
 /// over is anything the reader could see, so the thread sleeps until CEF asks
 /// — once every few seconds, measured idle. It used to tick at 30Hz from the
 /// first tab to quit, tabs or none.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 fn start_pump(app: AppHandle) {
     const NET: Duration = Duration::from_millis(33);
     let (tx, rx) = mpsc::channel::<i64>();
@@ -654,6 +661,15 @@ wrap_browser_process_handler! {
     struct CarbonBrowserProcessHandler;
 
     impl BrowserProcessHandler {
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            #[cfg(windows)]
+            if let (Some(line), Some(paths)) = (command_line, paths()) {
+                line.append_switch_with_value(Some(&CefString::from("carbon-cef-dir")), Some(&path_str(&paths.framework)));
+            }
+            #[cfg(not(windows))]
+            let _ = command_line;
+        }
+
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             if let Some(tx) = PUMP.get() {
                 let _ = tx.send(delay_ms);
@@ -1392,6 +1408,9 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser.cloned() else { return };
             let id = self.tab;
+            #[cfg(windows)]
+            let view = platform::view_of(&browser);
+            #[cfg(unix)]
             let view = browser.host().map(|h| h.window_handle() as usize).unwrap_or(0);
             #[cfg(target_os = "linux")]
             linux::attach(view);
@@ -1493,6 +1512,9 @@ wrap_life_span_handler! {
         /// torn down, so the tab's view is pulled out of the window here and
         /// `on_before_close` follows from that.
         fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
+            #[cfg(windows)]
+            return platform::close_view(self.tab, browser);
+            #[cfg(unix)]
             let view = browser
                 .and_then(|b| b.host())
                 .map(|h| h.window_handle() as usize)
@@ -1626,6 +1648,7 @@ mod string_list_tests {
     use super::*;
 
     /// Needs the framework loaded, found the way the build found it: `CEF_PATH`.
+    #[cfg(unix)]
     fn load_framework() {
         #[cfg(target_os = "macos")]
         {
@@ -1634,6 +1657,11 @@ mod string_list_tests {
         let path = std::ffi::CString::new(dir.canonicalize().unwrap().as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { sys::cef_load_library(path.as_ptr().cast()) }, 1);
         }
+    }
+
+    #[cfg(windows)]
+    fn load_framework() {
+        windows_loader::load(&sys::get_cef_dir().expect("CEF not found")).unwrap();
     }
 
     #[test]
@@ -1825,10 +1853,18 @@ fn zoom(browser: &Browser, action: &str) {
 }
 
 /// DevTools in its own window: the default `WindowInfo` is a top-level one.
+#[cfg(windows)]
+use platform::devtools_window_info;
+
+#[cfg(unix)]
+fn devtools_window_info() -> WindowInfo {
+    WindowInfo::default()
+}
+
 fn open_devtools(browser: &Browser) {
     if let Some(host) = browser.host() {
         host.show_dev_tools(
-            Some(&WindowInfo::default()),
+            Some(&devtools_window_info()),
             None::<&mut Client>,
             Some(&BrowserSettings::default()),
             None,
@@ -1883,6 +1919,11 @@ impl Chord {
             _ if (0x41..=0x5A).contains(&vk) || (0x30..=0x39).contains(&vk) => {
                 (vk as u8 as char).to_ascii_lowercase()
             }
+            _ if cfg!(target_os = "windows") => match vk {
+                0xBB => '=', 0xBD => '-', 0xDB => '[', 0xDD => ']',
+                0xBC => ',', 0xBE => '.', 0xBF => '/',
+                _ => '\0',
+            },
             _ => '\0',
         };
         Some(Chord {
@@ -1936,7 +1977,7 @@ impl Chord {
             let (shift, alt, ctrl) = (self.shift, self.alt, self.ctrl);
             let _ = app.emit("cef_key", ForwardedKey {
                 key, code, shift, alt,
-                ctrl: ctrl || cfg!(target_os = "linux"),
+                ctrl: ctrl || !cfg!(target_os = "macos"),
                 meta: cfg!(target_os = "macos"),
             });
         }
@@ -1946,6 +1987,8 @@ impl Chord {
 
 #[cfg(target_os = "macos")]
 type NativeKeyEvent<'a> = *mut u8;
+#[cfg(target_os = "windows")]
+type NativeKeyEvent<'a> = Option<&'a mut sys::MSG>;
 #[cfg(target_os = "linux")]
 type NativeKeyEvent<'a> = Option<&'a mut sys::XEvent>;
 
@@ -2001,7 +2044,7 @@ wrap_keyboard_handler! {
                     '0' if chord.plain() => return { zoom(browser, "reset"); 1 },
                     'r' if chord.plain() => return { browser.reload(); 1 },
                     'r' if shift_only => return { browser.reload_ignore_cache(); 1 },
-                    'i' if alt_only => return { open_devtools(browser); 1 },
+                    'i' if (!cfg!(windows) && alt_only) || (cfg!(target_os = "windows") && shift_only) => return { open_devtools(browser); 1 },
                     _ => {}
                 }
             }
@@ -2031,6 +2074,39 @@ wrap_keyboard_handler! {
                 _ => 0,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod chord_tests {
+    use super::*;
+
+    fn event(vk: i32, character: u16) -> KeyEvent {
+        KeyEvent {
+            type_: KeyEventType::RAWKEYDOWN,
+            modifiers: if cfg!(target_os = "macos") { 128 } else { 4 },
+            windows_key_code: vk,
+            unmodified_character: character,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn primary_shortcuts_work_without_characters() {
+        let chord = Chord::read(&event(0x57, 0)).unwrap();
+        assert_eq!(chord.ch, 'w');
+        assert!(chord.plain());
+        assert!(chord.app_first());
+        let chord = Chord::read(&event(0x43, 3)).unwrap();
+        assert_eq!(chord.ch, 'c');
+        assert!(chord.page_only());
+    }
+
+    #[test]
+    fn plain_keys_are_left_to_the_page() {
+        let mut key = event(0x57, 0);
+        key.modifiers = 0;
+        assert!(Chord::read(&key).is_none());
     }
 }
 

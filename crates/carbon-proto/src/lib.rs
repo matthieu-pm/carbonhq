@@ -12,6 +12,9 @@
 mod discovery;
 pub use discovery::*;
 
+#[cfg(windows)]
+pub mod windows;
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -1424,6 +1427,11 @@ pub fn endpoint() -> Option<String> {
         }
     }
 
+    if let Some(home) = std::env::var_os("CARBON_HOME").filter(|h| !h.is_empty()) {
+        return endpoint_in(std::path::Path::new(&home), SOCKET_NAME)
+            .map(|p| p.to_string_lossy().into_owned());
+    }
+
     Some(socket_path(false)?.to_string_lossy().into_owned())
 }
 
@@ -1436,7 +1444,15 @@ pub fn endpoint() -> Option<String> {
 /// rather than leaving them to guess which build spawned them.
 pub fn socket_path(dev: bool) -> Option<PathBuf> {
     let name = if dev { SOCKET_NAME_DEV } else { SOCKET_NAME };
-    Some(std::env::home_dir()?.join(".carbon").join(name))
+    endpoint_in(&std::env::home_dir()?.join(".carbon"), name)
+}
+
+/// The local IPC endpoint for one data directory, shared by the app and installed CLI.
+pub fn endpoint_in(home: &std::path::Path, name: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
+    { Some(home.join(name)) }
+    #[cfg(windows)]
+    { windows::pipe_path(home, name).ok() }
 }
 
 /// One request or response as it goes on the wire. Newline-delimited JSON, the
@@ -1456,8 +1472,28 @@ pub struct Agent {
     pub id: &'static str,
     pub name: &'static str,
     pub bin: &'static str,
-    pub install: &'static str,
+    pub unix_install: &'static str,
+    pub windows_installer: Option<&'static str>,
     pub login: &'static str,
+}
+
+impl Agent {
+    /// The command to show on the machine that runs this agent.
+    pub fn install_command(&self) -> String {
+        if cfg!(windows) {
+            self.windows_installer
+                .map(|url| {
+                    if self.id == "vibe" {
+                        format!(r#"if (!(Get-Command uv.exe -ErrorAction SilentlyContinue)) {{ irm {url} | iex; $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH" }}; uv.exe tool install --python 3.14 mistral-vibe"#)
+                    } else {
+                        format!("irm {url} | iex")
+                    }
+                })
+                .unwrap_or_default()
+        } else {
+            self.unix_install.to_owned()
+        }
+    }
 }
 
 pub const AGENTS: [Agent; 6] = [
@@ -1465,42 +1501,48 @@ pub const AGENTS: [Agent; 6] = [
         id: "claude_code",
         name: "Claude Code",
         bin: "claude",
-        install: "curl -fsSL https://claude.ai/install.sh | bash",
+        unix_install: "curl -fsSL https://claude.ai/install.sh | bash",
+        windows_installer: Some("https://claude.ai/install.ps1"),
         login: "claude auth login",
     },
     Agent {
         id: "codex",
         name: "Codex",
         bin: "codex",
-        install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        unix_install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        windows_installer: Some("https://chatgpt.com/codex/install.ps1"),
         login: "codex login",
     },
     Agent {
         id: "pi",
         name: "pi",
         bin: "pi",
-        install: "curl -fsSL https://pi.dev/install.sh | sh",
+        unix_install: "curl -fsSL https://pi.dev/install.sh | sh",
+        windows_installer: Some("https://pi.dev/install.ps1"),
         login: "pi",
     },
     Agent {
         id: "fx",
         name: "fx",
         bin: "fx",
-        install: "curl -fsSL https://fx.sh/setup.sh | bash",
+        unix_install: "curl -fsSL https://fx.sh/setup.sh | bash",
+        windows_installer: None,
         login: "fx login",
     },
     Agent {
         id: "vibe",
         name: "Mistral Vibe",
         bin: "vibe-acp",
-        install: "curl -fsSL https://mistral.ai/vibe/install.sh | bash",
+        unix_install: "curl -fsSL https://mistral.ai/vibe/install.sh | bash",
+        windows_installer: Some("https://astral.sh/uv/install.ps1"),
         login: "vibe-acp --setup",
     },
     Agent {
         id: "grok",
         name: "Grok Build",
         bin: "grok",
-        install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+        unix_install: "curl -fsSL https://x.ai/cli/install.sh | bash",
+        windows_installer: Some("https://x.ai/cli/install.ps1"),
         login: "grok login",
     },
 ];
@@ -2159,14 +2201,23 @@ mod tests {
     fn endpoint_prefers_the_environment() {
         // Serialized against the other env-reading test by running in one
         // process; `set_var` is process-wide.
+        let saved_endpoint = std::env::var_os("CARBON_ENDPOINT");
+        let saved_home = std::env::var_os("CARBON_HOME");
         std::env::set_var("CARBON_ENDPOINT", "/tmp/custom.sock");
         assert_eq!(endpoint().as_deref(), Some("/tmp/custom.sock"));
 
         // Empty reads as unset rather than as an address, so an exported-but-
         // blank var falls back instead of failing to connect to "".
         std::env::set_var("CARBON_ENDPOINT", "");
-        assert!(endpoint().unwrap().ends_with("carbon.sock"));
+        let home = std::env::temp_dir();
+        std::env::set_var("CARBON_HOME", &home);
+        assert_eq!(endpoint(), endpoint_in(&home, SOCKET_NAME).map(|p| p.to_string_lossy().into_owned()));
+
+        std::env::remove_var("CARBON_HOME");
+        assert_eq!(endpoint(), socket_path(false).map(|p| p.to_string_lossy().into_owned()));
 
         std::env::remove_var("CARBON_ENDPOINT");
+        if let Some(value) = saved_endpoint { std::env::set_var("CARBON_ENDPOINT", value); }
+        if let Some(value) = saved_home { std::env::set_var("CARBON_HOME", value); }
     }
 }

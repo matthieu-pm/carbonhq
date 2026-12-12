@@ -68,7 +68,7 @@ pub fn forget() {
 
 /// Spawns a throwaway pi, asks it, kills it.
 async fn probe() -> Result<Vec<Model>> {
-    let (mut child, client) = super::spawn_probe(None, "models").await?;
+    let (mut child, client, _process_tree) = super::spawn_probe(None, "models").await?;
 
     let listed = client
         .request_within("get_available_models", Value::Null, HANDSHAKE_TIMEOUT)

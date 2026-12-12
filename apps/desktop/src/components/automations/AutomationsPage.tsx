@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useEnabledAgents } from "@/hooks/useEnabledAgents";
 import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, MessagesSquare, Pencil, Play, Plus } from "lucide-react";
 import { QuickTimerOutline18 } from "@/components/icons/nucleo";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
@@ -17,7 +18,7 @@ import { openLink } from "@/lib/openLink";
 import { honoursMode } from "@/lib/permission";
 import { serverName, useServers } from "@/lib/servers";
 import { displayPath, invoke, LOCAL, serverOfPath } from "@/lib/transport";
-import type { Harness, Project } from "@/types/events";
+import type { Project } from "@/types/events";
 import { SelectField } from "@/components/ui/select-field";
 import AutomationEditor from "./AutomationEditor";
 import {
@@ -107,7 +108,6 @@ function BoardSource({ run }: { run: Run }) {
 type PageProps = {
   server: string;
   projects: Project[];
-  agents: Harness[];
   scoped: boolean;
   onSession: (id: string, server: string) => void;
 };
@@ -120,7 +120,6 @@ export default function AutomationsPage(props: PageProps) {
 function AutomationList({
   server,
   projects,
-  agents,
   scoped,
   onServer,
   onSession,
@@ -172,6 +171,7 @@ function AutomationList({
       setBusy(false);
     }
   }
+  const agents = useEnabledAgents(server);
   const available = agents.filter((h) => honoursMode(h, "manual"));
   const attached = projects.filter((p) => serverOfPath(p.path) === server);
   const automations = inventory?.automations.filter(

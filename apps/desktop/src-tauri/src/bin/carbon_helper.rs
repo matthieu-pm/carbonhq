@@ -3,10 +3,23 @@
 //! this binary, copied under five names. It loads the framework
 //! and hands control to CEF; nothing of Carbon's runs here.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
+#[cfg(windows)]
+#[path = "../cef/windows_loader.rs"]
+mod windows_loader;
+
 fn main() {
+    #[cfg(windows)]
+    {
+        let directory = std::env::args_os().find_map(|arg| {
+            arg.to_str().and_then(|arg| arg.strip_prefix("--carbon-cef-dir=")).map(std::path::PathBuf::from)
+        }).expect("CEF helper has no runtime directory");
+        windows_loader::load(&directory).expect("could not load Chromium");
+    }
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).is_some_and(|a| a == "--check-user-namespace") {
         // Chromium aborts the entire app if the kernel refuses its sandbox.

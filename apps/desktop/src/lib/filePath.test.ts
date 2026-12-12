@@ -5,6 +5,13 @@ import { absolutePath, findFilePaths, isFilePath } from "@/lib/filePath";
 const paths = (text: string) => findFilePaths(text).map((m) => m.path);
 
 describe("findFilePaths", () => {
+  it("finds native Windows drive and UNC references with line locators", () => {
+    expect(findFilePaths(String.raw`Fix C:\work\src\main.ts:12 and \\nas\share\a.ts:7.`))
+      .toMatchObject([{ path: String.raw`C:\work\src\main.ts`, line: 12 }, { path: String.raw`\\nas\share\a.ts`, line: 7 }]);
+    expect(paths("See https://example.com/a.ts and C:relative.ts")).toEqual([]);
+    expect(paths(String.raw`Open C:\Users\My Project\a.ts`)).toEqual([]);
+  });
+
   it("finds a path in a sentence", () => {
     expect(paths("I changed /Users/yogesh/app/Footer.js for you")).toEqual([
       "/Users/yogesh/app/Footer.js",
@@ -152,6 +159,13 @@ describe("isFilePath", () => {
 });
 
 describe("absolutePath", () => {
+  it("keeps drive and UNC paths absolute and anchors Windows relative mentions", () => {
+    expect(absolutePath(String.raw`C:\work\a.ts`, "/repo")).toBe(String.raw`C:\work\a.ts`);
+    expect(absolutePath(String.raw`\\nas\share\a.ts`, null)).toBe(String.raw`\\nas\share\a.ts`);
+    expect(absolutePath(String.raw`.\src\a.ts`, "C:\\work\\")).toBe(String.raw`C:\work/src\a.ts`);
+    expect(absolutePath("C:relative.ts", "/repo")).toBeNull();
+  });
+
   it("passes an absolute path through", () => {
     expect(absolutePath("/Users/me/a.ts", "/repo")).toBe("/Users/me/a.ts");
   });

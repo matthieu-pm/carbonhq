@@ -40,7 +40,8 @@ import {
   useAnyModsOverride,
   useMods,
 } from "@/lib/digitChords";
-import { IS_MAC } from "@/lib/platform";
+import { HAS_ISLAND } from "@/lib/island";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 /// Who already answers `mods` plus one of the first `slots` digits: another
@@ -140,7 +141,7 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
               e.preventDefault();
               e.stopPropagation();
               peak.current = null;
-              if (!usableMods(next)) return setRefused(IS_MAC ? "Hold ⌘, ⌃ or ⌥." : "Hold Ctrl or Alt.");
+              if (!usableMods(next)) return setRefused(IS_MAC ? "Hold ⌘, ⌃ or ⌥." : IS_WINDOWS ? "Hold Ctrl, Alt or Win." : "Hold Ctrl or Alt.");
               const by = digitClash(next, slots, id);
               if (by) return setRefused(`Already used by ${by}.`);
               setMods(id, next);
@@ -202,7 +203,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
     rows: SHORTCUTS.filter((s) => s.group === group && ((s.id !== "spaces.open" && s.id !== "page.new") || pagesEnabled) && matches(s.label, group)),
     digits: DIGIT_CHORDS.filter((c) => c.group === group && matches(c.label, group)),
   })).filter((g) => g.rows.length + g.digits.length > 0);
-  const islandShown = matches("Open Carbon Island", "Carbon Island");
+  const islandShown = HAS_ISLAND && matches("Open Carbon Island", "Carbon Island");
 
   return (
     <div className="flex flex-col gap-5">
@@ -315,7 +316,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
                   >
                     {recording === id ? (
                       <span className="text-ui text-muted-foreground">
-                        {chordFor(id) === null ? "Press keys…" : "Press keys, ⌫ to remove"}
+                        {chordFor(id) === null ? "Press keys…" : IS_MAC ? "Press keys, ⌫ to remove" : "Press keys, Backspace to remove"}
                       </span>
                     ) : chordFor(id) === null ? (
                       // `ShortcutKeys` draws nothing for an unbound id, which

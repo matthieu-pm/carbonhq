@@ -227,7 +227,7 @@ impl Connection {
         let executable = crate::binpath::codex().await;
         let version = tokio::time::timeout(
             Duration::from_secs(5),
-            tokio::process::Command::new(&executable)
+            crate::binpath::command(&executable)
                 .arg("--version")
                 .kill_on_drop(true)
                 .output(),
@@ -275,7 +275,7 @@ impl Connection {
             }
             resource.epoch
         };
-        let mut command = tokio::process::Command::new(executable);
+        let mut command = crate::binpath::command(executable);
         command
             .args([
                 "app-server",
@@ -292,15 +292,12 @@ impl Connection {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
         if let Some(home) = home {
             command
                 .env("CODEX_HOME", home)
                 .args(["-c", "mcp_oauth_credentials_store=\"file\""]);
         }
-        let mut child = command
-            .spawn()
+        let (mut child, tree) = crate::local_servers::ProcessTree::spawn(&mut command)
             .context("Install a current Codex CLI to connect Figma")?;
         let client = RpcClient::new(child.stdin.take().context("missing Codex input")?);
         let mut stdout = BufReader::new(child.stdout.take().context("missing Codex output")?);
@@ -391,6 +388,8 @@ impl Connection {
             {
                 let _ = child.kill().await;
             }
+            // Descendants can still hold the working directory after the launcher exits.
+            drop(tree);
             read.exited.store(true, SeqCst);
             read.exit.notify_waiters();
         });
@@ -450,15 +449,18 @@ impl Connection {
             .context("Codex did not open an MCP thread")?
             .into();
         let connection = Arc::new(connection);
-        let mut workers = WORKERS.lock().unwrap();
-        let resource = workers.entry(connection.resource.clone()).or_default();
-        if resource.epoch != epoch || resource.blocked > 0 {
-            connection.stop();
-            bail!("Figma signed out while this connection was starting");
+        {
+            let mut workers = WORKERS.lock().unwrap();
+            let resource = workers.entry(connection.resource.clone()).or_default();
+            if resource.epoch == epoch && resource.blocked == 0 {
+                resource.workers.retain(|w| w.strong_count() > 0);
+                resource.workers.push(Arc::downgrade(&connection));
+                return Ok(connection);
+            }
         }
-        resource.workers.retain(|w| w.strong_count() > 0);
-        resource.workers.push(Arc::downgrade(&connection));
-        Ok(connection)
+        connection.stop();
+        connection.stopped().await;
+        bail!("Figma signed out while this connection was starting")
     }
 
     pub fn stop(&self) {
@@ -744,7 +746,7 @@ async fn logout_with(
         serde_json::to_string(name)?,
         serde_json::to_string(resource)?
     );
-    let mut command = tokio::process::Command::new(executable);
+    let mut command = crate::binpath::command(executable);
     command
         .args(["-c", &url_override, "mcp", "logout", name])
         .env("PATH", crate::harness::agent_path(executable))
@@ -775,17 +777,29 @@ impl Drop for Logout {
 mod tests {
     use super::*;
 
+    /// The same protocol fixture runs through each platform's native launcher.
+    async fn write_fixture(root: &Path, source: &str) -> std::path::PathBuf {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let executable = root.join("codex-fixture");
+            tokio::fs::write(&executable, source).await.unwrap();
+            tokio::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+            executable
+        }
+        #[cfg(windows)]
+        {
+            tokio::fs::write(root.join("codex-fixture.py"), source).await.unwrap();
+            let executable = root.join("codex-fixture.cmd");
+            tokio::fs::write(&executable, b"@python.exe \"%~dp0codex-fixture.py\" %*\r\n").await.unwrap();
+            executable
+        }
+    }
+
     async fn fixture() -> (Arc<Connection>, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("carbon-native-mcp-{}", uuid::Uuid::new_v4()));
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let executable = root.join("codex-fixture");
-        tokio::fs::write(&executable, include_str!("fixtures/codex.py"))
-            .await
-            .unwrap();
-        tokio::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-            .await
-            .unwrap();
+        let executable = write_fixture(&root, include_str!("fixtures/codex.py")).await;
         let definition = super::super::tests::stdio();
         let mut definition = definition;
         definition.server.url = Some(format!(
@@ -1021,8 +1035,7 @@ mod tests {
         let (first, root) = fixture().await;
         let marker = root.join("starting");
         let source=include_str!("fixtures/codex.py").replace("if method == \"initialize\":", &format!("if method == \"initialize\":\n        import pathlib, time\n        pathlib.Path({:?}).touch()\n        time.sleep(0.3)",marker.to_str().unwrap()));
-        let executable = root.join("codex-fixture");
-        tokio::fs::write(&executable, source).await.unwrap();
+        let executable = write_fixture(&root, &source).await;
         let mut definition = super::super::tests::stdio();
         definition.server.url = Some(first.resource.clone());
         let cwd = root.to_str().unwrap().to_string();
@@ -1173,7 +1186,7 @@ mod tests {
                 ["text"],
             "authenticated"
         );
-        let terminal_logout = tokio::process::Command::new(&executable)
+        let terminal_logout = crate::binpath::command(&executable)
             .args([
                 "-c",
                 "mcp_oauth_credentials_store=\"file\"",

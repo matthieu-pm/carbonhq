@@ -270,6 +270,7 @@ pub async fn dismiss_work_recovery(
         tokio::task::spawn_blocking(move || -> Result<()> {
             let _lock = lock;
             store::write_private_atomic(&path, b"acknowledged")?;
+            #[cfg(unix)]
             std::fs::File::open(path.parent().unwrap())?.sync_all()?;
             Ok(())
         })

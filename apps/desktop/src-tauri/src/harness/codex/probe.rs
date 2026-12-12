@@ -11,7 +11,6 @@ use serde_json::Value;
 use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::Command,
     time::timeout,
 };
 
@@ -34,25 +33,23 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// through `child.kill().await`, which signals *and* waits.
 pub async fn ask(cwd: Option<&str>, method: &str, params: Value) -> Result<Value> {
     let bin = crate::binpath::codex().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     command.arg("app-server");
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
 
-    let mut child = command
+    command
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Belt to the kill's braces: it covers this whole future being dropped,
         // which the explicit kill below cannot, since it never runs then.
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start codex to ask it {method}"))?;
 
-    // Taken before the ask, so nothing it does borrows the child and the kill
-    // below has one exit path to sit on.
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
 

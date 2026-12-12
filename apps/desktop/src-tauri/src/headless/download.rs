@@ -1,5 +1,5 @@
 //! Getting Chrome for Testing's `chrome-headless-shell` onto a server, the
-//! first time an agent asks for a browser. The Mac's `chromium.rs` reading
+//! first time an agent asks for a browser. The desktop's `chromium.rs` reading
 //! without the app: zip to `.part`, size and sha256 checked, unpacked into a
 //! `.part` directory, renamed into place, older versions swept. Nothing
 //! reports progress but the sentence `carbon browser` answers meanwhile.
@@ -44,8 +44,15 @@ const MAC_X64: Zip = Zip {
     sha256: "6338a784c691f42dd1ed6aeeef650171c7d72cf74bdb8450d0079864e72a8074",
 };
 
+const WINDOWS_X64: Zip = Zip {
+    platform: "win64",
+    size: 124_737_213,
+    sha256: "20798f7c51a22def0b3d02e526a8f52e7ee2c7eddcde9d81a4c23f618e8b5436",
+};
+
 fn zip() -> Option<&'static Zip> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some(&WINDOWS_X64),
         ("linux", "x86_64") => Some(&LINUX_X64),
         ("linux", "aarch64") => Some(&LINUX_ARM64),
         ("macos", "aarch64") => Some(&MAC_ARM64),
@@ -88,7 +95,7 @@ async fn dir() -> Result<PathBuf> {
 }
 
 fn binary_in(version_dir: &Path, zip: &Zip) -> PathBuf {
-    version_dir.join(zip.root()).join("chrome-headless-shell")
+    version_dir.join(zip.root()).join(if zip.platform.starts_with("win") { "chrome-headless-shell.exe" } else { "chrome-headless-shell" })
 }
 
 /// The binary, if it is on disk; otherwise a download is started (or a
@@ -248,7 +255,13 @@ mod tests {
             LINUX_ARM64.url(),
             "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/linux-arm64/chrome-headless-shell-linux-arm64.zip"
         );
-        for z in [&LINUX_X64, &LINUX_ARM64, &MAC_ARM64, &MAC_X64] {
+        assert_eq!(
+            WINDOWS_X64.url(),
+            "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.39/win64/chrome-headless-shell-win64.zip"
+        );
+        assert_eq!(binary_in(Path::new("runtime"), &WINDOWS_X64),
+            Path::new("runtime").join("chrome-headless-shell-win64/chrome-headless-shell.exe"));
+        for z in [&LINUX_X64, &LINUX_ARM64, &MAC_ARM64, &MAC_X64, &WINDOWS_X64] {
             assert_eq!(z.sha256.len(), 64);
             assert!(z.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }
@@ -260,11 +273,13 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn unpacks_the_real_archive() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("carbon-headless-{}", std::process::id()));
         let zip = zip().expect("a platform Chrome for Testing ships");
         download(&dir, zip).await.unwrap();
         let binary = binary_in(&dir.join(VERSION), zip);
+        #[cfg(unix)]
         assert!(binary.metadata().unwrap().permissions().mode() & 0o111 != 0);
         let out = std::process::Command::new(&binary).arg("--version").output().unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).contains(VERSION));

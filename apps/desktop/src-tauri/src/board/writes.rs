@@ -22,6 +22,19 @@ fn ev(kind: &str, payload: Value) -> (String, Value, Option<String>) {
     (kind.to_owned(), payload, None)
 }
 
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_attachment_is_not_published_or_left_as_a_partial() {
+        let board = crate::board::scratch::open();
+        let result = board.engine.store_attachment(&board.user(), 20, Some("file.bin"), None, |file| std::io::Write::write_all(file, b"short"));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_dir(board.dir.join("attachments")).unwrap().count(), 0);
+    }
+}
+
 fn note(value: &Value, what: &str, required: bool) -> Answer<Option<String>> {
     match value.as_str() {
         None if required => Err(BoardError::bad(format!("{what}: say why"))),
@@ -1180,20 +1193,32 @@ impl Engine {
     }
 
     pub fn upload(&self, caller: &Caller, data: &[u8], name: Option<&str>, kind: Option<&str>) -> Answer {
-        self.store_attachment(caller, data.len() as u64, name, kind, |path| std::fs::write(path, data))
+        self.store_attachment(caller, data.len() as u64, name, kind, |file| std::io::Write::write_all(file, data))
     }
 
     /// Attaches a file from this machine's disk, copied rather than read in, so a 100 MB
     /// video never sits in memory. The app's composer attaches this way.
     pub fn upload_file(&self, caller: &Caller, source: &std::path::Path, name: Option<&str>, kind: Option<&str>) -> Answer {
-        let meta = std::fs::metadata(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+        let mut source_file = options.open(source).map_err(|e| BoardError::bad(format!("{}: {e}", source.display())))?;
+        let meta = source_file.metadata().map_err(BoardError::io)?;
         if !meta.is_file() {
             return Err(BoardError::bad(format!("{} is not a file", source.display())));
         }
-        self.store_attachment(caller, meta.len(), name, kind, |path| std::fs::copy(source, path).map(|_| ()))
+        self.store_attachment(caller, meta.len(), name, kind, |file| {
+            let copied = std::io::copy(&mut std::io::Read::take(&mut source_file, super::engine::ATTACHMENT_MAX + 1), file)?;
+            let after = source_file.metadata()?;
+            if copied != meta.len() || meta.len() != after.len() || meta.modified()? != after.modified()? {
+                return Err(std::io::Error::other("The attachment changed while copying."));
+            }
+            Ok(())
+        })
     }
 
-    fn store_attachment(&self, caller: &Caller, size: u64, name: Option<&str>, kind: Option<&str>, write: impl FnOnce(&std::path::Path) -> std::io::Result<()>) -> Answer {
+    fn store_attachment(&self, caller: &Caller, size: u64, name: Option<&str>, kind: Option<&str>, write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> Answer {
         let state = self.lock();
         let access = state.caller_access(caller);
         drop(state);
@@ -1212,11 +1237,23 @@ impl Engine {
         let unavailable = |e: std::io::Error| BoardError::new(503, "unavailable", e.to_string());
         // Written under a temp name, so a copy cut short is never served as the file.
         let partial = dir.join(format!("{id}.partial"));
-        write(&partial).map_err(|e| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = super::engine::open_file(&partial, &mut options).map_err(unavailable)?;
+        let written = write(&mut file).and_then(|()| {
+            if file.metadata()?.len() != size {
+                return Err(std::io::Error::other("The attachment size changed while copying."));
+            }
+            file.sync_all()
+        });
+        drop(file);
+        written.map_err(|e| {
             let _ = std::fs::remove_file(&partial);
             unavailable(e)
         })?;
-        std::fs::rename(&partial, dir.join(&id)).map_err(unavailable)?;
+        super::engine::replace_file(&partial, &dir.join(&id)).map_err(unavailable)?;
         let mut stored = meta.clone();
         stored["by"] = json!(caller.principal.id);
         crate::store::write_private_atomic(&dir.join(format!("{id}.json")), stored.to_string().as_bytes()).map_err(unavailable)?;
@@ -1253,7 +1290,10 @@ impl Engine {
         if id.len() != 22 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return None;
         }
-        std::fs::read(self.dir.join("attachments").join(format!("{id}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok())
+        let mut file = super::engine::open_file(&self.dir.join("attachments").join(format!("{id}.json")), std::fs::OpenOptions::new().read(true)).ok()?;
+        let mut bytes = vec![];
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, 64 * 1024), &mut bytes).ok()?;
+        serde_json::from_slice(&bytes).ok()
     }
 
     /// Where an attachment's bytes are, for a caller who reads a message carrying it, or
@@ -1278,7 +1318,10 @@ impl Engine {
         let missing = || BoardError::not_found("attachment_not_found", format!("no attachment {id}"));
         let path = self.attachment_file(caller, id)?;
         let mut meta = self.attachment_meta(id).ok_or_else(missing)?;
-        let bytes = std::fs::read(path).map_err(|_| missing())?;
+        let mut file = super::engine::open_file(&path, std::fs::OpenOptions::new().read(true)).map_err(|_| missing())?;
+        let mut bytes = vec![];
+        std::io::Read::read_to_end(&mut std::io::Read::take(&mut file, super::engine::ATTACHMENT_MAX + 1), &mut bytes).map_err(|_| missing())?;
+        if bytes.len() as u64 > super::engine::ATTACHMENT_MAX { return Err(missing()); }
         if let Some(meta) = meta.as_object_mut() {
             meta.remove("by");
         }

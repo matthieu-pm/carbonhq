@@ -286,7 +286,7 @@ pub async fn set_transcription_mute(mute: bool) -> Result<(), String> {
 /// answer is only used to report, since a granted-but-muted device still
 /// records zeros and [`Recording::finish`] catches that case anyway.
 ///
-/// Every non-macOS target answers `true` — there is no equivalent gate.
+/// Windows checks its device access status; the audio backend remains the final authority.
 #[cfg(target_os = "macos")]
 async fn microphone_permitted() -> bool {
     use tauri_plugin_macos_permissions::{
@@ -302,9 +302,17 @@ async fn microphone_permitted() -> bool {
     check_microphone_permission().await
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 async fn microphone_permitted() -> bool {
     true
+}
+
+#[cfg(target_os = "windows")]
+async fn microphone_permitted() -> bool {
+    use windows::Devices::Enumeration::{DeviceAccessInformation, DeviceAccessStatus, DeviceClass};
+    !matches!(DeviceAccessInformation::CreateFromDeviceClass(DeviceClass::AudioCapture)
+        .and_then(|access| access.CurrentStatus()),
+        Ok(DeviceAccessStatus::DeniedByUser | DeviceAccessStatus::DeniedBySystem))
 }
 
 /// Why a press could not start recording, or `None` where it did.
@@ -863,6 +871,93 @@ pub fn stop_on_sleep(app: &AppHandle) {
     };
     // Lives as long as the app; nothing ever removes it.
     std::mem::forget(observer);
+}
+
+/// The callback closes capture before suspend; saving the recoverable audio follows asynchronously.
+#[cfg(windows)]
+fn interrupt_on_sleep(app: &AppHandle) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tauri::{Emitter, Manager};
+    SLEEPS.fetch_add(1, SeqCst);
+    let state = app.state::<TranscriptionState>();
+    let Some(recording) = state.recording.blocking_lock().take() else {
+        return;
+    };
+    let tap = recording.close();
+    let live = state.live.blocking_lock().take();
+    let host = HOST_OWNS.load(SeqCst);
+    // Held while the task is spawned, so a stop the event prompts cannot
+    // look before the outcome is in the slot.
+    let mut slot = state.interrupted[host as usize].blocking_lock();
+    let app = app.clone();
+    let outcome = tauri::async_runtime::spawn(async move {
+        drop(live);
+        restore_other_audio().await;
+        let outcome = match tauri::async_runtime::spawn_blocking(move || tap.take()).await {
+            Ok(Ok((Some(audio), _))) => TranscribeOutcome::Failed {
+                message: "the computer went to sleep".into(),
+                audio_path: recordings::save(&audio)
+                    .await
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned()),
+            },
+            Ok(Ok((None, _))) => TranscribeOutcome::NoAudio,
+            _ => TranscribeOutcome::Failed {
+                message: "the computer went to sleep, and the recording was lost".into(),
+                audio_path: None,
+            },
+        };
+        let _ = app.emit("transcription_interrupted", ());
+        outcome
+    });
+    *slot = Some(outcome);
+}
+
+/// Windows invokes this callback on its power notification thread before suspend.
+#[cfg(target_os = "windows")]
+pub fn stop_on_sleep(_: &AppHandle) {
+    use windows_sys::Win32::{
+        System::Power::{
+            PowerRegisterSuspendResumeNotification, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
+        },
+        UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, PBT_APMSUSPEND},
+    };
+    unsafe extern "system" fn suspend(
+        _: *const std::ffi::c_void,
+        event: u32,
+        _: *const std::ffi::c_void,
+    ) -> u32 {
+        if event == PBT_APMSUSPEND {
+            // No panic may cross the Windows callback boundary.
+            let _ = std::panic::catch_unwind(|| {
+                if let Some(app) = app() {
+                    interrupt_on_sleep(app);
+                }
+                audio::restore_other_audio();
+            });
+        }
+        0
+    }
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| unsafe {
+        let parameters = Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(suspend),
+            Context: std::ptr::null_mut(),
+        });
+        let mut handle = std::ptr::null_mut();
+        let result = PowerRegisterSuspendResumeNotification(
+            DEVICE_NOTIFY_CALLBACK,
+            (&*parameters as *const DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS)
+                .cast_mut()
+                .cast(),
+            &mut handle,
+        );
+        if result == 0 {
+            Box::leak(parameters);
+        } else {
+            eprintln!("[transcription suspend err] {result}");
+        }
+    });
 }
 
 /// How long the mute waits after the microphone opens: `dictate-start.wav`

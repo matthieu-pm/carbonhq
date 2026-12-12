@@ -1,13 +1,22 @@
 use anyhow::{ensure, Context, Result};
+#[cfg(unix)]
 use rustix::fs::{mkdirat, open, openat, unlinkat, AtFlags, Mode, OFlags};
-use std::{fs::File, io::Write, os::fd::OwnedFd, path::Path};
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
+use std::{fs::File, io::Write, path::Path};
 
 const MAX_BYTES: usize = 16 << 20;
 
 pub(crate) struct PendingMedia {
     pub path: String,
+    #[cfg(unix)]
     directory: OwnedFd,
+    #[cfg(unix)]
     name: String,
+    #[cfg(windows)]
+    file: File,
+    #[cfg(windows)]
+    _directories: Vec<File>,
     retained: bool,
 }
 
@@ -22,12 +31,15 @@ impl PendingMedia {
 impl Drop for PendingMedia {
     fn drop(&mut self) {
         if !self.retained {
+            #[cfg(unix)]
             let _ = unlinkat(&self.directory, self.name.as_str(), AtFlags::empty());
+            #[cfg(windows)]
+            let _ = crate::store::windows_files::delete_open(&self.file);
         }
     }
 }
 
-/// Walk fixed directory components by descriptor so project media never follows a symlink.
+/// Hold real directories open so project media cannot escape through a link.
 pub(crate) fn write_png(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     ensure!(bytes.len() <= MAX_BYTES, "Generated image exceeds 16 MiB");
     ensure!(
@@ -59,6 +71,12 @@ pub(crate) fn write_png(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
         .next_frame(&mut vec![0; size])
         .context("Generated PNG is invalid")?;
     reader.finish().context("Generated PNG is incomplete")?;
+    write_validated(root, bytes)
+}
+
+/// Descriptor-relative creation keeps a directory rename from changing the write target.
+#[cfg(unix)]
+fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = open(root, flags, Mode::empty()).context("Open the attached project directory")?;
     let mut current = root;
@@ -91,10 +109,63 @@ pub(crate) fn write_png(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
     })
 }
 
+/// Pinned directories and a rollback handle keep path races from changing the write target.
+#[cfg(windows)]
+fn write_validated(root: &Path, bytes: &[u8]) -> Result<PendingMedia> {
+    use crate::store::windows_files::{create_media, delete_open, pin_directory};
+    let mut directories = vec![pin_directory(root).context("Open the attached project directory")?];
+    let mut path = root.to_path_buf();
+    for component in [".carbon", "canvas-media"] {
+        path.push(component);
+        match std::fs::create_dir(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(error) => return Err(error.into()),
+        }
+        directories.push(pin_directory(&path).context(
+            "Canvas media directory must be a real directory inside the attached project",
+        )?);
+    }
+    let name = format!("{}.png", uuid::Uuid::new_v4());
+    let mut file = create_media(&path.join(&name))?;
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        let _ = delete_open(&file);
+        return Err(error.into());
+    }
+    Ok(PendingMedia {
+        path: format!(".carbon/canvas-media/{name}"),
+        file,
+        _directories: directories,
+        retained: false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
+
+    fn link_directory(target: &Path, link: impl AsRef<Path>) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            crate::store::windows_files::junction(link.as_ref(), target)
+        }
+    }
+
+    fn unlink_directory(link: impl AsRef<Path>) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            fs::remove_file(link)
+        }
+        #[cfg(windows)]
+        {
+            fs::remove_dir(link)
+        }
+    }
 
     #[test]
     fn rejects_truncated_and_oversized_png_before_creating_media() -> Result<()> {
@@ -140,12 +211,12 @@ mod tests {
         drop(pending);
         assert!(!path.exists());
         fs::remove_dir_all(root.join(".carbon"))?;
-        symlink(&outside, root.join(".carbon"))?;
+        link_directory(&outside, root.join(".carbon"))?;
         assert!(write_png(&root, bytes).is_err());
         assert_eq!(fs::read_dir(&outside)?.count(), 0);
-        fs::remove_file(root.join(".carbon"))?;
+        unlink_directory(root.join(".carbon"))?;
         fs::create_dir(root.join(".carbon"))?;
-        symlink(&outside, root.join(".carbon/canvas-media"))?;
+        link_directory(&outside, root.join(".carbon/canvas-media"))?;
         assert!(write_png(&root, bytes).is_err());
         assert_eq!(fs::read_dir(&outside)?.count(), 0);
         assert!(write_png(&root, b"not an image").is_err());

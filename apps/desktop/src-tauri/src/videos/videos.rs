@@ -217,11 +217,13 @@ pub(crate) async fn save_file(
     let video = match result {
         Ok(video) => video,
         Err(e) => {
+            make_writable(&staging).await;
             let _ = tokio::fs::remove_dir_all(&staging).await;
             return Err(e);
         }
     };
     if let Err(e) = tokio::fs::rename(&staging, &target).await {
+        make_writable(&staging).await;
         let _ = tokio::fs::remove_dir_all(&staging).await;
         // Another process saving the same bytes got there first.
         if let Some(video) = read_manifest(&target).await {
@@ -284,8 +286,15 @@ async fn stage(
 }
 
 async fn set_read_only(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).await
+    let mut permissions = tokio::fs::metadata(path).await?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o444);
+    }
+    #[cfg(windows)]
+    permissions.set_readonly(true);
+    tokio::fs::set_permissions(path, permissions).await
 }
 
 async fn read_manifest(dir: &Path) -> Option<SpaceVideo> {
@@ -366,9 +375,21 @@ pub async fn delete_space_video(sink: Sink, id: String) -> Result<(), String> {
 }
 
 async fn make_writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let original = dir.join(ORIGINAL);
-    let _ = tokio::fs::set_permissions(&original, std::fs::Permissions::from_mode(0o644)).await;
+    let _ = make_writable_file(&original).await;
+}
+
+/// A copied original keeps its read-only attribute on Windows too.
+async fn make_writable_file(path: &Path) -> std::io::Result<()> {
+    let mut permissions = tokio::fs::metadata(path).await?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o644);
+    }
+    #[cfg(windows)]
+    permissions.set_readonly(false);
+    tokio::fs::set_permissions(path, permissions).await
 }
 
 #[cfg(test)]
@@ -403,7 +424,9 @@ mod tests {
         let listed = list_in(&videos).await.unwrap();
         assert_eq!(listed[0].id, first.video.id);
         assert_eq!(std::fs::read(&listed[0].original).unwrap(), mp4::tests::tiny_mp4(4_000, 1280, 720));
-        std::fs::remove_dir_all(root).ok();
+        assert!(std::fs::metadata(&listed[0].original).unwrap().permissions().readonly());
+        make_writable(&videos.join(&first.video.id)).await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
@@ -447,7 +470,13 @@ mod tests {
         let render = dir.join("Launch.MP4");
         std::fs::write(&render, b"x").unwrap();
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("notes.txt"), dir.join("sneaky.mp4")).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(dir.join("notes.txt"), dir.join("sneaky.mp4")).is_err() {
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        }
 
         assert_eq!(mp4_path(render.to_str().unwrap()).await.unwrap(), std::fs::canonicalize(&render).unwrap());
         assert!(mp4_path(dir.join("notes.txt").to_str().unwrap()).await.is_err());

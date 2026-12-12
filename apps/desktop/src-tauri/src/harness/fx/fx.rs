@@ -33,7 +33,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdout},
     sync::Mutex,
     time::Duration,
 };
@@ -248,7 +248,7 @@ pub async fn init(
     }
 
     let bin = crate::binpath::fx().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
 
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
         command.env("CARBON_ENDPOINT", endpoint);
@@ -259,14 +259,14 @@ pub async fn init(
         command.args(["--model", arg]);
     }
 
-    let mut child = command
+    command
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start fx")?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -407,6 +407,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Fx(session),
         harness: Fx,
         model: model.map(|m| m.id.clone()).unwrap_or_default(),
@@ -946,7 +948,7 @@ pub async fn fork_conversation(thread_id: &str) -> Result<String> {
     let bin = crate::binpath::fx().await;
     let output = tokio::time::timeout(
         RECOVER_TIMEOUT,
-        Command::new(&bin)
+        crate::binpath::command(&bin)
             .args(["session", "recover", thread_id, "--json"])
             .env("PATH", crate::harness::agent_path(&bin))
             .kill_on_drop(true)

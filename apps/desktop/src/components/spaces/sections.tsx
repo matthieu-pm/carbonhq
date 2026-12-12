@@ -1,3 +1,4 @@
+import { pathBasename } from "@/lib/paths";
 import { Clapperboard, Columns3, FileText, Folder, Image, Presentation, Trash2, type LucideIcon } from "lucide-react";
 import GoogleDriveIcon from "@/components/GoogleDriveIcon";
 import LinearIcon from "@/components/LinearIcon";
@@ -27,7 +28,7 @@ export function spaceTabTitle(tab: SpaceTab, projects: Project[]): string {
   if (tab.page) return tab.page.title || "Untitled";
   if (tab.video) return tab.video.title || "Video";
   const { section, project } = tab.view;
-  if (project) return projects.find((p) => p.path === project)?.name ?? project.split("/").pop() ?? project;
+  if (project) return projects.find((p) => p.path === project)?.name ?? pathBasename(project) ?? project;
   return section === "trash" ? "Trash" : SECTIONS.find((s) => s.id === section)?.label ?? "All";
 }
 

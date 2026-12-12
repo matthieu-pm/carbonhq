@@ -11,8 +11,21 @@ tokio::task_local! {
 }
 
 /// The pid of the process on the other end of `stream`, as the kernel reports it.
+#[cfg(unix)]
 pub fn peer_pid(stream: &tokio::net::UnixStream) -> Option<u32> {
     stream.peer_cred().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok())
+}
+
+#[cfg(windows)]
+tokio::task_local! {
+    static CALLER_PROCESS: carbon_proto::windows::Process;
+}
+
+/// Pins the verified Windows client process for the entire request, preventing PID reuse.
+#[cfg(windows)]
+pub async fn with_process<F: std::future::Future>(process: carbon_proto::windows::Process, work: F) -> F::Output {
+    let pid = process.id();
+    CALLER_PROCESS.scope(process, with_caller(Some(pid), work)).await
 }
 
 /// Runs `work` knowing the socket caller's pid, for [`caller_pid`] to read.
@@ -36,11 +49,15 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
         let got = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
         (got == size).then_some(info.pbi_ppid)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         // The parent is the field after the command's closing paren, which may itself hold spaces.
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    }
+    #[cfg(windows)]
+    {
+        carbon_proto::windows::Process::open(pid).ok()?.parent().ok().map(|p| p.id())
     }
 }
 
@@ -73,7 +90,14 @@ pub async fn verified_session(claimed: Option<&str>) -> Option<String> {
         Some(id) => crate::session::manager().child_pid(id).await,
         None => None,
     };
-    verified(claimed, caller_pid(), child, parent_pid)
+    #[cfg(unix)]
+    { verified(claimed, caller_pid(), child, parent_pid) }
+    #[cfg(windows)]
+    {
+        let (claimed, child) = (claimed?, child?);
+        CALLER_PROCESS.try_with(|process| process.descends_from(child))
+            .unwrap_or(false).then(|| claimed.to_owned())
+    }
 }
 
 #[cfg(test)]
@@ -104,7 +128,12 @@ mod tests {
 
     #[tokio::test]
     async fn the_kernel_names_a_childs_parent_and_off_the_socket_no_caller_is_known() {
+        #[cfg(unix)]
         let mut child = std::process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        #[cfg(windows)]
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "peer::tests::windows_child_process"])
+            .spawn().unwrap();
         let pid = child.id();
         assert_eq!(parent_pid(pid), Some(std::process::id()));
         assert!(descends_from(pid, std::process::id(), parent_pid));
@@ -114,10 +143,18 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn a_socket_caller_is_known_by_its_pid() {
         let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
         let seen = with_caller(peer_pid(&ours), async { caller_pid() }).await;
         drop(theirs);
         assert_eq!(seen, Some(std::process::id()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn windows_child_process() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
     }
 }

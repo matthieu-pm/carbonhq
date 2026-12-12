@@ -252,9 +252,22 @@ async fn install(app: AppHandle) -> Result<(), InstallError> {
         return Err(InstallError::install("no update has been downloaded"));
     };
 
-    update
-        .install(bytes)
-        .map_err(|e| InstallError::install(e.to_string()))?;
+    #[cfg(windows)]
+    let restart_on_error = {
+        let restart = crate::desktop_service::stop_server(true).await.map_err(|e| InstallError::install(e.to_string()))?;
+        let _ = app.save_window_state(StateFlags::all());
+        crate::transcription::audio::restore_other_audio();
+        restart
+    };
+    if let Err(error) = update.install(bytes) {
+        #[cfg(windows)]
+        if restart_on_error {
+            if let Err(e) = crate::desktop_service::ensure().await {
+                eprintln!("[update] could not restart the server: {e:#}");
+            }
+        }
+        return Err(InstallError::install(error.to_string()));
+    }
     // The plugin's own save runs on exit, after the new instance has already
     // read the file, so the relaunch would open at the previous quit's size.
     if let Err(e) = app.save_window_state(StateFlags::all()) {

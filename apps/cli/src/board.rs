@@ -129,7 +129,7 @@ impl Scope {
             return Err(bad());
         }
         // Every `~/.carbon*` folder on this machine counts whatever the server named.
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::home_dir().unwrap_or_default();
         let homes = std::fs::read_dir(&home).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".carbon")).map(|e| e.path());
         scope.carbon.extend(homes.chain(std::env::var_os("CARBON_HOME").map(PathBuf::from)).filter_map(|p| std::fs::canonicalize(p).ok()));
         Ok(scope)
@@ -175,6 +175,7 @@ impl Files {
                 // The path judged is the one opened, so a symlink swapped in between reaches nothing more.
                 let file = std::fs::File::open(&real).map_err(|e| match e.kind() {
                     std::io::ErrorKind::NotFound => format!("No file at {path}."),
+                    _ if real.is_dir() => format!("{path} is a folder, not a file."),
                     _ => format!("Can't read {path}: {e}"),
                 })?;
                 let meta = file.metadata().map_err(|e| format!("Can't read {path}: {e}"))?;
@@ -451,6 +452,8 @@ fn render(data: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
 
     #[test]
     fn files_are_opened_here_and_refused_before_anything_is_sent() {
@@ -461,8 +464,14 @@ mod tests {
         std::fs::write(at(".env"), b"KEY=1").unwrap();
         // A file this process may not read, which the server could have.
         std::fs::write(at("locked.png"), b"png").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(at("locked.png"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(at("locked.png"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        #[cfg(windows)]
+        let _locked = std::fs::OpenOptions::new().read(true).write(true)
+            .share_mode(0).open(at("locked.png")).unwrap();
         let mut sent = 0;
         let mut refused = |paths: Vec<String>| {
             let files = Files { attachments: paths };
@@ -470,7 +479,11 @@ mod tests {
         };
         assert!(refused(vec![at("shot.png"); 11]).contains("holds 10 files"));
         assert_eq!(refused(vec![at("shot.png"), at("missing.png")]), format!("No file at {}.", at("missing.png")));
-        assert!(refused(vec![at("shot.png"), at("locked.png")]).starts_with(&format!("Can't read {}", at("locked.png"))));
+        let denied = refused(vec![at("shot.png"), at("locked.png")]);
+        #[cfg(unix)]
+        assert!(denied.starts_with(&format!("Can't read {}", at("locked.png"))));
+        #[cfg(windows)]
+        assert!(denied.starts_with(&format!("Can't read {}", at("locked.png"))) || denied == format!("No file at {}.", at("locked.png")));
         assert!(refused(vec![at(".env")]).contains("starts with a dot"));
         assert!(refused(vec![dir.to_string_lossy().into_owned()]).contains("a folder"));
         std::fs::File::create(at("huge.mp4")).unwrap().set_len(FILE_MAX + 1).unwrap();
@@ -497,7 +510,20 @@ mod tests {
             write(home.join(format!("browser/recordings/{s}/flow.mp4")));
             write(home.join(format!("browser/shots/{}-1.png", &s[..8])));
         }
-        std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).unwrap();
+        #[cfg(unix)]
+        let linked = {
+            std::os::unix::fs::symlink(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let linked = match std::os::windows::fs::symlink_file(home.join("atoms/b/memory/secret.md"), project.join("innocent.md")) {
+            Ok(()) => true,
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                eprintln!("Symlink fixture requires Windows Developer Mode or the create-symlink privilege.");
+                false
+            }
+            Err(error) => panic!("could not create the symlink fixture: {error}"),
+        };
         // What the server answers for Atom a's chat, session OWN.
         let scope = Scope::read(&json!({
             "carbon": [home],
@@ -525,6 +551,7 @@ mod tests {
             ("home/atoms/a/memory/lyon.md", "your memory or AGENTS.md"),
             ("home/atoms/a/AGENTS.md", "your memory or AGENTS.md"),
         ] {
+            if path == "project/innocent.md" && !linked { continue; }
             let error = try_files(vec![at("project/shot.png"), at(path)]).unwrap_err();
             assert!(error.contains(why), "{path}: {error}");
         }
@@ -538,7 +565,8 @@ mod tests {
 
     #[test]
     fn a_malformed_scope_is_refused_rather_than_read() {
-        let good = json!({ "carbon": ["/h/.carbon"], "own": [], "shots": [], "shotPrefixes": [], "private": [] });
+        let home = std::env::temp_dir().join(".carbon");
+        let good = json!({ "carbon": [home], "own": [], "shots": [], "shotPrefixes": [], "private": [] });
         assert!(Scope::read(&good).is_ok());
         let broken = |f: &dyn Fn(&mut Value)| {
             let mut v = good.clone();
@@ -547,7 +575,7 @@ mod tests {
         };
         for error in [
             broken(&|v| v["carbon"] = json!([])),
-            broken(&|v| v["carbon"] = json!("/h/.carbon")),
+            broken(&|v| v["carbon"] = json!(home)),
             broken(&|v| v["own"] = json!(["relative/dir"])),
             broken(&|v| v["private"] = json!([7])),
             broken(&|v| v["shotPrefixes"] = json!([""])),

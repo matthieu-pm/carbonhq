@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdin, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout},
     sync::Mutex,
 };
 pub mod parser;
@@ -151,7 +151,7 @@ pub async fn init(
     // Resolved rather than spawned by bare name: a bundled `.app` launched from
     // Finder inherits launchd's `PATH`, which holds no `claude`.
     let bin = crate::binpath::claude().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
 
     // Which app the agent's own `carbon` calls reach. Set because dev and release
     // builds listen on different sockets and the CLI's default names the
@@ -161,7 +161,7 @@ pub async fn init(
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .args(args)
         .current_dir(cwd)
         // How the CLI knows which session is calling it, which is what links a
@@ -174,9 +174,9 @@ pub async fn init(
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("couldn't start claude")?;
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
+        .map_err(|error| anyhow::anyhow!("couldn't start claude: {error}"))?;
 
     let stdin = Arc::new(Mutex::new(child.stdin.take().context("failed to take stdin")?));
     let stdout = child.stdout.take().context("failed to take stdout")?;
@@ -235,6 +235,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: crate::session::Transport::Lines(stdin),
         harness: ClaudeCode,
         model: model.id.clone(),

@@ -146,6 +146,14 @@ pub(crate) fn file_watcher(app: Sink, paths: Vec<String>) -> Result<RecommendedW
             return;
         }
         for touched in event.paths {
+            #[cfg(windows)]
+            let touched = std::fs::canonicalize(&touched).unwrap_or_else(|_| {
+                touched
+                    .parent()
+                    .and_then(|parent| std::fs::canonicalize(parent).ok())
+                    .zip(touched.file_name())
+                    .map_or_else(|| touched.clone(), |(parent, name)| parent.join(name))
+            });
             if let Some(path) = watched.get(&touched) {
                 let _ = handle.emit("doc_changed", path);
             }

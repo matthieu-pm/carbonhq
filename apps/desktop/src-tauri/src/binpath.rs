@@ -84,8 +84,7 @@ pub async fn resolve_acp_agent(bin: &str, custom_path: Option<&str>) -> Option<P
         if let Some(path) = custom_path {
             if let Some(found) = std::env::split_paths(path)
                 .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(bin))
-                .find(|candidate| is_executable(candidate))
+                .find_map(|dir| executable_in(&dir, bin))
             {
                 return Some(found);
             }
@@ -106,7 +105,7 @@ async fn acp_agent_path(bin: &str) -> Option<PathBuf> {
         .clone();
     slot.get_or_init(|| async {
         if Path::new(bin).is_absolute() {
-            return is_executable(Path::new(bin)).then(|| PathBuf::from(bin));
+            return executable_at(Path::new(bin));
         }
         resolve(bin).await
     })
@@ -118,6 +117,7 @@ async fn acp_agent_path(bin: &str) -> Option<PathBuf> {
 /// found on the next look.
 pub fn forget_acp_agents() {
     ACP_PATHS.lock().unwrap().clear();
+    LOGIN_PATH_STALE.store(true, Ordering::Release);
 }
 
 /// Resolves `name`, or the bare name for [`claude`]'s reason.
@@ -214,7 +214,7 @@ async fn resolve_codex() -> PathBuf {
     // Last, because it belongs to somebody else's bundle — but present, because
     // on a machine with the ChatGPT app and no separate install it is the only
     // Codex there is.
-    for candidate in late.into_iter().chain([PathBuf::from(CHATGPT_APP_CODEX)]) {
+    for candidate in late.into_iter().chain(chatgpt_codex()) {
         if is_executable(&candidate) && speaks_app_server(&candidate).await {
             return candidate;
         }
@@ -310,6 +310,9 @@ pub async fn agent_available(harness: Harness) -> bool {
 /// is genuinely missing was reported as "Carbon can't run pi yet", which names no
 /// cure, while an installed one was never looked for at all.
 pub async fn agent_installed(harness: Harness) -> bool {
+    if cfg!(windows) && harness == Harness::Fx {
+        return false;
+    }
     agent_binary(harness).await.is_absolute()
 }
 
@@ -357,7 +360,7 @@ async fn speaks_app_server(bin: &Path) -> bool {
         .into_iter()
         .chain(node_dir().cloned())
         .collect();
-    let Ok(output) = Command::new(bin)
+    let Ok(output) = command(bin)
         .arg("--help")
         .env("PATH", child_path(extra))
         .output()
@@ -395,11 +398,12 @@ async fn resolve(bin: &str) -> Option<PathBuf> {
 fn search_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
-        .map(|dir| dir.join(bin))
-        .find(|candidate| is_executable(candidate))
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| executable_in(&dir, bin))
 }
 
 /// Where a user-installed CLI tends to land.
+#[cfg(not(windows))]
 fn known_dirs() -> Vec<PathBuf> {
     let Some(home) = std::env::home_dir() else {
         return Vec::new();
@@ -451,15 +455,21 @@ pub fn resolved_bin_dirs() -> Vec<PathBuf> {
     // Read, never probed: this runs on the spawn path, and `gh`'s slot is the
     // one here that can be empty because nothing has asked yet.
     let gh = GH_PATH.read().unwrap().clone().flatten();
-    [CLAUDE_PATH.get(), CODEX_PATH.get(), PI_PATH.get()]
-        .into_iter()
-        .flatten()
-        .cloned()
-        .chain(gh)
-        .filter(|path| path.is_absolute())
-        .filter_map(|path| path.parent().map(Path::to_path_buf))
-        .chain(node_dir().cloned())
-        .collect()
+    [
+        CLAUDE_PATH.get(),
+        CODEX_PATH.get(),
+        PI_PATH.get(),
+        FX_PATH.get(),
+        GROK_PATH.get(),
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .chain(gh)
+    .filter(|path| path.is_absolute())
+    .filter_map(|path| path.parent().map(Path::to_path_buf))
+    .chain(node_dir().cloned())
+    .collect()
 }
 
 static NODE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -484,6 +494,12 @@ fn node_dir() -> Option<&'static PathBuf> {
 pub fn child_path(extra: Vec<PathBuf>) -> String {
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = extra;
+    #[cfg(windows)]
+    if let Ok(slot) = LOGIN_PATH.try_lock() {
+        if let Some(Some(path)) = slot.as_ref() {
+            dirs.extend(std::env::split_paths(path).filter(|dir| dir.is_absolute()));
+        }
+    }
     dirs.extend(known_dirs());
     with_dirs(&inherited, dirs)
 }
@@ -506,14 +522,15 @@ fn with_dirs(inherited: &std::ffi::OsStr, extra: Vec<PathBuf>) -> String {
 /// The directories `claude` actually installs to, checked directly so the
 /// common bundle launch never pays for a shell spawn. Not exhaustive by design
 /// — [`login_shell_which`] is the general answer, this is the fast path.
+#[cfg(not(windows))]
 fn search_known_dirs(bin: &str) -> Option<PathBuf> {
     let home = std::env::home_dir()?;
     let candidates = known_dirs();
 
     if let Some(found) = candidates
         .iter()
-        .map(|dir| dir.join(bin))
-        .find(|candidate| is_executable(candidate))
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| executable_in(&dir, bin))
     {
         return Some(found);
     }
@@ -580,8 +597,7 @@ fn find_versioned(root: &Path, depth: usize, layouts: &[&str], bin: &str) -> Opt
     dirs.into_iter().rev().find_map(|version| {
         layouts
             .iter()
-            .map(|layout| version.join(layout).join(bin))
-            .find(|candidate| is_executable(candidate))
+            .find_map(|layout| executable_in(&version.join(layout), bin))
     })
 }
 
@@ -598,8 +614,8 @@ async fn login_shell_which(bin: &str) -> Option<PathBuf> {
     }
     let path = slot.as_ref()?.as_ref()?;
     std::env::split_paths(path)
-        .map(|dir| dir.join(bin))
-        .find(|candidate| is_executable(candidate))
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| executable_in(&dir, bin))
 }
 
 /// The login shell's `PATH`, read once for every binary. A shell per binary
@@ -613,6 +629,7 @@ static LOGIN_PATH_STALE: AtomicBool = AtomicBool::new(false);
 /// `-l` matters more than it looks: without it zsh reads `.zshrc` only, and a
 /// `PATH` exported from `.zprofile` — where the installers write it — stays
 /// invisible.
+#[cfg(not(windows))]
 async fn login_shell_path() -> Option<OsString> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
 
@@ -636,6 +653,269 @@ async fn login_shell_path() -> Option<OsString> {
     Some(path.trim_end().into())
 }
 
+/// Prevents a macOS bundle path from becoming a Windows rooted-path candidate.
+fn chatgpt_codex() -> Option<PathBuf> {
+    cfg!(target_os = "macos").then(|| PathBuf::from(CHATGPT_APP_CODEX))
+}
+
+/// Keeps npm launchers out of cmd.exe and prevents background probes flashing a console.
+pub fn command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
+    let bin = Path::new(bin.as_ref());
+    #[cfg(windows)]
+    {
+        let mut command = if let Some(script) = node_shim_script(bin) {
+            let node = bin
+                .parent()
+                .and_then(|dir| executable_in(dir, "node"))
+                .or_else(|| search_path("node"))
+                .or_else(|| cached_login_binary("node"))
+                .or_else(|| search_known_dirs("node"))
+                .unwrap_or_else(|| PathBuf::from("node.exe"));
+            let mut command = Command::new(node);
+            command.arg(script);
+            command
+        } else {
+            // std handles .cmd/.bat through cmd.exe with its batch argument escaping.
+            Command::new(bin)
+        };
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_none() {
+            if let Some(bash) = git_bash() {
+                command.env("CLAUDE_CODE_GIT_BASH_PATH", bash);
+            }
+        }
+        command
+    }
+    #[cfg(not(windows))]
+    Command::new(bin)
+}
+
+/// Reads a generated Node shim so arguments never pass through cmd.exe.
+#[cfg(any(windows, test))]
+fn node_shim_script(bin: &Path) -> Option<PathBuf> {
+    if !bin.extension()?.eq_ignore_ascii_case("cmd") {
+        return None;
+    }
+    let body = std::fs::read_to_string(bin).ok()?;
+    let parent = bin.parent()?;
+    for quoted in body.split('"').skip(1).step_by(2) {
+        let relative = quoted
+            .strip_prefix("%dp0%")
+            .or_else(|| quoted.strip_prefix("%~dp0"));
+        let Some(relative) = relative else { continue };
+        let relative = relative.trim_start_matches(['\\', '/']);
+        if ![".js", ".cjs", ".mjs"]
+            .iter()
+            .any(|ext| relative.ends_with(ext))
+        {
+            continue;
+        }
+        let script = parent.join(relative.replace('\\', "/"));
+        if script.is_file() {
+            return Some(script);
+        }
+    }
+    None
+}
+
+fn executable_in(dir: &Path, bin: &str) -> Option<PathBuf> {
+    executable_at(&dir.join(bin))
+}
+
+/// Windows package managers expose scripts through executable-suffix siblings.
+fn executable_at(path: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        return windows_candidates(path, &extensions)
+            .into_iter()
+            .find(|p| is_executable(p));
+    }
+    #[cfg(not(windows))]
+    is_executable(path).then(|| path.to_path_buf())
+}
+
+/// Limits PATHEXT to formats CreateProcess and the batch launcher can execute.
+#[cfg(any(windows, test))]
+fn windows_candidates(path: &Path, extensions: &str) -> Vec<PathBuf> {
+    let supported = |ext: &str| {
+        [".exe", ".com", ".cmd", ".bat"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    };
+    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        if supported(&format!(".{ext}")) {
+            return vec![path.to_path_buf()];
+        }
+    }
+    extensions
+        .split(';')
+        .filter(|ext| supported(ext))
+        .map(|ext| {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(ext.to_ascii_lowercase());
+            PathBuf::from(name)
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn known_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::home_dir() {
+        dirs.extend(
+            [
+                ".local/bin",
+                ".claude/local",
+                ".bun/bin",
+                ".npm-global",
+                ".volta/bin",
+                ".grok/bin",
+                "scoop/shims",
+                "scoop/apps/git/current/cmd",
+            ]
+            .map(|dir| home.join(dir)),
+        );
+    }
+    for (variable, suffixes) in [
+        ("APPDATA", &["npm", "fnm"][..]),
+        (
+            "LOCALAPPDATA",
+            &[
+                "pnpm",
+                "pnpm/bin",
+                "Volta/bin",
+                "Microsoft/WinGet/Links",
+                "Programs/Git/cmd",
+            ][..],
+        ),
+        ("ProgramFiles", &["nodejs", "Git/cmd", "GitHub CLI"][..]),
+        ("ProgramFiles(x86)", &["Git/cmd"][..]),
+    ] {
+        if let Some(root) = std::env::var_os(variable) {
+            dirs.extend(
+                suffixes
+                    .iter()
+                    .map(|suffix| PathBuf::from(&root).join(suffix)),
+            );
+        }
+    }
+    for variable in [
+        "PNPM_HOME",
+        "NVM_HOME",
+        "NVM_SYMLINK",
+        "VOLTA_HOME",
+        "GROK_BIN_DIR",
+        "CARBON_INSTALL_DIR",
+    ] {
+        if let Some(root) = std::env::var_os(variable) {
+            let root = PathBuf::from(root);
+            dirs.push(root.join("bin"));
+            dirs.push(root);
+        }
+    }
+    dirs
+}
+
+/// Finds version-manager installs even when Explorer inherited an older PATH.
+#[cfg(windows)]
+fn search_known_dirs(bin: &str) -> Option<PathBuf> {
+    if let Some(found) = known_dirs().iter().find_map(|dir| executable_in(dir, bin)) {
+        return Some(found);
+    }
+    let mut installs = Vec::new();
+    for variable in ["APPDATA", "LOCALAPPDATA"] {
+        if let Some(root) = std::env::var_os(variable).map(PathBuf::from) {
+            installs.push((
+                root.join("fnm/node-versions"),
+                1,
+                vec!["installation", "installation/bin"],
+            ));
+            installs.push((root.join("mise/installs"), 2, vec!["bin", "", bin]));
+        }
+    }
+    for variable in ["NVM_HOME", "FNM_DIR"] {
+        if let Some(root) = std::env::var_os(variable).map(PathBuf::from) {
+            if variable == "NVM_HOME" {
+                installs.push((root, 1, vec![""]));
+            } else {
+                installs.push((
+                    root.join("node-versions"),
+                    1,
+                    vec!["installation", "installation/bin"],
+                ));
+            }
+        }
+    }
+    for (root, depth, layouts) in installs {
+        if let Some(found) = find_versioned(&root, depth, &layouts, bin) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Reuses the persisted PATH in synchronous spawn code without waiting on a probe.
+#[cfg(windows)]
+fn cached_login_binary(bin: &str) -> Option<PathBuf> {
+    let slot = LOGIN_PATH.try_lock().ok()?;
+    let path = slot.as_ref()?.as_ref()?;
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| executable_in(&dir, bin))
+}
+
+/// Discovers native Git Bash without accidentally selecting WSL bash.exe.
+#[cfg(windows)]
+fn git_bash() -> Option<PathBuf> {
+    if let Some(git) = search_path("git")
+        .or_else(|| cached_login_binary("git"))
+        .or_else(|| search_known_dirs("git"))
+    {
+        if let Some(root) = git.parent().and_then(Path::parent) {
+            for suffix in ["bin/bash.exe", "usr/bin/bash.exe"] {
+                let bash = root.join(suffix);
+                if bash.is_file() {
+                    return Some(bash);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Reads the persisted Windows PATH after installers changed it while Carbon stayed open.
+#[cfg(windows)]
+async fn login_shell_path() -> Option<OsString> {
+    let shell = PathBuf::from(std::env::var_os("SystemRoot")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables(([Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')))";
+    let mut command = Command::new(shell);
+    command.creation_flags(0x08000000);
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        command
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ])
+            .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
 #[cfg(unix)]
 fn is_executable(path: &std::path::Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -653,6 +933,101 @@ fn is_executable(path: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_discovery_honors_executable_extensions_without_picking_powershell_scripts() {
+        let base = Path::new("Agent With Spaces");
+        assert_eq!(
+            windows_candidates(base, ".EXE;.PS1;.CMD;.BAT"),
+            [
+                PathBuf::from("Agent With Spaces.exe"),
+                PathBuf::from("Agent With Spaces.cmd"),
+                PathBuf::from("Agent With Spaces.bat"),
+            ]
+        );
+        assert_eq!(
+            windows_candidates(Path::new("agent.CMD"), ".EXE;.CMD"),
+            [PathBuf::from("agent.CMD")]
+        );
+        assert!(windows_candidates(base, ".PS1;.JS").is_empty());
+    }
+
+    #[test]
+    fn npm_shims_resolve_the_script_without_shell_expansion() {
+        let dir =
+            std::env::temp_dir().join(format!("carbon npm ü & space-{}", uuid::Uuid::now_v7()));
+        let script = dir.join("node_modules/package/bin/cli.js");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let shim = dir.join("agent.cmd");
+        for prefix in ["%dp0%", "%~dp0"] {
+            std::fs::write(
+                &shim,
+                format!(
+                    r#"@ECHO off
+IF EXIST "{prefix}\node.exe" (
+  "{prefix}\node.exe" "{prefix}\node_modules\package\bin\cli.js" %*
+) ELSE (
+  node "{prefix}\node_modules\package\bin\cli.js" %*
+)
+"#
+                ),
+            )
+            .unwrap();
+            assert_eq!(node_shim_script(&shim), Some(script.clone()));
+        }
+        std::fs::write(&shim, "@echo unrelated.cmd").unwrap();
+        assert_eq!(node_shim_script(&shim), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn an_npm_shim_round_trips_native_arguments_in_a_unicode_path() {
+        if resolve("node").await.is_none() {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "Windows CI must find Node.js to test npm agent arguments"
+            );
+            eprintln!("node not installed; skipping npm runtime check");
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("carbon npm ü & space-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("cli.js"),
+            "console.log(JSON.stringify(process.argv.slice(2)))",
+        )
+        .unwrap();
+        let shim = dir.join("agent.cmd");
+        std::fs::write(&shim, "@node \"%~dp0\\cli.js\" %*\r\n").unwrap();
+        let output = command(&shim)
+            .args([
+                "with spaces",
+                "a&b",
+                "%PATH%",
+                "\"quoted\"",
+                "日本語",
+                "line\nbreak",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim(),
+            r#"["with spaces","a&b","%PATH%","\"quoted\"","日本語","line\nbreak"]"#
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn local_fx_stays_unavailable() {
+        assert!(!agent_available(Harness::Fx).await);
+        assert!(!agent_installed(Harness::Fx).await);
+    }
 
     #[cfg(unix)]
     #[tokio::test]
@@ -713,6 +1088,7 @@ mod tests {
 
     /// The marker is what separates the `PATH` from anything an rc file
     /// prints, so a parse that lost it would find nothing through this path.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_login_shell_path_finds_a_binary() {
         assert!(login_shell_which("sh")
@@ -722,6 +1098,7 @@ mod tests {
 
     /// mise's nesting is the layout that went missing: `installs/<tool>/<v>/`
     /// with the binary one level further in under the tool's own name.
+    #[cfg(unix)]
     #[test]
     fn finds_a_binary_nested_under_a_version_dir() {
         let root = std::env::temp_dir().join("carbon-binpath-versioned-test");
@@ -757,6 +1134,7 @@ mod tests {
     /// that bin must be on the child's `PATH` — or the script's `env node`
     /// finds nothing — and ahead of the fixed list, or a `node` shim there
     /// wins over the sibling the CLI was installed against. Each dir once.
+    #[cfg(unix)]
     #[test]
     fn a_resolved_bin_dir_comes_after_inherited_and_before_known() {
         let launchd = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");

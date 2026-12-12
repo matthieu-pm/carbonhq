@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, process::Stdio, sync::LazyLock};
-use tokio::{process::Command, sync::Mutex};
+use tokio::sync::Mutex;
 use ts_rs::TS;
 
 use crate::binpath;
@@ -795,7 +795,7 @@ pub(crate) async fn gh(cwd: &str, args: &[&str]) -> Result<String, String> {
         return Err(format!("{cwd} no longer exists."));
     }
 
-    let out = Command::new(bin)
+    let out = binpath::command(bin)
         .kill_on_drop(true)
         .args(args)
         .current_dir(cwd)
@@ -1237,6 +1237,15 @@ pub async fn mark_pr_ready(cwd: String, number: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn background_gh_reads_output_without_an_account() {
+        if binpath::gh().await.is_none() && std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let version = gh(".", &["--version"]).await.unwrap();
+        assert!(version.starts_with("gh version "), "{version}");
+    }
 
     /// A real capture: `gh api graphql` against a PR carrying a Vercel status
     /// context, two app-owned check runs, two bot comments, a review with a

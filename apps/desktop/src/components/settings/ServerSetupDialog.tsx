@@ -29,9 +29,6 @@ type Step =
 /// thousands, and only the end says how it went.
 const LOG_LINES = 400;
 
-/// `uname -s` as people say it.
-const osName = (os: string) => (os === "Darwin" ? "macOS" : os || "something else");
-
 /// "a", "a and b", "a, b and c".
 const listed = (names: string[]) =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -147,7 +144,9 @@ export default function ServerSetupDialog({
     connecting?.status === "disconnected" && connecting.fix?.kind !== "install" ? connecting.error : null;
   const shownError = error ?? connectError;
 
-  const linux = step.kind !== "picking" || step.survey.os === "Linux";
+  const os = step.kind === "picking" ? step.survey.os : null;
+  const windows = os === "Windows_NT";
+  const supported = os === null || os === "Linux" || os === "Darwin" || windows;
   const stillWaiting =
     step.kind === "looking" || step.kind === "installing" || step.kind === "connecting";
   // Closing mid-install would leave a half-set-up server with nothing on screen
@@ -168,20 +167,24 @@ export default function ServerSetupDialog({
           <DialogTitle>
             {step.kind === "signing_in"
               ? `Sign in on ${name}`
-              : linux
+              : supported
                 ? `Install Carbon on ${name}`
-                : `${name} can't run Carbon`}
+                : `SSH setup is unavailable on ${name}`}
           </DialogTitle>
           <DialogDescription>
             {step.kind === "signing_in"
               ? "Carbon is running there. Each agent needs its own login on that machine."
-              : step.kind === "picking" && !linux
-                ? `Carbon's server needs Linux, and ${name} runs ${osName(step.survey.os)}.`
-                : `Carbon isn't on ${name} yet. It has to be installed there${extras ? `, along with ${extras}` : ""}.`}
+              : step.kind === "picking" && !supported
+                ? `SSH setup supports Linux, macOS and Windows. ${name} runs ${os || "an unknown operating system"}.`
+                : windows
+                  ? `Choose a trusted Carbon installer for Windows x64. Carbon will send the .exe over SSH and run it on ${name}${extras ? `, then install ${extras}` : ""}.`
+                  : os === "Darwin"
+                    ? `Install the standalone Carbon server${extras ? ` and ${extras}` : ""} on ${name}. The server runs while you’re logged in to the macOS desktop.`
+                    : `Carbon isn't on ${name} yet. It has to be installed there${extras ? `, along with ${extras}` : ""}.`}
           </DialogDescription>
         </DialogHeader>
 
-        {step.kind === "picking" && linux && (
+        {step.kind === "picking" && supported && (
           <div className="flex flex-col">
             <p className="pb-1 text-ui text-muted-foreground">Also install:</p>
             {step.survey.tools.map((tool) => (
@@ -252,7 +255,7 @@ export default function ServerSetupDialog({
 
         <div className="flex items-center justify-end gap-2">
           {step.kind === "signing_in" && <div ref={setSlot} className="mr-auto flex items-center gap-1" />}
-          {step.kind === "picking" && !linux ? (
+          {step.kind === "picking" && !supported ? (
             <Button onClick={onClose} autoFocus>
               Close
             </Button>
@@ -272,7 +275,7 @@ export default function ServerSetupDialog({
                 </Button>
               )}
               {step.kind === "looking" && error && <Button onClick={() => void look()}>Try again</Button>}
-              {step.kind === "picking" && linux && <Button onClick={() => void install()}>Install</Button>}
+              {step.kind === "picking" && supported && <Button onClick={() => void install()}>{windows ? "Choose installer…" : "Install"}</Button>}
               {step.kind === "installing" && unfinished.length > 0 && (
                 <Button variant="ghost" onClick={() => void finish()}>
                   Continue without

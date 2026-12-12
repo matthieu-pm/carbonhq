@@ -1,4 +1,3 @@
-import { IS_MAC, FILE_MANAGER, LOCAL_MACHINE } from "@/lib/platform";
 import type { ProfileAppearance, ProfileAppearances } from "@/lib/profileAppearance";
 import type { SettingsFocus } from "@/lib/board/context";
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from "react";
@@ -80,7 +79,8 @@ import ShortcutsSettings from "@/components/settings/ShortcutsSettings";
 import SpacesSettings from "@/components/settings/SpacesSettings";
 import TranscriptionSettings from "@/components/settings/TranscriptionSettings";
 import { useTranscriptionSettings } from "@/hooks/useTranscription";
-import { applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
+import { IS_MAC, IS_WINDOWS, FILE_MANAGER, LOCAL_MACHINE } from "@/lib/platform";
+import { HAS_ISLAND, applyIsland, applyIslandNotificationSound, ISLAND_ENABLED, ISLAND_KEY, ISLAND_KEYS, type IslandKey } from "@/lib/island";
 import { captureCaps, captureFrom, decodeCapture, DEFAULT_CAPTURE, encodeCapture } from "@/lib/islandCapture";
 import { useWindowFocused } from "@/lib/focus";
 import { invoke } from "@/lib/transport";
@@ -415,7 +415,7 @@ function OpenFilesRow() {
       label="Open files with"
       description={
         unavailable ??
-        `Where a filename in the chat opens. Markdown opens in the panel instead, and ${IS_MAC ? "Finder" : "the file manager"} selects a file rather than opening it.`
+        `Where a filename in the chat opens. Markdown opens in the panel instead, and ${FILE_MANAGER} selects a file rather than opening it.`
       }
     >
       {/* Opening the menu re-reads the list — see `refresh`. */}
@@ -678,7 +678,7 @@ function SoundsRow() {
       id={id}
       label="Sounds"
       description={
-        IS_MAC
+        HAS_ISLAND
           ? "Notifications, dictation tones and the sidebar swipe in this window, plus Carbon Island notification chimes."
           : "Notifications, dictation tones and the sidebar swipe in this window."
       }
@@ -1053,7 +1053,7 @@ function IslandSettings() {
         <SettingRow id={placeId} asGroup stacked label="Position">
           <PictureRadio
             options={ISLAND_PLACEMENTS}
-            value={prefs["island.placement"] === "bottom" ? "bottom" : "notch"}
+            value={(prefs["island.placement"] ?? (IS_WINDOWS ? "bottom" : "notch")) === "bottom" ? "bottom" : "notch"}
             onPick={(v) => save("island.placement", v)}
             labelledBy={placeId}
           />
@@ -1069,7 +1069,7 @@ function IslandSettings() {
         <SettingRow
           id={messagesId}
           label="Messages"
-          description={IS_MAC ? "Pinch on the island to hide them, spread two fingers to bring them back." : "Show recent messages in Carbon Island."}
+          description={IS_MAC ? "Pinch on the island to hide them, spread two fingers to bring them back." : IS_WINDOWS ? "Use Transcript in Island to show or hide messages." : "Show recent messages in Carbon Island."}
         >
           <Switch
             id={messagesId}
@@ -1181,11 +1181,11 @@ function PositionPicture({ bottom }: { bottom: boolean }) {
 
 const ISLAND_PLACEMENTS = [
   { id: "notch", label: IS_MAC ? "Notch" : "Top", hint: IS_MAC ? "Hanging from the notch." : "At the top of the screen.", picture: <PositionPicture bottom={false} /> },
-  { id: "bottom", label: "Bottom", hint: IS_MAC ? "Above the Dock." : "At the bottom of the screen.", picture: <PositionPicture bottom /> },
+  { id: "bottom", label: "Bottom", hint: IS_MAC ? "Above the Dock." : IS_WINDOWS ? "Above the taskbar." : "At the bottom of the screen.", picture: <PositionPicture bottom /> },
 ] as const;
 const ISLAND_LAYOUTS = [
-  { id: "compact", label: "Compact", hint: "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },
-  { id: "expanded", label: "Expanded", hint: "The orb alone, the input under it.", picture: <LayoutPicture expanded /> },
+  { id: "compact", label: "Compact", hint: IS_WINDOWS ? "A shorter window." : "The orb beside the input.", picture: <LayoutPicture expanded={false} /> },
+  { id: "expanded", label: "Expanded", hint: IS_WINDOWS ? "More room for the transcript." : "The orb alone, the input under it.", picture: <LayoutPicture expanded /> },
 ] as const;
 
 /// A global chord, since a screenshot is taken from whatever app is in front.
@@ -1255,7 +1255,7 @@ function CaptureKeyRow({
             }}
           >
             {recording ? (
-              <span className="text-ui text-muted-foreground">Press a shortcut, ⌫ for none…</span>
+              <span className="text-ui text-muted-foreground">Press a shortcut, {IS_WINDOWS ? "Backspace" : "⌫"} for none…</span>
             ) : capture ? (
               <KbdGroup>
                 {captureCaps(capture).map((cap) => (
@@ -1306,7 +1306,7 @@ const ALL_TABS = [
 
 export type SettingsTab = (typeof ALL_TABS)[number]["id"];
 
-const SETTINGS_TABS = ALL_TABS;
+const SETTINGS_TABS = ALL_TABS.filter((t) => HAS_ISLAND || t.id !== "island");
 
 /// A line under a tab's title saying what the tab is for. Accounts has one
 /// because its harness switches change what the composer's picker offers,
@@ -1318,8 +1318,7 @@ const TAB_SUBTITLES: Partial<Record<SettingsTab, string>> = {
   skills: `Skills on ${LOCAL_MACHINE}, read from each agent’s resources. New sessions pick up changes.`,
   composer:
     "The buttons that rise out of the composer's top edge on hover. Each sends its prompt as if you had typed it.",
-  // Nothing on the island says it has a menu.
-  island: "Right-click the island to change these from the island itself.",
+  island: IS_MAC ? "Right-click the island to change these from the island itself." : undefined,
 };
 
 /// The page's groups share the task sidebar's inset strip beside the content.

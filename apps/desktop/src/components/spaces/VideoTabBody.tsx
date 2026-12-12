@@ -1,3 +1,4 @@
+import { pathBasename } from "@/lib/paths";
 import { LOCAL_MACHINE_LOWER, SHOW_IN_FILES } from "@/lib/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, Download, FolderOpen, Loader2, RotateCw, Trash2 } from "lucide-react";
@@ -258,7 +259,7 @@ function Exports({ video }: { video: LocatedVideo }) {
     </p> : item.path && <div key={item.jobId} className="min-w-0">
       <VideoPlayer src={fileSrc(qualify(item.path, video.server), true)} />
       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-        <span className="truncate">{item.path.split("/").pop()}</span>
+        <span className="truncate">{pathBasename(item.path)}</span>
         {video.server === LOCAL && inApp && <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={SHOW_IN_FILES} onClick={() => void revealItemInDir(item.path!)}><FolderOpen /></Button>}
       </div>
     </div>)}

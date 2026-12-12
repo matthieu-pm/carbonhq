@@ -1,6 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+apps/cli/skill/SKILL.md text eol=lf
+
 # ts-rs emits trailing spaces in generated type declarations.
 apps/desktop/src/types/events.ts whitespace=-blank-at-eol
 

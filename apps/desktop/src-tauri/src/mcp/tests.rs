@@ -7,7 +7,7 @@ pub(super) fn stdio() -> Definition {
         server: McpServerEntry {
             name: "fixture".into(),
             transport: McpTransport::Stdio,
-            command: Some("python3".into()),
+            command: Some(if cfg!(windows) { "python.exe" } else { "python3" }.into()),
             args: vec![
                 "-u".into(),
                 "-c".into(),

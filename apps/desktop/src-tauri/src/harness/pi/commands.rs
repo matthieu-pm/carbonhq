@@ -82,7 +82,7 @@ pub(crate) async fn skill_sources(cwd: &str) -> Result<Value> {
 }
 
 async fn probe_rows(cwd: &str) -> Result<Value> {
-    let (mut child, client) = super::spawn_probe(Some(cwd), "commands").await?;
+    let (mut child, client, _process_tree) = super::spawn_probe(Some(cwd), "commands").await?;
 
     let listed = client
         .request_within("get_commands", Value::Null, HANDSHAKE_TIMEOUT)

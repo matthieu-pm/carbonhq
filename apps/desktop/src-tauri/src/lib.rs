@@ -24,6 +24,10 @@ pub mod subscription_usage;
 pub mod agent_updates;
 pub mod analytics;
 pub mod apps;
+#[cfg(all(feature = "desktop", windows))]
+mod island_windows;
+#[cfg(all(feature = "desktop", windows))]
+mod windows_window;
 pub mod attachments;
 pub mod auto_continue;
 #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -33,19 +37,20 @@ mod automations;
 #[path = "board/board.rs"]
 mod board;
 pub mod binpath;
-#[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
 #[path = "cef/cef.rs"]
 pub mod cef;
 // Compiled without the feature too: it needs nothing of CEF's, and that is
 // what keeps its types in `events.ts` and its tests in a bare `cargo test`.
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(all(feature = "desktop", any(target_os = "macos", windows)))]
 pub mod chromium;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 #[path = "cef/linux_runtime.rs"]
 pub mod chromium;
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(all(feature = "desktop", any(target_os = "macos", windows)))]
 mod trackpad;
 #[cfg(feature = "desktop")]
+#[cfg_attr(windows, path = "windows_cli.rs")]
 mod cli;
 // `carbon browser` on a server: a headless Chromium under the same verbs the
 // Mac's CEF answers. In the desktop build too, since that binary is also the
@@ -100,9 +105,10 @@ pub mod mcp;
 #[cfg(feature = "desktop")]
 pub mod quit;
 #[cfg(feature = "desktop")]
+#[cfg_attr(windows, path = "windows_server.rs")]
 #[cfg_attr(target_os = "linux", path = "linux_service.rs")]
-#[cfg_attr(not(target_os = "linux"), path = "launchd.rs")]
-mod desktop_service;
+#[cfg_attr(target_os = "macos", path = "launchd.rs")]
+pub mod desktop_service;
 // The desktop app serves too, behind Remote access (remote_access.rs).
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub mod serve;
@@ -383,7 +389,7 @@ async fn native_agent_availability(harness: Harness) -> AgentAvailability {
         available: binpath::agent_available(harness).await,
         label: harness.label().to_string(),
         reason,
-        install_command: curable.then(|| harness.install_command().to_string()),
+        install_command: curable.then(|| harness.install_command()),
         docs_url: curable.then(|| harness.docs_url().to_string()),
         login_command: harness.login_command().to_string(),
         login_hint: harness.login_hint().map(str::to_string),
@@ -416,6 +422,9 @@ fn acp_agent_availability(agent: harness::agents::catalog::AcpAgent) -> AgentAva
 /// three.
 async fn unavailable_reason(harness: harness::Harness) -> (String, bool) {
     let label = harness.label();
+    if cfg!(windows) && harness == harness::Harness::Fx {
+        return ("Local fx is not supported on Windows yet.".into(), false);
+    }
 
     // Asked before drivability, and the order is the whole of it. A CLI that is
     // not on the machine is missing whatever this build could do with it, and
@@ -899,11 +908,11 @@ async fn mark_session_read(
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn browser_open(session_id: String, url: String, new_tab: bool, background: Option<bool>) -> Result<(), String> {
-    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
     {
         cef::browser_open(session_id, url, new_tab, background.unwrap_or(false))
     }
-    #[cfg(not(all(feature = "cef", any(target_os = "macos", target_os = "linux"))))]
+    #[cfg(not(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows))))]
     {
         let _ = (session_id, url, new_tab, background);
         Err("The built-in browser is unavailable in this build of Carbon.".into())
@@ -937,6 +946,7 @@ fn show_install_notice(mut context: tauri::Context<tauri::Wry>, message: String)
         .expect("error while showing installation notice")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(unix)]
                 unsafe { libc::_exit(0) }
             }
         });
@@ -948,6 +958,10 @@ pub fn run() {
     // Before the builder, so a panic while the app is still coming up — the
     // window nobody could report from — is covered like any other.
     analytics::install_panic_hook();
+    #[cfg(windows)]
+    let Some(activation) = windows_window::claim().expect("could not identify this Carbon window") else {
+        return;
+    };
     let context = tauri::generate_context!();
     #[cfg(target_os = "macos")]
     if let Err(error) = desktop_service::check_install_location() {
@@ -955,6 +969,11 @@ pub fn run() {
         return;
     }
 
+    let state = tauri_plugin_window_state::Builder::new();
+    #[cfg(windows)]
+    let state = state
+        .with_denylist(&["island", "island-capture", "island-ink"])
+        .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_plugin_macos_permissions::init());
@@ -964,7 +983,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Saves on `RunEvent::Exit`, which plugins see before the callback
         // below ends the process with `_exit`.
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(state.build())
         .manage(updater::PendingUpdate::default())
         .manage(quit::PendingQuit::default())
         .manage(transcription::TranscriptionState::default())
@@ -973,25 +992,34 @@ pub fn run() {
         .on_window_event(|window, event| {
             // The dialog answers with `confirm_quit`, which exits outright — so
             // this arm never has to let a close through.
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 quit::request(window.app_handle());
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(windows)]
+            {
+                windows_window::install(app.handle(), activation)?;
+                island_windows::init(app.handle().clone());
+            }
             // Chromium first: it patches NSApp and starts its pump, and every
             // window already exists here for it to parent a view into.
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::init(app.handle());
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             trackpad::watch(app.handle());
+            #[cfg(unix)]
             cli::install();
             // Dictations kept past a failure. Pruning on write alone left the
             // last one on disk forever, since nothing else sweeps them and a
             // reader who gives up after one failure writes no more.
             tauri::async_runtime::spawn(transcription::recordings::prune());
             transcription::serve_host(app.handle());
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             transcription::stop_on_sleep(app.handle());
 
             // Sessions live in the background server started from this
@@ -1089,39 +1117,39 @@ pub fn run() {
             markdown_export::save_svg_file,
             markdown_export::save_canvas_binary,
             browser_open,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_tabs,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_history,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_activate,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_close,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_cancel_download,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_downloads,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_download_action,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_move,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_nav,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_layout,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_shutter_ready,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_devtools,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_annotate,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_snapshot,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             chromium::chromium_status,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             chromium::chromium_download,
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             chromium::chromium_remove,
             notifications::notify_session,
             updater::check_update,
@@ -1137,6 +1165,22 @@ pub fn run() {
             apps::island_done,
             apps::island_prefs,
             apps::set_island_pref,
+            #[cfg(windows)]
+            island_windows::island_panel,
+            #[cfg(windows)]
+            island_windows::island_dictation,
+            #[cfg(windows)]
+            island_windows::island_ink_snapshot,
+            #[cfg(windows)]
+            island_windows::island_ink_save,
+            #[cfg(windows)]
+            island_windows::island_capture_start,
+            #[cfg(windows)]
+            island_windows::island_capture_image,
+            #[cfg(windows)]
+            island_windows::island_capture_save,
+            #[cfg(windows)]
+            island_windows::island_capture_cancel,
             apps::open_login_terminal,
             accounts::run_agent_login,
             agent_updates::update_agent_in_terminal,
@@ -1164,7 +1208,7 @@ pub fn run() {
             // kill still gets past this — see `Known issues`.
             if matches!(event, tauri::RunEvent::Exit) {
                 transcription::audio::restore_other_audio();
-                #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+                #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
                 cef::save_now();
                 // Tao ends the process with `process::exit`, which runs the C
                 // atexit chain — and ggml-metal's global device registry frees
@@ -1177,6 +1221,7 @@ pub fn run() {
                 // `AppHandle::restart` relaunches from — so `restart` here is a
                 // quit that never comes back. That was DRA-160; the updater
                 // launches the new bundle itself before asking to exit.
+                #[cfg(unix)]
                 unsafe { libc::_exit(0) }
             }
         });

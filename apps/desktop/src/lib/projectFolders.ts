@@ -1,6 +1,7 @@
 import { basename } from "@/lib/format";
 import type { MachineProject } from "@/lib/projectMachines";
 import type { Project } from "@/types/events";
+import { relativePath } from "@/lib/paths";
 
 /// The primary folder first, then the extra ones. `folders` is absent on a
 /// project from a server older than multi-folder projects.
@@ -11,16 +12,15 @@ export function projectFolders(project: Project): string[] {
 /// Whether `path` is `folder` or inside it, on whole path segments, so
 /// `/x/app` never claims `/x/app2`. Mirrors `extra_folders_in` in Rust.
 export function within(path: string, folder: string): boolean {
-  if (path === folder) return true;
-  const base = folder.endsWith("/") ? folder : `${folder}/`;
-  return path.startsWith(base);
+  return relativePath(path, folder) !== null;
 }
 
 /// A folder as the hover card draws it: the home directory as `~`. Read off the
 /// path's shape rather than asked of the OS, since a remote project's home is
 /// the server's.
 export function shortFolder(path: string): string {
-  return path.replace(/^(\/Users|\/home)\/[^/]+(?=\/|$)/, "~");
+  return path.replace(/^(\/Users|\/home)\/[^/]+(?=\/|$)/, "~")
+    .replace(/^[a-z]:[\\/]Users[\\/][^\\/]+(?=[\\/]|$)/i, "~");
 }
 
 /// The project a session's path belongs to: the one holding the deepest

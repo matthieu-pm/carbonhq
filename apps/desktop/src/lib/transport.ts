@@ -9,6 +9,8 @@
 
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { emit as tauriEmit, listen as tauriListen, type Event, type UnlistenFn } from "@tauri-apps/api/event";
+import { isAbsolutePath, isRemotePath, isWindowsPath, REMOTE_SCHEME, splitMachinePath, WINDOWS_REMOTE_SCHEME } from "@/lib/paths";
+import { IS_WINDOWS } from "@/lib/platform";
 
 /// `"local"` for the in-process core, an id from `servers.json` for a remote one.
 export type ServerId = string;
@@ -23,14 +25,11 @@ export type ServerEventCallback<T> = (event: ServerEvent<T>) => void;
 /// A remote path, in the frontend, is `carbon://<server>/abs/path`, so every key
 /// built on a cwd or a project path is unique across servers with nothing else
 /// changed. `invoke` is the only thing that unwraps one.
-const SCHEME = "carbon://";
+/// Windows keys use a distinct scheme so POSIX percent filenames stay literal.
 
 /// The server a path lives on, and the path as that server spells it.
 export function splitPath(path: string): { server: ServerId; path: string } {
-  if (!path.startsWith(SCHEME)) return { server: LOCAL, path };
-  const rest = path.slice(SCHEME.length);
-  const slash = rest.indexOf("/");
-  return slash < 0 ? { server: rest, path: "/" } : { server: rest.slice(0, slash), path: rest.slice(slash) };
+  return splitMachinePath(path);
 }
 
 export const serverOfPath = (path: string): ServerId => splitPath(path).server;
@@ -41,8 +40,10 @@ export const displayPath = (path: string): string => splitPath(path).path;
 /// `path` as the frontend keys it on `server`. Relative and already-qualified
 /// paths come back untouched.
 export function qualify(path: string, server: ServerId): string {
-  if (server === LOCAL || !path.startsWith("/")) return path;
-  return `${SCHEME}${server}${path}`;
+  if (server === LOCAL || !isAbsolutePath(path)) return path;
+  return isWindowsPath(path)
+    ? `${WINDOWS_REMOTE_SCHEME}${server}/${encodeURIComponent(path)}`
+    : `${REMOTE_SCHEME}${server}${path}`;
 }
 
 // ── sessions ──────────────────────────────────────────────────────────────────
@@ -123,7 +124,7 @@ const QUALIFIED_EVENTS: Record<string, (payload: unknown, server: ServerId) => u
 function unwrapArgs(args: Rec): { args: Rec; server: ServerId | null } {
   let server: ServerId | null = null;
   const take = (value: string): string => {
-    if (!value.startsWith(SCHEME)) return value;
+    if (!isRemotePath(value)) return value;
     const split = splitPath(value);
     if (server && server !== split.server) {
       throw new Error(`one call names two servers (${server}, ${split.server})`);
@@ -214,6 +215,14 @@ export const APP_COMMANDS = new Set([
   "island_done",
   "island_prefs",
   "set_island_pref",
+  "island_panel",
+  "island_dictation",
+  "island_ink_snapshot",
+  "island_ink_save",
+  "island_capture_start",
+  "island_capture_image",
+  "island_capture_save",
+  "island_capture_cancel",
   "open_login_terminal",
   "run_agent_login",
   "update_agent_in_terminal",
@@ -256,7 +265,9 @@ export async function invoke<T>(cmd: string, args?: Rec, server?: ServerId): Pro
 export function fileSrc(path: string, viaServer = false): string {
   const { server, path: raw } = splitPath(path);
   if (server !== LOCAL || (viaServer && !browser)) {
-    return `carbonserver://localhost/?${new URLSearchParams({ server, path: raw })}`;
+    // WebView2 exposes Tauri custom protocols through an HTTP hostname.
+    const base = IS_WINDOWS ? "http://carbonserver.localhost/" : "carbonserver://localhost/";
+    return `${base}?${new URLSearchParams({ server, path: raw })}`;
   }
   if (!browser) return convertFileSrc(raw);
   const base = browser.url.replace(/^ws/, "http").replace(/\/+$/, "");

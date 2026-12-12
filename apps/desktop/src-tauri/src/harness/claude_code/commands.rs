@@ -189,7 +189,9 @@ fn mcp_servers_in(reply: Value) -> Result<Vec<(String, String)>> {
 /// of it changes the answer and every flag is one more way the probe can fail
 /// where a session would not.
 async fn probe(cwd: &str, ask: ControlRequest<'_>) -> Result<Value> {
-    let mut command = Command::new(crate::binpath::claude().await);
+    let bin = crate::binpath::claude().await;
+    let mut command = crate::binpath::command(&bin);
+    command.env("PATH", crate::harness::agent_path(&bin));
     command
         .args([
             "-p",
@@ -205,20 +207,16 @@ async fn probe(cwd: &str, ask: ControlRequest<'_>) -> Result<Value> {
 
 /// Owns the whole probe tree, including MCP servers that ignore closed pipes.
 async fn probe_command(mut command: Command, ask: ControlRequest<'_>) -> Result<Value> {
-    let mut child = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // The read below can end early — a timeout, an unreadable reply — and
         // the child waits on a stdin that never closes, so dropping it has to be
         // enough to reap it.
-        .kill_on_drop(true)
-        .process_group(0)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, _group) = crate::local_servers::ProcessTree::spawn(&mut command)
         .context("couldn't start claude to initialize")?;
-    let _group = crate::mcp_servers::ProbeGroup(
-        child.id().context("the probe has already exited")?,
-    );
 
     let mut stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
@@ -275,6 +273,7 @@ fn matching_response(line: &str, request_id: &str) -> Option<Value> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn probes_reap_mcp_children_on_reply_and_timeout() {
         let root =

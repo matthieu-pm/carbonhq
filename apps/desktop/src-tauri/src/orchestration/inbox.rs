@@ -49,6 +49,7 @@ async fn persist(path: &Path, bytes: Vec<u8>, lock: Arc<std::fs::File>) -> Resul
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _lock = lock;
         store::write_private_atomic(&path, &bytes)?;
+        #[cfg(unix)]
         std::fs::File::open(path.parent().context("inbox record has no directory")?)?.sync_all()?;
         Ok(())
     })

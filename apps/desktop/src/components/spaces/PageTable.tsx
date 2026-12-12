@@ -1,3 +1,4 @@
+import { pathBasename } from "@/lib/paths";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Check, Download, FileText, Loader2, MessageSquarePlus, Minus, Presentation, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -87,7 +88,7 @@ export default function PageTable({ pages, projects, grid, trash, active, covers
   });
 
   const source = (page: LocatedPage) => {
-    const names = page.projectPaths.map((path) => projects.find((p) => p.path === path)?.name ?? path.split("/").pop()).join(", ");
+    const names = page.projectPaths.map((path) => projects.find((p) => p.path === path)?.name ?? pathBasename(path)).join(", ");
     return <>{names || "—"}{page.server !== LOCAL && <span className="ml-2 text-xs">{serverName(page.server)}</span>}</>;
   };
 

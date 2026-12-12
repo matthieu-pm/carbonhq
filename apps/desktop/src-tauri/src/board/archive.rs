@@ -262,12 +262,13 @@ impl Engine {
     fn replace_log(&self, state: &mut State, records: Vec<Record>) -> Answer<()> {
         let unavailable = |e: std::io::Error| BoardError::new(503, "unavailable", format!("Carbon Board could not rewrite its log: {e}"));
         let path = self.dir.join("log.jsonl");
-        let tmp = self.dir.join("log.jsonl.rewrite");
+        let tmp = self.dir.join(format!("log.jsonl.rewrite-{}", uuid::Uuid::new_v4()));
         let written = (|| {
             let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
+            options.write(true).create_new(true);
+            #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut out = std::io::BufWriter::new(options.open(&tmp)?);
+            let mut out = std::io::BufWriter::new(super::engine::open_file(&tmp, &mut options)?);
             for r in &records {
                 serde_json::to_writer(&mut out, r)?;
                 out.write_all(b"\n")?;
@@ -275,9 +276,9 @@ impl Engine {
             self.fault("write")?;
             out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
             self.fault("reopen")?;
-            std::fs::OpenOptions::new().append(true).open(&tmp)
+            super::engine::open_file(&tmp, std::fs::OpenOptions::new().append(true))
         })();
-        let replacement = match written.and_then(|file| self.fault("rename").and_then(|()| std::fs::rename(&tmp, &path)).map(|()| file)) {
+        let replacement = match written.and_then(|file| self.fault("rename").and_then(|()| super::engine::replace_file(&tmp, &path)).map(|()| file)) {
             Ok(file) => file,
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
@@ -990,7 +991,7 @@ mod tests {
         b.engine.faults.lock().unwrap().clear();
         b.engine.finish_deletions(&mut b.engine.lock()).unwrap();
         assert!(!log(&b).contains("secret plans") && log(&b).contains("written while it was pending"), "{step}");
-        assert!(!b.dir.join("log.jsonl.rewrite").exists(), "{step}");
+        assert!(std::fs::read_dir(&b.dir).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with("log.jsonl.rewrite")), "{step}");
         let reopened = Engine::open(&b.dir, owner()).unwrap();
         assert_eq!(reopened.lock().messages[&after.parse::<u64>().unwrap()].text, "written while it was pending");
     }

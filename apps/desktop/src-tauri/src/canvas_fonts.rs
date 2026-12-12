@@ -1,12 +1,11 @@
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use anyhow::Context;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 #[cfg(target_os = "macos")]
 async fn installed(families: &[String]) -> Result<Vec<Value>> {
-    let output = Command::new("/usr/bin/osascript")
+    let output = crate::binpath::command("/usr/bin/osascript")
         .args([
             "-l",
             "JavaScript",
@@ -25,9 +24,9 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 async fn installed(families: &[String]) -> Result<Vec<Value>> {
-    let output = Command::new("fc-list")
+    let output = crate::binpath::command("fc-list")
         .args(["--format", "%{family}\t%{weight}\t%{slant}\t%{file}\n"])
         .output()
         .await
@@ -102,6 +101,68 @@ fn fontconfig_faces(
         }
     }
     faces
+}
+
+#[cfg(windows)]
+async fn installed(families: &[String]) -> Result<Vec<Value>> {
+    use anyhow::Context;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName PresentationCore
+$faces = foreach ($family in [System.Windows.Media.Fonts]::SystemFontFamilies) {
+    foreach ($face in $family.GetTypefaces()) {
+        $glyph = $null
+        $source = 'system'
+        if ($face.TryGetGlyphTypeface([ref]$glyph) -and $glyph.FontUri.IsFile) {
+            $userFonts = [IO.Path]::Combine($env:LOCALAPPDATA, 'Microsoft', 'Windows', 'Fonts')
+            if ($glyph.FontUri.LocalPath.StartsWith($userFonts + '\', [StringComparison]::OrdinalIgnoreCase)) { $source = 'user-installed' }
+        }
+        $weight = $face.Weight.ToOpenTypeWeight()
+        $style = $face.Style.ToString().ToLowerInvariant()
+        foreach ($name in $family.FamilyNames.Values) {
+            @{ family = $name; minWeight = $weight; maxWeight = $weight; style = $style; source = $source }
+        }
+    }
+}
+ConvertTo-Json -InputObject @($faces) -Compress
+"#;
+    let encoded = STANDARD.encode(
+        script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let mut command = crate::binpath::command("powershell.exe");
+    let output = command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            &encoded,
+        ])
+        .output()
+        .await
+        .context("Could not enumerate Windows fonts")?;
+    ensure!(
+        output.status.success(),
+        "Windows font enumeration failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let faces: Vec<Value> =
+        serde_json::from_slice(&output.stdout).context("Invalid Windows font inventory")?;
+    Ok(faces
+        .into_iter()
+        .filter(|face| {
+            face["family"].as_str().is_some_and(|name| {
+                families
+                    .iter()
+                    .any(|family| family.eq_ignore_ascii_case(name))
+            })
+        })
+        .collect())
 }
 
 fn report(family: &str, inventory: Option<&[Value]>) -> Value {

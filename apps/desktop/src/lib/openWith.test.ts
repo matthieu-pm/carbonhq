@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fileOpenerChoices, lineUrl, pickFileOpener } from "@/lib/openWith";
+import { fileOpenArgs, fileOpenerChoices, lineUrl, pickFileOpener } from "@/lib/openWith";
 import type { ExternalApp } from "@/types/events";
 
 function app(name: string, kind: ExternalApp["kind"]): ExternalApp {
@@ -49,6 +49,14 @@ describe("pickFileOpener", () => {
 });
 
 describe("lineUrl", () => {
+  it("opens a Windows editor at a drive or UNC file and line", () => {
+    const code = { ...CURSOR, path: String.raw`C:\Program Files\Microsoft VS Code\Code.exe` };
+    for (const path of [String.raw`C:\My project\#1\a.ts`, String.raw`\\nas\share\a.ts`]) {
+      expect(fileOpenArgs(code, path, 12)).toEqual({ appPath: code.path, path, line: 12 });
+      expect(fileOpenArgs(code, path, -1).line).toBeUndefined();
+    }
+  });
+
   it("asks a known editor through its own scheme", () => {
     expect(lineUrl(CURSOR, "/Users/me/a.ts", 12)).toBe("cursor://file/Users/me/a.ts:12");
     expect(lineUrl(ZED, "/Users/me/a.ts", 12)).toBe("zed://file/Users/me/a.ts:12");

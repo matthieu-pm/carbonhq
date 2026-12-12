@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { IS_WINDOWS_DESKTOP } from "@/lib/platform";
 import { invoke, listen } from "@/lib/transport";
 
 import {
@@ -59,7 +61,9 @@ export default function QuitDialog() {
         <AlertDialogHeader>
           <AlertDialogTitle>Quit Carbon?</AlertDialogTitle>
           <AlertDialogDescription>
-            Sessions and terminals keep running in the background. Quit completely stops local sessions and your terminal tabs.
+            {IS_WINDOWS_DESKTOP
+              ? "Hide to tray keeps Island available. Quit leaves sessions and terminals running. Quit completely stops them."
+              : "Sessions and terminals keep running in the background. Quit completely stops local sessions and your terminal tabs."}
           </AlertDialogDescription>
           {stopError && <p role="alert" className="text-sm text-destructive">{stopError}</p>}
         </AlertDialogHeader>
@@ -83,6 +87,11 @@ export default function QuitDialog() {
           </AlertDialogAction>
           <div className="flex gap-2">
             <AlertDialogCancel disabled={stopping}>Cancel</AlertDialogCancel>
+            {IS_WINDOWS_DESKTOP && (
+              <AlertDialogAction disabled={stopping} variant="ghost" onClick={() => void getCurrentWindow().hide()}>
+                Hide to tray
+              </AlertDialogAction>
+            )}
             <AlertDialogAction disabled={stopping} ref={quitRef} onClick={() => void invoke("confirm_quit", { stopSessions: false })}>
               Quit
             </AlertDialogAction>

@@ -416,22 +416,7 @@ impl PagesStore {
             .map_err(|e| e.to_string())?;
         let path = self.root.join(".lock");
         tokio::task::spawn_blocking(move || {
-            use std::os::fd::AsRawFd;
-            use std::os::unix::fs::OpenOptionsExt;
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .mode(0o600)
-                .open(path)
-                .map_err(|e| e.to_string())?;
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-                return Err(format!(
-                    "Could not lock Pages: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            Ok(file)
+            crate::store::lock_file(&path).map_err(|e| format!("Could not lock Pages: {e}"))
         })
         .await
         .map_err(|e| e.to_string())?

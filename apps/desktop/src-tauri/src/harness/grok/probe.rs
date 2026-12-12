@@ -65,25 +65,23 @@ pub fn child_env(command: &mut Command, bin: &std::path::Path) {
 /// every MCP server the reader has configured.
 pub async fn initialize(cwd: Option<&str>) -> Result<Value> {
     let bin = crate::binpath::grok().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     child_env(&mut command, &bin);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
 
-    let mut child = command
+    command
         .args(["agent", "--no-leader", "stdio"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Belt to the kill's braces: it covers this whole future being dropped,
         // which the explicit kill below cannot, since it never runs then.
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start grok to read its handshake")?;
 
-    // Taken before the ask, so nothing it does borrows the child and the kill
-    // below has one exit path to sit on.
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
 

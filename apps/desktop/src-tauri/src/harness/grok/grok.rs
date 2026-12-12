@@ -53,7 +53,7 @@ use std::sync::Arc;
 use crate::sink::Sink;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{ChildStdout, Command},
+    process::ChildStdout,
     sync::Mutex,
 };
 
@@ -114,7 +114,7 @@ pub async fn init(
     };
 
     let bin = crate::binpath::grok().await;
-    let mut command = Command::new(&bin);
+    let mut command = crate::binpath::command(&bin);
     probe::child_env(&mut command, &bin);
 
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
@@ -149,7 +149,7 @@ pub async fn init(
     }
     command.arg("stdio");
 
-    let mut child = command
+    command
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
         // **Trust is a per-child decision and this is it.** grok gates the
@@ -168,8 +168,8 @@ pub async fn init(
         .env("GROK_FOLDER_TRUST", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start grok")?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
@@ -266,6 +266,8 @@ pub async fn init(
         mcp: None,
         id: session_id.to_string(),
         child,
+        #[cfg(windows)]
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Grok(session),
         harness: Grok,
         model: model.map(|m| m.id.clone()).unwrap_or_default(),

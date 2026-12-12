@@ -12,6 +12,14 @@ fn main() {
 
 #[tokio::main]
 async fn run() {
+    #[cfg(windows)]
+    if let Some(result) = ade_lib::desktop_service::handle_command().await {
+        if let Err(error) = result {
+            eprintln!("carbon: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--mcp-bridge") {
         let result = match std::env::args().nth(2) {
             Some(url) => ade_lib::mcp::bridge::run(&url).await,

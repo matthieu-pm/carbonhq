@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { relativePath } from "@/lib/paths";
 import {
   PanelLeft,
   PanelLeftClose,
@@ -112,9 +113,7 @@ export default function FilesView({
     (path: string) => openInFiles(sessionId, `${cwd}/${path}`),
     [sessionId, cwd],
   );
-  const selected = activePath?.startsWith(`${cwd}/`)
-    ? activePath.slice(cwd.length + 1)
-    : null;
+  const selected = activePath ? relativePath(activePath, cwd) : null;
 
   // The agent's writes are why an open file goes stale, and a turn ending is
   // when it has finished making them. The watcher covers everything between.

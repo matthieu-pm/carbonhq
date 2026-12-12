@@ -1,6 +1,6 @@
 //! A browser recording on disk: the page's JPEG frames streamed into a
 //! Photo-JPEG QuickTime file, then handed to macOS's own `avconvert` for an
-//! H.264 MP4 anything can play — or, on Linux, where no `avconvert` exists,
+//! H.264 MP4 anything can play — or, on Windows and Linux, where no `avconvert` exists,
 //! to `ffmpeg`.
 //!
 //! Hand-muxed rather than encoded here, because the frames arrive already
@@ -64,7 +64,7 @@ impl Recorder {
         // Refused before anything is filmed: a recording that cannot be
         // converted is one the agent would only find out about at the end.
         if !cfg!(target_os = "macos") && ffmpeg().is_none() {
-            return Err("recording needs ffmpeg on this server; run `carbon setup` and pick it".into());
+            return Err("recording needs ffmpeg; install ffmpeg or run `carbon setup` and pick it".into());
         }
         std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         let mov = dir.join(format!("{stem}.mov"));
@@ -130,7 +130,14 @@ fn slug(name: &str) -> String {
         }
     }
     out.truncate(60);
-    out.trim_end_matches('-').to_string()
+    let out = out.trim_end_matches('-').to_string();
+    #[cfg(windows)]
+    if matches!(out.as_str(), "con" | "prn" | "aux" | "nul")
+        || out.strip_prefix("com").or_else(|| out.strip_prefix("lpt"))
+            .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")) {
+        return format!("recording-{out}");
+    }
+    out
 }
 
 /// `<stem>.mp4` in `dir`, or `<stem>-2.mp4` and upward where that is taken:
@@ -175,6 +182,11 @@ fn convert(mov: &Path, mp4: &Path) -> Result<(), String> {
 }
 
 fn run(name: &str, mut command: std::process::Command) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     let out = command.output().map_err(|e| format!("could not run {name}: {e}"))?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr);
@@ -189,10 +201,30 @@ fn run(name: &str, mut command: std::process::Command) -> Result<(), String> {
 /// by systemd has a short `PATH`.
 fn ffmpeg() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain(["/usr/bin", "/usr/local/bin"].map(PathBuf::from))
-        .map(|dir| dir.join("ffmpeg"))
-        .find(|p| p.is_file())
+    let mut directories = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(exe) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+            directories.push(exe);
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            directories.push(local.join("Microsoft/WinGet/Links"));
+            // WinGet's portable FFmpeg package may not have a PATH alias until the next login.
+            if let Ok(packages) = std::fs::read_dir(local.join("Microsoft/WinGet/Packages")) {
+                for package in packages.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Gyan.FFmpeg")) {
+                    if let Ok(roots) = std::fs::read_dir(package.path()) {
+                        directories.extend(roots.flatten().map(|root| root.path().join("bin")));
+                    }
+                }
+            }
+        }
+    }
+    directories.extend(std::env::split_paths(&path));
+    #[cfg(unix)]
+    directories.extend(["/usr/bin", "/usr/local/bin"].map(PathBuf::from));
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    directories.into_iter().map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
 /// The writer thread: frames go straight into `mdat` as they arrive, and the

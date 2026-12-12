@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { IS_WINDOWS } from "./platform";
 
 const calls: { cmd: string; args: unknown }[] = [];
 vi.mock("@tauri-apps/api/core", () => ({
@@ -32,7 +33,41 @@ describe("paths", () => {
   });
 
   it("keeps a token out of a remote file's URL", () => {
-    expect(fileSrc("carbon://vps1/x/a.png")).toBe("carbonserver://localhost/?server=vps1&path=%2Fx%2Fa.png");
+    const base = IS_WINDOWS ? "http://carbonserver.localhost/" : "carbonserver://localhost/";
+    expect(fileSrc("carbon://vps1/x/a.png")).toBe(`${base}?server=vps1&path=%2Fx%2Fa.png`);
+  });
+
+  it.each([
+    String.raw`C:\Users\Matthieu\My project\a#1%.png`,
+    "d:/work/été/a.ts",
+    String.raw`\\nas\shared files\project\a.ts`,
+    String.raw`\\?\C:\very long path\a.ts`,
+    String.raw`\\?\UNC\nas\share\a.ts`,
+    "//nas/share/project/a.ts",
+  ])("round-trips the owning Windows machine's path: %s", (path) => {
+    const key = qualify(path, "windows");
+    expect(key).not.toBe(path);
+    expect(splitPath(key)).toEqual({ server: "windows", path });
+    expect(displayPath(key)).toBe(path);
+    expect(qualify(key, "another")).toBe(key);
+    expect(qualify(path, "local")).toBe(path);
+    const url = new URL(fileSrc(key));
+    expect(url.searchParams.get("server")).toBe("windows");
+    expect(url.searchParams.get("path")).toBe(path);
+    expect(url.searchParams.has("token")).toBe(false);
+  });
+
+  it("keeps POSIX percent names and drive-like directories verbatim", () => {
+    for (const path of ["/C:/work/a.ts", "/tmp/a%20b#1.ts", "/C%3A%5Cwork", "/%5C%5Cnas"]) {
+      expect(splitPath(qualify(path, "mac"))).toEqual({ server: "mac", path });
+    }
+    expect(qualify("C:relative", "windows")).toBe("C:relative");
+  });
+
+  it("keeps raw relative filenames appended by file pickers", () => {
+    const cwd = String.raw`C:\work\100% complete`;
+    const path = `${qualify(cwd, "win")}/src/100%.ts`;
+    expect(splitPath(path)).toEqual({ server: "win", path: `${cwd}/src/100%.ts` });
   });
 });
 
@@ -67,6 +102,18 @@ describe("invoke", () => {
     expect(serverOfSession("s1")).toBe("vps1");
     await invoke("interrupt_session", { sessionId: "s1" });
     expect((calls[1].args as { server: string }).server).toBe("vps1");
+  });
+
+  it("sends native Windows paths to their server without rewriting separators", async () => {
+    const cwd = String.raw`C:\Users\me\My project`;
+    const attachment = String.raw`\\nas\share\picture #1.png`;
+    await invoke("send_msg", {
+      sessionId: "windows-session", cwd: qualify(cwd, "win"), attachmentPaths: [qualify(attachment, "win")],
+    });
+    expect(calls[0].args).toEqual({
+      server: "win", cmd: "send_msg", args: { sessionId: "windows-session", cwd, attachmentPaths: [attachment] },
+    });
+    expect(serverOfSession("windows-session")).toBe("win");
   });
 
   it("sends pasted Carbon URLs verbatim to the terminal's session server", async () => {

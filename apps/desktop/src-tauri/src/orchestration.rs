@@ -7,14 +7,14 @@
 //! itself goes through [`SessionManager::send_msg`], the same function the
 //! composer reaches, so a session created here is not a second kind of session.
 //!
-//! Newline-delimited JSON over a unix socket at `~/.carbon/carbon.sock` — or
-//! `carbon-dev.sock` for a dev build, see [`socket_path`] — one
-//! request per connection. Nothing on the network can reach it at all, and
-//! access control is the containing directory's `0700` — see
-//! [`serve`](serve) for why the socket's own mode cannot be the boundary.
+//! Newline-delimited JSON over a local Unix socket or a user-restricted Windows
+//! named pipe, one request per connection. The transport establishes access
+//! control before accepting a request.
 
 #[path = "orchestration/discovery.rs"]
 mod discovery;
+#[path = "orchestration/local.rs"]
+mod local;
 #[path = "orchestration/receipts.rs"]
 pub(crate) mod receipts;
 #[path = "orchestration/inbox.rs"]
@@ -43,7 +43,6 @@ use carbon_proto::{
 use std::path::Path;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
 };
 
 /// Emitted when a session is created by something other than the composer, so
@@ -107,7 +106,7 @@ const MAX_DEPTH: usize = 2;
 /// its own directory takes no channel from the app's.
 pub fn socket_path() -> Option<std::path::PathBuf> {
     if let Some(home) = store::home_override() {
-        return Some(home.join(carbon_proto::SOCKET_NAME));
+        return carbon_proto::endpoint_in(&home, carbon_proto::SOCKET_NAME);
     }
     carbon_proto::socket_path(crate::is_dev())
 }
@@ -130,50 +129,10 @@ pub fn child_endpoint() -> Option<String> {
 pub async fn serve(app: Sink) -> Result<()> {
     let path = socket_path().context("could not resolve the socket path")?;
 
-    // Creates `~/.carbon` and narrows it to `0700`, which is what actually
-    // guards this socket. `bind` applies the process umask, so under a
-    // permissive one the socket lands world-writable and stays that way until
-    // `restrict` runs a moment later — a window another local account can
-    // connect through and reach session creation unauthenticated. Measured:
-    // umask 022 gives 0755, umask 000 gives 0777.
-    //
-    // A directory cannot have that window. Connecting needs search permission
-    // on every directory in the path, so `0700` there settles it before the
-    // socket exists at all. The chmod below stays as a second line rather than
-    // the only one.
-    let dir = store::get_home_app_dir().await?;
+    store::get_home_app_dir().await?;
 
-    // That narrowing is best-effort — the app has to start whether or not it
-    // lands — so this checks rather than assumes. A directory that stayed
-    // group- or world-reachable leaves the racy chmod as the socket's only
-    // guard, and binding anyway would be serving session creation to every
-    // account on the machine.
-    //
-    // Refusing costs orchestration and nothing else, which is the bargain this
-    // whole module already makes: the caller logs and drops the error, and the
-    // app carries on without a side channel.
-    let mode = owner_bits(&dir).await?;
-    if mode & 0o077 != 0 {
-        bail!(
-            "{} is mode {mode:04o}; refusing to serve a socket that other accounts can reach. \
-             Run `chmod 700 {}` and restart.",
-            dir.display(),
-            dir.display()
-        );
-    }
-
-    // A socket file outlives the process that made it — a crash or a SIGKILL
-    // leaves one behind, and binding onto it fails with "address in use". The
-    // file is not a lock and holds nothing, so removing it is safe *because
-    // this path names one build*: unlinking can only ever take the channel from
-    // another copy of the same build, never from the release app a dev one is
-    // running beside.
-    tokio::fs::remove_file(&path).await.ok();
-
-    let listener =
-        UnixListener::bind(&path).with_context(|| format!("could not bind {}", path.display()))?;
-
-    restrict(&path)?;
+    let mut listener = local::Listener::bind(&path).await
+        .with_context(|| format!("could not bind {}", path.display()))?;
 
     tasks::start(app.clone()).await?;
     inbox::start(app.clone()).await?;
@@ -181,7 +140,7 @@ pub async fn serve(app: Sink) -> Result<()> {
     collect::start(app.clone());
 
     loop {
-        let (stream, _) = match listener.accept().await {
+        let stream = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(e) => {
                 eprintln!("[orchestration accept err] {e}");
@@ -204,27 +163,6 @@ pub(crate) async fn recover_startup(app: &Sink) {
     if let Err(error) = inbox::recover_startup().await { eprintln!("[inbox recovery err] {error:#}"); }
     if let Err(error) = tasks::recover_startup(app).await { eprintln!("[task recovery err] {error:#}"); }
     if let Err(error) = receipts::recover_startup().await { eprintln!("[receipt recovery err] {error:#}"); }
-}
-
-/// The permission bits on a directory, for the check above.
-async fn owner_bits(path: &Path) -> Result<u32> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let meta = tokio::fs::metadata(path)
-        .await
-        .with_context(|| format!("could not read {}", path.display()))?;
-
-    Ok(meta.permissions().mode() & 0o777)
-}
-
-/// `0600` on the socket itself. Defence in depth behind the `0700` directory,
-/// which is the boundary that holds from before the socket exists — this one
-/// cannot, because `bind` has already applied the umask by the time it runs.
-fn restrict(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .context("could not restrict the socket")
 }
 
 /// Which side is behind decides the cure, so the line names one command rather
@@ -260,18 +198,30 @@ fn refusal(line: &str) -> Option<String> {
 
 /// Reads one request, answers it, closes. A connection carries one command so
 /// that a client crashing mid-line costs nothing but itself.
-async fn handle(stream: UnixStream, app: &Sink) -> Result<()> {
-    crate::peer::with_caller(crate::peer::peer_pid(&stream), handle_from(stream, app)).await
+async fn handle(stream: local::Stream, app: &Sink) -> Result<()> {
+    #[cfg(unix)]
+    { crate::peer::with_caller(crate::peer::peer_pid(&stream), handle_from(stream, app)).await }
+    #[cfg(windows)]
+    {
+        let process = carbon_proto::windows::client_process(&stream)
+            .context("could not verify the named pipe client")?;
+        crate::peer::with_process(process, handle_from(stream, app)).await
+    }
 }
 
-async fn handle_from(stream: UnixStream, app: &Sink) -> Result<()> {
-    let (read_half, mut write_half) = stream.into_split();
+async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
+    let (read_half, mut write_half) = tokio::io::split(stream);
 
     let mut line = String::new();
     BufReader::new(read_half.take(MAX_LINE))
         .read_line(&mut line)
         .await
         .context("could not read the request")?;
+
+    #[cfg(all(windows, any(feature = "serve", feature = "desktop")))]
+    if line == carbon_proto::windows::STOP_SERVER {
+        crate::serve::shut_down(0).await;
+    }
 
     let response = match refusal(&line) {
         Some(error) => Response::error(error),
@@ -1050,7 +1000,7 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
                 .flatten()))
         }
         "close_session" => {
-            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             if let Some(id) = args["sessionId"].as_str() {
                 crate::cef::close_session(id);
             }
@@ -1339,7 +1289,7 @@ async fn browse(request: carbon_proto::BrowserRequest, frame: bool) -> Result<Re
         Ok((output, data)) => Response::Browser { output, data },
         Err(message) => Response::error(message),
     };
-    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
     if !crate::is_server() {
         return Ok(answered(
             crate::cef::automation::run(&request.session_id, request.action, frame).await,

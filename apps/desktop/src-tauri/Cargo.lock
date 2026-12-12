@@ -685,6 +685,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "block2",
+ "bzip2",
  "carbon-proto",
  "cef",
  "chrono",
@@ -701,6 +702,7 @@ dependencies = [
  "http-range",
  "hyper",
  "hyper-util",
+ "iana-time-zone",
  "image",
  "libc",
  "notify",
@@ -726,6 +728,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2 0.11.1",
  "shell-words",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -740,6 +743,9 @@ dependencies = [
  "transcribe-cpp",
  "ts-rs",
  "uuid",
+ "windows",
+ "windows-registry",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip 9.0.5",
  "zstd",
@@ -751,6 +757,8 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

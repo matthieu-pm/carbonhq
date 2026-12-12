@@ -14,6 +14,7 @@ import { IS_MAC } from "@/lib/platform";
 /// handlers, and cleared in its bubble phase, after them: a handler going
 /// async reads it before its first `await`, since past that it sees none.
 
+
 let pending = false;
 
 /// Spread onto a control whose click moves the Atoms page somewhere.

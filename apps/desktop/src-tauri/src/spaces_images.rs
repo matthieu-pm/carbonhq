@@ -4,7 +4,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     io::{self, BufRead, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::SystemTime,
@@ -151,7 +150,7 @@ fn tool_outputs(log: &Path, attachments: &Path) -> io::Result<Vec<ToolImage>> {
     };
     let meta = file.metadata()?;
     let stamp = meta.modified()?;
-    let inode = (meta.dev(), meta.ino());
+    let inode = crate::store::file_identity(&file)?;
     let empty = || CachedOutputs {
         inode,
         modified: stamp,
@@ -217,7 +216,7 @@ fn codex_outputs(
     archived: &Path,
     captured: &HashSet<std::ffi::OsString>,
 ) -> io::Result<Vec<PathBuf>> {
-    if let Some(source) = source.filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
+    if let Some(source) = source.filter(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !crate::store::is_link(&m)))
     {
         for entry in files(source)? {
             let name = entry.file_name();
@@ -233,11 +232,15 @@ fn codex_outputs(
             if !target.exists() {
                 fs::create_dir_all(archived)?;
                 let tmp = archived.join(format!("{}.part", uuid::Uuid::new_v4()));
-                let copy = fs::copy(entry.path(), &tmp).and_then(|_| {
-                    let modified = entry.metadata()?.modified()?;
-                    fs::File::open(&tmp)?.set_modified(modified)?;
+                let mut source = crate::store::open_regular_nofollow(&entry.path())?;
+                let modified = source.metadata()?.modified()?;
+                let mut output = crate::store::create_private_file(&tmp)?;
+                let copy = (|| {
+                    io::copy(&mut source, &mut output)?;
+                    output.set_modified(modified)?;
+                    drop(output);
                     fs::rename(&tmp, &target)
-                });
+                })();
                 if let Err(error) = copy {
                     let _ = fs::remove_file(tmp);
                     return Err(error);
@@ -339,12 +342,9 @@ pub(crate) async fn capture_codex_output(
 
 /// Check and copy from one file handle, even if the agent moves the output during capture.
 fn copy_generated_image(source: &Path, dest: &Path, mime: &str) -> io::Result<()> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    use std::io::Read;
 
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(source)?;
+    let mut file = crate::store::open_regular_nofollow(source)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("Expected a generated image file."));
     }
@@ -626,6 +626,7 @@ mod tests {
         fs::write(&log, format!("{}\n", events[0])).unwrap();
         let list = || session_images(&home, Some(&home.join("codex")), index.clone());
         assert_eq!(list().images.len(), 1);
+        let before_append = OUTPUTS.lock().unwrap()[&log].inode;
         use std::io::Write;
         writeln!(
             fs::OpenOptions::new().append(true).open(&log).unwrap(),
@@ -639,6 +640,8 @@ mod tests {
         )
         .unwrap();
         let listing = list();
+        let after_append = OUTPUTS.lock().unwrap()[&log].inode;
+        assert_eq!(before_append, after_append, "appending invalidated the log cache");
         assert_eq!(listing.unavailable, 0);
         assert_eq!(listing.images.len(), 2);
         assert!(listing
@@ -823,14 +826,21 @@ mod tests {
         let source = root.join("codex/generated_images/thread");
         let archive = root.join("carbon/attachments/session/generated");
         fs::create_dir_all(&source).unwrap();
-        fs::write(source.join("call_poster.png"), b"poster").unwrap();
+        let poster = source.join("call_poster.png");
+        fs::write(&poster, b"poster").unwrap();
+        let timestamp = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        fs::File::options().write(true).open(&poster).unwrap().set_modified(timestamp).unwrap();
         fs::write(root.join("photo.png"), b"reference").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("photo.png"), source.join("linked.png")).unwrap();
         assert_eq!(
             codex_outputs(Some(&source), &archive, &HashSet::new()).unwrap(),
             vec![archive.join("call_poster.png")]
         );
         fs::remove_dir_all(&source).unwrap();
+        let archived = archive.join("call_poster.png");
+        assert_eq!(fs::read(&archived).unwrap(), b"poster");
+        assert_eq!(fs::metadata(&archived).unwrap().modified().unwrap(), timestamp);
         assert_eq!(
             codex_outputs(Some(&source), &archive, &HashSet::new()).unwrap(),
             vec![archive.join("call_poster.png")]

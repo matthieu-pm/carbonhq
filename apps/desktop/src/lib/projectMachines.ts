@@ -1,4 +1,5 @@
 import { basename } from "@/lib/format";
+import { isWindowsPath } from "@/lib/paths";
 import { projectFolders } from "@/lib/projectFolders";
 import { displayPath, LOCAL, qualify, serverOfPath } from "@/lib/transport";
 import type { Project } from "@/types/events";
@@ -85,30 +86,40 @@ export function groupProjects(
   return projects.flatMap((p) => result.get(p.path) ?? []);
 }
 
-function parts(path: string) {
-  return displayPath(path).replaceAll("\\", "/").split("/").filter(Boolean);
+/// Keep the drive or UNC share outside the segments that ".." can remove.
+function folderParts(key: string) {
+  const path = displayPath(key);
+  if (!isWindowsPath(path)) return { volume: "", parts: path.split("/").filter(Boolean) };
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  if (!path.startsWith("\\\\")) return { volume: parts.shift()!, parts };
+  const extended = parts[0] === "?" || parts[0] === ".";
+  const count = extended && parts[1]?.toUpperCase() === "UNC" ? 4 : 2;
+  if (parts.length < count) throw Error("Use a complete network share path.");
+  return { volume: "\\\\" + parts.splice(0, count).join("\\"), parts };
 }
 
 export function relativeFolder(root: string, folder: string) {
-  const from = parts(root);
-  const to = parts(folder);
-  if (/^[A-Za-z]:$/.test(from[0]) && from[0] !== to[0]) throw Error("Use folders on the same drive.");
+  const from = folderParts(root);
+  const to = folderParts(folder);
+  if (from.volume.toLowerCase() !== to.volume.toLowerCase()) throw Error("Use folders on the same drive or share.");
+  const compare = (part: string) => from.volume ? part.toLowerCase() : part;
   let common = 0;
-  while (common < from.length && from[common] === to[common]) common++;
-  return [...from.slice(common).map(() => ".."), ...to.slice(common)].join("/") || ".";
+  while (common < from.parts.length && common < to.parts.length &&
+    compare(from.parts[common]) === compare(to.parts[common])) common++;
+  return [...from.parts.slice(common).map(() => ".."), ...to.parts.slice(common)].join("/") || ".";
 }
 
 export function resolveFolder(root: string, relative: string) {
-  const path = parts(root);
-  const windows = /^[A-Za-z]:$/.test(path[0]);
+  const { volume, parts } = folderParts(root);
   for (const part of relative.replaceAll("\\", "/").split("/")) {
     if (!part || part === ".") continue;
     if (part === "..") {
-      if (path.length <= Number(windows)) throw Error(`Cannot resolve ${relative} from ${displayPath(root)}.`);
-      path.pop();
-    } else path.push(part);
+      if (!parts.length) throw Error(`Cannot resolve ${relative} from ${displayPath(root)}.`);
+      parts.pop();
+    } else parts.push(part);
   }
-  return windows ? path.join("\\") : qualify("/" + path.join("/"), serverOfPath(root));
+  const path = volume ? volume + "\\" + parts.join("\\") : "/" + parts.join("/");
+  return qualify(path, serverOfPath(root));
 }
 
 /// Translate one edit against the original roots, including a change of primary.

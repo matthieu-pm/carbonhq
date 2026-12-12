@@ -10,7 +10,7 @@ import {
   registryHolder,
   sameMods,
 } from "@/lib/digitChords";
-import { IS_MAC } from "@/lib/platform";
+import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import type { ShortcutId } from "@/lib/shortcuts";
 
 type HotkeyOptions = {
@@ -115,6 +115,7 @@ export function useHotkey(
   useEffect(() => {
     if (!enabled || !key) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (IS_WINDOWS && (e.isComposing || e.metaKey || e.getModifierState("AltGraph"))) return;
       // Before matching, so a suspended chord is left to the page entirely.
       if (suspended && !heardOnPage(id, page)) return;
       // `code` is only consulted for an Option chord, and only for a letter.
@@ -172,6 +173,7 @@ export function useDigitHotkey(
     // Capture on `window`, ahead of every `useHotkey`: those take ⌃ as ⌘, so a
     // row on ⌃ would otherwise fire beside whatever ⌘ chord shares its digit.
     const onKeyDown = (e: KeyboardEvent) => {
+      if (IS_WINDOWS && (e.isComposing || e.metaKey || e.getModifierState("AltGraph"))) return;
       // A full-window page's own strip answers under it, as `useHotkey`'s `page` does.
       if (suspended && !page) return;
       const slot = digitSlot(e.code);

@@ -323,7 +323,7 @@ pub fn local_server() -> Option<ServerInfo> {
 /// Where this Mac's server is listening and its token, both read again each
 /// connect since a restart may pick a new port — and whether it runs a binary
 /// older than this one's, per the stamp it wrote under the port.
-async fn local_address() -> Result<(String, String, bool), String> {
+pub(crate) async fn local_address() -> Result<(String, String, bool), String> {
     let home = store::get_home_app_dir().await.map_err(|e| e.to_string())?;
     let port_file = tokio::fs::read_to_string(home.join(crate::serve::PORT_FILE)).await.unwrap_or_default();
     let mut lines = port_file.lines();
@@ -381,7 +381,7 @@ pub async fn start(sink: Sink) {
         let mut list = conns();
         let this_mac = Saved {
             id: LOCAL.into(),
-            name: if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }.into(),
+            name: if cfg!(windows) { "This PC" } else if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }.into(),
             url: String::new(),
             ssh: None,
             off: false,
@@ -418,7 +418,7 @@ async fn admit(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
 /// This Mac's own server, which may call back into the app: browser steps go
 /// to the app's Chromium where this build has one.
 async fn admit_as_host(url: &str, token: &str) -> Result<(Socket, Welcome), String> {
-    let browser = cfg!(all(feature = "cef", any(target_os = "macos", target_os = "linux")));
+    let browser = cfg!(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)));
     admit_with(url, json!({ "v": PROTOCOL, "figmaCredentials": true, "token": token, "host": { "browser": browser } })).await
 }
 
@@ -902,9 +902,16 @@ pub async fn survey_server(line: String) -> Result<ssh::Survey, ssh::Failure> {
 /// output streams as `server_installing`, keyed by the line, so a dialog
 /// closed meanwhile simply stops listening.
 #[cfg_attr(feature = "desktop", tauri::command)]
-pub async fn install_on_server(line: String, picks: Vec<String>) -> Result<(), ssh::Failure> {
+pub async fn install_on_server(app: tauri::AppHandle, line: String, picks: Vec<String>) -> Result<(), ssh::Failure> {
     let target = ssh::parse(&line).map_err(|message| ssh::Failure { message, fix: None, permanent: true })?;
-    ssh::install(&target, &picks, |text| {
+    use tauri_plugin_dialog::DialogExt;
+    let select_setup = || {
+        app.dialog().file()
+            .set_title(format!("Choose a trusted Carbon installer to run on {}", target.host()))
+            .add_filter("Carbon Windows installer", &["exe"])
+            .blocking_pick_file()?.into_path().ok()
+    };
+    ssh::install(&target, &picks, select_setup, |text| {
         if let Some(sink) = SINK.get() {
             let _ = sink.emit("server_installing", json!({ "line": line, "text": text }));
         }
@@ -1067,13 +1074,21 @@ pub async fn run_server_login(
     run_on_server(&server, &command).await
 }
 
-/// Sign `gh` in, on this Mac (`None`) or on a server, in Terminal the way
-/// [`run_server_login`] signs in an agent. Takes no command: `gh` is not a
-/// harness, and the line is fixed here.
+/// Run the fixed GitHub login flow locally or on the selected server.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn run_gh_login(server: Option<String>) -> Result<(), String> {
     match server {
         Some(server) => run_on_server(&server, GH_LOGIN).await,
+        #[cfg(windows)]
+        None => {
+            // The desktop may predate the GitHub CLI installer's PATH change.
+            crate::binpath::forget_gh();
+            let bin = crate::binpath::gh().await.ok_or(crate::github::NO_CLI)?;
+            let args = GH_LOGIN.split_ascii_whitespace().skip(1).collect::<Vec<_>>();
+            let line = crate::apps::terminal_line(&bin, &args);
+            crate::apps::run_in_terminal(&line, "").await
+        }
+        #[cfg(not(windows))]
         None => crate::apps::run_in_terminal(GH_LOGIN, "").await,
     }
 }
@@ -1440,6 +1455,8 @@ pub async fn studio_request(request: tauri::http::Request<Vec<u8>>) -> tauri::ht
     use tauri::http::{header, Response, StatusCode};
     let empty = |status: StatusCode| Response::builder().status(status).body(Vec::new()).unwrap_or_default();
     let host = request.uri().host().unwrap_or_default().to_string();
+    #[cfg(windows)]
+    let Some(host) = host.strip_suffix(".localhost") else { return empty(StatusCode::NOT_FOUND) };
     let Some((server, video)) = host.split_once("--") else { return empty(StatusCode::NOT_FOUND) };
     // The preview's shadow DOM samples this image for both its static and animated logo.
     let path = request.uri().path();

@@ -118,6 +118,7 @@ const toolSlots: { label: string; items: ToolItem[] }[] = [
   { label: "Text", items: [{ tool: "Text", label: "Text", key: "T", Icon: Type }] },
   { label: "Ask", items: [{ tool: "Ask", label: "Ask", key: "C", Icon: SquareDashedMousePointer }] },
 ];
+
 /** A shortcut as key caps, written the way the menus show it: "⌥⌘G" draws ⌥, ⌘ and G. */
 export function Shortcut({ keys }: { keys: string }) {
   return shortcutCaps(keys).map((k, i) => <Kbd key={i}>{k}</Kbd>);

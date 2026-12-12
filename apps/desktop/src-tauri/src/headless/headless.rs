@@ -6,7 +6,8 @@
 //! **The pipe, never a debugging port.** A port on localhost is open to every
 //! account on the machine and a VPS is often shared, while DevTools reads
 //! files and cookies and drives the page. `--remote-debugging-pipe` is fd 3
-//! in and fd 4 out, NUL-delimited JSON, and only this process holds the ends.
+//! in and fd 4 out on Unix, and an inherited HANDLE pair on Windows. The
+//! messages are NUL-delimited JSON, and only this process holds the ends.
 //!
 //! **Every tab arrives through `Target.attachedToTarget`.** Auto-attach is on
 //! at the browser level with `flatten`, so one pipe carries every page under
@@ -26,14 +27,25 @@ mod download;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
 use tokio::sync::oneshot;
+
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
+#[cfg(windows)]
+use platform::{spawn_chromium, Child};
+#[cfg(unix)]
+type Child = tokio::process::Child;
 
 /// One tab as `automation.rs` reads it.
 pub struct TabInfo {
@@ -62,7 +74,7 @@ struct Chrome {
     /// next one's tabs.
     generation: u64,
     out: mpsc::Sender<Vec<u8>>,
-    _child: tokio::process::Child,
+    _child: Child,
     /// Last driven, for the discard.
     seen: Instant,
     /// Tabs asked for and not yet attached, oldest first: an attach with no
@@ -477,7 +489,10 @@ async fn chrome_for(session: &str) -> Result<(), String> {
     // and dropped, once and for the life of the process, where Chromium says
     // it cannot. Without it a renderer exploit runs as this server's user,
     // which is what the agent's own shell already is.
+    #[cfg(unix)]
     let root = unsafe { libc::geteuid() } == 0;
+    #[cfg(windows)]
+    let root = false;
     let sandboxed = !root && !NO_SANDBOX.load(Ordering::Relaxed);
     match launch(session, &exe, sandboxed).await {
         Err(e) if sandboxed && e.contains("No usable sandbox") => {
@@ -492,59 +507,7 @@ async fn chrome_for(session: &str) -> Result<(), String> {
 async fn launch(session: &str, exe: &Path, sandboxed: bool) -> Result<(), String> {
     let profile = browser_dir().join(if session == CANVAS_PROFILE.as_str() { "canvas-renderer" } else { session });
     std::fs::create_dir_all(&profile).map_err(|e| format!("could not create {}: {e}", profile.display()))?;
-    let (to_chrome, chrome_reads) = {
-        let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
-        (w, r)
-    };
-    let (chrome_writes, from_chrome) = {
-        let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
-        (w, r)
-    };
-    let (read_fd, write_fd) = (chrome_reads.as_raw_fd(), chrome_writes.as_raw_fd());
-    let mut command = tokio::process::Command::new(exe);
-    command
-        .arg("--remote-debugging-pipe")
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .args([WINDOW, "--no-first-run", "--no-default-browser-check", "--mute-audio"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if !sandboxed {
-        command.arg("--no-sandbox");
-    }
-    // fd 3 is what Chromium reads, fd 4 what it writes. Copied clear of 3 and
-    // 4 first, since either end may already sit on one of them; the copies
-    // are close-on-exec and the dup2'd pair is not.
-    unsafe {
-        command.pre_exec(move || {
-            let r = libc::fcntl(read_fd, libc::F_DUPFD_CLOEXEC, 10);
-            let w = libc::fcntl(write_fd, libc::F_DUPFD_CLOEXEC, 10);
-            if r < 0 || w < 0 || libc::dup2(r, 3) < 0 || libc::dup2(w, 4) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = command.spawn().map_err(|e| format!("could not start Chromium: {e}"))?;
-    drop((chrome_reads, chrome_writes));
-
-    let stderr = Arc::new(Mutex::new(String::new()));
-    if let Some(mut pipe) = child.stderr.take() {
-        let stderr = stderr.clone();
-        tokio::spawn(async move {
-            let mut chunk = [0u8; 2048];
-            while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
-                let mut said = stderr.lock().unwrap();
-                said.push_str(&String::from_utf8_lossy(&chunk[..n]));
-                if said.len() > 16384 {
-                    let cut = said.len() - 8192;
-                    let cut = (cut..said.len()).find(|&i| said.is_char_boundary(i)).unwrap_or(0);
-                    said.drain(..cut);
-                }
-            }
-        });
-    }
+    let (child, to_chrome, from_chrome, stderr) = spawn_chromium(exe, &profile, sandboxed)?;
 
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     let (out, outgoing) = mpsc::channel::<Vec<u8>>();
@@ -617,6 +580,64 @@ async fn launch(session: &str, exe: &Path, sandboxed: bool) -> Result<(), String
         return Err(format!("Chromium did not start: {why}"));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn spawn_chromium(exe: &Path, profile: &Path, sandboxed: bool) -> Result<(Child, std::io::PipeWriter, std::io::PipeReader, Arc<Mutex<String>>), String> {
+    let (to_chrome, chrome_reads) = {
+        let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
+        (w, r)
+    };
+    let (chrome_writes, from_chrome) = {
+        let (r, w) = std::io::pipe().map_err(|e| e.to_string())?;
+        (w, r)
+    };
+    let (read_fd, write_fd) = (chrome_reads.as_raw_fd(), chrome_writes.as_raw_fd());
+    let mut command = tokio::process::Command::new(exe);
+    command
+        .arg("--remote-debugging-pipe")
+        .arg({ let mut arg = std::ffi::OsString::from("--user-data-dir="); arg.push(profile); arg })
+        .args([WINDOW, "--no-first-run", "--no-default-browser-check", "--mute-audio"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if !sandboxed {
+        command.arg("--no-sandbox");
+    }
+    // fd 3 is what Chromium reads, fd 4 what it writes. Copied clear of 3 and
+    // 4 first, since either end may already sit on one of them; the copies
+    // are close-on-exec and the dup2'd pair is not.
+    unsafe {
+        command.pre_exec(move || {
+            let r = libc::fcntl(read_fd, libc::F_DUPFD_CLOEXEC, 10);
+            let w = libc::fcntl(write_fd, libc::F_DUPFD_CLOEXEC, 10);
+            if r < 0 || w < 0 || libc::dup2(r, 3) < 0 || libc::dup2(w, 4) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().map_err(|e| format!("could not start Chromium: {e}"))?;
+    drop((chrome_reads, chrome_writes));
+
+    let stderr = Arc::new(Mutex::new(String::new()));
+    if let Some(mut pipe) = child.stderr.take() {
+        let stderr = stderr.clone();
+        tokio::spawn(async move {
+            let mut chunk = [0u8; 2048];
+            while let Ok(n @ 1..) = pipe.read(&mut chunk).await {
+                let mut said = stderr.lock().unwrap();
+                said.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                if said.len() > 16384 {
+                    let cut = said.len() - 8192;
+                    let cut = (cut..said.len()).find(|&i| said.is_char_boundary(i)).unwrap_or(0);
+                    said.drain(..cut);
+                }
+            }
+        });
+    }
+    Ok((child, to_chrome, from_chrome, stderr))
 }
 
 /// The reader reached the end of the pipe: Chromium exited. Its tabs are kept

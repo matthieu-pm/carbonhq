@@ -266,6 +266,7 @@ pub async fn run_desktop() -> Result<()> {
     tokio::spawn(crate::remote_access::start(sink.clone()));
 
     // launchd, and Quit and stop sessions in dev, stop the server with SIGTERM.
+    #[cfg(unix)]
     tokio::spawn(async {
         use tokio::signal::unix::{signal, SignalKind};
         let (Ok(mut term), Ok(mut int)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else {
@@ -416,7 +417,7 @@ fn restart_now() {
 /// whatever is left is killed off the process table, walked *before* the
 /// agents went, so their reparented children are still named — and never off
 /// the session map alone, whose locks a stuck send can hold forever.
-async fn shut_down(code: i32) -> ! {
+pub(crate) async fn shut_down(code: i32) -> ! {
     crate::session::hold_sends();
     #[cfg(feature = "desktop")]
     crate::remote_access::stop_on_exit();
@@ -429,12 +430,18 @@ async fn shut_down(code: i32) -> ! {
     // ponytail: a pid that exited in those 3s could be reused; a process
     // group per agent would make this one signal.
     for pid in tree.into_iter().filter(|&p| p != me) {
+        #[cfg(unix)]
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        #[cfg(windows)]
+        crate::local_servers::kill_pid(pid);
     }
     // `_exit`, not `process::exit`: once a phone's dictation has loaded a
     // model, ggml-metal's atexit handler aborts (lib.rs's `RunEvent::Exit`
     // says how), which would end every stop and restart as 134, not `code`.
+    #[cfg(unix)]
     unsafe { libc::_exit(code) }
+    #[cfg(windows)]
+    std::process::exit(code)
 }
 
 /// Removes the browser profiles of deleted and settled sessions, the backlog
@@ -456,7 +463,7 @@ async fn sweep_browser_profiles() {
     // session made or unsettled meanwhile would lose a profile it just opened.
     // Only the renames are waited on; the removals run on.
     let _ = tokio::task::spawn_blocking(move || {
-        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
+        #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
         if std::env::var_os("CARBON_HOME").is_none() {
             crate::cef::automation::sweep_profiles(&live);
         }
@@ -481,10 +488,11 @@ async fn start_core(sink: Sink) -> Result<PathBuf> {
         .write(true)
         .open(home.join("serve.lock"))
         .context("could not open serve.lock")?;
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if held.try_lock().is_err() {
         anyhow::bail!("a Carbon server is already running on {}", home.display());
     }
     std::mem::forget(held);
+    #[cfg(unix)]
     for name in [carbon_proto::SOCKET_NAME, carbon_proto::SOCKET_NAME_DEV] {
         let socket = home.join(name);
         if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
@@ -1313,6 +1321,14 @@ async fn connection(
                 continue;
             }
         };
+        #[cfg(all(feature = "desktop", windows))]
+        if hosts && call.cmd == "stop_for_update" {
+            if !crate::session::manager().close_if_idle().await {
+                replies.reply(call.id.clone(), json!({"id": call.id, "err": "Finish active turns and close terminals before updating Carbon."}));
+                continue;
+            }
+            shut_down(0).await;
+        }
         #[cfg(all(feature = "desktop", target_os = "linux"))]
         if hosts && call.cmd == "stop_desktop_server" {
             replies.reply(call.id.clone(), json!({ "id": call.id, "ok": null }));

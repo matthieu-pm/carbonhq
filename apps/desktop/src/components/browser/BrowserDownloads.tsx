@@ -1,4 +1,4 @@
-import { SHOW_IN_FILES, FILE_MANAGER } from "@/lib/platform";
+import { FILE_MANAGER, SHOW_IN_FILES } from "@/lib/platform";
 import { ArrowDown, Check, CodeXml, Download, Ellipsis, File, FolderOpen, Image, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useId, useState } from "react";

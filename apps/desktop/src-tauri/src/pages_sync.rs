@@ -192,18 +192,7 @@ impl SyncStore {
             .await
             .map_err(|e| e.to_string())?;
         let lock = tokio::task::spawn_blocking(move || {
-            use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .mode(0o600)
-                .open(locks.join(name))
-                .map_err(|e| e.to_string())?;
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            Ok::<_, String>(file)
+            crate::store::lock_file(&locks.join(name)).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())??;
