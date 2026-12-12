@@ -427,6 +427,14 @@ fn service() -> Result<&'static Service> {
         .context("Atoms could not start. Check the Carbon server log.")
 }
 
+/// Whether `session_id` is an Atom's own chat.
+pub(crate) async fn is_atom(session_id: &str) -> bool {
+    match SERVICE.get() {
+        Some(service) => service.state.lock().await.atoms.iter().any(|a| a.session_id == session_id),
+        None => false,
+    }
+}
+
 impl Service {
     fn path(&self) -> PathBuf {
         self.home.join("atoms.json")

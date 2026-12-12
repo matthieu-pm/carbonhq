@@ -18,6 +18,7 @@ mod draft;
 mod pages;
 mod secret;
 mod task;
+mod question;
 mod video;
 mod recovery;
 mod machine;
@@ -168,6 +169,10 @@ enum SessionCommand {
     Delivery(DeliveryArgs),
     /// Cancel a durable message that has not entered submission.
     CancelDelivery(DeliveryArgs),
+    /// Print a session's open questions as JSON. Permission prompts are not listed.
+    Questions(question::Questions),
+    /// Answer a question another session asked: one you started, or any from a terminal.
+    Answer(question::Answer),
     /// Rename a session. Its title stays yours: no generated one replaces it.
     Rename(Rename),
     /// Stop the turn a session is running, like its Stop button.
@@ -581,6 +586,8 @@ fn session(command: SessionCommand) -> Result<(), String> {
         SessionCommand::Send(args) => return send_message(args),
         SessionCommand::Delivery(args) => return delivery_status(args, false),
         SessionCommand::CancelDelivery(args) => return delivery_status(args, true),
+        SessionCommand::Questions(args) => return question::list(args),
+        SessionCommand::Answer(args) => return question::answer(args),
         SessionCommand::Rename(args) => (
             Request::RenameSession(RenameSession {
                 session_id: args.session_id,
