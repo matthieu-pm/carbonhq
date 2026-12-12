@@ -156,7 +156,7 @@ try:
     allowed(run('auto', f'carbon session send {far_id} hello'))
 
     # A terminal keeps today's behaviour.
-    made = request(dict(v=39, cmd='create_session', prompt='from a terminal', projectPath=str(repo), base='main', permissionMode='bypassPermissions'))
+    made = request(dict(v=43, cmd='create_session', prompt='from a terminal', projectPath=str(repo), base='main', permissionMode='bypassPermissions'))
     assert made.get('status') == 'created' and made['session']['sessionId'] in index(), made
     assert index()[made['session']['sessionId']]['permissionMode'] == 'bypassPermissions'
     assert request(dict(v=6, cmd='send_message', sessionId=ids['target_bypass'], prompt='from a terminal')).get('status') == 'sent'
