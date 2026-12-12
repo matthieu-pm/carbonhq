@@ -21,6 +21,8 @@ pub(crate) mod receipts;
 pub(crate) mod inbox;
 #[path = "orchestration/tasks.rs"]
 pub(crate) mod tasks;
+#[path = "orchestration/transcript.rs"]
+mod transcript;
 #[cfg(any(feature = "serve", feature = "desktop"))]
 #[path = "orchestration/collect.rs"]
 mod collect;
@@ -214,7 +216,8 @@ async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
     let (read_half, mut write_half) = tokio::io::split(stream);
 
     let mut line = String::new();
-    BufReader::new(read_half.take(MAX_LINE))
+    let mut reader = BufReader::new(read_half.take(MAX_LINE));
+    reader
         .read_line(&mut line)
         .await
         .context("could not read the request")?;
@@ -227,6 +230,16 @@ async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
     let response = match refusal(&line) {
         Some(error) => Response::error(error),
         None => match serde_json::from_str::<Envelope>(&line) {
+            // A caller's shell tool can give up long before the wait's own
+            // timeout; nothing then would read the answer, so stop polling.
+            // Safe only because no client half-closes after its request.
+            Ok(Envelope { request: request @ Request::WaitSession(_), .. }) => {
+                let mut byte = [0u8; 1];
+                tokio::select! {
+                    answered = route(request, app) => answered.unwrap_or_else(|e| Response::error(format!("{e:#}"))),
+                    _ = reader.read(&mut byte) => return Ok(()),
+                }
+            }
             Ok(envelope) => match route(envelope.request, app).await {
                 Ok(response) => response,
                 // Reported rather than logged: the caller is an agent, and this
@@ -273,6 +286,8 @@ fn session_named(request: &Request) -> Option<&str> {
         Request::Recovery(carbon_proto::RecoveryRequest::Resume { session_id, .. } | carbon_proto::RecoveryRequest::Retry { session_id, .. } | carbon_proto::RecoveryRequest::Dismiss { session_id, .. }) => Some(session_id),
         Request::DeliveryStatus(r) | Request::CancelDelivery(r) => Some(&r.session_id),
         Request::SendMessage(r) => Some(&r.session_id),
+        Request::ReadSession(r) => Some(&r.session_id),
+        Request::WaitSession(r) => Some(&r.session_id),
         Request::LinkIssues(r) => Some(&r.session_id),
         Request::RenameSession(r) => Some(&r.session_id),
         Request::StopSession(r) => Some(&r.session_id),
@@ -443,6 +458,9 @@ pub async fn answer_forward(forward: Forward, app: Sink) -> Response {
                     bail!("that acts on the machine it runs on, so run it there");
                 }
                 localize(&mut request, forward.origin.as_deref()).await?;
+                if let Request::WaitSession(wait) = &mut request {
+                    wait.timeout_secs = wait.timeout_secs.min(transcript::FORWARDED_WAIT_SECS);
+                }
                 // A session `--base` from the Mac arrives as its branch, which this
                 // checkout may hold only as the copy pushed to `origin`. A session id
                 // this index holds is left for `resolve_base`.
@@ -847,6 +865,8 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
         }
         Request::Task(request) => tasks::request(request).await,
         Request::Pr(request) => crate::pr_watch::request(request).await,
+        Request::ReadSession(read) => transcript::read(read).await,
+        Request::WaitSession(wait) => transcript::wait(wait).await,
         Request::DeliveryStatus(reference) => inbox::status(reference, false).await,
         Request::CancelDelivery(reference) => inbox::status(reference, true).await,
         Request::LookupReceipt(lookup) => lookup_receipt(&lookup.request, None, None).await,

@@ -104,7 +104,14 @@ Use `--await` only from an active task on the same server when it must wait for 
 carbon session ls
 ```
 
-Lists the project’s sessions with their status. For ordinary sessions, watch the sidebar and Crew or ask the children to send a summary. For automatic results, use a tracked task.
+Lists the project’s sessions with their status. To follow one, wait for its turn to end and read what it did:
+
+```bash
+carbon session wait <id>
+carbon session read <id> --after <position>
+```
+
+See [Read a session and wait for it](/cli/sessions#read-a-session-and-wait-for-it). For results delivered to the caller automatically, use a tracked task.
 
 ## Work across machines
 
@@ -121,7 +128,7 @@ Answer those cards in the crew, or open the session. To have children run withou
 ## Limits
 
 - **Two levels deep.** A spawned session may start sessions; those may not. Start the next batch from a top-level session.
-- **No reading transcripts.** A session can create, list and message others, but cannot read what another session wrote. Ask it to send a summary.
+- **Main thread only.** `carbon session read` shows a session's messages and tool activity, not its subagents' own work.
 - **No shared checkout.** Every spawned session gets its own worktree. Two sessions cannot run in one directory.
 - **No permission flag.** Children always take the parent's permission mode.
 - **The crew lists direct children.** A grandchild shows in its own parent's crew, not the top one.

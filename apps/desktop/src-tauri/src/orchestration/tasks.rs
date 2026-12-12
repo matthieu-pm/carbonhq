@@ -169,7 +169,7 @@ pub(crate) fn live_event(event: &str, value: &serde_json::Value) {
     }
 }
 
-fn live_questions(session: &str) -> Vec<serde_json::Value> {
+pub(super) fn live_questions(session: &str) -> Vec<serde_json::Value> {
     QUESTIONS
         .get_or_init(Default::default)
         .lock()
